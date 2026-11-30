@@ -109,4 +109,4 @@
 - 正式 APK：`dist/Android/Jerreader-Android-2.2.0-build76-20261130-234755-release.apk`，42,624,961 字节，SHA-256 `0b587e1c2e76e8bec0aea07b5bbdeef583d31862b1756534c9b56a059e86be1d`（2.2.0、versionCode 76、`minSdk` 24、仅 `arm64-v8a`，与模拟器验证的 `x86_64` 分包除原生库外一致，签名证书与 2.1.0 相同、可直接覆盖安装，0 重复类，无测试夹具）。
 - iOS：第一次后台打包（`20261130-234804-qrjgkxdt`）Release 编译失败，原因和修法见 7.3 最后一条；修后（`20261130-235006-3muy5plb`）通过。未签名 IPA：`dist/iOS/Jerreader-2.2.0-build76-20261130-235356-unsigned.ipa`，15,806,183 字节，SHA-256 `29cb772bd436eceded8a27588a3b95922a013f177c6898d66cb09a9692499bc4`（2.2.0、build 76、最低 iOS 18.0、仅 `arm64`、无测试夹具、ZIP 校验通过）。本项目源码的编译警告 2 条：`ComicImportService.swift:152` 的 `close()` 已弃用（2.2.0 原有），`ReaderSentenceSegmentation.swift:1448` 的 `lower` 可改 `let`（第二轮）。
 - 那处 Release 编译错误改完后没有重跑模拟器 XCTest：改动只在 Release 版起作用，测试用的 Debug 版代码不变。
-- 两个包已复制到桌面「06 我的App安装包/读鼠 Jerreader」，2.1.0 的两个包移进其中「旧版本」。没有推送，没有发 GitHub Release，没有放到 LiveContainer 安装页。
+- 两个包已复制到桌面「06 我的App安装包/读鼠 Jerreader」，2.1.0 的两个包移进其中「旧版本」。没有推送，没有发 GitHub Release。11-30 23:57 应用户要求把这个 IPA 放上本机 LiveContainer 安装页（`:8787/lc/`，页上现为 2.2.0 (76) 和 2.1.0 (75)，2.0.2 (74) 撤下），经 127.0.0.1、`.local` 和局域网 IP 下载回来哈希都一致；手机上装没装、能不能跑没验证。
