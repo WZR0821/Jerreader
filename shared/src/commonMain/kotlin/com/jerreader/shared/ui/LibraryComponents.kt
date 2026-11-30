@@ -193,9 +193,12 @@ internal data class LibraryReadingStatsSummary(
 internal val LibraryBook.shelfAuthor: String
     get() = author?.trim()?.takeIf(String::isNotEmpty) ?: "未知作者"
 
-/** iOS `BookFormat.displayName`: EPUB, PDF, DOCX, TXT. */
-private fun libraryFormatLabel(sourceFormat: String): String =
-    if (sourceFormat.equals("text", ignoreCase = true)) "TXT" else sourceFormat.uppercase()
+/** iOS `BookFormat.displayName`: EPUB, PDF, DOCX, TXT, 漫画. */
+internal fun libraryFormatLabel(sourceFormat: String): String = when {
+    sourceFormat.equals("text", ignoreCase = true) -> "TXT"
+    sourceFormat.equals("comic", ignoreCase = true) -> "漫画"
+    else -> sourceFormat.uppercase()
+}
 
 /** A [delay] stretched by the system animator scale, like the animation that follows it. */
 private suspend fun libraryMotionDelay(millis: Long) {
@@ -1144,7 +1147,7 @@ private fun LibraryEmptyShelfContent(
                 textAlign = TextAlign.Center
             )
             Text(
-                text = "导入 EPUB、PDF、DOCX 或 TXT。书籍只保存在这台设备上。",
+                text = "导入 EPUB、PDF、DOCX、TXT 或漫画。书籍只保存在这台设备上。",
                 style = MaterialTheme.typography.bodyMedium,
                 color = secondary,
                 textAlign = TextAlign.Center

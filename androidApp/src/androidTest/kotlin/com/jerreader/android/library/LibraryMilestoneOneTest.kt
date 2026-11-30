@@ -44,6 +44,7 @@ class LibraryMilestoneOneTest {
             store = store,
             readium = ReadiumEnvironment(context),
             repository = repository,
+            comicStates = com.jerreader.android.comic.ComicBookStateStore(context, root),
             now = { 1_700_200_000_000 }
         )
         val bookService = LibraryBookService(store, repository)

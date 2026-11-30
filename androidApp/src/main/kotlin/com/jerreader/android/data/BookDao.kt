@@ -84,6 +84,9 @@ interface BookDao {
     @Query("UPDATE books SET coverFileName = :coverFileName WHERE id = :id")
     suspend fun updateCover(id: String, coverFileName: String?)
 
+    @Query("UPDATE books SET sourceFormat = :sourceFormat WHERE id = :id")
+    suspend fun updateSourceFormat(id: String, sourceFormat: String)
+
     // Backup reads and writes the whole table at once. Restoring ignores rows
     // that already exist so re-running a restore cannot duplicate a book.
     @Query("SELECT * FROM books")

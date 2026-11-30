@@ -279,6 +279,8 @@ class ReaderWordLookupTest {
         try {
             ActivityScenario.launch<ReaderActivity>(intent).use { scenario ->
                 val activity = waitForActivityAndNavigator(scenario)
+                elementCenter(activity, "english-sentence")
+                delay(300)
                 for ((word, timing) in listOf("home" to "after", "book" to "racing", "night" to "streaming")) {
                     val entry = withContext(Dispatchers.IO) {
                         graph.lexicalLookupService.lookup(

@@ -823,7 +823,7 @@ struct LibraryEmptyShelfView: View {
             VStack(spacing: JerreaderSpacing.xs) {
                 Text("把下一本书放进来")
                     .font(.title2.weight(.bold))
-                Text("导入 EPUB、PDF、DOCX 或 TXT。书籍只保存在这台设备上。")
+                Text("导入 EPUB、PDF、DOCX、TXT 或漫画。书籍只保存在这台设备上。")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }

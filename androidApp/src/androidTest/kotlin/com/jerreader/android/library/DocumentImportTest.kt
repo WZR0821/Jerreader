@@ -1,20 +1,25 @@
 package com.jerreader.android.library
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Color
 import android.net.Uri
 import android.graphics.Paint
 import android.graphics.pdf.PdfDocument
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.jerreader.android.comic.ComicPageSource
 import com.jerreader.android.data.JerreaderDatabase
 import com.jerreader.android.data.RoomLibraryRepository
 import com.jerreader.android.reader.ReadiumEnvironment
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -26,7 +31,10 @@ class DocumentImportTest {
         val repository = RoomLibraryRepository(database.bookDao())
         val root = File(context.cacheDir, "jerreader-doc-${UUID.randomUUID()}").apply { mkdirs() }
         val store = ImmutablePublicationStore(context, root)
-        val importer = LibraryImportService(store, ReadiumEnvironment(context), repository)
+        val importer = LibraryImportService(
+            store, ReadiumEnvironment(context), repository,
+            com.jerreader.android.comic.ComicBookStateStore(context, root)
+        )
         val txt = File(root, "日语笔记.txt").apply {
             writeText("第一段。\n\nSecond paragraph.")
             setLastModified(1_700_600_000_000)
@@ -91,6 +99,92 @@ class DocumentImportTest {
             file.outputStream().use(document::writeTo)
         } finally {
             document.close()
+        }
+    }
+
+    @Test
+    fun comicCbzAndPdfImportAndReadingKeepSourcesAndStoredCopiesImmutable() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val database = Room.inMemoryDatabaseBuilder(context, JerreaderDatabase::class.java).build()
+        val repository = RoomLibraryRepository(database.bookDao())
+        val root = File(context.cacheDir, "jerreader-comic-${UUID.randomUUID()}").apply { mkdirs() }
+        val store = ImmutablePublicationStore(context, root)
+        val states = com.jerreader.android.comic.ComicBookStateStore(context, root)
+        val importer = LibraryImportService(store, ReadiumEnvironment(context), repository, states)
+
+        val cbz = File(root, "漫画自然排序.cbz").also(::createNaturalOrderCbz)
+        cbz.setLastModified(1_700_600_300_000)
+        val pdf = File(root, "漫画画集.pdf").also(::createPdf)
+        pdf.setLastModified(1_700_600_400_000)
+        val cbzSourceSnapshot = PublicationIntegrity.capture(cbz)
+        val pdfSourceSnapshot = PublicationIntegrity.capture(pdf)
+
+        try {
+            val cbzBook = importer.importPublication(Uri.fromFile(cbz)).book
+            val pdfComicBook = importer.importPublication(
+                Uri.fromFile(pdf),
+                asComic = true
+            ).book
+            assertEquals("comic", cbzBook.sourceFormat)
+            assertEquals("comic", pdfComicBook.sourceFormat)
+
+            val storedCbz = store.resolvePublication(cbzBook.publicationFileName)
+            val storedPdf = store.resolvePublication(pdfComicBook.publicationFileName)
+            val storedCbzSnapshot = PublicationIntegrity.capture(storedCbz)
+            val storedPdfSnapshot = PublicationIntegrity.capture(storedPdf)
+
+            ComicPageSource.open(storedCbz).use { source ->
+                assertEquals(3, source.pageCount)
+                val first = source.bitmap(0)
+                val second = source.bitmap(1)
+                val third = source.bitmap(2)
+                assertNotNull(first)
+                assertNotNull(second)
+                assertNotNull(third)
+                // page_1 is red, page_2 is green, page_10 is blue: verifies natural sort in real open.
+                assertTrue(Color.red(first!!.getPixel(4, 4)) > 200)
+                assertTrue(Color.green(second!!.getPixel(4, 4)) > 200)
+                assertTrue(Color.blue(third!!.getPixel(4, 4)) > 200)
+            }
+            ComicPageSource.open(storedPdf).use { source ->
+                assertEquals(1, source.pageCount)
+                assertNotNull(source.bitmap(0))
+            }
+
+            assertTrue(PublicationIntegrity.isUnchanged(cbzSourceSnapshot))
+            assertTrue(PublicationIntegrity.isUnchanged(pdfSourceSnapshot))
+            assertTrue(PublicationIntegrity.isUnchanged(storedCbzSnapshot))
+            assertTrue(PublicationIntegrity.isUnchanged(storedPdfSnapshot))
+        } finally {
+            database.close()
+            root.deleteRecursively()
+        }
+    }
+
+    private fun createNaturalOrderCbz(file: File) {
+        fun png(color: Int): ByteArray {
+            val bmp = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
+            bmp.eraseColor(color)
+            return ByteArrayOutputStream().use { out ->
+                bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+                bmp.recycle()
+                out.toByteArray()
+            }
+        }
+        ZipOutputStream(file.outputStream()).use { zip ->
+            listOf(
+                "ch1/page_10.png" to png(Color.BLUE),
+                "ch1/page_2.png" to png(Color.GREEN),
+                "ch1/page_1.png" to png(Color.RED),
+                "nested/ComicInfo.xml" to """
+                    <?xml version="1.0" encoding="utf-8"?>
+                    <ComicInfo><Title>自然排序测试</Title><Manga>No</Manga></ComicInfo>
+                """.trimIndent().encodeToByteArray()
+            ).forEach { (name, bytes) ->
+                zip.putNextEntry(ZipEntry(name))
+                zip.write(bytes)
+                zip.closeEntry()
+            }
         }
     }
 }

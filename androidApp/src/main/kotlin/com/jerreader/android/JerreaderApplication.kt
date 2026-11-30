@@ -41,12 +41,18 @@ class AppGraph(application: Application, val database: JerreaderDatabase = Jerre
     val repository = RoomLibraryRepository(database.bookDao(), database) { appSettings.preferences.value.growthEnabled }
     val publicationStore = ImmutablePublicationStore(application)
     val readium = ReadiumEnvironment(application)
-    val importService = LibraryImportService(publicationStore, readium, repository)
+    /** What the reader taught Jerreader about each comic (2.2.0). */
+    val comicStates = com.jerreader.android.comic.ComicBookStateStore(application)
+    val comicDefaults = com.jerreader.android.comic.ComicReaderDefaults(application)
+    val importService = LibraryImportService(publicationStore, readium, repository, comicStates)
     val bookService = LibraryBookService(
         publicationStore,
         repository,
         application,
-        onDeleted = { bookId -> appSettings.updateChapterEnd(bookId, null) }
+        onDeleted = { bookId ->
+            appSettings.updateChapterEnd(bookId, null)
+            comicStates.remove(bookId)
+        }
     )
     val learningRecords = LearningRecordRepository(database.learningDao())
     val readerRecords = ReaderRecordRepository(database.readerRecordDao())

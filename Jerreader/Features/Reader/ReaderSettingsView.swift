@@ -29,9 +29,16 @@ struct ReaderSettingsView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: JerreaderSpacing.xl) {
-                    paginationSection
+                    if model.isComicBook {
+                        comicBookSection
+                        comicDefaultsSection
+                    } else {
+                        paginationSection
+                    }
                     interfaceSection
-                    interactionSection
+                    if !model.isComicBook {
+                        interactionSection
+                    }
                     if model.isReflowableBook {
                         typographySection
                         spacingSection
@@ -79,6 +86,24 @@ struct ReaderSettingsView: View {
             .font(.caption)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var comicBookSection: some View {
+        ReaderSettingsCard(
+            "漫画阅读",
+            footer: "这一组的改动只作用于《\(model.book.title)》。"
+        ) {
+            ReaderComicBookSettingsRows(model: model)
+        }
+    }
+
+    private var comicDefaultsSection: some View {
+        ReaderSettingsCard(
+            "所有漫画默认",
+            footer: "这两项对所有漫画生效。"
+        ) {
+            ReaderComicDefaultSettingsRows(model: model)
+        }
     }
 
     private var paginationSection: some View {

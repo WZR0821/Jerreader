@@ -108,6 +108,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.jerreader.android.AppGraph
+import com.jerreader.android.comic.ComicReadingDirection
 import com.jerreader.android.ui.AIBarAction
 import com.jerreader.android.ui.AIModelsScreen
 import com.jerreader.android.ui.AIProviderRequests
@@ -157,6 +158,18 @@ import kotlin.math.roundToInt
 /** The pages of the sheet, pushed like the iOS `NavigationStack` inside it. */
 private enum class ReaderSettingsPage { ROOT, TRANSLATION, AI_MODELS, OFFLINE }
 
+/** Comic-specific settings passed when [ReaderSettingsSheet] is opened from the comic reader. */
+internal data class ComicSheetSettings(
+    val direction: ComicReadingDirection,
+    val onDirectionChange: (ComicReadingDirection) -> Unit,
+    val prescans: Boolean,
+    val onPrescansChange: (Boolean) -> Unit,
+    val showsMarkers: Boolean,
+    val onShowsMarkersChange: (Boolean) -> Unit,
+    val hasLearnedChanges: Boolean,
+    val onResetLearnedChanges: () -> Unit
+)
+
 /**
  * 阅读与翻译, the reader's settings sheet, laid out as the iOS 2.0
  * `ReaderSettingsView`: titled paper cards for 阅读方式, 阅读界面, 阅读交互,
@@ -174,7 +187,9 @@ internal fun ReaderSettingsSheet(
     publicationIsVertical: Boolean,
     appearance: ReaderAppearance,
     onAppearanceChange: (ReaderAppearance) -> Unit,
-    onDismissed: () -> Unit
+    onDismissed: () -> Unit,
+    comicSettings: ComicSheetSettings? = null,
+    openAtTranslation: Boolean = false
 ) {
     // One value drives the dimming and the slide, so the window goes away
     // only once both have finished.
@@ -189,7 +204,9 @@ internal fun ReaderSettingsSheet(
             presence.animateTo(1f, spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow))
         }
     }
-    var page by remember { mutableStateOf(ReaderSettingsPage.ROOT) }
+    var page by remember {
+        mutableStateOf(if (openAtTranslation) ReaderSettingsPage.TRANSLATION else ReaderSettingsPage.ROOT)
+    }
     // Composed before the pages, so a handler inside one (a sheet on the AI
     // pages) is asked first.
     BackHandler {
@@ -239,15 +256,23 @@ internal fun ReaderSettingsSheet(
                             trailing = AIBarAction("完成", emphasized = true, onClick = close)
                         )
                         ReaderSheetList {
-                            ReadingModeSection(bookTitle, isPdf, publicationIsVertical, appearance, onAppearanceChange)
-                            ReaderInterfaceSection(graph.appSettings)
-                            InteractionSection(graph, isReflowable = !isPdf)
-                            if (!isPdf) {
-                                TypographySection(appearance, onAppearanceChange)
-                                SpacingSection(appearance, onAppearanceChange, graph.appSettings)
+                            if (comicSettings != null) {
+                                ComicBookSection(comicSettings)
+                                ComicDefaultsSection(comicSettings)
+                                ReaderInterfaceSection(graph.appSettings)
+                                BackgroundSection(appearance, onAppearanceChange)
+                                TranslationSection(onOpen = { page = ReaderSettingsPage.TRANSLATION })
+                            } else {
+                                ReadingModeSection(bookTitle, isPdf, publicationIsVertical, appearance, onAppearanceChange)
+                                ReaderInterfaceSection(graph.appSettings)
+                                InteractionSection(graph, isReflowable = !isPdf)
+                                if (!isPdf) {
+                                    TypographySection(appearance, onAppearanceChange)
+                                    SpacingSection(appearance, onAppearanceChange, graph.appSettings)
+                                }
+                                BackgroundSection(appearance, onAppearanceChange)
+                                TranslationSection(onOpen = { page = ReaderSettingsPage.TRANSLATION })
                             }
-                            BackgroundSection(appearance, onAppearanceChange)
-                            TranslationSection(onOpen = { page = ReaderSettingsPage.TRANSLATION })
                         }
                     }
 
@@ -1456,5 +1481,66 @@ private fun ReaderColorPickerDialog(hex: String, onHexChange: (String) -> Unit, 
                 Spacer(Modifier.height(2.dp))
             }
         }
+    }
+}
+
+@Composable
+private fun ComicBookSection(comic: ComicSheetSettings) {
+    val palette = jerreaderPalette
+    val directionOptions = remember {
+        ComicReadingDirection.entries.map { dir ->
+            JerreaderPillOption(value = dir, title = dir.title)
+        }
+    }
+    ReaderSheetCard(title = "漫画阅读") {
+        ReaderSheetPillRow(
+            title = "翻页方向",
+            options = directionOptions,
+            selected = comic.direction,
+            onSelect = comic.onDirectionChange,
+            detail = "只对这本漫画生效。点屏幕左右边缘也能翻页；点对白、旁白或拟声词就在本机识字并翻译，长按后拖出一个框可以只框住要翻的字。"
+        )
+        ReaderSheetRows(visible = comic.hasLearnedChanges) {
+            ReaderSheetDivider()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(role = Role.Button, onClick = comic.onResetLearnedChanges)
+                    .readerSheetRow(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "重置本书改字与误标记录",
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = palette.vermilion
+                )
+                JerreaderGlyph(
+                    JerreaderIcon.RESTORE,
+                    tint = palette.vermilion,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ComicDefaultsSection(comic: ComicSheetSettings) {
+    ReaderSheetCard(title = "所有漫画默认") {
+        ReaderSheetToggleRow(
+            title = "翻到一页先读出气泡",
+            checked = comic.prescans,
+            onCheckedChange = comic.onPrescansChange,
+            detail = "在本机后台读这一页的对白，点的时候更快，也能把前后几句当作语境。关掉后只在点的时候识字。"
+        )
+        ReaderSheetDivider()
+        ReaderSheetToggleRow(
+            title = "用虚线框标出读到的气泡",
+            checked = comic.showsMarkers,
+            onCheckedChange = comic.onShowsMarkersChange,
+            enabled = comic.prescans,
+            detail = "需要先打开上一项。"
+        )
     }
 }

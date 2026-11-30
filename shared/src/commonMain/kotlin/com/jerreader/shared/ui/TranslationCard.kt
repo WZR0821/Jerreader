@@ -171,7 +171,11 @@ fun TranslationCard(
     /** Opens 发送给模型的内容 from the translation's source badge (2.1.0 §6). */
     onShowTranslationSource: ((AIAnswerSource) -> Unit)? = null,
     /** The solid 加入生词本 of the action row, from the third lookup (2.1.0 §8). */
-    onPrimaryAddToVocabulary: (() -> Unit)? = null
+    onPrimaryAddToVocabulary: (() -> Unit)? = null,
+    /** Optional eyebrow override (e.g. "拟声词 · 词典" on comic sound-effect cards). */
+    eyebrowOverride: String? = null,
+    /** Optional row above the translation body (e.g. comic OCR source + chips, matching iOS ReaderComicSourceRow). */
+    headerContent: (@Composable () -> Unit)? = null
 ) {
     val haptics = LocalHapticFeedback.current
     val success = state as? TranslationCardState.Success
@@ -220,8 +224,8 @@ fun TranslationCard(
         val boundedHeight = constraints.hasBoundedHeight
         Column(modifier = Modifier.fillMaxWidth().heightIn(min = CardMinimumHeight)) {
             TranslationCardHeader(
-                eyebrow = eyebrowText(state, compact, requestSourceLanguage, requestTargetLanguage),
-                spokenEyebrow = spokenEyebrowText(state, requestSourceLanguage, requestTargetLanguage),
+                eyebrow = eyebrowOverride ?: eyebrowText(state, compact, requestSourceLanguage, requestTargetLanguage),
+                spokenEyebrow = eyebrowOverride ?: spokenEyebrowText(state, requestSourceLanguage, requestTargetLanguage),
                 isFailure = state is TranslationCardState.Failure,
                 onDismiss = onDismiss,
                 onDrag = onDrag,
@@ -235,6 +239,7 @@ fun TranslationCard(
                 onOpenSettings = onOpenSettings,
                 onSaveAnalysis = onSaveAnalysis,
                 translationContent = translationContent,
+                headerContent = headerContent,
                 aiBar = aiBar,
                 lookupHint = lookupHint,
                 onShowTranslationSource = onShowTranslationSource,
@@ -354,6 +359,7 @@ private fun TranslationCardBody(
     onOpenSettings: () -> Unit,
     onSaveAnalysis: (() -> Unit)?,
     translationContent: (@Composable (TranslationCardState.Success) -> Unit)?,
+    headerContent: (@Composable () -> Unit)?,
     aiBar: (@Composable (TranslationCardState.Success) -> Unit)?,
     lookupHint: String?,
     onShowTranslationSource: ((AIAnswerSource) -> Unit)?,
@@ -385,6 +391,7 @@ private fun TranslationCardBody(
                 ),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            headerContent?.invoke()
             when (state) {
                 is TranslationCardState.Loading -> TranslationLoadingContent(loadingDetail)
 

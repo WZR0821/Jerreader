@@ -92,6 +92,15 @@
 		A00000000000000000000038 /* DocumentConversionService.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000038 /* DocumentConversionService.swift */; };
 		A00000000000000000000039 /* PublicationReaderController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000039 /* PublicationReaderController.swift */; };
 		A0000000000000000000003A /* PDFReaderHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000003A /* PDFReaderHost.swift */; };
+		EE2200000000000000000101 /* MangaTextGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE2200000000000000000001 /* MangaTextGeometry.swift */; };
+		EE2200000000000000000102 /* MangaTextPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE2200000000000000000002 /* MangaTextPolicy.swift */; };
+		EE2200000000000000000103 /* MangaTextReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE2200000000000000000003 /* MangaTextReader.swift */; };
+		EE2200000000000000000104 /* ComicReaderHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE2200000000000000000004 /* ComicReaderHost.swift */; };
+		EE2200000000000000000105 /* ComicCardViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE2200000000000000000005 /* ComicCardViews.swift */; };
+		EE2200000000000000000106 /* MobiComicExtractor.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE2200000000000000000006 /* MobiComicExtractor.swift */; };
+		EE2200000000000000000107 /* ComicImportService.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE2200000000000000000007 /* ComicImportService.swift */; };
+		EE2200000000000000000108 /* ComicBookStateStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE2200000000000000000008 /* ComicBookStateStore.swift */; };
+		EE2200000000000000000109 /* ComicVisionAIService.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE2200000000000000000009 /* ComicVisionAIService.swift */; };
 		A0000000000000000000003B /* InfoPlist.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000003B /* InfoPlist.xcstrings */; };
 		A0000000000000000000003C /* ReadiumAdapterGCDWebServer in Frameworks */ = {isa = PBXBuildFile; productRef = D00000000000000000000004 /* ReadiumAdapterGCDWebServer */; };
 		A0000000000000000000003D /* ReadiumZIPFoundation in Frameworks */ = {isa = PBXBuildFile; productRef = D00000000000000000000005 /* ReadiumZIPFoundation */; };
@@ -239,6 +248,15 @@
 		B00000000000000000000038 /* DocumentConversionService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DocumentConversionService.swift; sourceTree = "<group>"; };
 		B00000000000000000000039 /* PublicationReaderController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PublicationReaderController.swift; sourceTree = "<group>"; };
 		B0000000000000000000003A /* PDFReaderHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PDFReaderHost.swift; sourceTree = "<group>"; };
+		EE2200000000000000000001 /* MangaTextGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MangaTextGeometry.swift; sourceTree = "<group>"; };
+		EE2200000000000000000002 /* MangaTextPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MangaTextPolicy.swift; sourceTree = "<group>"; };
+		EE2200000000000000000003 /* MangaTextReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MangaTextReader.swift; sourceTree = "<group>"; };
+		EE2200000000000000000004 /* ComicReaderHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComicReaderHost.swift; sourceTree = "<group>"; };
+		EE2200000000000000000005 /* ComicCardViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComicCardViews.swift; sourceTree = "<group>"; };
+		EE2200000000000000000006 /* MobiComicExtractor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobiComicExtractor.swift; sourceTree = "<group>"; };
+		EE2200000000000000000007 /* ComicImportService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComicImportService.swift; sourceTree = "<group>"; };
+		EE2200000000000000000008 /* ComicBookStateStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComicBookStateStore.swift; sourceTree = "<group>"; };
+		EE2200000000000000000009 /* ComicVisionAIService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComicVisionAIService.swift; sourceTree = "<group>"; };
 		B0000000000000000000003B /* InfoPlist.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = InfoPlist.xcstrings; sourceTree = "<group>"; };
 		B0000000000000000000003C /* ReadingBookmarkRecord.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadingBookmarkRecord.swift; sourceTree = "<group>"; };
 		B0000000000000000000003D /* ReadingBookmarkStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadingBookmarkStore.swift; sourceTree = "<group>"; };
@@ -419,6 +437,10 @@
 				ED1200000000000000000008 /* LibraryBackupPruner.swift */,
 				B00000000000000000000038 /* DocumentConversionService.swift */,
 				B00000000000000000000023 /* EPUBPublicationService.swift */,
+				EE2200000000000000000006 /* MobiComicExtractor.swift */,
+				EE2200000000000000000007 /* ComicImportService.swift */,
+				EE2200000000000000000008 /* ComicBookStateStore.swift */,
+				EE2200000000000000000009 /* ComicVisionAIService.swift */,
 				B00000000000000000000017 /* WordLookupStore.swift */,
 				B00000000000000000000021 /* TranslationCacheStore.swift */,
 				B00000000000000000000022 /* AppleTranslationService.swift */,
@@ -508,6 +530,11 @@
 				B0000000000000000000003F /* EPUBSelectionBridge.swift */,
 				B00000000000000000000025 /* EPUBReaderHost.swift */,
 				B0000000000000000000003A /* PDFReaderHost.swift */,
+				EE2200000000000000000001 /* MangaTextGeometry.swift */,
+				EE2200000000000000000002 /* MangaTextPolicy.swift */,
+				EE2200000000000000000003 /* MangaTextReader.swift */,
+				EE2200000000000000000004 /* ComicReaderHost.swift */,
+				EE2200000000000000000005 /* ComicCardViews.swift */,
 				B00000000000000000000026 /* EPUBReaderViewModel.swift */,
 				B00000000000000000000027 /* EPUBReaderView.swift */,
 				B00000000000000000000032 /* ReaderSettingsView.swift */,
@@ -790,6 +817,15 @@
 				A00000000000000000000041 /* EPUBSelectionBridge.swift in Sources */,
 				A00000000000000000000025 /* EPUBReaderHost.swift in Sources */,
 				A0000000000000000000003A /* PDFReaderHost.swift in Sources */,
+				EE2200000000000000000101 /* MangaTextGeometry.swift in Sources */,
+				EE2200000000000000000102 /* MangaTextPolicy.swift in Sources */,
+				EE2200000000000000000103 /* MangaTextReader.swift in Sources */,
+				EE2200000000000000000104 /* ComicReaderHost.swift in Sources */,
+				EE2200000000000000000105 /* ComicCardViews.swift in Sources */,
+				EE2200000000000000000106 /* MobiComicExtractor.swift in Sources */,
+				EE2200000000000000000107 /* ComicImportService.swift in Sources */,
+				EE2200000000000000000108 /* ComicBookStateStore.swift in Sources */,
+				EE2200000000000000000109 /* ComicVisionAIService.swift in Sources */,
 				A00000000000000000000026 /* EPUBReaderViewModel.swift in Sources */,
 				A00000000000000000000027 /* EPUBReaderView.swift in Sources */,
 				A00000000000000000000032 /* ReaderSettingsView.swift in Sources */,
@@ -940,7 +976,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 75;
+				CURRENT_PROJECT_VERSION = 76;
 				DEVELOPMENT_ASSET_PATHS = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -948,7 +984,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = "Jerreader";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.education";
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
-				MARKETING_VERSION = 2.1.0;
+				MARKETING_VERSION = 2.2.0;
 				OTHER_SWIFT_FLAGS = "$(inherited) -file-prefix-map \"$(SRCROOT)=.\" -debug-prefix-map \"$(SRCROOT)=.\"";
 				PRODUCT_BUNDLE_IDENTIFIER = com.raydon.Jerreader;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -967,7 +1003,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 75;
+				CURRENT_PROJECT_VERSION = 76;
 				DEVELOPMENT_ASSET_PATHS = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -975,7 +1011,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = "Jerreader";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.education";
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
-				MARKETING_VERSION = 2.1.0;
+				MARKETING_VERSION = 2.2.0;
 				OTHER_SWIFT_FLAGS = "$(inherited) -file-prefix-map \"$(SRCROOT)=.\" -debug-prefix-map \"$(SRCROOT)=.\"";
 				PRODUCT_BUNDLE_IDENTIFIER = com.raydon.Jerreader;
 				PRODUCT_NAME = "$(TARGET_NAME)";

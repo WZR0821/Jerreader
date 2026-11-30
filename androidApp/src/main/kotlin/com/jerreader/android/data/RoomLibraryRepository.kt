@@ -135,4 +135,8 @@ class RoomLibraryRepository(
     override suspend fun updateCover(id: String, coverFileName: String?) {
         dao.updateCover(id, coverFileName)
     }
+
+    override suspend fun updateSourceFormat(id: String, sourceFormat: String) {
+        dao.updateSourceFormat(id, sourceFormat)
+    }
 }

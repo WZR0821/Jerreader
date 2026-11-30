@@ -61,6 +61,16 @@ final class EPUBReaderViewModel {
     private(set) var streamingTranslation: ReaderStreamingText?
     /// The translation card's AI bar (2.1.0).
     let cardAI = ReaderCardAIModel()
+    /// A comic's page direction as the reader now has it (2.2.0); nil for
+    /// other books.
+    private(set) var comicReadingDirection: ComicReadingDirection?
+    /// 让 AI 看图 on a comic card (2.2.0), for the card it was asked on.
+    private(set) var comicVision: ReaderComicVisionState?
+    @ObservationIgnored private var comicVisionTask: Task<Void, Never>?
+    /// Sound-effect dictionary lookup shown inline on a comic card (2.2.0).
+    private(set) var comicSoundLookup: ReaderComicSoundLookup?
+    @ObservationIgnored private var comicSoundLookupTask: Task<Void, Never>?
+    private(set) var comicLearnedRevision = 0
     /// 「第 N 次查 · 上次 MM-dd」 over a one-word card's translation (2.1.0 §8).
     private(set) var currentLookupHint: String?
     /// How often the one word of this card has been looked up, this card included.
@@ -113,7 +123,7 @@ final class EPUBReaderViewModel {
     }
 
     var canExpandTranslationAcrossPage: Bool {
-        guard let request = translationState.request else { return false }
+        guard !isComicBook, let request = translationState.request else { return false }
         return request.trigger != .crossPageExpansion
             && !isExpandingCrossPageTranslation
     }
@@ -134,6 +144,11 @@ final class EPUBReaderViewModel {
 
     var isReflowableBook: Bool {
         book.format.usesReflowableReader
+    }
+
+    /// A comic (2.2.0): pictures a page, read by `ComicReaderViewController`.
+    var isComicBook: Bool {
+        book.format == .comic
     }
 
     var fontPointSize: Double {
@@ -543,7 +558,24 @@ final class EPUBReaderViewModel {
 
             let controller: any PublicationReaderController
             do {
-                if book.format == .pdf {
+                if book.format == .comic {
+                    guard let fileURL = publicationService.openedBookFileURL else {
+                        throw ReaderError.missingBookFile
+                    }
+                    controller = try ComicReaderViewController(
+                        publication: publication,
+                        bookFileURL: fileURL,
+                        initialLocation: initialLocation,
+                        bookID: book.id,
+                        bookLanguage: book.language,
+                        detectedDirection: ComicReadingDirection(
+                            rawValue: book.readerDetectedPublicationLayout
+                        ),
+                        theme: theme,
+                        customBackgroundHex: customBackgroundHex,
+                        customSelectionColorHex: customSelectionColorHex
+                    )
+                } else if book.format == .pdf {
                     controller = try PDFReaderViewController(
                         publication: publication,
                         initialLocation: initialLocation,
@@ -620,6 +652,7 @@ final class EPUBReaderViewModel {
                 isQuickSentenceTranslationEnabled = false
             }
 
+            comicReadingDirection = (controller as? ComicReaderViewController)?.direction
             self.publication = publication
             outline = ReaderOutlineBuilder.build(
                 tableOfContents: publication.manifest.tableOfContents,
@@ -1469,7 +1502,13 @@ final class EPUBReaderViewModel {
         isCurrentTranslationFavorite = false
         isCurrentSelectionInVocabulary = false
         translationState = .loading(request)
-        startTranslation(for: request)
+        if isComicBook,
+           request.sourceLanguage == .japanese,
+           comicController?.presentedShouldTrySoundLookup == true {
+            startComicSoundLookupOrTranslate(for: request)
+        } else {
+            startTranslation(for: request)
+        }
     }
 
     /// Short tap on a word: straight to the contextual lookup, which also
@@ -1982,6 +2021,12 @@ final class EPUBReaderViewModel {
 
     func dismissTranslation() {
         dismissContextExplanation()
+        comicVisionTask?.cancel()
+        comicVisionTask = nil
+        comicVision = nil
+        comicSoundLookupTask?.cancel()
+        comicSoundLookupTask = nil
+        comicSoundLookup = nil
         crossPageExpansionTask?.cancel()
         crossPageExpansionTask = nil
         isExpandingCrossPageTranslation = false
@@ -3881,5 +3926,212 @@ extension EPUBReaderViewModel {
 private extension String {
     var nilIfEmpty: String? {
         isEmpty ? nil : self
+    }
+}
+
+// MARK: - Comics (2.2.0)
+
+/// 让 AI 看图's answer for one card.
+struct ReaderComicVisionState: Equatable {
+    enum Phase: Equatable {
+        case loading
+        case answer(ComicVisionAnswer)
+        case failure(String)
+    }
+
+    /// The translation request of the card it was asked on.
+    let requestID: UUID
+    var phase: Phase
+}
+
+/// Dictionary entry shown inline on a comic sound-effect card.
+struct ReaderComicSoundLookup: Equatable {
+    let requestID: UUID
+    let headword: String
+    let reading: String?
+    let definitions: [String]
+}
+
+extension EPUBReaderViewModel {
+    var comicController: ComicReaderViewController? {
+        controller as? ComicReaderViewController
+    }
+
+    /// Compact `第 X 页` label for the bottom progress slider on a comic.
+    func comicPageLabel(at targetProgress: Double?) -> String {
+        let count = max(comicController?.pageCount ?? 1, 1)
+        let index: Int
+        if let targetProgress {
+            index = min(max(Int((targetProgress * Double(max(count - 1, 1))).rounded()), 0), count - 1)
+        } else {
+            index = min(max(comicController?.currentIndex ?? 0, 0), count - 1)
+        }
+        return "第 \(index + 1) 页"
+    }
+
+    var currentComicSoundLookup: ReaderComicSoundLookup? {
+        guard let comicSoundLookup, comicSoundLookup.requestID == translationState.request?.id else { return nil }
+        return comicSoundLookup
+    }
+
+    var comicHasLearnedChanges: Bool {
+        _ = comicLearnedRevision
+        return comicController?.hasLearnedChanges ?? false
+    }
+
+    func resetComicLearnedChanges() {
+        comicController?.resetLearnedChanges()
+        comicLearnedRevision += 1
+        readerActivityMessage = "已重置本书的改字与误标记录"
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard let self, self.readerActivityMessage == "已重置本书的改字与误标记录" else { return }
+            self.readerActivityMessage = nil
+        }
+    }
+
+    func startComicSoundLookupOrTranslate(for request: ReaderTranslationRequest) {
+        comicSoundLookupTask?.cancel()
+        comicSoundLookup = nil
+        let lookupWord = MangaTextPolicy.soundEffectLookupForm(request.sourceText)
+        let context = request.contextText ?? request.sourceText
+        let lookupService = lexicalLookupService
+        comicSoundLookupTask = Task { [weak self] in
+            do {
+                let entry = try await lookupService.lookup(
+                    word: lookupWord,
+                    sentenceContext: context,
+                    language: .japanese
+                )
+                guard let self, !Task.isCancelled, self.translationState.request?.id == request.id else { return }
+                let definitions = entry.definitions.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                guard !definitions.isEmpty else {
+                    self.startTranslation(for: request)
+                    return
+                }
+                let headword = entry.lemma ?? entry.surfaceForm
+                self.comicSoundLookup = ReaderComicSoundLookup(
+                    requestID: request.id,
+                    headword: headword,
+                    reading: entry.reading,
+                    definitions: definitions
+                )
+                let summaryLines = [
+                    entry.reading.map { "\(headword)（\($0)）" } ?? headword,
+                    definitions.map { "· \($0)" }.joined(separator: "\n")
+                ]
+                let result = TranslationResult(
+                    sourceText: request.sourceText,
+                    translatedText: summaryLines.joined(separator: "\n"),
+                    sourceLanguage: .japanese,
+                    targetLanguage: request.targetLanguage,
+                    providerIdentifier: "local-dictionary",
+                    providerVersion: "2.2",
+                    isFromCache: true
+                )
+                self.translationState = .success(request: request, result: result, source: .cache)
+            } catch is CancellationError {
+                return
+            } catch {
+                guard let self, !Task.isCancelled, self.translationState.request?.id == request.id else { return }
+                self.startTranslation(for: request)
+            }
+        }
+    }
+
+    /// The reading the comic card translates: what Jerreader read off the
+    /// page, or what the reader corrected it to.
+    var comicCardSourceText: String? {
+        guard isComicBook, let request = translationState.request else { return nil }
+        return request.sourceText
+    }
+
+    /// 让 AI 看图's state for the card that shows now.
+    var currentComicVision: ReaderComicVisionState? {
+        guard let comicVision, comicVision.requestID == translationState.request?.id else { return nil }
+        return comicVision
+    }
+
+    func setComicDirection(_ direction: ComicReadingDirection) {
+        guard let comicController else { return }
+        dismissTranslation()
+        comicController.setDirection(direction)
+        comicReadingDirection = comicController.direction
+    }
+
+    func comicMarkersChanged() {
+        comicController?.balloonMarkersChanged()
+    }
+
+    /// 这不是字: remembered for this book; a tap there turns the page or
+    /// shows the bars from now on.
+    func markComicBlockNotText() {
+        guard let comicController else { return }
+        comicController.markPresentedBlockNotText()
+        comicLearnedRevision += 1
+        dismissTranslation()
+        readerActivityMessage = "已记住：这里不是字"
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard let self, self.readerActivityMessage == "已记住：这里不是字" else { return }
+            self.readerActivityMessage = nil
+        }
+    }
+
+    /// 改字: the corrected reading is remembered for this book and translated.
+    func correctComicReading(_ text: String) {
+        let context = translationState.request?.contextText
+        guard let payload = comicController?.correctPresentedBlock(text, context: context) else { return }
+        comicLearnedRevision += 1
+        comicSoundLookupTask?.cancel()
+        comicSoundLookup = nil
+        requestTranslation(for: payload)
+    }
+
+    /// 让 AI 看图: the block's picture goes to the AI model set up, on this
+    /// request only.
+    func askAIToReadComicBlock() {
+        guard let request = translationState.request else { return }
+        let requestID = request.id
+        comicVisionTask?.cancel()
+        guard let configuration = translationSettings.aiFeatureConfiguration else {
+            let error: ComicVisionError = translationSettings.backendConfiguration == nil
+                ? .noModel
+                : .unsupportedProvider
+            comicVision = ReaderComicVisionState(
+                requestID: requestID,
+                phase: .failure(error.errorDescription ?? "")
+            )
+            return
+        }
+        let service = ComicVisionAIService(configuration: configuration)
+        comicVision = ReaderComicVisionState(requestID: requestID, phase: .loading)
+        comicVisionTask = Task { [weak self] in
+            guard let self else { return }
+            guard let jpeg = await self.comicController?.loadPresentedBlockJPEG() else {
+                guard !Task.isCancelled, self.comicVision?.requestID == requestID else { return }
+                self.comicVision?.phase = .failure("这块图已经不在屏幕上了，请重新点一下这里的字。")
+                return
+            }
+            let phase: ReaderComicVisionState.Phase
+            do {
+                let answer = try await service.read(
+                    imageJPEG: jpeg,
+                    recognized: request.sourceText,
+                    context: request.contextText,
+                    targetLanguage: request.targetLanguage
+                )
+                phase = .answer(answer)
+            } catch is CancellationError {
+                return
+            } catch {
+                phase = .failure(
+                    (error as? LocalizedError)?.errorDescription
+                        ?? ComicVisionError.failed.errorDescription ?? ""
+                )
+            }
+            guard !Task.isCancelled, self.comicVision?.requestID == requestID else { return }
+            self.comicVision?.phase = phase
+        }
     }
 }

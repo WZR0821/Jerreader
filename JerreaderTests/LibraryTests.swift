@@ -1958,6 +1958,96 @@ final class LibraryTests: XCTestCase {
             coverFileName: coverFileName
         )
     }
+
+    func testComicCbzNaturalOrderAndImmutableImportAndOpen() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let cbzURL = root.appendingPathComponent("natural-comic.cbz")
+        let archive = try await Archive(url: cbzURL, accessMode: .create)
+        func solidPNG(_ color: UIColor) -> Data {
+            let renderer = UIGraphicsImageRenderer(size: CGSize(width: 16, height: 16))
+            return renderer.pngData { ctx in
+                color.setFill()
+                ctx.fill(CGRect(x: 0, y: 0, width: 16, height: 16))
+            }
+        }
+        let entries: [(String, Data)] = [
+            ("ch1/page_10.png", solidPNG(.blue)),
+            ("ch1/page_2.png", solidPNG(.green)),
+            ("ch1/page_1.png", solidPNG(.red)),
+            ("sub/ComicInfo.xml", Data("""
+            <?xml version="1.0" encoding="utf-8"?>
+            <ComicInfo><Title>Natural Order Manga</Title><Manga>No</Manga></ComicInfo>
+            """.utf8)),
+        ]
+        for (path, data) in entries {
+            try await archive.addEntry(
+                with: path,
+                type: .file,
+                uncompressedSize: Int64(data.count),
+                compressionMethod: .deflate
+            ) { pos, size in
+                let s = min(max(Int(pos), 0), data.count)
+                let e = min(s + size, data.count)
+                return data.subdata(in: s ..< e)
+            }
+        }
+
+        let fixedDate = Date(timeIntervalSince1970: 1_700_600_500)
+        try FileManager.default.setAttributes([.modificationDate: fixedDate], ofItemAtPath: cbzURL.path)
+        let sourceBytesBefore = try Data(contentsOf: cbzURL)
+        let sourceModBefore = try FileManager.default.attributesOfItem(atPath: cbzURL.path)[.modificationDate] as? Date
+
+        let importer = EPUBImportService(rootDirectoryURL: root)
+        let imported = try await importer.importBook(from: cbzURL, existingFingerprints: [])
+        XCTAssertEqual(imported.sourceFormat, .comic)
+        XCTAssertEqual(imported.title, "Natural Order Manga")
+        XCTAssertEqual(imported.comicDirection, .leftToRight)
+
+        let storedURL = try LibraryPaths.bookURL(fileName: imported.localFileName, rootDirectoryURL: root)
+        let storedBytesBefore = try Data(contentsOf: storedURL)
+        let storedModBefore = try FileManager.default.attributesOfItem(atPath: storedURL.path)[.modificationDate] as? Date
+
+        let record = BookRecord(
+            title: imported.title,
+            author: imported.author,
+            language: imported.language,
+            sourceFormat: imported.sourceFormat.rawValue,
+            localFileName: imported.localFileName,
+            coverFileName: imported.coverFileName,
+            fileFingerprint: imported.fileFingerprint,
+            readerDetectedPublicationLayout: imported.comicDirection?.rawValue ?? ""
+        )
+        let publicationService = EPUBPublicationService(rootDirectoryURL: root)
+        let publication = try await publicationService.open(book: record)
+        defer { publication.close() }
+        let hrefs = publication.readingOrder.map { $0.href }
+        XCTAssertEqual(hrefs.count, 3)
+        XCTAssertTrue(hrefs[0].hasSuffix("page_1.png"), "Expected page_1 first, got \(hrefs)")
+        XCTAssertTrue(hrefs[1].hasSuffix("page_2.png"), "Expected page_2 second, got \(hrefs)")
+        XCTAssertTrue(hrefs[2].hasSuffix("page_10.png"), "Expected page_10 third, got \(hrefs)")
+
+        let pageSource = ComicPublicationImageSource(publication: publication)
+        XCTAssertEqual(pageSource.pageCount, 3)
+        let firstImage = await pageSource.image(at: 0)
+        XCTAssertNotNil(firstImage)
+        publicationService.reassertBookFileMetadata()
+        publicationService.finishBookFileAccess()
+
+        XCTAssertEqual(try Data(contentsOf: cbzURL), sourceBytesBefore)
+        XCTAssertEqual(
+            try FileManager.default.attributesOfItem(atPath: cbzURL.path)[.modificationDate] as? Date,
+            sourceModBefore
+        )
+        XCTAssertEqual(try Data(contentsOf: storedURL), storedBytesBefore)
+        XCTAssertEqual(
+            try FileManager.default.attributesOfItem(atPath: storedURL.path)[.modificationDate] as? Date,
+            storedModBefore
+        )
+    }
 }
 
 @MainActor

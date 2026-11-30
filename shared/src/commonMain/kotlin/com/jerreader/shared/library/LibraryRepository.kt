@@ -37,4 +37,6 @@ interface LibraryRepository {
     )
 
     suspend fun updateCover(id: String, coverFileName: String?)
+
+    suspend fun updateSourceFormat(id: String, sourceFormat: String) {}
 }

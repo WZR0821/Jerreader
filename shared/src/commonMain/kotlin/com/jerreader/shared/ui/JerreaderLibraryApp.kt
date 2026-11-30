@@ -84,8 +84,11 @@ data class LibraryUiState(
 @Composable
 fun JerreaderLibraryApp(
     state: LibraryUiState,
-    /** Opens the system picker limited to the MIME types chosen in the import sheet. */
-    onImport: (mimeTypes: List<String>) -> Unit,
+    /**
+     * Opens the system picker limited to the MIME types chosen in the import
+     * sheet; `asComic` when 漫画 was chosen (2.2.0).
+     */
+    onImport: (mimeTypes: List<String>, asComic: Boolean) -> Unit,
     onOpenBook: (String) -> Unit,
     onDeleteBook: (String) -> Unit,
     /**
@@ -98,6 +101,7 @@ fun JerreaderLibraryApp(
     onPickCover: (((String) -> Unit) -> Unit)? = null,
     coverDraftContent: (@Composable (String) -> Unit)? = null,
     onSaveCover: (String, String) -> Unit = { _, _ -> },
+    onUpdateSourceFormat: (id: String, sourceFormat: String, language: String?) -> Unit = { _, _, _ -> },
     onUpdateBook: (
         id: String,
         title: String,
@@ -284,7 +288,7 @@ fun JerreaderLibraryApp(
                                 )
                                 state.books.map { it.sourceFormat.lowercase() }.distinct().sorted().forEach { format ->
                                     DropdownMenuItem(
-                                        text = { Text(format.uppercase()) },
+                                        text = { Text(libraryFormatLabel(format)) },
                                         onClick = { selectedFormat = format; isLibraryMenuExpanded = false },
                                         trailingIcon = { filterMark(selectedFormat == format) }
                                     )
@@ -517,8 +521,11 @@ fun JerreaderLibraryApp(
             coverDraftContent = coverDraftContent,
             onSaveCover = { uri -> onSaveCover(book.id, uri) },
             onDismiss = { editingBook = null },
-            onSave = { title, author, language, category, series, tags ->
+            onSave = { title, author, language, category, series, tags, newSourceFormat ->
                 onUpdateBook(book.id, title, author, language, category, series, tags)
+                if (newSourceFormat != null && !newSourceFormat.equals(book.sourceFormat, ignoreCase = true)) {
+                    onUpdateSourceFormat(book.id, newSourceFormat, language)
+                }
                 editingBook = null
             }
         )
@@ -527,11 +534,11 @@ fun JerreaderLibraryApp(
         BookImportOptionsSheet(
             isImporting = state.isImporting,
             onDismiss = { isShowingImportOptions = false },
-            onChooseFile = { mimeTypes ->
+            onChooseFile = { mimeTypes, asComic ->
                 // The system picker covers the app anyway; iOS also closes this
                 // sheet once its picker returns, picked or cancelled.
                 isShowingImportOptions = false
-                onImport(mimeTypes)
+                onImport(mimeTypes, asComic)
             }
         )
     }
@@ -621,8 +628,9 @@ private fun BookEditDialog(
     coverDraftContent: (@Composable (String) -> Unit)?,
     onSaveCover: (String) -> Unit,
     onDismiss: () -> Unit,
-    onSave: (String, String?, String?, String, String, List<String>) -> Unit
+    onSave: (String, String?, String?, String, String, List<String>, String?) -> Unit
 ) {
+    val isPdfFile = book.publicationFileName.endsWith(".pdf", ignoreCase = true)
     var pendingCover by rememberSaveable(book.id) { mutableStateOf<String?>(null) }
     var title by remember(book.id) { mutableStateOf(book.title) }
     var author by remember(book.id) { mutableStateOf(book.author.orEmpty()) }
@@ -630,6 +638,7 @@ private fun BookEditDialog(
     var category by remember(book.id) { mutableStateOf(book.category) }
     var series by remember(book.id) { mutableStateOf(book.series) }
     var tags by remember(book.id) { mutableStateOf(book.tags.joinToString("，")) }
+    var readsAsComic by remember(book.id) { mutableStateOf(book.sourceFormat.equals("comic", ignoreCase = true)) }
     val sheetTop = pageSheetTop()
     androidx.compose.material3.ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -647,9 +656,11 @@ private fun BookEditDialog(
                 Text("管理书籍", modifier = Modifier.align(Alignment.Center), style = MaterialTheme.typography.titleMedium)
                 TextButton(onClick = {
                     pendingCover?.let(onSaveCover)
+                    val targetFormat = if (isPdfFile) (if (readsAsComic) "comic" else "pdf") else null
                     onSave(title.trim(), author.ifBlank { null }, language.ifBlank { null }, category, series,
                         // The same separators as iOS: both commas, 、 and a new line.
-                        tags.split(',', '，', '、', '\n').map(String::trim).filter(String::isNotBlank))
+                        tags.split(',', '，', '、', '\n').map(String::trim).filter(String::isNotBlank),
+                        targetFormat)
                 }, enabled = title.isNotBlank(),
                     modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp)) {
                     Text("保存", style = MaterialTheme.typography.bodyLarge)
@@ -697,7 +708,11 @@ private fun BookEditDialog(
                     SettingsMenuRow("语言", if (languageOptions.none { it.first == language }) languageOptions + (language to language) else languageOptions,
                         language, { language = it })
                     SettingsTextFieldRow("系列（可选）", series, { series = it })
-                    SettingsValueRow("格式", book.sourceFormat.uppercase(), compact = false)
+                    val shownFormat = if (isPdfFile) (if (readsAsComic) "comic" else "pdf") else book.sourceFormat
+                    SettingsValueRow("格式", libraryFormatLabel(shownFormat), compact = false)
+                    if (isPdfFile) {
+                        SettingsToggleRow("按漫画阅读", readsAsComic, { readsAsComic = it })
+                    }
                     SettingsValueRow("阅读进度", LibraryShelfFormat.progressText(book.lastReadProgress), compact = false)
                     SettingsValueRow("累计阅读", LibraryShelfFormat.durationText(book.totalReadingSeconds), compact = false)
                 }

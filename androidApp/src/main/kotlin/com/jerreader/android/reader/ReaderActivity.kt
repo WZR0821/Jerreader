@@ -324,8 +324,8 @@ class ReaderActivity : AppCompatActivity() {
     private var lookupTally by mutableStateOf<LookupTally?>(null)
     /** The one-word translation card whose lookup is already recorded, so a redraw does not count it again. */
     private var recordedTranslationWord: String? = null
-    /** That card's own dictionary lookup, which 加入生词本 waits for so the word is counted once. */
-    private var translatedWordCountJob: Job? = null
+    /** That card's own dictionary lookup, which 加入生词本 awaits directly so a transient reset cannot double-count. */
+    private var translatedWordCountDeferred: Pair<String, kotlinx.coroutines.CompletableDeferred<LookupTally?>>? = null
     /** The word key that card counted, once its record is written (2.1.0 §8). */
     private var translationCountedLookupKey: String? = null
     /**
@@ -3058,9 +3058,12 @@ class ReaderActivity : AppCompatActivity() {
     private fun recordTranslatedWord(state: TranslationCardState.Success) {
         val word = state.sourceText.trim()
         if (!word.isSingleWord() || recordedTranslationWord == word) return
+        if (translatedWordCountDeferred?.first == word) return
         recordedTranslationWord = word
+        val deferred = kotlinx.coroutines.CompletableDeferred<LookupTally?>()
+        translatedWordCountDeferred = word to deferred
         val language = translationSourceLanguage(state) ?: LanguageCode.ENGLISH
-        translatedWordCountJob = lifecycleScope.launch {
+        lifecycleScope.launch {
             try {
                 val explanation = withContext(Dispatchers.IO) {
                     graph.lexicalLookupService.lookup(
@@ -3071,13 +3074,16 @@ class ReaderActivity : AppCompatActivity() {
                     )
                 }
                 val tally = recordLookupTally(explanation, word)
+                deferred.complete(tally)
                 if (currentTranslationState?.sourceText?.trim() == word) {
                     lookupTally = tally
                     translationCountedLookupKey = tally.key
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
+                deferred.complete(null)
                 throw e
             } catch (_: Exception) {
+                deferred.complete(null)
                 android.util.Log.w("Jerreader", "Translated word lookup could not be recorded")
             }
         }
@@ -3103,6 +3109,7 @@ class ReaderActivity : AppCompatActivity() {
         if (previous?.sourceText != state.sourceText) {
             recordedTranslationWord = null
             translationCountedLookupKey = null
+            translatedWordCountDeferred = null
         }
         // Only the passage 扩展跨页句段 made has no selection of its own.
         if (state.sourceText != expandedSourceText) expandedSourceText = null
@@ -3234,13 +3241,19 @@ class ReaderActivity : AppCompatActivity() {
         // may still be on its way: wait for it, and if it counted the word,
         // only star that record. A card still being written has not started
         // its lookup, so 加入生词本 is then the card's one lookup.
-        val pending = translatedWordCountJob.takeIf { recordedTranslationWord == word }
-        val claimed = word.isSingleWord() && recordedTranslationWord != word && lookupTally?.word != word
-        if (claimed) recordedTranslationWord = word
+        val pending = translatedWordCountDeferred?.takeIf { it.first == word }?.second
+        val claimed = word.isSingleWord() && pending == null && recordedTranslationWord != word && lookupTally?.word != word
+        val ownDeferred = if (claimed) {
+            recordedTranslationWord = word
+            kotlinx.coroutines.CompletableDeferred<LookupTally?>().also { translatedWordCountDeferred = word to it }
+        } else {
+            null
+        }
         lifecycleScope.launch {
-            pending?.join()
-            val tally = lookupTally?.takeIf { it.word == word }
+            val awaited = pending?.await()
+            val tally = awaited ?: lookupTally?.takeIf { it.word == word }
             if (tally != null) {
+                ownDeferred?.complete(tally)
                 graph.learningRecords.setWordFavorite(tally.key, true)
                 if (lookupTally?.key == tally.key) lookupTally = tally.copy(inVocabulary = true)
                 crossPageMessage = "已加入生词本。"
@@ -3269,12 +3282,15 @@ class ReaderActivity : AppCompatActivity() {
                 )
             }
             if (explanation == null) {
+                ownDeferred?.complete(null)
+                if (claimed && translatedWordCountDeferred?.second === ownDeferred) translatedWordCountDeferred = null
                 // Nothing was counted; the card may still count its word.
                 if (claimed && recordedTranslationWord == word) recordedTranslationWord = null
                 crossPageMessage = "词典暂时不可用，未加入生词本。"
                 return@launch
             }
             val counted = recordLookupTally(explanation, word, favorite = true)
+            ownDeferred?.complete(counted)
             // The card's word is counted now: its 第 N 次查 shows, and its 查词
             // does not count the word again.
             if (recordedTranslationWord == word && currentTranslationState?.sourceText?.trim() == word) {

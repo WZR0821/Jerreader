@@ -49,14 +49,45 @@ enum class BookImportFormat(val title: String, val icon: JerreaderIcon, private 
     EPUB("EPUB", JerreaderIcon.BOOKS, listOf("application/epub+zip")),
     PDF("PDF", JerreaderIcon.DOC_PDF, listOf("application/pdf")),
     WORD("Word", JerreaderIcon.DOC_WORD, listOf("application/vnd.openxmlformats-officedocument.wordprocessingml.document")),
-    TXT("TXT", JerreaderIcon.DOC_PLAIN, listOf("text/plain"));
+    TXT("TXT", JerreaderIcon.DOC_PLAIN, listOf("text/plain")),
+    /**
+     * 漫画 (2.2.0): AZW3, MOBI and CBZ, and an EPUB or PDF read as a comic.
+     * Providers often report AZW3 and MOBI as plain binary data, so that is
+     * offered too; the importer goes by the file's extension.
+     */
+    COMIC(
+        "漫画",
+        JerreaderIcon.PHOTO_FILLED,
+        listOf(
+            "application/vnd.amazon.mobi8-ebook",
+            "application/x-mobipocket-ebook",
+            "application/vnd.comicbook+zip",
+            "application/x-cbz",
+            "application/octet-stream",
+            "application/epub+zip",
+            "application/pdf"
+        )
+    );
 
     /** The MIME types handed to the system document picker. */
     val mimeTypes: List<String>
-        get() = if (this == ALL) entries.flatMap { it.types } else types
+        get() = if (this == ALL) {
+            // 全部 keeps other binary files grey; 漫画 is where they can be picked.
+            entries.flatMap { it.types }.filter { it != "application/octet-stream" }.distinct()
+        } else {
+            types
+        }
 
-    val filePickerTitle: String get() = if (this == ALL) "文档" else " $title 文件"
-    val filePickerDescription: String get() = if (this == ALL) "支持的四种格式" else "$title 文件"
+    val filePickerTitle: String get() = when (this) {
+        ALL -> "文档"
+        COMIC -> "${title}文件"
+        else -> " $title 文件"
+    }
+    val filePickerDescription: String get() = when (this) {
+        ALL -> "支持的格式"
+        COMIC -> "AZW3、MOBI、CBZ、EPUB 或 PDF 漫画"
+        else -> "$title 文件"
+    }
     val accessibilityTitle: String get() = if (this == ALL) "支持的全部格式" else "$title 文件"
 }
 
@@ -70,7 +101,8 @@ enum class BookImportFormat(val title: String, val icon: JerreaderIcon, private 
 fun BookImportOptionsSheet(
     isImporting: Boolean,
     onDismiss: () -> Unit,
-    onChooseFile: (mimeTypes: List<String>) -> Unit
+    /** `asComic`: 漫画 was the chosen format (2.2.0). */
+    onChooseFile: (mimeTypes: List<String>, asComic: Boolean) -> Unit
 ) {
     val colors = LocalJerreaderColors.current
     var selected by rememberSaveable { mutableStateOf(BookImportFormat.ALL) }
@@ -136,7 +168,7 @@ fun BookImportOptionsSheet(
                     icon = JerreaderIcon.FOLDER,
                     showsDisclosure = true,
                     enabled = !isImporting,
-                    onClick = { onChooseFile(selected.mimeTypes) }
+                    onClick = { onChooseFile(selected.mimeTypes, selected == BookImportFormat.COMIC) }
                 )
                 TransferMethodCard(
                     title = "其他 App 与分享",
@@ -151,7 +183,7 @@ fun BookImportOptionsSheet(
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     JerreaderGlyph(JerreaderIcon.INFO, colors.secondaryText, Modifier.padding(top = 1.dp).size(13.dp))
                     Text(
-                        "支持 EPUB、PDF、DOCX 和 TXT；扫描 PDF 可按需使用本机 OCR。不支持受 DRM 保护的书籍、旧式 .doc 或整本上传翻译。",
+                        "支持 EPUB、PDF、DOCX 和 TXT；扫描 PDF 可按需使用本机 OCR。漫画支持 AZW3、MOBI、CBZ，以及一页一张图的 EPUB 和 PDF（选“漫画”导入）。不支持受 DRM 保护的书籍、旧式 .doc 或整本上传翻译。",
                         style = MaterialTheme.typography.labelMedium,
                         color = colors.secondaryText
                     )

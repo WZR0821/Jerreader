@@ -37,6 +37,11 @@
             android:name=".reader.ReaderActivity"
             android:configChanges="keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
             android:exported="false" />
+        <!-- 漫画 (2.2.0): one picture a page, tap a balloon to translate it. -->
+        <activity
+            android:name=".comic.ComicReaderActivity"
+            android:configChanges="keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
+            android:exported="false" />
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -53,6 +58,10 @@
                 <data android:mimeType="application/pdf" />
                 <data android:mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.document" />
                 <data android:mimeType="text/plain" />
+                <data android:mimeType="application/vnd.amazon.mobi8-ebook" />
+                <data android:mimeType="application/x-mobipocket-ebook" />
+                <data android:mimeType="application/vnd.comicbook+zip" />
+                <data android:mimeType="application/x-cbz" />
             </intent-filter>
             <!--
                 Plenty of file managers and cloud apps hand a book over as a
@@ -72,6 +81,9 @@
                 <data android:pathPattern=".*\\.pdf" />
                 <data android:pathPattern=".*\\.docx" />
                 <data android:pathPattern=".*\\.txt" />
+                <data android:pathPattern=".*\\.azw3" />
+                <data android:pathPattern=".*\\.mobi" />
+                <data android:pathPattern=".*\\.cbz" />
             </intent-filter>
             <!-- "分享到读鼠" from a browser, mail client or cloud drive. -->
             <intent-filter>

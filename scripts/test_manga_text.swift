@@ -1,0 +1,369 @@
+import Foundation
+
+// Runs shared/parity/manga_text.json and shared/parity/mobi_comic.json
+// against the Swift comic rules (2.2.0). Android's MangaTextParityTest runs
+// the same files against the Kotlin twins.
+
+private struct MangaFixture: Decodable {
+    struct Shape: Decodable {
+        let kind: String
+        let x: Int?, y: Int?, w: Int?, h: Int?
+        let cx: Double?, cy: Double?, rx: Double?, ry: Double?
+        let thickness: Int?
+        let spacing: Int?
+        let value: Int
+    }
+    struct Expected: Decodable {
+        let source: String
+        let inverted: Bool?
+        let vertical: Bool?
+        let lines: Int?
+        let glyphSize: Double?
+        let furigana: Int?
+        let glyphs: Int?
+        let textBounds: [Int]?
+    }
+    struct Tap: Decodable { let x: Int; let y: Int; let expected: Expected }
+    struct Manual: Decodable { let rect: [Int]; let expected: Expected }
+    struct RestackedSegment: Decodable {
+        let index: Int
+        let width: Int
+        let height: Int
+        let belowCenter: Bool?
+    }
+    struct RestackedCheck: Decodable {
+        let minWidth: Int?
+        let minHeight: Int?
+        let segments: [RestackedSegment]?
+    }
+    struct Page: Decodable {
+        let name: String
+        let language: String?
+        let width: Int
+        let height: Int
+        let background: Int
+        let shapes: [Shape]
+        let taps: [Tap]
+        let manual: [Manual]?
+        let enclosedCount: Int
+        let restackedWidthAtLeast: Int?
+        let restacked: RestackedCheck?
+    }
+    struct TidyCase: Decodable { let language: String; let input: String; let output: String }
+    struct PlausibleCase: Decodable { let language: String; let freeText: Bool; let text: String; let expected: Bool }
+    struct SoundCase: Decodable { let text: String; let source: String; let expected: Bool }
+    struct FormCase: Decodable { let text: String; let expected: String }
+    struct FurnitureCase: Decodable { let text: String; let bounds: [Int]; let width: Int; let height: Int; let expected: Bool }
+    struct OrderCase: Decodable { let rects: [[Int]]; let rightToLeft: Bool; let expected: [Int] }
+    struct ContextCase: Decodable { let texts: [String]; let index: Int; let expected: String? }
+    let pages: [Page]
+    let tidy: [TidyCase]
+    let plausible: [PlausibleCase]
+    let soundEffect: [SoundCase]
+    let lookupForm: [FormCase]
+    let repairedSoundEffect: [FormCase]
+    let furniture: [FurnitureCase]
+    let readingOrder: [OrderCase]
+    let context: [ContextCase]
+}
+
+private struct MobiFixture: Decodable {
+    struct Expected: Decodable {
+        let error: String?
+        let pages: [Int]?
+        let types: [String]?
+        let orderFromText: Bool?
+        let rightToLeft: Bool?
+        let title: String?
+        let author: String?
+        let language: String?
+    }
+    struct File: Decodable { let name: String; let base64: String; let expected: Expected }
+    struct Palm: Decodable { let input: String; let output: String }
+    struct Trailing: Decodable { let record: String; let flags: Int; let size: Int }
+    let files: [File]
+    let palmdoc: [Palm]
+    let trailing: [Trailing]
+}
+
+private var failures = 0
+private var checks = 0
+
+private func expect(_ condition: Bool, _ message: @autoclosure () -> String) {
+    checks += 1
+    if !condition {
+        failures += 1
+        print("FAIL: \(message())")
+    }
+}
+
+private func draw(_ page: MangaFixture.Page) -> MangaGrayImage {
+    var image = MangaGrayImage(width: page.width, height: page.height, fill: UInt8(page.background))
+    func set(_ x: Int, _ y: Int, _ value: Int) {
+        guard x >= 0, y >= 0, x < page.width, y < page.height else { return }
+        image.pixels[y * page.width + x] = UInt8(value)
+    }
+    for shape in page.shapes {
+        switch shape.kind {
+        case "rect":
+            for y in shape.y! ..< shape.y! + shape.h! { for x in shape.x! ..< shape.x! + shape.w! { set(x, y, shape.value) } }
+        case "frame":
+            let t = shape.thickness!
+            for y in shape.y! ..< shape.y! + shape.h! {
+                for x in shape.x! ..< shape.x! + shape.w! {
+                    if x < shape.x! + t || x >= shape.x! + shape.w! - t || y < shape.y! + t || y >= shape.y! + shape.h! - t {
+                        set(x, y, shape.value)
+                    }
+                }
+            }
+        case "ellipse", "ellipseRing":
+            let cx = shape.cx!, cy = shape.cy!, rx = shape.rx!, ry = shape.ry!
+            let t = Double(shape.thickness ?? 0)
+            for y in Int(cy - ry) - 1 ... Int(cy + ry) + 1 {
+                for x in Int(cx - rx) - 1 ... Int(cx + rx) + 1 {
+                    let dx = Double(x) - cx, dy = Double(y) - cy
+                    let outer = (dx / rx) * (dx / rx) + (dy / ry) * (dy / ry)
+                    guard outer <= 1 else { continue }
+                    if shape.kind == "ellipse" {
+                        set(x, y, shape.value)
+                    } else {
+                        let inner = (dx / (rx - t)) * (dx / (rx - t)) + (dy / (ry - t)) * (dy / (ry - t))
+                        if inner > 1 { set(x, y, shape.value) }
+                    }
+                }
+            }
+        case "dots":
+            for y in stride(from: shape.y!, to: shape.y! + shape.h!, by: shape.spacing!) {
+                for x in stride(from: shape.x!, to: shape.x! + shape.w!, by: shape.spacing!) {
+                    set(x, y, shape.value); set(x + 1, y, shape.value); set(x, y + 1, shape.value); set(x + 1, y + 1, shape.value)
+                }
+            }
+        default:
+            fatalError("unknown shape \(shape.kind)")
+        }
+    }
+    return image
+}
+
+private func check(_ location: MangaTextLocation?, _ expected: MangaFixture.Expected, _ label: String) {
+    guard let location else {
+        expect(expected.source == "nothing", "\(label): found nothing, expected \(expected.source)")
+        return
+    }
+    expect(location.source.rawValue == expected.source, "\(label): source \(location.source.rawValue), expected \(expected.source)")
+    if let inverted = expected.inverted { expect(location.isInverted == inverted, "\(label): inverted \(location.isInverted)") }
+    if let vertical = expected.vertical { expect(location.layout.isVertical == vertical, "\(label): vertical \(location.layout.isVertical)") }
+    if let lines = expected.lines { expect(location.layout.lineCount == lines, "\(label): lines \(location.layout.lineCount), expected \(lines)") }
+    if let size = expected.glyphSize { expect(location.layout.glyphSize == size, "\(label): glyph size \(location.layout.glyphSize), expected \(size)") }
+    if let furigana = expected.furigana { expect(location.layout.furiganaIDs.count == furigana, "\(label): furigana \(location.layout.furiganaIDs.count), expected \(furigana)") }
+    if let glyphs = expected.glyphs { expect(location.glyphIDs.count == glyphs, "\(label): glyphs \(location.glyphIDs.count), expected \(glyphs)") }
+    if let bounds = expected.textBounds {
+        let actual = [location.textBounds.minX, location.textBounds.minY, location.textBounds.maxX, location.textBounds.maxY]
+        expect(actual == bounds, "\(label): text bounds \(actual), expected \(bounds)")
+    }
+}
+
+private func language(_ name: String) -> MangaTextLanguage {
+    MangaTextLanguage(rawValue: name)!
+}
+
+private func restackedSegments(_ image: MangaGrayImage) -> [MangaPixelRect] {
+    var segments: [MangaPixelRect] = []
+    var startX: Int?
+    var minY = Int.max
+    var maxY = -1
+    for x in 0 ..< image.width {
+        var colMinY = Int.max
+        var colMaxY = -1
+        for y in 0 ..< image.height where image.pixels[y * image.width + x] < 250 {
+            if y < colMinY { colMinY = y }
+            if y > colMaxY { colMaxY = y }
+        }
+        if colMaxY >= 0 {
+            if startX == nil { startX = x; minY = colMinY; maxY = colMaxY }
+            else { minY = min(minY, colMinY); maxY = max(maxY, colMaxY) }
+        } else if let sx = startX {
+            segments.append(MangaPixelRect(minX: sx, minY: minY, maxX: x - 1, maxY: maxY))
+            startX = nil
+        }
+    }
+    if let sx = startX {
+        segments.append(MangaPixelRect(minX: sx, minY: minY, maxX: image.width - 1, maxY: maxY))
+    }
+    return segments
+}
+
+private func runManga(_ fixture: MangaFixture) {
+    for page in fixture.pages {
+        let lang = language(page.language ?? "japanese")
+        let image = draw(page)
+        let analysis = MangaPageAnalysis(image: image)
+        var inverted: MangaPageAnalysis?
+        for tap in page.taps {
+            let dark = MangaTextLocator.isDark(image, x: tap.x, y: tap.y)
+            let target: MangaPageAnalysis
+            if dark {
+                if inverted == nil { inverted = MangaPageAnalysis(image: image.inverted()) }
+                target = inverted!
+            } else {
+                target = analysis
+            }
+            let outcome = MangaTextLocator.locate(
+                in: target,
+                x: tap.x,
+                y: tap.y,
+                isInverted: dark,
+                detectsFurigana: lang.detectsFurigana,
+                allowsVertical: lang.supportsVerticalText
+            )
+            let label = "\(page.name) tap (\(tap.x),\(tap.y))"
+            switch outcome {
+            case let .text(location): check(location, tap.expected, label)
+            case .nothing: check(nil, tap.expected, label)
+            }
+        }
+        for manual in page.manual ?? [] {
+            let rect = MangaPixelRect(minX: manual.rect[0], minY: manual.rect[1], maxX: manual.rect[2], maxY: manual.rect[3])
+            check(
+                MangaTextLocator.manualSelection(
+                    in: analysis,
+                    rect: rect,
+                    detectsFurigana: lang.detectsFurigana,
+                    allowsVertical: lang.supportsVerticalText
+                ),
+                manual.expected,
+                "\(page.name) manual \(manual.rect)"
+            )
+        }
+        let enclosed = MangaTextLocator.enclosedRegions(
+            in: analysis,
+            detectsFurigana: lang.detectsFurigana,
+            allowsVertical: lang.supportsVerticalText
+        )
+        expect(enclosed.count == page.enclosedCount, "\(page.name): \(enclosed.count) enclosed regions, expected \(page.enclosedCount)")
+        if let minimum = page.restackedWidthAtLeast, let first = enclosed.first {
+            let restacked = MangaTextCrops.restackedVertical(analysis, location: first)
+            expect((restacked?.width ?? 0) >= minimum, "\(page.name): restacked width \(restacked?.width ?? 0)")
+            expect((restacked?.height ?? Int.max) < (restacked?.width ?? 0), "\(page.name): restacked line is not horizontal")
+        }
+        if let spec = page.restacked, let first = enclosed.first {
+            let restacked = MangaTextCrops.restackedVertical(analysis, location: first)
+            expect(restacked != nil, "\(page.name): restacked is nil")
+            if let restacked {
+                if let minW = spec.minWidth {
+                    expect(restacked.width >= minW, "\(page.name): restacked width \(restacked.width) < \(minW)")
+                }
+                if let minH = spec.minHeight {
+                    expect(restacked.height >= minH, "\(page.name): restacked height \(restacked.height) < \(minH)")
+                }
+                let segments = restackedSegments(restacked)
+                for seg in spec.segments ?? [] {
+                    expect(seg.index < segments.count, "\(page.name): restacked segment \(seg.index) missing (count \(segments.count))")
+                    if seg.index < segments.count {
+                        let box = segments[seg.index]
+                        expect(box.width == seg.width && box.height == seg.height,
+                               "\(page.name): segment \(seg.index) size \(box.width)x\(box.height), expected \(seg.width)x\(seg.height)")
+                        if seg.belowCenter == true {
+                            expect(box.centerY > Double(restacked.height) / 2.0 + 2.0,
+                                   "\(page.name): segment \(seg.index) centerY \(box.centerY) not below center \(Double(restacked.height) / 2.0)")
+                        }
+                    }
+                }
+            }
+        }
+        if let first = enclosed.first {
+            expect(MangaTextCrops.enclosed(analysis, location: first) != nil, "\(page.name): no enclosed crop")
+        }
+    }
+    for item in fixture.tidy {
+        let output = MangaTextPolicy.tidy(item.input, language: language(item.language))
+        expect(output == item.output, "tidy \(item.input.debugDescription) → \(output.debugDescription), expected \(item.output.debugDescription)")
+    }
+    for item in fixture.plausible {
+        let verdict = MangaTextPolicy.isPlausible(
+            item.text, freeText: item.freeText, language: language(item.language),
+            encodableInShiftJIS: { String($0).data(using: .shiftJIS, allowLossyConversion: false) != nil }
+        )
+        expect(verdict == item.expected, "plausible \(item.text.debugDescription) (\(item.language), free \(item.freeText)) → \(verdict)")
+    }
+    for item in fixture.soundEffect {
+        let verdict = MangaTextPolicy.isSoundEffect(item.text, source: MangaTextSource(rawValue: item.source)!, language: .japanese)
+        expect(verdict == item.expected, "sound effect \(item.text) (\(item.source)) → \(verdict)")
+    }
+    for item in fixture.lookupForm {
+        let form = MangaTextPolicy.soundEffectLookupForm(item.text)
+        expect(form == item.expected, "lookup form \(item.text) → \(form), expected \(item.expected)")
+    }
+    for item in fixture.repairedSoundEffect {
+        let form = MangaTextPolicy.repairedSoundEffect(item.text)
+        expect(form == item.expected, "repaired \(item.text) → \(form), expected \(item.expected)")
+    }
+    for item in fixture.furniture {
+        let rect = MangaPixelRect(minX: item.bounds[0], minY: item.bounds[1], maxX: item.bounds[2], maxY: item.bounds[3])
+        let verdict = MangaTextPolicy.isPageFurniture(item.text, bounds: rect, pageWidth: item.width, pageHeight: item.height)
+        expect(verdict == item.expected, "furniture \(item.text) \(item.bounds) → \(verdict)")
+    }
+    for item in fixture.readingOrder {
+        let rects = item.rects.map { MangaPixelRect(minX: $0[0], minY: $0[1], maxX: $0[2], maxY: $0[3]) }
+        let order = MangaTextPolicy.readingOrder(rects, rightToLeft: item.rightToLeft)
+        expect(order == item.expected, "reading order \(item.rects) rtl \(item.rightToLeft) → \(order), expected \(item.expected)")
+    }
+    for item in fixture.context {
+        let context = MangaTextPolicy.context(around: item.index, texts: item.texts.map { $0 })
+        expect(context == item.expected, "context \(item.texts) @\(item.index) → \(context.debugDescription)")
+    }
+    expect(MangaTextPolicy.prefersDictionaryLookup("ドドド", isSoundEffect: true, language: .japanese) == true, "bare sfx prefers dictionary")
+    expect(MangaTextPolicy.prefersDictionaryLookup("シャコーン", isSoundEffect: false, language: .japanese) == true, "enclosed katakana sfx prefers dictionary")
+    expect(MangaTextPolicy.prefersDictionaryLookup("コーヒー！！", isSoundEffect: false, language: .japanese) == false, "loanword without sfx pattern does not force dictionary")
+    expect(MangaTextPolicy.prefersDictionaryLookup("先生、急患です！", isSoundEffect: false, language: .japanese) == false, "sentence dialogue does not prefer dictionary")
+    expect(MangaTextPolicy.prefersDictionaryLookup("BOOM!", isSoundEffect: true, language: .english) == false, "english sfx uses translation")
+}
+
+private func runMobi(_ fixture: MobiFixture) {
+    for file in fixture.files {
+        let data = Data(base64Encoded: file.base64)!
+        do {
+            let comic = try MobiComicExtractor.extract(data)
+            expect(file.expected.error == nil, "\(file.name): read, expected \(file.expected.error ?? "")")
+            if let pages = file.expected.pages { expect(comic.pages.map(\.record) == pages, "\(file.name): pages \(comic.pages.map(\.record)), expected \(pages)") }
+            if let types = file.expected.types { expect(comic.pages.map(\.type.rawValue) == types, "\(file.name): types \(comic.pages.map(\.type.rawValue))") }
+            if let fromText = file.expected.orderFromText { expect(comic.orderFromText == fromText, "\(file.name): order from text \(comic.orderFromText)") }
+            expect(comic.rightToLeft == file.expected.rightToLeft, "\(file.name): rtl \(String(describing: comic.rightToLeft))")
+            expect(comic.title == file.expected.title, "\(file.name): title \(String(describing: comic.title))")
+            expect(comic.author == file.expected.author, "\(file.name): author \(String(describing: comic.author))")
+            expect(comic.language == file.expected.language, "\(file.name): language \(String(describing: comic.language))")
+            if let first = comic.pages.first {
+                let image = try MobiComicExtractor.imageData(data, page: first)
+                expect(MobiComicExtractor.imageType(image, 0 ..< image.count) == first.type, "\(file.name): first image bytes")
+            }
+        } catch let failure as MobiComicExtractor.Failure {
+            expect("\(failure)" == file.expected.error, "\(file.name): failed with \(failure), expected \(file.expected.error ?? "success")")
+        } catch {
+            expect(false, "\(file.name): unexpected error \(error)")
+        }
+    }
+    for item in fixture.palmdoc {
+        let output = MobiComicExtractor.palmDOCDecompress([UInt8](Data(base64Encoded: item.input)!))
+        expect(Data(output) == Data(base64Encoded: item.output)!, "palmdoc \(item.input) → \(String(decoding: output, as: UTF8.self))")
+    }
+    for item in fixture.trailing {
+        let size = MobiComicExtractor.trailingEntriesSize([UInt8](Data(base64Encoded: item.record)!), flags: item.flags)
+        expect(size == item.size, "trailing flags \(item.flags) → \(size), expected \(item.size)")
+    }
+}
+
+@main
+private enum MangaTextTests {
+    static func main() throws {
+        let decoder = JSONDecoder()
+        let manga = try decoder.decode(MangaFixture.self, from: Data(contentsOf: URL(fileURLWithPath: "shared/parity/manga_text.json")))
+        let mobi = try decoder.decode(MobiFixture.self, from: Data(contentsOf: URL(fileURLWithPath: "shared/parity/mobi_comic.json")))
+        runManga(manga)
+        runMobi(mobi)
+        if failures > 0 {
+            print("manga-text: \(failures) of \(checks) checks failed")
+            exit(1)
+        }
+        print("manga-text: all \(checks) checks passed")
+    }
+}

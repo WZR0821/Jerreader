@@ -41,12 +41,15 @@ class ImmutablePublicationStore(
                 "application/pdf" -> "pdf"
                 "application/vnd.openxmlformats-officedocument.wordprocessingml.document" -> "docx"
                 "text/plain" -> "txt"
+                "application/vnd.amazon.mobi8-ebook" -> "azw3"
+                "application/x-mobipocket-ebook" -> "mobi"
+                "application/vnd.comicbook+zip", "application/x-cbz" -> "cbz"
                 else -> null
             }
             if (inferredExtension != null) displayName = "$displayName.$inferredExtension"
         }
         val format = requireNotNull(BookFormat.fromFileName(displayName)) {
-            "仅支持 EPUB、PDF、DOCX 和 TXT。"
+            "仅支持 EPUB、PDF、DOCX、TXT 和 AZW3、MOBI、CBZ 漫画。"
         }
 
         stagingDirectory.apply {
@@ -101,6 +104,50 @@ class ImmutablePublicationStore(
         }
     }
 
+    /**
+     * A file Jerreader made from the picked one (2.2.0: a comic's CBZ of its
+     * pages), staged like a picked file. [write] fills the file it is given.
+     */
+    fun stageGeneratedFile(displayName: String, extension: String, write: (File) -> Unit): StagedPublication {
+        stagingDirectory.apply {
+            check(exists() || mkdirs()) { "无法创建出版物目录。" }
+        }
+        val stagedFile = File(stagingDirectory, "${UUID.randomUUID()}.$extension.part")
+        try {
+            write(stagedFile)
+            check(stagedFile.setReadOnly()) { "无法将生成的副本设为只读。" }
+            return StagedPublication(
+                displayName = displayName,
+                file = stagedFile,
+                snapshot = PublicationIntegrity.capture(stagedFile)
+            )
+        } catch (error: Throwable) {
+            stagedFile.setWritable(true)
+            stagedFile.delete()
+            throw error
+        }
+    }
+
+    suspend fun stageGeneratedFileAsync(displayName: String, extension: String, write: suspend (File) -> Unit): StagedPublication {
+        stagingDirectory.apply {
+            check(exists() || mkdirs()) { "无法创建出版物目录。" }
+        }
+        val stagedFile = File(stagingDirectory, "${UUID.randomUUID()}.$extension.part")
+        try {
+            write(stagedFile)
+            check(stagedFile.setReadOnly()) { "无法将生成的副本设为只读。" }
+            return StagedPublication(
+                displayName = displayName,
+                file = stagedFile,
+                snapshot = PublicationIntegrity.capture(stagedFile)
+            )
+        } catch (error: Throwable) {
+            stagedFile.setWritable(true)
+            stagedFile.delete()
+            throw error
+        }
+    }
+
     fun commit(staged: StagedPublication, id: String): StoredPublication {
         publicationsDirectory.apply {
             check(exists() || mkdirs()) { "无法创建出版物目录。" }
@@ -112,8 +159,8 @@ class ImmutablePublicationStore(
             .substringBeforeLast(".part")
             .substringAfterLast('.')
             .lowercase()
-        require(storedExtension == "epub" || storedExtension == "pdf") {
-            "只有 EPUB 或 PDF 可进入书架。"
+        require(storedExtension == "epub" || storedExtension == "pdf" || storedExtension == "cbz") {
+            "只有 EPUB、PDF 或漫画 CBZ 可进入书架。"
         }
         val destination = File(publicationsDirectory, "$id.$storedExtension")
         check(!destination.exists()) { "出版物目标已存在。" }

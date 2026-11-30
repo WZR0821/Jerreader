@@ -279,7 +279,11 @@ fun ReaderBottomChrome(
     onInteraction: () -> Unit = {},
     onScrubbingChanged: (Boolean) -> Unit = {},
     /** 本章还剩约 N 分钟 under the progress row (2.1.0 §9); null takes no room. */
-    chapterEstimate: String? = null
+    chapterEstimate: String? = null,
+    /** False on comics where tapping a balloon always reads and translates. */
+    showQuickTranslationToggle: Boolean = true,
+    leftPageLabel: String = "上一页",
+    rightPageLabel: String = "下一页"
 ) {
     var scrubbedProgress by remember { mutableStateOf<Double?>(null) }
     var scrubStart by remember { mutableStateOf<Double?>(null) }
@@ -384,22 +388,24 @@ fun ReaderBottomChrome(
                 }
                 ReaderPageButton(
                     icon = JerreaderIcon.CHEVRON_LEFT,
-                    label = "上一页",
+                    label = leftPageLabel,
                     onClick = {
                         onInteraction()
                         onPreviousPage()
                     }
                 )
-                ReaderTranslateToggle(
-                    isOn = isQuickTranslationEnabled,
-                    onClick = {
-                        onInteraction()
-                        onToggleQuickTranslation()
-                    }
-                )
+                if (showQuickTranslationToggle) {
+                    ReaderTranslateToggle(
+                        isOn = isQuickTranslationEnabled,
+                        onClick = {
+                            onInteraction()
+                            onToggleQuickTranslation()
+                        }
+                    )
+                }
                 ReaderPageButton(
                     icon = JerreaderIcon.CHEVRON_RIGHT,
-                    label = "下一页",
+                    label = rightPageLabel,
                     onClick = {
                         onInteraction()
                         onNextPage()

@@ -21,6 +21,9 @@
 				<string>com.adobe.pdf</string>
 				<string>org.openxmlformats.wordprocessingml.document</string>
 				<string>public.plain-text</string>
+				<string>com.jerreader.comic.azw3</string>
+				<string>com.jerreader.comic.mobi</string>
+				<string>com.jerreader.comic.cbz</string>
 			</array>
 		</dict>
 	</array>
@@ -84,6 +87,63 @@
 				</array>
 				<key>public.mime-type</key>
 				<string>application/epub+zip</string>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>AZW3 电子书</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.jerreader.comic.azw3</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>azw3</string>
+				</array>
+				<key>public.mime-type</key>
+				<string>application/vnd.amazon.mobi8-ebook</string>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>MOBI 电子书</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.jerreader.comic.mobi</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>mobi</string>
+				</array>
+				<key>public.mime-type</key>
+				<string>application/x-mobipocket-ebook</string>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.zip-archive</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>CBZ 漫画</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.jerreader.comic.cbz</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>cbz</string>
+				</array>
+				<key>public.mime-type</key>
+				<string>application/vnd.comicbook+zip</string>
 			</dict>
 		</dict>
 	</array>

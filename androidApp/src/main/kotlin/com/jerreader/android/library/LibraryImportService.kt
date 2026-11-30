@@ -22,12 +22,16 @@ class LibraryImportService(
     private val store: ImmutablePublicationStore,
     private val readium: ReadiumEnvironment,
     private val repository: LibraryRepository,
+    private val comicStates: com.jerreader.android.comic.ComicBookStateStore,
     private val converter: DocumentToEpubConverter = DocumentToEpubConverter(),
     private val now: () -> Long = System::currentTimeMillis
 ) {
+    private val comics = ComicImporter(store, readium, repository, comicStates, now)
+
     suspend fun importEpub(source: Uri): LibraryImportOutcome = importPublication(source)
 
-    suspend fun importPublication(source: Uri): LibraryImportOutcome = withContext(Dispatchers.IO) {
+    /** @param asComic 漫画 was chosen in the import sheet: an EPUB or PDF is read as a comic (2.2.0). */
+    suspend fun importPublication(source: Uri, asComic: Boolean = false): LibraryImportOutcome = withContext(Dispatchers.IO) {
         val importContext = currentCoroutineContext()
         var staged = store.copyToStaging(source) { importContext.ensureActive() }
         val sourceFormat = BookFormat.fromFileName(staged.displayName)
@@ -36,6 +40,15 @@ class LibraryImportService(
         repository.bookWithSourceFingerprint(sourceFingerprint)?.let { existing ->
             store.discard(staged)
             return@withContext LibraryImportOutcome.AlreadyImported(existing)
+        }
+
+        // AZW3, MOBI and CBZ are comics; an EPUB of one picture a page is one
+        // whichever way it was chosen, as on iOS.
+        val isComic = sourceFormat.isComicFile ||
+            (asComic && (sourceFormat == BookFormat.EPUB || sourceFormat == BookFormat.PDF)) ||
+            (sourceFormat == BookFormat.EPUB && comics.isImageComicEpub(staged.file))
+        if (isComic) {
+            return@withContext comics.import(staged, sourceFormat, sourceFingerprint)
         }
 
         if (sourceFormat == BookFormat.DOCX || sourceFormat == BookFormat.TXT) {
@@ -136,5 +149,9 @@ sealed class LibraryImportException(message: String) : Exception(message) {
     data object InvalidDocument : LibraryImportException("DOCX 文档已损坏或无法读取。")
     data object EmptyDocument : LibraryImportException("文档中没有可阅读的正文。")
     data object RestrictedPublication : LibraryImportException("该出版物受保护，Jerreader 不会尝试绕过 DRM。")
-    data object UnsupportedFormat : LibraryImportException("仅支持 EPUB、PDF、DOCX 和 TXT。")
+    data object UnsupportedFormat : LibraryImportException("仅支持 EPUB、PDF、DOCX、TXT，以及 AZW3、MOBI、CBZ 漫画。")
+    // 2.2.0 comics, in iOS `BookImportError`'s words.
+    data object NotImageComic : LibraryImportException("这本 EPUB 不是一页一张图的漫画。文字书请选“EPUB”导入。")
+    data object TextMobiUnsupported : LibraryImportException("这本 AZW3/MOBI 是文字书。Jerreader 目前只把 AZW3/MOBI 当漫画导入；文字书请先转换成 EPUB。")
+    data object InvalidComic : LibraryImportException("这本漫画无法读取，文件可能已经损坏或里面没有图片。")
 }

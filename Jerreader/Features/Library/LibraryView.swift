@@ -215,7 +215,9 @@ struct LibraryView: View {
         .sheet(isPresented: $isShowingImportOptions) {
             BookImportOptionsView(
                 isImporting: isImporting,
-                onImporterResult: handleImporterResult
+                onImporterResult: { result, asComic in
+                    handleImporterResult(result, asComic: asComic)
+                }
             )
             // Full height from the start: the format grid comes first, and at
             // the medium detent it pushed the "选择文档" button below the fold.
@@ -496,13 +498,14 @@ struct LibraryView: View {
         .accessibilityElement(children: .combine)
     }
 
-    private func handleImporterResult(_ result: Result<[URL], Error>) {
+    /// - Parameter asComic: 漫画 was chosen in the import sheet (2.2.0).
+    private func handleImporterResult(_ result: Result<[URL], Error>, asComic: Bool) {
         isShowingImportOptions = false
 
         switch result {
         case let .success(urls):
             guard let url = urls.first else { return }
-            Task { await importBook(from: url, opensAfterImport: true) }
+            Task { await importBook(from: url, opensAfterImport: true, asComic: asComic) }
         case let .failure(error):
             if (error as NSError).code != NSUserCancelledError {
                 alert = LibraryAlert(
@@ -603,7 +606,7 @@ struct LibraryView: View {
 #endif
 
     @MainActor
-    private func importBook(from url: URL, opensAfterImport: Bool = false) async {
+    private func importBook(from url: URL, opensAfterImport: Bool = false, asComic: Bool = false) async {
         guard !isImporting else { return }
         isImporting = true
         defer { isImporting = false }
@@ -611,7 +614,8 @@ struct LibraryView: View {
         do {
             let imported = try await importer.importBook(
                 from: url,
-                existingFingerprints: Set(books.map(\.fileFingerprint))
+                existingFingerprints: Set(books.map(\.fileFingerprint)),
+                asComic: asComic
             )
             let appearance = ReaderAppearanceDefaults.current()
             let record = BookRecord(
@@ -638,6 +642,10 @@ struct LibraryView: View {
                     appearance: appearance
                 )
             )
+            // A comic's page direction as its file declared it (2.2.0).
+            if let direction = imported.comicDirection {
+                record.readerDetectedPublicationLayout = direction.rawValue
+            }
             modelContext.insert(record)
 
             do {
@@ -736,6 +744,8 @@ struct LibraryView: View {
             )
             modelContext.delete(book)
             try modelContext.save()
+            // What the reader taught Jerreader about a comic (2.2.0).
+            ComicBookStateStore.shared.remove(bookID)
         } catch {
             modelContext.rollback()
             alert = LibraryAlert(
@@ -823,10 +833,13 @@ private struct BookManagementView: View {
     @State private var pendingCoverImage: UIImage?
     @State private var isSaving = false
     @State private var alert: LibraryAlert?
+    /// A PDF read page by page as a comic (2.2.0).
+    @State private var readsAsComic: Bool
 
     init(book: BookRecord, existingFolders: [String]) {
         self.book = book
         self.existingFolders = existingFolders
+        _readsAsComic = State(initialValue: book.format == .comic)
         _title = State(initialValue: book.title)
         _author = State(initialValue: book.author)
         _languageCode = State(initialValue: book.language ?? "")
@@ -876,6 +889,10 @@ private struct BookManagementView: View {
                     }
                     TextField("系列（可选）", text: $series)
                     LabeledContent("格式", value: book.format.displayName)
+                    if isPDFFile {
+                        Toggle("按漫画阅读", isOn: $readsAsComic)
+                            .accessibilityHint("一页一张图地翻页，点对白就在本机识字翻译")
+                    }
                     LabeledContent("阅读进度", value: book.progressText)
                     LabeledContent("累计阅读", value: book.totalReadingSeconds.readerDurationText)
                 }
@@ -968,6 +985,11 @@ private struct BookManagementView: View {
         }
     }
 
+    /// The library copy is a PDF: it can be read as a PDF or as a comic.
+    private var isPDFFile: Bool {
+        book.localFileName.lowercased().hasSuffix(".pdf")
+    }
+
     private func save() {
         let normalizedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !normalizedTitle.isEmpty else { return }
@@ -995,6 +1017,13 @@ private struct BookManagementView: View {
                 )
                 if let newlyStoredCover {
                     book.coverFileName = newlyStoredCover
+                }
+                if isPDFFile, readsAsComic != (book.format == .comic) {
+                    book.format = readsAsComic ? .comic : .pdf
+                    if readsAsComic, ComicReadingDirection(rawValue: book.readerDetectedPublicationLayout) == nil {
+                        book.readerDetectedPublicationLayout =
+                            ComicReadingDirection.fallback(language: book.language).rawValue
+                    }
                 }
                 try modelContext.save()
 
@@ -1318,7 +1347,8 @@ private struct BookImportOptionsView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let isImporting: Bool
-    let onImporterResult: (Result<[URL], Error>) -> Void
+    /// The picker's result, and whether 漫画 was the chosen format.
+    let onImporterResult: (Result<[URL], Error>, Bool) -> Void
 
     @State private var isShowingFileImporter = false
     @State private var selectedFormat: BookImportFormatFilter = .all
@@ -1327,7 +1357,7 @@ private struct BookImportOptionsView: View {
         switch selectedFormat {
         case .all:
             return BookImportFormatFilter.specificCases.flatMap(\.allowedContentTypes)
-        case .epub, .pdf, .docx, .text:
+        case .epub, .pdf, .docx, .text, .comic:
             return selectedFormat.allowedContentTypes
         }
     }
@@ -1415,7 +1445,7 @@ private struct BookImportOptionsView: View {
                         icon: "EXTERNAL_DRIVE"
                     )
 
-                    JerreaderLabel(title: "支持 EPUB、PDF、DOCX 和 TXT；扫描 PDF 可按需使用本机 OCR。不支持受 DRM 保护的书籍、旧式 .doc 或整本上传翻译。", icon: "INFO", size: 13)
+                    JerreaderLabel(title: "支持 EPUB、PDF、DOCX 和 TXT；扫描 PDF 可按需使用本机 OCR。漫画支持 AZW3、MOBI、CBZ，以及一页一张图的 EPUB 和 PDF（选“漫画”导入）。不支持受 DRM 保护的书籍、旧式 .doc 或整本上传翻译。", icon: "INFO", size: 13)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1444,7 +1474,7 @@ private struct BookImportOptionsView: View {
             CopyingDocumentPicker(contentTypes: allowedContentTypes) { result in
                 isShowingFileImporter = false
                 dismiss()
-                onImporterResult(result)
+                onImporterResult(result, selectedFormat == .comic)
             }
             .ignoresSafeArea()
         }
@@ -1581,10 +1611,12 @@ private enum BookImportFormatFilter: String, CaseIterable, Identifiable {
     case pdf
     case docx
     case text
+    /// 漫画 (2.2.0): AZW3, MOBI and CBZ, and EPUB or PDF read as a comic.
+    case comic
 
     var id: Self { self }
 
-    static let specificCases: [Self] = [.epub, .pdf, .docx, .text]
+    static let specificCases: [Self] = [.epub, .pdf, .docx, .text, .comic]
 
     var title: String {
         switch self {
@@ -1593,6 +1625,7 @@ private enum BookImportFormatFilter: String, CaseIterable, Identifiable {
         case .pdf: return "PDF"
         case .docx: return "Word"
         case .text: return "TXT"
+        case .comic: return "漫画"
         }
     }
 
@@ -1604,6 +1637,7 @@ private enum BookImportFormatFilter: String, CaseIterable, Identifiable {
         case .pdf: return "DOC_PDF"
         case .docx: return "DOC_WORD"
         case .text: return "DOC_PLAIN"
+        case .comic: return "PHOTO_FILLED"
         }
     }
 
@@ -1619,15 +1653,27 @@ private enum BookImportFormatFilter: String, CaseIterable, Identifiable {
             return [UTType(filenameExtension: "docx") ?? .data]
         case .text:
             return [.plainText]
+        case .comic:
+            // An EPUB or PDF chosen here is read as a comic (2.2.0).
+            return ["azw3", "mobi", "cbz"].compactMap { UTType(filenameExtension: $0, conformingTo: .data) }
+                + [UTType(filenameExtension: "epub") ?? .data, .pdf]
         }
     }
 
     var filePickerTitle: String {
-        self == .all ? "文档" : " \(title) 文件"
+        switch self {
+        case .all: return "文档"
+        case .comic: return "\(title)文件"
+        default: return " \(title) 文件"
+        }
     }
 
     var filePickerDescription: String {
-        self == .all ? "支持的四种格式" : "\(title) 文件"
+        switch self {
+        case .all: return "支持的格式"
+        case .comic: return "AZW3、MOBI、CBZ、EPUB 或 PDF 漫画"
+        default: return "\(title) 文件"
+        }
     }
 
     var accessibilityTitle: String {

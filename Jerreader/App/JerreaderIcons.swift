@@ -1205,6 +1205,40 @@ enum JerreaderIconImage {
             for name in ["PHOTO", "photo"] { result[name] = image }
         }
         do {
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { _ in
+                UIColor.black.setFill()
+                let p = UIBezierPath()
+                p.usesEvenOddFillRule = true
+                // Outer rounded frame (3,4)-(21,20)
+                p.move(to: CGPoint(x: 6, y: 4))
+                p.addLine(to: CGPoint(x: 18, y: 4))
+                p.addQuadCurve(to: CGPoint(x: 21, y: 7), controlPoint: CGPoint(x: 21, y: 4))
+                p.addLine(to: CGPoint(x: 21, y: 17))
+                p.addQuadCurve(to: CGPoint(x: 18, y: 20), controlPoint: CGPoint(x: 21, y: 20))
+                p.addLine(to: CGPoint(x: 6, y: 20))
+                p.addQuadCurve(to: CGPoint(x: 3, y: 17), controlPoint: CGPoint(x: 3, y: 20))
+                p.addLine(to: CGPoint(x: 3, y: 7))
+                p.addQuadCurve(to: CGPoint(x: 6, y: 4), controlPoint: CGPoint(x: 3, y: 4))
+                p.close()
+                // Cut-out sun circle
+                p.move(to: CGPoint(x: 17.3, y: 8.5))
+                p.addCurve(to: CGPoint(x: 15.5, y: 10.3), controlPoint1: CGPoint(x: 17.3, y: 9.5), controlPoint2: CGPoint(x: 16.5, y: 10.3))
+                p.addCurve(to: CGPoint(x: 13.7, y: 8.5), controlPoint1: CGPoint(x: 14.5, y: 10.3), controlPoint2: CGPoint(x: 13.7, y: 9.5))
+                p.addCurve(to: CGPoint(x: 15.5, y: 6.7), controlPoint1: CGPoint(x: 13.7, y: 7.5), controlPoint2: CGPoint(x: 14.5, y: 6.7))
+                p.addCurve(to: CGPoint(x: 17.3, y: 8.5), controlPoint1: CGPoint(x: 16.5, y: 6.7), controlPoint2: CGPoint(x: 17.3, y: 7.5))
+                p.close()
+                // Cut-out mountain range
+                p.move(to: CGPoint(x: 4.8, y: 18))
+                p.addLine(to: CGPoint(x: 9.5, y: 12))
+                p.addLine(to: CGPoint(x: 13.8, y: 16.2))
+                p.addLine(to: CGPoint(x: 16.6, y: 13.3))
+                p.addLine(to: CGPoint(x: 19.4, y: 18))
+                p.close()
+                p.fill()
+            }.withRenderingMode(.alwaysTemplate)
+            for name in ["PHOTO_FILLED", "photo.fill"] { result[name] = image }
+        }
+        do {
             let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { context in
                 UIColor.black.setStroke(); UIColor.black.setFill()
                 do {

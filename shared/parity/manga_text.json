@@ -1,0 +1,303 @@
+{
+  "note": "Comic text rules (2.2.0), run by iOS host-test manga-text and Android MangaTextParityTest. Pages are drawn from the shapes in order on a grey canvas: rect fills a box, frame draws its outline, ellipse fills one, ellipseRing draws an outline `thickness` wide (pixel centres, (dx/rx)^2+(dy/ry)^2 <= 1 and > 1 for the radii less the thickness), dots puts 2x2 squares every `spacing` pixels. Coordinates are inclusive pixels, origin top-left.",
+  "pages": [
+    {
+      "name": "vertical balloon with furigana to the right of each column",
+      "width": 400, "height": 400, "background": 255,
+      "shapes": [
+        {"kind": "ellipseRing", "cx": 150, "cy": 128, "rx": 50, "ry": 70, "thickness": 3, "value": 0},
+        {"kind": "frame", "x": 158, "y": 95, "w": 14, "h": 14, "thickness": 2, "value": 0},
+        {"kind": "frame", "x": 158, "y": 113, "w": 14, "h": 14, "thickness": 2, "value": 0},
+        {"kind": "frame", "x": 158, "y": 131, "w": 14, "h": 14, "thickness": 2, "value": 0},
+        {"kind": "frame", "x": 158, "y": 149, "w": 14, "h": 14, "thickness": 2, "value": 0},
+        {"kind": "frame", "x": 128, "y": 95, "w": 14, "h": 14, "thickness": 2, "value": 0},
+        {"kind": "frame", "x": 128, "y": 113, "w": 14, "h": 14, "thickness": 2, "value": 0},
+        {"kind": "frame", "x": 128, "y": 131, "w": 14, "h": 14, "thickness": 2, "value": 0},
+        {"kind": "frame", "x": 128, "y": 149, "w": 14, "h": 14, "thickness": 2, "value": 0},
+        {"kind": "rect", "x": 175, "y": 97, "w": 4, "h": 4, "value": 0},
+        {"kind": "rect", "x": 175, "y": 103, "w": 4, "h": 4, "value": 0},
+        {"kind": "rect", "x": 145, "y": 115, "w": 4, "h": 4, "value": 0},
+        {"kind": "rect", "x": 145, "y": 121, "w": 4, "h": 4, "value": 0}
+      ],
+      "taps": [
+        {"x": 150, "y": 128, "expected": {"source": "enclosed", "inverted": false, "vertical": true, "lines": 2, "glyphSize": 14, "furigana": 4, "glyphs": 8, "textBounds": [128, 95, 171, 162]}},
+        {"x": 300, "y": 330, "expected": {"source": "nothing"}}
+      ],
+      "enclosedCount": 1,
+      "restackedWidthAtLeast": 100
+    },
+    {
+      "name": "a face is background, not a balloon",
+      "width": 400, "height": 400, "background": 255,
+      "shapes": [
+        {"kind": "ellipseRing", "cx": 200, "cy": 200, "rx": 60, "ry": 60, "thickness": 3, "value": 0},
+        {"kind": "frame", "x": 165, "y": 165, "w": 70, "h": 70, "thickness": 1, "value": 0}
+      ],
+      "taps": [
+        {"x": 200, "y": 200, "expected": {"source": "nothing"}},
+        {"x": 150, "y": 200, "expected": {"source": "nothing"}}
+      ],
+      "enclosedCount": 0
+    },
+    {
+      "name": "free lettering grows from the glyph under the finger; screentone stays out",
+      "width": 400, "height": 400, "background": 255,
+      "shapes": [
+        {"kind": "frame", "x": 100, "y": 200, "w": 20, "h": 20, "thickness": 3, "value": 0},
+        {"kind": "frame", "x": 124, "y": 200, "w": 20, "h": 20, "thickness": 3, "value": 0},
+        {"kind": "frame", "x": 148, "y": 200, "w": 16, "h": 20, "thickness": 3, "value": 0},
+        {"kind": "dots", "x": 250, "y": 250, "w": 100, "h": 100, "spacing": 5, "value": 0}
+      ],
+      "taps": [
+        {"x": 110, "y": 210, "expected": {"source": "freeText", "inverted": false, "vertical": false, "lines": 1, "glyphs": 3, "textBounds": [100, 200, 163, 219]}},
+        {"x": 300, "y": 300, "expected": {"source": "nothing"}}
+      ],
+      "enclosedCount": 0
+    },
+    {
+      "name": "white lettering on black is read on the inverted page",
+      "width": 400, "height": 400, "background": 255,
+      "shapes": [
+        {"kind": "rect", "x": 100, "y": 100, "w": 200, "h": 120, "value": 0},
+        {"kind": "frame", "x": 180, "y": 120, "w": 16, "h": 16, "thickness": 2, "value": 255},
+        {"kind": "frame", "x": 180, "y": 140, "w": 16, "h": 16, "thickness": 2, "value": 255},
+        {"kind": "frame", "x": 180, "y": 160, "w": 16, "h": 16, "thickness": 2, "value": 255}
+      ],
+      "taps": [
+        {"x": 188, "y": 148, "expected": {"source": "freeText", "inverted": true, "vertical": true, "lines": 1, "glyphs": 3, "textBounds": [180, 120, 195, 175]}}
+      ],
+      "enclosedCount": 0
+    },
+    {
+      "name": "horizontal caption box with a reading above the row",
+      "width": 400, "height": 400, "background": 255,
+      "shapes": [
+        {"kind": "frame", "x": 40, "y": 40, "w": 160, "h": 50, "thickness": 3, "value": 0},
+        {"kind": "frame", "x": 60, "y": 59, "w": 12, "h": 12, "thickness": 2, "value": 0},
+        {"kind": "frame", "x": 76, "y": 59, "w": 12, "h": 12, "thickness": 2, "value": 0},
+        {"kind": "frame", "x": 92, "y": 59, "w": 12, "h": 12, "thickness": 2, "value": 0},
+        {"kind": "frame", "x": 108, "y": 59, "w": 12, "h": 12, "thickness": 2, "value": 0},
+        {"kind": "rect", "x": 64, "y": 52, "w": 3, "h": 3, "value": 0}
+      ],
+      "taps": [
+        {"x": 150, "y": 52, "expected": {"source": "enclosed", "inverted": false, "vertical": false, "lines": 1, "glyphSize": 12, "furigana": 1, "glyphs": 4, "textBounds": [60, 59, 119, 70]}}
+      ],
+      "manual": [
+        {"rect": [55, 50, 125, 75], "expected": {"source": "manual", "glyphs": 4, "furigana": 1}}
+      ],
+      "enclosedCount": 1
+    },
+    {
+      "name": "english vertical oval balloon stays horizontal",
+      "language": "english",
+      "width": 400, "height": 400, "background": 255,
+      "shapes": [
+        {"kind": "ellipseRing", "cx": 150, "cy": 150, "rx": 45, "ry": 75, "thickness": 3, "value": 0},
+        {"kind": "frame", "x": 126, "y": 102, "w": 18, "h": 14, "thickness": 2, "value": 0},
+        {"kind": "frame", "x": 150, "y": 102, "w": 18, "h": 14, "thickness": 2, "value": 0},
+        {"kind": "frame", "x": 126, "y": 124, "w": 18, "h": 14, "thickness": 2, "value": 0},
+        {"kind": "frame", "x": 150, "y": 124, "w": 18, "h": 14, "thickness": 2, "value": 0},
+        {"kind": "frame", "x": 126, "y": 146, "w": 18, "h": 14, "thickness": 2, "value": 0},
+        {"kind": "frame", "x": 150, "y": 146, "w": 18, "h": 14, "thickness": 2, "value": 0},
+        {"kind": "frame", "x": 126, "y": 168, "w": 18, "h": 14, "thickness": 2, "value": 0},
+        {"kind": "frame", "x": 150, "y": 168, "w": 18, "h": 14, "thickness": 2, "value": 0}
+      ],
+      "taps": [
+        {"x": 150, "y": 140, "expected": {"source": "enclosed", "inverted": false, "vertical": false, "lines": 4, "glyphs": 8, "furigana": 0}}
+      ],
+      "enclosedCount": 1
+    },
+    {
+      "name": "large close-up balloon over 10 percent of the page",
+      "width": 400, "height": 400, "background": 255,
+      "shapes": [
+        {"kind": "frame", "x": 80, "y": 80, "w": 180, "h": 160, "thickness": 4, "value": 0},
+        {"kind": "frame", "x": 186, "y": 104, "w": 20, "h": 20, "thickness": 3, "value": 0},
+        {"kind": "frame", "x": 186, "y": 132, "w": 20, "h": 20, "thickness": 3, "value": 0},
+        {"kind": "frame", "x": 186, "y": 160, "w": 20, "h": 20, "thickness": 3, "value": 0},
+        {"kind": "frame", "x": 186, "y": 188, "w": 20, "h": 20, "thickness": 3, "value": 0},
+        {"kind": "frame", "x": 140, "y": 104, "w": 20, "h": 20, "thickness": 3, "value": 0},
+        {"kind": "frame", "x": 140, "y": 132, "w": 20, "h": 20, "thickness": 3, "value": 0},
+        {"kind": "frame", "x": 140, "y": 160, "w": 20, "h": 20, "thickness": 3, "value": 0},
+        {"kind": "frame", "x": 140, "y": 188, "w": 20, "h": 20, "thickness": 3, "value": 0}
+      ],
+      "taps": [
+        {"x": 170, "y": 150, "expected": {"source": "enclosed", "inverted": false, "vertical": true, "lines": 2, "glyphs": 8, "textBounds": [140, 104, 205, 207]}}
+      ],
+      "enclosedCount": 1
+    },
+    {
+      "name": "slightly open balloon closes on tap",
+      "width": 400, "height": 400, "background": 255,
+      "shapes": [
+        {"kind": "ellipseRing", "cx": 180, "cy": 180, "rx": 55, "ry": 75, "thickness": 3, "value": 0},
+        {"kind": "rect", "x": 179, "y": 245, "w": 3, "h": 16, "value": 255},
+        {"kind": "frame", "x": 188, "y": 144, "w": 14, "h": 14, "thickness": 2, "value": 0},
+        {"kind": "frame", "x": 188, "y": 162, "w": 14, "h": 14, "thickness": 2, "value": 0},
+        {"kind": "frame", "x": 188, "y": 180, "w": 14, "h": 14, "thickness": 2, "value": 0},
+        {"kind": "frame", "x": 188, "y": 198, "w": 14, "h": 14, "thickness": 2, "value": 0},
+        {"kind": "frame", "x": 158, "y": 144, "w": 14, "h": 14, "thickness": 2, "value": 0},
+        {"kind": "frame", "x": 158, "y": 162, "w": 14, "h": 14, "thickness": 2, "value": 0},
+        {"kind": "frame", "x": 158, "y": 180, "w": 14, "h": 14, "thickness": 2, "value": 0},
+        {"kind": "frame", "x": 158, "y": 198, "w": 14, "h": 14, "thickness": 2, "value": 0}
+      ],
+      "taps": [
+        {"x": 180, "y": 180, "expected": {"source": "enclosed", "inverted": false, "vertical": true, "lines": 2, "glyphs": 8, "textBounds": [158, 144, 201, 211]}}
+      ],
+      "enclosedCount": 0
+    },
+    {
+      "name": "concave background cavity and tiny-dot cavity are rejected",
+      "width": 400, "height": 400, "background": 255,
+      "shapes": [
+        {"kind": "rect", "x": 30, "y": 30, "w": 150, "h": 150, "value": 0},
+        {"kind": "rect", "x": 40, "y": 40, "w": 36, "h": 130, "value": 255},
+        {"kind": "rect", "x": 40, "y": 134, "w": 130, "h": 36, "value": 255},
+        {"kind": "frame", "x": 50, "y": 55, "w": 12, "h": 12, "thickness": 2, "value": 0},
+        {"kind": "frame", "x": 50, "y": 75, "w": 12, "h": 12, "thickness": 2, "value": 0},
+        {"kind": "frame", "x": 50, "y": 95, "w": 12, "h": 12, "thickness": 2, "value": 0},
+        {"kind": "frame", "x": 50, "y": 115, "w": 12, "h": 12, "thickness": 2, "value": 0},
+        {"kind": "frame", "x": 230, "y": 60, "w": 120, "h": 120, "thickness": 3, "value": 0},
+        {"kind": "rect", "x": 255, "y": 85, "w": 5, "h": 5, "value": 0},
+        {"kind": "rect", "x": 275, "y": 85, "w": 5, "h": 5, "value": 0},
+        {"kind": "rect", "x": 295, "y": 85, "w": 5, "h": 5, "value": 0},
+        {"kind": "rect", "x": 255, "y": 115, "w": 5, "h": 5, "value": 0},
+        {"kind": "rect", "x": 275, "y": 115, "w": 5, "h": 5, "value": 0},
+        {"kind": "rect", "x": 295, "y": 115, "w": 5, "h": 5, "value": 0}
+      ],
+      "taps": [
+        {"x": 120, "y": 152, "expected": {"source": "nothing"}},
+        {"x": 290, "y": 100, "expected": {"source": "nothing"}}
+      ],
+      "enclosedCount": 0
+    },
+    {
+      "name": "bold black lettering on white does not invert on stroke tap",
+      "width": 400, "height": 400, "background": 255,
+      "shapes": [
+        {"kind": "frame", "x": 140, "y": 100, "w": 32, "h": 32, "thickness": 10, "value": 0},
+        {"kind": "frame", "x": 140, "y": 140, "w": 32, "h": 32, "thickness": 10, "value": 0},
+        {"kind": "frame", "x": 140, "y": 180, "w": 32, "h": 32, "thickness": 10, "value": 0}
+      ],
+      "taps": [
+        {"x": 145, "y": 156, "expected": {"source": "freeText", "inverted": false, "vertical": true, "lines": 1, "glyphs": 3, "textBounds": [140, 100, 171, 211]}}
+      ],
+      "enclosedCount": 0
+    },
+    {
+      "name": "free text joins across a full-width space but stops at a panel border",
+      "width": 400, "height": 400, "background": 255,
+      "shapes": [
+        {"kind": "frame", "x": 100, "y": 100, "w": 20, "h": 20, "thickness": 3, "value": 0},
+        {"kind": "frame", "x": 100, "y": 146, "w": 20, "h": 20, "thickness": 3, "value": 0},
+        {"kind": "frame", "x": 100, "y": 170, "w": 20, "h": 20, "thickness": 3, "value": 0},
+        {"kind": "rect", "x": 60, "y": 200, "w": 200, "h": 4, "value": 0},
+        {"kind": "frame", "x": 100, "y": 214, "w": 20, "h": 20, "thickness": 3, "value": 0}
+      ],
+      "taps": [
+        {"x": 110, "y": 110, "expected": {"source": "freeText", "inverted": false, "vertical": true, "lines": 1, "glyphs": 3, "textBounds": [100, 100, 119, 189]}}
+      ],
+      "enclosedCount": 0
+    },
+    {
+      "name": "restacked vertical aligns small kana low, keeps digit 1 upright, and preserves tall glyphs",
+      "width": 400, "height": 400, "background": 255,
+      "shapes": [
+        {"kind": "frame", "x": 100, "y": 50, "w": 112, "h": 220, "thickness": 3, "value": 0},
+        {"kind": "frame", "x": 168, "y": 68, "w": 24, "h": 24, "thickness": 3, "value": 0},
+        {"kind": "rect", "x": 177, "y": 102, "w": 6, "h": 20, "value": 0},
+        {"kind": "frame", "x": 174, "y": 132, "w": 12, "h": 12, "thickness": 2, "value": 0},
+        {"kind": "rect", "x": 178, "y": 156, "w": 4, "h": 24, "value": 0},
+        {"kind": "frame", "x": 168, "y": 190, "w": 24, "h": 24, "thickness": 3, "value": 0},
+        {"kind": "frame", "x": 168, "y": 224, "w": 24, "h": 24, "thickness": 3, "value": 0},
+        {"kind": "frame", "x": 124, "y": 68, "w": 24, "h": 24, "thickness": 3, "value": 0},
+        {"kind": "frame", "x": 124, "y": 102, "w": 24, "h": 24, "thickness": 3, "value": 0},
+        {"kind": "frame", "x": 124, "y": 136, "w": 24, "h": 24, "thickness": 3, "value": 0},
+        {"kind": "frame", "x": 127, "y": 170, "w": 18, "h": 38, "thickness": 3, "value": 0}
+      ],
+      "taps": [
+        {"x": 155, "y": 150, "expected": {"source": "enclosed", "inverted": false, "vertical": true, "lines": 2, "glyphSize": 24, "glyphs": 10}}
+      ],
+      "enclosedCount": 1,
+      "restacked": {
+        "minWidth": 180,
+        "minHeight": 66,
+        "segments": [
+          {"index": 1, "width": 6, "height": 20},
+          {"index": 2, "width": 12, "height": 12, "belowCenter": true},
+          {"index": 3, "width": 24, "height": 4},
+          {"index": 9, "width": 18, "height": 38}
+        ]
+      }
+    }
+  ],
+  "tidy": [
+    {"language": "japanese", "input": "昨日の\n夜…", "output": "昨日の夜…"},
+    {"language": "japanese", "input": "えっ!?", "output": "えっ！？"},
+    {"language": "japanese", "input": "（どうしよう・）", "output": "（どうしよう…）"},
+    {"language": "japanese", "input": "ドン・キホーテ", "output": "ドン・キホーテ"},
+    {"language": "japanese", "input": "そんな...", "output": "そんな…"},
+    {"language": "japanese", "input": "あ・・・", "output": "あ…"},
+    {"language": "japanese", "input": "逃げろ‼ 早く!", "output": "逃げろ！！早く！"},
+    {"language": "japanese", "input": "ま……………待って", "output": "ま……待って"},
+    {"language": "chinese", "input": "你好\n世界", "output": "你好世界"},
+    {"language": "english", "input": "HELLO THERE-\nWORLD\nAGAIN", "output": "HELLO THEREWORLD AGAIN"}
+  ],
+  "plausible": [
+    {"language": "japanese", "freeText": false, "text": "丝丝丝丝", "expected": false},
+    {"language": "japanese", "freeText": false, "text": "보고", "expected": false},
+    {"language": "japanese", "freeText": true, "text": "H", "expected": false},
+    {"language": "japanese", "freeText": false, "text": "H", "expected": true},
+    {"language": "japanese", "freeText": false, "text": "一一", "expected": false},
+    {"language": "japanese", "freeText": false, "text": "逃げろ！！早く！", "expected": true},
+    {"language": "japanese", "freeText": false, "text": "三日後——", "expected": true},
+    {"language": "japanese", "freeText": false, "text": "♥", "expected": false},
+    {"language": "japanese", "freeText": false, "text": "", "expected": false},
+    {"language": "chinese", "freeText": false, "text": "你好", "expected": true},
+    {"language": "chinese", "freeText": false, "text": "ー", "expected": false},
+    {"language": "english", "freeText": false, "text": "OK", "expected": true},
+    {"language": "english", "freeText": true, "text": "I", "expected": false}
+  ],
+  "soundEffect": [
+    {"text": "ドドドド", "source": "freeText", "expected": true},
+    {"text": "ガタッ", "source": "freeText", "expected": true},
+    {"text": "シーン", "source": "freeText", "expected": true},
+    {"text": "ちがうって…", "source": "freeText", "expected": false},
+    {"text": "どきどき", "source": "freeText", "expected": true},
+    {"text": "ぱっ", "source": "manual", "expected": true},
+    {"text": "えっ！？", "source": "enclosed", "expected": false},
+    {"text": "ドア", "source": "enclosed", "expected": false},
+    {"text": "昨日", "source": "freeText", "expected": false}
+  ],
+  "lookupForm": [
+    {"text": "ドドドド！", "expected": "ドド"},
+    {"text": "ガタガタ", "expected": "ガタガタ"},
+    {"text": "ガタガタガタ", "expected": "ガタガタ"},
+    {"text": "シーン", "expected": "シーン"},
+    {"text": "ゴゴゴゴゴ", "expected": "ゴゴ"},
+    {"text": "ドーーーン", "expected": "ドーン"}
+  ],
+  "repairedSoundEffect": [
+    {"text": "ガタツ", "expected": "ガタッ"},
+    {"text": "ビクツ！", "expected": "ビクッ！"},
+    {"text": "ツ", "expected": "ツ"},
+    {"text": "ドーナツ", "expected": "ドーナツ"},
+    {"text": "ガタッ", "expected": "ガタッ"}
+  ],
+  "furniture": [
+    {"text": "27", "bounds": [740, 2080, 775, 2120], "width": 1500, "height": 2150, "expected": true},
+    {"text": "27", "bounds": [700, 1000, 740, 1040], "width": 1500, "height": 2150, "expected": false},
+    {"text": "www.example.com", "bounds": [700, 1000, 900, 1040], "width": 1500, "height": 2150, "expected": true},
+    {"text": "そうだ", "bounds": [740, 2080, 775, 2120], "width": 1500, "height": 2150, "expected": false}
+  ],
+  "readingOrder": [
+    {"rects": [[200, 10, 260, 60], [20, 20, 80, 70], [100, 100, 160, 150]], "rightToLeft": true, "expected": [0, 1, 2]},
+    {"rects": [[200, 10, 260, 60], [20, 20, 80, 70], [100, 100, 160, 150]], "rightToLeft": false, "expected": [1, 0, 2]},
+    {"rects": [[100, 300, 160, 350], [100, 10, 160, 60]], "rightToLeft": true, "expected": [1, 0]}
+  ],
+  "context": [
+    {"texts": ["一", "二", "三", "四"], "index": 2, "expected": "一\n二\n三\n四"},
+    {"texts": ["一", "二", "三", "四"], "index": 0, "expected": "一\n二"},
+    {"texts": ["一"], "index": 0, "expected": null}
+  ]
+}

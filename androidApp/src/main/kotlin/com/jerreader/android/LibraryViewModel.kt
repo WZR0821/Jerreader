@@ -52,11 +52,12 @@ class LibraryViewModel(
 
     fun importEpub(source: Uri) = importPublication(source)
 
-    fun importPublication(source: Uri) {
+    /** @param asComic 漫画 was chosen in the import sheet (2.2.0). */
+    fun importPublication(source: Uri, asComic: Boolean = false) {
         if (operation.value.isImporting) return
         viewModelScope.launch {
             operation.value = LibraryOperationState(isImporting = true)
-            runCatching { importService.importPublication(source) }
+            runCatching { importService.importPublication(source, asComic) }
                 .onSuccess { outcome ->
                     operation.value = LibraryOperationState(
                         message = when (outcome) {
@@ -124,6 +125,12 @@ class LibraryViewModel(
                     message = error.message ?: "无法更新书籍信息。"
                 )
             }
+        }
+    }
+
+    fun updateSourceFormat(bookId: String, sourceFormat: String) {
+        viewModelScope.launch {
+            runCatching { repository.updateSourceFormat(bookId, sourceFormat) }
         }
     }
 

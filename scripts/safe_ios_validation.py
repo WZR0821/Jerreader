@@ -695,6 +695,11 @@ class Supervisor:
                                            "Jerreader/Core/Services/ReadingLens.swift",
                                            "Jerreader/Core/Services/ReadingActions.swift",
                                            learning + "ReadingProgressHints.swift"], "test_parity_fixtures"))
+        # Comic text (2.2.0): locating, crops and text rules, and MOBI/AZW3 page
+        # images, against shared/parity/manga_text.json and mobi_comic.json.
+        suites.append(("manga-text", ["Jerreader/Features/Reader/MangaTextGeometry.swift",
+                                      "Jerreader/Features/Reader/MangaTextPolicy.swift",
+                                      "Jerreader/Data/Services/MobiComicExtractor.swift"], "test_manga_text"))
         # Ruby-aware selection tiles: the reader's JavaScript runs in JavaScriptCore
         # against shared/parity/selection_tiles.json, the same cases as Android.
         suites.append(("selection-tiles", ["Jerreader/Features/Reader/ReaderSelectionTileScript.swift"],

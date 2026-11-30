@@ -376,10 +376,10 @@ struct EPUBReaderScreen: View {
             Spacer(minLength: 4)
 
             chromeButton(systemImage: "list.bullet") {
-                navigationSection = .contents
+                navigationSection = model.isComicBook ? .bookmarks : .contents
                 isShowingNavigation = true
             }
-            .accessibilityLabel("目录与阅读导航")
+            .accessibilityLabel(model.isComicBook ? "书签列表" : "目录与阅读导航")
 
             // Bookmarking is a one-tap, frequently repeated action and its
             // state is worth showing continuously; burying it in a menu
@@ -416,9 +416,11 @@ struct EPUBReaderScreen: View {
             .sensoryFeedback(.success, trigger: bookmarkAddedCount)
             .sensoryFeedback(.impact(weight: .light), trigger: bookmarkRemovedCount)
 
-            ReaderCompanionChromeButton(companion: model.companion, ringColor: readerBackground) {
-                model.noteChromeInteraction()
-                model.presentReadingCompanion()
+            if !model.isComicBook {
+                ReaderCompanionChromeButton(companion: model.companion, ringColor: readerBackground) {
+                    model.noteChromeInteraction()
+                    model.presentReadingCompanion()
+                }
             }
 
             chromeButton(systemImage: "textformat") {
@@ -507,9 +509,15 @@ struct EPUBReaderScreen: View {
                 }
 
                 pageButton(systemImage: "chevron.left") {
-                    model.goBackward()
+                    if model.isComicBook, model.comicReadingDirection == .rightToLeft {
+                        model.goForward()
+                    } else {
+                        model.goBackward()
+                    }
                 }
-                .accessibilityLabel("上一页")
+                .accessibilityLabel(
+                    model.isComicBook && model.comicReadingDirection == .rightToLeft ? "下一页" : "上一页"
+                )
 
                 if model.supportsQuickSentenceTranslation {
                     Button {
@@ -542,9 +550,15 @@ struct EPUBReaderScreen: View {
                 }
 
                 pageButton(systemImage: "chevron.right") {
-                    model.goForward()
+                    if model.isComicBook, model.comicReadingDirection == .rightToLeft {
+                        model.goBackward()
+                    } else {
+                        model.goForward()
+                    }
                 }
-                .accessibilityLabel("下一页")
+                .accessibilityLabel(
+                    model.isComicBook && model.comicReadingDirection == .rightToLeft ? "上一页" : "下一页"
+                )
 
                 if model.canGoToAdjacentChapter {
                     pageButton(systemImage: "chevron.forward.2") {
@@ -636,7 +650,10 @@ struct EPUBReaderScreen: View {
     /// Chapter shown when the reader is not scrubbing. Falls back to the
     /// running chapter title Readium reports for books without an outline.
     private var currentChapterLabel: String {
-        model.currentOutlineItem?.title
+        if model.isComicBook {
+            return model.comicPageLabel(at: nil)
+        }
+        return model.currentOutlineItem?.title
             ?? model.chapterTitle.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
@@ -644,6 +661,9 @@ struct EPUBReaderScreen: View {
     /// navigating, so dragging stays cheap and the book does not jump around
     /// until the finger lifts.
     private var scrubTargetLabel: String {
+        if model.isComicBook {
+            return model.comicPageLabel(at: scrubbedProgress)
+        }
         guard let target = scrubbedProgress else { return currentChapterLabel }
         return model.outlineItem(atProgression: target)?.title ?? currentChapterLabel
     }
@@ -1618,17 +1638,21 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
                 )
             }
 
-            Button {
-                model.expandTranslationAcrossPage()
-            } label: {
-                Label(
-                    model.isExpandingCrossPageTranslation
-                        ? "正在扩展跨页句段…"
-                        : "扩展跨页句段",
-                    systemImage: "rectangle.split.2x1"
-                )
+            // A comic's balloons stand on their own; there is no sentence
+            // running on to the next page.
+            if !model.isComicBook {
+                Button {
+                    model.expandTranslationAcrossPage()
+                } label: {
+                    Label(
+                        model.isExpandingCrossPageTranslation
+                            ? "正在扩展跨页句段…"
+                            : "扩展跨页句段",
+                        systemImage: "rectangle.split.2x1"
+                    )
+                }
+                .disabled(!model.canExpandTranslationAcrossPage)
             }
-            .disabled(!model.canExpandTranslationAcrossPage)
 
             Divider()
 
@@ -1657,6 +1681,9 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
 
     /// The language direction, as the result reports it once it is in.
     private var eyebrowText: String {
+        if model.currentComicSoundLookup != nil {
+            return "拟声词 · 词典"
+        }
         switch model.translationState {
         case .idle:
             return "译文"
@@ -1766,11 +1793,17 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
                     translationTextContent(text, isStreaming: isStreaming)
                 }
             case .invalid:
-                invalidTranslationContent
-                    .frame(maxHeight: maximumContentHeight)
+                ScrollView(.vertical) {
+                    invalidTranslationContent
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(maxHeight: maximumContentHeight)
             case .status:
-                statusContent
-                    .frame(maxHeight: maximumContentHeight)
+                ScrollView(.vertical) {
+                    statusContent
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(maxHeight: maximumContentHeight)
             }
         }
         .id(translationBodyIdentity)
@@ -1891,6 +1924,10 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
                         .accessibilityIdentifier("lookup-count-hint")
                 }
 
+                if model.isComicBook {
+                    ReaderComicSourceRow(model: model)
+                }
+
                 translatedText(text)
 
                 if !isStreaming, let source = model.translationAnswerSource {
@@ -1928,20 +1965,26 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
 
     private func translatedText(_ text: String) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            if japaneseFuriganaEnabled,
-               let request = model.translationState.request,
-               request.sourceLanguage == .japanese {
-                Text("原文注音").font(.caption).foregroundStyle(.secondary)
-                JapaneseFuriganaText(text: request.sourceText)
-                    .accessibilityIdentifier("japanese-source-furigana")
-                Divider()
-            }
-            if japaneseFuriganaEnabled,
-               model.translationState.request?.targetLanguage == .japanese {
-                JapaneseFuriganaText(text: text)
+            if let lookup = model.currentComicSoundLookup {
+                ReaderComicSoundLookupView(lookup: lookup) {
+                    model.isShowingContextualLookup = true
+                }
             } else {
-                Text(text).font(.body).lineSpacing(5).textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
+                if japaneseFuriganaEnabled,
+                   let request = model.translationState.request,
+                   request.sourceLanguage == .japanese {
+                    Text("原文注音").font(.caption).foregroundStyle(.secondary)
+                    JapaneseFuriganaText(text: request.sourceText)
+                        .accessibilityIdentifier("japanese-source-furigana")
+                    Divider()
+                }
+                if japaneseFuriganaEnabled,
+                   model.translationState.request?.targetLanguage == .japanese {
+                    JapaneseFuriganaText(text: text)
+                } else {
+                    Text(text).font(.body).lineSpacing(5).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1950,6 +1993,9 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
 
     private var invalidTranslationContent: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if model.isComicBook {
+                ReaderComicSourceRow(model: model)
+            }
             Text("译文内容为空，请重新翻译。")
                 .font(.subheadline)
             Button {
@@ -1967,7 +2013,14 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
     }
 
     private var statusContent: some View {
-        translationContent
+        VStack(alignment: .leading, spacing: 10) {
+            // A comic's reading can be corrected while it translates, or
+            // after it failed (2.2.0).
+            if model.isComicBook, model.translationState != .idle {
+                ReaderComicSourceRow(model: model)
+            }
+            translationContent
+        }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16)
             .padding(.top, 4)

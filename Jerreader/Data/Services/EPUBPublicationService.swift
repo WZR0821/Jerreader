@@ -8,11 +8,15 @@ protocol ReaderPublicationOpening: AnyObject {
     func open(book: BookRecord) async throws -> Publication
     func reassertBookFileMetadata()
     func finishBookFileAccess()
+    /// The library file the last `open` read (2.2.0): a PDF comic's pages
+    /// are drawn from it, read-only.
+    var openedBookFileURL: URL? { get }
 }
 
 extension ReaderPublicationOpening {
     func reassertBookFileMetadata() {}
     func finishBookFileAccess() {}
+    var openedBookFileURL: URL? { nil }
 }
 
 /// Makes the app-owned publication copy an input-only asset.
@@ -77,6 +81,7 @@ final class EPUBPublicationService: ReaderPublicationOpening {
     private let fileManager: FileManager
     private let rootDirectoryURL: URL?
     private var activeReadOnlyAccess: LibraryPublicationReadOnlyAccess?
+    private(set) var openedBookFileURL: URL?
 
     init(
         fileManager: FileManager = .default,
@@ -139,8 +144,18 @@ final class EPUBPublicationService: ReaderPublicationOpening {
         }
         try Task.checkCancellation()
 
-        let expectedFormat: FormatSpecification = format == .pdf ? .pdf : .epub
-        guard asset.format.conformsTo(expectedFormat) else {
+        let isExpectedFormat: Bool
+        switch format {
+        case .pdf:
+            isExpectedFormat = asset.format.conformsTo(.pdf)
+        case .comic:
+            // The library's comic copy (2.2.0): a CBZ of the pages, or a PDF
+            // kept as it was.
+            isExpectedFormat = asset.format.conformsToAny(.informalComic, .pdf)
+        default:
+            isExpectedFormat = asset.format.conformsTo(.epub)
+        }
+        guard isExpectedFormat else {
             throw ReaderError.unsupportedFormat
         }
 
@@ -166,6 +181,7 @@ final class EPUBPublicationService: ReaderPublicationOpening {
         // Readium/Navigator activity can never leave the library file looking
         // newly modified.
         activeReadOnlyAccess = readOnlyAccess
+        openedBookFileURL = url
         return publication
     }
 
@@ -179,6 +195,10 @@ final class EPUBPublicationService: ReaderPublicationOpening {
     }
 
     private nonisolated static func invalidReaderError(for format: BookFormat) -> ReaderError {
-        format == .pdf ? .invalidPDF : .invalidEPUB
+        switch format {
+        case .pdf: .invalidPDF
+        case .comic: .invalidComic
+        default: .invalidEPUB
+        }
     }
 }

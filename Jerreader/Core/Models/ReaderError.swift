@@ -4,6 +4,7 @@ enum ReaderError: LocalizedError {
     case missingBookFile
     case invalidEPUB
     case invalidPDF
+    case invalidComic
     case unsupportedFormat
     case protectedPublication
     case navigatorUnavailable
@@ -18,6 +19,8 @@ enum ReaderError: LocalizedError {
             return "这本 EPUB 无法解析，文件可能已经损坏或不符合 EPUB 标准。"
         case .invalidPDF:
             return "这本 PDF 无法解析，文件可能已经损坏。"
+        case .invalidComic:
+            return "这本漫画无法打开，文件可能已经损坏。可以从书架删除后重新导入。"
         case .unsupportedFormat:
             return "当前阅读器无法打开这种文档格式。"
         case .protectedPublication:

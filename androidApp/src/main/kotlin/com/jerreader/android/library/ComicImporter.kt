@@ -1,0 +1,371 @@
+package com.jerreader.android.library
+
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
+import android.os.ParcelFileDescriptor
+import com.jerreader.android.comic.ComicArchive
+import com.jerreader.android.comic.ComicBookStateStore
+import com.jerreader.android.comic.ComicReadingDirection
+import com.jerreader.android.reader.ReadiumEnvironment
+import com.jerreader.shared.domain.BookFormat
+import com.jerreader.shared.library.LibraryBook
+import com.jerreader.shared.library.LibraryImportOutcome
+import com.jerreader.shared.library.LibraryRepository
+import com.jerreader.shared.manga.MobiComicExtractor
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.util.UUID
+import java.util.zip.CRC32
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
+import org.readium.r2.shared.publication.Layout
+import org.readium.r2.shared.publication.Publication
+import org.readium.r2.shared.publication.ReadingProgression
+import org.readium.r2.shared.publication.services.isRestricted
+import org.readium.r2.shared.util.Url
+
+/**
+ * Comics into the library (2.2.0), as iOS `ComicImportService`: AZW3, MOBI
+ * and image EPUBs become a CBZ of their pages in reading order with a
+ * ComicInfo.xml; a CBZ or a PDF is kept as it is. The picked file is only
+ * read; DRM is refused, never removed. Nothing is written into the book.
+ */
+class ComicImporter(
+    private val store: ImmutablePublicationStore,
+    private val readium: ReadiumEnvironment,
+    private val repository: LibraryRepository,
+    private val states: ComicBookStateStore,
+    private val now: () -> Long
+) {
+    private class Prepared(
+        val staged: StagedPublication,
+        val title: String,
+        val author: String?,
+        val language: String?,
+        val direction: ComicReadingDirection,
+        val cover: ByteArray?
+    )
+
+    /** Whether an EPUB is one picture a page; reads only its spine documents. */
+    suspend fun isImageComicEpub(file: File): Boolean {
+        val publication = openPublication(file) ?: return false
+        return try {
+            ComicEpubInspector.pageImages(publication) != null
+        } finally {
+            publication.close()
+        }
+    }
+
+    suspend fun import(
+        original: StagedPublication,
+        format: BookFormat,
+        sourceFingerprint: String
+    ): LibraryImportOutcome {
+        val prepared = try {
+            when (format) {
+                BookFormat.AZW3, BookFormat.MOBI -> fromMobi(original)
+                BookFormat.CBZ -> fromCbz(original)
+                BookFormat.EPUB -> fromEpub(original)
+                BookFormat.PDF -> fromPdf(original)
+                else -> throw LibraryImportException.UnsupportedFormat
+            }
+        } catch (error: Throwable) {
+            store.discard(original)
+            throw error
+        }
+        if (prepared.staged !== original) store.discard(original)
+
+        var stored: StoredPublication? = null
+        var coverFileName: String? = null
+        try {
+            val id = UUID.randomUUID().toString()
+            stored = store.commit(prepared.staged, id)
+            coverFileName = prepared.cover?.let { store.writeCover(id, it) }
+            val publicationFile = store.resolvePublication(stored.fileName)
+            val book = LibraryBook(
+                id = id,
+                title = prepared.title,
+                author = prepared.author,
+                language = prepared.language,
+                publicationFileName = stored.fileName,
+                coverFileName = coverFileName,
+                fingerprint = prepared.staged.snapshot.sha256,
+                fileSize = publicationFile.length(),
+                publicationLastModified = stored.snapshot.lastModified,
+                importedAtEpochMillis = now(),
+                lastOpenedAtEpochMillis = null,
+                locatorJson = null,
+                preferencesJson = null,
+                sourceFormat = BookFormat.COMIC_SOURCE_FORMAT,
+                sourceFingerprint = sourceFingerprint
+            )
+            repository.add(book)
+            states.update(id) { it.copy(detectedDirection = prepared.direction) }
+            return LibraryImportOutcome.Imported(book)
+        } catch (error: Throwable) {
+            if (stored == null) {
+                store.discard(prepared.staged)
+            } else {
+                store.deleteCover(coverFileName)
+                store.deletePublication(stored.fileName)
+            }
+            throw error
+        }
+    }
+
+    // MARK: Formats
+
+    private suspend fun fromMobi(original: StagedPublication): Prepared {
+        val data = original.file.readBytes()
+        val comic = try {
+            MobiComicExtractor.extract(data)
+        } catch (error: MobiComicExtractor.FailureException) {
+            throw when (error.failure) {
+                MobiComicExtractor.Failure.DRM_PROTECTED -> LibraryImportException.RestrictedPublication
+                MobiComicExtractor.Failure.NOT_COMIC -> LibraryImportException.TextMobiUnsupported
+                else -> LibraryImportException.InvalidComic
+            }
+        } catch (error: Exception) {
+            throw LibraryImportException.InvalidComic
+        }
+        val direction = comic.rightToLeft?.let { if (it) ComicReadingDirection.RIGHT_TO_LEFT else ComicReadingDirection.LEFT_TO_RIGHT }
+            ?: ComicReadingDirection.fallback(comic.language)
+        val title = comic.title?.trim()?.takeIf(String::isNotEmpty) ?: fallbackTitle(original)
+        val pages = comic.pages
+        val staged = writeArchive(original.displayName, title, comic.author, comic.language, direction, pages.size) { index ->
+            val page = pages[index]
+            val bytes = runCatching { MobiComicExtractor.imageData(data, page) }
+                .getOrElse { throw LibraryImportException.InvalidComic }
+            bytes to page.type.fileExtension
+        }
+        return Prepared(staged, title, comic.author, comic.language, direction, coverFrom(staged.file))
+    }
+
+    private fun fromCbz(original: StagedPublication): Prepared {
+        val info = try {
+            ZipFile(original.file).use { zip ->
+                if (ComicArchive.pageEntries(zip).isEmpty()) throw LibraryImportException.InvalidComic
+                ComicArchive.info(zip)
+            }
+        } catch (error: LibraryImportException) {
+            throw error
+        } catch (error: Exception) {
+            throw LibraryImportException.InvalidComic
+        }
+        val direction = if (info.rightToLeft == true) ComicReadingDirection.RIGHT_TO_LEFT
+        else ComicReadingDirection.fallback(info.language)
+        return Prepared(
+            staged = original,
+            title = info.title ?: fallbackTitle(original),
+            author = info.writer,
+            language = info.language,
+            direction = direction,
+            cover = coverFrom(original.file)
+        )
+    }
+
+    private suspend fun fromEpub(original: StagedPublication): Prepared {
+        val publication = openPublication(original.file) ?: throw LibraryImportException.InvalidEpub
+        try {
+            if (publication.isRestricted) throw LibraryImportException.RestrictedPublication
+            val images = ComicEpubInspector.pageImages(publication) ?: throw LibraryImportException.NotImageComic
+            val metadata = publication.metadata
+            val language = metadata.languages.firstOrNull()
+            val direction = when (metadata.readingProgression) {
+                ReadingProgression.RTL -> ComicReadingDirection.RIGHT_TO_LEFT
+                ReadingProgression.LTR -> ComicReadingDirection.LEFT_TO_RIGHT
+                else -> ComicReadingDirection.fallback(language)
+            }
+            val title = metadata.title.orEmpty().trim().ifEmpty { fallbackTitle(original) }
+            val author = metadata.authors.joinToString("、") { it.name }.takeIf(String::isNotBlank)
+            val staged = writeArchive(original.displayName, title, author, language, direction, images.size) { index ->
+                val image = images[index]
+                val resource = publication.get(image.url) ?: throw LibraryImportException.InvalidComic
+                val data = try {
+                    resource.read().getOrNull()
+                } finally {
+                    resource.close()
+                } ?: throw LibraryImportException.InvalidComic
+                if (data.isEmpty()) throw LibraryImportException.InvalidComic
+                data to image.fileExtension
+            }
+            return Prepared(staged, title, author, language, direction, coverFrom(staged.file))
+        } finally {
+            publication.close()
+        }
+    }
+
+    private fun fromPdf(original: StagedPublication): Prepared {
+        val cover = try {
+            ParcelFileDescriptor.open(original.file, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
+                PdfRenderer(descriptor).use { renderer ->
+                    if (renderer.pageCount == 0) throw LibraryImportException.InvalidComic
+                    renderer.openPage(0).use { page ->
+                        val scale = COVER_SIDE.toFloat() / maxOf(page.width, page.height, 1)
+                        val bitmap = Bitmap.createBitmap(
+                            maxOf((page.width * scale).toInt(), 1),
+                            maxOf((page.height * scale).toInt(), 1),
+                            Bitmap.Config.ARGB_8888
+                        )
+                        bitmap.eraseColor(Color.WHITE)
+                        page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        bitmap.toJpeg()
+                    }
+                }
+            }
+        } catch (error: LibraryImportException) {
+            throw error
+        } catch (error: Exception) {
+            throw LibraryImportException.InvalidComic
+        }
+        return Prepared(
+            staged = original,
+            title = fallbackTitle(original),
+            author = null,
+            language = null,
+            direction = ComicReadingDirection.fallback(null),
+            cover = cover
+        )
+    }
+
+    // MARK: Shared
+
+    private suspend fun openPublication(file: File): Publication? {
+        val asset = readium.assetRetriever.retrieve(file).getOrNull() ?: return null
+        return readium.publicationOpener.open(asset, allowUserInteraction = false).getOrNull()
+    }
+
+    /**
+     * Pages as `0001.ext` without compression (they are compressed images
+     * already) and a ComicInfo.xml, which is where the direction lives.
+     * Streamed one page at a time so large comic volumes do not retain all
+     * page buffers on the heap simultaneously.
+     */
+    private suspend fun writeArchive(
+        displayName: String,
+        title: String,
+        author: String?,
+        language: String?,
+        direction: ComicReadingDirection,
+        pageCount: Int,
+        page: suspend (Int) -> Pair<ByteArray, String>
+    ): StagedPublication {
+        if (pageCount == 0) throw LibraryImportException.InvalidComic
+        return store.stageGeneratedFileAsync(displayName, "cbz") { file ->
+            FileOutputStream(file).use { output ->
+                ZipOutputStream(output).use { zip ->
+                    for (index in 0 until pageCount) {
+                        val (bytes, extension) = page(index)
+                        val entry = ZipEntry("%04d.%s".format(index + 1, extension))
+                        entry.method = ZipEntry.STORED
+                        entry.size = bytes.size.toLong()
+                        entry.compressedSize = bytes.size.toLong()
+                        entry.crc = CRC32().apply { update(bytes) }.value
+                        zip.putNextEntry(entry)
+                        zip.write(bytes)
+                        zip.closeEntry()
+                    }
+                    zip.putNextEntry(ZipEntry("ComicInfo.xml").apply { method = ZipEntry.DEFLATED })
+                    zip.write(ComicArchive.infoXml(title, author, language, direction, pageCount).toByteArray())
+                    zip.closeEntry()
+                    zip.finish()
+                    output.fd.sync()
+                }
+            }
+        }
+    }
+
+    private fun coverFrom(cbz: File): ByteArray? = runCatching {
+        ZipFile(cbz).use { zip ->
+            val first = ComicArchive.pageEntries(zip).firstOrNull() ?: return null
+            val bytes = zip.getInputStream(zip.getEntry(first)).use { it.readBytes() }
+            ComicArchive.decode(bytes, COVER_SIDE)?.toJpeg()
+        }
+    }.getOrNull()
+
+    private fun Bitmap.toJpeg(): ByteArray = ByteArrayOutputStream().use { output ->
+        compress(Bitmap.CompressFormat.JPEG, 85, output)
+        recycle()
+        output.toByteArray()
+    }
+
+    private fun fallbackTitle(staged: StagedPublication) =
+        staged.displayName.substringBeforeLast('.').trim().ifEmpty { "未命名漫画" }
+
+    private companion object {
+        const val COVER_SIDE = 1_080
+    }
+}
+
+/**
+ * The page images of an EPUB that is one picture a page, as iOS
+ * `ComicEPUBInspector`: a fixed-layout EPUB, or one whose every spine
+ * document holds an image and next to no text.
+ */
+object ComicEpubInspector {
+    data class PageImage(val url: Url, val fileExtension: String)
+
+    suspend fun pageImages(publication: Publication): List<PageImage>? {
+        val links = publication.readingOrder
+        if (links.isEmpty()) return null
+        val images = mutableListOf<PageImage>()
+        var pagesWithImage = 0
+        var visibleText = 0
+        val isFixed = publication.metadata.layout == Layout.FIXED
+        // A novel stops at its first chapter, so every EPUB import can afford this.
+        val allowedMissing = if (isFixed) (links.size * 0.2).toInt() else 0
+        for ((offset, link) in links.withIndex()) {
+            if (offset - pagesWithImage > allowedMissing || visibleText > 30 * links.size) return null
+            val pageUrl = link.url()
+            if (link.mediaType?.isBitmap == true) {
+                images += PageImage(pageUrl, fileExtension(pageUrl.toString()))
+                pagesWithImage++
+                continue
+            }
+            val resource = publication.get(link) ?: continue
+            val data = resource.read().getOrNull() ?: continue
+            val markup = data.decodeToString()
+            visibleText += visibleTextLength(markup)
+            var found = false
+            for (source in imageSources(markup).take(2)) {
+                val relative = Url(source) ?: runCatching { Url.fromDecodedPath(source) }.getOrNull() ?: continue
+                val resolved = pageUrl.resolve(relative).normalize()
+                if (images.lastOrNull()?.url == resolved) continue
+                images += PageImage(resolved, fileExtension(resolved.toString()))
+                found = true
+            }
+            if (found) pagesWithImage++
+        }
+        val averageText = visibleText.toDouble() / links.size
+        if (images.isEmpty() || pagesWithImage < 0.8 * links.size || averageText > 30 ||
+            !(isFixed || pagesWithImage == links.size)
+        ) return null
+        return images
+    }
+
+    private val imagePattern = Regex(
+        """<(?:img|image)\b[^>]*?\b(?:src|xlink:href|href)\s*=\s*["']([^"']+)["']""",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun imageSources(markup: String): List<String> = imagePattern.findAll(markup).map { it.groupValues[1] }.toList()
+
+    fun visibleTextLength(markup: String): Int {
+        val bodyStart = markup.indexOf("<body", ignoreCase = true)
+        var body = if (bodyStart >= 0) markup.substring(bodyStart) else markup
+        body = body.replace(Regex("<[^>]*>"), "").replace(Regex("&[a-zA-Z#0-9]+;"), "")
+        return body.count { !it.isWhitespace() }
+    }
+
+    private fun fileExtension(url: String): String {
+        val ext = url.substringBefore('?').substringBefore('#').substringAfterLast('/').substringAfterLast('.', "").lowercase()
+        return when (ext) {
+            "jpg", "jpeg" -> "jpg"
+            "png", "gif", "webp", "bmp", "tif", "tiff", "avif" -> ext
+            else -> "jpg"
+        }
+    }
+}

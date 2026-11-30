@@ -14,6 +14,9 @@ struct ImportedBook: Sendable {
     let localFileName: String
     let coverFileName: String?
     let fileFingerprint: String
+    /// A comic's page direction as the file declares it (2.2.0); nil for
+    /// other books and for comics that do not say.
+    var comicDirection: ComicReadingDirection? = nil
 }
 
 private struct PreparedImportSource {
@@ -192,10 +195,10 @@ actor LibraryPendingFileCleanupStore {
 actor EPUBImportService {
     static let shared = EPUBImportService()
 
-    private let fileManager: FileManager
-    private let rootDirectoryURL: URL?
-    private let assetRetriever: AssetRetriever
-    private let publicationOpener: PublicationOpener
+    let fileManager: FileManager
+    let rootDirectoryURL: URL?
+    let assetRetriever: AssetRetriever
+    let publicationOpener: PublicationOpener
 
     init(
         fileManager: FileManager = .default,
@@ -217,9 +220,12 @@ actor EPUBImportService {
         )
     }
 
+    /// - Parameter asComic: the reader chose 漫画 in the import sheet: an
+    ///   EPUB must be one picture a page, and a PDF is read as a comic.
     func importBook(
         from sourceURL: URL,
-        existingFingerprints: Set<String>
+        existingFingerprints: Set<String>,
+        asComic: Bool = false
     ) async throws -> ImportedBook {
         if sourceURL.pathExtension.lowercased() == "doc" {
             throw BookImportError.legacyWordUnsupported
@@ -228,19 +234,48 @@ actor EPUBImportService {
             throw BookImportError.unsupportedFormat
         }
 
-        let preparedSource = try prepareSourceForReading(sourceURL, format: format)
+        // A PDF or EPUB chosen as 漫画 gets the comics' size limit.
+        let sizeFormat = asComic ? BookFormat.comic : format
+        let preparedSource = try prepareSourceForReading(sourceURL, format: sizeFormat)
         defer { discardPreparedSource(preparedSource) }
 
-        try validateFileSize(preparedSource.url, format: format)
+        try validateFileSize(preparedSource.url, format: sizeFormat)
 
         switch format {
         case .epub:
+            // A fixed-layout EPUB of one picture a page is a comic whichever
+            // way it was chosen (2.2.0).
+            if asComic {
+                return try await importComicEPUB(
+                    from: preparedSource.url,
+                    existingFingerprints: existingFingerprints
+                )
+            }
+            if await isImageComicEPUB(at: preparedSource.url),
+               let comic = try? await importComicEPUB(
+                   from: preparedSource.url,
+                   existingFingerprints: existingFingerprints
+               )
+            {
+                return comic
+            }
             return try await importEPUB(
                 from: preparedSource.url,
                 existingFingerprints: existingFingerprints
             )
         case .pdf:
+            if asComic {
+                return try await importComicPDF(
+                    from: preparedSource.url,
+                    existingFingerprints: existingFingerprints
+                )
+            }
             return try await importPDF(
+                from: preparedSource.url,
+                existingFingerprints: existingFingerprints
+            )
+        case .comic:
+            return try await importComicFile(
                 from: preparedSource.url,
                 existingFingerprints: existingFingerprints
             )
@@ -659,7 +694,7 @@ actor EPUBImportService {
         }
     }
 
-    private func openPublication(
+    func openPublication(
         at url: URL,
         expectedFormat: FormatSpecification,
         invalidError: BookImportError
@@ -694,7 +729,7 @@ actor EPUBImportService {
         return publication
     }
 
-    private func publicationCoverData(_ publication: Publication) async -> Data? {
+    func publicationCoverData(_ publication: Publication) async -> Data? {
         guard let cover = try? await publication.coverFitting(
             maxSize: CGSize(width: 720, height: 1080)
         ).get() else {
@@ -703,7 +738,7 @@ actor EPUBImportService {
         return cover.jpegData(compressionQuality: 0.86)
     }
 
-    private func pdfThumbnailData(at url: URL) -> Data? {
+    func pdfThumbnailData(at url: URL) -> Data? {
         guard let document = PDFDocument(url: url),
               let page = document.page(at: 0)
         else {
@@ -716,7 +751,7 @@ actor EPUBImportService {
         return image.jpegData(compressionQuality: 0.86)
     }
 
-    private func fallbackTitle(for url: URL) -> String {
+    func fallbackTitle(for url: URL) -> String {
         url.deletingPathExtension().lastPathComponent
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .nilIfEmpty ?? "未命名文档"
@@ -734,6 +769,8 @@ actor EPUBImportService {
                 maximumBytes = 100 * 1_024 * 1_024
             case .epub, .pdf, nil:
                 maximumBytes = 300 * 1_024 * 1_024
+            case .comic:
+                maximumBytes = 600 * 1_024 * 1_024
             }
             if let size = values.fileSize, size > maximumBytes {
                 throw BookImportError.fileTooLarge

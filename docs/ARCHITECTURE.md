@@ -293,3 +293,16 @@
   - 按在注音词的空白里（汉字之间，或较长的读音伸出汉字的那部分），算同一行上最近的汉字，一样近取前一个：iOS 用 `rubyGlyphNear` 找这个字，Android 照同一规则挪落点。按在正对某个汉字的读音上，结果和以前一样。`rt`、`rp` 设了 `pointer-events:none`，读音本身点不中。
   - 选区不会自动扩到整个注音词，这是用户定的。
 - **iOS 竖排偏移修正挂在 KVO 上。** `observeVerticalContentOffset` 同时观察 contentOffset 和 contentSize。WKWebView 每次图层树提交都会给滚动视图设一次 contentSize（`_setContentSizePreservingContentOffsetDuringRubberband`），自动 KVO 在值没变时也会通知。挂在这里的工作要先比新旧值，也不能自己引起下一次提交，否则大约每 0.4 秒触发一次，竖排书开着就一直跑。2.1.0 开发中加过的整页重画因此先改成只在尺寸真变时触发，后来整个删掉了：竖排整页画高没有修好，见维护记录第 6 节。
+
+## 2.2.0 漫画翻译与双端对齐（2026-11-30）
+
+规格见 [SPEC_2.2.0](SPEC_2.2.0.md)，验收与已知边界见 [2.2.0 维护记录](RELEASE_2.2.0_2026-11-30.md)。
+
+- **共享几何与文本规则。**
+  - 定位、微开口气泡两档局部闭缝、自由聚类防跨格线串格、竖排动态行高重排、反色触发判定与拟声词/语境排页规则以 `shared/parity/manga_text.json`（及 `mobi_comic.json`）为准，iOS `MangaTextGeometry.swift` / `MangaTextPolicy.swift` 与 Android `shared/.../manga/` 逐条对拍。
+  - 英文（非竖排语言）一律传 `allowsVertical = false`，禁止竖椭圆美漫气泡误走日漫竖排拆列重排。
+  - 图像处理与 OCR 准备一律在后台线程执行（Android `Dispatchers.Default`，临时 `Bitmap.recycle()` 只在 ML Kit `Task.addOnCompleteListener` 完成后调用；iOS 复用 `ImageAnalyzer` 并在无结果时回落 `VNRecognizeTextRequest`）。
+- **只读副本与状态隔离。**
+  - AZW3、MOBI 与图片版 EPUB 导入时逐页流式写入 App 内部只读 CBZ 副本，CBZ 与 PDF 原样只读保存；改字、误标（「这不是字」）与手动阅读方向按书号存在 `ComicState/<bookId>.json`（`ComicUnitRect.matches` 按 `IoU >= 0.5` 匹配），绝不写回原书或内部副本。
+- **双端阅读外壳与浮动卡片。**
+  - iOS `ComicReaderViewController` 接入 `EPUBReaderView` / `EPUBReaderViewModel`；Android `ComicReaderActivity` / `ComicReaderSession` 直接复用共享 `ReaderTopChrome`、`ReaderBottomChrome`、`TranslationCard`、`TranslationAIBar`、`TranslationCardStreaming`、`ReaderAIActions` 与 `ReaderSettingsSheet`，保持纸墨外观、动态避让浮窗与拟声词卡片内联词典体验一致。

@@ -62,9 +62,13 @@ class MainActivity : ComponentActivity() {
         LibraryViewModel.factory(graph.repository, graph.importService, graph.bookService)
     }
 
+    /** 漫画 was chosen in the import sheet for the pick in progress (2.2.0). */
+    private var pendingImportAsComic = false
     private val choosePublication =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            uri?.let(viewModel::importPublication)
+            val asComic = pendingImportAsComic
+            pendingImportAsComic = false
+            uri?.let { viewModel.importPublication(it, asComic) }
         }
 
     /** Counts the reader's requests to show 翻译与 AI (`EXTRA_OPEN_SETTINGS`). */
@@ -174,7 +178,10 @@ class MainActivity : ComponentActivity() {
                 tabStates.SaveableStateProvider(selectedTab.name) { when (selectedTab) {
                     AndroidAppTab.LIBRARY -> JerreaderLibraryApp(
                         state = state,
-                        onImport = { mimeTypes -> choosePublication.launch(mimeTypes.toTypedArray()) },
+                        onImport = { mimeTypes, asComic ->
+                            pendingImportAsComic = asComic
+                            choosePublication.launch(mimeTypes.toTypedArray())
+                        },
                         onOpenBook = { openBook(it) },
                         // Opens the reader by scaling up from the tapped cover.
                         onOpenBookAt = { bookId, cover -> openBook(bookId, cover) },
@@ -198,6 +205,15 @@ class MainActivity : ComponentActivity() {
                         },
                         coverDraftContent = { uri -> AndroidCoverDraft(uri) },
                         onSaveCover = { id, uri -> viewModel.updateCover(id, uri.toUri()) },
+                        onUpdateSourceFormat = { id, sourceFormat, language ->
+                            viewModel.updateSourceFormat(id, sourceFormat)
+                            if (sourceFormat.equals(com.jerreader.shared.domain.BookFormat.COMIC_SOURCE_FORMAT, ignoreCase = true)) {
+                                graph.comicStates.update(id) { existing ->
+                                    if (existing.detectedDirection != null) existing
+                                    else existing.copy(detectedDirection = com.jerreader.android.comic.ComicReadingDirection.fallback(language))
+                                }
+                            }
+                        },
                         onUpdateBook = viewModel::updateBook,
                         onBatchUpdateBooks = { ids, category, series, language, tags ->
                             viewModel.updateBooks(
@@ -213,7 +229,9 @@ class MainActivity : ComponentActivity() {
                         // 本章还剩约 N 分钟 (2.1.0 §9): EPUB only, from where the
                         // reader last saw this chapter end.
                         chapterEstimate = { book ->
-                            if (book.sourceFormat.equals("pdf", ignoreCase = true)) {
+                            if (book.sourceFormat.equals("pdf", ignoreCase = true) ||
+                                book.sourceFormat.equals(com.jerreader.shared.domain.BookFormat.COMIC_SOURCE_FORMAT, ignoreCase = true)
+                            ) {
                                 null
                             } else {
                                 com.jerreader.shared.learning.ChapterTimeEstimatePolicy.text(
@@ -302,7 +320,7 @@ class MainActivity : ComponentActivity() {
             )
             else -> null
         }
-        source?.let(viewModel::importPublication)
+        source?.let { viewModel.importPublication(it) }
     }
 
     /**
@@ -321,6 +339,15 @@ class MainActivity : ComponentActivity() {
                     it.width.roundToInt(),
                     it.height.roundToInt()
                 ).toBundle()
+            }
+            // A comic opens in its own reader (2.2.0).
+            if (book?.sourceFormat == com.jerreader.shared.domain.BookFormat.COMIC_SOURCE_FORMAT) {
+                startActivity(
+                    Intent(this@MainActivity, com.jerreader.android.comic.ComicReaderActivity::class.java)
+                        .putExtra(com.jerreader.android.comic.ComicReaderActivity.EXTRA_BOOK_ID, bookId),
+                    options
+                )
+                return@launch
             }
             startActivity(
                 Intent(this@MainActivity, ReaderActivity::class.java)
