@@ -1455,6 +1455,12 @@ final class EPUBReaderViewModel {
         cancelTranslationWatchdog()
         backendTranslationTask?.cancel()
         backendTranslationTask = nil
+        crossPageExpansionTask?.cancel()
+        crossPageExpansionTask = nil
+        isExpandingCrossPageTranslation = false
+        if readerActivityMessage == "正在读取跨页句段…" {
+            readerActivityMessage = nil
+        }
         beginNewTranslationCard()
 
         let request = ReaderTranslationRequest(
@@ -1479,10 +1485,14 @@ final class EPUBReaderViewModel {
         refreshTranslationRetryCooldown(for: request)
 
         guard !sourceText.isEmpty else {
+            translationConfiguration = nil
+            inFlightTranslationRequestID = nil
             translationState = .failure(request: request, error: .emptySelection)
             return
         }
         guard sourceText.count <= Self.maxTranslationCharacterCount else {
+            translationConfiguration = nil
+            inFlightTranslationRequestID = nil
             translationState = .failure(
                 request: request,
                 error: .textTooLong(limit: Self.maxTranslationCharacterCount)
@@ -1490,10 +1500,14 @@ final class EPUBReaderViewModel {
             return
         }
         guard let sourceLanguage else {
+            translationConfiguration = nil
+            inFlightTranslationRequestID = nil
             translationState = .failure(request: request, error: .unsupportedLanguage)
             return
         }
         guard sourceLanguage != targetLanguage else {
+            translationConfiguration = nil
+            inFlightTranslationRequestID = nil
             translationState = .failure(request: request, error: .sameLanguage)
             return
         }
@@ -1614,10 +1628,14 @@ final class EPUBReaderViewModel {
             createdAt: Date()
         )
         guard let sourceLanguage = request.sourceLanguage else {
+            translationConfiguration = nil
+            inFlightTranslationRequestID = nil
             translationState = .failure(request: request, error: .unsupportedLanguage)
             return
         }
         guard sourceLanguage != request.targetLanguage else {
+            translationConfiguration = nil
+            inFlightTranslationRequestID = nil
             translationState = .failure(request: request, error: .sameLanguage)
             return
         }
@@ -1830,6 +1848,15 @@ final class EPUBReaderViewModel {
         readerActivityMessage = "正在读取跨页句段…"
         crossPageExpansionTask = Task { @MainActor [weak self, weak controller] in
             guard let self, let controller else { return }
+            defer {
+                if self.translationState.request?.id == requestID || self.isExpandingCrossPageTranslation {
+                    self.crossPageExpansionTask = nil
+                    self.isExpandingCrossPageTranslation = false
+                    if self.readerActivityMessage == "正在读取跨页句段…" {
+                        self.readerActivityMessage = nil
+                    }
+                }
+            }
             let context = await controller.crossPageContext(
                 for: current.sourceText
             )
@@ -1837,9 +1864,6 @@ final class EPUBReaderViewModel {
                   self.translationState.request?.id == requestID
             else { return }
 
-            self.crossPageExpansionTask = nil
-            self.isExpandingCrossPageTranslation = false
-            self.readerActivityMessage = nil
             guard let expansion = self.crossPageExpansion(
                 for: current,
                 contextText: context
@@ -3455,9 +3479,25 @@ extension EPUBReaderViewModel {
     /// A chip: 查词 opens the lookup sheet; the open chip closes its answer;
     /// another opens its answer, asking the model unless it has answered on
     /// this card already. 追问 only opens its conversation.
+    func openContextualLookupFromCard() {
+        // Avoid double-counting when the user opens 查词 while the card's
+        // background lookup task is still in flight and hasn't recorded yet.
+        if let pending = cardLookupTask,
+           pending.cardID == translationCardID,
+           countedCardLookupKey == nil
+        {
+            pending.task.cancel()
+            cardLookupTask = nil
+            if recordedLookupCardID == translationCardID {
+                recordedLookupCardID = nil
+            }
+        }
+        isShowingContextualLookup = true
+    }
+
     func selectCardAIAction(_ action: AIReadingAction) {
         guard action.needsAI else {
-            isShowingContextualLookup = true
+            openContextualLookupFromCard()
             return
         }
         guard let key = cardAIKey else { return }

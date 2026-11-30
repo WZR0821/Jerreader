@@ -130,6 +130,7 @@ dependencies {
     // keep it explicit so tap translation can follow its zoom/scroll matrix.
     implementation(libs.android.pdf.viewer)
     implementation(libs.mlkit.text.recognition)
+    implementation(libs.mlkit.text.recognition.chinese)
     implementation(libs.mlkit.text.recognition.japanese)
     implementation(libs.mlkit.translate)
 

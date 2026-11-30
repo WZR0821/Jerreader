@@ -191,7 +191,8 @@ class ComicReaderActivity : ComponentActivity() {
             val systemDark = isSystemInDarkTheme()
             val darkPage = ReaderInterfaceDefaults.prefersDarkChrome(created.appearance)
             val pageColorArgb = ReaderInterfaceDefaults.pageColorArgb(created.appearance).toInt()
-            val immersive = appPreferences.immersiveReading || appPreferences.layoutMode == ReaderLayoutMode.IMMERSIVE
+            val isStandardLayout = appPreferences.layoutMode == ReaderLayoutMode.STANDARD
+            val immersive = !isStandardLayout && (appPreferences.immersiveReading || appPreferences.layoutMode == ReaderLayoutMode.IMMERSIVE)
 
             ComicSystemBarsEffect(
                 activity = this,
@@ -329,21 +330,54 @@ private fun ComicReaderScreen(
     var bottomChromeHeightPx by remember { mutableIntStateOf(0) }
 
     val load = session.loadState
-    val chromeShown = session.chromeVisible || load !is ComicLoadState.Ready
+    val isStandardLayout = appPreferences.layoutMode == ReaderLayoutMode.STANDARD
+    val chromeShown = isStandardLayout || session.chromeVisible || load !is ComicLoadState.Ready
     val palette = jerreaderPalette
+    val topReservedDp = with(density) { if (isStandardLayout) topChromeHeightPx.toDp() else 0.dp }
+    val bottomReservedDp = with(density) { if (isStandardLayout) bottomChromeHeightPx.toDp() else 0.dp }
 
     Box(Modifier.fillMaxSize().background(pageColor)) {
-        when (load) {
-            ComicLoadState.Loading -> CircularProgressIndicator(
-                modifier = Modifier.align(Alignment.Center),
-                color = palette.accent
+        Box(
+            Modifier
+                .fillMaxSize()
+                .padding(top = topReservedDp, bottom = bottomReservedDp)
+        ) {
+            when (load) {
+                ComicLoadState.Loading -> CircularProgressIndicator(
+                    modifier = Modifier.align(Alignment.Center),
+                    color = palette.accent
+                )
+                is ComicLoadState.Failed -> ReaderFailureView(
+                    message = load.message,
+                    onBackToLibrary = onClose,
+                    onReopen = onReopen
+                )
+                is ComicLoadState.Ready -> ComicPages(session = session, pageCount = load.pageCount)
+            }
+        }
+
+        // Immersive edge reveal zones (aligned with ReaderActivity & iOS)
+        if (!isStandardLayout && !chromeShown && load is ComicLoadState.Ready) {
+            Box(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(statusBarTopDp + 16.dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { session.showChrome() }
             )
-            is ComicLoadState.Failed -> ReaderFailureView(
-                message = load.message,
-                onBackToLibrary = onClose,
-                onReopen = onReopen
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(navBarBottomDp + 16.dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { session.showChrome() }
             )
-            is ComicLoadState.Ready -> ComicPages(session = session, pageCount = load.pageCount)
         }
 
         // Top chrome (1:1 with ReaderActivity & iOS EPUBReaderView)
@@ -384,7 +418,7 @@ private fun ComicReaderScreen(
             val pageCount = load.pageCount
             val isRtl = session.direction == ComicReadingDirection.RIGHT_TO_LEFT
             AnimatedVisibility(
-                visible = session.chromeVisible,
+                visible = isStandardLayout || session.chromeVisible,
                 modifier = Modifier.align(Alignment.BottomCenter),
                 enter = fadeIn(JerreaderMotion.stateChange()) + slideInVertically(JerreaderMotion.stateChange()) { it / 2 },
                 exit = fadeOut(JerreaderMotion.stateChange()) + slideOutVertically(JerreaderMotion.stateChange()) { it / 2 }
@@ -827,7 +861,8 @@ private fun ComicFloatingTranslationLayer(
                 },
                 onAnalysis = { snapshot, result -> graph.learningRecords.updateContextualAnalysis(snapshot, result) },
                 onFavorite = { snapshot, favorite -> graph.learningRecords.setContextualFavorite(snapshot.lookupKey, favorite) },
-                onDismiss = { session.contextualLookupInput = null }
+                onDismiss = { session.contextualLookupInput = null },
+                speech = graph.speechService
             )
         }
     }
@@ -1233,6 +1268,11 @@ private fun ComicFloatingTranslationLayer(
                 onCopy = onCopy,
                 onOpenSettings = { session.openSettings(atTranslation = true) },
                 onFavorite = if (soundLookup == null) session::favoriteCurrentTranslation else null,
+                isFavorited = session.isCurrentCardFavorited,
+                isSpeaking = graph.speechService.isSpeaking.collectAsState().value &&
+                    graph.speechService.speakingText.collectAsState().value == cardState.block.text.trim(),
+                onToggleSpeak = session::toggleSpeakCurrentCard,
+                onChangeSourceLanguage = session::changeCurrentSourceLanguage,
                 onExplain = if (aiCard == null && soundLookup == null) {
                     { session.explainCurrentSentence(null) }
                 } else {

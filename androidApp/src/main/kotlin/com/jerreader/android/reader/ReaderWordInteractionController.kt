@@ -36,7 +36,9 @@ class ReaderWordInteractionController(
     private val shortTapEnabled: () -> Boolean = { true },
     private val onSelectionInvalidated: (() -> Unit)? = null,
     /** A short tap that landed on no word, so the reader can show or hide its bars. */
-    private val onBlankTap: (() -> Unit)? = null
+    private val onBlankTap: (() -> Unit)? = null,
+    /** Unified with iOS: directly opens the full contextual lookup sheet for a tapped/selected word. */
+    private val onDirectLookupRequested: ((word: String, context: String?, language: LanguageCode?) -> Unit)? = null
 ) {
     private val analyzer = WordMorphologyAnalyzer(AndroidWordBoundaryTokenizer())
     private var navigator: EpubNavigatorFragment? = null
@@ -151,6 +153,10 @@ class ReaderWordInteractionController(
                 source = WordSelectionSource.SHORT_TAP
             )
         )?.copy(sentenceContext = selected.context) ?: return null
+        if (reportsBlankTap && onDirectLookupRequested != null) {
+            onDirectLookupRequested.invoke(analysis.surfaceForm, analysis.sentenceContext, analysis.language)
+            return null
+        }
         return lookupNow(analysis)
     }
 
@@ -200,6 +206,10 @@ class ReaderWordInteractionController(
         // text, with the rest of its paragraph as the sentence, as iOS does.
         val page = ReaderRubySelectionText.read { script -> navigator.evaluateJavascript(script) }
         val analysis = analyzeSelection(selection, WordSelectionSource.NATIVE_SELECTION, page) ?: return null
+        if (onDirectLookupRequested != null) {
+            onDirectLookupRequested.invoke(analysis.surfaceForm, analysis.sentenceContext, analysis.language)
+            return null
+        }
         return lookupNow(analysis)
     }
 

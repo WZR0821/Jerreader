@@ -1611,7 +1611,7 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
                 Label("AI 阅读透镜", systemImage: "sparkle.magnifyingglass")
             }
 
-            Button { model.isShowingContextualLookup = true } label: {
+            Button { model.openContextualLookupFromCard() } label: {
                 Label("语境查词 / 修改词语", systemImage: "character.book.closed")
             }
 
@@ -1967,7 +1967,7 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
         VStack(alignment: .leading, spacing: 10) {
             if let lookup = model.currentComicSoundLookup {
                 ReaderComicSoundLookupView(lookup: lookup) {
-                    model.isShowingContextualLookup = true
+                    model.openContextualLookupFromCard()
                 }
             } else {
                 if japaneseFuriganaEnabled,

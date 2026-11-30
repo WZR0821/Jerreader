@@ -37,6 +37,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -124,14 +125,18 @@ fun ContextualLookupSheet(
     onRecord: suspend (WordExplanation) -> WordLookupEntity,
     onAnalysis: suspend (WordLookupEntity, ContextExplanationResult) -> Boolean,
     onFavorite: suspend (WordLookupEntity, Boolean) -> Boolean,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    speech: com.jerreader.android.speech.AndroidSpeechService? = null
 ) {
     val scope = rememberCoroutineScope()
     val lookupSession = remember(scope) { TranslationToolSession(scope) }
     val aiSession = remember(scope) { TranslationToolSession(scope) }
     val focus = LocalFocusManager.current
     val clipboard = LocalClipboardManager.current
-    var query by remember { mutableStateOf(input.word.takeIf { textCharacterCount(it.trim()) <= 80 && it.none { c -> c in "。！？!?" } }.orEmpty()) }
+    val trimmedInitial = remember(input.word) {
+        input.word.trim().trim { it in "。！？!?、，,.…「」『』（）()\"'" }
+    }
+    var query by remember { mutableStateOf(trimmedInitial.takeIf { textCharacterCount(it) <= 80 && it.none { c -> c in "。！？!?" } }.orEmpty()) }
     var language by remember { mutableStateOf(if (input.language == LanguageCode.CHINESE_SIMPLIFIED) LanguageCode.JAPANESE else input.language) }
     var revision by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(false) }
@@ -166,7 +171,7 @@ fun ContextualLookupSheet(
                 ensureActive()
                 if (revision != token) return@launch
                 choices = matches.takeIf { it.size > 1 }.orEmpty()
-                if (chosen == null && matches.map { it.term }.distinct().size > 1) return@launch
+                if (chosen == null && matches.map { it.term to it.reading }.distinct().size > 1) return@launch
                 if (chosen != null && chosen !in matches) { status = "选词已变化，请重新查询。"; return@launch }
                 val entry = chosen ?: matches.firstOrNull()
                 val value = if (entry != null) WordExplanation(word, entry.term, entry.reading, direction,
@@ -239,11 +244,34 @@ fun ContextualLookupSheet(
         choices = available
     }
 
+    val isSpeaking by speech?.isSpeaking?.collectAsState() ?: remember { mutableStateOf(false) }
+    val speakingText by speech?.speakingText?.collectAsState() ?: remember { mutableStateOf<String?>(null) }
+
+    fun toggleSpeak(value: WordExplanation) {
+        val service = speech ?: return
+        val word = value.surfaceForm.trim()
+        if (word.isEmpty()) return
+        if (isSpeaking && speakingText == word) {
+            service.stop()
+            return
+        }
+        scope.launch {
+            try {
+                service.speak(word, value.language)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                status = error.message ?: "无法朗读，请检查系统语音。"
+            }
+        }
+    }
+
     fun dismiss() {
+        speech?.stop()
         revision++; lookupSession.invalidate(); aiSession.invalidate()
         onDismiss()
     }
-    DisposableEffect(Unit) { onDispose { lookupSession.invalidate(); aiSession.invalidate() } }
+    DisposableEffect(Unit) { onDispose { speech?.stop(); lookupSession.invalidate(); aiSession.invalidate() } }
     LaunchedEffect(Unit) { if (query.isNotBlank()) submit() }
     val palette = jerreaderPalette
     // Read on the reader: the sheet's own window may not report the status bar.
@@ -274,7 +302,14 @@ fun ContextualLookupSheet(
                 JerreaderPillPicker(
                     options = listOf(JerreaderPillOption(LanguageCode.JAPANESE, "日语"), JerreaderPillOption(LanguageCode.ENGLISH, "英语")),
                     selected = language,
-                    onSelect = { if (language != it) { sheetFocus.clearFocus(); invalidate(); language = it } },
+                    onSelect = {
+                        if (language != it) {
+                            sheetFocus.clearFocus()
+                            invalidate()
+                            language = it
+                            if (query.isNotBlank()) submit()
+                        }
+                    },
                     modifier = Modifier.semantics { contentDescription = "查询语言" },
                     minHeight = 40.dp
                 )
@@ -329,8 +364,11 @@ fun ContextualLookupSheet(
                             LookupResultCard(
                                 value = value,
                                 favorite = saved?.isFavorite == true,
+                                lookupCount = saved?.lookupCount,
                                 canChangeSense = choices.isNotEmpty(),
                                 favoriteEnabled = !loading && !analyzing,
+                                isSpeaking = isSpeaking && speakingText == value.surfaceForm.trim(),
+                                onSpeak = speech?.let { { toggleSpeak(value) } },
                                 onChangeSense = ::changeSense,
                                 onCopy = { copyEntry(value) },
                                 onToggleFavorite = { toggleFavorite(value) }
@@ -521,8 +559,11 @@ private fun LookupLoadingCard(modifier: Modifier = Modifier) {
 private fun LookupResultCard(
     value: WordExplanation,
     favorite: Boolean,
+    lookupCount: Int?,
     canChangeSense: Boolean,
     favoriteEnabled: Boolean,
+    isSpeaking: Boolean,
+    onSpeak: (() -> Unit)?,
     onChangeSense: () -> Unit,
     onCopy: () -> Unit,
     onToggleFavorite: () -> Unit,
@@ -530,6 +571,13 @@ private fun LookupResultCard(
 ) {
     val secondary = MaterialTheme.colorScheme.plainSecondary
     LearningCard(modifier) {
+        if (lookupCount != null && lookupCount >= com.jerreader.shared.learning.LookupHintPolicy.MINIMUM_HINT_COUNT) {
+            Text(
+                text = "第 $lookupCount 次查",
+                style = JerreaderLearningType.caption,
+                color = jerreaderPalette.accent
+            )
+        }
         SelectionContainer {
             Text(
                 text = value.surfaceForm,
@@ -556,6 +604,11 @@ private fun LookupResultCard(
             LearningButton(onClick = onChangeSense, kind = LearningButtonKind.TINTED) { Text("更换词条 / 释义") }
         }
         LearningActions {
+            onSpeak?.let { speak ->
+                LearningButton(onClick = speak, kind = LearningButtonKind.TINTED) {
+                    Text(if (isSpeaking) "停止" else "朗读")
+                }
+            }
             LearningButton(onClick = onCopy, kind = LearningButtonKind.TINTED) { Text("复制词条") }
             if (favorite) {
                 LearningButton(onClick = onToggleFavorite, enabled = favoriteEnabled, kind = LearningButtonKind.TINTED) { Text("取消收藏") }

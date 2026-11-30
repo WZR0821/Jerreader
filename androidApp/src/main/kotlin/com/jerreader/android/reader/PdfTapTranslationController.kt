@@ -15,6 +15,7 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
+import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
 import com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.jerreader.android.translation.AndroidTranslationSettingsStore
@@ -70,6 +71,9 @@ class PdfTapTranslationController(
     private val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
     private val renderer = PdfRenderer(descriptor)
     private val latinRecognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+    private val chineseRecognizer = TextRecognition.getClient(
+        ChineseTextRecognizerOptions.Builder().build()
+    )
     private val japaneseRecognizer = TextRecognition.getClient(
         JapaneseTextRecognizerOptions.Builder().build()
     )
@@ -169,7 +173,7 @@ class PdfTapTranslationController(
             lastRetryAtMillis.minByOrNull { it.value }?.key?.let(lastRetryAtMillis::remove)
         }
         job?.cancel()
-        job = scope.launch { translate(request) }
+        job = scope.launch { translate(request.copy(ignoreCache = true)) }
         return true
     }
 
@@ -344,12 +348,20 @@ class PdfTapTranslationController(
         val rendered = withContext(Dispatchers.IO) {
             runCatching {
                 renderer.openPage(pageIndex).use { page ->
-                    val scale = min(
-                        viewWidth.toFloat() / page.width.coerceAtLeast(1),
-                        viewHeight.toFloat() / page.height.coerceAtLeast(1)
-                    ).coerceAtLeast(0.25f)
-                    val width = (page.width * scale).toInt().coerceAtLeast(1)
-                    val height = (page.height * scale).toInt().coerceAtLeast(1)
+                    val pageWidth = page.width.coerceAtLeast(1)
+                    val pageHeight = page.height.coerceAtLeast(1)
+                    val viewportScale = min(
+                        viewWidth.toFloat() / pageWidth,
+                        viewHeight.toFloat() / pageHeight
+                    )
+                    // Guarantee >= 2200px on the long edge (matching iOS OCR fidelity for
+                    // two-column papers and small print), capped at 3200px to stay memory-safe.
+                    val longEdge = maxOf(pageWidth, pageHeight).toFloat()
+                    val minQualityScale = 2200f / longEdge
+                    val maxSafeScale = 3200f / longEdge
+                    val scale = maxOf(viewportScale, minQualityScale).coerceIn(0.25f, maxSafeScale)
+                    val width = (pageWidth * scale).toInt().coerceAtLeast(1)
+                    val height = (pageHeight * scale).toInt().coerceAtLeast(1)
                     createBitmap(width, height, Bitmap.Config.ARGB_8888).also { bitmap ->
                         // A new bitmap is transparent and PdfRenderer does not
                         // paint a page background. Pages without their own fill
@@ -366,7 +378,7 @@ class PdfTapTranslationController(
             val candidates = when (preferred) {
                 LanguageCode.JAPANESE -> listOf(LanguageCode.JAPANESE to japaneseRecognizer)
                 LanguageCode.ENGLISH -> listOf(LanguageCode.ENGLISH to latinRecognizer)
-                LanguageCode.CHINESE_SIMPLIFIED -> listOf(LanguageCode.JAPANESE to japaneseRecognizer)
+                LanguageCode.CHINESE_SIMPLIFIED -> listOf(LanguageCode.CHINESE_SIMPLIFIED to chineseRecognizer)
                 null -> listOf(
                     LanguageCode.JAPANESE to japaneseRecognizer,
                     LanguageCode.ENGLISH to latinRecognizer
@@ -720,6 +732,7 @@ class PdfTapTranslationController(
         detach()
         synchronized(ocrCache) { ocrCache.clear() }
         latinRecognizer.close()
+        chineseRecognizer.close()
         japaneseRecognizer.close()
         // Cancelling does not wait for a page still being rendered on the IO
         // dispatcher, and PdfRenderer refuses to close with a page open.

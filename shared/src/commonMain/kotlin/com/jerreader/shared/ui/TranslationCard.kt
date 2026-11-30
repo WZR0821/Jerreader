@@ -175,29 +175,43 @@ fun TranslationCard(
     /** Optional eyebrow override (e.g. "拟声词 · 词典" on comic sound-effect cards). */
     eyebrowOverride: String? = null,
     /** Optional row above the translation body (e.g. comic OCR source + chips, matching iOS ReaderComicSourceRow). */
-    headerContent: (@Composable () -> Unit)? = null
+    headerContent: (@Composable () -> Unit)? = null,
+    /** Persisted favourite state (matches iOS star echo & unfavorite toggle); null falls back to local state. */
+    isFavorited: Boolean? = null,
+    /** Whether the source sentence is currently being spoken via TTS (matches iOS speechButton). */
+    isSpeaking: Boolean = false,
+    /** Toggles TTS reading of the source sentence (matches iOS speechButton). */
+    onToggleSpeak: (() -> Unit)? = null,
+    /** One-tap highlight without opening the note dialog (matches iOS 划线). */
+    onHighlight: ((String) -> Unit)? = null,
+    /** Whether the current selection already has an annotation/highlight (matches iOS 编辑划线与批注). */
+    hasExistingAnnotation: Boolean = false,
+    /** Vocabulary addition in-flight/saved state for menu & primary button deduplication (matches iOS). */
+    isAddingToVocabulary: Boolean = false,
+    isInVocabulary: Boolean = false,
+    /** Allows switching source language from the card menu (matches iOS changeTranslationSource). */
+    onChangeSourceLanguage: ((LanguageCode?) -> Unit)? = null
 ) {
     val haptics = LocalHapticFeedback.current
     val success = state as? TranslationCardState.Success
     // A translation still being written cannot be starred, copied or asked
     // about yet; it gets those once the whole text is in.
     val finished = success?.takeUnless { it.isStreaming }
-    // Android only adds favourites, so the star fills once this card has saved
-    // the translation and stays filled for it.
-    var favorited by remember(state.sourceText, success?.result?.translatedText) {
+    var localFavorited by remember(state.sourceText, success?.result?.translatedText) {
         mutableStateOf(false)
     }
+    val favorited = isFavorited ?: localFavorited
     var favoriteBounces by remember { mutableIntStateOf(0) }
     val favorite: ((Boolean) -> Unit)? = if (finished != null && onFavorite != null) {
         { fromStar ->
+            val willBeFavorite = !favorited
             onFavorite(finished.result)
-            if (!favorited) {
-                favorited = true
-                // As on iOS, only the star bounces and confirms.
-                if (fromStar) {
-                    favoriteBounces += 1
-                    haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-                }
+            if (isFavorited == null) {
+                localFavorited = willBeFavorite
+            }
+            if (willBeFavorite && fromStar) {
+                favoriteBounces += 1
+                haptics.performHapticFeedback(HapticFeedbackType.Confirm)
             }
         }
     } else {
@@ -205,18 +219,25 @@ fun TranslationCard(
     }
     val menuGroups = translationMenuGroups(
         state = state,
+        favorited = favorited,
         favorite = favorite,
         onCopy = onCopy,
         onRetry = onRetry,
         onExplain = onExplain,
         onLens = onLens,
+        onHighlight = onHighlight,
+        hasExistingAnnotation = hasExistingAnnotation,
         onAnnotate = onAnnotate,
         onExpandCrossPage = onExpandCrossPage,
         onAddToVocabulary = onAddToVocabulary,
+        isAddingToVocabulary = isAddingToVocabulary,
+        isInVocabulary = isInVocabulary,
         onLookup = onLookup,
         isExpandingCrossPage = isExpandingCrossPage,
         japaneseFuriganaEnabled = japaneseFuriganaEnabled,
-        onToggleFurigana = onToggleFurigana
+        onToggleFurigana = onToggleFurigana,
+        onChangeSourceLanguage = onChangeSourceLanguage,
+        activeSourceLanguage = success?.result?.sourceLanguage ?: requestSourceLanguage
     )
 
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
@@ -252,8 +273,10 @@ fun TranslationCard(
                 favorited = favorited,
                 favoriteBounces = favoriteBounces,
                 onStar = favorite?.let { save -> { save(true) } },
+                isSpeaking = isSpeaking,
+                onToggleSpeak = onToggleSpeak,
                 menuGroups = menuGroups,
-                onPrimaryAddToVocabulary = onPrimaryAddToVocabulary?.takeIf { finished != null }
+                onPrimaryAddToVocabulary = onPrimaryAddToVocabulary?.takeIf { finished != null && !isInVocabulary && !isAddingToVocabulary }
             )
         }
     }
@@ -574,6 +597,8 @@ private fun TranslationCardActionRow(
     favorited: Boolean,
     favoriteBounces: Int,
     onStar: (() -> Unit)?,
+    isSpeaking: Boolean,
+    onToggleSpeak: (() -> Unit)?,
     menuGroups: List<List<CardMenuAction>>,
     modifier: Modifier = Modifier,
     onPrimaryAddToVocabulary: (() -> Unit)? = null
@@ -598,10 +623,18 @@ private fun TranslationCardActionRow(
         if (onStar != null) {
             TranslationCardIconButton(
                 icon = if (favorited) JerreaderIcon.STAR_FILLED else JerreaderIcon.STAR_OUTLINE,
-                label = if (favorited) "已收藏译文" else "收藏译文",
+                label = if (favorited) "取消收藏译文" else "收藏译文",
                 onClick = onStar,
                 isOn = favorited,
                 bounceTrigger = favoriteBounces
+            )
+        }
+        if (onToggleSpeak != null) {
+            TranslationCardIconButton(
+                icon = if (isSpeaking) JerreaderIcon.STOP else JerreaderIcon.SPEAKER,
+                label = if (isSpeaking) "停止朗读原文" else "朗读原文",
+                onClick = onToggleSpeak,
+                isOn = isSpeaking
             )
         }
         Spacer(Modifier.weight(1f))
@@ -750,18 +783,25 @@ private fun TranslationCardMenuItem(action: CardMenuAction, onDone: () -> Unit, 
  */
 private fun translationMenuGroups(
     state: TranslationCardState,
+    favorited: Boolean,
     favorite: ((Boolean) -> Unit)?,
     onCopy: (String) -> Unit,
     onRetry: () -> Unit,
     onExplain: ((TranslationResult) -> Unit)?,
     onLens: ((TranslationResult) -> Unit)?,
+    onHighlight: ((String) -> Unit)?,
+    hasExistingAnnotation: Boolean,
     onAnnotate: ((String) -> Unit)?,
     onExpandCrossPage: (() -> Unit)?,
     onAddToVocabulary: (() -> Unit)?,
+    isAddingToVocabulary: Boolean,
+    isInVocabulary: Boolean,
     onLookup: (() -> Unit)?,
     isExpandingCrossPage: Boolean,
     japaneseFuriganaEnabled: Boolean,
-    onToggleFurigana: (() -> Unit)?
+    onToggleFurigana: (() -> Unit)?,
+    onChangeSourceLanguage: ((LanguageCode?) -> Unit)?,
+    activeSourceLanguage: LanguageCode?
 ): List<List<CardMenuAction>> {
     // While the translation is still being written there is nothing whole to
     // star, copy or ask about, and asking again waits for it to finish.
@@ -769,11 +809,25 @@ private fun translationMenuGroups(
     val success = (state as? TranslationCardState.Success)?.takeUnless { it.isStreaming }
     val translation = buildList {
         if (success != null) {
-            favorite?.let { save -> add(CardMenuAction("收藏译文", JerreaderIcon.STAR_OUTLINE) { save(false) }) }
-            add(CardMenuAction("复制译文", JerreaderIcon.COPY) { onCopy(success.result.translatedText) })
+            favorite?.let { toggle ->
+                add(
+                    CardMenuAction(
+                        title = if (favorited) "取消收藏译文" else "收藏译文",
+                        icon = if (favorited) JerreaderIcon.STAR_FILLED else JerreaderIcon.STAR_OUTLINE
+                    ) { toggle(false) }
+                )
+            }
         }
     }
     val tools = buildList {
+        onHighlight?.let { highlight ->
+            add(
+                CardMenuAction(
+                    title = if (hasExistingAnnotation) "编辑划线与批注" else "划线",
+                    icon = JerreaderIcon.PENCIL
+                ) { highlight(state.sourceText) }
+            )
+        }
         onAnnotate?.let { annotate ->
             add(CardMenuAction("添加笔记", JerreaderIcon.NOTE) { annotate(state.sourceText) })
         }
@@ -782,17 +836,29 @@ private fun translationMenuGroups(
                 add(CardMenuAction("AI 句子结构分析", JerreaderIcon.SENTENCES) { explain(success.result) })
             }
             onLens?.let { lens ->
-                add(CardMenuAction("AI 阅读透镜…", JerreaderIcon.SPARKLES) { lens(success.result) })
+                add(CardMenuAction("AI 阅读透镜", JerreaderIcon.SPARKLES) { lens(success.result) })
             }
         }
         onLookup?.let { lookup -> add(CardMenuAction("语境查词 / 修改词语", JerreaderIcon.DICTIONARY, run = lookup)) }
         onAddToVocabulary?.takeIf { state.sourceText.isSingleWord() }?.let { addWord ->
-            add(CardMenuAction("加入生词本", JerreaderIcon.BOOKMARK_OUTLINE, run = addWord))
+            val label = when {
+                isAddingToVocabulary -> "正在查询词形…"
+                isInVocabulary -> "已加入生词本"
+                else -> "加入生词本"
+            }
+            add(
+                CardMenuAction(
+                    title = label,
+                    icon = if (isInVocabulary) JerreaderIcon.BOOKMARK_FILLED else JerreaderIcon.BOOKMARK_OUTLINE,
+                    enabled = !isAddingToVocabulary && !isInVocabulary,
+                    run = addWord
+                )
+            )
         }
         onExpandCrossPage?.let { expand ->
             add(
                 CardMenuAction(
-                    title = if (isExpandingCrossPage) "正在补齐…" else "扩展跨页句段",
+                    title = if (isExpandingCrossPage) "正在扩展跨页句段…" else "扩展跨页句段",
                     icon = JerreaderIcon.CHEVRON_DOUBLE_RIGHT,
                     enabled = !isExpandingCrossPage,
                     run = expand
@@ -803,6 +869,20 @@ private fun translationMenuGroups(
     val request = buildList {
         onToggleFurigana?.let { toggle ->
             add(CardMenuAction("日语注音", JerreaderIcon.TEXT_FORMAT, checked = japaneseFuriganaEnabled, run = toggle))
+        }
+        if (state is TranslationCardState.Failure) {
+            onChangeSourceLanguage?.let { change ->
+                val options = listOf(
+                    LanguageCode.JAPANESE to "源语言：日语",
+                    LanguageCode.ENGLISH to "源语言：英语",
+                    LanguageCode.CHINESE_SIMPLIFIED to "源语言：简体中文"
+                )
+                options.forEach { (code, title) ->
+                    if (code != activeSourceLanguage) {
+                        add(CardMenuAction(title, JerreaderIcon.SWAP, enabled = !streaming) { change(code) })
+                    }
+                }
+            }
         }
         val canRetry = (state as? TranslationCardState.Failure)?.canRetry ?: !streaming
         add(CardMenuAction("重新翻译", JerreaderIcon.RESTORE, enabled = canRetry, run = onRetry))

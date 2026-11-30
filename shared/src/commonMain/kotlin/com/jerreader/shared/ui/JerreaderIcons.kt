@@ -7,7 +7,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.*
 
-enum class JerreaderIcon { CLOSE, TABLE_OF_CONTENTS, BOOKMARK_OUTLINE, BOOKMARK_FILLED, TEXT_FORMAT, CHEVRON_LEFT, CHEVRON_RIGHT, CHEVRON_FORWARD, CHEVRON_DOWN, CHEVRON_UP_DOWN, CHEVRON_DOUBLE_LEFT, CHEVRON_DOUBLE_RIGHT, SPEECH_BUBBLE, SPEECH_BUBBLE_FILLED, MORE, MORE_CIRCLE, TREND, GRID, CLOCK, PLUS, SORT, CHECKLIST, SEARCH, INFO, SLIDERS, PALETTE, QUESTION, SHIELD, EXTERNAL_DRIVE, HAND, BOOKS, DICTIONARY, GEAR, STAR_OUTLINE, STAR_FILLED, DOWNLOAD, RESTORE, LOCK, SWAP, COPY, WARNING, CHECK_CIRCLE, TRASH, SHARE, REVIEW, SENTENCES, NOTE, CHART, CHECK, FOLDER, PHOTO, PHOTO_FILLED, PENCIL, CLOSE_CIRCLE, EYE, BOOK_CLOSED, TRANSLATION_BUBBLE_FILLED, DOC_PDF, DOC_WORD, DOC_PLAIN, PALETTE_FILLED, SPARKLES, EXTERNAL_DRIVE_FILLED, HAND_FILLED }
+enum class JerreaderIcon { CLOSE, TABLE_OF_CONTENTS, BOOKMARK_OUTLINE, BOOKMARK_FILLED, TEXT_FORMAT, CHEVRON_LEFT, CHEVRON_RIGHT, CHEVRON_FORWARD, CHEVRON_DOWN, CHEVRON_UP_DOWN, CHEVRON_DOUBLE_LEFT, CHEVRON_DOUBLE_RIGHT, SPEECH_BUBBLE, SPEECH_BUBBLE_FILLED, MORE, MORE_CIRCLE, TREND, GRID, CLOCK, PLUS, SORT, CHECKLIST, SEARCH, INFO, SLIDERS, PALETTE, QUESTION, SHIELD, EXTERNAL_DRIVE, HAND, BOOKS, DICTIONARY, GEAR, STAR_OUTLINE, STAR_FILLED, DOWNLOAD, RESTORE, LOCK, SWAP, COPY, WARNING, CHECK_CIRCLE, TRASH, SHARE, REVIEW, SENTENCES, NOTE, CHART, CHECK, FOLDER, PHOTO, PHOTO_FILLED, PENCIL, CLOSE_CIRCLE, EYE, BOOK_CLOSED, TRANSLATION_BUBBLE_FILLED, DOC_PDF, DOC_WORD, DOC_PLAIN, PALETTE_FILLED, SPARKLES, EXTERNAL_DRIVE_FILLED, HAND_FILLED, SPEAKER, STOP }
 
 private data class IconPath(val path: Path, val filled: Boolean)
 private val iconPaths: Map<JerreaderIcon, List<IconPath>> = mapOf(
@@ -1292,6 +1292,39 @@ private val iconPaths: Map<JerreaderIcon, List<IconPath>> = mapOf(
             lineTo(13.496f, 17.973f)
             cubicTo(12.984f, 18.693f, 13.153f, 19.692f, 13.873f, 20.204f)
             cubicTo(14.593f, 20.716f, 15.592f, 20.547f, 16.104f, 19.827f)
+            close()
+            fillType = PathFillType.EvenOdd
+        }, true),
+    ),
+    JerreaderIcon.SPEAKER to listOf(
+        IconPath(Path().apply {
+            moveTo(4f, 9.5f)
+            lineTo(8.5f, 9.5f)
+            lineTo(13.5f, 5.5f)
+            lineTo(13.5f, 18.5f)
+            lineTo(8.5f, 14.5f)
+            lineTo(4f, 14.5f)
+            close()
+            fillType = PathFillType.EvenOdd
+        }, true),
+        IconPath(Path().apply {
+            moveTo(16.5f, 8.8f)
+            quadraticTo(18.7f, 12f, 16.5f, 15.2f)
+            moveTo(19f, 6.2f)
+            quadraticTo(22.2f, 12f, 19f, 17.8f)
+        }, false),
+    ),
+    JerreaderIcon.STOP to listOf(
+        IconPath(Path().apply {
+            moveTo(7.5f, 6.5f)
+            lineTo(16.5f, 6.5f)
+            quadraticTo(17.5f, 6.5f, 17.5f, 7.5f)
+            lineTo(17.5f, 16.5f)
+            quadraticTo(17.5f, 17.5f, 16.5f, 17.5f)
+            lineTo(7.5f, 17.5f)
+            quadraticTo(6.5f, 17.5f, 6.5f, 16.5f)
+            lineTo(6.5f, 7.5f)
+            quadraticTo(6.5f, 6.5f, 7.5f, 6.5f)
             close()
             fillType = PathFillType.EvenOdd
         }, true),

@@ -225,8 +225,11 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
 
     deinit {
         orientationReplayTask?.cancel()
+        pendingSelectionTask?.cancel()
         selectionLocationValidationTask?.cancel()
         nativeSelectionFallbackTask?.cancel()
+        quickSentenceTask?.cancel()
+        rubyRegionUITestTask?.cancel()
     }
 
     func applyPreferences(
@@ -2306,9 +2309,17 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
         quickSentenceHighlightToken = highlightedRect == nil ? nil : requestToken
 
         let localFrame = highlightedRect ?? probeRect
-        let navigatorFrame = webView.convert(localFrame, to: navigator.view)
+        let navigatorFrame = EPUBSelectionBridge.convertViewportRect(
+            localFrame,
+            from: webView,
+            to: navigator.view
+        )
         let windowFrame = navigator.view.convert(navigatorFrame, to: nil)
-        let focusNavigatorFrame = webView.convert(probeRect, to: navigator.view)
+        let focusNavigatorFrame = EPUBSelectionBridge.convertViewportRect(
+            probeRect,
+            from: webView,
+            to: navigator.view
+        )
         let focusWindowFrame = navigator.view.convert(focusNavigatorFrame, to: nil)
         guard windowFrame.minX.isFinite,
               windowFrame.minY.isFinite,

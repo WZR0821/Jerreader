@@ -53,11 +53,11 @@ struct LearningFeatureTests {
     static func snapshots() throws {
         let inputs = (0..<1500).map { WordReviewSnapshot.Input(id: UUID(), data: Data(String($0 % 17).utf8)) }
         var decodes = 0
-        let snapshot = try WordReviewSnapshot(inputs: inputs) { data in
+        let snapshot = try WordReviewSnapshot(inputs: inputs, decode: { data in
             decodes += 1
             let value = Int(String(data: data!, encoding: .utf8)!)!
             return WordReviewState(dueAt: Date(timeIntervalSince1970: Double(value)), paused: value == 3)
-        }
+        })
         let due = snapshot.dueIDs(at: Date(timeIntervalSince1970: 4))
         precondition(Array(due.prefix(3)) == [inputs[0].id, inputs[17].id, inputs[34].id])
         precondition(due.allSatisfy { !snapshot.states[$0]!.paused && snapshot.states[$0]!.dueAt.timeIntervalSince1970 <= 4 })

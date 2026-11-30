@@ -1089,7 +1089,7 @@ struct TranslateToolView: View {
         activeRequestID = request.id
         isTranslating = true
         translateTask = Task { @MainActor in
-            if request.mode == .word {
+            if request.mode == .word, provider == .apple {
                 let lexicon: JapaneseChineseLexicon?
                 if (request.sourceLanguage == .japanese && request.targetLanguage == .simplifiedChinese) ||
                    (request.sourceLanguage == .simplifiedChinese && request.targetLanguage == .japanese) {
@@ -1113,7 +1113,7 @@ struct TranslateToolView: View {
                     return
                 }
             }
-            if request.mode == .word, request.sourceLanguage == .english,
+            if request.mode == .word, provider == .apple, request.sourceLanguage == .english,
                request.targetLanguage == .simplifiedChinese {
                 let candidates = WiktionaryLexicalLookupService.lookupCandidates(for: request.text, language: .english)
                 let entry = await OfflineDictionaryPackageStore.shared.lookup(candidates: candidates)

@@ -240,6 +240,9 @@ class ReaderActivity : AppCompatActivity() {
 
     internal var currentTranslationState by mutableStateOf<TranslationCardState?>(null)
         private set
+    private var isCurrentTranslationFavorited by mutableStateOf(false)
+    private var isAddingCurrentWordToVocabulary by mutableStateOf(false)
+    private var isCurrentWordInVocabulary by mutableStateOf(false)
 
     internal var translationCardFrameForTesting: RectF? = null
         private set
@@ -1258,7 +1261,20 @@ class ReaderActivity : AppCompatActivity() {
                     shortTapEnabled = {
                         !graph.translationSettings.preferences.value.quickTranslationEnabled
                     },
-                    onBlankTap = ::handleContentTap
+                    onBlankTap = ::handleContentTap,
+                    onDirectLookupRequested = { word, context, language ->
+                        hideControlsForCard()
+                        recordReadingQuery()
+                        currentTranslationState = null
+                        currentWordLookupState = null
+                        setFloatingLayerVisible(false)
+                        lookupSheetFromTranslationCard = false
+                        contextualLookupInput = com.jerreader.android.ui.ContextualLookupInput(
+                            word = word,
+                            context = context,
+                            language = language ?: currentBookLanguage() ?: LanguageCode.JAPANESE
+                        )
+                    }
                 )
                 wordInteractionController = wordController
                 val tapController = ReaderTapTranslationController(
@@ -2563,7 +2579,8 @@ class ReaderActivity : AppCompatActivity() {
                     onDismiss = {
                         lookupSheetFromTranslationCard = false
                         contextualLookupInput = null
-                    })
+                    },
+                    speech = graph.speechService)
                 }
             }
             if (translation != null) {
@@ -2603,6 +2620,15 @@ class ReaderActivity : AppCompatActivity() {
                         onRetry = ::retryTranslation,
                         onCopy = ::copyToClipboard,
                         onFavorite = { result -> favoriteTranslation(translation, result) },
+                        isFavorited = isCurrentTranslationFavorited,
+                        isSpeaking = graph.speechService.isSpeaking.collectAsState().value &&
+                            graph.speechService.speakingText.collectAsState().value == translation.sourceText.trim(),
+                        onToggleSpeak = { toggleSpeakTranslationSource(translation) },
+                        onHighlight = ::highlightTranslatedText,
+                        hasExistingAnnotation = hasExistingAnnotationFor(translation.sourceText),
+                        isAddingToVocabulary = isAddingCurrentWordToVocabulary,
+                        isInVocabulary = isCurrentWordInVocabulary || lookupTally?.inVocabulary == true,
+                        onChangeSourceLanguage = { language -> changeTranslationSourceLanguage(translation, language) },
                         // The 结构 chip takes its place while the chips show (2.1.0 §4).
                         onExplain = { _: TranslationResult -> explainTranslation(translation) }
                             .takeIf { aiCard == null },
@@ -2885,12 +2911,16 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     private fun dismissTranslation() {
+        graph.speechService.stop()
         selectionRects = emptyList()
         hasSelectionAnchor = false
         tapTranslationController?.clearSelection()
         pdfTranslationController?.clearSelection()
         currentTranslationState = null
         currentTranslationLocatorJson = null
+        isCurrentTranslationFavorited = false
+        isAddingCurrentWordToVocabulary = false
+        isCurrentWordInVocabulary = false
         crossPageMessage = null
         popupAvoidanceX = 0f
         popupAvoidanceY = 0f
@@ -3107,6 +3137,10 @@ class ReaderActivity : AppCompatActivity() {
         // word translated again on the same card is still one lookup.
         if (state is TranslationCardState.Loading || previous?.sourceText != state.sourceText) aiActions.reset()
         if (previous?.sourceText != state.sourceText) {
+            graph.speechService.stop()
+            isCurrentTranslationFavorited = false
+            isAddingCurrentWordToVocabulary = false
+            isCurrentWordInVocabulary = false
             recordedTranslationWord = null
             translationCountedLookupKey = null
             translatedWordCountDeferred = null
@@ -3117,7 +3151,102 @@ class ReaderActivity : AppCompatActivity() {
         currentTranslationLocatorJson = latestLocatorJson
         setFloatingLayerVisible(true)
         updateFloatingAnchor()
-        if (state is TranslationCardState.Success && !state.isStreaming) recordTranslatedWord(state)
+        if (state is TranslationCardState.Success && !state.isStreaming) {
+            recordTranslatedWord(state)
+            refreshTranslationFavoriteState(state)
+        }
+    }
+
+    private fun refreshTranslationFavoriteState(state: TranslationCardState.Success) {
+        val sourceText = state.sourceText
+        val result = state.result
+        lifecycleScope.launch {
+            val saved = runCatching {
+                graph.learningRecords.isTranslationFavorited(sourceText, result)
+            }.getOrDefault(false)
+            if (currentTranslationState?.sourceText == sourceText) {
+                isCurrentTranslationFavorited = saved
+            }
+        }
+    }
+
+    private fun toggleSpeakTranslationSource(state: TranslationCardState) {
+        val text = state.sourceText.trim()
+        if (text.isEmpty()) return
+        if (graph.speechService.isSpeaking.value && graph.speechService.speakingText.value == text) {
+            graph.speechService.stop()
+            return
+        }
+        val language = translationSourceLanguage(state) ?: currentBookLanguage() ?: LanguageCode.JAPANESE
+        lifecycleScope.launch {
+            try {
+                graph.speechService.speak(text, language)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                crossPageMessage = e.message ?: "无法朗读，请检查系统语音。"
+            }
+        }
+    }
+
+    private fun hasExistingAnnotationFor(text: String): Boolean {
+        val normalized = text.trim()
+        if (normalized.isEmpty()) return false
+        return annotations.any { it.selectedText.trim() == normalized }
+    }
+
+    private fun highlightTranslatedText(text: String) {
+        val existing = annotations.firstOrNull { it.selectedText.trim() == text.trim() }
+        if (existing != null) {
+            annotateTranslatedText(text)
+            return
+        }
+        val pageLocator = pdfSelectionLocator() ?: latestLocator ?: return
+        val geometryJson = pdfTranslationController?.selectionGeometry()?.let { geometry ->
+            JSONArray().put(
+                JSONObject()
+                    .put("x", geometry.left)
+                    .put("y", geometry.top)
+                    .put("w", geometry.width())
+                    .put("h", geometry.height())
+            ).toString()
+        }
+        lifecycleScope.launch {
+            val selected = if (pdfPublicationOpen) {
+                null
+            } else {
+                navigator?.currentSelection()?.locator
+                    ?.takeIf { !it.text.highlight.isNullOrBlank() }
+            }
+            val draft = annotationDraft(
+                text = text,
+                locator = selected ?: pageLocator,
+                otherTexts = listOfNotNull(selected?.text?.highlight),
+                geometryJson = geometryJson
+            )
+            saveAnnotation(draft, note = "", color = draft.color)
+            crossPageMessage = "已划线高亮。"
+        }
+    }
+
+    private fun changeTranslationSourceLanguage(state: TranslationCardState, language: LanguageCode?) {
+        val preferences = graph.translationSettings.preferences.value
+        val request = TranslationRequest(
+            text = state.sourceText,
+            sourceLanguage = language,
+            targetLanguage = preferences.targetLanguage,
+            context = (state as? TranslationCardState.Success)?.context,
+            ignoreCache = true
+        )
+        lifecycleScope.launch {
+            val pdfController = pdfTranslationController
+            val epubController = tapTranslationController
+            if (pdfController != null) {
+                pdfController.translateExpanded(request)
+            } else {
+                epubController?.translateExpanded(request)
+            }
+        }
     }
 
 
@@ -3236,7 +3365,8 @@ class ReaderActivity : AppCompatActivity() {
     /** iOS adds the word with a real dictionary entry, not just the translation. */
     private fun addTranslatedWordToVocabulary(state: TranslationCardState) {
         val word = state.sourceText.trim()
-        if (word.isEmpty()) return
+        if (word.isEmpty() || isAddingCurrentWordToVocabulary || isCurrentWordInVocabulary) return
+        isAddingCurrentWordToVocabulary = true
         // The card counts its word once (2.1.0 §8), as on iOS. Its own lookup
         // may still be on its way: wait for it, and if it counted the word,
         // only star that record. A card still being written has not started
@@ -3250,54 +3380,60 @@ class ReaderActivity : AppCompatActivity() {
             null
         }
         lifecycleScope.launch {
-            val awaited = pending?.await()
-            val tally = awaited ?: lookupTally?.takeIf { it.word == word }
-            if (tally != null) {
-                ownDeferred?.complete(tally)
-                graph.learningRecords.setWordFavorite(tally.key, true)
-                if (lookupTally?.key == tally.key) lookupTally = tally.copy(inVocabulary = true)
+            try {
+                val awaited = pending?.await()
+                val tally = awaited ?: lookupTally?.takeIf { it.word == word }
+                if (tally != null) {
+                    ownDeferred?.complete(tally)
+                    graph.learningRecords.setWordFavorite(tally.key, true)
+                    if (lookupTally?.key == tally.key) lookupTally = tally.copy(inVocabulary = true)
+                    if (currentTranslationState?.sourceText?.trim() == word) isCurrentWordInVocabulary = true
+                    crossPageMessage = "已加入生词本。"
+                    return@launch
+                }
+                val language = translationSourceLanguage(state) ?: LanguageCode.ENGLISH
+                val explanation = runCatching {
+                    withContext(Dispatchers.IO) { graph.lexicalLookupService.lookup(
+                        word = word,
+                        sentenceContext = null,
+                        language = language,
+                        candidates = emptyList()
+                    ) }
+                }.getOrNull() ?: finishedTranslation(word)?.let { translation ->
+                    // With no dictionary, the card's own translation is the
+                    // definition, as on iOS.
+                    WordExplanation(
+                        surfaceForm = word,
+                        lemma = null,
+                        reading = null,
+                        language = language,
+                        partOfSpeech = null,
+                        definitions = listOf(translation.translatedText),
+                        usageNote = "从阅读正文加入；释义来自本次译文。",
+                        providerIdentifier = translation.providerIdentifier
+                    )
+                }
+                if (explanation == null) {
+                    ownDeferred?.complete(null)
+                    if (claimed && translatedWordCountDeferred?.second === ownDeferred) translatedWordCountDeferred = null
+                    // Nothing was counted; the card may still count its word.
+                    if (claimed && recordedTranslationWord == word) recordedTranslationWord = null
+                    crossPageMessage = "词典暂时不可用，未加入生词本。"
+                    return@launch
+                }
+                val counted = recordLookupTally(explanation, word, favorite = true)
+                ownDeferred?.complete(counted)
+                // The card's word is counted now: its 第 N 次查 shows, and its 查词
+                // does not count the word again.
+                if (recordedTranslationWord == word && currentTranslationState?.sourceText?.trim() == word) {
+                    lookupTally = counted
+                    translationCountedLookupKey = counted.key
+                }
+                if (currentTranslationState?.sourceText?.trim() == word) isCurrentWordInVocabulary = true
                 crossPageMessage = "已加入生词本。"
-                return@launch
+            } finally {
+                isAddingCurrentWordToVocabulary = false
             }
-            val language = translationSourceLanguage(state) ?: LanguageCode.ENGLISH
-            val explanation = runCatching {
-                withContext(Dispatchers.IO) { graph.lexicalLookupService.lookup(
-                    word = word,
-                    sentenceContext = null,
-                    language = language,
-                    candidates = emptyList()
-                ) }
-            }.getOrNull() ?: finishedTranslation(word)?.let { translation ->
-                // With no dictionary, the card's own translation is the
-                // definition, as on iOS.
-                WordExplanation(
-                    surfaceForm = word,
-                    lemma = null,
-                    reading = null,
-                    language = language,
-                    partOfSpeech = null,
-                    definitions = listOf(translation.translatedText),
-                    usageNote = "从阅读正文加入；释义来自本次译文。",
-                    providerIdentifier = translation.providerIdentifier
-                )
-            }
-            if (explanation == null) {
-                ownDeferred?.complete(null)
-                if (claimed && translatedWordCountDeferred?.second === ownDeferred) translatedWordCountDeferred = null
-                // Nothing was counted; the card may still count its word.
-                if (claimed && recordedTranslationWord == word) recordedTranslationWord = null
-                crossPageMessage = "词典暂时不可用，未加入生词本。"
-                return@launch
-            }
-            val counted = recordLookupTally(explanation, word, favorite = true)
-            ownDeferred?.complete(counted)
-            // The card's word is counted now: its 第 N 次查 shows, and its 查词
-            // does not count the word again.
-            if (recordedTranslationWord == word && currentTranslationState?.sourceText?.trim() == word) {
-                lookupTally = counted
-                translationCountedLookupKey = counted.key
-            }
-            crossPageMessage = "已加入生词本。"
         }
     }
 
@@ -3309,15 +3445,25 @@ class ReaderActivity : AppCompatActivity() {
             ?.takeIf { it.translatedText.isNotBlank() }
 
     private fun favoriteTranslation(state: TranslationCardState, result: TranslationResult) {
+        val willBeFavorite = !isCurrentTranslationFavorited
+        isCurrentTranslationFavorited = willBeFavorite
         lifecycleScope.launch {
-            crossPageMessage = "已收藏到学习页。"
-            graph.learningRecords.saveTranslationFavorite(
-                sourceText = state.sourceText,
-                result = result,
-                bookId = book?.id,
-                bookTitle = book?.title,
-                locatorJson = currentTranslationLocatorJson ?: latestLocatorJson
-            )
+            if (willBeFavorite) {
+                crossPageMessage = "已收藏到学习页。"
+                graph.learningRecords.saveTranslationFavorite(
+                    sourceText = state.sourceText,
+                    result = result,
+                    bookId = book?.id,
+                    bookTitle = book?.title,
+                    locatorJson = currentTranslationLocatorJson ?: latestLocatorJson
+                )
+            } else {
+                crossPageMessage = "已取消收藏。"
+                graph.learningRecords.deleteTranslationFavorite(
+                    sourceText = state.sourceText,
+                    result = result
+                )
+            }
         }
     }
 

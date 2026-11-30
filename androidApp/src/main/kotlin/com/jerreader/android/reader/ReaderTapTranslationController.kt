@@ -542,6 +542,22 @@ class ReaderTapTranslationController(
                 if (annotation && ruby) {
                   caret = caretForRuby(ruby, x, y) || caret;
                 }
+                const hitNode = caret.startContainer;
+                if (!hitNode || hitNode.nodeType !== Node.TEXT_NODE || !hitNode.data || !hitNode.data.length) return null;
+                if (!annotation) {
+                  const hitOffset = Math.max(0, Math.min(caret.startOffset, hitNode.data.length - 1));
+                  const hitProbe = document.createRange();
+                  hitProbe.setStart(hitNode, hitOffset);
+                  hitProbe.setEnd(hitNode, Math.min(hitOffset + 1, hitNode.data.length));
+                  let hitDistance = Number.POSITIVE_INFINITY;
+                  for (const rect of hitProbe.getClientRects()) {
+                    if (rect.width <= 0.5 && rect.height <= 0.5) continue;
+                    const dx = Math.max(rect.left - x, 0, x - rect.right);
+                    const dy = Math.max(rect.top - y, 0, y - rect.bottom);
+                    hitDistance = Math.min(hitDistance, dx * dx + dy * dy);
+                  }
+                  if (!(hitDistance <= 784)) return null;
+                }
                 const resolvedElement = caret.startContainer.parentElement;
                 if (!resolvedElement || resolvedElement.closest(
                       'a,button,input,textarea,select,option,video,audio,canvas,svg,rt,rp,script,style'
@@ -680,6 +696,22 @@ class ReaderTapTranslationController(
                 const ruby = annotation?.closest?.('ruby') || element?.closest?.('ruby');
                 if (annotation && ruby) {
                   caret = caretForRuby(ruby, x, y) || caret;
+                }
+                const hitNode = caret.startContainer;
+                if (!hitNode || hitNode.nodeType !== Node.TEXT_NODE || !hitNode.data || !hitNode.data.length) return null;
+                if (!annotation) {
+                  const hitOffset = Math.max(0, Math.min(caret.startOffset, hitNode.data.length - 1));
+                  const hitProbe = document.createRange();
+                  hitProbe.setStart(hitNode, hitOffset);
+                  hitProbe.setEnd(hitNode, Math.min(hitOffset + 1, hitNode.data.length));
+                  let hitDistance = Number.POSITIVE_INFINITY;
+                  for (const rect of hitProbe.getClientRects()) {
+                    if (rect.width <= 0.5 && rect.height <= 0.5) continue;
+                    const dx = Math.max(rect.left - x, 0, x - rect.right);
+                    const dy = Math.max(rect.top - y, 0, y - rect.bottom);
+                    hitDistance = Math.min(hitDistance, dx * dx + dy * dy);
+                  }
+                  if (!(hitDistance <= 784)) return null;
                 }
                 const resolvedElement = caret.startContainer.parentElement;
                 if (!resolvedElement || resolvedElement.closest(
@@ -1140,14 +1172,18 @@ class ReaderTapTranslationController(
 
     private fun isSingleWord(text: String): Boolean {
         val value = text.trim()
+        // Only treat ASCII/Latin single words as automatic dictionary shortcuts.
+        // CJK titles and unpunctuated Japanese/Chinese phrases have no whitespace
+        // and must stay on the sentence translation path.
         return value.length in 1..32 &&
             !value.any(Char::isWhitespace) &&
-            value.all { it.isLetter() || it == '\'' || it == '-' }
+            value.any { it in 'a'..'z' || it in 'A'..'Z' } &&
+            value.all { it in 'a'..'z' || it in 'A'..'Z' || it == '\'' || it == '-' }
     }
 
-    private fun startTranslation(request: TranslationRequest) {
+    private fun startTranslation(request: TranslationRequest, forceRetry: Boolean = false) {
         translationJob?.cancel()
-        translationJob = scope.launch { translateNow(request) }
+        translationJob = scope.launch { translateNow(request, forceRetry = forceRetry) }
     }
 
     /**
@@ -1168,7 +1204,7 @@ class ReaderTapTranslationController(
         if (manualRetryAt.size > RETRY_KEY_LIMIT) {
             manualRetryAt.minByOrNull { it.value }?.key?.let(manualRetryAt::remove)
         }
-        startTranslation(request)
+        startTranslation(request.copy(ignoreCache = true), forceRetry = true)
         return true
     }
 
@@ -1194,19 +1230,22 @@ class ReaderTapTranslationController(
         append(request.targetLanguage.tag)
     }
 
-    private suspend fun translateNow(request: TranslationRequest): TranslationCardState {
+    private suspend fun translateNow(
+        request: TranslationRequest,
+        forceRetry: Boolean = false
+    ): TranslationCardState {
         val identity = requestIdentity(request)
         // The same sentence tapped again while it is loading, or already shown
-        // as a success, must not spend another request.
+        // as a success, must not spend another request (unless manually retried).
         val visible = currentState
-        if (identity == currentIdentity && visible != null &&
+        if (!forceRetry && identity == currentIdentity && visible != null &&
             visible !is TranslationCardState.Failure
         ) {
             onStateChanged(visible)
             return visible
         }
 
-        lastRequest = request
+        lastRequest = request.copy(ignoreCache = false)
         currentIdentity = identity
         val token = ++requestToken
         publish(token, TranslationCardState.Loading(request.text))

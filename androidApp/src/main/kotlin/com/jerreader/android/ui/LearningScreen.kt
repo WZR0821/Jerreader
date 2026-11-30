@@ -53,6 +53,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -517,7 +518,9 @@ private fun TranslationTool(graph: AppGraph, showsChatGPTPlanIndicator: Boolean 
                 return@launch
             }
             runCatchingActive {
-                if (prepared.mode == StandaloneTranslationMode.WORD && prepared.sourceLanguage == LanguageCode.CHINESE_SIMPLIFIED &&
+                if (providerMode == TranslationProviderMode.ON_DEVICE &&
+                    prepared.mode == StandaloneTranslationMode.WORD &&
+                    prepared.sourceLanguage == LanguageCode.CHINESE_SIMPLIFIED &&
                     prepared.targetLanguage == LanguageCode.JAPANESE) {
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                         graph.offlineDictionary.japaneseChinese.chinese(prepared.text)
@@ -525,7 +528,9 @@ private fun TranslationTool(graph: AppGraph, showsChatGPTPlanIndicator: Boolean 
                         return@runCatchingActive TranslationResult(it, prepared.sourceLanguage, prepared.targetLanguage, "中日词典 · 离线")
                     }
                 }
-                if (prepared.mode == StandaloneTranslationMode.WORD && prepared.sourceLanguage != LanguageCode.CHINESE_SIMPLIFIED &&
+                if (providerMode == TranslationProviderMode.ON_DEVICE &&
+                    prepared.mode == StandaloneTranslationMode.WORD &&
+                    prepared.sourceLanguage != LanguageCode.CHINESE_SIMPLIFIED &&
                     prepared.targetLanguage == LanguageCode.CHINESE_SIMPLIFIED) {
                     val local = try { graph.offlineDictionary.lookup(prepared.text, null, prepared.sourceLanguage, emptyList()) }
                     catch (_: com.jerreader.shared.lexical.LexicalLookupFailure.ResultNotFound) { null }
@@ -992,9 +997,14 @@ private fun TranslationTool(graph: AppGraph, showsChatGPTPlanIndicator: Boolean 
                     }
                 }
 
-                // Copy and favourite stay at the foot of the output, under a
+                // Speak, copy and favourite stay at the foot of the output, under a
                 // result of any length; 缓存 is a chip at the trailing end.
                 if (translated != null) {
+                    val isSpeaking by graph.speechService.isSpeaking.collectAsStateWithLifecycle()
+                    val speakingText by graph.speechService.speakingText.collectAsStateWithLifecycle()
+                    val sourceToSpeak = (translatedSourceText ?: input).trim()
+                    val speakingThis = isSpeaking && speakingText == sourceToSpeak
+                    DisposableEffect(Unit) { onDispose { graph.speechService.stop() } }
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1005,6 +1015,25 @@ private fun TranslationTool(graph: AppGraph, showsChatGPTPlanIndicator: Boolean 
                             horizontalArrangement = Arrangement.spacedBy(18.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
+                            if (sourceToSpeak.isNotEmpty()) {
+                                JerreaderInlineAction(
+                                    text = if (speakingThis) "停止" else "朗读",
+                                    icon = if (speakingThis) JerreaderIcon.STOP else JerreaderIcon.SPEAKER,
+                                    onClick = {
+                                        if (speakingThis) {
+                                            graph.speechService.stop()
+                                        } else {
+                                            session.launch {
+                                                runCatchingActive {
+                                                    graph.speechService.speak(sourceToSpeak, translated.sourceLanguage)
+                                                }.onFailure { error ->
+                                                    status = error.message ?: "无法朗读，请检查系统语音。"
+                                                }
+                                            }
+                                        }
+                                    }
+                                )
+                            }
                             JerreaderInlineAction(
                                 text = if (copied) "已复制" else "复制",
                                 icon = if (copied) JerreaderIcon.CHECK else JerreaderIcon.COPY,

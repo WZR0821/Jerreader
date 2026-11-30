@@ -480,7 +480,6 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
     private(set) var direction: ComicReadingDirection
     private(set) var currentIndex: Int
     private var palette: ReaderSelectionVisualPalette
-    private var isQuickTranslationEnabled = true
     private var images: [Int: UIImage] = [:]
     private var imageOrder: [Int] = []
     private var imageLoads: [Int: Task<UIImage?, Never>] = [:]
@@ -1124,7 +1123,6 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
     func applyAnnotations(_ annotations: [ReaderAnnotationPresentation]) {}
 
     func setQuickSentenceTranslationEnabled(_ enabled: Bool) {
-        isQuickTranslationEnabled = enabled
         if !enabled { clearSelection() }
     }
 
@@ -1150,6 +1148,9 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
             customSelectionColorHex: customSelectionColorHex
         )
         currentPage?.pageView.overlay.palette = palette
+        for controller in pageController.viewControllers ?? [] {
+            (controller as? ComicPageViewController)?.pageView.overlay.palette = palette
+        }
     }
 
     // MARK: Locators

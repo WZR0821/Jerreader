@@ -279,7 +279,7 @@ final class PDFReaderViewController: UIViewController, PDFNavigatorDelegate,
         } else if isQuickSentenceTranslationEnabled {
             translateSentence(at: point)
         } else {
-            onContentTap?()
+            lookupWordOrToggleControls(at: point)
         }
     }
 
@@ -585,6 +585,98 @@ final class PDFReaderViewController: UIViewController, PDFNavigatorDelegate,
                 trigger: .preciseSelection
             )
         )
+    }
+
+    private func lookupWordOrToggleControls(at navigatorPoint: CGPoint) {
+        guard let pdfView else {
+            onContentTap?()
+            return
+        }
+        let point = pdfView.convert(navigatorPoint, from: navigator.view)
+        guard let page = pdfView.page(for: point, nearest: false) else {
+            onContentTap?()
+            return
+        }
+        let pagePoint = pdfView.convert(point, to: page)
+        if let id = ownAnnotationID(on: page, at: pagePoint) {
+            onAnnotationActivated?(id)
+            return
+        }
+        if hasUsableTextLayer(page),
+           lookupTextLayerWord(
+               on: page,
+               pagePoint: pagePoint,
+               pdfView: pdfView
+           )
+        {
+            return
+        }
+        onContentTap?()
+    }
+
+    private func lookupTextLayerWord(
+        on page: PDFPage,
+        pagePoint: CGPoint,
+        pdfView: PDFDocumentView
+    ) -> Bool {
+        guard let pageText = page.string,
+              !pageText.isEmpty
+        else { return false }
+
+        let viewPoint = pdfView.convert(pagePoint, from: page)
+        let tolerance = PDFTextLayerHitTolerance.pageSpaceTolerance(
+            around: viewPoint,
+            in: pdfView,
+            on: page
+        )
+        guard let hit = PDFTextLayerHitResolver.hit(
+            on: page,
+            at: pagePoint,
+            tolerance: tolerance
+        ),
+        hit.utf16Index >= 0,
+        hit.utf16Index < pageText.utf16.count
+        else { return false }
+
+        let language = ReaderLanguageDetector.detect(
+            text: pageText,
+            bookLanguage: bookLanguage
+        )
+        guard let segment = ReaderWordSegmenter.word(
+            in: pageText,
+            utf16Offset: hit.utf16Index,
+            language: language
+        ),
+        let wordSelection = page.selection(
+            for: NSRange(
+                location: segment.utf16Range.lowerBound,
+                length: segment.utf16Range.count
+            )
+        )
+        else { return false }
+
+        clearTranslationHighlight()
+        pdfView.clearSelection()
+        navigator.clearSelection()
+        guard let document = page.document else { return false }
+        let pageIndex = document.index(for: page)
+        guard pageIndex != NSNotFound else { return false }
+        let frame = installTranslationHighlight(
+            .text(
+                pageIndex: pageIndex,
+                selection: (wordSelection.copy() as? PDFSelection) ?? wordSelection,
+                expectedText: segment.text
+            ),
+            in: pdfView
+        ) ?? pdfView.convert(wordSelection.bounds(for: page), from: page)
+        deliverSelection(
+            text: segment.text,
+            contextText: segment.contextText,
+            frameInPDFView: frame,
+            pdfView: pdfView,
+            trigger: .quickWord
+        )
+        return true
     }
 
     private func translateSentence(at navigatorPoint: CGPoint) {
@@ -977,7 +1069,7 @@ final class PDFReaderViewController: UIViewController, PDFNavigatorDelegate,
                       pdfView.currentPage === page || pdfView.visiblePages.contains(where: { $0 === page })
                 else { return }
                 guard !observations.isEmpty else {
-                    onReaderError?("本页没有识别出可翻译文字，请确认扫描内容清晰。")
+                    onContentTap?()
                     return
                 }
                 deliverOCRSelection(
@@ -1036,7 +1128,7 @@ final class PDFReaderViewController: UIViewController, PDFNavigatorDelegate,
             )
         }
         guard let selection else {
-            onReaderError?("没有点到可识别的文字，请直接点在文字行上。")
+            onContentTap?()
             return
         }
 
@@ -1070,7 +1162,8 @@ final class PDFReaderViewController: UIViewController, PDFNavigatorDelegate,
         text: String,
         contextText: String?,
         frameInPDFView: CGRect,
-        pdfView: PDFDocumentView
+        pdfView: PDFDocumentView,
+        trigger: ReaderTranslationTrigger = .quickSentence
     ) {
         let frameInWindow = pdfView.convert(frameInPDFView.standardized, to: nil)
         onSelectionFrameChange?(frameInWindow)
@@ -1087,7 +1180,7 @@ final class PDFReaderViewController: UIViewController, PDFNavigatorDelegate,
                     for: translationHighlightAnchor
                 ),
                 frame: frameInWindow,
-                trigger: .quickSentence
+                trigger: trigger
             )
         )
     }

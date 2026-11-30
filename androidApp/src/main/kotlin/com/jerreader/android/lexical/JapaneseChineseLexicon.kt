@@ -45,12 +45,26 @@ class JapaneseChineseLexicon(tsv: String, supplement: String = "") {
     /** Whether a candidate may name this entry: a form only a godan verb has never names a 一段 verb. */
     private fun fits(index: Int, godanOnly: Boolean) = !(godanOnly && entries[index].term in ichidanTerms)
 
+    private fun resolvedSingleEntry(local: List<Entry>): Entry? {
+        if (local.isEmpty() || local.map { it.term }.distinct().size != 1) return null
+        val first = local.first()
+        if (first.sourcePage.isEmpty()) return first
+        val grouped = local.distinctBy { it.reading }
+        if (grouped.size <= 1) return first
+        val limited = grouped.take(4)
+        val combinedReading = limited.map { it.reading }.filter(String::isNotEmpty).joinToString(" / ")
+        val combinedDefinition = limited.joinToString("；") { entry ->
+            if (entry.reading.isEmpty()) entry.definition else "【${entry.reading}】${entry.definition}"
+        }
+        return first.copy(reading = combinedReading, definition = combinedDefinition)
+    }
+
     fun japanese(word: String, candidates: List<String> = emptyList()): Entry? {
         val local = matches(word)
-        if (local.isNotEmpty()) return local.firstOrNull().takeIf { local.map { it.term }.distinct().size == 1 }
+        if (local.isNotEmpty()) return resolvedSingleEntry(local)
         for (candidate in candidates) {
             val values = matches(candidate)
-            if (values.map { it.term }.distinct().size == 1) return values.first()
+            resolvedSingleEntry(values)?.let { return it }
         }
         return derived(normalize(word))?.first
     }

@@ -32,10 +32,10 @@ class RoomLibraryRepository(
         return database.withTransaction {
             val deleted = dao.deleteById(id) > 0
             if (!deleted) return@withTransaction false
+            // Match iOS: removing a book deletes its bookmarks and annotations,
+            // while preserving vocabulary entries (with review history) and saved translations.
             database.readerRecordDao().deleteBookmarksByBookId(id)
             database.readerRecordDao().deleteAnnotationsByBookId(id)
-            database.learningDao().deleteWordsByBookId(id)
-            database.learningDao().deleteTranslationFavoritesByBookId(id)
             true
         }
     }

@@ -148,7 +148,10 @@ struct LookupView: View {
         self.sourceBookID = sourceBookID
         self.sourceBookTitle = sourceBookTitle
         self.opensInReader = sourceBookID != nil
-        _query = State(initialValue: initialWord.count <= 80 && !initialWord.contains(where: { "。！？!?".contains($0) }) ? initialWord : "")
+        let trimmedInitialWord = initialWord.trimmingCharacters(
+            in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "。！？!?、，,.…「」『』（）()\"'"))
+        )
+        _query = State(initialValue: trimmedInitialWord.count <= 80 && !trimmedInitialWord.contains(where: { "。！？!?".contains($0) }) ? trimmedInitialWord : "")
         _sentenceContext = State(initialValue: initialContext)
         _selectedLanguage = State(initialValue: language == .english ? .english : sourceBookID != nil || language == .japanese ? .japanese : .automatic)
     }
@@ -199,6 +202,17 @@ struct LookupView: View {
                         loadingCard
                     } else if let result {
                         VStack(alignment: .leading, spacing: 12) {
+                            if localChoices.count > 1 {
+                                Button {
+                                    resultID = nil
+                                    transientResult = nil
+                                } label: {
+                                    Label("更换词条 / 释义", systemImage: "list.bullet")
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(JerreaderTheme.accent)
+                                }
+                                .buttonStyle(.plain)
+                            }
                             if opensInReader {
                                 readerResult(result)
                             } else {
@@ -281,7 +295,12 @@ struct LookupView: View {
             transientResult = nil
             localChoices = []
             aiExpanded = false
-            if !opensInReader { query = ""; sentenceContext = "" }
+            if !opensInReader {
+                query = ""
+                sentenceContext = ""
+            } else if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                performLookup()
+            }
         }
         .onDisappear {
             focusedField = nil
@@ -680,7 +699,7 @@ struct LookupView: View {
                 try Task.checkCancellation()
                 guard requestID == currentRequestID else { return }
                 localChoices = matches.count > 1 ? matches : []
-                if entry == nil && Set(matches.map(\.term)).count > 1 { return }
+                if entry == nil && Set(matches.map { "\($0.term)\t\($0.reading)" }).count > 1 { return }
                 if let entry, !matches.contains(where: {
                     $0.term == entry.term && $0.reading == entry.reading && $0.definition == entry.definition
                 }) { return }

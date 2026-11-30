@@ -712,6 +712,10 @@ enum ReaderWordSegmenter {
             let bounds = japaneseWordBounds(in: paragraph, tokens: tokens, tapped: index)
             lower = bounds.lowerBound
             upper = bounds.upperBound
+        } else {
+            let bounds = latinCompoundWordBounds(in: paragraph, tokens: tokens, tapped: index)
+            lower = bounds.lowerBound
+            upper = bounds.upperBound
         }
 
         let raw = paragraph[lower ..< upper]
@@ -1094,6 +1098,18 @@ enum ReaderWordSegmenter {
             } else if current.hasPrefix("しそう") {
                 append([start, at(index, 1), at(index, 3), tokens[index].upperBound])
                 index += 1
+            } else if current.unicodeScalars.contains(where: { $0.value >= 0xF900 && isKanji($0) }),
+                      !next.isEmpty,
+                      next.unicodeScalars.allSatisfy(isKanji) {
+                // NLTokenizer splits non-BMP / CJK-compatibility kanji (e.g. 𠮷 in 𠮷野家)
+                // away from adjacent kanji tokens; rejoin them into one kanji run.
+                var end = index + 1
+                while touching(end, end + 1),
+                      word(end + 1).unicodeScalars.allSatisfy(isKanji) {
+                    end += 1
+                }
+                append([start, tokens[end].upperBound])
+                index = end + 1
             } else if next == "し", isKana(current), current.count >= 2, !japaneseParticles.contains(current),
                       touching(index + 1, index + 2), word(index + 2).hasPrefix("そう") {
                 append([start, tokens[index + 1].upperBound])
@@ -1391,7 +1407,63 @@ enum ReaderWordSegmenter {
         (0x30A0 ... 0x30FF).contains(scalar.value)
     }
 
+    private static func latinCompoundWordBounds(
+        in paragraph: String,
+        tokens: [Range<String.Index>],
+        tapped: Int
+    ) -> Range<String.Index> {
+        func isLatinToken(_ range: Range<String.Index>) -> Bool {
+            let slice = paragraph[range]
+            return !slice.isEmpty && slice.unicodeScalars.allSatisfy { scalar in
+                scalar.isASCII && (CharacterSet.letters.contains(scalar) || scalar == "'" || scalar == "’")
+            }
+        }
+        guard isLatinToken(tokens[tapped]) else { return tokens[tapped] }
+
+        var first = tapped
+        var last = tapped
+        // Merge hyphenated compounds (e.g., "well-known") and dotted abbreviations (e.g., "U.S.", "Dr.").
+        while first > 0 {
+            let gap = paragraph[tokens[first - 1].upperBound ..< tokens[first].lowerBound]
+            if (gap == "-" || gap == "‐" || gap == "‑" || gap == ".") && isLatinToken(tokens[first - 1]) {
+                if gap == "." && paragraph[tokens[first - 1]].count > 2 && paragraph[tokens[first]].count > 2 {
+                    break
+                }
+                first -= 1
+            } else {
+                break
+            }
+        }
+        while last + 1 < tokens.count {
+            let gap = paragraph[tokens[last].upperBound ..< tokens[last + 1].lowerBound]
+            if (gap == "-" || gap == "‐" || gap == "‑" || gap == ".") && isLatinToken(tokens[last + 1]) {
+                if gap == "." && paragraph[tokens[last]].count > 2 && paragraph[tokens[last + 1]].count > 2 {
+                    break
+                }
+                last += 1
+            } else {
+                break
+            }
+        }
+        var lower = tokens[first].lowerBound
+        var upper = tokens[last].upperBound
+        // Preserve trailing period for multi-part abbreviations like "U.S."
+        if first != last,
+           paragraph[lower ..< upper].contains("."),
+           upper < paragraph.endIndex,
+           paragraph[upper] == "."
+        {
+            upper = paragraph.index(after: upper)
+        }
+        return lower ..< upper
+    }
+
     private static func isKanji(_ scalar: Unicode.Scalar) -> Bool {
-        (0x3400 ... 0x9FFF).contains(scalar.value)
+        switch scalar.value {
+        case 0x3005, 0x3400 ... 0x9FFF, 0xF900 ... 0xFAFF, 0x20000 ... 0x323AF:
+            return true
+        default:
+            return scalar.properties.isIdeographic
+        }
     }
 }

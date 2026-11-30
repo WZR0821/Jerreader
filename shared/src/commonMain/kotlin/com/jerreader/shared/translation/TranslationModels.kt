@@ -10,7 +10,9 @@ data class TranslationRequest(
      * The text around [text] in the book (2.1.0), see [ReaderTranslationContext].
      * AI models get it to understand the sentence and are told not to translate it.
      */
-    val context: String? = null
+    val context: String? = null,
+    /** When true (manual retry), bypasses the local translation cache and overwrites it. */
+    val ignoreCache: Boolean = false
 )
 
 data class TranslationResult(

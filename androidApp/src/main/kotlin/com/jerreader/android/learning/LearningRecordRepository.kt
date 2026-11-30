@@ -161,6 +161,13 @@ class LearningRecordRepository(
 
     suspend fun savePractice(key: String, json: String) { dao.updatePractice(key, json) }
 
+    suspend fun isTranslationFavorited(sourceText: String, result: TranslationResult): Boolean =
+        dao.translationFavorite(translationKey(sourceText, result.translatedText, result.targetLanguage.tag)) != null
+
+    suspend fun deleteTranslationFavorite(sourceText: String, result: TranslationResult) {
+        dao.deleteTranslationFavorite(translationKey(sourceText, result.translatedText, result.targetLanguage.tag))
+    }
+
     suspend fun deleteTranslationFavorite(key: String) {
         dao.deleteTranslationFavorite(key)
     }

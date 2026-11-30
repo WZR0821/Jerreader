@@ -109,6 +109,12 @@ class ComicReaderSession(
         private set
     var card by mutableStateOf<ComicCardState?>(null)
         private set
+    var isCurrentCardFavorited by mutableStateOf(false)
+        private set
+
+    fun showChrome() {
+        chromeVisible = true
+    }
     var notice by mutableStateOf<String?>(null)
         private set
     var highlight by mutableStateOf<Pair<Int, ComicUnitRect>?>(null)
@@ -469,10 +475,10 @@ class ComicReaderSession(
         startCardWork(next)
     }
 
-    private fun startCardWork(target: ComicCardState) {
+    private fun startCardWork(target: ComicCardState, ignoreCache: Boolean = false) {
         translateJob?.cancel()
         translateJob = scope.launch {
-            if (target.prefersSoundLookup) {
+            if (target.prefersSoundLookup && !ignoreCache) {
                 val word = MangaPageTextReader.soundEffectLookupForm(target.block.text)
                 val entry = runCatching {
                     withContext(Dispatchers.IO) {
@@ -521,11 +527,11 @@ class ComicReaderSession(
                 // Dictionary miss: seamlessly fall back to full sentence streaming translation.
                 card = card?.copy(prefersSoundLookup = false)
             }
-            streamTranslation(target)
+            streamTranslation(target, ignoreCache = ignoreCache)
         }
     }
 
-    private suspend fun streamTranslation(target: ComicCardState) {
+    private suspend fun streamTranslation(target: ComicCardState, ignoreCache: Boolean = false) {
         val preferences = graph.translationSettings.preferences.value
         if (target.sourceLanguage == preferences.targetLanguage) {
             if (card?.id == target.id) {
@@ -543,7 +549,8 @@ class ComicReaderSession(
             text = target.block.text,
             sourceLanguage = target.sourceLanguage,
             targetLanguage = preferences.targetLanguage,
-            context = target.context
+            context = target.context,
+            ignoreCache = ignoreCache
         )
         TranslationCardStreaming.translate(
             request = request,
@@ -552,6 +559,16 @@ class ComicReaderSession(
             publish = { nextState ->
                 if (card?.id == target.id) {
                     card = card?.copy(soundLookup = null, translationState = nextState)
+                    if (nextState is TranslationCardState.Success && !nextState.isStreaming) {
+                        scope.launch {
+                            val saved = runCatching {
+                                graph.learningRecords.isTranslationFavorited(target.block.text, nextState.result)
+                            }.getOrDefault(false)
+                            if (card?.id == target.id) {
+                                isCurrentCardFavorited = saved
+                            }
+                        }
+                    }
                 }
             },
             unavailableMessage = "暂时无法翻译，请检查翻译设置后重试。"
@@ -578,17 +595,53 @@ class ComicReaderSession(
             translationState = TranslationCardState.Loading(current.block.text)
         )
         card = next
-        startCardWork(next)
+        startCardWork(next, ignoreCache = true)
     }
 
     fun dismissCard() {
+        graph.speechService.stop()
         readJob?.cancel()
         translateJob?.cancel()
         visionJob?.cancel()
         aiActions.reset()
         card = null
+        isCurrentCardFavorited = false
         highlight = null
         selectionViewportBounds = null
+    }
+
+    fun toggleSpeakCurrentCard() {
+        val current = card ?: return
+        val text = current.block.text.trim()
+        if (text.isEmpty()) return
+        if (graph.speechService.isSpeaking.value && graph.speechService.speakingText.value == text) {
+            graph.speechService.stop()
+            return
+        }
+        scope.launch {
+            try {
+                graph.speechService.speak(text, current.sourceLanguage)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showNotice(e.message ?: "无法朗读，请检查系统语音。", forMillis = 2_000)
+            }
+        }
+    }
+
+    fun changeCurrentSourceLanguage(language: LanguageCode?) {
+        val current = card ?: return
+        val resolved = language ?: detectSourceLanguage(current.block.text)
+        aiActions.reset()
+        isCurrentCardFavorited = false
+        val next = current.copy(
+            sourceLanguage = resolved,
+            soundLookup = null,
+            prefersSoundLookup = false,
+            translationState = TranslationCardState.Loading(current.block.text)
+        )
+        card = next
+        startCardWork(next, ignoreCache = true)
     }
 
     // MARK: Card Learning & AI Actions
@@ -597,15 +650,25 @@ class ComicReaderSession(
         val current = card ?: return
         val count = (loadState as? ComicLoadState.Ready)?.pageCount ?: 1
         val locator = pageLocatorJson(current.page, count)
+        val willBeFavorite = !isCurrentCardFavorited
+        isCurrentCardFavorited = willBeFavorite
         scope.launch {
-            graph.learningRecords.saveTranslationFavorite(
-                sourceText = current.block.text,
-                result = result,
-                bookId = bookId,
-                bookTitle = title.ifEmpty { null },
-                locatorJson = locator
-            )
-            showNotice("已收藏到学习页", forMillis = 1_800)
+            if (willBeFavorite) {
+                graph.learningRecords.saveTranslationFavorite(
+                    sourceText = current.block.text,
+                    result = result,
+                    bookId = bookId,
+                    bookTitle = title.ifEmpty { null },
+                    locatorJson = locator
+                )
+                showNotice("已收藏到学习页", forMillis = 1_800)
+            } else {
+                graph.learningRecords.deleteTranslationFavorite(
+                    sourceText = current.block.text,
+                    result = result
+                )
+                showNotice("已取消收藏", forMillis = 1_800)
+            }
         }
     }
 

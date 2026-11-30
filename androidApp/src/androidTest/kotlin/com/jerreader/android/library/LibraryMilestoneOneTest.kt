@@ -143,8 +143,9 @@ class LibraryMilestoneOneTest {
             assertNull(repository.book(book.id))
             assertTrue(database.readerRecordDao().observeBookmarks(book.id).first().isEmpty())
             assertTrue(database.readerRecordDao().observeAnnotations(book.id).first().isEmpty())
-            assertTrue(database.learningDao().word("word-$testId") == null)
-            assertTrue(database.learningDao().observeTranslationFavorites().first().isEmpty())
+            // Unified with iOS: deleting a book preserves vocabulary entries and saved translations.
+            assertTrue(database.learningDao().word("word-$testId") != null)
+            assertTrue(database.learningDao().observeTranslationFavorites().first().any { it.favoriteKey == "favorite-$testId" })
             assertFalse(storedFile.exists())
             assertTrue(PublicationIntegrity.isUnchanged(sourceSnapshot))
         } finally {

@@ -83,12 +83,48 @@ struct JapaneseChineseLexicon: Sendable {
         value.trimmingCharacters(in: .whitespacesAndNewlines).precomposedStringWithCompatibilityMapping
     }
 
+    private static func resolvedSingleEntry(from local: [Entry]) -> Entry? {
+        guard !local.isEmpty, Set(local.map(\.term)).count == 1, let first = local.first else {
+            return nil
+        }
+        // Core dictionary entries carry the common reading first.
+        if first.sourcePage.isEmpty {
+            return first
+        }
+        var seenReadings: [String] = []
+        var grouped: [Entry] = []
+        for entry in local {
+            let key = entry.reading
+            if !seenReadings.contains(key) {
+                seenReadings.append(key)
+                grouped.append(entry)
+            }
+        }
+        if grouped.count <= 1 {
+            return first
+        }
+        let limited = Array(grouped.prefix(4))
+        let combinedReading = limited.map(\.reading).filter { !$0.isEmpty }.joined(separator: " / ")
+        let combinedDefinition = limited.map { entry in
+            entry.reading.isEmpty ? entry.definition : "【\(entry.reading)】\(entry.definition)"
+        }.joined(separator: "；")
+        return Entry(
+            term: first.term,
+            reading: combinedReading,
+            partOfSpeech: first.partOfSpeech,
+            definition: combinedDefinition,
+            aliases: first.aliases,
+            forms: first.forms,
+            sourcePage: first.sourcePage
+        )
+    }
+
     func japanese(_ word: String, candidates: [String] = []) -> Entry? {
         let local = matches(word)
-        if !local.isEmpty { return Set(local.map(\.term)).count == 1 ? local.first : nil }
+        if !local.isEmpty { return Self.resolvedSingleEntry(from: local) }
         for candidate in candidates {
             let values = matches(candidate)
-            if Set(values.map(\.term)).count == 1 { return values.first }
+            if let resolved = Self.resolvedSingleEntry(from: values) { return resolved }
         }
         return derived(Self.normalized(word))?.entry
     }

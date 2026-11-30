@@ -111,12 +111,13 @@ fun WordReviewScreen(
     LaunchedEffect(current?.lookupKey) { revealed = false }
     LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(30_000) } }
     DisposableEffect(speech) { onDispose { speech?.stop() } }
-    fun speak(text: String) {
+    fun speak(text: String, languageTag: String? = current?.language) {
         val service = speech ?: return
         if (text.isBlank()) return
+        val language = languageTag?.let(LanguageCode::fromTag) ?: LanguageCode.JAPANESE
         scope.launch {
             try {
-                service.speak(text.trim(), LanguageCode.JAPANESE)
+                service.speak(text.trim(), language)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e
             } catch (e: Exception) { error = e.message ?: "无法朗读，请检查系统语音。" }
         }

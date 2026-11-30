@@ -1554,11 +1554,18 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(activated, [ownHighlight.id, ownHighlight.id])
         XCTAssertEqual(contentTaps, 0)
 
-        // And with tap translation off a tap on the foreign annotation in the
-        // middle of the page is an ordinary content tap.
+        // With tap translation off, a tap on text under the foreign annotation
+        // triggers quick word lookup (aligned with EPUB), and a blank tap
+        // toggles reader controls.
         _ = tap(atPagePoint: CGPoint(x: 150, y: 424))
+        XCTAssertEqual(payloads.count, 2)
+        XCTAssertEqual(payloads.last?.trigger, .quickWord)
+        XCTAssertEqual(activated.count, 2)
+        XCTAssertEqual(contentTaps, 0)
+
+        _ = tap(atPagePoint: CGPoint(x: 150, y: 80))
         XCTAssertEqual(contentTaps, 1)
-        XCTAssertEqual(payloads.count, 1)
+        XCTAssertEqual(payloads.count, 2)
         XCTAssertEqual(activated.count, 2)
 
         window.rootViewController = nil

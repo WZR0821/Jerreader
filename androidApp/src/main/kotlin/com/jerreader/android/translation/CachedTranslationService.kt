@@ -73,7 +73,9 @@ class CachedTranslationService internal constructor(
         override: StandaloneTranslationOverride?
     ): TranslationResult {
         val namespace = translationNamespace(translationNamespaceBase(override))
-        cachedTranslation(request, namespace, override)?.let { return it }
+        if (!request.ignoreCache) {
+            cachedTranslation(request, namespace, override)?.let { return it }
+        }
         val translated = when {
             override == null -> delegate.translate(request)
             delegate is ConfiguredTranslationService -> delegate.translate(request, override)
@@ -87,7 +89,9 @@ class CachedTranslationService internal constructor(
         onPartial: (String) -> Unit
     ): TranslationResult {
         val namespace = translationNamespace(translationNamespaceBase(null))
-        cachedTranslation(request, namespace, override = null)?.let { return it }
+        if (!request.ignoreCache) {
+            cachedTranslation(request, namespace, override = null)?.let { return it }
+        }
         return kept(request, namespace, delegate.translateShowingPartials(request, onPartial))
     }
 
