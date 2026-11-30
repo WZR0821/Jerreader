@@ -9,6 +9,30 @@ data class MobiByteRange(val lowerBound: Int, val upperBound: Int) {
 }
 
 /**
+ * A MOBI or AZW3 file read where its records are, so a large volume need not
+ * be in memory: [MobiComicExtractor] reads the record table, the headers, the
+ * text records and the first bytes of each image, and a page's image only
+ * when [MobiComicExtractor.imageData] is asked for it.
+ */
+interface MobiByteSource {
+    /** The file's length in bytes. */
+    val size: Long
+
+    /** The [length] bytes at [offset]; the range lies within [size]. */
+    fun read(offset: Long, length: Int): ByteArray
+}
+
+/** A file already in memory, behind the ByteArray entry points. */
+class MobiByteArraySource(private val bytes: ByteArray) : MobiByteSource {
+    override val size: Long get() = bytes.size.toLong()
+
+    override fun read(offset: Long, length: Int): ByteArray {
+        val start = offset.toInt()
+        return bytes.copyOfRange(start, start + length)
+    }
+}
+
+/**
  * Reads the page images out of a MOBI or AZW3 comic (2.2.0). Only the
  * images: the text records are decompressed just far enough to learn the
  * order the pages reference their images in. Files with any DRM are
@@ -23,6 +47,9 @@ data class MobiByteRange(val lowerBound: Int, val upperBound: Int) {
  * record 0 right after it.
  *
  * The 32-bit header fields are read as Long, as Swift's 64-bit Int holds them.
+ * Every entry point taking the whole file as a ByteArray has a twin taking a
+ * [MobiByteSource]; both read the same bytes, so the parity fixtures cover
+ * both.
  */
 object MobiComicExtractor {
     enum class Failure(val id: String) {
@@ -47,7 +74,7 @@ object MobiComicExtractor {
         /** The PalmDB record the image is stored in. */
         val record: Int,
         val type: ImageType,
-        /** Where its bytes are in the file. */
+        /** Where its bytes are in the file; [imageData] reads just these. */
         val range: MobiByteRange
     )
 
@@ -80,21 +107,23 @@ object MobiComicExtractor {
     // MARK: - Reading
 
     /** @throws FailureException */
-    fun extract(data: ByteArray): Comic {
-        val bytes = data
-        val records = recordRanges(bytes)
+    fun extract(data: ByteArray): Comic = extract(MobiByteArraySource(data))
+
+    /** @throws FailureException */
+    fun extract(source: MobiByteSource): Comic {
+        val records = recordRanges(source)
         val first = records.firstOrNull()
         if (first == null || first.count < 16 + 24) fail(Failure.NOT_MOBI)
-        val header = Header(bytes, first)
+        val header = readHeader(source, first)
         if (header.isEncrypted) fail(Failure.DRM_PROTECTED)
 
         // The KF8 part of a combined file, or the whole of an AZW3.
         val boundary = records.indexOfFirst { range ->
-            range.count == 8 && asciiAt(bytes, range.lowerBound, "BOUNDARY")
+            range.count == 8 && asciiAt(source.read(range.lowerBound.toLong(), 8), 0, "BOUNDARY")
         }
         val kf8Header = if (boundary >= 0 && boundary + 1 < records.size) {
             try {
-                Header(bytes, records[boundary + 1])
+                readHeader(source, records[boundary + 1])
             } catch (rejected: FailureException) {
                 null
             }
@@ -117,7 +146,7 @@ object MobiComicExtractor {
 
         val images = HashMap<Int, ImageType>()
         for (index in firstImage.toInt() until records.size) {
-            val type = imageType(bytes, records[index])
+            val type = imageType(source, records[index])
             if (type != null) images[index] = type
         }
         if (kf8 != null && kf8.header.firstImageIndex > 0) {
@@ -125,7 +154,7 @@ object MobiComicExtractor {
             if (start < records.size) {
                 for (index in start.toInt() until records.size) {
                     if (images[index] != null) continue
-                    val type = imageType(bytes, records[index])
+                    val type = imageType(source, records[index])
                     if (type != null) images[index] = type
                 }
             }
@@ -151,7 +180,7 @@ object MobiComicExtractor {
         val seen = HashSet<Int>()
         val candidates = ArrayList<Pair<List<Int>, List<Long>>>()
         if (kf8 != null) {
-            val text = decodedText(bytes, records, kf8.start, kf8.header)
+            val text = decodedText(source, records, kf8.start, kf8.header)
             candidates.add(
                 Pair(
                     embedReferences(text),
@@ -160,7 +189,7 @@ object MobiComicExtractor {
             )
         }
         if (kf8 == null || kf8.start != 0) {
-            val text = decodedText(bytes, records, 0, header)
+            val text = decodedText(source, records, 0, header)
             candidates.add(Pair(recindexReferences(text), listOf(firstImage - 1)))
         }
         var references: List<Long> = emptyList()
@@ -199,7 +228,7 @@ object MobiComicExtractor {
         val digests = HashSet<SampleKey>()
         val unique = ordered.filter { record ->
             val range = records[record]
-            val sample = bytes.copyOfRange(range.lowerBound, min(range.upperBound, range.lowerBound + 4_096))
+            val sample = source.read(range.lowerBound.toLong(), min(range.count, 4_096))
             digests.add(SampleKey(sample, range.count))
         }
         if (unique.isEmpty()) fail(Failure.NO_IMAGES)
@@ -226,34 +255,47 @@ object MobiComicExtractor {
     }
 
     /** The bytes of one page's image. @throws FailureException */
-    fun imageData(data: ByteArray, page: Page): ByteArray {
-        if (page.range.lowerBound < 0 || page.range.upperBound > data.size ||
+    fun imageData(data: ByteArray, page: Page): ByteArray = imageData(MobiByteArraySource(data), page)
+
+    /** The bytes of one page's image, read from where they are. @throws FailureException */
+    fun imageData(source: MobiByteSource, page: Page): ByteArray {
+        if (page.range.lowerBound < 0 || page.range.upperBound > source.size ||
             page.range.upperBound < page.range.lowerBound
         ) {
             fail(Failure.NO_IMAGES)
         }
-        return data.copyOfRange(page.range.lowerBound, page.range.upperBound)
+        return source.read(page.range.lowerBound.toLong(), page.range.count)
     }
 
     // MARK: - PalmDB
 
     /** @throws FailureException */
-    fun recordRanges(bytes: ByteArray): List<MobiByteRange> {
-        if (bytes.size < 78 || !(asciiAt(bytes, 60, "BOOKMOBI") || asciiAt(bytes, 60, "BOOK"))) {
-            fail(Failure.NOT_MOBI)
-        }
-        val count = u16(bytes, 76)
-        if (count <= 0 || bytes.size < 78 + count * 8) fail(Failure.NOT_MOBI)
-        val offsets = LongArray(count) { u32(bytes, 78 + it * 8) }
+    fun recordRanges(bytes: ByteArray): List<MobiByteRange> = recordRanges(MobiByteArraySource(bytes))
+
+    /** @throws FailureException */
+    fun recordRanges(source: MobiByteSource): List<MobiByteRange> {
+        val size = source.size
+        // Record offsets are 32-bit; a file Int cannot index is not one we read.
+        if (size < 78 || size > Int.MAX_VALUE) fail(Failure.NOT_MOBI)
+        val head = source.read(0, 78)
+        if (!(asciiAt(head, 60, "BOOKMOBI") || asciiAt(head, 60, "BOOK"))) fail(Failure.NOT_MOBI)
+        val count = u16(head, 76)
+        if (count <= 0 || size < 78L + count * 8L) fail(Failure.NOT_MOBI)
+        val table = source.read(78, count * 8)
+        val offsets = LongArray(count) { u32(table, it * 8) }
         val ranges = ArrayList<MobiByteRange>(count)
         for (index in 0 until count) {
             val start = offsets[index]
-            val end = if (index + 1 < count) offsets[index + 1] else bytes.size.toLong()
-            if (start > end || end > bytes.size) fail(Failure.NOT_MOBI)
+            val end = if (index + 1 < count) offsets[index + 1] else size
+            if (start > end || end > size) fail(Failure.NOT_MOBI)
             ranges.add(MobiByteRange(start.toInt(), end.toInt()))
         }
         return ranges
     }
+
+    /** Record 0 of a part, read on its own; [Header] stays inside the record it is given. */
+    private fun readHeader(source: MobiByteSource, record: MobiByteRange): Header =
+        Header(source.read(record.lowerBound.toLong(), record.count), MobiByteRange(0, record.count))
 
     /** Record 0 of a part: PalmDOC header, MOBI header, EXTH. @throws FailureException */
     class Header(bytes: ByteArray, record: MobiByteRange) {
@@ -338,13 +380,23 @@ object MobiComicExtractor {
 
     fun imageType(bytes: ByteArray, range: MobiByteRange): ImageType? {
         if (range.count < 8) return null
-        val start = range.lowerBound
+        return imageTypeAt(bytes, range.lowerBound, range.count)
+    }
+
+    /** The same, reading only the record's first 8 bytes. */
+    fun imageType(source: MobiByteSource, range: MobiByteRange): ImageType? {
+        if (range.count < 8) return null
+        return imageTypeAt(source.read(range.lowerBound.toLong(), 8), 0, range.count)
+    }
+
+    /** [start] is where the record's bytes begin in [bytes]; [count] is the record's whole size. */
+    private fun imageTypeAt(bytes: ByteArray, start: Int, count: Int): ImageType? {
         if (byteAt(bytes, start) == 0xFF && byteAt(bytes, start + 1) == 0xD8 && byteAt(bytes, start + 2) == 0xFF) {
             return ImageType.JPEG
         }
         if (PNG_SIGNATURE.indices.all { byteAt(bytes, start + it) == PNG_SIGNATURE[it] }) return ImageType.PNG
         if (asciiAt(bytes, start, "GIF8")) return ImageType.GIF
-        if (byteAt(bytes, start) == 0x42 && byteAt(bytes, start + 1) == 0x4D && range.count >= 26) return ImageType.BMP
+        if (byteAt(bytes, start) == 0x42 && byteAt(bytes, start + 1) == 0x4D && count >= 26) return ImageType.BMP
         return null
     }
 
@@ -362,7 +414,11 @@ object MobiComicExtractor {
      * The text of a part, as far as it can be decompressed: PalmDOC and
      * none; HUFF/CDIC gives nothing, and the record order is used instead.
      */
-    fun decodedText(bytes: ByteArray, records: List<MobiByteRange>, start: Int, header: Header): ByteArray {
+    fun decodedText(bytes: ByteArray, records: List<MobiByteRange>, start: Int, header: Header): ByteArray =
+        decodedText(MobiByteArraySource(bytes), records, start, header)
+
+    /** The same, reading one text record at a time. */
+    fun decodedText(source: MobiByteSource, records: List<MobiByteRange>, start: Int, header: Header): ByteArray {
         if (header.compression != 1 && header.compression != 2) return ByteArray(0)
         val text = MobiByteBuilder(4_096)
         val limit = 32 * 1_024 * 1_024
@@ -370,7 +426,7 @@ object MobiComicExtractor {
             val index = start + offset
             if (header.textRecordCount <= 0 || index < 0 || index >= records.size) break
             val range = records[index]
-            val record = bytes.copyOfRange(range.lowerBound, range.upperBound)
+            val record = source.read(range.lowerBound.toLong(), range.count)
             val trailing = trailingEntriesSize(record, header.extraFlags)
             val body = record.copyOfRange(0, max(record.size - trailing, 0))
             text.addAll(if (header.compression == 2) palmDOCDecompress(body) else body)

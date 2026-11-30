@@ -15,6 +15,10 @@ struct MangaReadBlock: Equatable, Sendable {
     /// The glyphs alone, furigana left out, in the same coordinates.
     let textBounds: CGRect
     let isVertical: Bool
+    /// The language the reading was tidied and judged in, and is translated
+    /// from: the book's, or for a book without a language tag the one the
+    /// reading itself points to (`MangaTextLanguage.resolved`).
+    let language: MangaTextLanguage
 }
 
 enum MangaReadOutcome: Equatable, Sendable {
@@ -103,8 +107,8 @@ actor MangaPageTextReader {
     private struct PageState {
         let analysis: MangaPageAnalysis
         var inverted: MangaPageAnalysis?
-        /// Readings by block (pixel rect and whether inverted); "" when unreadable.
-        var readings: [ReadingKey: String] = [:]
+        /// Readings by block (pixel rect and whether inverted); text "" when unreadable.
+        var readings: [ReadingKey: Reading] = [:]
         /// Every block read so far, for the context of the next one.
         var blocks: [MangaReadBlock] = []
         var didScanEnclosed = false
@@ -115,14 +119,32 @@ actor MangaPageTextReader {
         let isInverted: Bool
     }
 
+    private struct Reading {
+        let text: String
+        let language: MangaTextLanguage
+    }
+
+    /// What the page is read with before there is any text: furigana,
+    /// vertical columns and the recognizer's locale. The book's language;
+    /// Japanese when it has no tag.
     private let language: MangaTextLanguage
+    /// The book's language tag, nil when it has none. Then every reading is
+    /// tidied, judged and translated in the language it points to.
+    private let bookLanguage: String?
     private let recognizer: any MangaTextRecognizer
     private var pages: [Int: PageState] = [:]
     private var recency: [Int] = []
 
-    init(language: MangaTextLanguage, recognizer: any MangaTextRecognizer = MangaRecognizers.preferred()) {
-        self.language = language
+    init(bookLanguage: String?, recognizer: any MangaTextRecognizer = MangaRecognizers.preferred()) {
+        let tag = bookLanguage.flatMap { $0.isEmpty ? nil : $0 }
+        self.bookLanguage = tag
+        language = MangaTextLanguage(bookLanguage: tag)
         self.recognizer = recognizer
+    }
+
+    /// The language a transcript is tidied and judged in.
+    private func readingLanguage(for transcript: String) -> MangaTextLanguage {
+        MangaTextLanguage.resolved(bookLanguage: bookLanguage, recognized: transcript)
     }
 
     /// Labels a page once; later calls for the same page are free.
@@ -179,18 +201,20 @@ actor MangaPageTextReader {
                   let image = Self.cgImage(from: window)
             else { return .nothing }
             let raw = await recognizer.transcript(of: image, language: language) ?? ""
-            let text = MangaTextPolicy.tidy(raw, language: language)
-            guard plausible(text, freeText: true) else { return .nothing }
+            let readLanguage = readingLanguage(for: raw)
+            let text = MangaTextPolicy.tidy(raw, language: readLanguage)
+            guard plausible(text, freeText: true, language: readLanguage) else { return .nothing }
             let half = max(analysis.scaled(MangaTextRules.windowCropHalf), 24)
             let rect = MangaPixelRect(minX: x - half, minY: y - half, maxX: x + half, maxY: y + half)
                 .clipped(width: analysis.width, height: analysis.height) ?? MangaPixelRect(x: x, y: y, width: 1, height: 1)
             let block = MangaReadBlock(
                 text: text,
                 source: .freeText,
-                isSoundEffect: MangaTextPolicy.isSoundEffect(text, source: .freeText, language: language),
+                isSoundEffect: MangaTextPolicy.isSoundEffect(text, source: .freeText, language: readLanguage),
                 bounds: unitRect(rect, analysis),
                 textBounds: unitRect(rect, analysis),
-                isVertical: language.supportsVerticalText
+                isVertical: readLanguage.supportsVerticalText,
+                language: readLanguage
             )
             remember(block, page: page)
             return .found(block)
@@ -224,6 +248,19 @@ actor MangaPageTextReader {
     /// Reads every balloon and caption box of the page, so a tap on one is
     /// answered at once and its neighbours are known as context. Stops
     /// between boxes when the task is cancelled. Returns the boxes read.
+    /// The balloons and caption boxes of a prepared page, found by geometry
+    /// alone (nothing is read), in unit coordinates; nil until the page is
+    /// prepared. An edge tap inside one is read; anywhere else there turns.
+    func enclosedBounds(page: Int) -> [CGRect]? {
+        guard let state = pages[page] else { return nil }
+        let analysis = state.analysis
+        return MangaTextLocator.enclosedRegions(
+            in: analysis,
+            detectsFurigana: language.detectsFurigana,
+            allowsVertical: language.supportsVerticalText
+        ).map { unitRect($0.bounds, analysis) }
+    }
+
     func scanEnclosedText(page: Int) async -> [MangaReadBlock] {
         guard let state = pages[page] else { return [] }
         guard !state.didScanEnclosed else { return state.blocks }
@@ -272,7 +309,8 @@ actor MangaPageTextReader {
                 isSoundEffect: block.isSoundEffect,
                 bounds: block.bounds,
                 textBounds: block.textBounds,
-                isVertical: block.isVertical
+                isVertical: block.isVertical,
+                language: block.language
             )
         }
         pages[page] = state
@@ -294,25 +332,28 @@ actor MangaPageTextReader {
         let key = ReadingKey(rect: location.bounds, isInverted: location.isInverted)
         let unitBounds = unitRect(location.bounds, analysis)
         if let cached = pages[page]?.readings[key] {
-            guard !cached.isEmpty else {
+            guard !cached.text.isEmpty else {
                 return .unreadable(bounds: unitBounds, source: location.source)
             }
             return outcome(for: cached, location: location, analysis: analysis, page: page, remembers: false)
         }
         let freeText = location.source != .enclosed
-        var found: String?
+        var found: Reading?
         for attempt in attempts(for: location, in: analysis, tap: tap) {
             if Task.isCancelled { return .nothing }
             guard let image = attempt() else { continue }
+            // Recognised in the book's language (Japanese when untagged);
+            // tidied and judged in the language the transcript points to.
             let raw = await recognizer.transcript(of: image, language: language) ?? ""
-            let text = MangaTextPolicy.tidy(raw, language: language)
-            if plausible(text, freeText: freeText) {
-                found = text
+            let readLanguage = readingLanguage(for: raw)
+            let text = MangaTextPolicy.tidy(raw, language: readLanguage)
+            if plausible(text, freeText: freeText, language: readLanguage) {
+                found = Reading(text: text, language: readLanguage)
                 break
             }
         }
         guard !Task.isCancelled else { return .nothing }
-        pages[page]?.readings[key] = found ?? ""
+        pages[page]?.readings[key] = found ?? Reading(text: "", language: language)
         guard let found else {
             return .unreadable(bounds: unitBounds, source: location.source)
         }
@@ -320,12 +361,13 @@ actor MangaPageTextReader {
     }
 
     private func outcome(
-        for text: String,
+        for reading: Reading,
         location: MangaTextLocation,
         analysis: MangaPageAnalysis,
         page: Int,
         remembers: Bool
     ) -> MangaReadOutcome {
+        let text = reading.text
         if location.source != .manual,
            MangaTextPolicy.isPageFurniture(
                text,
@@ -336,14 +378,15 @@ actor MangaPageTextReader {
         {
             return .pageFurniture
         }
-        let isSoundEffect = MangaTextPolicy.isSoundEffect(text, source: location.source, language: language)
+        let isSoundEffect = MangaTextPolicy.isSoundEffect(text, source: location.source, language: reading.language)
         let block = MangaReadBlock(
             text: isSoundEffect ? MangaTextPolicy.repairedSoundEffect(text) : text,
             source: location.source,
             isSoundEffect: isSoundEffect,
             bounds: unitRect(location.bounds, analysis),
             textBounds: unitRect(location.textBounds, analysis),
-            isVertical: location.layout.isVertical
+            isVertical: location.layout.isVertical,
+            language: reading.language
         )
         if remembers || !(pages[page]?.blocks.contains(where: { $0.bounds == block.bounds }) ?? false) {
             remember(block, page: page)
@@ -411,7 +454,7 @@ actor MangaPageTextReader {
         return inverted
     }
 
-    private func plausible(_ text: String, freeText: Bool) -> Bool {
+    private func plausible(_ text: String, freeText: Bool, language: MangaTextLanguage) -> Bool {
         MangaTextPolicy.isPlausible(
             text,
             freeText: freeText,

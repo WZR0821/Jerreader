@@ -283,7 +283,13 @@ fun ReaderBottomChrome(
     /** False on comics where tapping a balloon always reads and translates. */
     showQuickTranslationToggle: Boolean = true,
     leftPageLabel: String = "上一页",
-    rightPageLabel: String = "下一页"
+    rightPageLabel: String = "下一页",
+    /**
+     * A right-to-left comic: the slider fills from the right and dragging
+     * left moves on, as its 下一页 button points left. The labels stay as
+     * they are.
+     */
+    progressRightToLeft: Boolean = false
 ) {
     var scrubbedProgress by remember { mutableStateOf<Double?>(null) }
     var scrubStart by remember { mutableStateOf<Double?>(null) }
@@ -357,6 +363,7 @@ fun ReaderBottomChrome(
                         },
                         accessibilityLabel = "快速调整阅读进度",
                         accessibilityValue = "$label，$percent%",
+                        mirrored = progressRightToLeft,
                         modifier = Modifier.weight(1f)
                     )
                     ReaderProgressPercent(percent = percent, rolls = scrubbing == null)
@@ -875,6 +882,8 @@ private fun ReaderProgressPercent(percent: Int, rolls: Boolean, modifier: Modifi
  * [onEditingChanged] gets `true` when a drag picks the thumb up and `false`
  * once when it ends or is cancelled. TalkBack sees a slider with the same
  * label and value, and adjusting it seeks at once.
+ * [mirrored] lays the track out from the right (a right-to-left comic); the
+ * values passed in and out stay the reading progress.
  */
 @Composable
 private fun ReaderProgressSlider(
@@ -883,11 +892,15 @@ private fun ReaderProgressSlider(
     onEditingChanged: (Boolean) -> Unit,
     accessibilityLabel: String,
     accessibilityValue: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    mirrored: Boolean = false
 ) {
     val colors = jerreaderPalette
     val fraction = clampedProgress(value).toFloat()
-    val latestFraction by rememberUpdatedState(fraction)
+    // Where the thumb sits along the track, from the left.
+    val position = if (mirrored) 1f - fraction else fraction
+    val latestPosition by rememberUpdatedState(position)
+    val latestMirrored by rememberUpdatedState(mirrored)
     val latestOnValueChange by rememberUpdatedState(onValueChange)
     val latestOnEditingChanged by rememberUpdatedState(onEditingChanged)
     var grabbed by remember { mutableStateOf(false) }
@@ -916,7 +929,7 @@ private fun ReaderProgressSlider(
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     val usable = max(size.width - thumb, 1f)
-                    val center = thumb / 2 + usable * latestFraction
+                    val center = thumb / 2 + usable * latestPosition
                     // A touch that misses the thumb is ignored until it ends.
                     if (abs(down.position.x - center) > thumb / 2 + slop) return@awaitEachGesture
                     val grabOffset = down.position.x - center
@@ -931,8 +944,11 @@ private fun ReaderProgressSlider(
                                 break
                             }
                             if (change.positionChange() != Offset.Zero) change.consume()
-                            val next = ((change.position.x - grabOffset - thumb / 2) / usable).coerceIn(0f, 1f)
-                            if (next != latestFraction) latestOnValueChange(next.toDouble())
+                            val nextPosition = ((change.position.x - grabOffset - thumb / 2) / usable).coerceIn(0f, 1f)
+                            if (nextPosition != latestPosition) {
+                                val next = if (latestMirrored) 1f - nextPosition else nextPosition
+                                latestOnValueChange(next.toDouble())
+                            }
                         }
                     } finally {
                         grabbed = false
@@ -952,9 +968,11 @@ private fun ReaderProgressSlider(
             val radius = CornerRadius(track / 2, track / 2)
             drawRoundRect(colors.line, topLeft = Offset(thumb / 2, top), size = Size(usable, track), cornerRadius = radius)
             if (fraction > 0f) {
+                // The fill runs from the start of reading to the thumb.
+                val fillStart = if (mirrored) thumb / 2 + usable * (1f - fraction) else thumb / 2
                 drawRoundRect(
                     colors.accent,
-                    topLeft = Offset(thumb / 2, top),
+                    topLeft = Offset(fillStart, top),
                     size = Size(usable * fraction, track),
                     cornerRadius = radius
                 )
@@ -962,7 +980,7 @@ private fun ReaderProgressSlider(
         }
         Box(
             Modifier
-                .offset { IntOffset((usablePx * fraction).roundToInt(), 0) }
+                .offset { IntOffset((usablePx * position).roundToInt(), 0) }
                 .size(BarThumbSize)
                 .graphicsLayer {
                     scaleX = thumbScale

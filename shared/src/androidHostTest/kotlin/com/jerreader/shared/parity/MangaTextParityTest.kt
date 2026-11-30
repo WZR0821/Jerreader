@@ -232,6 +232,16 @@ class MangaTextParityTest {
             checks.expect(context == want) { "context $texts @$index → ${context?.let(::quoted)}" }
         }
 
+        for (item in root.getJSONArray("resolvedLanguage").objects()) {
+            val bookLanguage = item.nullableString("bookLanguage")
+            val recognized = item.getString("recognized")
+            val want = item.getString("expected")
+            val resolved = MangaTextLanguage.resolved(bookLanguage, recognized)
+            checks.expect(resolved.rawValue == want) {
+                "resolved ${bookLanguage?.let(::quoted)} ${quoted(recognized)} → ${resolved.rawValue}, expected $want"
+            }
+        }
+
         checks.expect(MangaTextPolicy.prefersDictionaryLookup("ドドド", isSoundEffect = true, language = MangaTextLanguage.JAPANESE)) {
             "bare sfx prefers dictionary"
         }

@@ -337,6 +337,12 @@ class ReaderActivity : AppCompatActivity() {
      * counted again (2.1.0 §8).
      */
     private var lookupSheetFromTranslationCard = false
+    /**
+     * The lookup sheet was opened straight from the page (短按单词 or 查词 on
+     * the long-press menu): closing it clears the selection on the page, as
+     * iOS `contextualLookupDismissed` does.
+     */
+    private var lookupSheetFromPage = false
 
     /** 本章还剩约 N 分钟 under the progress row (2.1.0 §9); EPUB only. */
     private var chapterEstimate by mutableStateOf<String?>(null)
@@ -1269,6 +1275,7 @@ class ReaderActivity : AppCompatActivity() {
                         currentWordLookupState = null
                         setFloatingLayerVisible(false)
                         lookupSheetFromTranslationCard = false
+                        lookupSheetFromPage = true
                         contextualLookupInput = com.jerreader.android.ui.ContextualLookupInput(
                             word = word,
                             context = context,
@@ -2579,6 +2586,10 @@ class ReaderActivity : AppCompatActivity() {
                     onDismiss = {
                         lookupSheetFromTranslationCard = false
                         contextualLookupInput = null
+                        if (lookupSheetFromPage) {
+                            lookupSheetFromPage = false
+                            dismissPageLookupSelection()
+                        }
                     },
                     speech = graph.speechService)
                 }
@@ -2680,6 +2691,7 @@ class ReaderActivity : AppCompatActivity() {
                         onRetry = { wordInteractionController?.retry() },
                         onLookup = {
                             lookupSheetFromTranslationCard = false
+                            lookupSheetFromPage = false
                             contextualLookupInput = com.jerreader.android.ui.ContextualLookupInput(
                                 lookup.analysis.surfaceForm, lookup.analysis.sentenceContext, lookup.analysis.language)
                         },
@@ -3736,6 +3748,7 @@ class ReaderActivity : AppCompatActivity() {
     private fun openContextualLookup(translation: TranslationCardState) {
         val context = (translation as? TranslationCardState.Success)?.context ?: translation.sourceText
         lookupSheetFromTranslationCard = true
+        lookupSheetFromPage = false
         contextualLookupInput = com.jerreader.android.ui.ContextualLookupInput(
             translation.sourceText, context,
             translationSourceLanguage(translation) ?: LanguageCode.JAPANESE)
@@ -3959,6 +3972,19 @@ class ReaderActivity : AppCompatActivity() {
             lookupTally = null
         }
         setFloatingLayerVisible(currentTranslationState != null)
+    }
+
+    /**
+     * The page lookup sheet closed: the word it was opened on is no longer
+     * selected or highlighted, as when its card is closed ([dismissWordLookup]).
+     * A translation card opened since keeps its own selection.
+     */
+    private fun dismissPageLookupSelection() {
+        if (currentTranslationState != null) return
+        tapTranslationController?.clearSelection()
+        selectionRects = emptyList()
+        hasSelectionAnchor = false
+        dismissWordLookup()
     }
 
     private fun copyToClipboard(text: String) {

@@ -3,7 +3,9 @@ import SwiftUI
 // 漫画的卡片和设置（2.2.0）。
 
 /// The comic row on the translation card: what Jerreader read off the page,
-/// with 改字, 这不是字 and 让 AI 看图.
+/// with 改字, 这不是字 and 让 AI 看图. The card keeps this row in place while
+/// the translation under it loads and arrives (`comicTranslationBody`), so
+/// the dialog of 改字 and its draft live here across those changes.
 struct ReaderComicSourceRow: View {
     let model: EPUBReaderViewModel
     @State private var isEditing = false
@@ -22,23 +24,23 @@ struct ReaderComicSourceRow: View {
                     .accessibilityLabel("识别出的原文：\(source)")
                     .accessibilityIdentifier("comic-card-source")
 
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        chip("改字", systemImage: "pencil", identifier: "comic-card-correct") {
-                            draft = source
-                            isEditing = true
-                        }
-                        .accessibilityHint("改正识别错的字，改好后重新翻译")
-                        chip("这不是字", systemImage: "xmark.circle", identifier: "comic-card-not-text") {
-                            model.markComicBlockNotText()
-                        }
-                        .accessibilityHint("记住这里不是字，以后点到这里直接翻页")
-                        chip("让 AI 看图", systemImage: "eye", identifier: "comic-card-ai-vision") {
-                            model.askAIToReadComicBlock()
-                        }
-                        .disabled(model.currentComicVision?.phase == .loading)
-                        .accessibilityHint("把这一块的图发给你设置的 AI 模型，让它读字并翻译")
+                // Rows that wrap on a narrow card: every button whole, none
+                // behind a sideways scroll.
+                ReaderCardFlowLayout(spacing: 8, lineSpacing: 8) {
+                    chip("改字", systemImage: "pencil", identifier: "comic-card-correct") {
+                        draft = source
+                        isEditing = true
                     }
+                    .accessibilityHint("改正识别错的字，改好后重新翻译")
+                    chip("这不是字", systemImage: "xmark.circle", identifier: "comic-card-not-text") {
+                        model.markComicBlockNotText()
+                    }
+                    .accessibilityHint("记住这里不是字，以后点到这里直接翻页")
+                    chip("让 AI 看图", systemImage: "eye", identifier: "comic-card-ai-vision") {
+                        model.askAIToReadComicBlock()
+                    }
+                    .disabled(model.currentComicVision?.phase == .loading)
+                    .accessibilityHint("把这一块的图发给你设置的 AI 模型，让它读字并翻译")
                 }
 
                 visionContent

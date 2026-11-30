@@ -36,7 +36,13 @@ data class MangaReadBlock(
     val isSoundEffect: Boolean,
     val bounds: ComicUnitRect,
     val textBounds: ComicUnitRect,
-    val isVertical: Boolean
+    val isVertical: Boolean,
+    /**
+     * The language the text was tidied and judged in: the book's, or for a
+     * book without a language tag, what [MangaTextLanguage.resolved] made of
+     * the reading.
+     */
+    val language: MangaTextLanguage
 )
 
 sealed interface MangaReadOutcome {
@@ -53,16 +59,29 @@ sealed interface MangaReadOutcome {
  * reads it. ML Kit reads horizontal lines, so vertical text is first
  * re-stacked into one line. Pages are analysed at most 2200 px on the long
  * side; three pages are kept.
+ *
+ * A book without a language tag is located with the Japanese rules (nothing
+ * has been read yet); each reading then settles its own language through
+ * [MangaTextLanguage.resolved], which tidies and judges it and becomes the
+ * block's [MangaReadBlock.language].
  */
-class MangaPageTextReader(private val language: Language) {
+class MangaPageTextReader(bookLanguage: String?) {
     enum class Language { JAPANESE, CHINESE, ENGLISH }
+
+    /** A reading and the language it was tidied in; empty text: nothing believable. */
+    private data class Reading(val text: String, val language: MangaTextLanguage)
 
     private class PageState(val analysis: MangaPageAnalysis) {
         var inverted: MangaPageAnalysis? = null
-        val readings = mutableMapOf<Pair<MangaPixelRect, Boolean>, String>()
+        val readings = mutableMapOf<Pair<MangaPixelRect, Boolean>, Reading>()
         val blocks = mutableListOf<MangaReadBlock>()
         var didScanEnclosed = false
+        /** The page's balloons and caption boxes by geometry alone, once found. */
+        var enclosedBounds: List<ComicUnitRect>? = null
     }
+
+    private val bookLanguageTag: String? = bookLanguage?.trim()?.takeIf(String::isNotEmpty)
+    private val language: Language = MangaPageTextReader.language(bookLanguageTag)
 
     private val rulesLanguage: MangaTextLanguage = when (language) {
         Language.JAPANESE -> MangaTextLanguage.JAPANESE
@@ -132,21 +151,21 @@ class MangaPageTextReader(private val language: Language) {
                 val window = withContext(Dispatchers.Default) {
                     MangaTextCrops.window(analysis.image, px, py, half)
                 } ?: return MangaReadOutcome.Nothing
-                val text = MangaTextPolicy.tidy(
-                    recognize(window, 1.0, verticalHint = rulesLanguage.supportsVerticalText).orEmpty(),
-                    rulesLanguage
-                )
-                if (!plausible(text, freeText = true)) return MangaReadOutcome.Nothing
+                val raw = recognize(window, 1.0, verticalHint = rulesLanguage.supportsVerticalText).orEmpty()
+                val readLanguage = languageOf(raw)
+                val text = MangaTextPolicy.tidy(raw, readLanguage)
+                if (!plausible(text, freeText = true, textLanguage = readLanguage)) return MangaReadOutcome.Nothing
                 val rect = MangaPixelRect(px - half, py - half, px + half, py + half)
                     .clipped(analysis.width, analysis.height) ?: MangaPixelRect(px, py, px, py)
                 val block = MangaReadBlock(
                     text = text,
                     isEnclosed = false,
                     isManual = false,
-                    isSoundEffect = MangaTextPolicy.isSoundEffect(text, MangaTextSource.FREE_TEXT, rulesLanguage),
+                    isSoundEffect = MangaTextPolicy.isSoundEffect(text, MangaTextSource.FREE_TEXT, readLanguage),
                     bounds = unitRect(rect, analysis),
                     textBounds = unitRect(rect, analysis),
-                    isVertical = rulesLanguage.supportsVerticalText
+                    isVertical = readLanguage.supportsVerticalText,
+                    language = readLanguage
                 )
                 remember(state, block)
                 MangaReadOutcome.Found(block)
@@ -181,6 +200,30 @@ class MangaPageTextReader(private val language: Language) {
     }
 
     /** Reads every balloon and caption box; stops between boxes when cancelled. */
+    /**
+     * Finds the balloons and caption boxes of a prepared page by geometry
+     * alone (nothing is read) and keeps them for [enclosedBounds]. An edge
+     * tap inside one is read; anywhere else at the edge turns the page.
+     */
+    suspend fun findEnclosedBounds(page: Int) {
+        val state = synchronized(stateLock) { pages[page] } ?: return
+        if (synchronized(stateLock) { state.enclosedBounds } != null) return
+        val analysis = state.analysis
+        val bounds = withContext(Dispatchers.Default) {
+            MangaTextLocator.enclosedRegions(
+                analysis,
+                detectsFurigana = rulesLanguage.detectsFurigana,
+                allowsVertical = rulesLanguage.supportsVerticalText
+            ).map { unitRect(it.bounds, analysis) }
+        }
+        synchronized(stateLock) { state.enclosedBounds = bounds }
+    }
+
+    /** The balloons [findEnclosedBounds] found; null until it has run on the page. */
+    fun enclosedBounds(page: Int): List<ComicUnitRect>? = synchronized(stateLock) {
+        pages[page]?.enclosedBounds
+    }
+
     suspend fun scanEnclosedText(page: Int): List<MangaReadBlock> {
         val state = synchronized(stateLock) { pages[page] } ?: return emptyList()
         synchronized(stateLock) {
@@ -227,12 +270,20 @@ class MangaPageTextReader(private val language: Language) {
     }
 
     fun correct(page: Int, block: MangaReadBlock, text: String) {
+        val corrected = languageOf(text)
         synchronized(stateLock) {
             val blocks = pages[page]?.blocks ?: return
             val index = blocks.indexOfFirst { it.bounds.matches(block.bounds) }
-            if (index >= 0) blocks[index] = blocks[index].copy(text = text, isSoundEffect = false)
+            if (index >= 0) blocks[index] = blocks[index].copy(text = text, isSoundEffect = false, language = corrected)
         }
     }
+
+    /**
+     * The language a reading is tidied, judged and translated in: the book's
+     * when it has a language tag, otherwise what the text itself looks like.
+     */
+    fun languageOf(text: String): MangaTextLanguage =
+        if (bookLanguageTag != null) rulesLanguage else MangaTextLanguage.resolved(bookLanguageTag, text)
 
     fun forget(page: Int, bounds: ComicUnitRect) {
         synchronized(stateLock) {
@@ -267,40 +318,40 @@ class MangaPageTextReader(private val language: Language) {
         val key = location.bounds to location.isInverted
         val unitBounds = unitRect(location.bounds, analysis)
         synchronized(stateLock) { state.readings[key] }?.let { cached ->
-            if (cached.isEmpty()) return MangaReadOutcome.Unreadable(unitBounds)
+            if (cached.text.isEmpty()) return MangaReadOutcome.Unreadable(unitBounds)
             return outcome(cached, location, analysis, state, remembers = false)
         }
         val freeText = location.source != MangaTextSource.ENCLOSED
-        var found: String? = null
+        var found: Reading? = null
         for (attempt in attempts(location, analysis, tap)) {
             if (!currentCoroutineContext().isActive) return MangaReadOutcome.Nothing
             val (crop, factor) = withContext(Dispatchers.Default) { attempt.build() } ?: continue
-            val text = MangaTextPolicy.tidy(
-                recognize(crop, factor, verticalHint = attempt.verticalHint).orEmpty(),
-                rulesLanguage
-            )
-            if (plausible(text, freeText)) {
-                found = text
+            val raw = recognize(crop, factor, verticalHint = attempt.verticalHint).orEmpty()
+            val readLanguage = languageOf(raw)
+            val text = MangaTextPolicy.tidy(raw, readLanguage)
+            if (plausible(text, freeText, readLanguage)) {
+                found = Reading(text, readLanguage)
                 break
             }
         }
         if (!currentCoroutineContext().isActive) return MangaReadOutcome.Nothing
-        synchronized(stateLock) { state.readings[key] = found.orEmpty() }
-        val text = found ?: return MangaReadOutcome.Unreadable(unitBounds)
-        return outcome(text, location, analysis, state, remembers = true)
+        synchronized(stateLock) { state.readings[key] = found ?: Reading("", rulesLanguage) }
+        val reading = found ?: return MangaReadOutcome.Unreadable(unitBounds)
+        return outcome(reading, location, analysis, state, remembers = true)
     }
 
     private fun outcome(
-        text: String,
+        reading: Reading,
         location: MangaTextLocation,
         analysis: MangaPageAnalysis,
         state: PageState,
         remembers: Boolean
     ): MangaReadOutcome {
+        val text = reading.text
         if (location.source != MangaTextSource.MANUAL &&
             MangaTextPolicy.isPageFurniture(text, location.textBounds, analysis.width, analysis.height)
         ) return MangaReadOutcome.PageFurniture
-        val isSoundEffect = MangaTextPolicy.isSoundEffect(text, location.source, rulesLanguage)
+        val isSoundEffect = MangaTextPolicy.isSoundEffect(text, location.source, reading.language)
         val block = MangaReadBlock(
             text = if (isSoundEffect) MangaTextPolicy.repairedSoundEffect(text) else text,
             isEnclosed = location.source == MangaTextSource.ENCLOSED,
@@ -308,7 +359,8 @@ class MangaPageTextReader(private val language: Language) {
             isSoundEffect = isSoundEffect,
             bounds = unitRect(location.bounds, analysis),
             textBounds = unitRect(location.textBounds, analysis),
-            isVertical = location.layout.isVertical
+            isVertical = location.layout.isVertical,
+            language = reading.language
         )
         synchronized(stateLock) {
             if (remembers || state.blocks.none { it.bounds == block.bounds }) {
@@ -375,9 +427,10 @@ class MangaPageTextReader(private val language: Language) {
         }
     }
 
-    private fun plausible(text: String, freeText: Boolean) = MangaTextPolicy.isPlausible(
-        text, freeText, rulesLanguage
-    ) { character -> shiftJIS.newEncoder().canEncode(character) }
+    private fun plausible(text: String, freeText: Boolean, textLanguage: MangaTextLanguage) =
+        MangaTextPolicy.isPlausible(
+            text, freeText, textLanguage
+        ) { character -> shiftJIS.newEncoder().canEncode(character) }
 
     private fun unitRect(rect: MangaPixelRect, analysis: MangaPageAnalysis) = ComicUnitRect(
         rect.minX.toDouble() / analysis.width,

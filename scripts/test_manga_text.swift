@@ -56,6 +56,7 @@ private struct MangaFixture: Decodable {
     struct FurnitureCase: Decodable { let text: String; let bounds: [Int]; let width: Int; let height: Int; let expected: Bool }
     struct OrderCase: Decodable { let rects: [[Int]]; let rightToLeft: Bool; let expected: [Int] }
     struct ContextCase: Decodable { let texts: [String]; let index: Int; let expected: String? }
+    struct ResolvedCase: Decodable { let bookLanguage: String?; let recognized: String; let expected: String }
     let pages: [Page]
     let tidy: [TidyCase]
     let plausible: [PlausibleCase]
@@ -65,6 +66,7 @@ private struct MangaFixture: Decodable {
     let furniture: [FurnitureCase]
     let readingOrder: [OrderCase]
     let context: [ContextCase]
+    let resolvedLanguage: [ResolvedCase]
 }
 
 private struct MobiFixture: Decodable {
@@ -311,6 +313,13 @@ private func runManga(_ fixture: MangaFixture) {
     for item in fixture.context {
         let context = MangaTextPolicy.context(around: item.index, texts: item.texts.map { $0 })
         expect(context == item.expected, "context \(item.texts) @\(item.index) → \(context.debugDescription)")
+    }
+    for item in fixture.resolvedLanguage {
+        let resolved = MangaTextLanguage.resolved(bookLanguage: item.bookLanguage, recognized: item.recognized)
+        expect(
+            resolved.rawValue == item.expected,
+            "resolved \(item.bookLanguage.debugDescription) \(item.recognized.debugDescription) → \(resolved.rawValue), expected \(item.expected)"
+        )
     }
     expect(MangaTextPolicy.prefersDictionaryLookup("ドドド", isSoundEffect: true, language: .japanese) == true, "bare sfx prefers dictionary")
     expect(MangaTextPolicy.prefersDictionaryLookup("シャコーン", isSoundEffect: false, language: .japanese) == true, "enclosed katakana sfx prefers dictionary")

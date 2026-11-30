@@ -33,22 +33,38 @@ object PublicationIntegrity {
         return sha256(file) == expected.sha256
     }
 
-    /** One source read computes the fingerprint while making the immutable staging copy. */
-    fun copyAndCapture(input: InputStream, destination: File, checkCancelled: () -> Unit = {}): PublicationSnapshot {
+    /**
+     * One source read computes the fingerprint while making the immutable
+     * staging copy. A source longer than [maximumBytes] stops the copy as soon
+     * as it is known, deletes what was written and throws
+     * [LibraryImportException.FileTooLarge].
+     */
+    fun copyAndCapture(
+        input: InputStream,
+        destination: File,
+        checkCancelled: () -> Unit = {},
+        maximumBytes: Long = Long.MAX_VALUE
+    ): PublicationSnapshot {
         val digest = MessageDigest.getInstance("SHA-256")
         val buffer = ByteArray(64 * 1024)
         var bytes = 0L
-        FileOutputStream(destination).use { output ->
-            while (true) {
-                checkCancelled()
-                val count = input.read(buffer)
-                if (count < 0) break
-                if (count == 0) continue
-                output.write(buffer, 0, count)
-                digest.update(buffer, 0, count)
-                bytes += count
+        try {
+            FileOutputStream(destination).use { output ->
+                while (true) {
+                    checkCancelled()
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    if (count == 0) continue
+                    if (bytes + count > maximumBytes) throw LibraryImportException.FileTooLarge
+                    output.write(buffer, 0, count)
+                    digest.update(buffer, 0, count)
+                    bytes += count
+                }
+                output.fd.sync()
             }
-            output.fd.sync()
+        } catch (error: LibraryImportException.FileTooLarge) {
+            destination.delete()
+            throw error
         }
         return PublicationSnapshot(destination.absolutePath,
             digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) },

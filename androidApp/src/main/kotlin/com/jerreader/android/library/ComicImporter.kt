@@ -12,14 +12,16 @@ import com.jerreader.shared.domain.BookFormat
 import com.jerreader.shared.library.LibraryBook
 import com.jerreader.shared.library.LibraryImportOutcome
 import com.jerreader.shared.library.LibraryRepository
+import com.jerreader.shared.manga.MobiByteSource
 import com.jerreader.shared.manga.MobiComicExtractor
 import java.io.ByteArrayOutputStream
+import java.io.Closeable
 import java.io.File
 import java.io.FileOutputStream
+import java.io.RandomAccessFile
 import java.util.UUID
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
-import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 import org.readium.r2.shared.publication.Layout
 import org.readium.r2.shared.publication.Publication
@@ -118,35 +120,45 @@ class ComicImporter(
 
     // MARK: Formats
 
+    /**
+     * Reads the file where its records are instead of all of it: the
+     * structure first, then one page image at a time straight into the CBZ,
+     * so a large volume needs about one page of memory.
+     */
     private suspend fun fromMobi(original: StagedPublication): Prepared {
-        val data = original.file.readBytes()
-        val comic = try {
-            MobiComicExtractor.extract(data)
-        } catch (error: MobiComicExtractor.FailureException) {
-            throw when (error.failure) {
-                MobiComicExtractor.Failure.DRM_PROTECTED -> LibraryImportException.RestrictedPublication
-                MobiComicExtractor.Failure.NOT_COMIC -> LibraryImportException.TextMobiUnsupported
-                else -> LibraryImportException.InvalidComic
-            }
+        val source = try {
+            RandomAccessMobiSource(original.file)
         } catch (error: Exception) {
             throw LibraryImportException.InvalidComic
         }
-        val direction = comic.rightToLeft?.let { if (it) ComicReadingDirection.RIGHT_TO_LEFT else ComicReadingDirection.LEFT_TO_RIGHT }
-            ?: ComicReadingDirection.fallback(comic.language)
-        val title = comic.title?.trim()?.takeIf(String::isNotEmpty) ?: fallbackTitle(original)
-        val pages = comic.pages
-        val staged = writeArchive(original.displayName, title, comic.author, comic.language, direction, pages.size) { index ->
-            val page = pages[index]
-            val bytes = runCatching { MobiComicExtractor.imageData(data, page) }
-                .getOrElse { throw LibraryImportException.InvalidComic }
-            bytes to page.type.fileExtension
+        return source.use { file ->
+            val comic = try {
+                MobiComicExtractor.extract(file)
+            } catch (error: MobiComicExtractor.FailureException) {
+                throw when (error.failure) {
+                    MobiComicExtractor.Failure.DRM_PROTECTED -> LibraryImportException.RestrictedPublication
+                    MobiComicExtractor.Failure.NOT_COMIC -> LibraryImportException.TextMobiUnsupported
+                    else -> LibraryImportException.InvalidComic
+                }
+            } catch (error: Exception) {
+                throw LibraryImportException.InvalidComic
+            }
+            val direction = ComicReadingDirection.resolved(comic.rightToLeft, comic.language)
+            val title = comic.title?.trim()?.takeIf(String::isNotEmpty) ?: fallbackTitle(original)
+            val pages = comic.pages
+            val staged = writeArchive(original.displayName, title, comic.author, comic.language, direction, pages.size) { index ->
+                val page = pages[index]
+                val bytes = runCatching { MobiComicExtractor.imageData(file, page) }
+                    .getOrElse { throw LibraryImportException.InvalidComic }
+                bytes to page.type.fileExtension
+            }
+            Prepared(staged, title, comic.author, comic.language, direction, coverFrom(staged.file))
         }
-        return Prepared(staged, title, comic.author, comic.language, direction, coverFrom(staged.file))
     }
 
     private fun fromCbz(original: StagedPublication): Prepared {
         val info = try {
-            ZipFile(original.file).use { zip ->
+            ComicArchive.open(original.file).use { zip ->
                 if (ComicArchive.pageEntries(zip).isEmpty()) throw LibraryImportException.InvalidComic
                 ComicArchive.info(zip)
             }
@@ -155,8 +167,8 @@ class ComicImporter(
         } catch (error: Exception) {
             throw LibraryImportException.InvalidComic
         }
-        val direction = if (info.rightToLeft == true) ComicReadingDirection.RIGHT_TO_LEFT
-        else ComicReadingDirection.fallback(info.language)
+        // <Manga>No</Manga> is left to right even for a Japanese book.
+        val direction = ComicReadingDirection.resolved(info.rightToLeft, info.language)
         return Prepared(
             staged = original,
             title = info.title ?: fallbackTitle(original),
@@ -279,7 +291,7 @@ class ComicImporter(
     }
 
     private fun coverFrom(cbz: File): ByteArray? = runCatching {
-        ZipFile(cbz).use { zip ->
+        ComicArchive.open(cbz).use { zip ->
             val first = ComicArchive.pageEntries(zip).firstOrNull() ?: return null
             val bytes = zip.getInputStream(zip.getEntry(first)).use { it.readBytes() }
             ComicArchive.decode(bytes, COVER_SIDE)?.toJpeg()
@@ -294,6 +306,22 @@ class ComicImporter(
 
     private fun fallbackTitle(staged: StagedPublication) =
         staged.displayName.substringBeforeLast('.').trim().ifEmpty { "未命名漫画" }
+
+    /** A MOBI/AZW3 read where its records are, one read at a time. */
+    private class RandomAccessMobiSource(file: File) : MobiByteSource, Closeable {
+        private val access = RandomAccessFile(file, "r")
+        override val size: Long = access.length()
+
+        override fun read(offset: Long, length: Int): ByteArray {
+            require(offset >= 0 && length >= 0 && offset + length <= size) { "Read past the end of the file." }
+            val bytes = ByteArray(length)
+            access.seek(offset)
+            access.readFully(bytes)
+            return bytes
+        }
+
+        override fun close() = access.close()
+    }
 
     private companion object {
         const val COVER_SIDE = 1_080

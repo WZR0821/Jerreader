@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -49,6 +50,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
@@ -192,13 +194,19 @@ class ComicReaderActivity : ComponentActivity() {
             val darkPage = ReaderInterfaceDefaults.prefersDarkChrome(created.appearance)
             val pageColorArgb = ReaderInterfaceDefaults.pageColorArgb(created.appearance).toInt()
             val isStandardLayout = appPreferences.layoutMode == ReaderLayoutMode.STANDARD
-            val immersive = !isStandardLayout && (appPreferences.immersiveReading || appPreferences.layoutMode == ReaderLayoutMode.IMMERSIVE)
+            // As ReaderActivity: the standard layout keeps the separate 隐藏状态栏
+            // choice; the immersive one hides the status bar with its own bars.
+            val hideStatusBar = if (isStandardLayout) {
+                appPreferences.immersiveReading
+            } else {
+                !created.chromeVisible && !created.showsSettings
+            }
 
             ComicSystemBarsEffect(
                 activity = this,
                 darkPage = darkPage,
                 pageColorArgb = pageColorArgb,
-                hideStatusBar = immersive && !created.chromeVisible && !created.showsSettings
+                hideStatusBar = hideStatusBar
             )
 
             Box(Modifier.fillMaxSize()) {
@@ -321,7 +329,8 @@ private fun ComicReaderScreen(
     val context = LocalContext.current
     val density = LocalDensity.current
     val appPreferences by session.graph.appSettings.preferences.collectAsState()
-    val statusBarTopPx = WindowInsets.statusBars.getTop(density)
+    // A hidden status bar leaves the notch, which the bars and card still avoid.
+    val statusBarTopPx = WindowInsets.statusBars.union(WindowInsets.displayCutout).getTop(density)
     val navBarBottomPx = WindowInsets.navigationBars.getBottom(density)
     val statusBarTopDp = with(density) { statusBarTopPx.toDp() }
     val navBarBottomDp = with(density) { navBarBottomPx.toDp() }
@@ -452,7 +461,8 @@ private fun ComicReaderScreen(
                         bottomInset = navBarBottomDp,
                         showQuickTranslationToggle = false,
                         leftPageLabel = if (isRtl) "下一页" else "上一页",
-                        rightPageLabel = if (isRtl) "上一页" else "下一页"
+                        rightPageLabel = if (isRtl) "上一页" else "下一页",
+                        progressRightToLeft = isRtl
                     )
                 }
             }
@@ -462,6 +472,9 @@ private fun ComicReaderScreen(
         ComicFloatingTranslationLayer(
             activity = activity,
             session = session,
+            barsPinned = isStandardLayout,
+            pageTopPx = if (isStandardLayout) topChromeHeightPx else 0,
+            pageBottomInsetPx = if (isStandardLayout) bottomChromeHeightPx else 0,
             topChromeHeightPx = topChromeHeightPx,
             bottomChromeHeightPx = bottomChromeHeightPx,
             statusBarTopPx = statusBarTopPx,
@@ -530,17 +543,23 @@ private fun ComicPages(session: ComicReaderSession, pageCount: Int) {
         zoomed = false
     }
     LaunchedEffect(session.pageRequest) {
-        session.pageRequest?.let { target ->
-            zoomed = false
+        val target = session.pageRequest ?: return@LaunchedEffect
+        zoomed = false
+        try {
             pagerState.animateScrollToPage(target)
-            session.pageRequest = null
+        } finally {
+            // Also when cut short: a request left behind would make asking
+            // for the same page again do nothing.
+            session.pageRequestEnded(target)
         }
     }
 
     HorizontalPager(
         state = pagerState,
         reverseLayout = session.direction == ComicReadingDirection.RIGHT_TO_LEFT,
-        userScrollEnabled = !zoomed && !boxing,
+        // While a requested turn animates, a touch must reach the page, where
+        // another edge tap adds a page, instead of stopping the pager.
+        userScrollEnabled = !zoomed && !boxing && session.pageRequest == null,
         beyondViewportPageCount = 1,
         modifier = Modifier.fillMaxSize()
     ) { page ->
@@ -710,14 +729,27 @@ private fun ComicPage(
                 .pointerInput(page, image, width, height) {
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false)
+                        val touchSlop = viewConfiguration.touchSlop
+                        // One finger on a zoomed page pans only once it has moved
+                        // past the touch slop, so a tap (or double tap) still lands.
+                        var transforming = false
+                        var travelled = Offset.Zero
                         do {
                             val event = awaitPointerEvent()
                             val pressed = event.changes.count { it.pressed }
                             if (boxStart == null && (pressed >= 2 || scale > 1.01f)) {
-                                scale = (scale * event.calculateZoom()).coerceIn(1f, 4f)
-                                offset = if (scale <= 1.01f) Offset.Zero else clampOffset(offset + event.calculatePan())
-                                onZoomChange(scale > 1.01f)
-                                event.changes.forEach { if (it.positionChanged()) it.consume() }
+                                val zoom = event.calculateZoom()
+                                val pan = event.calculatePan()
+                                if (!transforming) {
+                                    travelled += pan
+                                    transforming = pressed >= 2 || travelled.getDistance() > touchSlop
+                                }
+                                if (transforming) {
+                                    scale = (scale * zoom).coerceIn(1f, 4f)
+                                    offset = if (scale <= 1.01f) Offset.Zero else clampOffset(offset + pan)
+                                    onZoomChange(scale > 1.01f)
+                                    event.changes.forEach { if (it.positionChanged()) it.consume() }
+                                }
                             }
                         } while (event.changes.any { it.pressed })
                     }
@@ -812,6 +844,12 @@ private fun ComicPage(
 private fun ComicFloatingTranslationLayer(
     activity: ComponentActivity,
     session: ComicReaderSession,
+    /** The standard layout: its bars stay on screen, so the card never covers them. */
+    barsPinned: Boolean,
+    /** Where the page area starts in this full-screen layer (below a pinned top bar). */
+    pageTopPx: Int,
+    /** How much a pinned bottom bar takes off the page area's bottom. */
+    pageBottomInsetPx: Int,
     topChromeHeightPx: Int,
     bottomChromeHeightPx: Int,
     statusBarTopPx: Int,
@@ -988,6 +1026,15 @@ private fun ComicFloatingTranslationLayer(
         )
     }
 
+    session.correctionDraft?.takeIf { it.cardId == cardState?.id }?.let { draft ->
+        ComicCorrectionDialog(
+            text = draft.text,
+            onTextChange = session::updateCorrectionDraft,
+            onConfirm = session::confirmCorrection,
+            onDismiss = session::cancelCorrection
+        )
+    }
+
     if (cardState == null) return
 
     val translation = cardState.translationState
@@ -1009,7 +1056,8 @@ private fun ComicFloatingTranslationLayer(
         val availableWidth = maxWidth
         val selectionGap = 14.dp
 
-        val chromeShown = session.chromeVisible
+        // Opening the card hides the immersive bars; the standard ones stay.
+        val chromeShown = barsPinned || session.chromeVisible
         val topSafeBarPx = if (chromeShown) maxOf(topChromeHeightPx, statusBarTopPx) else statusBarTopPx
         val bottomSafeBarPx = if (chromeShown) maxOf(bottomChromeHeightPx, navBarBottomPx) else navBarBottomPx
         val imeBottomPx = WindowInsets.ime.getBottom(density)
@@ -1022,7 +1070,19 @@ private fun ComicFloatingTranslationLayer(
         val safeBottom = (availableHeight - with(density) { effectiveBottomBarPx.toDp() } - edgeGap)
             .coerceAtLeast(safeTop)
 
-        val anchorBounds = session.selectionViewportBounds
+        // The page reports the block in the page area's coordinates; this
+        // layer covers the whole screen, so the standard layout's top bar is
+        // added back, and what the bars hide of the block does not count.
+        val pageAreaTopPx = pageTopPx.toFloat()
+        val pageAreaBottomPx = maxOf(constraints.maxHeight.toFloat() - pageBottomInsetPx, pageAreaTopPx)
+        val anchorBounds = session.selectionViewportBounds?.let { bounds ->
+            RectF(
+                bounds.left,
+                (bounds.top + pageAreaTopPx).coerceIn(pageAreaTopPx, pageAreaBottomPx),
+                bounds.right,
+                (bounds.bottom + pageAreaTopPx).coerceIn(pageAreaTopPx, pageAreaBottomPx)
+            )
+        }
         val rawAnchorTop = anchorBounds?.let { with(density) { it.top.toDp() }.coerceIn(0.dp, availableHeight) } ?: safeTop
         val rawAnchorBottom = anchorBounds?.let { with(density) { it.bottom.toDp() }.coerceIn(0.dp, availableHeight) } ?: safeTop
         val rawAnchorLeft = anchorBounds?.let { with(density) { it.left.toDp() }.coerceIn(0.dp, availableWidth) } ?: 12.dp
@@ -1380,8 +1440,6 @@ private fun ComicFloatingSurface(
 @Composable
 private fun ComicCardSourceHeader(session: ComicReaderSession, card: ComicCardState) {
     val palette = jerreaderPalette
-    var editing by remember(card.id) { mutableStateOf(false) }
-    var draft by remember(card.id) { mutableStateOf(card.block.text) }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -1407,10 +1465,7 @@ private fun ComicCardSourceHeader(session: ComicReaderSession, card: ComicCardSt
             ComicCapsuleChip(
                 title = "改字",
                 icon = JerreaderIcon.PENCIL,
-                onClick = {
-                    draft = card.block.text
-                    editing = true
-                }
+                onClick = session::beginCorrection
             )
             ComicCapsuleChip(
                 title = "这不是字",
@@ -1479,37 +1534,44 @@ private fun ComicCardSourceHeader(session: ComicReaderSession, card: ComicCardSt
 
         JerreaderDivider(color = palette.line)
     }
+}
 
-    if (editing) {
-        AlertDialog(
-            onDismissRequest = { editing = false },
-            title = { Text("改正原文") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "改好的原文会记在这本书里，下次点到这里直接用。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.secondaryText
-                    )
-                    OutlinedTextField(
-                        value = draft,
-                        onValueChange = { draft = it },
-                        singleLine = false,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    editing = false
-                    session.correct(draft)
-                }) { Text("重新翻译") }
-            },
-            dismissButton = {
-                TextButton(onClick = { editing = false }) { Text("取消") }
+/**
+ * 改字: drawn by the floating layer from the session's draft, so neither the
+ * dialog nor what was typed goes away when the translation arrives.
+ */
+@Composable
+private fun ComicCorrectionDialog(
+    text: String,
+    onTextChange: (String) -> Unit,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("改正原文") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "改好的原文会记在这本书里，下次点到这里直接用。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = jerreaderPalette.secondaryText
+                )
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = onTextChange,
+                    singleLine = false,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
-        )
-    }
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm) { Text("重新翻译") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        }
+    )
 }
 
 @Composable

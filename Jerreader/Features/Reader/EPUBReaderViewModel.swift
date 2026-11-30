@@ -2746,11 +2746,22 @@ final class EPUBReaderViewModel {
     private func preferredSourceLanguage(
         for text: String
     ) -> LanguageCode? {
-        translationSettings.sourceLanguageChoice.languageCode
-            ?? ReaderLanguageDetector.detect(
-                text: text,
-                bookLanguage: book.language
-            )
+        if let chosen = translationSettings.sourceLanguageChoice.languageCode {
+            return chosen
+        }
+        // A comic without a language tag (2.2.0): the language its reading
+        // was tidied and judged in, not a guess from the text alone.
+        if let comicLanguage = comicController?.presentedResolvedLanguage {
+            switch comicLanguage {
+            case .japanese: return .japanese
+            case .english: return .english
+            case .chinese: return .simplifiedChinese
+            }
+        }
+        return ReaderLanguageDetector.detect(
+            text: text,
+            bookLanguage: book.language
+        )
     }
 
     private func resolvedContextExplanationService() -> (
@@ -3998,11 +4009,12 @@ extension EPUBReaderViewModel {
     }
 
     /// Compact `第 X 页` label for the bottom progress slider on a comic.
+    /// While dragging it names the page the seek will land on.
     func comicPageLabel(at targetProgress: Double?) -> String {
         let count = max(comicController?.pageCount ?? 1, 1)
         let index: Int
         if let targetProgress {
-            index = min(max(Int((targetProgress * Double(max(count - 1, 1))).rounded()), 0), count - 1)
+            index = ComicPageProgress.landingIndex(progression: targetProgress, pageCount: count)
         } else {
             index = min(max(comicController?.currentIndex ?? 0, 0), count - 1)
         }

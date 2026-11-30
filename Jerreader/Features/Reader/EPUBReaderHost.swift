@@ -229,7 +229,9 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
         selectionLocationValidationTask?.cancel()
         nativeSelectionFallbackTask?.cancel()
         quickSentenceTask?.cancel()
+#if DEBUG
         rubyRegionUITestTask?.cancel()
+#endif
     }
 
     func applyPreferences(

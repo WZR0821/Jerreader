@@ -426,6 +426,83 @@ final class ReaderServicesTests: XCTestCase {
         )
     }
 
+    /// 2.2.0: while the progress slider of a comic is dragged, the page it
+    /// names is the one Readium's seek lands on (page i sits at i / N, the
+    /// last page not past the drop wins), and a one-page comic is read
+    /// through rather than stuck at 0%.
+    func testComicProgressLabelNamesThePageTheSeekLandsOn() {
+        // Ten pages: 17% is the second page, not the third.
+        XCTAssertEqual(ComicPageProgress.landingIndex(progression: 0.17, pageCount: 10), 1)
+        XCTAssertEqual(ComicPageProgress.landingIndex(progression: 0, pageCount: 10), 0)
+        XCTAssertEqual(ComicPageProgress.landingIndex(progression: 0.2, pageCount: 10), 2)
+        XCTAssertEqual(ComicPageProgress.landingIndex(progression: 0.3, pageCount: 10), 3)
+        XCTAssertEqual(ComicPageProgress.landingIndex(progression: 0.99, pageCount: 10), 9)
+        XCTAssertEqual(ComicPageProgress.landingIndex(progression: 1, pageCount: 10), 9)
+        XCTAssertEqual(ComicPageProgress.landingIndex(progression: 0.6, pageCount: 1), 0)
+        // Letting go of the thumb where a page put it stays on that page.
+        for count in [2, 3, 7, 10, 23, 240] {
+            for index in 0 ..< count {
+                let progression = ComicPageProgress.totalProgression(index: index, pageCount: count)
+                XCTAssertEqual(
+                    ComicPageProgress.landingIndex(progression: progression, pageCount: count),
+                    index,
+                    "page \(index + 1) of \(count)"
+                )
+            }
+        }
+        XCTAssertEqual(ComicPageProgress.totalProgression(index: 0, pageCount: 1), 1)
+        XCTAssertEqual(ComicPageProgress.totalProgression(index: 0, pageCount: 10), 0)
+        XCTAssertEqual(ComicPageProgress.totalProgression(index: 9, pageCount: 10), 1)
+    }
+
+    /// 2.2.0: a comic without a language tag used to be read as Japanese
+    /// throughout, so an English balloon lost every space (“IDON'TKNOW”).
+    /// The reading is now tidied and judged in the language it points to;
+    /// a book tagged Japanese is read as before.
+    func testUntaggedComicKeepsTheSpacesOfAnEnglishBalloon() async throws {
+        // The caption box of shared/parity/manga_text.json: a frame with four
+        // glyph boxes and a furigana dot, tapped inside the frame.
+        var page = MangaGrayImage(width: 400, height: 400, fill: 255)
+        func fill(_ x: Int, _ y: Int, _ width: Int, _ height: Int, thickness: Int? = nil) {
+            for row in y ..< y + height {
+                for column in x ..< x + width {
+                    if let thickness,
+                       column >= x + thickness, column < x + width - thickness,
+                       row >= y + thickness, row < y + height - thickness
+                    {
+                        continue
+                    }
+                    page.pixels[row * 400 + column] = 0
+                }
+            }
+        }
+        fill(40, 40, 160, 50, thickness: 3)
+        for x in [60, 76, 92, 108] {
+            fill(x, 59, 12, 12, thickness: 2)
+        }
+        fill(64, 52, 3, 3)
+        let image = try XCTUnwrap(MangaPageTextReader.cgImage(from: page))
+        let tap = CGPoint(x: 150.0 / 400, y: 52.0 / 400)
+        let recognizer = FixedMangaRecognizer(answer: "I DON'T\nKNOW")
+
+        let untagged = MangaPageTextReader(bookLanguage: nil, recognizer: recognizer)
+        await untagged.prepare(page: 0, image: image)
+        guard case let .found(english) = await untagged.read(page: 0, at: tap) else {
+            return XCTFail("the balloon was not read")
+        }
+        XCTAssertEqual(english.text, "I DON'T KNOW")
+        XCTAssertEqual(english.language, .english)
+        XCTAssertFalse(english.isSoundEffect)
+
+        let japanese = MangaPageTextReader(bookLanguage: "ja", recognizer: recognizer)
+        await japanese.prepare(page: 0, image: image)
+        guard case let .found(tagged) = await japanese.read(page: 0, at: tap) else {
+            return XCTFail("the balloon was not read")
+        }
+        XCTAssertEqual(tagged.text, "IDON'TKNOW")
+        XCTAssertEqual(tagged.language, .japanese)
+    }
+
     func testLongParagraphTranslationPrefersExpandedMaximumViewport() {
         XCTAssertTrue(
             ReaderTranslationViewportPolicy.prefersExpandedMaximumHeight(
@@ -7231,5 +7308,16 @@ private struct SuspendedContextTranslationService:
     ) async throws -> ContextExplanationResult {
         try await Task.sleep(for: .seconds(60))
         throw ServiceError.temporarilyUnavailable
+    }
+}
+
+/// Reads every crop as the same text, so a comic test can check what
+/// happens to a reading without Live Text.
+private struct FixedMangaRecognizer: MangaTextRecognizer {
+    let readsVerticalText = true
+    let answer: String
+
+    func transcript(of image: CGImage, language: MangaTextLanguage) async -> String? {
+        answer
     }
 }

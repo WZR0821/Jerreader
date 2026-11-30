@@ -33,7 +33,10 @@ class LibraryImportService(
     /** @param asComic 漫画 was chosen in the import sheet: an EPUB or PDF is read as a comic (2.2.0). */
     suspend fun importPublication(source: Uri, asComic: Boolean = false): LibraryImportOutcome = withContext(Dispatchers.IO) {
         val importContext = currentCoroutineContext()
-        var staged = store.copyToStaging(source) { importContext.ensureActive() }
+        var staged = store.copyToStaging(
+            source,
+            maximumBytes = { format -> ImportSizeLimits.copyLimit(format, asComic) }
+        ) { importContext.ensureActive() }
         val sourceFormat = BookFormat.fromFileName(staged.displayName)
             ?: throw LibraryImportException.UnsupportedFormat
         val sourceFingerprint = staged.snapshot.sha256
@@ -49,6 +52,12 @@ class LibraryImportService(
             (sourceFormat == BookFormat.EPUB && comics.isImageComicEpub(staged.file))
         if (isComic) {
             return@withContext comics.import(staged, sourceFormat, sourceFingerprint)
+        }
+        // An EPUB was copied under the comics' limit in case it is one; as a
+        // book it has the EPUB limit.
+        if (staged.file.length() > ImportSizeLimits.maximumBytes(sourceFormat, asComic = false)) {
+            store.discard(staged)
+            throw LibraryImportException.FileTooLarge
         }
 
         if (sourceFormat == BookFormat.DOCX || sourceFormat == BookFormat.TXT) {
@@ -144,6 +153,34 @@ class LibraryImportService(
     }
 }
 
+/**
+ * How large a picked file may be, as iOS `EPUBImportService.validateFileSize`:
+ * TXT 20 MB, DOCX 100 MB, EPUB and PDF 300 MB, comics 600 MB (AZW3, MOBI,
+ * CBZ, and an EPUB or PDF chosen as 漫画 or found to be pictures).
+ */
+object ImportSizeLimits {
+    private const val MEGABYTE = 1_024L * 1_024L
+    const val TEXT_BYTES = 20 * MEGABYTE
+    const val DOCX_BYTES = 100 * MEGABYTE
+    const val PUBLICATION_BYTES = 300 * MEGABYTE
+    const val COMIC_BYTES = 600 * MEGABYTE
+
+    fun maximumBytes(format: BookFormat, asComic: Boolean): Long = when {
+        format.isComicFile -> COMIC_BYTES
+        asComic && (format == BookFormat.EPUB || format == BookFormat.PDF) -> COMIC_BYTES
+        format == BookFormat.TXT -> TEXT_BYTES
+        format == BookFormat.DOCX -> DOCX_BYTES
+        else -> PUBLICATION_BYTES
+    }
+
+    /**
+     * The limit while copying: whether an EPUB is a comic of pictures is only
+     * known once it is copied, so it may come in as large as a comic.
+     */
+    fun copyLimit(format: BookFormat, asComic: Boolean): Long =
+        if (format == BookFormat.EPUB) COMIC_BYTES else maximumBytes(format, asComic)
+}
+
 sealed class LibraryImportException(message: String) : Exception(message) {
     data object InvalidEpub : LibraryImportException("文件已损坏或无法解析。")
     data object InvalidDocument : LibraryImportException("DOCX 文档已损坏或无法读取。")
@@ -154,4 +191,5 @@ sealed class LibraryImportException(message: String) : Exception(message) {
     data object NotImageComic : LibraryImportException("这本 EPUB 不是一页一张图的漫画。文字书请选“EPUB”导入。")
     data object TextMobiUnsupported : LibraryImportException("这本 AZW3/MOBI 是文字书。Jerreader 目前只把 AZW3/MOBI 当漫画导入；文字书请先转换成 EPUB。")
     data object InvalidComic : LibraryImportException("这本漫画无法读取，文件可能已经损坏或里面没有图片。")
+    data object FileTooLarge : LibraryImportException("文件过大。当前上限为 TXT 20 MB、DOCX 100 MB、EPUB/PDF 300 MB、漫画 600 MB。")
 }

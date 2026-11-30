@@ -390,82 +390,93 @@ private fun TranslationCardBody(
 ) {
     val phase = phaseIdentity(state)
     val openingPhase = remember { phase }
-    key(phase) {
-        val entrance = remember { Animatable(if (phase == openingPhase) 1f else 0f) }
-        LaunchedEffect(Unit) { entrance.animateTo(1f, JerreaderMotion.stateChange()) }
-        Column(
-            modifier = modifier
-                .graphicsLayer {
-                    val value = entrance.value
-                    alpha = value.coerceIn(0f, 1f)
-                    val scale = 0.985f + 0.015f * value
-                    scaleX = scale
-                    scaleY = scale
-                    transformOrigin = TransformOrigin(0.5f, 0f)
-                }
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(
-                    start = JerreaderSpacing.md,
-                    end = JerreaderSpacing.md,
-                    // The eyebrow already gives the text its top margin.
-                    top = if (state is TranslationCardState.Success) 2.dp else 4.dp,
-                    bottom = 14.dp
-                ),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            headerContent?.invoke()
-            when (state) {
-                is TranslationCardState.Loading -> TranslationLoadingContent(loadingDetail)
+    // A new phase starts at the top again, as when the whole body was keyed.
+    val scrollState = key(phase) { rememberScrollState() }
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .verticalScroll(scrollState)
+            .padding(
+                start = JerreaderSpacing.md,
+                end = JerreaderSpacing.md,
+                // The eyebrow already gives the text its top margin.
+                top = if (state is TranslationCardState.Success) 2.dp else 4.dp,
+                bottom = 14.dp
+            ),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        // The header (a comic's source row and its chips) belongs to the
+        // card, not to the phase: it keeps its state and does not fade in
+        // again when the translation arrives.
+        headerContent?.invoke()
+        key(phase) {
+            val entrance = remember { Animatable(if (phase == openingPhase) 1f else 0f) }
+            LaunchedEffect(Unit) { entrance.animateTo(1f, JerreaderMotion.stateChange()) }
+            Column(
+                modifier = Modifier
+                    .graphicsLayer {
+                        val value = entrance.value
+                        alpha = value.coerceIn(0f, 1f)
+                        val scale = 0.985f + 0.015f * value
+                        scaleX = scale
+                        scaleY = scale
+                        transformOrigin = TransformOrigin(0.5f, 0f)
+                    }
+                    .fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                when (state) {
+                    is TranslationCardState.Loading -> TranslationLoadingContent(loadingDetail)
 
-                is TranslationCardState.Success -> {
-                    lookupHint?.let { hint ->
-                        Text(
-                            text = hint,
-                            style = JerreaderLearningType.caption,
-                            color = jerreaderPalette.secondaryText
-                        )
-                    }
-                    if (translationContent != null) {
-                        translationContent(state)
-                    } else {
-                        Text(
-                            text = state.result.translatedText,
-                            modifier = Modifier.semantics {
-                                contentDescription = "译文：${state.result.translatedText}"
-                            },
-                            style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.5.sp)
-                        )
-                    }
-                    if (!state.isStreaming) {
-                        // Who translated it, at the end of the translation.
-                        // Only a model was sent anything to show.
-                        state.result.answerSource?.let { source ->
-                            AISourceBadge(
-                                source = source,
-                                onShowSource = onShowTranslationSource?.takeIf { source.isAIModel },
-                                modifier = Modifier.align(Alignment.End)
+                    is TranslationCardState.Success -> {
+                        lookupHint?.let { hint ->
+                            Text(
+                                text = hint,
+                                style = JerreaderLearningType.caption,
+                                color = jerreaderPalette.secondaryText
                             )
                         }
-                        aiBar?.invoke(state)
+                        if (translationContent != null) {
+                            translationContent(state)
+                        } else {
+                            Text(
+                                text = state.result.translatedText,
+                                modifier = Modifier.semantics {
+                                    contentDescription = "译文：${state.result.translatedText}"
+                                },
+                                style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.5.sp)
+                            )
+                        }
+                        if (!state.isStreaming) {
+                            // Who translated it, at the end of the translation.
+                            // Only a model was sent anything to show.
+                            state.result.answerSource?.let { source ->
+                                AISourceBadge(
+                                    source = source,
+                                    onShowSource = onShowTranslationSource?.takeIf { source.isAIModel },
+                                    modifier = Modifier.align(Alignment.End)
+                                )
+                            }
+                            aiBar?.invoke(state)
+                        }
+                        state.analysisText?.let { analysis ->
+                            TranslationAnalysis(
+                                title = state.analysisTitle,
+                                detail = state.analysisDetail,
+                                analysis = analysis,
+                                onSave = onSaveAnalysis?.takeIf { state.analysisSavable }
+                            )
+                        }
                     }
-                    state.analysisText?.let { analysis ->
-                        TranslationAnalysis(
-                            title = state.analysisTitle,
-                            detail = state.analysisDetail,
-                            analysis = analysis,
-                            onSave = onSaveAnalysis?.takeIf { state.analysisSavable }
-                        )
-                    }
-                }
 
-                is TranslationCardState.Failure -> TranslationFailureContent(
-                    message = state.message,
-                    canRetry = state.canRetry,
-                    compact = compact,
-                    onRetry = onRetry,
-                    onOpenSettings = onOpenSettings
-                )
+                    is TranslationCardState.Failure -> TranslationFailureContent(
+                        message = state.message,
+                        canRetry = state.canRetry,
+                        compact = compact,
+                        onRetry = onRetry,
+                        onOpenSettings = onOpenSettings
+                    )
+                }
             }
         }
     }
@@ -817,6 +828,7 @@ private fun translationMenuGroups(
                     ) { toggle(false) }
                 )
             }
+            add(CardMenuAction("复制译文", JerreaderIcon.COPY) { onCopy(success.result.translatedText) })
         }
     }
     val tools = buildList {

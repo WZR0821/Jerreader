@@ -8,6 +8,8 @@ import android.os.ParcelFileDescriptor
 import com.jerreader.shared.library.LibraryNaturalOrder
 import java.io.Closeable
 import java.io.File
+import java.nio.charset.Charset
+import java.util.zip.ZipException
 import java.util.zip.ZipFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -18,6 +20,9 @@ import kotlinx.coroutines.withContext
 interface ComicPageSource : Closeable {
     val pageCount: Int
     suspend fun bitmap(index: Int, maxSide: Int = DISPLAY_SIDE): Bitmap?
+
+    /** The direction the file itself declares (a CBZ's `<Manga>`); null when it says nothing. */
+    val declaredRightToLeft: Boolean? get() = null
 
     companion object {
         /** As iOS `ComicImageDecoding.displayPixelSide`. */
@@ -43,6 +48,39 @@ object ComicArchive {
         }
         val lenCmp = aParts.size.compareTo(bParts.size)
         if (lenCmp != 0) lenCmp else a.compareTo(b)
+    }
+
+    /**
+     * Opens a CBZ wherever one is read. Entry names are UTF-8 unless the
+     * archive was made on a Japanese Windows, whose names are Shift_JIS
+     * (code page 932); those fail as UTF-8, while opening or while listing,
+     * and are read as MS932 instead. Names flagged as UTF-8 stay UTF-8.
+     */
+    fun open(file: File): ZipFile {
+        val utf8 = try {
+            ZipFile(file)
+        } catch (error: ZipException) {
+            null
+        } catch (error: IllegalArgumentException) {
+            null
+        }
+        if (utf8 != null) {
+            try {
+                // Android decodes the names while listing them.
+                utf8.entries().asSequence().forEach { it.name }
+                return utf8
+            } catch (error: IllegalArgumentException) {
+                utf8.close()
+            } catch (error: ZipException) {
+                utf8.close()
+            }
+        }
+        return ZipFile(file, japaneseNames)
+    }
+
+    // MS932 is Shift_JIS as Windows writes it; plain Shift_JIS if a runtime lacks the name.
+    private val japaneseNames: Charset by lazy {
+        runCatching { Charset.forName("MS932") }.getOrElse { Charset.forName("Shift_JIS") }
     }
 
     fun pageEntries(zip: ZipFile): List<String> = zip.entries().asSequence()
@@ -71,9 +109,11 @@ object ComicArchive {
             title = tag("Title"),
             writer = tag("Writer"),
             language = tag("LanguageISO"),
+            // As iOS `ComicInfoXML.parseExplicitDirection`.
             rightToLeft = when {
                 manga == null -> null
                 manga.equals("YesAndRightToLeft", ignoreCase = true) -> true
+                manga.equals("Yes", ignoreCase = true) -> true
                 manga.equals("No", ignoreCase = true) -> false
                 else -> null
             }
@@ -131,11 +171,14 @@ object ComicArchive {
 }
 
 class CbzComicPageSource(file: File) : ComicPageSource {
-    private val zip = ZipFile(file)
+    private val zip = ComicArchive.open(file)
     private val entries = ComicArchive.pageEntries(zip)
     private val lock = Mutex()
 
     override val pageCount: Int get() = entries.size
+
+    override val declaredRightToLeft: Boolean?
+        get() = runCatching { ComicArchive.info(zip).rightToLeft }.getOrNull()
 
     override suspend fun bitmap(index: Int, maxSide: Int): Bitmap? = withContext(Dispatchers.IO) {
         val name = entries.getOrNull(index) ?: return@withContext null

@@ -19,6 +19,62 @@ enum MangaTextLanguage: String, Codable, Sendable {
         }
     }
 
+    /// The language one reading is tidied, judged and translated in. A book
+    /// with a language tag keeps it (`init(bookLanguage:)`). An untagged
+    /// one (nil or empty) is not assumed to be Japanese for this: the
+    /// reading is English when it has no kana or kanji and at least two
+    /// Latin letters that make up 60% or more of its Latin, kana, kanji and
+    /// Hangul letters, otherwise Japanese. Counted by Unicode scalar; the
+    /// same rule runs on Android (`MangaTextLanguage.resolved`) against
+    /// `shared/parity/manga_text.json`.
+    static func resolved(bookLanguage: String?, recognized: String) -> MangaTextLanguage {
+        if let bookLanguage, !bookLanguage.isEmpty {
+            return MangaTextLanguage(bookLanguage: bookLanguage)
+        }
+        var latin = 0
+        var hangul = 0
+        for scalar in recognized.unicodeScalars {
+            let value = scalar.value
+            if isKanaOrKanjiScalar(value) {
+                return .japanese
+            } else if isLatinLetterScalar(value) {
+                latin += 1
+            } else if isHangulScalar(value) {
+                hangul += 1
+            }
+        }
+        // latin / (latin + hangul) >= 60%, in integers so both platforms agree.
+        guard latin >= 2, latin * 5 >= (latin + hangul) * 3 else { return .japanese }
+        return .english
+    }
+
+    /// ASCII letters and the letters of Latin-1 and Latin Extended-A/B.
+    /// Full-width Ａ–Ｚ are left out: they are set in Japanese text.
+    private static func isLatinLetterScalar(_ value: UInt32) -> Bool {
+        (0x41 ... 0x5A).contains(value) || (0x61 ... 0x7A).contains(value)
+            || ((0xC0 ... 0x24F).contains(value) && value != 0xD7 && value != 0xF7)
+    }
+
+    /// Hiragana, katakana (the long-vowel mark included, the middle dot
+    /// ・ left out as punctuation), half-width katakana, and CJK ideographs
+    /// with 々 and 〆.
+    private static func isKanaOrKanjiScalar(_ value: UInt32) -> Bool {
+        (0x3041 ... 0x309F).contains(value)
+            || ((0x30A1 ... 0x30FF).contains(value) && value != 0x30FB)
+            || (0x31F0 ... 0x31FF).contains(value)
+            || (0xFF66 ... 0xFF9F).contains(value)
+            || (0x3400 ... 0x4DBF).contains(value)
+            || (0x4E00 ... 0x9FFF).contains(value)
+            || (0xF900 ... 0xFAFF).contains(value)
+            || (0x20000 ... 0x2FFFF).contains(value)
+            || value == 0x3005 || value == 0x3006
+    }
+
+    private static func isHangulScalar(_ value: UInt32) -> Bool {
+        (0xAC00 ... 0xD7A3).contains(value) || (0x1100 ... 0x11FF).contains(value)
+            || (0x3130 ... 0x318F).contains(value)
+    }
+
     var detectsFurigana: Bool { self == .japanese }
 
     /// Only CJK manga sets text vertically; tall narrow English balloons are

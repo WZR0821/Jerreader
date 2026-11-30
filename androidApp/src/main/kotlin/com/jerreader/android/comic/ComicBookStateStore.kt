@@ -18,11 +18,25 @@ enum class ComicReadingDirection(val storageValue: String, val title: String) {
             val tag = language?.lowercase().orEmpty()
             return if (tag.isEmpty() || tag.startsWith("ja")) RIGHT_TO_LEFT else LEFT_TO_RIGHT
         }
+
+        /**
+         * What the file says first (`<Manga>` of a CBZ, the page progression
+         * of a MOBI/AZW3): true is right to left, false left to right; only
+         * when it says nothing does the language decide, as on iOS.
+         */
+        fun resolved(rightToLeft: Boolean?, language: String?): ComicReadingDirection = when (rightToLeft) {
+            true -> RIGHT_TO_LEFT
+            false -> LEFT_TO_RIGHT
+            null -> fallback(language)
+        }
     }
 }
 
 /** A rectangle in unit coordinates of a page (0…1, origin top-left). */
 data class ComicUnitRect(val x: Double, val y: Double, val width: Double, val height: Double) {
+    fun contains(pointX: Double, pointY: Double): Boolean =
+        pointX >= x && pointX <= x + width && pointY >= y && pointY <= y + height
+
     /** The same block found twice: intersection-over-union >= 0.5 avoids swallowing nested boxes. */
     fun matches(other: ComicUnitRect): Boolean {
         val left = maxOf(x, other.x)

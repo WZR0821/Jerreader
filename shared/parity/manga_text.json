@@ -1,5 +1,5 @@
 {
-  "note": "Comic text rules (2.2.0), run by iOS host-test manga-text and Android MangaTextParityTest. Pages are drawn from the shapes in order on a grey canvas: rect fills a box, frame draws its outline, ellipse fills one, ellipseRing draws an outline `thickness` wide (pixel centres, (dx/rx)^2+(dy/ry)^2 <= 1 and > 1 for the radii less the thickness), dots puts 2x2 squares every `spacing` pixels. Coordinates are inclusive pixels, origin top-left.",
+  "note": "Comic text rules (2.2.0), run by iOS host-test manga-text and Android MangaTextParityTest. resolvedLanguage: a tagged book keeps its tag's language; an untagged one (null or empty) is English when the recognized text has no kana or kanji and at least 2 Latin letters making up 60% or more of its Latin, kana, kanji and Hangul letters, otherwise Japanese. Pages are drawn from the shapes in order on a grey canvas: rect fills a box, frame draws its outline, ellipse fills one, ellipseRing draws an outline `thickness` wide (pixel centres, (dx/rx)^2+(dy/ry)^2 <= 1 and > 1 for the radii less the thickness), dots puts 2x2 squares every `spacing` pixels. Coordinates are inclusive pixels, origin top-left.",
   "pages": [
     {
       "name": "vertical balloon with furigana to the right of each column",
@@ -299,5 +299,23 @@
     {"texts": ["一", "二", "三", "四"], "index": 2, "expected": "一\n二\n三\n四"},
     {"texts": ["一", "二", "三", "四"], "index": 0, "expected": "一\n二"},
     {"texts": ["一"], "index": 0, "expected": null}
+  ],
+  "resolvedLanguage": [
+    {"bookLanguage": "ja", "recognized": "I DON'T KNOW", "expected": "japanese"},
+    {"bookLanguage": "en-US", "recognized": "どうしよう…", "expected": "english"},
+    {"bookLanguage": "zh-Hant", "recognized": "OK", "expected": "chinese"},
+    {"bookLanguage": null, "recognized": "I DON'T KNOW", "expected": "english"},
+    {"bookLanguage": "", "recognized": "HELLO THERE-\nWORLD", "expected": "english"},
+    {"bookLanguage": null, "recognized": "WAIT... 3 MORE DAYS?!", "expected": "english"},
+    {"bookLanguage": null, "recognized": "CAFÉ", "expected": "english"},
+    {"bookLanguage": null, "recognized": "昨日の\n夜…", "expected": "japanese"},
+    {"bookLanguage": null, "recognized": "三日後", "expected": "japanese"},
+    {"bookLanguage": null, "recognized": "TVを見たOK", "expected": "japanese"},
+    {"bookLanguage": null, "recognized": "OK!! ドドド", "expected": "japanese"},
+    {"bookLanguage": null, "recognized": "123!? …", "expected": "japanese"},
+    {"bookLanguage": "", "recognized": "", "expected": "japanese"},
+    {"bookLanguage": null, "recognized": "I!", "expected": "japanese"},
+    {"bookLanguage": null, "recognized": "OK 보고", "expected": "japanese"},
+    {"bookLanguage": null, "recognized": "HEY 보고", "expected": "english"}
   ]
 }

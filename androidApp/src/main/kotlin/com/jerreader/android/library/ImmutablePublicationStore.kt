@@ -33,7 +33,16 @@ class ImmutablePublicationStore(
     private val stagingDirectory = File(rootDirectory, "publication-staging")
     private val coversDirectory = File(rootDirectory, "covers")
 
-    fun copyToStaging(source: Uri, checkCancelled: () -> Unit = {}): StagedPublication {
+    /**
+     * [maximumBytes] is the import limit for the picked file's format; a
+     * larger file is refused before or while it is copied, and nothing of it
+     * stays in staging.
+     */
+    fun copyToStaging(
+        source: Uri,
+        maximumBytes: (BookFormat) -> Long = { Long.MAX_VALUE },
+        checkCancelled: () -> Unit = {}
+    ): StagedPublication {
         var displayName = sourceDisplayName(source)
         if (BookFormat.fromFileName(displayName) == null) {
             val inferredExtension = when (context.contentResolver.getType(source)) {
@@ -51,6 +60,12 @@ class ImmutablePublicationStore(
         val format = requireNotNull(BookFormat.fromFileName(displayName)) {
             "仅支持 EPUB、PDF、DOCX、TXT 和 AZW3、MOBI、CBZ 漫画。"
         }
+        val limit = maximumBytes(format)
+        // A size the provider reports refuses the file without copying it;
+        // the copy itself still counts, as a provider may not know or be wrong.
+        sourceSize(source)?.let { size ->
+            if (size > limit) throw LibraryImportException.FileTooLarge
+        }
 
         stagingDirectory.apply {
             check(exists() || mkdirs()) { "无法创建出版物目录。" }
@@ -65,7 +80,7 @@ class ImmutablePublicationStore(
                 "无法读取所选文件。"
             }
             val snapshot = input.use { sourceStream ->
-                PublicationIntegrity.copyAndCapture(sourceStream, stagedFile, checkCancelled)
+                PublicationIntegrity.copyAndCapture(sourceStream, stagedFile, checkCancelled, limit)
             }
             check(stagedFile.setReadOnly()) { "无法将出版物验证副本设为只读。" }
 
@@ -296,6 +311,22 @@ class ImmutablePublicationStore(
             ?.filter(File::isDirectory)
             ?.filter { now - it.lastModified() >= ABANDONED_DELETION_MIN_AGE_MILLIS }
             ?.forEach { it.deleteRecursively() }
+    }
+
+    private fun sourceSize(source: Uri): Long? = runCatching {
+        context.contentResolver.query(
+            source,
+            arrayOf(OpenableColumns.SIZE),
+            null,
+            null,
+            null
+        )?.use { cursor ->
+            if (!cursor.moveToFirst()) return@use null
+            val index = cursor.getColumnIndex(OpenableColumns.SIZE)
+            if (index < 0 || cursor.isNull(index)) null else cursor.getLong(index).takeIf { it >= 0 }
+        }
+    }.getOrNull() ?: source.takeIf { it.scheme == "file" }?.path?.let { path ->
+        File(path).takeIf(File::isFile)?.length()
     }
 
     private fun sourceDisplayName(source: Uri): String {

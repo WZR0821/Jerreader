@@ -76,6 +76,12 @@ data class ComicFullTextModalData(
     val text: String
 )
 
+/** 改字 in progress: the card it belongs to and what has been typed so far. */
+data class ComicCorrectionDraft(
+    val cardId: Long,
+    val text: String
+)
+
 data class ComicCardState(
     val id: Long,
     val page: Int,
@@ -147,8 +153,20 @@ class ComicReaderSession(
     var aiFullTextModal by mutableStateOf<ComicFullTextModalData?>(null)
     var aiSetupOnReady by mutableStateOf<(() -> Unit)?>(null)
 
-    /** A page the edge taps, bottom bar or bookmarks asked for; the pager scrolls to it and clears it. */
+    /**
+     * The 改字 dialog of the current card, kept here so the translation
+     * arriving (which redraws the card) neither closes it nor loses the text.
+     */
+    var correctionDraft by mutableStateOf<ComicCorrectionDraft?>(null)
+        private set
+
+    /**
+     * A page the edge taps, bottom bar or bookmarks asked for; the pager
+     * scrolls to it and clears it through [pageRequestEnded]. While it is set,
+     * further turns count from it, so quick taps add up.
+     */
     var pageRequest by mutableStateOf<Int?>(null)
+        private set
 
     internal val aiActions = ReaderAIActions(
         scope = scope,
@@ -207,8 +225,18 @@ class ComicReaderSession(
             return
         }
         source = opened
-        textReader = MangaPageTextReader(MangaPageTextReader.language(book.language))
-        val bookState = graph.comicStates.state(bookId)
+        textReader = MangaPageTextReader(book.language)
+        // The direction the file declares (a CBZ's ComicInfo.xml), by the same
+        // rule as at import; it also corrects one recorded before that rule.
+        val declared = withContext(Dispatchers.IO) { runCatching { opened.declaredRightToLeft }.getOrNull() }
+        var bookState = graph.comicStates.state(bookId)
+        if (declared != null) {
+            val detected = ComicReadingDirection.resolved(declared, book.language)
+            if (bookState.detectedDirection != detected) {
+                graph.comicStates.update(bookId) { it.copy(detectedDirection = detected) }
+                bookState = graph.comicStates.state(bookId)
+            }
+        }
         direction = bookState.direction(book.language)
         hasLearnedChanges = bookState.hasLearnedChanges
         currentPage = book.locatorJson
@@ -306,6 +334,9 @@ class ComicReaderSession(
             val reader = textReader ?: return@launch
             val image = bitmap(page) ?: return@launch
             reader.prepare(page, image)
+            // The balloons by geometry first: from here an edge tap knows at
+            // once whether it is on one, before anything has been read.
+            reader.findEnclosedBounds(page)
             if (!prescans) return@launch
             reader.scanEnclosedText(page)
             refreshMarkers(page)
@@ -323,10 +354,15 @@ class ComicReaderSession(
     fun jumpToPage(target: Int) {
         val count = (loadState as? ComicLoadState.Ready)?.pageCount ?: return
         val clamped = target.coerceIn(0, count - 1)
-        if (clamped != currentPage) {
+        if (clamped != (pageRequest ?: currentPage)) {
             dismissCard()
             pageRequest = clamped
         }
+    }
+
+    /** The pager reached [target], or its scroll there was cut short. */
+    fun pageRequestEnded(target: Int) {
+        if (pageRequest == target) pageRequest = null
     }
 
     fun turnFromLeftButton() {
@@ -341,7 +377,10 @@ class ComicReaderSession(
 
     private fun turn(forward: Boolean) {
         val count = (loadState as? ComicLoadState.Ready)?.pageCount ?: return
-        val target = if (forward) currentPage + 1 else currentPage - 1
+        // A tap while the last turn still animates counts from the page it
+        // is heading to; past the first or last page nothing happens.
+        val base = pageRequest ?: currentPage
+        val target = if (forward) base + 1 else base - 1
         if (target in 0 until count) {
             dismissCard()
             pageRequest = target
@@ -353,6 +392,15 @@ class ComicReaderSession(
     fun tap(page: Int, unit: Offset?, zone: ComicTapZone) {
         val reader = textReader
         if (unit == null || reader == null) {
+            turnOrToggle(zone)
+            return
+        }
+        // An edge tap turns at once unless it lands on text this page already
+        // knows (a pre-scanned balloon or a block read before); finding and
+        // reading text first made turning slow, and missed taps did nothing.
+        if (zone != ComicTapZone.MIDDLE &&
+            (pageRequest != null || !isOnKnownText(reader, page, unit))
+        ) {
             turnOrToggle(zone)
             return
         }
@@ -378,6 +426,14 @@ class ComicReaderSession(
         }
     }
 
+    private fun isOnKnownText(reader: MangaPageTextReader, page: Int, unit: Offset): Boolean {
+        val state = graph.comicStates.state(bookId)
+        val x = unit.x.toDouble()
+        val y = unit.y.toDouble()
+        val blocks = reader.knownBlocks(page).map { it.bounds } + reader.enclosedBounds(page).orEmpty()
+        return blocks.any { bounds -> bounds.contains(x, y) && !state.isNotText(page, bounds) }
+    }
+
     private suspend fun withActivity(read: suspend () -> MangaReadOutcome): MangaReadOutcome {
         val activity = scope.launch {
             delay(350)
@@ -400,7 +456,13 @@ class ComicReaderSession(
                     return
                 }
                 val block = state.correction(page, outcome.block.bounds)
-                    ?.let { outcome.block.copy(text = it, isSoundEffect = false) } ?: outcome.block
+                    ?.let { corrected ->
+                        outcome.block.copy(
+                            text = corrected,
+                            isSoundEffect = false,
+                            language = textReader?.languageOf(corrected) ?: outcome.block.language
+                        )
+                    } ?: outcome.block
                 present(block, page)
             }
             is MangaReadOutcome.Unreadable -> {
@@ -450,10 +512,11 @@ class ComicReaderSession(
     private fun present(block: MangaReadBlock, page: Int) {
         val reader = textReader ?: return
         aiActions.reset()
+        correctionDraft = null
         highlight = page to block.bounds
         chromeVisible = false
         val context = reader.context(page, block, direction == ComicReadingDirection.RIGHT_TO_LEFT)
-        val detectedSource = detectSourceLanguage(block.text)
+        val detectedSource = detectSourceLanguage(block.text, block.language)
         val policyLanguage = when (detectedSource) {
             LanguageCode.JAPANESE -> MangaTextLanguage.JAPANESE
             LanguageCode.CHINESE_SIMPLIFIED -> MangaTextLanguage.CHINESE
@@ -575,17 +638,35 @@ class ComicReaderSession(
         )
     }
 
-    private fun detectSourceLanguage(text: String): LanguageCode {
+    /**
+     * The language to translate [text] from. A book without a language tag
+     * goes by what was read ([MangaTextLanguage.resolved], as the text reader
+     * tidied and judged it: [readLanguage] when the block came from it); a
+     * tagged book keeps its rule: kana is Japanese, Latin without CJK is
+     * English, otherwise the book's language.
+     */
+    private fun detectSourceLanguage(text: String, readLanguage: MangaTextLanguage? = null): LanguageCode {
+        val bookTag = language?.trim()?.takeIf(String::isNotEmpty)
+        if (bookTag == null) {
+            return (readLanguage ?: MangaTextLanguage.resolved(null, text)).languageCode
+        }
         if (text.any { it in '\u3040'..'\u30FF' }) return LanguageCode.JAPANESE
         val hasLatin = text.any { it in 'A'..'Z' || it in 'a'..'z' }
         val hasCjk = text.any { it in '\u4E00'..'\u9FFF' }
         if (hasLatin && !hasCjk) return LanguageCode.ENGLISH
-        return when (MangaPageTextReader.language(language)) {
+        return when (MangaPageTextReader.language(bookTag)) {
             MangaPageTextReader.Language.ENGLISH -> LanguageCode.ENGLISH
             MangaPageTextReader.Language.CHINESE -> LanguageCode.CHINESE_SIMPLIFIED
             MangaPageTextReader.Language.JAPANESE -> LanguageCode.JAPANESE
         }
     }
+
+    private val MangaTextLanguage.languageCode: LanguageCode
+        get() = when (this) {
+            MangaTextLanguage.JAPANESE -> LanguageCode.JAPANESE
+            MangaTextLanguage.CHINESE -> LanguageCode.CHINESE_SIMPLIFIED
+            MangaTextLanguage.ENGLISH -> LanguageCode.ENGLISH
+        }
 
     fun retry() {
         val current = card ?: return
@@ -604,6 +685,7 @@ class ComicReaderSession(
         translateJob?.cancel()
         visionJob?.cancel()
         aiActions.reset()
+        correctionDraft = null
         card = null
         isCurrentCardFavorited = false
         highlight = null
@@ -631,7 +713,7 @@ class ComicReaderSession(
 
     fun changeCurrentSourceLanguage(language: LanguageCode?) {
         val current = card ?: return
-        val resolved = language ?: detectSourceLanguage(current.block.text)
+        val resolved = language ?: detectSourceLanguage(current.block.text, current.block.language)
         aiActions.reset()
         isCurrentCardFavorited = false
         val next = current.copy(
@@ -797,6 +879,25 @@ class ComicReaderSession(
         showNotice("已记住：这里不是字", forMillis = 2_000)
     }
 
+    fun beginCorrection() {
+        val current = card ?: return
+        correctionDraft = ComicCorrectionDraft(cardId = current.id, text = current.block.text)
+    }
+
+    fun updateCorrectionDraft(text: String) {
+        correctionDraft = correctionDraft?.copy(text = text)
+    }
+
+    fun cancelCorrection() {
+        correctionDraft = null
+    }
+
+    fun confirmCorrection() {
+        val draft = correctionDraft ?: return
+        correctionDraft = null
+        if (card?.id == draft.cardId) correct(draft.text)
+    }
+
     /** 改字: remembered for this book and translated beside the same balloons. */
     fun correct(text: String) {
         val corrected = text.trim()
@@ -810,10 +911,12 @@ class ComicReaderSession(
         hasLearnedChanges = graph.comicStates.state(bookId).hasLearnedChanges
         textReader?.correct(current.page, old, corrected)
         aiActions.reset()
-        val newSourceLanguage = detectSourceLanguage(corrected)
+        correctionDraft = null
+        val correctedLanguage = textReader?.languageOf(corrected) ?: old.language
+        val newSourceLanguage = detectSourceLanguage(corrected, correctedLanguage)
         val next = current.copy(
             id = ++cardCounter,
-            block = old.copy(text = corrected, isSoundEffect = false),
+            block = old.copy(text = corrected, isSoundEffect = false, language = correctedLanguage),
             sourceLanguage = newSourceLanguage,
             translationState = TranslationCardState.Loading(corrected),
             soundLookup = null,

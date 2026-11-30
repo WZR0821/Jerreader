@@ -154,11 +154,14 @@ struct ReaderTranslateToggleButtonStyle: ButtonStyle {
 /// `onEditingChanged` fires `true` when a drag picks the thumb up and
 /// `false` once when it ends or is cancelled. VoiceOver sees a standard
 /// adjustable Slider with the same binding, label and value.
+/// `isMirrored` (a right-to-left comic, 2.2.0) starts the track at the right
+/// edge: it fills leftwards and dragging left reads on; `value` is the same.
 struct ReaderProgressSlider: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var value: Double
     let accessibilityLabelText: String
     let accessibilityValueText: String
+    var isMirrored = false
     let onEditingChanged: (Bool) -> Void
 
     /// Finger position minus thumb centre when the drag began; nil while idle.
@@ -175,7 +178,10 @@ struct ReaderProgressSlider: View {
         GeometryReader { proxy in
             let usable = max(proxy.size.width - thumb, 1)
             let fraction = CGFloat(Self.clamped(value))
-            let thumbCenter = thumb / 2 + usable * fraction
+            // The thumb's place from the track's left end; mirrored, the
+            // book starts at the right end.
+            let position = isMirrored ? 1 - fraction : fraction
+            let thumbCenter = thumb / 2 + usable * position
             ZStack(alignment: .leading) {
                 Capsule()
                     .fill(JerreaderTheme.line)
@@ -184,7 +190,7 @@ struct ReaderProgressSlider: View {
                 Capsule()
                     .fill(JerreaderTheme.accent)
                     .frame(width: usable * fraction, height: ReaderChromeMetrics.trackHeight)
-                    .offset(x: thumb / 2)
+                    .offset(x: thumb / 2 + (isMirrored ? usable * (1 - fraction) : 0))
                 Circle()
                     .fill(Color.white)
                     .frame(width: thumb, height: thumb)
@@ -234,7 +240,8 @@ struct ReaderProgressSlider: View {
                 }
                 guard let grab = anchor else { return }
                 let center = drag.location.x - grab
-                let next = Double(min(max((center - thumb / 2) / usable, 0), 1))
+                let position = Double(min(max((center - thumb / 2) / usable, 0), 1))
+                let next = isMirrored ? 1 - position : position
                 if next != value {
                     value = next
                 }

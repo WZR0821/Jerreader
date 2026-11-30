@@ -42,6 +42,50 @@ enum class MangaTextLanguage(val rawValue: String) {
         }
 
         fun fromRawValue(rawValue: String): MangaTextLanguage? = entries.firstOrNull { it.rawValue == rawValue }
+
+        /**
+         * The language one reading is tidied, judged and translated in. A book
+         * with a language tag keeps it ([fromBookLanguage]). An untagged one
+         * (null or empty) is not assumed to be Japanese for this: the reading
+         * is English when it has no kana or kanji and at least two Latin
+         * letters that make up 60% or more of its Latin, kana, kanji and
+         * Hangul letters, otherwise Japanese. Counted by code point, as Swift
+         * counts Unicode scalars (Swift `resolved(bookLanguage:recognized:)`).
+         */
+        fun resolved(bookLanguage: String?, recognized: String): MangaTextLanguage {
+            if (!bookLanguage.isNullOrEmpty()) return fromBookLanguage(bookLanguage)
+            var latin = 0
+            var hangul = 0
+            for (codePoint in MangaUnicode.codePoints(recognized)) {
+                when {
+                    isKanaOrKanji(codePoint) -> return JAPANESE
+                    isLatinLetter(codePoint) -> latin += 1
+                    isHangul(codePoint) -> hangul += 1
+                }
+            }
+            // latin / (latin + hangul) >= 60%, in integers so both platforms agree.
+            return if (latin >= 2 && latin * 5 >= (latin + hangul) * 3) ENGLISH else JAPANESE
+        }
+
+        /** ASCII letters and the letters of Latin-1 and Latin Extended-A/B; full-width Ａ–Ｚ are left out. */
+        private fun isLatinLetter(codePoint: Int): Boolean =
+            codePoint in 0x41..0x5A || codePoint in 0x61..0x7A ||
+                (codePoint in 0xC0..0x24F && codePoint != 0xD7 && codePoint != 0xF7)
+
+        /** Hiragana, katakana (not the middle dot ・), half-width katakana, CJK ideographs, 々 and 〆. */
+        private fun isKanaOrKanji(codePoint: Int): Boolean =
+            codePoint in 0x3041..0x309F ||
+                (codePoint in 0x30A1..0x30FF && codePoint != 0x30FB) ||
+                codePoint in 0x31F0..0x31FF ||
+                codePoint in 0xFF66..0xFF9F ||
+                codePoint in 0x3400..0x4DBF ||
+                codePoint in 0x4E00..0x9FFF ||
+                codePoint in 0xF900..0xFAFF ||
+                codePoint in 0x20000..0x2FFFF ||
+                codePoint == 0x3005 || codePoint == 0x3006
+
+        private fun isHangul(codePoint: Int): Boolean =
+            codePoint in 0xAC00..0xD7A3 || codePoint in 0x1100..0x11FF || codePoint in 0x3130..0x318F
     }
 }
 

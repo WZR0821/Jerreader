@@ -115,6 +115,7 @@ struct EPUBReaderScreen: View {
                     ReaderCardAIToastView(text: toast.text)
                     Spacer(minLength: 0)
                 }
+                .padding(.top, noticeTopClearance)
                 .safeAreaPadding(.top, 8)
                 .allowsHitTesting(false)
                 .id(toast.id)
@@ -466,6 +467,9 @@ struct EPUBReaderScreen: View {
                         accessibilityValueText: scrubbedProgress == nil
                             ? "\(currentChapterLabel)，\(progressLabel)"
                             : "\(scrubTargetLabel)，\(progressLabel)",
+                        // A right-to-left comic reads on leftwards, as its
+                        // 下一页 arrow below points (2.2.0).
+                        isMirrored: model.isComicBook && model.comicReadingDirection == .rightToLeft,
                         onEditingChanged: { isEditing in
                             handleProgressEditing(isEditing)
                         }
@@ -764,6 +768,12 @@ struct EPUBReaderScreen: View {
         .allowsHitTesting(true)
     }
 
+    /// Notices at the top of the screen sit under the top bar while it shows,
+    /// never over the book's title or the bar's buttons.
+    private var noticeTopClearance: CGFloat {
+        model.isChromeVisible ? topChromeHeight : 0
+    }
+
     private func readerActivityIndicator(_ message: String) -> some View {
         VStack {
             HStack(spacing: 10) {
@@ -784,6 +794,7 @@ struct EPUBReaderScreen: View {
 
             Spacer()
         }
+        .padding(.top, noticeTopClearance)
         .safeAreaPadding(.top, 8)
         .allowsHitTesting(false)
         .accessibilityElement(children: .combine)
@@ -1140,8 +1151,11 @@ private struct ReaderTranslationLayer: View {
     ) -> CGFloat {
         // A chip's answer (2.1.0 §4) may take half the height outside the
         // safe areas; the placement still keeps the card off the selection
-        // and shrinks it to the larger side when half does not fit.
-        guard model.isCardAIResultShowing, !aiActionBarHidden else {
+        // and shrinks it to the larger side when half does not fit. So may a
+        // comic's card (2.2.0), which carries the reading and its three
+        // buttons above the translation or its status: it grows with them
+        // and scrolls only past that.
+        guard model.isComicBook || (model.isCardAIResultShowing && !aiActionBarHidden) else {
             return standardMaximumCardHeight(in: geometry)
         }
         let available = geometry.size.height
@@ -1370,8 +1384,12 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
                 && newValue.hasPrefix("success")
         }
         // A streamed translation keeps its measured height into its result,
-        // so the card does not shrink and grow again when it completes.
+        // so the card does not shrink and grow again when it completes. A
+        // comic's body is measured whole, its reading row included, and keeps
+        // its height until the new request is measured, so the row is never
+        // cut short for a moment (2.2.0).
         .onChange(of: model.translationState.request?.id) {
+            guard !model.isComicBook else { return }
             translatedContentHeight = 54
         }
         .jerreaderReveal(order: 0)
@@ -1782,6 +1800,14 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
 
     @ViewBuilder
     private var translationBody: some View {
+        if model.isComicBook {
+            comicTranslationBody
+        } else {
+            readerTranslationBody
+        }
+    }
+
+    private var readerTranslationBody: some View {
         Group {
             switch bodyContent {
             case let .text(text, isStreaming):
@@ -1810,6 +1836,54 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
         .transition(
             .opacity.combined(with: .scale(scale: 0.985, anchor: .top))
         )
+    }
+
+    /// A comic's body (2.2.0): the reading with 改字, 这不是字 and 让 AI 看图
+    /// stays put while what is under it changes from status to translation,
+    /// so it does not fade out and in with each phase, and 改字's dialog and
+    /// what was typed in it survive the translation arriving. Row and phase
+    /// share one scroll view, as tall as both up to `maximumContentHeight`.
+    private var comicTranslationBody: some View {
+        measuredScrollView(identifier: comicScrollIdentifier) {
+            VStack(alignment: .leading, spacing: 0) {
+                if model.translationState != .idle {
+                    ReaderComicSourceRow(model: model)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 2)
+                        .padding(.bottom, 8)
+                }
+                // Old and new phase overlap while they cross-fade instead of
+                // stacking, so the card does not grow for the moment.
+                ZStack(alignment: .topLeading) {
+                    comicPhaseContent
+                        .id(translationBodyIdentity)
+                        .transition(
+                            .opacity.combined(with: .scale(scale: 0.985, anchor: .top))
+                        )
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var comicPhaseContent: some View {
+        switch bodyContent {
+        case let .text(text, isStreaming):
+            translationTextContent(text, isStreaming: isStreaming)
+        case .invalid:
+            invalidTranslationContent
+        case .status:
+            statusContent
+        }
+    }
+
+    private var comicScrollIdentifier: String {
+        switch bodyContent {
+        case let .text(_, isStreaming):
+            return isStreaming ? "translation-streaming-scroll-view" : "translation-result-scroll-view"
+        case .invalid, .status:
+            return "translation-status-scroll-view"
+        }
     }
 
     /// The scrolling part of the card, as tall as its content up to
@@ -1924,10 +1998,6 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
                         .accessibilityIdentifier("lookup-count-hint")
                 }
 
-                if model.isComicBook {
-                    ReaderComicSourceRow(model: model)
-                }
-
                 translatedText(text)
 
                 if !isStreaming, let source = model.translationAnswerSource {
@@ -1993,9 +2063,6 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
 
     private var invalidTranslationContent: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if model.isComicBook {
-                ReaderComicSourceRow(model: model)
-            }
             Text("译文内容为空，请重新翻译。")
                 .font(.subheadline)
             Button {
@@ -2013,12 +2080,9 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
     }
 
     private var statusContent: some View {
+        // A comic's reading row, which can be corrected while this shows,
+        // sits above it in `comicTranslationBody` (2.2.0).
         VStack(alignment: .leading, spacing: 10) {
-            // A comic's reading can be corrected while it translates, or
-            // after it failed (2.2.0).
-            if model.isComicBook, model.translationState != .idle {
-                ReaderComicSourceRow(model: model)
-            }
             translationContent
         }
             .frame(maxWidth: .infinity, alignment: .leading)

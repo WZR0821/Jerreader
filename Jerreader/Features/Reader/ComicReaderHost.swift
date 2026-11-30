@@ -197,6 +197,20 @@ final class ComicOverlayView: UIView {
     }
 }
 
+/// Keeps double-tap zoom out of the page-turn edges while the page is not
+/// zoomed in, so a tap there is a single tap at once instead of waiting for
+/// a second one, and two quick taps there turn two pages. Not the scroll
+/// view itself: that is already the delegate of its own pan and pinch.
+@MainActor
+private final class ComicTapArbiter: NSObject, UIGestureRecognizerDelegate {
+    weak var pageView: ComicPageView?
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard let pageView, !pageView.isZoomedIn else { return true }
+        return !pageView.isInPageTurnZone(touch.location(in: pageView))
+    }
+}
+
 /// One page: the picture in a zooming scroll view.
 @MainActor
 final class ComicPageView: UIScrollView, UIScrollViewDelegate {
@@ -212,9 +226,13 @@ final class ComicPageView: UIScrollView, UIScrollViewDelegate {
     var onGeometryChange: (() -> Void)?
     /// A box drag began (true) or ended (false), so page turning can pause.
     var onBoxDragActive: ((Bool) -> Void)?
+    /// Whether a point in the superview (as `onTap` reports it) is in an
+    /// edge that turns the page.
+    var isPageTurnZone: ((CGPoint) -> Bool)?
 
     private var fittedForSize: CGSize = .zero
     private var dragStart: CGPoint?
+    private let tapArbiter = ComicTapArbiter()
 
     var image: UIImage? {
         get { imageView.image }
@@ -245,6 +263,8 @@ final class ComicPageView: UIScrollView, UIScrollViewDelegate {
 
         let doubleTap = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap(_:)))
         doubleTap.numberOfTapsRequired = 2
+        tapArbiter.pageView = self
+        doubleTap.delegate = tapArbiter
         addGestureRecognizer(doubleTap)
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
         tap.require(toFail: doubleTap)
@@ -314,6 +334,11 @@ final class ComicPageView: UIScrollView, UIScrollViewDelegate {
     }
 
     var isZoomedIn: Bool { zoomScale > 1.01 }
+
+    /// Whether a point in this view is in an edge that turns the page.
+    func isInPageTurnZone(_ point: CGPoint) -> Bool {
+        isPageTurnZone?(convert(point, to: superview)) ?? false
+    }
 
     func resetZoom() {
         setZoomScale(1, animated: false)
@@ -469,7 +494,12 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
     var currentLocator: Locator? { locator(for: currentIndex) }
 
     let bookID: UUID
+    /// The book's language, which the page is read with before there is any
+    /// text (furigana, vertical columns); Japanese when it has no tag.
     let language: MangaTextLanguage
+    /// The book's language tag; nil when it has none, and then each reading
+    /// goes by the language it points to (`MangaTextLanguage.resolved`).
+    private let bookLanguageTag: String?
     private let publication: Publication
     private let source: any ComicPageSource
     private let isPDF: Bool
@@ -490,6 +520,16 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
     private var activeNotice: String?
     /// The block whose translation is on the card.
     private(set) var presented: (page: Int, block: MangaReadBlock)?
+    /// The blocks read so far on the pages near the one on screen (the
+    /// page scan's and the taps'), so an edge tap can tell at once whether
+    /// it is on text or turns the page.
+    private var knownBlockBounds: [Int: [CGRect]] = [:]
+    /// Where taps during a running animated turn have taken the reader; it
+    /// is shown when that turn lands.
+    private var queuedTurn: Int?
+    /// Until when an animated turn counts as running. The page controller
+    /// reports its end; this bounds the wait should it never do so.
+    private var turnAnimationDeadline: Date?
     private static let cachedImageCount = 5
 
     /// - Parameter bookFileURL: the library copy; a PDF comic's pages are
@@ -509,7 +549,10 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         self.publication = publication
         self.bookID = bookID
         self.stateStore = stateStore
-        language = MangaTextLanguage(bookLanguage: bookLanguage ?? publication.metadata.languages.first)
+        let languageTag = (bookLanguage ?? publication.metadata.languages.first)
+            .flatMap { $0.isEmpty ? nil : $0 }
+        bookLanguageTag = languageTag
+        language = MangaTextLanguage(bookLanguage: languageTag)
         let isPDF = publication.readingOrder.count == 1
             && publication.readingOrder[0].mediaType?.matches(.pdf) == true
         self.isPDF = isPDF
@@ -526,7 +569,7 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         self.detectedDirection = detectedDirection ?? declared
             ?? .fallback(language: bookLanguage ?? publication.metadata.languages.first)
         direction = stateStore.state(for: bookID).directionOverride ?? self.detectedDirection
-        textReader = MangaPageTextReader(language: language)
+        textReader = MangaPageTextReader(bookLanguage: languageTag)
         palette = ReaderSelectionVisualStyle.palette(
             theme: theme,
             customBackgroundHex: customBackgroundHex,
@@ -610,6 +653,10 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         page.pageView.onBoxDragActive = { [weak self] active in
             if active { self?.flashTask?.cancel() }
             self?.setPageTurning(enabled: !active)
+        }
+        page.pageView.isPageTurnZone = { [weak self] point in
+            guard let self else { return false }
+            return self.tapZone(at: point) != .middle
         }
         return page
     }
@@ -697,12 +744,49 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         default: navigation = .reverse
         }
         currentIndex = index
-        pageController.setViewControllers([makePage(index)], direction: navigation, animated: animated)
+        if animated {
+            turnAnimationDeadline = Date().addingTimeInterval(1)
+            pageController.setViewControllers([makePage(index)], direction: navigation, animated: true) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.turnDidLand()
+                }
+            }
+        } else {
+            queuedTurn = nil
+            turnAnimationDeadline = nil
+            pageController.setViewControllers([makePage(index)], direction: navigation, animated: false)
+        }
         pageDidChange()
+    }
+
+    private var isTurnAnimating: Bool {
+        guard let turnAnimationDeadline else { return false }
+        return turnAnimationDeadline > Date()
+    }
+
+    /// Turns `delta` pages on from the page the reader is headed for, so taps
+    /// made while a turn is still animating add up instead of being lost.
+    private func turn(by delta: Int) {
+        guard pageCount > 0 else { return }
+        let target = min(max((queuedTurn ?? currentIndex) + delta, 0), pageCount - 1)
+        if isTurnAnimating {
+            queuedTurn = target == currentIndex ? nil : target
+            return
+        }
+        queuedTurn = nil
+        show(target, animated: true)
+    }
+
+    private func turnDidLand() {
+        turnAnimationDeadline = nil
+        guard let target = queuedTurn else { return }
+        queuedTurn = nil
+        show(target, animated: true)
     }
 
     private func pageDidChange() {
         readTask?.cancel()
+        knownBlockBounds = knownBlockBounds.filter { abs($0.key - currentIndex) <= 2 }
         clearPresented()
         if let locator = locator(for: currentIndex) {
             onLocationChange?(locator)
@@ -718,8 +802,14 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
             try? await Task.sleep(for: .milliseconds(450))
             guard let self, !Task.isCancelled, index == self.currentIndex else { return }
             await self.prepare(index)
+            // The balloons by geometry first: from here an edge tap knows at
+            // once whether it is on one, before anything has been read.
+            if !Task.isCancelled, let balloons = await self.textReader.enclosedBounds(page: index) {
+                self.rememberBlockBounds(balloons, page: index)
+            }
             guard !Task.isCancelled, ComicReaderDefaults.prescansBalloons else { return }
-            _ = await self.textReader.scanEnclosedText(page: index)
+            let blocks = await self.textReader.scanEnclosedText(page: index)
+            self.rememberBlockBounds(blocks.map(\.bounds), page: index)
             guard !Task.isCancelled, index == self.currentIndex else { return }
             await self.refreshMarkers(page: index)
         }
@@ -733,13 +823,14 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
     }
 
     private func refreshMarkers(page index: Int) async {
+        let blocks = await textReader.knownBlocks(page: index)
+        rememberBlockBounds(blocks.map(\.bounds), page: index)
         guard let pageView = pageView(for: index) else { return }
         guard ComicReaderDefaults.showsBalloonMarkers else {
             pageView.overlay.markers = []
             return
         }
         let state = stateStore.state(for: bookID)
-        let blocks = await textReader.knownBlocks(page: index)
         pageView.overlay.markers = blocks
             .filter { $0.source == .enclosed && !state.isNotText(page: index, bounds: $0.bounds) }
             .map(\.bounds)
@@ -749,11 +840,43 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
 
     private enum TapZone { case left, middle, right }
 
-    private func handleTap(page: Int, unitPoint: CGPoint?, pointInPage: CGPoint) {
+    /// The edges turn the page; `pointInPage` is in the page's own view.
+    private func tapZone(at pointInPage: CGPoint) -> TapZone {
         let width = max(view.bounds.width, 1)
         let edge = max(64, width * 0.18)
-        let zone: TapZone = pointInPage.x <= edge ? .left : pointInPage.x >= width - edge ? .right : .middle
+        return pointInPage.x <= edge ? .left : pointInPage.x >= width - edge ? .right : .middle
+    }
+
+    /// Adds blocks (read ones, or balloons found by geometry) to what an edge
+    /// tap checks; a balloon that could not be read still counts.
+    private func rememberBlockBounds(_ bounds: [CGRect], page: Int) {
+        var known = knownBlockBounds[page] ?? []
+        for rect in bounds where !known.contains(rect) {
+            known.append(rect)
+        }
+        knownBlockBounds[page] = known
+    }
+
+    /// Whether a unit point of a page lies in a block read on it so far
+    /// (or a balloon found on it) that the reader has not said is not text.
+    private func isOnKnownBlock(page: Int, unitPoint: CGPoint) -> Bool {
+        guard let bounds = knownBlockBounds[page], !bounds.isEmpty else { return false }
+        let state = stateStore.state(for: bookID)
+        return bounds.contains { $0.contains(unitPoint) && !state.isNotText(page: page, bounds: $0) }
+    }
+
+    private func handleTap(page: Int, unitPoint: CGPoint?, pointInPage: CGPoint) {
+        let zone = tapZone(at: pointInPage)
         guard let unitPoint else {
+            turnOrToggle(zone, page: page)
+            return
+        }
+        // An edge tap turns the page at once, without locating or reading,
+        // unless it is on a block this page already knows. Zoomed in, the
+        // edges do not turn pages, so every tap is read as in the middle.
+        if zone != .middle, pageView(for: page)?.isZoomedIn != true,
+           !isOnKnownBlock(page: page, unitPoint: unitPoint)
+        {
             turnOrToggle(zone, page: page)
             return
         }
@@ -806,6 +929,9 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
                 turnOrToggle(zone, page: page)
                 return
             }
+            if !(knownBlockBounds[page]?.contains(found.bounds) ?? false) {
+                knownBlockBounds[page, default: []].append(found.bounds)
+            }
             var block = found
             if let corrected = state.correction(page: page, bounds: found.bounds) {
                 block = MangaReadBlock(
@@ -814,7 +940,8 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
                     isSoundEffect: false,
                     bounds: found.bounds,
                     textBounds: found.textBounds,
-                    isVertical: found.isVertical
+                    isVertical: found.isVertical,
+                    language: readingLanguage(for: corrected)
                 )
             }
             present(block, page: page)
@@ -942,8 +1069,21 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         return MangaTextPolicy.prefersDictionaryLookup(
             presented.block.text,
             isSoundEffect: presented.block.isSoundEffect,
-            language: language
+            language: presented.block.language
         )
+    }
+
+    /// For a book without a language tag, the language the reading on the
+    /// card was judged in, which its translation goes from; nil for a tagged
+    /// book, whose translations pick their source language as before.
+    var presentedResolvedLanguage: MangaTextLanguage? {
+        guard bookLanguageTag == nil else { return nil }
+        return presented?.block.language
+    }
+
+    /// The language a reading (or the reader's correction of one) goes by.
+    private func readingLanguage(for text: String) -> MangaTextLanguage {
+        MangaTextLanguage.resolved(bookLanguage: bookLanguageTag, recognized: text)
     }
 
     var hasLearnedChanges: Bool {
@@ -990,7 +1130,8 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
             isSoundEffect: false,
             bounds: old.bounds,
             textBounds: old.textBounds,
-            isVertical: old.isVertical
+            isVertical: old.isVertical,
+            language: readingLanguage(for: corrected)
         )
         stateStore.update(bookID) { state in
             state.corrections[String(page), default: []].removeAll { $0.bounds.matches(old.bounds) }
@@ -1081,11 +1222,11 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
     // MARK: PublicationReaderController
 
     func navigateBackward() {
-        show(currentIndex - 1, animated: true)
+        turn(by: -1)
     }
 
     func navigateForward() {
-        show(currentIndex + 1, animated: true)
+        turn(by: 1)
     }
 
     func navigate(to link: ReadiumShared.Link) {
@@ -1157,7 +1298,7 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
 
     func locator(for index: Int) -> Locator? {
         guard (0 ..< pageCount).contains(index) else { return nil }
-        let total = pageCount > 1 ? Double(index) / Double(pageCount - 1) : 0
+        let total = ComicPageProgress.totalProgression(index: index, pageCount: pageCount)
         let pageSubtitle = "第 \(index + 1) / \(pageCount) 页"
         if isPDF {
             let link = publication.readingOrder[0]
@@ -1216,5 +1357,31 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         guard let range = fragment.range(of: "page=") else { return nil }
         let digits = fragment[range.upperBound...].prefix { $0.isNumber }
         return Int(digits)
+    }
+}
+
+/// How a comic's pages sit on the progress bar (2.2.0).
+enum ComicPageProgress {
+    /// A page's place on the bar: the first page 0, the last 1. A book of a
+    /// single page is read through on it.
+    static func totalProgression(index: Int, pageCount: Int) -> Double {
+        pageCount > 1 ? Double(index) / Double(pageCount - 1) : 1
+    }
+
+    /// The page a seek to `progression` lands on. Readium puts page i at
+    /// i / pageCount (`PerResourcePositionsService`, `PDFPositionsService`)
+    /// and `locate(progression:)` takes the last page not past it; this
+    /// compares the same doubles so the label under the finger matches.
+    static func landingIndex(progression: Double, pageCount: Int) -> Int {
+        guard pageCount > 1 else { return 0 }
+        let target = progression.isFinite ? min(max(progression, 0), 1) : 0
+        var index = min(max(Int(target * Double(pageCount)), 0), pageCount - 1)
+        while index + 1 < pageCount, Double(index + 1) / Double(pageCount) <= target {
+            index += 1
+        }
+        while index > 0, Double(index) / Double(pageCount) > target {
+            index -= 1
+        }
+        return index
     }
 }
