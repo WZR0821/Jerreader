@@ -51,11 +51,14 @@ import org.readium.r2.shared.ExperimentalReadiumApi
  * then takes the focus from the page, 存为笔记 still keeps an answer as the
  * passage's note, and 添加笔记 opens that note.
  *
+ * Since 2.2.3 the AI actions are in 更多翻译操作 › AI 解读 under their result
+ * titles (读懂这段, 追问), and an open answer has 收起.
+ *
  * The other three of light and dark, horizontal and vertical follow, with
  * 读懂's answer on the card each time (§11).
  *
- * The chips are tapped through accessibility, the way TalkBack would, so the
- * test goes through the same click handlers as a finger.
+ * The menu and its entries are tapped through accessibility, the way TalkBack
+ * would, so the test goes through the same click handlers as a finger.
  */
 @OptIn(ExperimentalReadiumApi::class)
 class ReaderAIActionBarTest {
@@ -78,9 +81,8 @@ class ReaderAIActionBarTest {
 
         try {
             graph.appSettings.updateLayoutMode(ReaderLayoutMode.STANDARD)
-            graph.appSettings.updateAIActionBarHidden(false)
             graph.translationService = MockTranslationService()
-            // With a provider set up the chips answer instead of opening
+            // With a provider set up the AI actions answer instead of opening
             // 先接入一个 AI 模型. Every answer still comes from the mock.
             graph.translationSettings.updateProviderMode(TranslationProviderMode.DIRECT_API)
             graph.translationSettings.updateQuickTranslationEnabled(true)
@@ -107,8 +109,9 @@ class ReaderAIActionBarTest {
                     }
                 }
                 try {
-                    // 2. 读懂, and its answer arrives in pieces.
-                    click("读懂")
+                    // 2. 读懂 from 更多 › AI 解读, and its answer arrives in pieces.
+                    click("更多翻译操作")
+                    click("读懂这段")
                     val understood = waitForState("the 读懂 answer") {
                         when (val result = snapshots.value.results[AIReadingAction.COMPREHENSION]) {
                             is AIResultState.Done -> result
@@ -131,6 +134,7 @@ class ReaderAIActionBarTest {
                     assertHalfScreenAndClear(activity, "读懂")
 
                     // 3. 追问, one of its presets, and the answer.
+                    click("更多翻译操作")
                     click("追问")
                     val preset = "这个从句修饰谁？"
                     click(preset)
@@ -201,8 +205,8 @@ class ReaderAIActionBarTest {
                     // the other three of light and dark, horizontal and
                     // vertical, each with 读懂's answer on it. Across the page
                     // the card keeps within half of the safe area; beside a
-                    // vertical column its chips wrap onto more rows within the
-                    // narrow card, and it keeps clear of the sentence.
+                    // vertical column its header still fits the narrow card,
+                    // and it keeps clear of the sentence.
                     val original = withContext(Dispatchers.Main) { activity.currentAppearance }
                     try {
                         for ((theme, orientation) in listOf(
@@ -216,10 +220,11 @@ class ReaderAIActionBarTest {
                             val target = elementCenter(activity, if (vertical) "japanese-word" else "english-word")
                             val tapped = withContext(Dispatchers.Main) { activity.translateAtForTesting(target) }
                             assertTrue("$label: expected a sentence translation, got $tapped", tapped is TranslationCardState.Success)
-                            if (vertical) assertChipsWrapWithinTheCard(activity, label)
-                            click("读懂")
+                            assertHeaderFitsTheCard(activity, label)
+                            click("更多翻译操作")
+                            click("读懂这段")
                             waitForNode("the 读懂 answer, $label") { it.mentions(MockTranslationService.COMPREHENSION_TEXT) }
-                            assertChipStaysInView(activity, "读懂, $label")
+                            assertCollapseStaysInView(activity, "读懂, $label")
                             if (vertical) assertClearOfTheSentence(activity, "读懂, $label")
                             else assertHalfScreenAndClear(activity, "读懂, $label")
                             captureReader("android-ai-$label")
@@ -241,7 +246,6 @@ class ReaderAIActionBarTest {
             graph.translationSettings.updateQuickTranslationEnabled(originalTranslation.quickTranslationEnabled)
             graph.translationSettings.updateQuickTranslationUnit(originalTranslation.quickTranslationUnit)
             graph.appSettings.updateLayoutMode(originalInterface.layoutMode)
-            graph.appSettings.updateAIActionBarHidden(originalInterface.aiActionBarHidden)
             graph.bookService.delete(book.id)
             source.delete()
         }
@@ -276,47 +280,53 @@ class ReaderAIActionBarTest {
     }
 
     /**
-     * The chips stay in view with the answer (2.1.0 §4): the card follows the
-     * answer until its chips reach the top, as iOS does, so 读懂 is whole on
-     * screen once it has answered. A chip scrolled even partly out of the
-     * card is clipped, and one scrolled right out has no node at all.
+     * The answer's title and 收起 stay in view with the answer (2.1.0 §4,
+     * 2.2.3): the card follows the answer until its title reaches the top, as
+     * iOS does, so 收起 is whole on screen once it has answered. A button
+     * scrolled even partly out of the card is clipped, and one scrolled right
+     * out has no node at all.
      */
-    private suspend fun assertChipStaysInView(activity: ReaderActivity, step: String) {
+    private suspend fun assertCollapseStaysInView(activity: ReaderActivity, step: String) {
         settledCard(activity, step)
         val density = instrumentation.targetContext.resources.displayMetrics.density
-        val chip = Rect().also { bounds ->
+        val collapse = Rect().also { bounds ->
             // The label is a node of its own, only as tall as its line; the
-            // chip is the clickable node above it.
-            var node: AccessibilityNodeInfo? = waitForNode("the 读懂 chip, $step") { it.says("读懂") }
+            // button is the clickable node above it.
+            var node: AccessibilityNodeInfo? = waitForNode("收起, $step") { it.says("收起") }
             while (node != null && !node.isClickable) node = node.parent
-            checkNotNull(node) { "$step: the 读懂 chip has no clickable node" }.getBoundsInScreen(bounds)
+            checkNotNull(node) { "$step: 收起 has no clickable node" }.getBoundsInScreen(bounds)
         }
         assertTrue(
-            "$step: the 读懂 chip ($chip) is cut off at the edge of the card",
-            chip.height() >= 30f * density * 0.9f
+            "$step: 收起 ($collapse) is cut off at the edge of the card",
+            collapse.height() >= 30f * density * 0.9f
         )
     }
 
     /**
-     * The side card beside a vertical column is narrow (§4, 144–220): its
-     * chips wrap onto more than one row and stay within its width instead of
-     * scrolling sideways. Checked before an answer opens, while the chips are
-     * all in view. 查词 is left out, as the card's bottom row may say it too,
-     * and so is 指代: the test book is zh-CN, so its sentences go out as
-     * Chinese and the card shows the chips for other languages.
+     * The side card beside a vertical column is narrow (§4, 144–220), and its
+     * 2.2.3 header must still fit it: 更多 on the left and 关闭 on the right,
+     * apart, inside the card's width, with room for the 36dp grabber and its
+     * drag zone between them.
      */
-    private suspend fun assertChipsWrapWithinTheCard(activity: ReaderActivity, step: String) {
+    private suspend fun assertHeaderFitsTheCard(activity: ReaderActivity, step: String) {
         val (card, _, _) = settledCard(activity, step)
-        val chips = listOf("结构", "读懂", "直译", "追问").map { label ->
-            Rect().also { bounds -> waitForNode("the $label chip, $step") { it.says(label) }.getBoundsInScreen(bounds) }
+        val density = instrumentation.targetContext.resources.displayMetrics.density
+        val more = Rect().also { bounds ->
+            waitForNode("更多翻译操作, $step") { it.says("更多翻译操作") }.getBoundsInScreen(bounds)
         }
-        assertTrue("$step: a chip is not laid out: $chips", chips.all { it.width() > 0 && it.height() > 0 })
-        val centres = chips.map { it.exactCenterY() }.sorted()
-        val rowGap = chips.minOf { it.height() } / 2f
-        val rows = 1 + centres.zipWithNext().count { (upper, lower) -> lower - upper > rowGap }
-        assertTrue("$step: the chips $chips sit on one row of a card ${card.width()} px wide", rows >= 2)
-        val span = chips.maxOf { it.right } - chips.minOf { it.left }
-        assertTrue("$step: the chips $chips are wider than the card (${card.width()} px)", span <= card.width() + 2f)
+        val close = Rect().also { bounds ->
+            waitForNode("关闭翻译, $step") { it.says("关闭翻译") }.getBoundsInScreen(bounds)
+        }
+        assertTrue("$step: a header button is not laid out: $more $close", !more.isEmpty && !close.isEmpty)
+        assertTrue("$step: 更多 ($more) is not left of 关闭 ($close)", more.right <= close.left)
+        assertTrue(
+            "$step: the header ($more … $close) is wider than the card (${card.width()} px)",
+            close.right - more.left <= card.width() + 2f
+        )
+        assertTrue(
+            "$step: no room for the grabber between 更多 ($more) and 关闭 ($close)",
+            close.left - more.right >= 36f * density - 1f
+        )
     }
 
     /**

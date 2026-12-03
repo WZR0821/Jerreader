@@ -14,6 +14,8 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
 MACH_MAGICS = {bytes.fromhex(value) for value in ('feedface', 'cefaedfe', 'feedfacf', 'cffaedfe', 'cafebabe', 'bebafeca', 'cafebabf', 'bfbafeca')}
+# Read-only dictionaries the app opens from its bundle (2.2.3); they must ship byte for byte.
+BUNDLED_DICTIONARIES = ('en-zh-ecdict.sqlite', 'ja-zh-jmdict.sqlite')
 
 def package(logdir: Path, output_directory: Path):
     logdir = logdir.resolve()
@@ -44,6 +46,10 @@ def package(logdir: Path, output_directory: Path):
                 commands = subprocess.check_output(['/usr/bin/xcrun', 'otool', '-l', str(path)], text=True)
                 if re.search(r'cmd LC_CODE_SIGNATURE\b', commands): raise ValueError('Binary already contains a code signature')
                 if re.search(r'cryptid\s+[1-9]', commands): raise ValueError('Encrypted executable')
+    for name in BUNDLED_DICTIONARIES:
+        packaged, source = app / name, ROOT / 'shared/dictionaries' / name
+        if not packaged.is_file() or hashlib.sha256(packaged.read_bytes()).digest() != hashlib.sha256(source.read_bytes()).digest():
+            raise ValueError('Bundled dictionary missing or different from shared/dictionaries: ' + name)
     version, build = info['CFBundleShortVersionString'], info['CFBundleVersion']
     if not re.fullmatch(r'[0-9.]+', version) or not str(build).isdigit(): raise ValueError('Invalid version')
     output_directory.mkdir(parents=True, exist_ok=True)
@@ -79,7 +85,8 @@ def package(logdir: Path, output_directory: Path):
     result = dict(file=str(target), bytes=target.stat().st_size, version=version, build=build,
                   minimum_ios=info['MinimumOSVersion'], sha256=digest, unsigned=True,
                   arm64_only=True, macho_files=macho_count, zip_crc_verified=True,
-                  executable_permissions_preserved=True, packaged_files_match=True, test_fixtures=False)
+                  executable_permissions_preserved=True, packaged_files_match=True, test_fixtures=False,
+                  bundled_dictionaries=list(BUNDLED_DICTIONARIES))
     target.with_suffix('.ipa.validation.json').write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n')
     print(json.dumps(result, ensure_ascii=False))
     return target

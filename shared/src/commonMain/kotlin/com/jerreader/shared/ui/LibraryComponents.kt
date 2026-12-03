@@ -844,7 +844,9 @@ internal fun LibraryBookTile(
     onChangeCover: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
-    coverContent: (@Composable (LibraryBook) -> Unit)? = null
+    coverContent: (@Composable (LibraryBook) -> Unit)? = null,
+    /** 从原 EPUB 重新生成 (2.2.2), for a comic made from an EPUB; null hides it. */
+    onRegenerateComic: (() -> Unit)? = null
 ) {
     val colors = jerreaderPalette
     val haptics = LocalHapticFeedback.current
@@ -968,6 +970,18 @@ internal fun LibraryBookTile(
                                 onChangeCover()
                             }
                         )
+                        if (onRegenerateComic != null) {
+                            DropdownMenuItem(
+                                text = { Text("从原 EPUB 重新生成", color = MaterialTheme.colorScheme.onSurface) },
+                                leadingIcon = {
+                                    JerreaderGlyph(JerreaderIcon.RESTORE, MaterialTheme.colorScheme.onSurface, Modifier.size(18.dp))
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    onRegenerateComic()
+                                }
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text("删除", color = MaterialTheme.colorScheme.error) },
                             leadingIcon = {

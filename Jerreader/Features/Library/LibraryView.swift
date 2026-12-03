@@ -28,6 +28,10 @@ struct LibraryView: View {
     @State private var searchText = ""
     @State private var selectedCategory: String?
     @State private var alert: LibraryAlert?
+    /// 用原版打开 and 从原 EPUB 重新生成 questions (2.2.2).
+    @State private var libraryPrompt: LibraryPrompt?
+    /// The comic whose original EPUB the picker is choosing (2.2.2).
+    @State private var comicRegenerationBook: BookRecord?
     /// True only for the shelf's first second on screen: the one time the
     /// dashboard and the grid rise in one after another.
     @State private var isShelfRevealOpen = true
@@ -131,6 +135,19 @@ struct LibraryView: View {
                 }
             }
             .background(JerreaderCanvasBackground())
+            // Its own view, apart from the shelf's other alert below.
+            .alert(
+                Text(libraryPrompt?.title ?? ""),
+                isPresented: Binding(
+                    get: { libraryPrompt != nil },
+                    set: { if !$0 { libraryPrompt = nil } }
+                ),
+                presenting: libraryPrompt
+            ) { prompt in
+                libraryPromptActions(prompt)
+            } message: { prompt in
+                Text(prompt.message)
+            }
             .navigationTitle("书架")
             .searchable(text: $searchText, prompt: "搜索书名、作者、系列、文件夹或标签")
             .toolbar {
@@ -142,7 +159,7 @@ struct LibraryView: View {
                     }
                     .disabled(isImporting)
                     .accessibilityLabel("导入电子书")
-                    .accessibilityHint("选择 EPUB、PDF、DOCX 或 TXT")
+                    .accessibilityHint(JerreaderFormatCopy.importHint)
 
                     Menu {
                         if !categories.isEmpty {
@@ -239,6 +256,13 @@ struct LibraryView: View {
         }
         .fullScreenCover(item: $readerSession) { session in
             readerScreen(for: session)
+        }
+        .sheet(item: $comicRegenerationBook) { book in
+            CopyingDocumentPicker(contentTypes: [UTType(filenameExtension: "epub") ?? .data]) { result in
+                comicRegenerationBook = nil
+                handleRegenerationPick(result, for: book)
+            }
+            .ignoresSafeArea()
         }
         .sheet(item: $selectedManagedBook) { book in
             BookManagementView(book: book, existingFolders: categories)
@@ -377,7 +401,10 @@ struct LibraryView: View {
                                     )
                                 },
                                 onManage: { selectedManagedBook = book },
-                                onDelete: { pendingDeletion = book }
+                                onDelete: { pendingDeletion = book },
+                                onRegenerateComic: ComicRegenerationApplier.canRegenerate(book)
+                                    ? { comicRegenerationBook = book }
+                                    : nil
                             )
                             .libraryShelfReveal(order: index + 4, isEnabled: isShelfRevealOpen)
                             .transition(gridItemTransition)
@@ -606,7 +633,12 @@ struct LibraryView: View {
 #endif
 
     @MainActor
-    private func importBook(from url: URL, opensAfterImport: Bool = false, asComic: Bool = false) async {
+    private func importBook(
+        from url: URL,
+        opensAfterImport: Bool = false,
+        asComic: Bool = false,
+        keepsOriginalLayout: Bool = false
+    ) async {
         guard !isImporting else { return }
         isImporting = true
         defer { isImporting = false }
@@ -615,7 +647,8 @@ struct LibraryView: View {
             let imported = try await importer.importBook(
                 from: url,
                 existingFingerprints: Set(books.map(\.fileFingerprint)),
-                asComic: asComic
+                asComic: asComic,
+                keepsOriginalLayout: keepsOriginalLayout
             )
             let appearance = ReaderAppearanceDefaults.current()
             let record = BookRecord(
@@ -684,6 +717,14 @@ struct LibraryView: View {
                 return
             }
 
+            // 漫画 chosen for an EPUB a comic would not show faithfully:
+            // say why and offer the book as it is (2.2.2).
+            if let layout = error as? ComicEPUBUnsupportedLayoutError {
+                alert = nil
+                libraryPrompt = .originalLayout(url: url, message: layout.errorDescription ?? "")
+                return
+            }
+
             alert = LibraryAlert(
                 title: "无法导入文档",
                 message: (error as? LocalizedError)?.errorDescription
@@ -729,6 +770,123 @@ struct LibraryView: View {
         // already closed it, leaving its initial `.loading` state unable to
         // start another attempt.
         readerSession = LibraryReaderSession(book: book, coverSource: coverSource)
+    }
+
+    @ViewBuilder
+    private func libraryPromptActions(_ prompt: LibraryPrompt) -> some View {
+        switch prompt {
+        case let .originalLayout(url, _):
+            Button("用原版打开") {
+                libraryPrompt = nil
+                Task { await importBook(from: url, opensAfterImport: true, keepsOriginalLayout: true) }
+            }
+            Button("取消", role: .cancel) {
+                libraryPrompt = nil
+            }
+        case let .comicRegeneration(pending):
+            Button("重新生成") {
+                libraryPrompt = nil
+                Task { await applyComicRegeneration(pending) }
+            }
+            Button("取消", role: .cancel) {
+                libraryPrompt = nil
+                Task { await importer.discardComicRegeneration(pending.plan) }
+            }
+        }
+    }
+
+    // MARK: 从原 EPUB 重新生成 (2.2.2)
+
+    private func handleRegenerationPick(_ result: Result<[URL], Error>, for book: BookRecord) {
+        switch result {
+        case let .success(urls):
+            guard let url = urls.first else { return }
+            Task { await prepareComicRegeneration(for: book, from: url) }
+        case let .failure(error):
+            if (error as NSError).code != NSUserCancelledError {
+                alert = LibraryAlert(
+                    title: "无法选择文件",
+                    message: "文件选择没有完成，请重新尝试。"
+                )
+            }
+        }
+    }
+
+    /// Builds the new copy and asks before switching to it.
+    @MainActor
+    private func prepareComicRegeneration(for book: BookRecord, from url: URL) async {
+        guard !isImporting else { return }
+        isImporting = true
+        defer { isImporting = false }
+        do {
+            let plan = try await importer.prepareComicRegeneration(
+                localFileName: book.localFileName,
+                recordedFingerprint: book.fileFingerprint,
+                from: url
+            )
+            let preview: ComicRegenerationPreview
+            do {
+                preview = try ComicRegenerationApplier.preview(
+                    plan,
+                    for: book,
+                    in: modelContext,
+                    states: .shared
+                )
+            } catch {
+                await importer.discardComicRegeneration(plan)
+                throw error
+            }
+            libraryPrompt = .comicRegeneration(
+                PendingComicRegeneration(book: book, plan: plan, preview: preview)
+            )
+        } catch {
+            alert = LibraryAlert(
+                title: "无法重新生成",
+                message: ComicRegenerationApplier.message(for: error)
+            )
+        }
+    }
+
+    /// Switches the book to its new copy, then removes the old one.
+    @MainActor
+    private func applyComicRegeneration(_ pending: PendingComicRegeneration) async {
+        let book = pending.book
+        let oldFileName = pending.plan.oldLocalFileName
+        let stateResult: ComicStateCommitResult
+        do {
+            stateResult = try ComicRegenerationApplier.apply(
+                pending.plan,
+                to: book,
+                in: modelContext,
+                states: .shared
+            )
+        } catch {
+            modelContext.rollback()
+            await importer.discardComicRegeneration(pending.plan)
+            alert = LibraryAlert(
+                title: "无法重新生成",
+                message: "书架记录没有更新，这本书仍使用原来的副本。请稍后重试。"
+            )
+            return
+        }
+        await LibraryPendingFileCleanupStore.shared.enqueue(
+            localFileName: oldFileName,
+            coverFileName: nil
+        )
+        do {
+            try await importer.removeFiles(localFileName: oldFileName, coverFileName: nil)
+            await LibraryPendingFileCleanupStore.shared.markCompleted(
+                localFileName: oldFileName,
+                coverFileName: nil
+            )
+        } catch {
+            // Kept in the pending cleanup list for the next shelf appearance.
+        }
+        var message = "《\(book.title)》现在共 \(pending.plan.newPageCount) 页。"
+        if !stateResult.isSaved {
+            message += "改字与误标记录暂时没有保存，下次打开这本书时会重试。"
+        }
+        alert = LibraryAlert(title: "已重新生成", message: message)
     }
 
     @MainActor
@@ -784,6 +942,151 @@ struct LibraryReaderSession: Identifiable {
     /// The cover the reader zooms out of; nil presents the plain full-screen
     /// cover (imports that open the new book, for one).
     var coverSource: LibraryCoverTransitionID? = nil
+}
+
+/// What the shelf asks about a comic import or rebuild (2.2.2).
+private enum LibraryPrompt: Identifiable {
+    case originalLayout(url: URL, message: String)
+    case comicRegeneration(PendingComicRegeneration)
+
+    var id: String {
+        switch self {
+        case let .originalLayout(url, _): return "original:\(url.absoluteString)"
+        case let .comicRegeneration(pending): return "regenerate:\(pending.plan.newLocalFileName)"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .originalLayout: return "无法按漫画导入"
+        case .comicRegeneration: return "从原 EPUB 重新生成？"
+        }
+    }
+
+    var message: String {
+        switch self {
+        case let .originalLayout(_, message): return message
+        case let .comicRegeneration(pending): return pending.preview.message
+        }
+    }
+}
+
+private struct PendingComicRegeneration {
+    let book: BookRecord
+    let plan: ComicRegenerationPlan
+    let preview: ComicRegenerationPreview
+}
+
+/// What switching a comic to its rebuilt copy does to what was kept for it.
+struct ComicRegenerationPreview: Equatable {
+    let oldPageCount: Int
+    let newPageCount: Int
+    /// Reading position, bookmarks, not-text marks and corrections that find their page.
+    let mappedRecords: Int
+    let unmappedRecords: Int
+
+    /// The confirmation text; Android shows the same.
+    var message: String {
+        "页数 \(oldPageCount)→\(newPageCount)，可映射 \(mappedRecords) 条，无法映射 \(unmappedRecords) 条。"
+            + "无法映射的阅读位置回到第一页、书签移除，改字与误标保留原页号。旧副本在切换成功后删除。"
+    }
+}
+
+/// Moves a comic's reading position, bookmarks and per-page comic state onto
+/// its rebuilt copy, and switches the book to it (2.2.2). Pages are matched
+/// by picture (`ComicPageRemap`).
+@MainActor
+enum ComicRegenerationApplier {
+    /// A comic whose library copy is a CBZ: one Jerreader may have made
+    /// from an EPUB. Whether it was is checked against the picked file.
+    static func canRegenerate(_ book: BookRecord) -> Bool {
+        book.format == .comic && book.localFileName.lowercased().hasSuffix(".cbz")
+    }
+
+    static func preview(
+        _ plan: ComicRegenerationPlan,
+        for book: BookRecord,
+        in context: ModelContext,
+        states: ComicBookStateStore
+    ) throws -> ComicRegenerationPreview {
+        var mapped = 0
+        var unmapped = 0
+        func count(_ found: Bool, times: Int = 1) {
+            if found { mapped += times } else { unmapped += times }
+        }
+        if let json = book.lastReadLocatorJSON {
+            count(plan.newPage(forLocatorJSON: json) != nil)
+        }
+        for bookmark in try bookmarks(of: book.id, in: context) {
+            count(plan.newPage(forLocatorJSON: bookmark.locatorJSON) != nil)
+        }
+        let state = states.projectedState(for: book.id)
+        for (key, boxes) in state.notText {
+            count(Int(key).flatMap { plan.newPage(forOldPage: $0) } != nil, times: boxes.count)
+        }
+        for (key, items) in state.corrections {
+            count(Int(key).flatMap { plan.newPage(forOldPage: $0) } != nil, times: items.count)
+        }
+        return ComicRegenerationPreview(
+            oldPageCount: plan.oldPageCount,
+            newPageCount: plan.newPageCount,
+            mappedRecords: mapped,
+            unmappedRecords: unmapped
+        )
+    }
+
+    /// Saves the book on its new copy with its position and bookmarks moved,
+    /// then renumbers its comic state. On a thrown error nothing is saved and
+    /// the caller rolls the context back.
+    @discardableResult
+    static func apply(
+        _ plan: ComicRegenerationPlan,
+        to book: BookRecord,
+        in context: ModelContext,
+        states: ComicBookStateStore
+    ) throws -> ComicStateCommitResult {
+        let bookID = book.id
+        if let json = book.lastReadLocatorJSON {
+            if let page = plan.newPage(forLocatorJSON: json) {
+                book.lastReadLocatorJSON = plan.newPageLocatorJSON[page]
+                book.lastReadProgress = ComicPageProgress.totalProgression(index: page, pageCount: plan.newPageCount)
+            } else {
+                book.lastReadLocatorJSON = nil
+                book.lastReadProgress = 0
+            }
+        }
+        for bookmark in try bookmarks(of: bookID, in: context) {
+            guard let page = plan.newPage(forLocatorJSON: bookmark.locatorJSON),
+                  let key = plan.bookmarkKey(bookID: bookID, page: page)
+            else {
+                context.delete(bookmark)
+                continue
+            }
+            bookmark.locatorJSON = plan.newPageLocatorJSON[page]
+            bookmark.bookmarkKey = key
+            bookmark.progress = ComicPageProgress.totalProgression(index: page, pageCount: plan.newPageCount)
+            // A title the comic reader wrote names the page; keep it true.
+            if bookmark.chapterTitle.range(of: #"^第 \d+ / \d+ 页$"#, options: .regularExpression) != nil {
+                bookmark.chapterTitle = plan.pageTitle(page)
+            }
+        }
+        book.localFileName = plan.newLocalFileName
+        try context.save()
+        return states.remapPages(for: bookID) { plan.newPage(forOldPage: $0) }
+    }
+
+    static func message(for error: Error) -> String {
+        if let layout = error as? ComicEPUBUnsupportedLayoutError {
+            return "无法从这本 EPUB 重新生成漫画：\(layout.reason)。"
+        }
+        return (error as? LocalizedError)?.errorDescription ?? "重新生成没有完成，请稍后重试。"
+    }
+
+    private static func bookmarks(of bookID: UUID, in context: ModelContext) throws -> [ReadingBookmarkRecord] {
+        try context.fetch(FetchDescriptor<ReadingBookmarkRecord>(
+            predicate: #Predicate { $0.bookID == bookID }
+        ))
+    }
 }
 
 enum LibraryBookMatcher {
@@ -1445,7 +1748,7 @@ private struct BookImportOptionsView: View {
                         icon: "EXTERNAL_DRIVE"
                     )
 
-                    JerreaderLabel(title: "支持 EPUB、PDF、DOCX 和 TXT；扫描 PDF 可按需使用本机 OCR。漫画支持 AZW3、MOBI、CBZ，以及一页一张图的 EPUB 和 PDF（选“漫画”导入）。不支持受 DRM 保护的书籍、旧式 .doc 或整本上传翻译。", icon: "INFO", size: 13)
+                    JerreaderLabel(title: "支持 EPUB、PDF、DOCX 和 TXT；扫描 PDF 可按需使用本机 OCR。漫画支持 \(JerreaderFormatCopy.comicFormats)（选“漫画”导入）。不支持受 DRM 保护的书籍、旧式 .doc 或整本上传翻译。", icon: "INFO", size: 13)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

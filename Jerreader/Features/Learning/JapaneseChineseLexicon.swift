@@ -87,36 +87,10 @@ struct JapaneseChineseLexicon: Sendable {
         guard !local.isEmpty, Set(local.map(\.term)).count == 1, let first = local.first else {
             return nil
         }
-        // Core dictionary entries carry the common reading first.
-        if first.sourcePage.isEmpty {
-            return first
-        }
-        var seenReadings: [String] = []
-        var grouped: [Entry] = []
-        for entry in local {
-            let key = entry.reading
-            if !seenReadings.contains(key) {
-                seenReadings.append(key)
-                grouped.append(entry)
-            }
-        }
-        if grouped.count <= 1 {
-            return first
-        }
-        let limited = Array(grouped.prefix(4))
-        let combinedReading = limited.map(\.reading).filter { !$0.isEmpty }.joined(separator: " / ")
-        let combinedDefinition = limited.map { entry in
-            entry.reading.isEmpty ? entry.definition : "【\(entry.reading)】\(entry.definition)"
-        }.joined(separator: "；")
-        return Entry(
-            term: first.term,
-            reading: combinedReading,
-            partOfSpeech: first.partOfSpeech,
-            definition: combinedDefinition,
-            aliases: first.aliases,
-            forms: first.forms,
-            sourcePage: first.sourcePage
-        )
+        // Keep the primary reading clean when persisting into vocabulary and
+        // review cards; the lookup sheet exposes all alternate readings via
+        // `matches(_:)` so the reader can switch explicitly.
+        return first
     }
 
     func japanese(_ word: String, candidates: [String] = []) -> Entry? {

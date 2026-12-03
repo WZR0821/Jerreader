@@ -266,41 +266,9 @@ enum ReaderCrossPageTranslationResolver {
 
 }
 
-enum ReaderVocabularyCandidate {
-    static func term(
-        from text: String,
-        language: LanguageCode?
-    ) -> String? {
-        guard let language else { return nil }
-        let value = TranslationCacheStore.normalizedText(text)
-        guard !value.isEmpty, value.count <= 48 else { return nil }
-
-        switch language {
-        case .english:
-            return matches(
-                value,
-                pattern: #"^\p{L}[\p{L}\p{M}]*(?:['’\-][\p{L}\p{M}]+)*$"#
-            ) ? value : nil
-        case .japanese:
-            guard !value.unicodeScalars.contains(where: {
-                CharacterSet.punctuationCharacters.contains($0)
-            }) else { return nil }
-            return matches(
-                value,
-                pattern: #"^[\p{Han}\p{Hiragana}\p{Katakana}\p{M}ー々〆ヵヶ]+$"#
-            ) ? value : nil
-        case .simplifiedChinese:
-            guard !value.unicodeScalars.contains(where: {
-                CharacterSet.punctuationCharacters.contains($0)
-            }) else { return nil }
-            return matches(value, pattern: #"^[\p{Han}\p{M}]+$"#) ? value : nil
-        }
-    }
-
-    private static func matches(_ value: String, pattern: String) -> Bool {
-        value.range(of: pattern, options: .regularExpression) != nil
-    }
-}
+// `ReaderVocabularyCandidate` (which texts 加入生词本 takes) lives in
+// Features/Learning/ReadingProgressHints.swift since 2.2.2, so the host suite
+// parity-fixtures can check it against shared/parity/word_eligibility.json.
 
 struct ReaderTranslationRequest: Identifiable, Equatable, Sendable {
     let id: UUID

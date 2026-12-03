@@ -46,8 +46,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -71,9 +74,11 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -991,4 +996,94 @@ private fun ReaderProgressSlider(
                 .border(0.5.dp, Color.Black.copy(alpha = 0.06f), CircleShape)
         )
     }
+}
+
+/** A toast of the reader (iOS `ReaderCardAIToast`); [id] tells two equal texts apart. */
+data class ReaderToast(val text: String, val id: Long)
+
+/** The capsule of iOS `ReaderCardAIToastView` and `readerActivityIndicator`. */
+private fun Modifier.readerNoticeCapsule(paper: Color, line: Color): Modifier = this
+    .padding(horizontal = JerreaderSpacing.xl)
+    .jerreaderElevation(JerreaderElevation.RAISED, CircleShape)
+    .background(paper, CircleShape)
+    .border(0.75.dp, line, CircleShape)
+    .heightIn(min = 42.dp)
+
+/**
+ * iOS `ReaderCardAIToastView`: 已复制译文, 已存为笔记 … for a moment at the top
+ * of the reader; caption semibold, centred, on a paper capsule.
+ */
+@Composable
+fun ReaderCardToast(text: String, modifier: Modifier = Modifier) {
+    val colors = jerreaderPalette
+    Box(
+        modifier = modifier
+            .readerNoticeCapsule(colors.paper, colors.line)
+            .padding(horizontal = 16.dp, vertical = 11.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite },
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+/** Shows [toast] with iOS's `.move(edge: .top).combined(with: .opacity)`. */
+@Composable
+fun ReaderToastHost(toast: ReaderToast?, modifier: Modifier = Modifier) {
+    AnimatedContent(
+        targetState = toast,
+        modifier = modifier,
+        contentKey = { it?.id },
+        transitionSpec = {
+            (fadeIn(readerTransitionSpec()) + slideInVertically(readerTransitionSpec()) { -it }) togetherWith
+                (fadeOut(readerTransitionSpec()) + slideOutVertically(readerTransitionSpec()) { -it })
+        },
+        contentAlignment = Alignment.TopCenter,
+        label = "readerToast"
+    ) { shown ->
+        if (shown != null) ReaderCardToast(shown.text)
+    }
+}
+
+/** iOS `readerActivityIndicator`: 正在读取跨页句段… with a small accent spinner. */
+@Composable
+fun ReaderActivityPill(text: String, modifier: Modifier = Modifier) {
+    val colors = jerreaderPalette
+    Row(
+        modifier = modifier
+            .readerNoticeCapsule(colors.paper, colors.line)
+            .padding(horizontal = 16.dp)
+            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        CircularProgressIndicator(
+            modifier = Modifier.size(16.dp),
+            color = colors.accent,
+            strokeWidth = 2.dp
+        )
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+    }
+}
+
+/** iOS `readerAlertMessage`: 阅读器提示 with 好. */
+@Composable
+fun ReaderAlert(message: String, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = { TextButton(onClick = onDismiss) { Text("好") } },
+        title = { Text("阅读器提示") },
+        text = { Text(message) }
+    )
 }

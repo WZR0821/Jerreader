@@ -18,9 +18,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -30,7 +30,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -38,29 +37,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jerreader.shared.domain.LanguageCode
+import com.jerreader.shared.learning.VocabularyCandidatePolicy
 import com.jerreader.shared.translation.AIAnswerSource
+import com.jerreader.shared.translation.AIReadingAction
 import com.jerreader.shared.translation.TranslationResult
 
 sealed interface TranslationCardState {
@@ -71,22 +66,15 @@ sealed interface TranslationCardState {
     data class Success(
         override val sourceText: String,
         val result: TranslationResult,
-        val analysisText: String? = null,
-        /** "句子结构" for the grammar analysis, the lens question otherwise. */
-        val analysisTitle: String = "句子结构",
-        /** What the answer was based on, shown under the title. */
-        val analysisDetail: String? = null,
-        /** Only a sentence-structure answer belongs in the grammar notes. */
-        val analysisSavable: Boolean = true,
         /**
          * True while the translation is still being written (2.1.0): the text
          * so far shows, but nothing may save, copy or star it yet, and the AI
-         * chips wait for the whole translation.
+         * actions wait for the whole translation.
          */
         val isStreaming: Boolean = false,
         /**
          * The text around the sentence that went with the translation request
-         * (2.1.0); the AI chips send the same, as iOS sends its request's
+         * (2.1.0); the AI actions send the same, as iOS sends its request's
          * context text.
          */
         val context: String? = null
@@ -97,38 +85,69 @@ sealed interface TranslationCardState {
         val message: String,
         /**
          * False when asking again cannot help, such as a ChatGPT plan out of
-         * quota or refused: 重新翻译 is hidden, as on iOS.
+         * quota or refused: 重新翻译 is greyed out, as on iOS.
          */
         val canRetry: Boolean = true
     ) : TranslationCardState
 }
 
 /**
- * A vocabulary entry only makes sense for a single word: one Latin token, or a
- * short run of CJK characters without punctuation.
+ * A vocabulary entry only makes sense for a single word (2.2.2 §6.5): the
+ * shared rule [VocabularyCandidatePolicy.term], which iOS
+ * `ReaderVocabularyCandidate.term` also follows (shared/parity/word_eligibility.json),
+ * in the language [VocabularyCandidatePolicy.judgedLanguage] picks from the
+ * card's [language] and the text's script.
  */
-fun String.isSingleWord(): Boolean {
-    val trimmed = trim()
-    if (trimmed.isEmpty() || trimmed.length > 24) return false
-    if (trimmed.any { it.isWhitespace() }) return false
-    return trimmed.all { it.isLetter() || it == '\'' || it == '-' }
-}
-
-// iOS `ReaderTranslationOverlay` metrics.
-private val CardHeaderHeight = 44.dp
-private val CardActionRowHeight = 44.dp
-private val CardMinimumHeight = 108.dp
-private val CardHitSize = 44.dp
-
-/** Below this width the eyebrow names each language with one character. */
-private val CompactCardWidth = 238.dp
+fun String.isSingleWord(language: LanguageCode? = null): Boolean =
+    VocabularyCandidatePolicy.term(this, VocabularyCandidatePolicy.judgedLanguage(this, language)) != null
 
 /**
- * Mirrors the iOS 2.0 `ReaderTranslationOverlay`: a 44dp header with the
- * language eyebrow over a drag zone and a close button, the translation, then
- * a 44dp action row under a hairline with the star on the left and 更多 on the
- * right. The source sentence is already highlighted on the page, so the card
- * shows only the translation.
+ * One entry of the card's 更多翻译操作 menu (2.2.3): a line that only says
+ * something, or an action. A caller adds its own with [TranslationCard]'s
+ * `subjectMenuEntries` (a comic card's 原文, 改字, 这不是字…).
+ */
+sealed interface TranslationMenuEntry {
+    /**
+     * A line that says something and does nothing (the direction, 原文：…,
+     * 只读到部分), cut at [maxLines]; [spokenText] is what TalkBack reads
+     * instead, when the line does not read well aloud.
+     */
+    data class Note(val text: String, val maxLines: Int = 1, val spokenText: String? = null) : TranslationMenuEntry
+
+    /**
+     * [checked] makes it a toggle (日语注音), drawn as an iOS menu Toggle: no
+     * icon of its own, a check while it is on. [destructive] shows it in
+     * vermilion (这不是字).
+     */
+    class Action(
+        val title: String,
+        val icon: JerreaderIcon?,
+        val enabled: Boolean = true,
+        val checked: Boolean? = null,
+        val destructive: Boolean = false,
+        val run: () -> Unit
+    ) : TranslationMenuEntry
+}
+
+/** The entries between two dividers of the menu, under an optional [heading] (AI 解读). */
+private class TranslationMenuGroup(val entries: List<TranslationMenuEntry>, val heading: String? = null)
+
+/** iOS `ReaderTranslationOverlay`: 88 since 2.2.3, with no action row under the text. */
+private val CardMinimumHeight = 88.dp
+
+/** The text under a failure or an empty translation, pointing at 更多 (2.2.3). */
+private const val RetryHint = "可在左上角“更多”里重新翻译。"
+
+/**
+ * The floating translation (2.2.3), as iOS `ReaderTranslationOverlay`: a
+ * 44dp header with 更多 on the left, a grabber in the middle and 关闭 on the
+ * right, then only the translation. Everything else — the direction, 收藏,
+ * 朗读, the AI actions, 划线, 加入生词本, 重新翻译… — is in the 更多 menu, and
+ * what is opened from there (an AI answer, a comic's 让 AI 看图) shows under
+ * the translation; AI 阅读透镜 opens its own sheet, as iOS
+ * `ReaderContextExplanationSheet`. The source sentence is already
+ * highlighted on the page, so the card does not repeat it. Like iOS's card,
+ * it has no status line: its notices are the reader's toasts and alerts.
  *
  * The caller draws the paper, border and shadow around it. Nothing in here
  * animates its size, because the reader places the card from its measured
@@ -147,15 +166,23 @@ fun TranslationCard(
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
     onFavorite: ((TranslationResult) -> Unit)? = null,
-    onExplain: ((TranslationResult) -> Unit)? = null,
+    /** AI 阅读透镜 in 更多 › AI 解读: it opens the lens sheet (iOS `requestContextExplanation`). */
     onLens: ((TranslationResult) -> Unit)? = null,
-    onSaveAnalysis: (() -> Unit)? = null,
     onAnnotate: ((String) -> Unit)? = null,
     onExpandCrossPage: (() -> Unit)? = null,
     onAddToVocabulary: (() -> Unit)? = null,
     onLookup: (() -> Unit)? = null,
-    crossPageMessage: String? = null,
     isExpandingCrossPage: Boolean = false,
+    /**
+     * False for a passage 扩展跨页句段 already completed, which iOS greys out
+     * (`canExpandTranslationAcrossPage`).
+     */
+    canExpandCrossPage: Boolean = true,
+    /**
+     * The 5 seconds after 重新翻译 during which iOS greys it out
+     * (`isTranslationRetryCoolingDown`) instead of saying anything.
+     */
+    isRetryCoolingDown: Boolean = false,
     onDrag: ((Float, Float) -> Unit)? = null,
     onDraggingChange: ((Boolean) -> Unit)? = null,
     translationContent: (@Composable (TranslationCardState.Success) -> Unit)? = null,
@@ -164,35 +191,44 @@ fun TranslationCard(
     requestSourceLanguage: LanguageCode? = null,
     requestTargetLanguage: LanguageCode? = null,
     loadingDetail: String = "正在安全请求所选 AI 服务",
-    /** The AI chips under a finished translation (2.1.0 §4); null hides them. */
-    aiBar: (@Composable (TranslationCardState.Success) -> Unit)? = null,
-    /** 「第 N 次查 · 上次 MM-dd」 above the translation of one word (2.1.0 §8). */
+    /** The line over [loadingDetail]; a comic sound effect says 正在查询词典… (2.2.2 §6.5), as on iOS. */
+    loadingTitle: String = "正在翻译…",
+    /**
+     * The card's AI actions (2.1.0 §4), offered in 更多 › AI 解读 under their
+     * result titles once the whole translation is in; 查词 is left out, as
+     * 语境查词 / 修改词语 does the same.
+     */
+    aiActions: List<AIReadingAction> = emptyList(),
+    /** Opens [AIReadingAction]'s answer under the translation. */
+    onAIAction: ((AIReadingAction) -> Unit)? = null,
+    /** The open AI answer under a finished translation ([TranslationAIAnswer]); it draws nothing while none is open. */
+    aiAnswer: (@Composable (TranslationCardState.Success) -> Unit)? = null,
+    /** 「第 N 次查 · 上次 MM-dd」 of one word (2.1.0 §8), a line at the top of 更多. */
     lookupHint: String? = null,
-    /** Opens 发送给模型的内容 from the translation's source badge (2.1.0 §6). */
+    /** 查看翻译来源: 发送给模型的内容 of a translation a model made (2.1.0 §6). */
     onShowTranslationSource: ((AIAnswerSource) -> Unit)? = null,
-    /** The solid 加入生词本 of the action row, from the third lookup (2.1.0 §8). */
-    onPrimaryAddToVocabulary: (() -> Unit)? = null,
-    /** Optional eyebrow override (e.g. "拟声词 · 词典" on comic sound-effect cards). */
-    eyebrowOverride: String? = null,
-    /** Optional row above the translation body (e.g. comic OCR source + chips, matching iOS ReaderComicSourceRow). */
-    headerContent: (@Composable () -> Unit)? = null,
-    /** Persisted favourite state (matches iOS star echo & unfavorite toggle); null falls back to local state. */
+    /** The first line of 更多 in place of the direction (拟声词 · 词典 on a comic sound-effect card). */
+    directionOverride: String? = null,
+    /** The card's own group of 更多, after the direction (a comic's 原文, 改字…). */
+    subjectMenuEntries: List<TranslationMenuEntry> = emptyList(),
+    /** What was opened from 更多 that belongs under the translation in every phase (a comic's 让 AI 看图). */
+    belowTranslation: (@Composable () -> Unit)? = null,
+    /** Persisted favourite state (matches iOS); null falls back to local state. */
     isFavorited: Boolean? = null,
-    /** Whether the source sentence is currently being spoken via TTS (matches iOS speechButton). */
+    /** Whether the source sentence is being read aloud (matches iOS). */
     isSpeaking: Boolean = false,
-    /** Toggles TTS reading of the source sentence (matches iOS speechButton). */
+    /** 朗读当前句段 / 停止朗读 (matches iOS). */
     onToggleSpeak: (() -> Unit)? = null,
     /** One-tap highlight without opening the note dialog (matches iOS 划线). */
     onHighlight: ((String) -> Unit)? = null,
     /** Whether the current selection already has an annotation/highlight (matches iOS 编辑划线与批注). */
     hasExistingAnnotation: Boolean = false,
-    /** Vocabulary addition in-flight/saved state for menu & primary button deduplication (matches iOS). */
+    /** Vocabulary addition in-flight/saved state (matches iOS). */
     isAddingToVocabulary: Boolean = false,
     isInVocabulary: Boolean = false,
-    /** Allows switching source language from the card menu (matches iOS changeTranslationSource). */
+    /** Allows switching source language from the card menu after a failure (matches iOS changeTranslationSource). */
     onChangeSourceLanguage: ((LanguageCode?) -> Unit)? = null
 ) {
-    val haptics = LocalHapticFeedback.current
     val success = state as? TranslationCardState.Success
     // A translation still being written cannot be starred, copied or asked
     // about yet; it gets those once the whole text is in.
@@ -201,111 +237,94 @@ fun TranslationCard(
         mutableStateOf(false)
     }
     val favorited = isFavorited ?: localFavorited
-    var favoriteBounces by remember { mutableIntStateOf(0) }
-    val favorite: ((Boolean) -> Unit)? = if (finished != null && onFavorite != null) {
-        { fromStar ->
+    val favorite: (() -> Unit)? = if (finished != null && onFavorite != null) {
+        {
             val willBeFavorite = !favorited
             onFavorite(finished.result)
-            if (isFavorited == null) {
-                localFavorited = willBeFavorite
-            }
-            if (willBeFavorite && fromStar) {
-                favoriteBounces += 1
-                haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-            }
+            if (isFavorited == null) localFavorited = willBeFavorite
         }
     } else {
         null
     }
+    val activeSourceLanguage = success?.result?.sourceLanguage ?: requestSourceLanguage
     val menuGroups = translationMenuGroups(
         state = state,
+        direction = directionOverride?.let { TranslationMenuEntry.Note(it) }
+            ?: directionNote(state, requestSourceLanguage, requestTargetLanguage),
+        lookupHint = lookupHint,
+        subjectEntries = subjectMenuEntries,
         favorited = favorited,
         favorite = favorite,
         onCopy = onCopy,
-        onRetry = onRetry,
-        onExplain = onExplain,
+        isSpeaking = isSpeaking,
+        onToggleSpeak = onToggleSpeak,
+        onShowTranslationSource = onShowTranslationSource,
+        aiActions = aiActions,
+        onAIAction = onAIAction,
         onLens = onLens,
         onHighlight = onHighlight,
         hasExistingAnnotation = hasExistingAnnotation,
         onAnnotate = onAnnotate,
-        onExpandCrossPage = onExpandCrossPage,
+        onLookup = onLookup,
         onAddToVocabulary = onAddToVocabulary,
         isAddingToVocabulary = isAddingToVocabulary,
         isInVocabulary = isInVocabulary,
-        onLookup = onLookup,
+        onExpandCrossPage = onExpandCrossPage,
         isExpandingCrossPage = isExpandingCrossPage,
+        canExpandCrossPage = canExpandCrossPage,
+        isRetryCoolingDown = isRetryCoolingDown,
         japaneseFuriganaEnabled = japaneseFuriganaEnabled,
         onToggleFurigana = onToggleFurigana,
         onChangeSourceLanguage = onChangeSourceLanguage,
-        activeSourceLanguage = success?.result?.sourceLanguage ?: requestSourceLanguage
+        activeSourceLanguage = activeSourceLanguage,
+        onOpenSettings = onOpenSettings,
+        onRetry = onRetry
     )
 
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
-        val compact = maxWidth < CompactCardWidth
         val boundedHeight = constraints.hasBoundedHeight
         Column(modifier = Modifier.fillMaxWidth().heightIn(min = CardMinimumHeight)) {
             TranslationCardHeader(
-                eyebrow = eyebrowOverride ?: eyebrowText(state, compact, requestSourceLanguage, requestTargetLanguage),
-                spokenEyebrow = eyebrowOverride ?: spokenEyebrowText(state, requestSourceLanguage, requestTargetLanguage),
-                isFailure = state is TranslationCardState.Failure,
+                menuGroups = menuGroups,
                 onDismiss = onDismiss,
                 onDrag = onDrag,
                 onDraggingChange = onDraggingChange
             )
             TranslationCardBody(
                 state = state,
-                compact = compact,
                 loadingDetail = loadingDetail,
-                onRetry = onRetry,
-                onOpenSettings = onOpenSettings,
-                onSaveAnalysis = onSaveAnalysis,
+                loadingTitle = loadingTitle,
                 translationContent = translationContent,
-                headerContent = headerContent,
-                aiBar = aiBar,
-                lookupHint = lookupHint,
-                onShowTranslationSource = onShowTranslationSource,
-                // The header and the action row keep their 44dp; the body
-                // scrolls in what is left, so a long card fills its maximum.
+                aiAnswer = aiAnswer,
+                belowTranslation = belowTranslation,
+                // The header keeps its 44dp; the body scrolls in what is
+                // left, so a long card fills its maximum.
                 modifier = if (boundedHeight) Modifier.weight(1f, fill = false) else Modifier
-            )
-            crossPageMessage?.let { message -> TranslationCardMessage(message) }
-            TranslationCardActionRow(
-                favorited = favorited,
-                favoriteBounces = favoriteBounces,
-                onStar = favorite?.let { save -> { save(true) } },
-                isSpeaking = isSpeaking,
-                onToggleSpeak = onToggleSpeak,
-                menuGroups = menuGroups,
-                onPrimaryAddToVocabulary = onPrimaryAddToVocabulary?.takeIf { finished != null && !isInVocabulary && !isAddingToVocabulary }
             )
         }
     }
 }
 
 /**
- * The eyebrow over a drag zone that fills the header, with the close button
- * on top. The eyebrow has no pointer input, so touches on it reach the drag
- * zone and the two targets cannot overlap however narrow the card is.
+ * 更多 on the left and 关闭 on the right over a drag zone that fills the
+ * header, and the grabber centred between them. The buttons take their taps;
+ * a touch anywhere else in the header reaches the drag zone, so the targets
+ * cannot overlap however narrow the card is ([TranslationCardHeaderMetrics]).
  */
 @Composable
 private fun TranslationCardHeader(
-    eyebrow: String,
-    spokenEyebrow: String,
-    isFailure: Boolean,
+    menuGroups: List<TranslationMenuGroup>,
     onDismiss: () -> Unit,
     onDrag: ((Float, Float) -> Unit)?,
     onDraggingChange: ((Boolean) -> Unit)?,
     modifier: Modifier = Modifier
 ) {
+    val metrics = TranslationCardHeaderMetrics
     val palette = jerreaderPalette
     val dragHandler by rememberUpdatedState(onDrag)
     val draggingHandler by rememberUpdatedState(onDraggingChange)
-    val eyebrowTint by animateColorAsState(
-        targetValue = if (isFailure) palette.vermilion else palette.accent,
-        animationSpec = JerreaderMotion.stateChange(),
-        label = "translationEyebrow"
-    )
-    Box(modifier = modifier.fillMaxWidth().height(CardHeaderHeight)) {
+    var menuExpanded by remember { mutableStateOf(false) }
+    Box(modifier = modifier.fillMaxWidth().height(metrics.height)) {
         if (onDrag != null) {
             Box(
                 modifier = Modifier
@@ -327,65 +346,59 @@ private fun TranslationCardHeader(
                     }
                     .semantics { contentDescription = "移动翻译浮窗" }
             )
-            // The 32×4 grabber that shows the card can be moved.
+            // The 36×5 grabber that shows the card can be moved.
             Box(
                 modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 6.dp)
-                    .size(width = 32.dp, height = 4.dp)
-                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f), CircleShape)
+                    .align(Alignment.Center)
+                    .size(width = metrics.grabberWidth, height = metrics.grabberHeight)
+                    .background(
+                        MaterialTheme.colorScheme.onSurface.copy(
+                            alpha = if (palette.isDark) metrics.GRABBER_DARK_ALPHA else metrics.GRABBER_LIGHT_ALPHA
+                        ),
+                        CircleShape
+                    )
             )
         }
         Row(
             modifier = Modifier
                 .matchParentSize()
-                .padding(start = JerreaderSpacing.md, end = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(JerreaderSpacing.xs)
+                .padding(horizontal = metrics.horizontalPadding),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            // `JerreaderEyebrow` clips; this one needs a tail ellipsis.
-            Text(
-                text = eyebrow,
-                modifier = Modifier
-                    .weight(1f)
-                    .semantics { contentDescription = spokenEyebrow },
-                color = eyebrowTint,
-                fontSize = 12.sp,
-                lineHeight = 14.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = 0.6.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Box {
+                TranslationCardIconButton(
+                    icon = JerreaderIcon.MORE,
+                    label = "更多翻译操作",
+                    onClick = { menuExpanded = true }
+                )
+                DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                    TranslationCardMenu(groups = menuGroups, onDone = { menuExpanded = false })
+                }
+            }
+            Spacer(Modifier.weight(1f))
             TranslationCardIconButton(
                 icon = JerreaderIcon.CLOSE,
                 label = "关闭翻译",
-                onClick = onDismiss,
-                circle = 28.dp,
-                glyphSize = 15.dp
+                onClick = onDismiss
             )
         }
     }
 }
 
 /**
- * The translation, or the loading or failure state, with its iOS padding.
- * A new phase fades in and grows from 98.5% at the top; the body the card
- * opened with is already covered by the card's own reveal.
+ * The translation, or the loading or failure state, with its iOS padding,
+ * then whatever was opened from 更多 under it. A new phase fades in and grows
+ * from 98.5% at the top; the body the card opened with is already covered by
+ * the card's own reveal.
  */
 @Composable
 private fun TranslationCardBody(
     state: TranslationCardState,
-    compact: Boolean,
     loadingDetail: String,
-    onRetry: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onSaveAnalysis: (() -> Unit)?,
+    loadingTitle: String,
     translationContent: (@Composable (TranslationCardState.Success) -> Unit)?,
-    headerContent: (@Composable () -> Unit)?,
-    aiBar: (@Composable (TranslationCardState.Success) -> Unit)?,
-    lookupHint: String?,
-    onShowTranslationSource: ((AIAnswerSource) -> Unit)?,
+    aiAnswer: (@Composable (TranslationCardState.Success) -> Unit)?,
+    belowTranslation: (@Composable () -> Unit)?,
     modifier: Modifier = Modifier
 ) {
     val phase = phaseIdentity(state)
@@ -396,19 +409,9 @@ private fun TranslationCardBody(
         modifier = modifier
             .fillMaxWidth()
             .verticalScroll(scrollState)
-            .padding(
-                start = JerreaderSpacing.md,
-                end = JerreaderSpacing.md,
-                // The eyebrow already gives the text its top margin.
-                top = if (state is TranslationCardState.Success) 2.dp else 4.dp,
-                bottom = 14.dp
-            ),
+            .padding(start = JerreaderSpacing.md, end = JerreaderSpacing.md, top = 2.dp, bottom = 14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // The header (a comic's source row and its chips) belongs to the
-        // card, not to the phase: it keeps its state and does not fade in
-        // again when the translation arrives.
-        headerContent?.invoke()
         key(phase) {
             val entrance = remember { Animatable(if (phase == openingPhase) 1f else 0f) }
             LaunchedEffect(Unit) { entrance.animateTo(1f, JerreaderMotion.stateChange()) }
@@ -426,17 +429,12 @@ private fun TranslationCardBody(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 when (state) {
-                    is TranslationCardState.Loading -> TranslationLoadingContent(loadingDetail)
+                    is TranslationCardState.Loading -> TranslationLoadingContent(loadingDetail, loadingTitle)
 
                     is TranslationCardState.Success -> {
-                        lookupHint?.let { hint ->
-                            Text(
-                                text = hint,
-                                style = JerreaderLearningType.caption,
-                                color = jerreaderPalette.secondaryText
-                            )
-                        }
-                        if (translationContent != null) {
+                        if (!state.isStreaming && state.result.translatedText.isBlank()) {
+                            TranslationStatusContent(message = "译文内容为空。", showsRetryHint = true)
+                        } else if (translationContent != null) {
                             translationContent(state)
                         } else {
                             Text(
@@ -447,329 +445,151 @@ private fun TranslationCardBody(
                                 style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.5.sp)
                             )
                         }
-                        if (!state.isStreaming) {
-                            // Who translated it, at the end of the translation.
-                            // Only a model was sent anything to show.
-                            state.result.answerSource?.let { source ->
-                                AISourceBadge(
-                                    source = source,
-                                    onShowSource = onShowTranslationSource?.takeIf { source.isAIModel },
-                                    modifier = Modifier.align(Alignment.End)
-                                )
-                            }
-                            aiBar?.invoke(state)
-                        }
-                        state.analysisText?.let { analysis ->
-                            TranslationAnalysis(
-                                title = state.analysisTitle,
-                                detail = state.analysisDetail,
-                                analysis = analysis,
-                                onSave = onSaveAnalysis?.takeIf { state.analysisSavable }
-                            )
-                        }
+                        if (!state.isStreaming) aiAnswer?.invoke(state)
                     }
 
-                    is TranslationCardState.Failure -> TranslationFailureContent(
+                    is TranslationCardState.Failure -> TranslationStatusContent(
                         message = state.message,
-                        canRetry = state.canRetry,
-                        compact = compact,
-                        onRetry = onRetry,
-                        onOpenSettings = onOpenSettings
+                        showsRetryHint = state.canRetry
                     )
                 }
             }
         }
+        // Not part of the phase: it keeps its place and does not fade in
+        // again when the translation arrives.
+        belowTranslation?.invoke()
     }
 }
 
 @Composable
-private fun TranslationLoadingContent(detail: String, modifier: Modifier = Modifier) {
+private fun TranslationLoadingContent(detail: String, title: String, modifier: Modifier = Modifier) {
     Row(
-        modifier = modifier.clearAndSetSemantics { contentDescription = "正在翻译" },
+        modifier = modifier.clearAndSetSemantics { contentDescription = title.trimEnd('…') },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(JerreaderSpacing.sm)
     ) {
         ReaderChromeLoadingGlyph(JerreaderIcon.TRANSLATION_BUBBLE_FILLED, 38.dp)
         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text("正在翻译…", style = MaterialTheme.typography.titleSmall)
+            Text(title, style = MaterialTheme.typography.titleSmall)
             Text(detail, style = MaterialTheme.typography.labelSmall, color = jerreaderPalette.secondaryText)
         }
     }
 }
 
 /**
- * The message and a 36dp tinted 重新翻译, as on iOS. Android keeps 翻译设置
- * beside it, because its failures often point at a missing service.
+ * A failure's message, or 译文内容为空。, with a caption pointing at 重新翻译
+ * in 更多 when asking again can help (2.2.3); the buttons are in 更多 now.
+ * 4 apart, as iOS's `VStack(spacing: 4)`.
  */
 @Composable
-private fun TranslationFailureContent(
-    message: String,
-    canRetry: Boolean,
-    compact: Boolean,
-    onRetry: () -> Unit,
-    onOpenSettings: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(11.dp)) {
+private fun TranslationStatusContent(message: String, showsRetryHint: Boolean, modifier: Modifier = Modifier) {
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(message, style = MaterialTheme.typography.bodyMedium)
-        val settingsTint = MaterialTheme.colorScheme.onSurface
-        val buttons: @Composable () -> Unit = {
-            if (canRetry) {
-                JerreaderTintedButton(text = "重新翻译", onClick = onRetry, icon = JerreaderIcon.RESTORE, height = 36.dp)
-            }
-            JerreaderTintedButton(
-                text = "翻译设置",
-                onClick = onOpenSettings,
-                icon = JerreaderIcon.GEAR,
-                tint = settingsTint,
-                height = 36.dp
-            )
-        }
-        if (compact) {
-            Column(verticalArrangement = Arrangement.spacedBy(JerreaderSpacing.xs)) { buttons() }
-        } else {
-            Row(horizontalArrangement = Arrangement.spacedBy(JerreaderSpacing.xs)) { buttons() }
+        if (showsRetryHint) {
+            Text(RetryHint, style = MaterialTheme.typography.labelMedium, color = jerreaderPalette.secondaryText)
         }
     }
 }
 
 /**
- * Android shows the AI answer inside the card; it borrows the look of the iOS
- * explanation sheet: a 34dp accent tile with sparkles, the title and its basis,
- * then the answer in body text.
- */
-@Composable
-private fun TranslationAnalysis(
-    title: String,
-    detail: String?,
-    analysis: String,
-    onSave: (() -> Unit)?,
-    modifier: Modifier = Modifier
-) {
-    val palette = jerreaderPalette
-    Column(
-        modifier = modifier.fillMaxWidth().jerreaderReveal(order = 0),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        JerreaderDivider(color = palette.line)
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(11.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .background(palette.accent, RoundedCornerShape(JerreaderRadius.small)),
-                contentAlignment = Alignment.Center
-            ) {
-                JerreaderGlyph(JerreaderIcon.SPARKLES, palette.onAccent, Modifier.size(18.dp))
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = title,
-                    modifier = Modifier.semantics { heading() },
-                    style = MaterialTheme.typography.titleMedium
-                )
-                detail?.let { basis ->
-                    Text(basis, style = MaterialTheme.typography.labelSmall, color = palette.secondaryText)
-                }
-            }
-        }
-        Text(analysis, style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 26.5.sp))
-        onSave?.let { save ->
-            JerreaderTintedButton(
-                text = "保存到语法知识库",
-                onClick = save,
-                icon = JerreaderIcon.BOOKMARK_OUTLINE,
-                height = 36.dp
-            )
-        }
-    }
-}
-
-/** Short status lines (已复制, 已收藏…) stay in view above the action row. */
-@Composable
-private fun TranslationCardMessage(message: String, modifier: Modifier = Modifier) {
-    Text(
-        text = message,
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(start = JerreaderSpacing.md, end = JerreaderSpacing.md, bottom = JerreaderSpacing.xs)
-            .semantics { liveRegion = LiveRegionMode.Polite },
-        color = jerreaderPalette.secondaryText,
-        style = MaterialTheme.typography.labelMedium,
-        fontWeight = FontWeight.SemiBold
-    )
-}
-
-/** The star on the left and 更多 on the right, under a hairline inset 16dp. */
-@Composable
-private fun TranslationCardActionRow(
-    favorited: Boolean,
-    favoriteBounces: Int,
-    onStar: (() -> Unit)?,
-    isSpeaking: Boolean,
-    onToggleSpeak: (() -> Unit)?,
-    menuGroups: List<List<CardMenuAction>>,
-    modifier: Modifier = Modifier,
-    onPrimaryAddToVocabulary: (() -> Unit)? = null
-) {
-    val line = jerreaderPalette.line
-    var menuExpanded by remember { mutableStateOf(false) }
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(CardActionRowHeight)
-            .drawBehind {
-                val inset = JerreaderSpacing.md.toPx()
-                drawRect(
-                    color = line,
-                    topLeft = Offset(inset, 0f),
-                    size = Size((size.width - inset * 2).coerceAtLeast(0f), 0.5.dp.toPx())
-                )
-            }
-            .padding(horizontal = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        if (onStar != null) {
-            TranslationCardIconButton(
-                icon = if (favorited) JerreaderIcon.STAR_FILLED else JerreaderIcon.STAR_OUTLINE,
-                label = if (favorited) "取消收藏译文" else "收藏译文",
-                onClick = onStar,
-                isOn = favorited,
-                bounceTrigger = favoriteBounces
-            )
-        }
-        if (onToggleSpeak != null) {
-            TranslationCardIconButton(
-                icon = if (isSpeaking) JerreaderIcon.STOP else JerreaderIcon.SPEAKER,
-                label = if (isSpeaking) "停止朗读原文" else "朗读原文",
-                onClick = onToggleSpeak,
-                isOn = isSpeaking
-            )
-        }
-        Spacer(Modifier.weight(1f))
-        onPrimaryAddToVocabulary?.let { add -> TranslationCardPrimaryCapsule(text = "加入生词本", onClick = add) }
-        Box {
-            TranslationCardIconButton(
-                icon = JerreaderIcon.MORE,
-                label = "更多翻译操作",
-                onClick = { menuExpanded = true }
-            )
-            DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                menuGroups.forEachIndexed { index, group ->
-                    if (index > 0) JerreaderDivider(color = line)
-                    group.forEach { action ->
-                        TranslationCardMenuItem(action = action, onDone = { menuExpanded = false })
-                    }
-                }
-            }
-        }
-    }
-}
-
-/**
- * A round icon action on the card (iOS `ReaderCardIconButtonStyle`): a 32dp
- * wash of the text colour at 6%, 12% pressed, in a 44dp target; an "on" button
- * uses the accent fill and an accent glyph. Pressing shrinks it to 0.9.
+ * A round icon button of the header (iOS `ReaderCardIconButtonStyle`, circle
+ * 28): the text colour at 6% (12% pressed) behind a secondary glyph, in a
+ * 44dp target. Pressing shrinks it to 0.9.
  */
 @Composable
 private fun TranslationCardIconButton(
     icon: JerreaderIcon,
     label: String,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    circle: Dp = 32.dp,
-    glyphSize: Dp = 18.dp,
-    isOn: Boolean = false,
-    bounceTrigger: Any? = null
+    modifier: Modifier = Modifier
 ) {
-    val palette = jerreaderPalette
+    val metrics = TranslationCardHeaderMetrics
     val wash = MaterialTheme.colorScheme.onSurface
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val fill by animateColorAsState(
-        targetValue = when {
-            isOn -> palette.accentFill
-            pressed -> wash.copy(alpha = 0.12f)
-            else -> wash.copy(alpha = 0.06f)
-        },
+        targetValue = wash.copy(alpha = if (pressed) metrics.BUTTON_PRESSED_WASH_ALPHA else metrics.BUTTON_WASH_ALPHA),
         animationSpec = if (pressed) JerreaderMotion.press() else JerreaderMotion.stateChange(),
         label = "cardIconFill"
     )
-    val tint by animateColorAsState(
-        targetValue = if (isOn) palette.accent else palette.secondaryText,
-        animationSpec = JerreaderMotion.stateChange(),
-        label = "cardIconTint"
-    )
     Box(
         modifier = modifier
-            .size(CardHitSize)
+            .size(metrics.buttonHitSize)
             .semantics { contentDescription = label }
             .clickable(interactionSource = source, indication = null, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Box(
             modifier = Modifier
-                .size(circle)
+                .size(metrics.buttonCircle)
                 .jerreaderPressScale(source, pressedScale = 0.9f)
                 .drawBehind { drawCircle(fill) },
             contentAlignment = Alignment.Center
         ) {
-            JerreaderGlyph(icon, tint, Modifier.size(glyphSize).jerreaderBounce(bounceTrigger))
+            JerreaderGlyph(icon, jerreaderPalette.secondaryText, Modifier.size(metrics.buttonGlyph))
         }
     }
 }
 
-/**
- * The solid 加入生词本 of the action row (2.1.0 §8): a 32dp accent capsule
- * with 13sp semibold text in the row's 44dp height, shrinking a little when
- * pressed.
- */
+/** The groups of 更多翻译操作, with a divider between each two. */
 @Composable
-private fun TranslationCardPrimaryCapsule(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun TranslationCardMenu(groups: List<TranslationMenuGroup>, onDone: () -> Unit) {
+    val line = jerreaderPalette.line
+    groups.forEachIndexed { index, group ->
+        if (index > 0) JerreaderDivider(color = line)
+        group.heading?.let { title -> TranslationCardMenuHeading(title) }
+        group.entries.forEach { entry ->
+            when (entry) {
+                is TranslationMenuEntry.Note -> TranslationCardMenuNote(entry)
+                is TranslationMenuEntry.Action -> TranslationCardMenuItem(action = entry, onDone = onDone)
+            }
+        }
+    }
+}
+
+/** A group's title (AI 解读), in a caption. */
+@Composable
+private fun TranslationCardMenuHeading(title: String) {
+    Text(
+        text = title,
+        modifier = Modifier
+            .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 2.dp)
+            .semantics { heading() },
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.SemiBold,
+        color = jerreaderPalette.secondaryText
+    )
+}
+
+/** A line that only says something, in secondary text, no wider than a menu item. */
+@Composable
+private fun TranslationCardMenuNote(note: TranslationMenuEntry.Note) {
+    Text(
+        text = note.text,
+        modifier = Modifier
+            .widthIn(max = 280.dp)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .then(
+                note.spokenText?.let { spoken -> Modifier.semantics { contentDescription = spoken } } ?: Modifier
+            ),
+        style = MaterialTheme.typography.labelMedium,
+        color = jerreaderPalette.secondaryText,
+        maxLines = note.maxLines,
+        overflow = TextOverflow.Ellipsis
+    )
+}
+
+@Composable
+private fun TranslationCardMenuItem(action: TranslationMenuEntry.Action, onDone: () -> Unit, modifier: Modifier = Modifier) {
     val palette = jerreaderPalette
-    val source = remember { MutableInteractionSource() }
-    Box(
-        modifier = modifier
-            .height(CardHitSize)
-            .clickable(interactionSource = source, indication = null, role = Role.Button, onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Box(
-            modifier = Modifier
-                .height(32.dp)
-                .jerreaderPressScale(source, pressedScale = 0.96f)
-                .background(palette.accent, CircleShape)
-                .padding(horizontal = 14.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = text,
-                color = palette.onAccent,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1
-            )
-        }
+    val danger = action.destructive && action.enabled
+    val iconTint = when {
+        !action.enabled -> MaterialTheme.colorScheme.plainTertiary
+        danger -> palette.vermilion
+        else -> MaterialTheme.colorScheme.onSurface
     }
-}
-
-/** One 更多翻译操作 entry; [checked] makes it a toggle (日语注音). */
-private class CardMenuAction(
-    val title: String,
-    val icon: JerreaderIcon,
-    val enabled: Boolean = true,
-    val checked: Boolean? = null,
-    val run: () -> Unit
-)
-
-@Composable
-private fun TranslationCardMenuItem(action: CardMenuAction, onDone: () -> Unit, modifier: Modifier = Modifier) {
-    val iconTint = if (action.enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.plainTertiary
-    val checkTint = jerreaderPalette.accent
     DropdownMenuItem(
-        text = { Text(action.title) },
+        text = { Text(action.title, color = if (danger) palette.vermilion else Color.Unspecified) },
         onClick = {
             onDone()
             action.run()
@@ -777,9 +597,14 @@ private fun TranslationCardMenuItem(action: CardMenuAction, onDone: () -> Unit, 
         modifier = action.checked?.let { checked ->
             modifier.semantics { toggleableState = ToggleableState(checked) }
         } ?: modifier,
-        leadingIcon = { JerreaderGlyph(action.icon, iconTint, Modifier.size(18.dp)) },
+        leadingIcon = {
+            // A toggle has no icon, as an iOS menu Toggle; the empty slot
+            // keeps its title in line with the others.
+            action.icon?.let { icon -> JerreaderGlyph(icon, iconTint, Modifier.size(18.dp)) }
+                ?: Spacer(Modifier.size(18.dp))
+        },
         trailingIcon = if (action.checked == true) {
-            { JerreaderGlyph(JerreaderIcon.CHECK, checkTint, Modifier.size(16.dp)) }
+            { JerreaderGlyph(JerreaderIcon.CHECK, palette.accent, Modifier.size(16.dp)) }
         } else {
             null
         },
@@ -788,80 +613,134 @@ private fun TranslationCardMenuItem(action: CardMenuAction, onDone: () -> Unit, 
 }
 
 /**
- * The menu in the iOS order: the translation itself, then reading tools, then
- * 日语注音 and 重新翻译, with dividers between the groups that have entries.
- * Android keeps 复制译文 (iOS copies by selecting the text).
+ * 更多翻译操作 (2.2.3), in the order iOS uses, each group only when it has
+ * entries:
+ * - the direction (翻译未完成 after a failure) and a word's lookup count;
+ * - the card's own entries (a comic's 原文, 改字…);
+ * - 译文: 收藏, 复制, 朗读, 查看翻译来源;
+ * - AI 解读: the AI actions by their result titles, then AI 阅读透镜;
+ * - the passage: 划线, 添加笔记, 语境查词, 加入生词本, 扩展跨页句段;
+ * - 日语注音, after a failure the other source languages and 翻译设置, then 重新翻译.
  */
 private fun translationMenuGroups(
     state: TranslationCardState,
+    direction: TranslationMenuEntry.Note?,
+    lookupHint: String?,
+    subjectEntries: List<TranslationMenuEntry>,
     favorited: Boolean,
-    favorite: ((Boolean) -> Unit)?,
+    favorite: (() -> Unit)?,
     onCopy: (String) -> Unit,
-    onRetry: () -> Unit,
-    onExplain: ((TranslationResult) -> Unit)?,
+    isSpeaking: Boolean,
+    onToggleSpeak: (() -> Unit)?,
+    onShowTranslationSource: ((AIAnswerSource) -> Unit)?,
+    aiActions: List<AIReadingAction>,
+    onAIAction: ((AIReadingAction) -> Unit)?,
     onLens: ((TranslationResult) -> Unit)?,
     onHighlight: ((String) -> Unit)?,
     hasExistingAnnotation: Boolean,
     onAnnotate: ((String) -> Unit)?,
-    onExpandCrossPage: (() -> Unit)?,
+    onLookup: (() -> Unit)?,
     onAddToVocabulary: (() -> Unit)?,
     isAddingToVocabulary: Boolean,
     isInVocabulary: Boolean,
-    onLookup: (() -> Unit)?,
+    onExpandCrossPage: (() -> Unit)?,
     isExpandingCrossPage: Boolean,
+    canExpandCrossPage: Boolean,
+    isRetryCoolingDown: Boolean,
     japaneseFuriganaEnabled: Boolean,
     onToggleFurigana: (() -> Unit)?,
     onChangeSourceLanguage: ((LanguageCode?) -> Unit)?,
-    activeSourceLanguage: LanguageCode?
-): List<List<CardMenuAction>> {
+    activeSourceLanguage: LanguageCode?,
+    onOpenSettings: () -> Unit,
+    onRetry: () -> Unit
+): List<TranslationMenuGroup> {
     // While the translation is still being written there is nothing whole to
     // star, copy or ask about, and asking again waits for it to finish.
     val streaming = (state as? TranslationCardState.Success)?.isStreaming == true
-    val success = (state as? TranslationCardState.Success)?.takeUnless { it.isStreaming }
-    val translation = buildList {
-        if (success != null) {
+    val finished = (state as? TranslationCardState.Success)?.takeUnless { it.isStreaming }
+    val about = buildList<TranslationMenuEntry> {
+        direction?.let { add(it) }
+        lookupHint?.takeIf(String::isNotBlank)?.let { hint -> add(TranslationMenuEntry.Note(hint)) }
+    }
+    val translation = buildList<TranslationMenuEntry> {
+        if (finished != null) {
             favorite?.let { toggle ->
                 add(
-                    CardMenuAction(
+                    TranslationMenuEntry.Action(
                         title = if (favorited) "取消收藏译文" else "收藏译文",
-                        icon = if (favorited) JerreaderIcon.STAR_FILLED else JerreaderIcon.STAR_OUTLINE
-                    ) { toggle(false) }
+                        // iOS `star.slash` / `star`.
+                        icon = if (favorited) JerreaderIcon.STAR_SLASH else JerreaderIcon.STAR_OUTLINE,
+                        run = toggle
+                    )
                 )
             }
-            add(CardMenuAction("复制译文", JerreaderIcon.COPY) { onCopy(success.result.translatedText) })
+            // iOS offers 复制译文 only when there is a translation to copy.
+            if (finished.result.translatedText.isNotBlank()) {
+                add(TranslationMenuEntry.Action("复制译文", JerreaderIcon.COPY) { onCopy(finished.result.translatedText) })
+            }
+        }
+        // iOS reads aloud only a passage whose language is known.
+        onToggleSpeak?.takeIf { activeSourceLanguage != null }?.let { speak ->
+            add(
+                TranslationMenuEntry.Action(
+                    title = if (isSpeaking) "停止朗读" else "朗读当前句段",
+                    icon = if (isSpeaking) JerreaderIcon.STOP else JerreaderIcon.SPEAKER,
+                    run = speak
+                )
+            )
+        }
+        // Only a model was sent anything to show.
+        val source = finished?.result?.answerSource?.takeIf { it.isAIModel }
+        if (source != null && onShowTranslationSource != null) {
+            add(TranslationMenuEntry.Action("查看翻译来源", JerreaderIcon.INFO) { onShowTranslationSource(source) })
         }
     }
-    val tools = buildList {
+    val reading = buildList<TranslationMenuEntry> {
+        if (finished != null) {
+            onAIAction?.let { open ->
+                aiActions.filter { it != AIReadingAction.LOOKUP }.forEach { action ->
+                    add(TranslationMenuEntry.Action(action.resultTitle ?: action.title, aiActionIcon(action)) { open(action) })
+                }
+            }
+            onLens?.let { lens ->
+                add(TranslationMenuEntry.Action("AI 阅读透镜", JerreaderIcon.SPARKLE_MAGNIFYINGGLASS) { lens(finished.result) })
+            }
+        }
+    }
+    val passage = buildList<TranslationMenuEntry> {
+        // The caller passes 划线 and 添加笔记 only for a selection that can
+        // keep a note (iOS `canAnnotateCurrentSelection`).
         onHighlight?.let { highlight ->
             add(
-                CardMenuAction(
+                TranslationMenuEntry.Action(
                     title = if (hasExistingAnnotation) "编辑划线与批注" else "划线",
-                    icon = JerreaderIcon.PENCIL
+                    // iOS `pencil.line` / `highlighter`.
+                    icon = if (hasExistingAnnotation) JerreaderIcon.PENCIL_LINE else JerreaderIcon.HIGHLIGHTER
                 ) { highlight(state.sourceText) }
             )
         }
         onAnnotate?.let { annotate ->
-            add(CardMenuAction("添加笔记", JerreaderIcon.NOTE) { annotate(state.sourceText) })
+            add(TranslationMenuEntry.Action("添加笔记", JerreaderIcon.NOTE_BADGE_PLUS) { annotate(state.sourceText) })
         }
-        if (success != null) {
-            onExplain?.let { explain ->
-                add(CardMenuAction("AI 句子结构分析", JerreaderIcon.SENTENCES) { explain(success.result) })
-            }
-            onLens?.let { lens ->
-                add(CardMenuAction("AI 阅读透镜", JerreaderIcon.SPARKLES) { lens(success.result) })
-            }
+        onLookup?.let { lookup ->
+            add(TranslationMenuEntry.Action("语境查词 / 修改词语", JerreaderIcon.DICTIONARY, run = lookup))
         }
-        onLookup?.let { lookup -> add(CardMenuAction("语境查词 / 修改词语", JerreaderIcon.DICTIONARY, run = lookup)) }
-        onAddToVocabulary?.takeIf { state.sourceText.isSingleWord() }?.let { addWord ->
+        // Once the whole translation is in, as iOS `canAddCurrentSelectionToVocabulary`.
+        onAddToVocabulary?.takeIf { finished != null && state.sourceText.isSingleWord(activeSourceLanguage) }?.let { addWord ->
             val label = when {
                 isAddingToVocabulary -> "正在查询词形…"
                 isInVocabulary -> "已加入生词本"
                 else -> "加入生词本"
             }
             add(
-                CardMenuAction(
+                TranslationMenuEntry.Action(
                     title = label,
-                    icon = if (isInVocabulary) JerreaderIcon.BOOKMARK_FILLED else JerreaderIcon.BOOKMARK_OUTLINE,
+                    // iOS `hourglass` / `bookmark.fill` / `bookmark`.
+                    icon = when {
+                        isAddingToVocabulary -> JerreaderIcon.HOURGLASS
+                        isInVocabulary -> JerreaderIcon.BOOKMARK_FILLED
+                        else -> JerreaderIcon.BOOKMARK_OUTLINE
+                    },
                     enabled = !isAddingToVocabulary && !isInVocabulary,
                     run = addWord
                 )
@@ -869,18 +748,25 @@ private fun translationMenuGroups(
         }
         onExpandCrossPage?.let { expand ->
             add(
-                CardMenuAction(
+                TranslationMenuEntry.Action(
                     title = if (isExpandingCrossPage) "正在扩展跨页句段…" else "扩展跨页句段",
-                    icon = JerreaderIcon.CHEVRON_DOUBLE_RIGHT,
-                    enabled = !isExpandingCrossPage,
+                    icon = JerreaderIcon.RECTANGLE_SPLIT,
+                    enabled = canExpandCrossPage && !isExpandingCrossPage,
                     run = expand
                 )
             )
         }
     }
-    val request = buildList {
+    val request = buildList<TranslationMenuEntry> {
         onToggleFurigana?.let { toggle ->
-            add(CardMenuAction("日语注音", JerreaderIcon.TEXT_FORMAT, checked = japaneseFuriganaEnabled, run = toggle))
+            add(
+                TranslationMenuEntry.Action(
+                    title = "日语注音",
+                    icon = null,
+                    checked = japaneseFuriganaEnabled,
+                    run = toggle
+                )
+            )
         }
         if (state is TranslationCardState.Failure) {
             onChangeSourceLanguage?.let { change ->
@@ -891,15 +777,40 @@ private fun translationMenuGroups(
                 )
                 options.forEach { (code, title) ->
                     if (code != activeSourceLanguage) {
-                        add(CardMenuAction(title, JerreaderIcon.SWAP, enabled = !streaming) { change(code) })
+                        add(TranslationMenuEntry.Action(title, JerreaderIcon.SWAP) { change(code) })
                     }
                 }
             }
+            add(TranslationMenuEntry.Action("翻译设置", JerreaderIcon.GEAR, run = onOpenSettings))
         }
-        val canRetry = (state as? TranslationCardState.Failure)?.canRetry ?: !streaming
-        add(CardMenuAction("重新翻译", JerreaderIcon.RESTORE, enabled = canRetry, run = onRetry))
+        // iOS `canRetryTranslation`: a whole translation or a failure that
+        // asking again can help, never while it loads, nor in the 5 seconds
+        // after the last 重新翻译.
+        val canRetry = !isRetryCoolingDown && when (state) {
+            is TranslationCardState.Loading -> false
+            is TranslationCardState.Success -> !streaming
+            is TranslationCardState.Failure -> state.canRetry
+        }
+        add(TranslationMenuEntry.Action("重新翻译", JerreaderIcon.ARROW_CLOCKWISE, enabled = canRetry, run = onRetry))
     }
-    return listOf(translation, tools, request).filter { it.isNotEmpty() }
+    return listOf(
+        TranslationMenuGroup(about),
+        TranslationMenuGroup(subjectEntries),
+        TranslationMenuGroup(translation),
+        TranslationMenuGroup(reading, heading = "AI 解读"),
+        TranslationMenuGroup(passage),
+        TranslationMenuGroup(request)
+    ).filter { it.entries.isNotEmpty() }
+}
+
+/** iOS `menuSymbol(for:)`, drawn after its SF Symbols. */
+private fun aiActionIcon(action: AIReadingAction): JerreaderIcon = when (action) {
+    AIReadingAction.STRUCTURE -> JerreaderIcon.TEXT_LINE_MAGNIFY
+    AIReadingAction.COMPREHENSION -> JerreaderIcon.LIGHTBULB
+    AIReadingAction.REFERENCE -> JerreaderIcon.ARROW_UTURN_LEFT
+    AIReadingAction.LITERAL -> JerreaderIcon.TEXT_ALIGN_LEFT
+    AIReadingAction.LOOKUP -> JerreaderIcon.DICTIONARY
+    AIReadingAction.FOLLOW_UP -> JerreaderIcon.BUBBLE_LEFT_AND_RIGHT
 }
 
 private fun phaseIdentity(state: TranslationCardState): String {
@@ -911,48 +822,40 @@ private fun phaseIdentity(state: TranslationCardState): String {
     return "$phase:${state.sourceText}"
 }
 
-/** "日语 → 简体中文", "日 → 中" on a narrow card; 译文 before a direction is known. */
-private fun eyebrowText(
-    state: TranslationCardState,
-    compact: Boolean,
-    requestSource: LanguageCode?,
-    requestTarget: LanguageCode?
-): String = when (state) {
-    is TranslationCardState.Loading ->
-        requestTarget?.let { target -> directionText(requestSource, target, compact) } ?: "译文"
-    is TranslationCardState.Success ->
-        directionText(state.result.sourceLanguage, state.result.targetLanguage, compact)
-    is TranslationCardState.Failure -> "翻译未完成"
-}
-
-/** "日语译为简体中文", or "自动识别语言，译为…". */
-private fun spokenEyebrowText(
+/**
+ * The first line of 更多: "日语 → 简体中文", read as "日语译为简体中文";
+ * 翻译未完成 after a failure; nothing while a direction is not known yet.
+ */
+private fun directionNote(
     state: TranslationCardState,
     requestSource: LanguageCode?,
     requestTarget: LanguageCode?
-): String = when (state) {
-    is TranslationCardState.Loading ->
-        requestTarget?.let { target -> spokenDirection(requestSource, target) } ?: "译文"
-    is TranslationCardState.Success ->
-        spokenDirection(state.result.sourceLanguage, state.result.targetLanguage)
-    is TranslationCardState.Failure -> "翻译未完成"
+): TranslationMenuEntry.Note? = when (state) {
+    is TranslationCardState.Loading -> requestTarget?.let { target ->
+        TranslationMenuEntry.Note(directionText(requestSource, target), spokenText = spokenDirection(requestSource, target))
+    }
+    is TranslationCardState.Success -> TranslationMenuEntry.Note(
+        directionText(state.result.sourceLanguage, state.result.targetLanguage),
+        spokenText = spokenDirection(state.result.sourceLanguage, state.result.targetLanguage)
+    )
+    is TranslationCardState.Failure -> TranslationMenuEntry.Note("翻译未完成")
 }
 
-private fun directionText(source: LanguageCode?, target: LanguageCode, compact: Boolean): String {
-    val from = source?.let { languageName(it, compact) } ?: "自动识别"
-    return "$from → ${languageName(target, compact)}"
+private fun directionText(source: LanguageCode?, target: LanguageCode): String {
+    val from = source?.let(::languageName) ?: "自动识别"
+    return "$from → ${languageName(target)}"
 }
 
 private fun spokenDirection(source: LanguageCode?, target: LanguageCode): String =
     if (source == null) {
-        "自动识别语言，译为${languageName(target, compact = false)}"
+        "自动识别语言，译为${languageName(target)}"
     } else {
-        "${languageName(source, compact = false)}译为${languageName(target, compact = false)}"
+        "${languageName(source)}译为${languageName(target)}"
     }
 
-/** The iOS `LanguageCode.displayName`, or one character on a narrow card. */
-private fun languageName(language: LanguageCode, compact: Boolean): String = when (language) {
-    LanguageCode.JAPANESE -> if (compact) "日" else "日语"
-    LanguageCode.ENGLISH -> if (compact) "英" else "英语"
-    LanguageCode.CHINESE_SIMPLIFIED -> if (compact) "中" else "简体中文"
+/** The iOS `LanguageCode.displayName`. */
+private fun languageName(language: LanguageCode): String = when (language) {
+    LanguageCode.JAPANESE -> "日语"
+    LanguageCode.ENGLISH -> "英语"
+    LanguageCode.CHINESE_SIMPLIFIED -> "简体中文"
 }

@@ -6,6 +6,10 @@ import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
 import androidx.room.withTransaction
 import com.jerreader.android.library.PublicationIntegrity
+import com.jerreader.android.comic.ComicBookStateStore
+import com.jerreader.android.comic.ComicStateBackup
+import com.jerreader.android.comic.ComicStateBackupRecord
+import com.jerreader.android.comic.ComicStateRestoreReport
 import com.jerreader.android.data.BookEntity
 import com.jerreader.android.data.JerreaderDatabase
 import com.jerreader.android.data.ReadingAnnotationEntity
@@ -69,11 +73,13 @@ data class RestoreResult(
      * UI offers it to the user as a one-tap re-grant.
      */
     val suggestedFolderUri: Uri? = null,
-    val suggestedFolderName: String? = null
+    val suggestedFolderName: String? = null,
+    /** What became of the comics' 改字, 误标 and directions (2.2.2); empty for a backup without them. */
+    val comicStates: ComicStateRestoreReport = ComicStateRestoreReport()
 ) {
     val isEmpty: Boolean
         get() = grammarNotes == 0 && books == 0 && bookmarks == 0 && annotations == 0 &&
-            words == 0 && translationFavorites == 0 && !restoredSettings
+            words == 0 && translationFavorites == 0 && !restoredSettings && comicStates.restoredBooks == 0
 }
 
 /**
@@ -92,7 +98,9 @@ class LibraryBackupService(
     private val appSettings: AndroidAppSettingsStore,
     private val translationSettings: AndroidTranslationSettingsStore,
     private val directoryStore: BackupDirectoryStore,
-    private val policyStore: BackupPolicyStore
+    private val policyStore: BackupPolicyStore,
+    /** Where the comics' learned states are read and merged (2.2.2); null leaves them out. */
+    private val comicStates: ComicBookStateStore? = null
 ) {
     /** One archive operation at a time: two writers would fight over pruning. */
     private val lock = Mutex()
@@ -260,6 +268,28 @@ class LibraryBackupService(
         if (LibraryBackupScope.SETTINGS in scopes) {
             zip.writeJson(ENTRY_SETTINGS, settingsJson())
         }
+
+        // 2.2.2: the comics' 改字, 误标 and directions, with the library or the
+        // reading records. Its own versioned entry: older builds skip it.
+        val states = comicStates
+        if (states != null && (LibraryBackupScope.LIBRARY in scopes || LibraryBackupScope.READING in scopes)) {
+            val records = database.bookDao().allBooks().mapNotNull { book ->
+                states.backupState(book.id)?.let { state ->
+                    ComicStateBackupRecord(
+                        bookId = book.id.lowercase(),
+                        fingerprint = book.fingerprint,
+                        sourceFingerprint = book.sourceFingerprint.ifBlank { null },
+                        title = book.title,
+                        state = state
+                    )
+                }
+            }
+            if (records.isNotEmpty()) {
+                zip.putNextEntry(ZipEntry(ComicStateBackup.ENTRY))
+                zip.write(ComicStateBackup.encode(records, nowEpochMillis).toByteArray(Charsets.UTF_8))
+                zip.closeEntry()
+            }
+        }
     }
 
     // MARK: - The regimen that travels with the archive
@@ -324,6 +354,9 @@ class LibraryBackupService(
         stagingDirectory.mkdirs()
         val createdFiles = mutableListOf<File>()
         var committed = false
+        var comicStateText: String? = null
+        var comicStateUnreadable = false
+        var archiveBooks: List<BookEntity> = emptyList()
 
         try {
             var pendingReading: JSONObject? = null
@@ -366,6 +399,11 @@ class LibraryBackupService(
                         name == ENTRY_READING -> { pendingReading = JSONObject(zip.readText()) }
                         name == ENTRY_LEARNING -> { pendingLearning = JSONObject(zip.readText()) }
                         name == ENTRY_SETTINGS -> { pendingSettings = JSONObject(zip.readText()) }
+                        // Optional (2.2.2): too large or unreadable is reported, never fatal.
+                        name == ComicStateBackup.ENTRY -> {
+                            comicStateText = runCatching { zip.readText(maxBytes = ComicStateBackup.MAX_BYTES) }.getOrNull()
+                            comicStateUnreadable = comicStateText == null
+                        }
 
                         name.startsWith(DIRECTORY_PUBLICATIONS) ||
                             name.startsWith(DIRECTORY_COVERS) -> {
@@ -384,6 +422,7 @@ class LibraryBackupService(
             if (!manifestSeen) {
                 throw BackupFailure("这个文件不是有效的 Jerreader 备份，或者已经损坏。")
             }
+            archiveBooks = pendingBooks
 
             database.withTransaction {
                 pendingReading?.let { payload ->
@@ -494,6 +533,10 @@ class LibraryBackupService(
             stagingDirectory.deleteRecursively()
         }
 
+        // After the books are in, so each record finds its book; a bad record
+        // is reported and skipped, never failing the restore.
+        val comicReport = restoreComicStates(comicStateText, comicStateUnreadable, archiveBooks)
+
         // Applied only once the payload is in: a restore that threw halfway
         // must not leave the user with someone else's backup schedule.
         val profile = inheritedProfile
@@ -522,8 +565,32 @@ class LibraryBackupService(
             inheritedProfile = profile,
             adoptedFolderName = adoptedFolderName,
             suggestedFolderUri = suggestedFolderUri,
-            suggestedFolderName = suggestedFolderName
+            suggestedFolderName = suggestedFolderName,
+            comicStates = comicReport
         )
+    }
+
+    /**
+     * Merges the archive's comic records into the books they belong to,
+     * found by content fingerprint (so a book restored under a new ID, or one
+     * already here, gets its own records and a namesake does not).
+     */
+    private suspend fun restoreComicStates(
+        text: String?,
+        unreadable: Boolean,
+        archiveBooks: List<BookEntity>
+    ): ComicStateRestoreReport {
+        val store = comicStates ?: return ComicStateRestoreReport()
+        if (unreadable) return ComicStateRestoreReport(present = true, skipped = listOf("漫画记录无法读取"))
+        val payload = text ?: return ComicStateRestoreReport()
+        val decoded = ComicStateBackup.decode(payload)
+        val dao = database.bookDao()
+        val localIds = decoded.records.associateWith { record ->
+            (dao.findByFingerprint(record.fingerprint)
+                ?: record.sourceFingerprint?.let { dao.findBySourceFingerprint(it) })?.id
+        }
+        val archiveFingerprints = archiveBooks.associate { it.id.lowercase() to it.fingerprint }
+        return ComicStateBackup.restore(decoded, archiveFingerprints, store) { localIds[it] }
     }
 
     // MARK: - Settings, minus every secret

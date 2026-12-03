@@ -45,6 +45,14 @@ class AppGraph(application: Application, val database: JerreaderDatabase = Jerre
     val comicStates = com.jerreader.android.comic.ComicBookStateStore(application)
     val comicDefaults = com.jerreader.android.comic.ComicReaderDefaults(application)
     val importService = LibraryImportService(publicationStore, readium, repository, comicStates)
+    /** 从原 EPUB 重新生成 (2.2.2). */
+    val comicRepair = com.jerreader.android.library.ComicRepairService(
+        publicationStore,
+        readium,
+        database,
+        repository,
+        comicStates
+    )
     val bookService = LibraryBookService(
         publicationStore,
         repository,
@@ -57,7 +65,9 @@ class AppGraph(application: Application, val database: JerreaderDatabase = Jerre
     val learningRecords = LearningRecordRepository(database.learningDao())
     val readerRecords = ReaderRecordRepository(database.readerRecordDao())
     val translationSettings = AndroidTranslationSettingsStore(application)
-    val offlineDictionary = com.jerreader.android.lexical.OfflineDictionaryPackageStore(application)
+    /** ECDICT and JMdict common words from the APK (2.2.3), opened on first lookup. */
+    val bundledDictionaries = com.jerreader.android.lexical.BundledDictionaryStore.get(application)
+    val offlineDictionary = com.jerreader.android.lexical.OfflineDictionaryPackageStore(application, bundledDictionaries)
     val localTranslationService = com.jerreader.android.translation.OnDeviceTranslationService(
         basicTranslation = com.jerreader.android.translation.BasicOfflineTranslation(offlineDictionary)::translate)
     val configuredTranslationService = ConfiguredTranslationService(translationSettings, localTranslationService)
@@ -83,7 +93,8 @@ class AppGraph(application: Application, val database: JerreaderDatabase = Jerre
         appSettings = appSettings,
         translationSettings = translationSettings,
         directoryStore = backupDirectory,
-        policyStore = backupPolicy
+        policyStore = backupPolicy,
+        comicStates = comicStates
     )
     val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 }

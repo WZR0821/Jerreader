@@ -531,9 +531,12 @@ class ReaderTapTranslationTest {
             captureReader("android-reader-immersive")
             check(withContext(Dispatchers.Main) { activity.tapRevealZoneForTesting(top = true) })
             eventually("the bars shown from the top strip") { activity.isChromeVisible }
-            captureReader("android-reader-immersive-revealed")
+            // Checked before the capture: on a loaded host the emulator draws in
+            // software and a capture can take over two seconds, which once ran
+            // the 2 s wait past the 4 s countdown.
             kotlinx.coroutines.delay(2_000)
             assertTrue("The bars hid before the countdown", withContext(Dispatchers.Main) { activity.isChromeVisible })
+            captureReader("android-reader-immersive-revealed")
             eventually("the bars hidden after four seconds") { !activity.isChromeVisible }
             check(withContext(Dispatchers.Main) { activity.tapRevealZoneForTesting(top = false) })
             eventually("the bars shown from the bottom strip") { activity.isChromeVisible }

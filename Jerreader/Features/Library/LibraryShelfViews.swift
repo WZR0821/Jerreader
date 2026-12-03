@@ -564,6 +564,8 @@ struct LibraryBookTile: View {
     let onOpen: () -> Void
     let onManage: () -> Void
     let onDelete: () -> Void
+    /// 从原 EPUB 重新生成 (2.2.2), for a comic made from an EPUB; nil hides it.
+    var onRegenerateComic: (() -> Void)? = nil
 
     var body: some View {
         Group {
@@ -704,6 +706,12 @@ struct LibraryBookTile: View {
 
         Button(action: onManage) {
             Label { Text("编辑书籍信息") } icon: { Image(uiImage: JerreaderIconImage.image("NOTE")) }
+        }
+
+        if let onRegenerateComic {
+            Button(action: onRegenerateComic) {
+                Label { Text("从原 EPUB 重新生成") } icon: { Image(uiImage: JerreaderIconImage.image("RESTORE")) }
+            }
         }
 
         Button(role: .destructive, action: onDelete) {

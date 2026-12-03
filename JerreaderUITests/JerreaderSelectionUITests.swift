@@ -284,7 +284,8 @@ final class JerreaderLearningUITests: XCTestCase {
         let resources = app.buttons["离线资源"].firstMatch
         for _ in 0..<12 { if resources.isHittable { break }; app.swipeUp() }
         XCTAssertTrue(resources.waitForExistence(timeout: 5)); resources.tap()
-        XCTAssertTrue(app.staticTexts["英语扩展词典"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["完整英汉词库（可选下载）"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["内置词典"].exists, "离线资源 lists the bundled dictionaries first")
         XCTAssertTrue(app.buttons["下载"].exists)
         XCTAssertTrue(app.buttons["卸载"].exists)
         XCTAssertFalse(app.buttons["查看完整许可（离线可用）"].exists)
@@ -357,6 +358,56 @@ final class JerreaderSelectionUITests: XCTestCase {
 
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = "standalone-translator-redesign"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        app.terminate()
+    }
+
+    /// 2.2.3: offline 词语 answers from the bundled JMdict first, one sense a
+    /// line, as Android's `japaneseAndChineseLookupWorkWithoutNetwork`.
+    func testStandaloneWordModeAnswersFromTheBundledDictionary() {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-translation.sourceLanguageChoice", "japanese",
+            "-translation.targetLanguage", "zh-Hans",
+            "-translation.provider", "apple",
+            "-ApplePersistenceIgnoreState",
+            "YES"
+        ]
+        app.launch()
+
+        let learningTab = app.tabBars.buttons["学习"]
+        XCTAssertTrue(learningTab.waitForExistence(timeout: 20))
+        learningTab.tap()
+        let translateSection = app.buttons["翻译"].firstMatch
+        XCTAssertTrue(translateSection.waitForExistence(timeout: 5))
+        translateSection.tap()
+
+        let wordMode = app.buttons["词语"].firstMatch
+        XCTAssertTrue(wordMode.waitForExistence(timeout: 5))
+        wordMode.tap()
+        let input = app.descendants(matching: .any)
+            .matching(identifier: "standalone-translation-input")
+            .firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        input.tap()
+        input.typeText("食べる")
+        app.descendants(matching: .any)
+            .matching(identifier: "standalone-translate-button")
+            .firstMatch
+            .tap()
+
+        let result = app.staticTexts
+            .matching(identifier: "standalone-translation-result")
+            .firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 20), "no 词语 result")
+        let text = result.label
+        XCTAssertTrue(
+            text.split(separator: "\n").contains("吃；食用（to eat）"),
+            "the bundled JMdict, one sense a line: \(text)"
+        )
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "standalone-word-bundled-dictionary"
         attachment.lifetime = .keepAlways
         add(attachment)
         app.terminate()
@@ -1713,18 +1764,20 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
     }
 
     /// 2.1.0 §11 on the sample text, with the Mock standing in for an AI
-    /// model: a tapped sentence is translated, 读懂 streams its answer (part
-    /// of it shows while 生成中… is still there), then 追问 with its first
-    /// preset question gets its answer. After each answer the card is at
-    /// most half the screen and keeps clear of the selection. The frames are
-    /// kept for the side-by-side check against Android.
+    /// model: a tapped sentence is translated, 读懂这段 from the card's 更多
+    /// menu (2.2.3: the card shows only the translation) streams its answer
+    /// (part of it shows while 生成中… is still there), then 追问 with its
+    /// first preset question gets its answer. After each answer the card is
+    /// at most half the screen and keeps clear of the selection. The frames
+    /// are kept for the side-by-side check against Android.
     func testCardAIBarStreamsComprehensionAndAFollowUp() {
         executionTimeAllowance = 180
         launchSampleTextWithMockTranslation(cardAI: true)
         translateASentence()
         attach("card-ai-translation")
 
-        tapCardControl(app.buttons["card-ai-chip-comprehension"], "the card offers 读懂")
+        assertCardShowsOnlyTheTranslation("translation")
+        chooseFromCardMenu("读懂这段", "the card's 更多 offers 读懂这段")
         let generating = app.descendants(matching: .any).matching(identifier: "card-ai-generating").firstMatch
         XCTAssertTrue(generating.waitForExistence(timeout: 3), "读懂 shows 生成中… while it streams")
         let partial = streamedPartialAnswer(containing: "Mock 读懂", timeout: 8)
@@ -1746,7 +1799,7 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
         checkCardGeometry("读懂")
         attach("card-ai-comprehension")
 
-        tapCardControl(app.buttons["card-ai-chip-followUp"], "the card offers 追问")
+        chooseFromCardMenu("追问", "the card's 更多 offers 追问")
         tapCardControl(app.buttons["card-ai-preset-0"], "追问 offers preset questions")
         let reply = app.staticTexts
             .matching(NSPredicate(format: "label CONTAINS %@", "Mock 追问回答"))
@@ -1794,18 +1847,18 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
         launchSampleTextWithMockTranslation(cardAI: true, vertical: vertical)
         choosePaper(paper)
         translateASentence()
-        // Measured before 读懂, while every chip shows, and judged once the
-        // frame is kept, so a failed check still leaves its frame.
+        // Measured before 读懂这段 and judged once the frame is kept, so a
+        // failed check still leaves its frame.
         let sideCard = vertical ? measureSideCard() : nil
 
-        tapCardControl(app.buttons["card-ai-chip-comprehension"], "\(name): the card offers 读懂")
+        chooseFromCardMenu("读懂这段", "\(name): the card's 更多 offers 读懂这段")
         let answer = app.staticTexts
             .matching(NSPredicate(format: "label CONTAINS %@", "当前选句："))
             .firstMatch
         XCTAssertTrue(answer.waitForExistence(timeout: 10), "\(name): the 读懂 answer shows")
         let generating = app.descendants(matching: .any).matching(identifier: "card-ai-generating").firstMatch
         waitUntilGone(generating, timeout: 8, "\(name): 读懂 finishes")
-        checkChipsStayInView(name)
+        checkAnswerTitleStaysInView(name)
         attach("card-ai-\(name)")
 
         if let sideCard {
@@ -1817,47 +1870,46 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
         app.terminate()
     }
 
-    /// The chips stay in view with the answer (2.1.0 §4): the card follows
-    /// the answer until its chips reach the top, as Android's does, so 读懂
-    /// is still on screen in the card's scrolling part once it has answered.
-    private func checkChipsStayInView(_ step: String) {
+    /// The answer's title stays in view (2.1.0 §4): the card follows the
+    /// answer until its title reaches the top, as Android's does, so 收起 is
+    /// still on screen in the card's scrolling part once it has answered.
+    private func checkAnswerTitleStaysInView(_ step: String) {
         let viewport = app.descendants(matching: .any)
             .matching(identifier: "translation-result-scroll-view").firstMatch
-        let chip = app.buttons["card-ai-chip-comprehension"]
-        guard viewport.waitForExistence(timeout: 3), chip.waitForExistence(timeout: 3) else {
-            XCTFail("\(step): the card's scrolling part or its 读懂 chip is missing")
+        let collapse = app.buttons["card-ai-collapse"]
+        guard viewport.waitForExistence(timeout: 3), collapse.waitForExistence(timeout: 3) else {
+            XCTFail("\(step): the card's scrolling part or the answer's 收起 is missing")
             return
         }
         // The last scroll to the answer is animated.
         var inView = false
-        var frames = (chip: CGRect.zero, viewport: CGRect.zero)
+        var frames = (collapse: CGRect.zero, viewport: CGRect.zero)
         for _ in 0 ..< 15 {
-            frames = (chip.frame, viewport.frame)
-            inView = frames.chip.minY >= frames.viewport.minY - 1
-                && frames.chip.maxY <= frames.viewport.maxY + 1
+            frames = (collapse.frame, viewport.frame)
+            inView = frames.collapse.minY >= frames.viewport.minY - 1
+                && frames.collapse.maxY <= frames.viewport.maxY + 1
             if inView { break }
             Thread.sleep(forTimeInterval: 0.2)
         }
-        print("CARD-AI \(step): 读懂 chip \(frames.chip), scrolling part \(frames.viewport)")
+        print("CARD-AI \(step): 收起 \(frames.collapse), scrolling part \(frames.viewport)")
         XCTAssertTrue(
             inView,
-            "\(step): the 读懂 chip \(frames.chip) is out of the card's view \(frames.viewport)"
+            "\(step): the answer's 收起 \(frames.collapse) is out of the card's view \(frames.viewport)"
         )
     }
 
-    /// The card, the sentence and every chip the card offers, in window
-    /// points, read before 读懂 opens an answer.
+    /// The card and the sentence, and the card's header buttons, in window
+    /// points, read before 读懂这段 opens an answer.
     private struct SideCardLayout {
         var card: CGRect?
         var sentence: CGRect?
-        var chips: [String: CGRect] = [:]
+        var buttons: [String: CGRect] = [:]
     }
 
     /// Measures the card once it holds still (a streamed translation grows
     /// it, and the placement may move it once more). Nothing is judged here.
     private func measureSideCard() -> SideCardLayout {
         var layout = SideCardLayout()
-        _ = app.buttons["card-ai-chip-comprehension"].waitForExistence(timeout: 5)
         let card = app.descendants(matching: .any).matching(identifier: "translation-card-diagnostic").firstMatch
         let sentence = app.descendants(matching: .any).matching(identifier: "translation-source-diagnostic").firstMatch
         if card.waitForExistence(timeout: 5) {
@@ -1866,58 +1918,69 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
         if sentence.waitForExistence(timeout: 5) {
             layout.sentence = sentence.frame
         }
-        let chips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "card-ai-chip-"))
-        for chip in chips.allElementsBoundByIndex where chip.exists {
-            layout.chips[chip.identifier] = chip.frame
+        for label in ["更多翻译操作", "关闭翻译"] {
+            let button = app.buttons[label]
+            if button.waitForExistence(timeout: 3) {
+                layout.buttons[label] = button.frame
+            }
         }
         return layout
     }
 
     /// Beside a vertical column (§4): the sentence runs down the page, so
     /// the text really is vertical; the card is the narrow side card
-    /// (144–220); and its chips wrap onto more than one row within the card
-    /// instead of scrolling sideways. As Android's
-    /// `assertChipsWrapWithinTheCard`, here with every chip the card offers:
-    /// the sample text is Japanese, so 指代 is among them.
+    /// (144–220); and its header keeps 更多 and 关闭 whole inside it, on
+    /// one row.
     private func assertSideCard(_ layout: SideCardLayout, _ step: String) {
         guard let card = layout.card, let sentence = layout.sentence else {
-            XCTFail("\(step): the card or the selection marker was missing before 读懂")
+            XCTFail("\(step): the card or the selection marker was missing before 读懂这段")
             return
         }
-        print("CARD-AI \(step): card \(card), sentence \(sentence), chips \(layout.chips)")
+        print("CARD-AI \(step): card \(card), sentence \(sentence), buttons \(layout.buttons)")
         XCTAssertGreaterThan(
             sentence.height, sentence.width,
             "\(step): the sentence \(sentence) does not run down the page; the text is not vertical"
         )
         XCTAssertLessThanOrEqual(card.width, 221, "\(step): the card \(card) is wider than a side card")
-        let required = ["structure", "comprehension", "literal", "followUp"].map { "card-ai-chip-\($0)" }
-        let missing = required.filter { layout.chips[$0] == nil }
-        XCTAssertTrue(missing.isEmpty, "\(step): the card has no \(missing)")
-        let chips = Array(layout.chips.values)
-        guard !chips.isEmpty else { return }
-        XCTAssertTrue(
-            chips.allSatisfy { $0.width > 0 && $0.height > 0 },
-            "\(step): a chip is not laid out: \(layout.chips)"
-        )
-        let centres = chips.map(\.midY).sorted()
-        let rowGap = (chips.map(\.height).min() ?? 0) / 2
-        let rows = 1 + zip(centres, centres.dropFirst()).filter { $1 - $0 > rowGap }.count
-        print("CARD-AI \(step): \(chips.count) chips on \(rows) rows")
-        XCTAssertGreaterThanOrEqual(
-            rows, 2,
-            "\(step): the chips sit on one row of a card \(card.width) pt wide: \(layout.chips)"
-        )
-        let span = (chips.map(\.maxX).max() ?? 0) - (chips.map(\.minX).min() ?? 0)
-        XCTAssertLessThanOrEqual(
-            span, card.width + 2,
-            "\(step): the chips span \(span) pt, wider than the card (\(card.width) pt)"
-        )
-        for (identifier, chip) in layout.chips {
+        guard let more = layout.buttons["更多翻译操作"], let close = layout.buttons["关闭翻译"] else {
+            XCTFail("\(step): the card's header has no 更多 or 关闭: \(layout.buttons)")
+            return
+        }
+        XCTAssertLessThan(more.midX, close.midX, "\(step): 更多 \(more) is not left of 关闭 \(close)")
+        XCTAssertEqual(more.midY, close.midY, accuracy: 1, "\(step): 更多 and 关闭 are not on one row")
+        for (label, frame) in layout.buttons {
             XCTAssertTrue(
-                chip.minX >= card.minX - 1 && chip.maxX <= card.maxX + 1,
-                "\(step): \(identifier) \(chip) sticks out of the card \(card)"
+                frame.minX >= card.minX - 1 && frame.maxX <= card.maxX + 1,
+                "\(step): \(label) \(frame) sticks out of the card \(card)"
             )
         }
+    }
+
+    /// 2.2.3: the card shows the translation under a header with 更多 and
+    /// 关闭, and nothing else: no AI chips, no favourite or read-aloud
+    /// buttons, no source badge.
+    private func assertCardShowsOnlyTheTranslation(_ step: String) {
+        XCTAssertTrue(app.buttons["更多翻译操作"].waitForExistence(timeout: 5), "\(step): the card has 更多")
+        XCTAssertTrue(app.buttons["关闭翻译"].exists, "\(step): the card has 关闭")
+        let chips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "card-ai-chip-"))
+        XCTAssertEqual(chips.count, 0, "\(step): the card still shows AI chips")
+        for label in ["收藏译文", "取消收藏译文", "朗读当前句段", "加入生词本"] {
+            XCTAssertFalse(app.buttons[label].exists, "\(step): the card still shows \(label) outside 更多")
+        }
+        XCTAssertFalse(
+            app.descendants(matching: .any).matching(identifier: "translation-source-badge").firstMatch.exists,
+            "\(step): the card still shows its source badge"
+        )
+    }
+
+    /// Opens the card's 更多 menu and chooses `title` in it.
+    private func chooseFromCardMenu(_ title: String, _ message: String) {
+        let menu = app.buttons["更多翻译操作"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 5), "\(message): the card has 更多")
+        menu.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let item = app.buttons[title].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 3), message)
+        item.tap()
     }
 
     /// Beside a vertical column the card stays in the window and off the
@@ -2407,7 +2470,10 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
             .firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 3), "the sample book is in the list")
         row.tap() // its middle, where the row is blank
-        XCTAssertTrue(app.staticTexts["已选择 1 本"].waitForExistence(timeout: 3))
+        // The row itself, not 已选择 1 本: with the keyboard up and more books
+        // on the shelf the form can scroll that header out of view.
+        let selected = expectation(for: NSPredicate(format: "isSelected == true"), evaluatedWith: row)
+        wait(for: [selected], timeout: 3)
         attach("batch-organize-tag-only")
         batch.buttons["应用"].tap()
         waitUntilGone(batch, timeout: 5, "应用 closes 批量整理")

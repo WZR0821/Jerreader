@@ -19,6 +19,7 @@ import com.jerreader.shared.translation.TranslationFailure
 import com.jerreader.shared.translation.TranslationService
 import com.jerreader.shared.translation.explainShowingPartials
 import com.jerreader.shared.ui.AIFollowUpEntry
+import com.jerreader.shared.ui.AIReadingLensSheetState
 import com.jerreader.shared.ui.AIResultState
 import com.jerreader.shared.ui.TranslationAIBarState
 import kotlinx.coroutines.CancellationException
@@ -26,6 +27,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -113,6 +115,26 @@ internal class ReaderAIActions(
         if (action == AIReadingAction.FOLLOW_UP) return
         if (current.value.results[action] is AIResultState.Done) return
         start(card, action)
+    }
+
+    /**
+     * Opens the answer of [action] from 更多 › AI 解读 (2.2.3). Unlike
+     * [select], choosing the answer that is already open keeps it open.
+     */
+    fun open(card: Card, action: AIReadingAction) {
+        val shown = current.value
+        if (shown.card == card && shown.selected == action) return
+        select(card, action)
+    }
+
+    /**
+     * 收起 (2.2.3): the open answer closes. One still being written stops and
+     * is asked again next time; a finished one is shown again, not asked again.
+     */
+    fun collapse() {
+        if (current.value.selected == null) return
+        interrupt()
+        current.value = current.value.copy(selected = null)
     }
 
     /** Asks [question] about the card's sentence, after the questions already answered. */
@@ -341,5 +363,178 @@ internal class ReaderAIActions(
         const val QUIET_MESSAGE = "AI 超过 70 秒未返回，请重试或更换 AI 服务。"
         const val TOO_LONG_MESSAGE = "AI 回答超过 3 分钟仍未完成，请重试。"
         const val UNAVAILABLE_MESSAGE = "AI 暂时不可用，请稍后重试。"
+    }
+}
+
+/**
+ * The AI 阅读透镜 sheet of a translation card, as iOS
+ * `requestContextExplanation(lensMode:)`: one passage, asked with one lens at
+ * a time, starting from 读懂这段. Answers are kept per passage and lens for as
+ * long as the reader is open; 重新生成 asks again past them. A request that
+ * has not answered after [timeoutMillis] fails as iOS's watchdog does.
+ *
+ * Like [ReaderAIActions] it runs on [scope]'s thread and moves only the
+ * service call to [dispatcher]; a late answer of an older request is dropped.
+ */
+internal class ReaderLensExplanation(
+    private val scope: CoroutineScope,
+    private val service: () -> TranslationService,
+    /** Whether an AI model or proxy is set up; without one iOS fails before asking. */
+    private val isConfigured: () -> Boolean,
+    private val lensOptions: suspend (AIReadingLensMode) -> ReadingLensOptions,
+    /** The chapter shown in the basis line, or null when there is none to show. */
+    private val chapterTitle: () -> String? = { null },
+    private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val timeoutMillis: Long = TIMEOUT_MILLIS
+) {
+    /** The translated passage and the context that went with its translation. */
+    data class Passage(val text: String, val context: String?, val sourceLanguage: LanguageCode?)
+
+    private data class CacheKey(val passage: Passage, val options: ReadingLensOptions, val service: Any)
+
+    private val current = MutableStateFlow<AIReadingLensSheetState?>(null)
+
+    /** What the sheet shows; null while it is closed. */
+    val state: StateFlow<AIReadingLensSheetState?> = current.asStateFlow()
+
+    private var passage: Passage? = null
+    private var running: Job? = null
+    private var watchdog: Job? = null
+    private var generation = 0L
+    private val cache = mutableMapOf<CacheKey, String>()
+
+    /** 更多 › AI 阅读透镜: the sheet opens on [mode], 读懂这段 as on iOS. */
+    fun open(passage: Passage, mode: AIReadingLensMode = AIReadingLensMode.COMPREHENSION) {
+        this.passage = passage
+        request(mode, ignoreCache = false)
+    }
+
+    /** A lens capsule: the same passage, another question. */
+    fun select(mode: AIReadingLensMode) {
+        if (passage == null) return
+        request(mode, ignoreCache = false)
+    }
+
+    /** 重新生成 asks the shown lens again, past its kept answer. */
+    fun retry() {
+        val mode = current.value?.mode ?: return
+        request(mode, ignoreCache = true)
+    }
+
+    /** The sheet went away: the request stops and its answer is dropped. */
+    fun dismiss() {
+        cancel()
+        generation += 1
+        passage = null
+        current.value = null
+    }
+
+    private fun cancel() {
+        running?.cancel()
+        running = null
+        watchdog?.cancel()
+        watchdog = null
+    }
+
+    private fun request(mode: AIReadingLensMode, ignoreCache: Boolean) {
+        cancel()
+        val id = ++generation
+        val asked = passage
+        if (asked == null || asked.text.isBlank()) {
+            current.value = AIReadingLensSheetState.Failure(id, null, INVALID_SELECTION_MESSAGE, canRetry = false)
+            return
+        }
+        val explainer = service() as? ContextExplanationService
+        if (explainer == null || !isConfigured()) {
+            current.value = AIReadingLensSheetState.Failure(id, null, CONFIGURATION_MISSING_MESSAGE, canRetry = false)
+            return
+        }
+        current.value = AIReadingLensSheetState.Loading(id, mode, asked.text)
+        fun isWaiting() = (current.value as? AIReadingLensSheetState.Loading)?.id == id
+        watchdog = scope.launch {
+            delay(timeoutMillis)
+            if (!isWaiting()) return@launch
+            running?.cancel()
+            running = null
+            current.value = AIReadingLensSheetState.Failure(id, mode, TIMED_OUT_MESSAGE, canRetry = true)
+        }
+        running = scope.launch {
+            val outcome = try {
+                val options = lensOptions(mode)
+                val key = CacheKey(asked, options, explainer)
+                val explanation = cache[key].takeUnless { ignoreCache } ?: withContext(dispatcher) {
+                    explainer.explain(
+                        ContextExplanationRequest(
+                            focusedText = asked.text,
+                            contextText = asked.context,
+                            sourceLanguage = asked.sourceLanguage,
+                            lens = options
+                        )
+                    )
+                }.explanation.trim()
+                if (explanation.isEmpty()) {
+                    AIReadingLensSheetState.Failure(id, mode, EMPTY_RESPONSE_MESSAGE, canRetry = true)
+                } else {
+                    cache[key] = explanation
+                    AIReadingLensSheetState.Success(
+                        id = id,
+                        mode = mode,
+                        focusedText = asked.text,
+                        explanation = explanation,
+                        basis = basis(options, contextSent = !asked.context.isNullOrBlank(), chapter = chapterTitle())
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                failure(id, mode, error)
+            }
+            if (!isWaiting()) return@launch
+            watchdog?.cancel()
+            watchdog = null
+            running = null
+            current.value = outcome
+        }
+    }
+
+    /** iOS `contextExplanationError(for:)` in the words of the Android services. */
+    private fun failure(id: Long, mode: AIReadingLensMode, error: Exception): AIReadingLensSheetState.Failure = when {
+        error is TranslationFailure.ConfigurationMissing ->
+            AIReadingLensSheetState.Failure(id, null, CONFIGURATION_MISSING_MESSAGE, canRetry = false)
+        error is TranslationFailure.AIModelNotReady ->
+            AIReadingLensSheetState.Failure(id, null, error.message ?: CONFIGURATION_MISSING_MESSAGE, canRetry = false)
+        error is TranslationFailure.InvalidConfiguration ->
+            AIReadingLensSheetState.Failure(id, mode, CONFIGURATION_INVALID_MESSAGE, canRetry = false)
+        // A ChatGPT plan out of quota, signed out or refused: asking again cannot help.
+        ChatGPTPlanMessages.isStop(error) ->
+            AIReadingLensSheetState.Failure(id, mode, error.message ?: UNAVAILABLE_MESSAGE, canRetry = false)
+        error is TranslationFailure.EmptyInput || error is TranslationFailure.TextTooLong ||
+            error is TranslationFailure.UnsupportedLanguage ->
+            AIReadingLensSheetState.Failure(id, mode, INVALID_SELECTION_MESSAGE, canRetry = false)
+        error is TranslationFailure.ProviderRejected && error.detail.isNotBlank() ->
+            AIReadingLensSheetState.Failure(id, mode, error.detail, canRetry = true)
+        error is AIStreamTimeoutException ->
+            AIReadingLensSheetState.Failure(id, mode, TIMED_OUT_MESSAGE, canRetry = true)
+        else -> AIReadingLensSheetState.Failure(id, mode, UNAVAILABLE_MESSAGE, canRetry = true)
+    }
+
+    companion object {
+        /** iOS `contextExplanationRequestTimeout`. */
+        const val TIMEOUT_MILLIS = 70_000L
+        const val CONFIGURATION_MISSING_MESSAGE = "请先在设置中设置 AI 大模型或 AI 代理。Android 本机翻译不提供句子结构分析。"
+        const val CONFIGURATION_INVALID_MESSAGE = "AI 语法分析配置无效，请检查 HTTPS 地址和模型名称。"
+        const val EMPTY_RESPONSE_MESSAGE = "AI 服务已返回，但没有可显示的语法分析。请重新生成。"
+        const val TIMED_OUT_MESSAGE = "AI 语法分析等待超时，没有继续占用请求。请检查网络后重试。"
+        const val UNAVAILABLE_MESSAGE = "暂时无法生成语法分析，请检查网络或稍后重试。"
+        const val INVALID_SELECTION_MESSAGE = "当前没有可以分析的句子。"
+
+        /** iOS `readingLensBasis(for:)`. */
+        fun basis(options: ReadingLensOptions, contextSent: Boolean, chapter: String?): String = buildList {
+            add(if (contextSent) "依据：当前选区 + 有限前后文" else "依据：当前选区")
+            chapter?.takeIf(String::isNotBlank)?.let(::add)
+            add("${options.companionMode.title}伴读")
+            add(options.assistLevel.title)
+            add("防剧透")
+        }.joinToString(" · ")
     }
 }

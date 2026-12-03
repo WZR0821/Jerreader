@@ -503,6 +503,39 @@ final class ReaderServicesTests: XCTestCase {
         XCTAssertEqual(tagged.language, .japanese)
     }
 
+    func testComicVisionResponsesSkipsReasoningItems() throws {
+        let json = """
+        {
+          "output": [
+            {"type": "reasoning", "content": [{"type": "reasoning_text", "text": "thinking..."}]},
+            {"type": "message", "content": [{"type": "output_text", "text": "{\\"source\\":\\"はあ\\",\\"translation\\":\\"唉\\",\\"note\\":\\"\\"}"}]}
+          ]
+        }
+        """
+        let data = try XCTUnwrap(json.data(using: .utf8))
+        let text = ComicVisionAIService.answerText(from: data, style: .responses)
+        let answer = text.flatMap(ComicVisionAIService.parse)
+        XCTAssertEqual(answer?.source, "はあ")
+        XCTAssertEqual(answer?.translation, "唉")
+    }
+
+    func testComicBookStateStoreBacksUpCorruptFileInsteadOfSilentlyOverwriting() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("comic-state-corrupt-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bookID = UUID()
+        let stateDir = root.appendingPathComponent("ComicState", isDirectory: true)
+        try FileManager.default.createDirectory(at: stateDir, withIntermediateDirectories: true)
+        let fileURL = stateDir.appendingPathComponent("\(bookID.uuidString.lowercased()).json")
+        try Data("{corrupt-json".utf8).write(to: fileURL)
+
+        let store = ComicBookStateStore(rootDirectoryURL: root)
+        let recovered = store.state(for: bookID)
+        XCTAssertFalse(recovered.hasLearnedChanges)
+        let backupURL = fileURL.appendingPathExtension("corrupt")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: backupURL.path))
+    }
+
     func testLongParagraphTranslationPrefersExpandedMaximumViewport() {
         XCTAssertTrue(
             ReaderTranslationViewportPolicy.prefersExpandedMaximumHeight(
@@ -702,6 +735,12 @@ final class ReaderServicesTests: XCTestCase {
         XCTAssertNil(
             ReaderVocabularyCandidate.term(
                 from: "これは文です。",
+                language: .japanese
+            )
+        )
+        XCTAssertNil(
+            ReaderVocabularyCandidate.term(
+                from: "日本の医療を背負っていくのは君達です",
                 language: .japanese
             )
         )

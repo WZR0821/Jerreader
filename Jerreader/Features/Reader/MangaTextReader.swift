@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import OSLog
 @preconcurrency import Vision
 import VisionKit
 
@@ -19,6 +20,64 @@ struct MangaReadBlock: Equatable, Sendable {
     /// from: the book's, or for a book without a language tag the one the
     /// reading itself points to (`MangaTextLanguage.resolved`).
     let language: MangaTextLanguage
+    /// The block's lines (columns for vertical text) in reading order, in
+    /// the same coordinates; empty when the geometry is unknown (a window
+    /// read around the finger). What is highlighted (2.2.3).
+    var lines: [MangaReadLine] = []
+    /// Only part of the block was read: a manual box whose reading covers
+    /// too few of the lines found in it. The card says so (2.2.3).
+    var isPartial = false
+
+    /// What the page highlights: the text's own lines, or its glyph box.
+    var highlightRects: [CGRect] {
+        lines.isEmpty ? [textBounds] : lines.map(\.bounds)
+    }
+
+    /// The union of `highlightRects`.
+    var highlightBounds: CGRect {
+        let rects = highlightRects
+        return rects.dropFirst().reduce(rects[0]) { $0.union($1) }
+    }
+}
+
+/// One line of a read block (a column for vertical text), 0…1 of the page.
+struct MangaReadLine: Equatable, Sendable {
+    let bounds: CGRect
+}
+
+/// What a long press can select in a block (2.2.3 §7): its pieces in
+/// reading order, words for English rows and lines (columns) otherwise, in
+/// unit coordinates of the page, and the one under the finger. Selections
+/// snap to whole pieces; there is no character-level selection.
+struct MangaSelectionTarget: Equatable, Sendable {
+    enum Granularity: Equatable, Sendable { case word, line }
+
+    /// The block the pieces belong to, located but not read (text "").
+    let block: MangaReadBlock
+    let segments: [CGRect]
+    let index: Int
+    let granularity: Granularity
+
+    /// The union of the pieces `range` covers.
+    func bounds(of range: ClosedRange<Int>) -> CGRect {
+        segments[range].dropFirst().reduce(segments[range.lowerBound]) { $0.union($1) }
+    }
+
+    /// The piece nearest a unit point, for a handle being dragged.
+    func nearestSegment(to point: CGPoint) -> Int {
+        var best = index
+        var bestDistance = CGFloat.infinity
+        for (offset, rect) in segments.enumerated() {
+            let dx = max(0, max(rect.minX - point.x, point.x - rect.maxX))
+            let dy = max(0, max(rect.minY - point.y, point.y - rect.maxY))
+            let distance = dx * dx + dy * dy
+            if distance < bestDistance {
+                bestDistance = distance
+                best = offset
+            }
+        }
+        return best
+    }
 }
 
 enum MangaReadOutcome: Equatable, Sendable {
@@ -42,11 +101,11 @@ protocol MangaTextRecognizer: Sendable {
 /// The system's Live Text (VisionKit): reads vertical Japanese, which
 /// `VNRecognizeTextRequest` does not, but gives neither confidence nor boxes,
 /// so every crop is judged by `MangaTextPolicy.isPlausible`. Reuses one
-/// `ImageAnalyzer` and falls back to Vision if Live Text returns nothing.
+/// `ImageAnalyzer`; falling back to Vision happens at the reader level with
+/// horizontal restacked crops instead of passing raw vertical crops to Vision.
 final class LiveTextMangaRecognizer: MangaTextRecognizer, @unchecked Sendable {
     let readsVerticalText = true
     private let analyzer = ImageAnalyzer()
-    private let fallback = VisionMangaRecognizer()
 
     func transcript(of image: CGImage, language: MangaTextLanguage) async -> String? {
         var configuration = ImageAnalyzer.Configuration([.text])
@@ -58,7 +117,7 @@ final class LiveTextMangaRecognizer: MangaTextRecognizer, @unchecked Sendable {
         ), !analysis.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return analysis.transcript
         }
-        return await fallback.transcript(of: image, language: language)
+        return nil
     }
 }
 
@@ -122,6 +181,9 @@ actor MangaPageTextReader {
     private struct Reading {
         let text: String
         let language: MangaTextLanguage
+        /// `MangaTextPolicy.completeness` of the reading against its block.
+        var completeness: Double = 1
+        var isPartial = false
     }
 
     /// What the page is read with before there is any text: furigana,
@@ -134,6 +196,14 @@ actor MangaPageTextReader {
     private let recognizer: any MangaTextRecognizer
     private var pages: [Int: PageState] = [:]
     private var recency: [Int] = []
+    /// Page analyses under way, so a tap and the page scan preparing the
+    /// same page share one (2.2.3 §4).
+    private var preparing: [Int: Task<MangaPageAnalysis?, Never>] = [:]
+    /// What a tap read on a page before the page itself was analysed (the
+    /// window around the finger, `quickRead`), kept in page coordinates and
+    /// handed to the page once it is.
+    private var early: [Int: (readings: [ReadingKey: Reading], blocks: [MangaReadBlock])] = [:]
+    nonisolated static let log = Logger(subsystem: "com.jerreader.app", category: "ComicRead")
 
     init(bookLanguage: String?, recognizer: any MangaTextRecognizer = MangaRecognizers.preferred()) {
         let tag = bookLanguage.flatMap { $0.isEmpty ? nil : $0 }
@@ -147,18 +217,39 @@ actor MangaPageTextReader {
         MangaTextLanguage.resolved(bookLanguage: bookLanguage, recognized: transcript)
     }
 
-    /// Labels a page once; later calls for the same page are free.
-    func prepare(page: Int, image: CGImage) {
+    /// Labels a page once; later calls for the same page are free, and a
+    /// call while it is being labelled waits for that one (2.2.3: the work
+    /// runs off the actor, so a tap is not held up behind it).
+    func prepare(page: Int, image: CGImage) async {
         if pages[page] != nil {
             touch(page)
             return
         }
-        guard let gray = Self.grayImage(from: image, maximumSide: Self.maximumAnalysisSide) else { return }
-        pages[page] = PageState(analysis: MangaPageAnalysis(image: gray))
+        if let running = preparing[page] {
+            _ = await running.value
+            return
+        }
+        let started = Date()
+        let task = Task.detached(priority: .userInitiated) { () -> MangaPageAnalysis? in
+            guard let gray = Self.grayImage(from: image, maximumSide: Self.maximumAnalysisSide) else { return nil }
+            return MangaPageAnalysis(image: gray)
+        }
+        preparing[page] = task
+        let analysis = await task.value
+        preparing[page] = nil
+        guard let analysis, pages[page] == nil else { return }
+        var state = PageState(analysis: analysis)
+        if let held = early.removeValue(forKey: page) {
+            state.readings.merge(held.readings) { current, _ in current }
+            state.blocks.append(contentsOf: held.blocks)
+        }
+        pages[page] = state
+        Self.log.debug("page \(page) analysed in \(Int(Date().timeIntervalSince(started) * 1_000)) ms, \(analysis.image.width)x\(analysis.image.height)")
         touch(page)
         while recency.count > Self.cachedPageCount, let oldest = recency.first {
             recency.removeFirst()
             pages[oldest] = nil
+            early[oldest] = nil
         }
     }
 
@@ -171,12 +262,25 @@ actor MangaPageTextReader {
         recency.append(page)
     }
 
-    /// Reads what is under a tap at a unit point of the page.
-    func read(page: Int, at point: CGPoint) async -> MangaReadOutcome {
-        guard let state = pages[page] else { return .nothing }
-        let analysis = state.analysis
-        let x = Int(point.x * CGFloat(analysis.width))
-        let y = Int(point.y * CGFloat(analysis.height))
+    /// A block located by geometry, ready to read: the analysis it was found
+    /// in, the tap in that analysis, and where that analysis sits on the page.
+    private struct LocatedTarget {
+        let location: MangaTextLocation
+        let analysis: MangaPageAnalysis
+        let tap: (x: Int, y: Int)?
+        let offset: (x: Int, y: Int)
+    }
+
+    private enum TapTarget {
+        case located(LocatedTarget)
+        /// Dark surroundings with no blobs: the square around the finger.
+        case darkWindow
+        case nothing
+    }
+
+    /// Where the text under a tap is, by geometry alone.
+    private func tapTarget(page: Int, x: Int, y: Int) -> TapTarget {
+        guard let analysis = pages[page]?.analysis else { return .nothing }
         let dark = MangaTextLocator.isDark(analysis.image, x: x, y: y)
         let target = dark ? invertedAnalysis(page: page) ?? analysis : analysis
         let outcome = MangaTextLocator.locate(
@@ -187,14 +291,66 @@ actor MangaPageTextReader {
             detectsFurigana: language.detectsFurigana,
             allowsVertical: language.supportsVerticalText
         )
-        switch outcome {
-        case let .text(location):
-            return await read(location, in: target, page: page, tap: (x, y))
+        if case let .text(location) = outcome {
+            return .located(LocatedTarget(location: location, analysis: target, tap: (x, y), offset: (0, 0)))
+        }
+        // Coloured/shaded caption boxes (e.g. orange narration boxes in colour comics)
+        // sit below page white but hold dark lettering; locally stretch and retry once.
+        if !dark,
+           let local = MangaTextLocator.coloredBoxAnalysis(
+               analysis.image, x: x, y: y, whiteThreshold: analysis.whiteThreshold
+           ),
+           case let .text(localLocation) = MangaTextLocator.locate(
+               in: local.analysis,
+               x: local.tapX,
+               y: local.tapY,
+               isInverted: false,
+               detectsFurigana: language.detectsFurigana,
+               allowsVertical: language.supportsVerticalText
+           )
+        {
+            return .located(LocatedTarget(
+                location: localLocation,
+                analysis: local.analysis,
+                tap: (local.tapX, local.tapY),
+                offset: (local.offsetX, local.offsetY)
+            ))
+        }
+        return dark ? .darkWindow : .nothing
+    }
+
+    /// The block under a tap as geometry finds it, nothing read (its text
+    /// is empty): shown while the recognizer runs. Nil when nothing there
+    /// looks like text, or the page is not prepared.
+    func locatedBlock(page: Int, at point: CGPoint) -> MangaReadBlock? {
+        guard let analysis = pages[page]?.analysis else { return nil }
+        let x = Int(point.x * CGFloat(analysis.width))
+        let y = Int(point.y * CGFloat(analysis.height))
+        guard case let .located(target) = tapTarget(page: page, x: x, y: y) else { return nil }
+        return block(text: "", isSoundEffect: false, language: language, target: target)
+    }
+
+    /// The ink inside a dragged rectangle as geometry finds it, nothing read.
+    func locatedBlock(page: Int, in rect: CGRect) -> MangaReadBlock? {
+        guard let target = manualTarget(page: page, in: rect) else { return nil }
+        return block(text: "", isSoundEffect: false, language: language, target: target)
+    }
+
+    /// Reads what is under a tap at a unit point of the page.
+    func read(page: Int, at point: CGPoint) async -> MangaReadOutcome {
+        guard let state = pages[page] else { return .nothing }
+        let analysis = state.analysis
+        let x = Int(point.x * CGFloat(analysis.width))
+        let y = Int(point.y * CGFloat(analysis.height))
+        switch tapTarget(page: page, x: x, y: y) {
+        case let .located(target):
+            return await read(target.location, in: target.analysis, page: page, tap: target.tap, offset: target.offset)
         case .nothing:
+            return .nothing
+        case .darkWindow:
             // White lettering on black may not separate into blobs at all:
             // the square around the finger is still worth one reading.
-            guard dark,
-                  let window = MangaTextCrops.window(
+            guard let window = MangaTextCrops.window(
                       analysis.image, x: x, y: y,
                       half: max(analysis.scaled(MangaTextRules.windowCropHalf), 24)
                   ),
@@ -221,17 +377,33 @@ actor MangaPageTextReader {
         }
     }
 
-    /// Reads the ink inside a rectangle the reader dragged (unit coordinates).
-    func read(page: Int, in rect: CGRect) async -> MangaReadOutcome {
-        guard let state = pages[page] else { return .nothing }
-        let analysis = state.analysis
-        let pixelRect = MangaPixelRect(
+    private func manualPixelRect(_ rect: CGRect, _ analysis: MangaPageAnalysis) -> MangaPixelRect {
+        MangaPixelRect(
             minX: Int(rect.minX * CGFloat(analysis.width)),
             minY: Int(rect.minY * CGFloat(analysis.height)),
             maxX: Int(rect.maxX * CGFloat(analysis.width)),
             maxY: Int(rect.maxY * CGFloat(analysis.height))
         )
+    }
+
+    /// The ink inside a dragged rectangle, located.
+    private func manualTarget(page: Int, in rect: CGRect) -> LocatedTarget? {
+        guard let analysis = pages[page]?.analysis else { return nil }
+        let pixelRect = manualPixelRect(rect, analysis)
         let dark = analysis.image.meanValue(in: pixelRect) < MangaTextRules.darkMean
+        // A box over a coloured caption: stretched locally first (2.2.3).
+        if !dark {
+            guard let manual = MangaTextLocator.manualTarget(
+                in: analysis,
+                rect: pixelRect,
+                detectsFurigana: language.detectsFurigana,
+                allowsVertical: language.supportsVerticalText
+            ) else { return nil }
+            return LocatedTarget(
+                location: manual.location, analysis: manual.analysis, tap: nil,
+                offset: (manual.offsetX, manual.offsetY)
+            )
+        }
         let target = dark ? invertedAnalysis(page: page) ?? analysis : analysis
         guard let location = MangaTextLocator.manualSelection(
             in: target,
@@ -239,10 +411,229 @@ actor MangaPageTextReader {
             isInverted: dark,
             detectsFurigana: language.detectsFurigana,
             allowsVertical: language.supportsVerticalText
-        ) else {
-            return .unreadable(bounds: unitRect(pixelRect, analysis), source: .manual)
+        ) else { return nil }
+        return LocatedTarget(location: location, analysis: target, tap: nil, offset: (0, 0))
+    }
+
+    /// Reads the ink inside a rectangle the reader dragged (unit coordinates).
+    func read(page: Int, in rect: CGRect) async -> MangaReadOutcome {
+        guard let state = pages[page] else { return .nothing }
+        guard let target = manualTarget(page: page, in: rect) else {
+            return .unreadable(bounds: unitRect(manualPixelRect(rect, state.analysis), state.analysis), source: .manual)
         }
-        return await read(location, in: target, page: page, tap: nil)
+        return await read(target.location, in: target.analysis, page: page, tap: nil, offset: target.offset)
+    }
+
+    // MARK: - A tap before the page is analysed (2.2.3 §4)
+
+    /// The window around the finger, as shares of the page's width and
+    /// height on each side.
+    static let quickWindowHalfWidth = 0.24
+    static let quickWindowHalfHeight = 0.17
+
+    private struct QuickWindow: Sendable {
+        let location: MangaTextLocation
+        let analysis: MangaPageAnalysis
+        let tap: (x: Int, y: Int)
+        let offset: (x: Int, y: Int)
+    }
+
+    /// A tap on a page not analysed yet: the area around the finger is
+    /// analysed alone, and a balloon found whole inside it is read at once,
+    /// in page coordinates, its reading kept for the page. Nil when that is
+    /// not conclusive (dark there, no balloon, or one the window cuts): the
+    /// caller then analyses the whole page and reads as usual. `onLocated`
+    /// gets the balloon as geometry found it, nothing read, before the
+    /// recognizer runs, as `locatedBlock` does on an analysed page, so the
+    /// caller can show where it is reading.
+    func quickRead(
+        page: Int,
+        image: CGImage,
+        at point: CGPoint,
+        onLocated: (@Sendable (MangaReadBlock) async -> Void)? = nil
+    ) async -> MangaReadOutcome? {
+        guard pages[page] == nil else { return nil }
+        let language = language
+        let started = Date()
+        let window = await Task.detached(priority: .userInitiated) { () -> QuickWindow? in
+            Self.quickWindow(image: image, point: point, language: language)
+        }.value
+        Self.log.debug("page \(page) quick window \(window == nil ? "inconclusive" : "found a balloon", privacy: .public) in \(Int(Date().timeIntervalSince(started) * 1_000)) ms")
+        guard let window, !Task.isCancelled, pages[page] == nil else { return nil }
+        if let onLocated {
+            let target = LocatedTarget(location: window.location, analysis: window.analysis, tap: window.tap, offset: window.offset)
+            await onLocated(block(text: "", isSoundEffect: false, language: language, target: target))
+            guard !Task.isCancelled, pages[page] == nil else { return nil }
+        }
+        return await read(window.location, in: window.analysis, page: page, tap: window.tap, offset: window.offset)
+    }
+
+    private nonisolated static func quickWindow(
+        image: CGImage,
+        point: CGPoint,
+        language: MangaTextLanguage
+    ) -> QuickWindow? {
+        guard let gray = grayImage(from: image, maximumSide: maximumAnalysisSide) else { return nil }
+        let x = Int(point.x * CGFloat(gray.width))
+        let y = Int(point.y * CGFloat(gray.height))
+        guard x >= 0, y >= 0, x < gray.width, y < gray.height,
+              !MangaTextLocator.isDark(gray, x: x, y: y)
+        else { return nil }
+        let halfWidth = max(Int(Double(gray.width) * quickWindowHalfWidth), 60)
+        let halfHeight = max(Int(Double(gray.height) * quickWindowHalfHeight), 60)
+        let x0 = max(x - halfWidth, 0)
+        let y0 = max(y - halfHeight, 0)
+        let x1 = min(x + halfWidth, gray.width - 1)
+        let y1 = min(y + halfHeight, gray.height - 1)
+        let width = x1 - x0 + 1
+        let height = y1 - y0 + 1
+        // A window about as large as the page saves nothing.
+        guard width * height * 2 < gray.width * gray.height else { return nil }
+        var pixels = [UInt8](repeating: 255, count: width * height)
+        for row in 0 ..< height {
+            let source = (y0 + row) * gray.width + x0
+            for column in 0 ..< width {
+                pixels[row * width + column] = gray.pixels[source + column]
+            }
+        }
+        let analysis = MangaPageAnalysis(
+            image: MangaGrayImage(width: width, height: height, pixels: pixels),
+            pageWidth: gray.width,
+            pageHeight: gray.height
+        )
+        guard case let .text(location) = MangaTextLocator.locate(
+            in: analysis,
+            x: x - x0,
+            y: y - y0,
+            isInverted: false,
+            detectsFurigana: language.detectsFurigana,
+            allowsVertical: language.supportsVerticalText
+        ), location.source == .enclosed else { return nil }
+        // Whole inside the window, unless the window's edge is the page's.
+        let bounds = location.bounds
+        let margin = 2
+        if bounds.minX <= margin && x0 > 0 { return nil }
+        if bounds.minY <= margin && y0 > 0 { return nil }
+        if bounds.maxX >= width - 1 - margin && x1 < gray.width - 1 { return nil }
+        if bounds.maxY >= height - 1 - margin && y1 < gray.height - 1 { return nil }
+        return QuickWindow(location: location, analysis: analysis, tap: (x - x0, y - y0), offset: (x0, y0))
+    }
+
+    // MARK: - Selecting words or lines (2.2.3 §7)
+
+    /// What a long press at a unit point can select; nil when no located
+    /// text is within a glyph of it (the press then drags a free box).
+    func selectionTarget(page: Int, at point: CGPoint) -> MangaSelectionTarget? {
+        guard let analysis = pages[page]?.analysis else { return nil }
+        let x = Int(point.x * CGFloat(analysis.width))
+        let y = Int(point.y * CGFloat(analysis.height))
+        guard case let .located(target) = tapTarget(page: page, x: x, y: y),
+              let tap = target.tap
+        else { return nil }
+        let pieces = selectionPieces(target)
+        guard let index = MangaTextLocator.segmentIndex(
+            pieces.segments,
+            x: tap.x,
+            y: tap.y,
+            reach: max(target.location.layout.glyphSize, 8)
+        ) else { return nil }
+        return MangaSelectionTarget(
+            block: block(text: "", isSoundEffect: false, language: language, target: target),
+            segments: pieces.segments.map { unitRect(offsetRect($0.rect, by: target.offset), target.analysis) },
+            index: index,
+            granularity: pieces.latin ? .word : .line
+        )
+    }
+
+    private func selectionPieces(_ target: LocatedTarget) -> (segments: [MangaTextLine], latin: Bool) {
+        let latin = language == .english && !target.location.layout.isVertical
+        return (MangaTextLocator.selectionSegments(target.analysis, location: target.location, latin: latin), latin)
+    }
+
+    /// Reads the pieces `range` of the selection a long press found at
+    /// `anchor`: only those pieces are cropped and read. The result is not
+    /// kept as one of the page's blocks.
+    func readSelection(page: Int, anchor: CGPoint, range: ClosedRange<Int>) async -> MangaReadOutcome {
+        guard let pageAnalysis = pages[page]?.analysis else { return .nothing }
+        let x = Int(anchor.x * CGFloat(pageAnalysis.width))
+        let y = Int(anchor.y * CGFloat(pageAnalysis.height))
+        guard case let .located(target) = tapTarget(page: page, x: x, y: y) else { return .nothing }
+        let location = target.location
+        let analysis = target.analysis
+        let segments = selectionPieces(target).segments
+        guard range.lowerBound >= 0, range.upperBound < segments.count else { return .nothing }
+        let chosen = Array(segments[range])
+        let ids = chosen.flatMap(\.glyphIDs).sorted()
+        guard let union = analysis.bounds(of: ids) else { return .nothing }
+        let pageRect = offsetRect(union, by: target.offset)
+        let unitBounds = unitRect(pageRect, analysis)
+        let key = ReadingKey(rect: pageRect, isInverted: location.isInverted)
+        var reading = pages[page]?.readings[key]
+        if reading == nil {
+            let layout = location.layout
+            let factor = MangaTextCrops.readingFactor(glyphSize: layout.glyphSize)
+            let verticalCjk = language.supportsVerticalText && layout.isVertical
+            let restacked = MangaTextLocation(
+                source: .manual,
+                bounds: union,
+                textBounds: union,
+                layout: MangaGlyphLayout(
+                    glyphSize: layout.glyphSize,
+                    isVertical: layout.isVertical,
+                    lineCenters: chosen.map { Double($0.rect.minX + $0.rect.maxX) / 2 },
+                    furiganaIDs: []
+                ),
+                inkIDs: ids,
+                region: nil,
+                isInverted: location.isInverted
+            )
+            func glyphs() -> CGImage? {
+                MangaTextCrops.glyphsOnly(analysis, ids: ids).flatMap { Self.cgImage(from: $0, factor: factor) }
+            }
+            func stacked() -> CGImage? {
+                MangaTextCrops.restackedVertical(analysis, location: restacked).flatMap { Self.cgImage(from: $0, factor: factor) }
+            }
+            var found = Reading(text: "", language: language, completeness: 0)
+            let tries: [(any MangaTextRecognizer, () -> CGImage?)] = verticalCjk && !recognizer.readsVerticalText
+                ? [(recognizer, stacked), (recognizer, glyphs)]
+                : verticalCjk
+                    ? [(recognizer, glyphs), (VisionMangaRecognizer(), stacked)]
+                    : [(recognizer, glyphs)]
+            for (reader, crop) in tries {
+                if Task.isCancelled { return .nothing }
+                guard let image = crop() else { continue }
+                let raw = await reader.transcript(of: image, language: language) ?? ""
+                let readLanguage = readingLanguage(for: raw)
+                let text = MangaTextPolicy.tidy(raw, language: readLanguage)
+                if plausible(text, freeText: true, language: readLanguage) {
+                    found = Reading(text: text, language: readLanguage)
+                    break
+                }
+            }
+            guard !Task.isCancelled else { return .nothing }
+            store(found, for: key, page: page)
+            reading = found
+        }
+        guard let reading, !reading.text.isEmpty else {
+            return .unreadable(bounds: unitBounds, source: .manual)
+        }
+        return .found(MangaReadBlock(
+            text: reading.text,
+            source: .manual,
+            isSoundEffect: false,
+            bounds: unitBounds,
+            textBounds: unitBounds,
+            isVertical: location.layout.isVertical,
+            language: reading.language,
+            lines: chosen.map { MangaReadLine(bounds: unitRect(offsetRect($0.rect, by: target.offset), analysis)) }
+        ))
+    }
+
+    /// The reading of the block a selection was made in, when the page has
+    /// read it: the selection's context for translation.
+    func knownText(page: Int, blockBounds: CGRect) -> String? {
+        let target = ComicUnitRect(blockBounds)
+        return pages[page]?.blocks.first { target.matches($0.bounds) }?.text
     }
 
     /// Reads every balloon and caption box of the page, so a tap on one is
@@ -261,9 +652,12 @@ actor MangaPageTextReader {
         ).map { unitRect($0.bounds, analysis) }
     }
 
-    func scanEnclosedText(page: Int) async -> [MangaReadBlock] {
+    func scanEnclosedText(
+        page: Int,
+        excluding isNotText: @Sendable (CGRect) -> Bool = { _ in false }
+    ) async -> [MangaReadBlock] {
         guard let state = pages[page] else { return [] }
-        guard !state.didScanEnclosed else { return state.blocks }
+        guard !state.didScanEnclosed else { return state.blocks.filter { !isNotText($0.bounds) } }
         let analysis = state.analysis
         let locations = MangaTextLocator.enclosedRegions(
             in: analysis,
@@ -271,13 +665,15 @@ actor MangaPageTextReader {
             allowsVertical: language.supportsVerticalText
         )
         for location in locations {
-            if Task.isCancelled { return pages[page]?.blocks ?? [] }
+            if Task.isCancelled { return pages[page]?.blocks.filter { !isNotText($0.bounds) } ?? [] }
+            let unit = unitRect(location.bounds, analysis)
+            if isNotText(unit) { continue }
             _ = await read(location, in: analysis, page: page, tap: nil)
         }
         if !Task.isCancelled {
             pages[page]?.didScanEnclosed = true
         }
-        return pages[page]?.blocks ?? []
+        return pages[page]?.blocks.filter { !isNotText($0.bounds) } ?? []
     }
 
     /// The blocks read so far on a page.
@@ -286,8 +682,13 @@ actor MangaPageTextReader {
     }
 
     /// The block with its neighbours in reading order, as translation context.
-    func context(page: Int, for block: MangaReadBlock, rightToLeft: Bool) -> String? {
-        var blocks = pages[page]?.blocks.filter { !$0.isSoundEffect } ?? []
+    func context(
+        page: Int,
+        for block: MangaReadBlock,
+        rightToLeft: Bool,
+        excluding isNotText: @Sendable (CGRect) -> Bool = { _ in false }
+    ) -> String? {
+        var blocks = pages[page]?.blocks.filter { !$0.isSoundEffect && !isNotText($0.bounds) } ?? []
         if !blocks.contains(where: { $0.bounds == block.bounds }) {
             blocks.append(block)
         }
@@ -302,15 +703,18 @@ actor MangaPageTextReader {
     /// Replaces the reading of a block with the reader's correction.
     func correct(page: Int, block: MangaReadBlock, text: String) {
         guard var state = pages[page] else { return }
-        if let index = state.blocks.firstIndex(where: { $0.bounds == block.bounds }) {
+        let target = ComicUnitRect(block.bounds)
+        let correctedLanguage = readingLanguage(for: text)
+        if let index = state.blocks.firstIndex(where: { target.matches($0.bounds) }) {
             state.blocks[index] = MangaReadBlock(
                 text: text,
                 source: block.source,
-                isSoundEffect: block.isSoundEffect,
-                bounds: block.bounds,
-                textBounds: block.textBounds,
-                isVertical: block.isVertical,
-                language: block.language
+                isSoundEffect: false,
+                bounds: state.blocks[index].bounds,
+                textBounds: state.blocks[index].textBounds,
+                isVertical: state.blocks[index].isVertical,
+                language: correctedLanguage,
+                lines: state.blocks[index].lines
             )
         }
         pages[page] = state
@@ -318,7 +722,8 @@ actor MangaPageTextReader {
 
     /// Forgets a block the reader said is not text.
     func forget(page: Int, bounds: CGRect) {
-        pages[page]?.blocks.removeAll { $0.bounds == bounds }
+        let target = ComicUnitRect(bounds)
+        pages[page]?.blocks.removeAll { target.matches($0.bounds) }
     }
 
     // MARK: - Reading one located block
@@ -327,37 +732,93 @@ actor MangaPageTextReader {
         _ location: MangaTextLocation,
         in analysis: MangaPageAnalysis,
         page: Int,
-        tap: (x: Int, y: Int)?
+        tap: (x: Int, y: Int)?,
+        offset: (x: Int, y: Int) = (0, 0)
     ) async -> MangaReadOutcome {
-        let key = ReadingKey(rect: location.bounds, isInverted: location.isInverted)
-        let unitBounds = unitRect(location.bounds, analysis)
-        if let cached = pages[page]?.readings[key] {
+        let pageBounds = offsetRect(location.bounds, by: offset)
+        let key = ReadingKey(rect: pageBounds, isInverted: location.isInverted)
+        let unitBounds = unitRect(pageBounds, analysis)
+        if let cached = pages[page]?.readings[key] ?? early[page]?.readings[key] {
             guard !cached.text.isEmpty else {
                 return .unreadable(bounds: unitBounds, source: location.source)
             }
-            return outcome(for: cached, location: location, analysis: analysis, page: page, remembers: false)
+            return outcome(for: cached, location: location, analysis: analysis, page: page, remembers: false, offset: offset)
         }
         let freeText = location.source != .enclosed
-        var found: Reading?
-        for attempt in attempts(for: location, in: analysis, tap: tap) {
+        let lines = MangaTextLocator.textLines(analysis, location: location)
+        // 2.2.3: the first plausible reading is taken only when it covers
+        // the block's lines; otherwise the other crops are tried and the
+        // fullest reading kept, then the lines one by one.
+        var best: Reading?
+        var crops = 0
+        let started = Date()
+        func consider(_ raw: String) -> Bool {
+            crops += 1
+            let readLanguage = readingLanguage(for: raw)
+            let text = MangaTextPolicy.tidy(raw, language: readLanguage)
+            guard plausible(text, freeText: freeText, language: readLanguage) else { return false }
+            let expected = MangaTextLocator.expectedCharacters(
+                lines: lines, layout: location.layout, latin: readLanguage == .english
+            )
+            let completeness = MangaTextPolicy.completeness(text, expected: expected)
+            if let current = best,
+               current.completeness > completeness + 0.05
+                   || (abs(current.completeness - completeness) <= 0.05 && current.text.count >= text.count)
+            {
+                return current.completeness >= MangaTextPolicy.partialReading
+            }
+            best = Reading(text: text, language: readLanguage, completeness: completeness)
+            return completeness >= MangaTextPolicy.partialReading
+        }
+        for attempt in attempts(for: location, in: analysis, tap: tap, readsVerticalText: recognizer.readsVerticalText) {
             if Task.isCancelled { return .nothing }
             guard let image = attempt() else { continue }
             // Recognised in the book's language (Japanese when untagged);
             // tidied and judged in the language the transcript points to.
             let raw = await recognizer.transcript(of: image, language: language) ?? ""
-            let readLanguage = readingLanguage(for: raw)
-            let text = MangaTextPolicy.tidy(raw, language: readLanguage)
-            if plausible(text, freeText: freeText, language: readLanguage) {
-                found = Reading(text: text, language: readLanguage)
-                break
+            if consider(raw) { break }
+        }
+        // If Live Text could not read any attempt, fall back once to Vision
+        // using horizontal-first crops (with vertical Japanese restacked).
+        if best == nil, !Task.isCancelled, recognizer is LiveTextMangaRecognizer {
+            let vision = VisionMangaRecognizer()
+            for attempt in attempts(for: location, in: analysis, tap: tap, readsVerticalText: false) {
+                if Task.isCancelled { return .nothing }
+                guard let image = attempt() else { continue }
+                let raw = await vision.transcript(of: image, language: language) ?? ""
+                if consider(raw) { break }
             }
         }
+        // Several lines and still a word of them: read each line alone and
+        // join them in reading order.
+        if (best?.completeness ?? 0) < MangaTextPolicy.partialReading,
+           lines.count >= 2, lines.count <= MangaTextRules.maximumLinesReadOneByOne, !Task.isCancelled
+        {
+            let factor = MangaTextCrops.readingFactor(glyphSize: location.layout.glyphSize)
+            var parts: [String] = []
+            for line in lines {
+                if Task.isCancelled { return .nothing }
+                guard let crop = MangaTextCrops.glyphsOnly(analysis, ids: line.glyphIDs),
+                      let image = Self.cgImage(from: crop, factor: factor)
+                else { continue }
+                let raw = await recognizer.transcript(of: image, language: language) ?? ""
+                let part = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !part.isEmpty { parts.append(part) }
+            }
+            if !parts.isEmpty { _ = consider(parts.joined(separator: "\n")) }
+        }
         guard !Task.isCancelled else { return .nothing }
-        pages[page]?.readings[key] = found ?? Reading(text: "", language: language)
-        guard let found else {
+        Self.log.debug("page \(page) \(location.source.rawValue, privacy: .public) block: \(crops) crops read in \(Int(Date().timeIntervalSince(started) * 1_000)) ms, \(lines.count) lines, completeness \(best?.completeness ?? 0)")
+        if var reading = best {
+            let partialBelow = location.source == .manual ? MangaTextPolicy.partialReading : MangaTextRules.partialTapReading
+            reading.isPartial = reading.completeness < partialBelow
+            best = reading
+        }
+        store(best ?? Reading(text: "", language: language, completeness: 0), for: key, page: page)
+        guard let found = best else {
             return .unreadable(bounds: unitBounds, source: location.source)
         }
-        return outcome(for: found, location: location, analysis: analysis, page: page, remembers: true)
+        return outcome(for: found, location: location, analysis: analysis, page: page, remembers: true, offset: offset)
     }
 
     private func outcome(
@@ -365,47 +826,90 @@ actor MangaPageTextReader {
         location: MangaTextLocation,
         analysis: MangaPageAnalysis,
         page: Int,
-        remembers: Bool
+        remembers: Bool,
+        offset: (x: Int, y: Int) = (0, 0)
     ) -> MangaReadOutcome {
         let text = reading.text
+        let pageTextBounds = offsetRect(location.textBounds, by: offset)
         if location.source != .manual,
            MangaTextPolicy.isPageFurniture(
                text,
-               bounds: location.textBounds,
-               pageWidth: analysis.width,
-               pageHeight: analysis.height
+               bounds: pageTextBounds,
+               pageWidth: analysis.pageWidth,
+               pageHeight: analysis.pageHeight
            )
         {
             return .pageFurniture
         }
         let isSoundEffect = MangaTextPolicy.isSoundEffect(text, source: location.source, language: reading.language)
-        let block = MangaReadBlock(
+        var block = block(
             text: isSoundEffect ? MangaTextPolicy.repairedSoundEffect(text) : text,
-            source: location.source,
             isSoundEffect: isSoundEffect,
-            bounds: unitRect(location.bounds, analysis),
-            textBounds: unitRect(location.textBounds, analysis),
-            isVertical: location.layout.isVertical,
-            language: reading.language
+            language: reading.language,
+            target: LocatedTarget(location: location, analysis: analysis, tap: nil, offset: offset)
         )
-        if remembers || !(pages[page]?.blocks.contains(where: { $0.bounds == block.bounds }) ?? false) {
+        block.isPartial = reading.isPartial
+        let known = pages[page]?.blocks ?? early[page]?.blocks ?? []
+        if remembers || !known.contains(where: { $0.bounds == block.bounds }) {
             remember(block, page: page)
         }
         return .found(block)
     }
 
+    /// A block for a located target, its lines included, in unit
+    /// coordinates of the page.
+    private func block(
+        text: String,
+        isSoundEffect: Bool,
+        language: MangaTextLanguage,
+        target: LocatedTarget
+    ) -> MangaReadBlock {
+        let location = target.location
+        let analysis = target.analysis
+        let lines = MangaTextLocator.textLines(analysis, location: location).map {
+            MangaReadLine(bounds: unitRect(offsetRect($0.rect, by: target.offset), analysis))
+        }
+        return MangaReadBlock(
+            text: text,
+            source: location.source,
+            isSoundEffect: isSoundEffect,
+            bounds: unitRect(offsetRect(location.bounds, by: target.offset), analysis),
+            textBounds: unitRect(offsetRect(location.textBounds, by: target.offset), analysis),
+            isVertical: location.layout.isVertical,
+            language: language,
+            lines: lines
+        )
+    }
+
     private func remember(_ block: MangaReadBlock, page: Int) {
-        guard var state = pages[page] else { return }
+        guard var state = pages[page] else {
+            var held = early[page] ?? ([:], [])
+            held.blocks.removeAll { $0.bounds == block.bounds }
+            held.blocks.append(block)
+            early[page] = held
+            return
+        }
         state.blocks.removeAll { $0.bounds == block.bounds }
         state.blocks.append(block)
         pages[page] = state
+    }
+
+    private func store(_ reading: Reading, for key: ReadingKey, page: Int) {
+        if pages[page] != nil {
+            pages[page]?.readings[key] = reading
+        } else {
+            var held = early[page] ?? ([:], [])
+            held.readings[key] = reading
+            early[page] = held
+        }
     }
 
     /// The crops to try, in order, built lazily so a first success costs one.
     private func attempts(
         for location: MangaTextLocation,
         in analysis: MangaPageAnalysis,
-        tap: (x: Int, y: Int)?
+        tap: (x: Int, y: Int)?,
+        readsVerticalText: Bool
     ) -> [() -> CGImage?] {
         let layout = location.layout
         let factor = MangaTextCrops.readingFactor(glyphSize: layout.glyphSize)
@@ -414,7 +918,7 @@ actor MangaPageTextReader {
         }
         let verticalCjk = language.supportsVerticalText && layout.isVertical
         var crops: [() -> CGImage?] = []
-        if !recognizer.readsVerticalText && verticalCjk {
+        if !readsVerticalText && verticalCjk {
             crops.append(prepared { MangaTextCrops.restackedVertical(analysis, location: location) })
         }
         switch location.source {
@@ -427,19 +931,22 @@ actor MangaPageTextReader {
                         .flatMap { Self.cgImage(from: $0) }
                 }
             }
+            // 2.2.3: tried only when the balloon's own crop reads too little.
+            let glyphs = location.glyphIDs
+            crops.append(prepared { MangaTextCrops.glyphsOnly(analysis, ids: glyphs) })
         case .freeText, .manual:
             let glyphs = location.glyphIDs
             let size = max(Int(layout.glyphSize), 8)
             let textBounds = location.textBounds
             crops.append(prepared { MangaTextCrops.glyphsOnly(analysis, ids: glyphs) })
             crops.append(prepared {
-                MangaTextCrops.box(analysis.image, rect: textBounds, padding: max(Int(layout.glyphSize * 0.8), 24))
+                MangaTextCrops.box(analysis, rect: textBounds, padding: max(Int(layout.glyphSize * 0.8), 24))
             })
             crops.append(prepared {
-                MangaTextCrops.box(analysis.image, rect: textBounds.expanded(by: size), padding: 0)
+                MangaTextCrops.box(analysis, rect: textBounds.expanded(by: size), padding: 0)
             })
         }
-        if recognizer.readsVerticalText && verticalCjk {
+        if readsVerticalText && verticalCjk {
             crops.append(prepared { MangaTextCrops.restackedVertical(analysis, location: location) })
         }
         return crops
@@ -463,12 +970,22 @@ actor MangaPageTextReader {
         )
     }
 
+    private func offsetRect(_ rect: MangaPixelRect, by offset: (x: Int, y: Int)) -> MangaPixelRect {
+        guard offset.x != 0 || offset.y != 0 else { return rect }
+        return MangaPixelRect(
+            minX: rect.minX + offset.x,
+            minY: rect.minY + offset.y,
+            maxX: rect.maxX + offset.x,
+            maxY: rect.maxY + offset.y
+        )
+    }
+
     private func unitRect(_ rect: MangaPixelRect, _ analysis: MangaPageAnalysis) -> CGRect {
         CGRect(
-            x: CGFloat(rect.minX) / CGFloat(analysis.width),
-            y: CGFloat(rect.minY) / CGFloat(analysis.height),
-            width: CGFloat(rect.width) / CGFloat(analysis.width),
-            height: CGFloat(rect.height) / CGFloat(analysis.height)
+            x: CGFloat(rect.minX) / CGFloat(analysis.pageWidth),
+            y: CGFloat(rect.minY) / CGFloat(analysis.pageHeight),
+            width: CGFloat(rect.width) / CGFloat(analysis.pageWidth),
+            height: CGFloat(rect.height) / CGFloat(analysis.pageHeight)
         )
     }
 

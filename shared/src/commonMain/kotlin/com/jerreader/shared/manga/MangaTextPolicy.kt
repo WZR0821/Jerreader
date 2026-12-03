@@ -158,6 +158,41 @@ object MangaTextPolicy {
     )
 
     /**
+     * How much of a block a reading covers (2.2.3, as iOS): its characters
+     * (spaces left out) over the count the block's lines suggest, at most 1.
+     * Below `PARTIAL_READING` another crop is tried, and a dragged box still
+     * below it after every try is shown as read only in part.
+     */
+    fun completeness(text: String, expected: Int): Double {
+        if (expected <= 0) return 1.0
+        var read = 0
+        var index = 0
+        while (index < text.length) {
+            val codePoint = text.codePointAtCompat(index)
+            if (!isWhitespaceScalar(codePoint)) read += 1
+            index += if (codePoint > 0xFFFF) 2 else 1
+        }
+        return kotlin.math.min(1.0, read.toDouble() / expected.toDouble())
+    }
+
+    const val PARTIAL_READING = 0.6
+
+    private fun String.codePointAtCompat(index: Int): Int {
+        val high = this[index]
+        if (high.isHighSurrogate() && index + 1 < length) {
+            val low = this[index + 1]
+            if (low.isLowSurrogate()) return ((high.code - 0xD800) shl 10) + (low.code - 0xDC00) + 0x10000
+        }
+        return high.code
+    }
+
+    /** Swift `CharacterSet.whitespacesAndNewlines`: Unicode White_Space. */
+    private fun isWhitespaceScalar(scalar: Int): Boolean =
+        scalar in 0x09..0x0D || scalar == 0x20 || scalar == 0x85 || scalar == 0xA0 || scalar == 0x1680 ||
+            scalar in 0x2000..0x200A || scalar == 0x2028 || scalar == 0x2029 || scalar == 0x202F ||
+            scalar == 0x205F || scalar == 0x3000
+
+    /**
      * Does a reading look like text of the book's language at all? Live Text
      * gives no confidence, so the string itself is judged.
      * @param freeText outside a balloon, where a lone letter or digit

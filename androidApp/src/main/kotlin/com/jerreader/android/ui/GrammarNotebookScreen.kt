@@ -111,15 +111,28 @@ fun GrammarNotebookScreen(graph: AppGraph) {
                         LearningButton(onClick = {
                             scope.launch {
                                 val source = graph.repository.book(bookId)
-                                if (source == null) error = "原书已不在书架，已保存的内容仍可阅读。"
-                                // The reader picks its PDF or EPUB fragment factory from the
-                                // declared format before it has loaded the book. Without it a
-                                // PDF opened from here was restored as an EPUB after the system
-                                // reclaimed the process, and crashed.
-                                else context.startActivity(Intent(context, ReaderActivity::class.java)
-                                    .putExtra(ReaderActivity.EXTRA_BOOK_ID, bookId)
-                                    .putExtra(ReaderActivity.EXTRA_SOURCE_FORMAT, source.sourceFormat)
-                                    .putExtra(ReaderActivity.EXTRA_INITIAL_LOCATOR, note.locatorJson))
+                                if (source == null) {
+                                    error = "原书已不在书架，已保存的内容仍可阅读。"
+                                } else if (source.sourceFormat.equals(
+                                        com.jerreader.shared.domain.BookFormat.COMIC_SOURCE_FORMAT,
+                                        ignoreCase = true
+                                    )
+                                ) {
+                                    context.startActivity(
+                                        Intent(context, com.jerreader.android.comic.ComicReaderActivity::class.java)
+                                            .putExtra(com.jerreader.android.comic.ComicReaderActivity.EXTRA_BOOK_ID, bookId)
+                                            .putExtra(com.jerreader.android.comic.ComicReaderActivity.EXTRA_INITIAL_LOCATOR, note.locatorJson)
+                                    )
+                                } else {
+                                    // The reader picks its PDF or EPUB fragment factory from the
+                                    // declared format before it has loaded the book. Without it a
+                                    // PDF opened from here was restored as an EPUB after the system
+                                    // reclaimed the process, and crashed.
+                                    context.startActivity(Intent(context, ReaderActivity::class.java)
+                                        .putExtra(ReaderActivity.EXTRA_BOOK_ID, bookId)
+                                        .putExtra(ReaderActivity.EXTRA_SOURCE_FORMAT, source.sourceFormat)
+                                        .putExtra(ReaderActivity.EXTRA_INITIAL_LOCATOR, note.locatorJson))
+                                }
                             }
                         }, kind = LearningButtonKind.TINTED) { Text("回到原书原句") }
                     }

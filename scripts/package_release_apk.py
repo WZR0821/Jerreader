@@ -77,6 +77,24 @@ def verify_release_smoke(smoke):
     if not all(step in smoke for step in RELEASE_SMOKE_STEPS):
         raise ValueError('The Release candidate did not open an EPUB and a PDF and start ML Kit on the emulator')
 
+# 2.2.3: the SQLite dictionaries the app copies out of the APK on first use.
+# Each must be the file in shared/dictionaries, and the app must expect that
+# checksum (it names and verifies its copy by it); otherwise the bundled
+# dictionary layer would quietly drop out on the phone.
+BUNDLED_DICTIONARIES = ('en-zh-ecdict.sqlite', 'ja-zh-jmdict.sqlite')
+
+def verify_bundled_dictionaries(archive, dex_data):
+    for name in BUNDLED_DICTIONARIES:
+        expected = digest(ROOT / 'shared/dictionaries' / name)
+        try:
+            data = archive.read('assets/' + name)
+        except KeyError:
+            raise ValueError('The APK is missing the bundled dictionary ' + name)
+        if hashlib.sha256(data).hexdigest() != expected:
+            raise ValueError('The bundled dictionary in the APK differs from shared/dictionaries: ' + name)
+        if not any(expected.encode() in dex for dex in dex_data):
+            raise ValueError('The app does not expect the bundled dictionary ' + name)
+
 def certificate(apksigner, path):
     result = subprocess.run([str(apksigner), 'verify', '--verbose', '--print-certs', str(path)],
         capture_output=True, text=True, check=True)
@@ -136,8 +154,10 @@ def main():
     markers = {'folder_restore': '从备份文件夹恢复'.encode(), 'combined_models': '中日句段翻译'.encode(),
                'staged_cover': '撤销新封面'.encode(), 'privacy_ui': 'API Key 只保存在本机安全存储'.encode(),
                'word_detail': '词条内容已复制到剪贴板。'.encode(), 'reader_chrome': '快速调整阅读进度'.encode(), 'interface_controls': '顶部栏透明度'.encode(), 'furigana': '原文注音'.encode(),
-               'card_ai': '翻译卡片显示 AI 按钮'.encode(), 'comic_reader': '漫画阅读'.encode(), 'comic_source': '识别出的原文'.encode()}
+               'card_menu': '可在左上角“更多”里重新翻译。'.encode(),  # 2.2.3: the slimmed card; the AI-bar toggle is gone 'comic_reader': '漫画阅读'.encode(), 'comic_source': '识别出的原文'.encode(),
+               'bundled_dictionaries': '日汉 / 日英词典：JMdict 常用词'.encode()}
     found = set()
+    dex_data = []
     with zipfile.ZipFile(source) as archive:
         if archive.testzip() is not None:
             raise ValueError('APK ZIP CRC failure')
@@ -154,6 +174,8 @@ def main():
                     raise ValueError('Debug fixture leaked into Release')
                 seen.add(descriptor)
             found.update(key for key, value in markers.items() if value in data)
+            dex_data.append(data)
+        verify_bundled_dictionaries(archive, dex_data)
     if found != set(markers):
         raise ValueError('The APK is missing the current feature changes')
     output = ROOT / 'dist/Android'

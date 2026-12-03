@@ -19,11 +19,13 @@ import java.io.Closeable
 import java.io.File
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
+import java.security.MessageDigest
 import java.util.UUID
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
-import org.readium.r2.shared.publication.Layout
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import org.readium.r2.shared.publication.Publication
 import org.readium.r2.shared.publication.ReadingProgression
 import org.readium.r2.shared.publication.services.isRestricted
@@ -51,34 +53,49 @@ class ComicImporter(
         val cover: ByteArray?
     )
 
-    /** Whether an EPUB is one picture a page; reads only its spine documents. */
+    /**
+     * Whether a normally chosen EPUB is a comic of one whole picture a page
+     * (2.2.2): every spine document shows exactly one image and nothing else.
+     * Reads only the spine documents and stops at the first one that is not.
+     */
     suspend fun isImageComicEpub(file: File): Boolean {
         val publication = openPublication(file) ?: return false
         return try {
-            ComicEpubInspector.pageImages(publication) != null
+            !publication.isRestricted &&
+                ComicEpubInspector.analyze(publication, ComicEpubLayout.Purpose.AUTOMATIC_DETECTION)
+                    .layout.isAutomaticComic
         } finally {
             publication.close()
         }
     }
 
+    /**
+     * @param explicitlyChosen for an EPUB: the reader chose 漫画, so a spine
+     *   document may hold several whole pictures, each its own page, and a
+     *   layout a comic would not keep throws
+     *   [LibraryImportException.ComicLayoutUnsupported].
+     * @param discardOriginalOnFailure false when the caller falls back to
+     *   importing [original] as it is.
+     */
     suspend fun import(
         original: StagedPublication,
         format: BookFormat,
-        sourceFingerprint: String
+        sourceFingerprint: String,
+        explicitlyChosen: Boolean = true,
+        discardOriginalOnFailure: Boolean = true
     ): LibraryImportOutcome {
         val prepared = try {
             when (format) {
                 BookFormat.AZW3, BookFormat.MOBI -> fromMobi(original)
                 BookFormat.CBZ -> fromCbz(original)
-                BookFormat.EPUB -> fromEpub(original)
+                BookFormat.EPUB -> fromEpub(original, explicitlyChosen)
                 BookFormat.PDF -> fromPdf(original)
                 else -> throw LibraryImportException.UnsupportedFormat
             }
         } catch (error: Throwable) {
-            store.discard(original)
+            if (discardOriginalOnFailure) store.discard(original)
             throw error
         }
-        if (prepared.staged !== original) store.discard(original)
 
         var stored: StoredPublication? = null
         var coverFileName: String? = null
@@ -106,6 +123,7 @@ class ComicImporter(
             )
             repository.add(book)
             states.update(id) { it.copy(detectedDirection = prepared.direction) }
+            if (prepared.staged !== original) store.discard(original)
             return LibraryImportOutcome.Imported(book)
         } catch (error: Throwable) {
             if (stored == null) {
@@ -114,6 +132,7 @@ class ComicImporter(
                 store.deleteCover(coverFileName)
                 store.deletePublication(stored.fileName)
             }
+            if (prepared.staged !== original && discardOriginalOnFailure) store.discard(original)
             throw error
         }
     }
@@ -151,7 +170,7 @@ class ComicImporter(
                 val bytes = runCatching { MobiComicExtractor.imageData(file, page) }
                     .getOrElse { throw LibraryImportException.InvalidComic }
                 bytes to page.type.fileExtension
-            }
+            }.staged
             Prepared(staged, title, comic.author, comic.language, direction, coverFrom(staged.file))
         }
     }
@@ -179,34 +198,97 @@ class ComicImporter(
         )
     }
 
-    private suspend fun fromEpub(original: StagedPublication): Prepared {
+    private suspend fun fromEpub(original: StagedPublication, explicitlyChosen: Boolean): Prepared {
         val publication = openPublication(original.file) ?: throw LibraryImportException.InvalidEpub
         try {
             if (publication.isRestricted) throw LibraryImportException.RestrictedPublication
-            val images = ComicEpubInspector.pageImages(publication) ?: throw LibraryImportException.NotImageComic
-            val metadata = publication.metadata
-            val language = metadata.languages.firstOrNull()
-            val direction = when (metadata.readingProgression) {
-                ReadingProgression.RTL -> ComicReadingDirection.RIGHT_TO_LEFT
-                ReadingProgression.LTR -> ComicReadingDirection.LEFT_TO_RIGHT
-                else -> ComicReadingDirection.fallback(language)
-            }
-            val title = metadata.title.orEmpty().trim().ifEmpty { fallbackTitle(original) }
-            val author = metadata.authors.joinToString("、") { it.name }.takeIf(String::isNotBlank)
-            val staged = writeArchive(original.displayName, title, author, language, direction, images.size) { index ->
-                val image = images[index]
-                val resource = publication.get(image.url) ?: throw LibraryImportException.InvalidComic
-                val data = try {
-                    resource.read().getOrNull()
-                } finally {
-                    resource.close()
-                } ?: throw LibraryImportException.InvalidComic
-                if (data.isEmpty()) throw LibraryImportException.InvalidComic
-                data to image.fileExtension
-            }
-            return Prepared(staged, title, author, language, direction, coverFrom(staged.file))
+            val generated = writeEpubComic(publication, original.displayName, explicitlyChosen)
+            return Prepared(
+                generated.staged,
+                generated.title,
+                generated.author,
+                generated.language,
+                generated.direction,
+                coverFrom(generated.staged.file)
+            )
         } finally {
             publication.close()
+        }
+    }
+
+    /** An EPUB's pictures as a staged, verified CBZ, one page per picture occurrence (2.2.2). */
+    internal class GeneratedEpubComic(
+        val staged: StagedPublication,
+        val pageFingerprints: List<String>,
+        val title: String,
+        val author: String?,
+        val language: String?,
+        val direction: ComicReadingDirection
+    )
+
+    /**
+     * Lists the EPUB's pages ([ComicEpubLayout]) and writes them. With
+     * [explicitlyChosen] false the EPUB must be one whole picture a page.
+     */
+    internal suspend fun writeEpubComic(
+        publication: Publication,
+        displayName: String,
+        explicitlyChosen: Boolean
+    ): GeneratedEpubComic {
+        val analysis = ComicEpubInspector.analyze(
+            publication,
+            if (explicitlyChosen) ComicEpubLayout.Purpose.EXPLICIT_COMIC else ComicEpubLayout.Purpose.AUTOMATIC_DETECTION
+        )
+        if (!explicitlyChosen && !analysis.layout.isAutomaticComic) throw LibraryImportException.NotImageComic
+        val pages = analysis.layout.comicPages()
+        val metadata = publication.metadata
+        val language = metadata.languages.firstOrNull()
+        val direction = when (metadata.readingProgression) {
+            ReadingProgression.RTL -> ComicReadingDirection.RIGHT_TO_LEFT
+            ReadingProgression.LTR -> ComicReadingDirection.LEFT_TO_RIGHT
+            else -> ComicReadingDirection.fallback(language)
+        }
+        val title = metadata.title.orEmpty().trim()
+            .ifEmpty { displayName.substringBeforeLast('.').trim().ifEmpty { "未命名漫画" } }
+        val author = metadata.authors.joinToString("、") { it.name }.takeIf(String::isNotBlank)
+        val reader = EpubPageReader(publication, analysis.urls, pages)
+        val written = writeArchive(displayName, title, author, language, direction, pages.size) { index ->
+            reader.page(index)
+        }
+        return GeneratedEpubComic(written.staged, written.pageFingerprints, title, author, language, direction)
+    }
+
+    /**
+     * The bytes of each planned page. A picture several pages show is read
+     * once and kept only until its last page is written.
+     */
+    internal class EpubPageReader(
+        private val publication: Publication,
+        private val urls: Map<String, Url>,
+        private val pages: List<ComicEpubLayout.Page>
+    ) {
+        private val remainingUses = pages.groupingBy { it.key }.eachCount().toMutableMap()
+        private val cache = mutableMapOf<String, ByteArray>()
+
+        suspend fun page(index: Int): Pair<ByteArray, String> {
+            val page = pages[index]
+            val bytes = cache[page.key] ?: read(page.key)
+            val remaining = (remainingUses[page.key] ?: 1) - 1
+            remainingUses[page.key] = remaining
+            if (remaining > 0) cache[page.key] = bytes else cache.remove(page.key)
+            return bytes to page.fileExtension
+        }
+
+        private suspend fun read(key: String): ByteArray {
+            val url = urls[key] ?: throw LibraryImportException.InvalidComic
+            val resource = publication.get(url) ?: throw LibraryImportException.InvalidComic
+            val data = try {
+                resource.read().getOrNull()
+            } finally {
+                resource.close()
+            } ?: throw LibraryImportException.InvalidComic
+            if (data.isEmpty()) throw LibraryImportException.InvalidComic
+            return data
         }
     }
 
@@ -250,13 +332,22 @@ class ComicImporter(
         return readium.publicationOpener.open(asset, allowUserInteraction = false).getOrNull()
     }
 
+    /** A CBZ written into staging and checked page by page (2.2.2). */
+    internal class GeneratedArchive(val staged: StagedPublication, val pageFingerprints: List<String>)
+
     /**
      * Pages as `0001.ext` without compression (they are compressed images
      * already) and a ComicInfo.xml, which is where the direction lives.
      * Streamed one page at a time so large comic volumes do not retain all
      * page buffers on the heap simultaneously.
+     *
+     * 2.2.2: the archive is written in staging and then read back the way
+     * the comic reader reads it: as many pages as planned, in the planned
+     * order, each the very image planned for it (SHA-256). Any failure, a
+     * cancellation or a page that cannot be written included, deletes the
+     * staged file, so the shelf never gets half a book.
      */
-    private suspend fun writeArchive(
+    internal suspend fun writeArchive(
         displayName: String,
         title: String,
         author: String?,
@@ -264,13 +355,17 @@ class ComicImporter(
         direction: ComicReadingDirection,
         pageCount: Int,
         page: suspend (Int) -> Pair<ByteArray, String>
-    ): StagedPublication {
+    ): GeneratedArchive {
         if (pageCount == 0) throw LibraryImportException.InvalidComic
-        return store.stageGeneratedFileAsync(displayName, "cbz") { file ->
+        val fingerprints = ArrayList<String>(pageCount)
+        val staged = store.stageGeneratedFileAsync(displayName, "cbz") { file ->
             FileOutputStream(file).use { output ->
                 ZipOutputStream(output).use { zip ->
                     for (index in 0 until pageCount) {
+                        currentCoroutineContext().ensureActive()
                         val (bytes, extension) = page(index)
+                        if (bytes.isEmpty()) throw LibraryImportException.InvalidComic
+                        fingerprints += sha256Hex(bytes)
                         val entry = ZipEntry("%04d.%s".format(index + 1, extension))
                         entry.method = ZipEntry.STORED
                         entry.size = bytes.size.toLong()
@@ -287,7 +382,10 @@ class ComicImporter(
                     output.fd.sync()
                 }
             }
+            currentCoroutineContext().ensureActive()
+            verifyArchive(file, fingerprints)
         }
+        return GeneratedArchive(staged, fingerprints.toList())
     }
 
     private fun coverFrom(cbz: File): ByteArray? = runCatching {
@@ -323,77 +421,119 @@ class ComicImporter(
         override fun close() = access.close()
     }
 
-    private companion object {
-        const val COVER_SIDE = 1_080
+    companion object {
+        private const val COVER_SIDE = 1_080
+
+        /**
+         * Reads a written archive as `ComicPageSource` does and throws
+         * [LibraryImportException.InvalidComic] unless its pages are exactly
+         * the [expected] images, in order.
+         */
+        internal fun verifyArchive(file: File, expected: List<String>) {
+            val matches = runCatching {
+                ComicArchive.open(file).use { zip ->
+                    val entries = ComicArchive.pageEntries(zip)
+                    entries.size == expected.size && entries.withIndex().all { (index, name) ->
+                        val entry = zip.getEntry(name) ?: return@all false
+                        val bytes = zip.getInputStream(entry).use { it.readBytes() }
+                        bytes.isNotEmpty() && sha256Hex(bytes) == expected[index]
+                    }
+                }
+            }.getOrDefault(false)
+            if (!matches) throw LibraryImportException.InvalidComic
+        }
+
+        /** The SHA-256 of [bytes], as lowercase hex. */
+        fun sha256Hex(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes)
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+
+        /** A normally chosen EPUB whose comic conversion failed on its content is imported as it is. */
+        fun fallsBackToEpub(error: LibraryImportException): Boolean =
+            error == LibraryImportException.InvalidComic ||
+                error == LibraryImportException.NotImageComic ||
+                error is LibraryImportException.ComicLayoutUnsupported
     }
 }
 
 /**
- * The page images of an EPUB that is one picture a page, as iOS
- * `ComicEPUBInspector`: a fixed-layout EPUB, or one whose every spine
- * document holds an image and next to no text.
+ * Reads an EPUB's spine documents for [ComicEpubLayout] (2.2.2), as iOS
+ * `ComicEPUBInspector.analyze`: every spine document in Readium's reading
+ * order, every picture it references resolved against it.
  */
 object ComicEpubInspector {
-    data class PageImage(val url: Url, val fileExtension: String)
+    /** The layout analysis, and the Readium URL behind each picture key. */
+    class Result(val layout: ComicEpubLayout.Analysis, val urls: Map<String, Url>)
 
-    suspend fun pageImages(publication: Publication): List<PageImage>? {
-        val links = publication.readingOrder
-        if (links.isEmpty()) return null
-        val images = mutableListOf<PageImage>()
-        var pagesWithImage = 0
-        var visibleText = 0
-        val isFixed = publication.metadata.layout == Layout.FIXED
-        // A novel stops at its first chapter, so every EPUB import can afford this.
-        val allowedMissing = if (isFixed) (links.size * 0.2).toInt() else 0
-        for ((offset, link) in links.withIndex()) {
-            if (offset - pagesWithImage > allowedMissing || visibleText > 30 * links.size) return null
+    suspend fun analyze(publication: Publication, purpose: ComicEpubLayout.Purpose): Result {
+        val documents = mutableListOf<ComicEpubLayout.Document>()
+        val urls = mutableMapOf<String, Url>()
+        for ((index, link) in publication.readingOrder.withIndex()) {
             val pageUrl = link.url()
-            if (link.mediaType?.isBitmap == true) {
-                images += PageImage(pageUrl, fileExtension(pageUrl.toString()))
-                pagesWithImage++
-                continue
+            val name = pageUrl.filename ?: pageUrl.toString()
+            val document = if (link.mediaType?.isBitmap == true) {
+                ComicEpubLayout.document(
+                    index,
+                    name,
+                    listOf(reference(publication, pageUrl, pageUrl.toString(), urls)),
+                    ComicEpubLayout.MarkupAnalysis(listOf(pageUrl.toString()), 0, emptySet())
+                )
+            } else {
+                val markup = publication.get(link)?.let { resource ->
+                    try {
+                        resource.read().getOrNull()
+                    } finally {
+                        resource.close()
+                    }
+                }?.decodeToString()
+                if (markup == null) {
+                    ComicEpubLayout.Document(index, name, emptyList(), 0, listOf(ComicEpubLayout.Issue.UNREADABLE_DOCUMENT))
+                } else {
+                    val parsed = ComicEpubLayout.analyzeMarkup(markup)
+                    val references = parsed.imageSources.map { source -> resolve(publication, pageUrl, source, urls) }
+                    ComicEpubLayout.document(index, name, references, parsed)
+                }
             }
-            val resource = publication.get(link) ?: continue
-            val data = resource.read().getOrNull() ?: continue
-            val markup = data.decodeToString()
-            visibleText += visibleTextLength(markup)
-            var found = false
-            for (source in imageSources(markup).take(2)) {
-                val relative = Url(source) ?: runCatching { Url.fromDecodedPath(source) }.getOrNull() ?: continue
-                val resolved = pageUrl.resolve(relative).normalize()
-                if (images.lastOrNull()?.url == resolved) continue
-                images += PageImage(resolved, fileExtension(resolved.toString()))
-                found = true
+            documents += document
+            if (ComicEpubLayout.stopsAfter(document, purpose)) {
+                return Result(ComicEpubLayout.Analysis(documents, isComplete = false), urls)
             }
-            if (found) pagesWithImage++
         }
-        val averageText = visibleText.toDouble() / links.size
-        if (images.isEmpty() || pagesWithImage < 0.8 * links.size || averageText > 30 ||
-            !(isFixed || pagesWithImage == links.size)
-        ) return null
-        return images
+        return Result(ComicEpubLayout.Analysis(documents, isComplete = true), urls)
     }
 
-    private val imagePattern = Regex(
-        """<(?:img|image)\b[^>]*?\b(?:src|xlink:href|href)\s*=\s*["']([^"']+)["']""",
-        RegexOption.IGNORE_CASE
-    )
-
-    fun imageSources(markup: String): List<String> = imagePattern.findAll(markup).map { it.groupValues[1] }.toList()
-
-    fun visibleTextLength(markup: String): Int {
-        val bodyStart = markup.indexOf("<body", ignoreCase = true)
-        var body = if (bodyStart >= 0) markup.substring(bodyStart) else markup
-        body = body.replace(Regex("<[^>]*>"), "").replace(Regex("&[a-zA-Z#0-9]+;"), "")
-        return body.count { !it.isWhitespace() }
+    private suspend fun resolve(
+        publication: Publication,
+        pageUrl: Url,
+        source: String,
+        urls: MutableMap<String, Url>
+    ): ComicEpubLayout.ImageReference {
+        val trimmed = source.trim()
+        val relative = if (trimmed.startsWith("data:", ignoreCase = true)) {
+            null
+        } else {
+            Url(trimmed) ?: runCatching { Url.fromDecodedPath(trimmed) }.getOrNull()
+        }
+        val resolved = relative?.let { runCatching { pageUrl.resolve(it).normalize() }.getOrNull() }
+            ?: return ComicEpubLayout.ImageReference(source, null, null, exists = false)
+        return reference(publication, resolved, source, urls)
     }
 
-    private fun fileExtension(url: String): String {
-        val ext = url.substringBefore('?').substringBefore('#').substringAfterLast('/').substringAfterLast('.', "").lowercase()
-        return when (ext) {
-            "jpg", "jpeg" -> "jpg"
-            "png", "gif", "webp", "bmp", "tif", "tiff", "avif" -> ext
-            else -> "jpg"
-        }
+    private suspend fun reference(
+        publication: Publication,
+        url: Url,
+        source: String,
+        urls: MutableMap<String, Url>
+    ): ComicEpubLayout.ImageReference {
+        val key = url.toString()
+        urls[key] = url
+        val resource = publication.get(url)
+        val exists = resource != null
+        resource?.close()
+        return ComicEpubLayout.ImageReference(
+            source = source,
+            key = key,
+            fileExtension = ComicEpubLayout.imageExtension(publication.linkWithHref(url)?.mediaType?.toString(), key),
+            exists = exists
+        )
     }
 }

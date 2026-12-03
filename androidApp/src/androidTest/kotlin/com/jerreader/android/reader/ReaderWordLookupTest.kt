@@ -88,7 +88,11 @@ class ReaderWordLookupTest {
                 japanese as WordLookupCardState.Success
                 assertEquals("食べました", japanese.analysis.surfaceForm)
                 assertEquals("食べる", japanese.analysis.lemma)
-                assertTrue("吃" in japanese.explanation.definitions)
+                // 2.2.3: the bundled JMdict answers first, "吃；食用（to eat）".
+                assertTrue(
+                    "Japanese definitions were ${japanese.explanation.definitions}",
+                    japanese.explanation.definitions.any { "吃" in it }
+                )
 
                 // The word is the one under the finger, wherever on the glyph
                 // the tap lands. A tap on the trailing half of a glyph puts the

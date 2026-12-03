@@ -24,10 +24,12 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.drag
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -40,6 +42,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -47,6 +50,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -55,6 +59,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -88,6 +94,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -96,6 +104,8 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
@@ -106,11 +116,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
@@ -131,15 +144,17 @@ import com.jerreader.android.ui.ChatGPTPlanActions
 import com.jerreader.android.ui.ContextualLookupSheet
 import com.jerreader.android.ui.GrammarNoteEditor
 import com.jerreader.android.ui.JapaneseFuriganaText
+import com.jerreader.android.ui.SaveGrammarNoteButton
 import com.jerreader.shared.domain.LanguageCode
 import com.jerreader.shared.library.ReaderInterfaceDefaults
 import com.jerreader.shared.library.ReaderLayoutMode
 import com.jerreader.shared.translation.AIReadingAction
-import com.jerreader.shared.translation.AIReadingLensMode
+import com.jerreader.shared.translation.AIReadingActionPolicy
 import com.jerreader.shared.translation.ContextExplanationService
 import com.jerreader.shared.translation.TranslationDisplayMode
 import com.jerreader.shared.translation.TranslationProviderMode
 import com.jerreader.shared.ui.AIFullTextSheet
+import com.jerreader.shared.ui.AIReadingLensSheet
 import com.jerreader.shared.ui.AISetupSheet
 import com.jerreader.shared.ui.AISourceSheet
 import com.jerreader.shared.ui.JerreaderDivider
@@ -151,9 +166,12 @@ import com.jerreader.shared.ui.JerreaderRadius
 import com.jerreader.shared.ui.JerreaderSpacing
 import com.jerreader.shared.ui.JerreaderTheme
 import com.jerreader.shared.ui.ReaderBottomChrome
+import com.jerreader.shared.ui.ReaderAlert
 import com.jerreader.shared.ui.ReaderFailureView
+import com.jerreader.shared.ui.ReaderToastHost
 import com.jerreader.shared.ui.ReaderTopChrome
-import com.jerreader.shared.ui.TranslationAIBar
+import com.jerreader.shared.ui.TranslationAIAnswer
+import com.jerreader.shared.ui.TranslationMenuEntry
 import com.jerreader.shared.ui.TranslationCard
 import com.jerreader.shared.ui.TranslationCardState
 import com.jerreader.shared.ui.jerreaderCanvasBackground
@@ -186,7 +204,8 @@ class ComicReaderActivity : ComponentActivity() {
             return
         }
         val graph = (application as JerreaderApplication).graph
-        val created = ComicReaderSession(graph, bookId, lifecycleScope)
+        val initialLocator = intent.getStringExtra(EXTRA_INITIAL_LOCATOR)
+        val created = ComicReaderSession(graph, bookId, lifecycleScope, initialLocator)
         this.session = created
         setContent {
             val appPreferences by graph.appSettings.preferences.collectAsState()
@@ -274,6 +293,7 @@ class ComicReaderActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_BOOK_ID = "com.jerreader.android.comic.BOOK_ID"
+        const val EXTRA_INITIAL_LOCATOR = "com.jerreader.android.comic.INITIAL_LOCATOR"
     }
 }
 
@@ -439,7 +459,8 @@ private fun ComicReaderScreen(
                 ) {
                     ReaderBottomChrome(
                         chapterLabel = "第 ${session.currentPage + 1} 页",
-                        progress = if (pageCount > 1) session.currentPage.toDouble() / (pageCount - 1) else 0.0,
+                        // The shelf's figure (2.2.2 §6.3): a one-page comic on screen is 100%.
+                        progress = session.displayProgress,
                         showProgress = appPreferences.showReadingProgress,
                         chapterLabelAt = { fraction ->
                             val index = ((pageCount - 1) * fraction).roundToInt().coerceIn(0, pageCount - 1)
@@ -482,27 +503,76 @@ private fun ComicReaderScreen(
             onCopy = { text -> copyComicTextToClipboard(context, session, text) }
         )
 
-        // Activity / status pill
-        session.notice?.let { notice ->
-            val topPad = with(density) {
-                (if (chromeShown) maxOf(topChromeHeightPx, statusBarTopPx) else statusBarTopPx).toDp() + 10.dp
-            }
-            val pillShape = CircleShape
-            Surface(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = topPad, start = 20.dp, end = 20.dp)
-                    .jerreaderElevation(JerreaderElevation.CARD, pillShape),
-                shape = pillShape,
-                color = palette.raisedPaper,
-                border = BorderStroke(0.75.dp, palette.line)
-            ) {
-                Text(
-                    notice,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+        // 正在识字… and 框选模式 (2.2.3 §4.4) above the notices, then the
+        // notice, then 已记住 / 没有保存成功 with 撤销 or 重试 (2.2.2).
+        val topPad = with(density) {
+            (if (chromeShown) maxOf(topChromeHeightPx, statusBarTopPx) else statusBarTopPx).toDp() + 10.dp
+        }
+        // iOS `ReaderCardAIToastView` of the card (已复制译文 …), 8dp under the top bar.
+        ReaderToastHost(
+            toast = session.toast,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = topPad - 2.dp)
+        )
+        session.alertMessage?.let { message -> ReaderAlert(message, onDismiss = session::dismissAlert) }
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = topPad, start = 20.dp, end = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (session.readingIndicator != null) {
+                ComicNoticePill(
+                    message = "正在识字…",
+                    busy = true,
+                    actions = listOf(
+                        ComicPillAction("取消", session::cancelReading),
+                        ComicPillAction("框选", session::beginBoxSelection),
+                        ComicPillAction("手输", session::enterTextManually)
+                    ),
+                    modifier = Modifier.testTag("comic_reading_indicator")
                 )
+            }
+            if (session.boxSelectionMode) {
+                ComicNoticePill(
+                    message = "拖出一个框，只框住要翻的字。",
+                    actions = listOf(ComicPillAction("取消", session::endBoxSelection)),
+                    modifier = Modifier.testTag("comic_box_mode_hint")
+                )
+            }
+            session.notice?.let { notice -> ComicNoticePill(message = notice) }
+
+            val stateNotice = session.stateNotice
+            if (stateNotice != null && session.notice == null) {
+                val pillShape = CircleShape
+                val action = stateNotice.notice.action
+                Surface(
+                    modifier = Modifier.jerreaderElevation(JerreaderElevation.CARD, pillShape),
+                    shape = pillShape,
+                    color = palette.raisedPaper,
+                    border = BorderStroke(0.75.dp, palette.line)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .heightIn(min = 40.dp)
+                            .padding(start = 14.dp, end = if (action == null) 14.dp else 4.dp)
+                    ) {
+                        Text(
+                            stateNotice.notice.message,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (action != null) {
+                            TextButton(onClick = session::performStateNoticeAction) {
+                                Text(action.title, style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -511,13 +581,83 @@ private fun ComicReaderScreen(
         ComicBookmarksSheet(session = session, onDismiss = { session.showsBookmarks = false })
     }
 
-    BackHandler(enabled = session.card != null) { session.dismissCard() }
+    BackHandler(
+        enabled = session.card != null || session.boxSelectionMode || session.readingIndicator != null
+    ) {
+        when {
+            session.boxSelectionMode -> session.endBoxSelection()
+            session.card != null -> session.dismissCard()
+            else -> session.cancelReading()
+        }
+    }
+}
+
+private class ComicPillAction(val title: String, val onClick: () -> Unit)
+
+/**
+ * A pill above the page: a notice, 正在识字… (with a spinner) or 框选模式's
+ * hint, with small text buttons (取消 / 框选 / 手输) when it offers any.
+ */
+@Composable
+private fun ComicNoticePill(
+    message: String,
+    modifier: Modifier = Modifier,
+    busy: Boolean = false,
+    actions: List<ComicPillAction> = emptyList()
+) {
+    val palette = jerreaderPalette
+    val pillShape = CircleShape
+    Surface(
+        modifier = modifier.jerreaderElevation(JerreaderElevation.CARD, pillShape),
+        shape = pillShape,
+        color = palette.raisedPaper,
+        border = BorderStroke(0.75.dp, palette.line)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = Modifier
+                .heightIn(min = if (actions.isEmpty()) 0.dp else 40.dp)
+                .padding(
+                    start = 14.dp,
+                    end = if (actions.isEmpty()) 14.dp else 4.dp,
+                    top = if (actions.isEmpty()) 8.dp else 0.dp,
+                    bottom = if (actions.isEmpty()) 8.dp else 0.dp
+                )
+        ) {
+            if (busy) {
+                CircularProgressIndicator(
+                    modifier = Modifier.padding(end = 6.dp).size(14.dp),
+                    strokeWidth = 1.8.dp,
+                    color = palette.accent
+                )
+            }
+            Text(
+                message,
+                color = MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+            actions.forEach { action ->
+                Text(
+                    action.title,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = palette.accent,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(role = Role.Button, onClick = action.onClick)
+                        .padding(horizontal = 9.dp, vertical = 10.dp)
+                )
+            }
+        }
+    }
 }
 
 private fun copyComicTextToClipboard(context: Context, session: ComicReaderSession, text: String) {
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
     clipboard.setPrimaryClip(ClipData.newPlainText("Jerreader", text))
-    session.showNotice("已复制", forMillis = 1_500)
+    // iOS confirms 复制译文 with the card's toast.
+    session.showToast("已复制译文")
 }
 
 private fun resolveSelectionAccent(customHex: String, fallback: Color): Color {
@@ -558,8 +698,14 @@ private fun ComicPages(session: ComicReaderSession, pageCount: Int) {
         state = pagerState,
         reverseLayout = session.direction == ComicReadingDirection.RIGHT_TO_LEFT,
         // While a requested turn animates, a touch must reach the page, where
-        // another edge tap adds a page, instead of stopping the pager.
-        userScrollEnabled = !zoomed && !boxing && session.pageRequest == null,
+        // another edge tap adds a page, instead of stopping the pager. A box
+        // being dragged, 框选模式 and a zoomed page never turn it (2.2.3 §6.6).
+        userScrollEnabled = ComicTapArbiter.pagerScrolls(
+            zoomedIn = zoomed,
+            draggingBox = boxing,
+            boxMode = session.boxSelectionMode,
+            turnUnderWay = session.pageRequest != null
+        ),
         beyondViewportPageCount = 1,
         modifier = Modifier.fillMaxSize()
     ) { page ->
@@ -581,11 +727,19 @@ private fun ComicPage(
     onZoomChange: (Boolean) -> Unit,
     onBoxing: (Boolean) -> Unit
 ) {
-    val bitmap by produceState<Bitmap?>(null, page) { value = session.bitmap(page) }
+    var reloadAttempt by remember(page) { mutableIntStateOf(0) }
+    var loadingPage by remember(page, reloadAttempt) { mutableStateOf(true) }
+    val bitmap by produceState<Bitmap?>(null, page, reloadAttempt) {
+        loadingPage = true
+        value = session.bitmap(page)
+        loadingPage = false
+    }
     var scale by remember(page) { mutableFloatStateOf(1f) }
     var offset by remember(page) { mutableStateOf(Offset.Zero) }
     var boxStart by remember(page) { mutableStateOf<Offset?>(null) }
     var boxEnd by remember(page) { mutableStateOf<Offset?>(null) }
+    // A long press or a selection handle under the finger (2.2.3 §7.2): no pan, no turn.
+    var selectingText by remember(page) { mutableStateOf(false) }
 
     LaunchedEffect(isCurrentPage, session.direction) {
         if (!isCurrentPage && scale > 1.01f) {
@@ -605,10 +759,27 @@ private fun ComicPage(
     ) {
         val image = bitmap
         if (image == null) {
-            CircularProgressIndicator(
-                modifier = Modifier.align(Alignment.Center),
-                color = palette.accent
-            )
+            if (loadingPage) {
+                CircularProgressIndicator(
+                    modifier = Modifier.align(Alignment.Center),
+                    color = palette.accent
+                )
+            } else {
+                Column(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        "第 ${page + 1} 页图片无法读取",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.secondaryText
+                    )
+                    TextButton(onClick = { reloadAttempt += 1 }) {
+                        Text("重新加载")
+                    }
+                }
+            }
             return@BoxWithConstraints
         }
         val width = constraints.maxWidth.toFloat()
@@ -632,14 +803,36 @@ private fun ComicPage(
             return Offset(value.x.coerceIn(-maxX, maxX), value.y.coerceIn(-maxY, maxY))
         }
 
-        val highlight = session.highlight?.takeIf { it.first == page }?.second
+        val highlight = session.highlight?.takeIf { it.page == page }
+        val boxMode = session.boxSelectionMode
+        val textSelection = session.textSelection?.takeIf { it.page == page }
+        val handleRadiusPx = with(LocalDensity.current) { HANDLE_KNOB_RADIUS.toPx() }
+
+        /** A unit point of the page where it is drawn now, zoom and pan included. */
+        fun viewPoint(x: Double, y: Double) = Offset(
+            (origin.x + x.toFloat() * drawn.width - center.x) * scale + center.x + offset.x,
+            (origin.y + y.toFloat() * drawn.height - center.y) * scale + center.y + offset.y
+        )
+
+        /** The knobs of the selection's two handles, on screen; null without a selection here. */
+        fun handleKnobs(): Pair<Offset, Offset>? {
+            val current = session.textSelection?.takeIf { it.page == page } ?: return null
+            val (start, end) = current.handleAnchors()
+            fun knob(anchor: ComicTextSelection.HandleAnchor): Offset {
+                val point = viewPoint(anchor.x, anchor.y)
+                return point + Offset(0f, if (anchor.knobBelow) handleRadiusPx else -handleRadiusPx)
+            }
+            return knob(start) to knob(end)
+        }
         SideEffect {
             if (isCurrentPage) {
                 if (highlight != null) {
-                    val contentLeft = origin.x + highlight.x.toFloat() * drawn.width
-                    val contentTop = origin.y + highlight.y.toFloat() * drawn.height
-                    val contentRight = contentLeft + highlight.width.toFloat() * drawn.width
-                    val contentBottom = contentTop + highlight.height.toFloat() * drawn.height
+                    // The card keeps clear of the highlighted lines (2.2.3 §6.6).
+                    val avoided = highlight.bounds
+                    val contentLeft = origin.x + avoided.x.toFloat() * drawn.width
+                    val contentTop = origin.y + avoided.y.toFloat() * drawn.height
+                    val contentRight = contentLeft + avoided.width.toFloat() * drawn.width
+                    val contentBottom = contentTop + avoided.height.toFloat() * drawn.height
                     val viewLeft = (contentLeft - center.x) * scale + center.x + offset.x
                     val viewTop = (contentTop - center.y) * scale + center.y + offset.y
                     val viewRight = (contentRight - center.x) * scale + center.x + offset.x
@@ -663,68 +856,172 @@ private fun ComicPage(
             Modifier
                 .fillMaxSize()
                 .pointerInput(page, image, width, height) {
-                    detectTapGestures(
-                        onTap = { point ->
-                            val edge = max(64.dp.toPx(), width * 0.18f)
-                            // When zoomed in, edge taps never turn the page (aligned with iOS `isZoomedIn`).
-                            val zone = if (scale > 1.01f) {
-                                ComicTapZone.MIDDLE
-                            } else {
-                                when {
-                                    point.x <= edge -> ComicTapZone.LEFT
-                                    point.x >= width - edge -> ComicTapZone.RIGHT
-                                    else -> ComicTapZone.MIDDLE
-                                }
-                            }
-                            session.tap(page, unitPoint(point, clamped = false), zone)
-                        },
-                        onDoubleTap = { point ->
-                            if (scale > 1.01f) {
-                                scale = 1f
-                                offset = Offset.Zero
-                            } else {
-                                scale = 2.5f
-                                offset = clampOffset((center - point) * (scale - 1f))
-                            }
-                            onZoomChange(scale > 1.01f)
+                    // As iOS `ComicTapArbiter` (2.2.3 §6.6): an edge tap on a page
+                    // not zoomed in acts at once; only the middle, or a zoomed
+                    // page, waits to see whether a second tap makes it a zoom.
+                    val edge = ComicTapArbiter.edgeWidth(width, 44.dp.toPx())
+                    awaitEachGesture {
+                        val down = awaitFirstDown()
+                        down.consume()
+                        val first = waitForUpOrCancellation() ?: return@awaitEachGesture
+                        first.consume()
+                        val zoomedIn = scale > 1.01f
+                        val zone = ComicTapArbiter.zone(first.position.x, width, edge, zoomedIn)
+                        val tapped = first.position
+                        fun single() = session.tap(page, unitPoint(tapped, clamped = false), zone, down.uptimeMillis)
+                        if (!ComicTapArbiter.waitsForDoubleTap(zone, zoomedIn)) {
+                            single()
+                            return@awaitEachGesture
                         }
-                    )
+                        val secondDown = withTimeoutOrNull(viewConfiguration.doubleTapTimeoutMillis) {
+                            awaitFirstDown()
+                        }
+                        if (secondDown == null) {
+                            single()
+                            return@awaitEachGesture
+                        }
+                        secondDown.consume()
+                        val secondZone = ComicTapArbiter.zone(secondDown.position.x, width, edge, zoomedIn)
+                        if (!ComicTapArbiter.waitsForDoubleTap(secondZone, zoomedIn)) {
+                            // As iOS: a touch on an edge is never half of a
+                            // double tap, so both are taps of their own.
+                            single()
+                            val edgeUp = waitForUpOrCancellation() ?: return@awaitEachGesture
+                            edgeUp.consume()
+                            session.tap(
+                                page,
+                                unitPoint(edgeUp.position, clamped = false),
+                                ComicTapArbiter.zone(edgeUp.position.x, width, edge, scale > 1.01f),
+                                secondDown.uptimeMillis
+                            )
+                            return@awaitEachGesture
+                        }
+                        val second = waitForUpOrCancellation()
+                        if (second == null) {
+                            // The second touch became a drag or a pinch: the
+                            // first was a tap after all.
+                            single()
+                            return@awaitEachGesture
+                        }
+                        second.consume()
+                        // Zooming clears a long-press selection (§7.2).
+                        session.clearSelection()
+                        if (scale > 1.01f) {
+                            scale = 1f
+                            offset = Offset.Zero
+                        } else {
+                            scale = 2.5f
+                            offset = clampOffset((center - second.position) * (scale - 1f))
+                        }
+                        onZoomChange(scale > 1.01f)
+                    }
                 }
-                .pointerInput(page, image, width, height) {
-                    detectDragGesturesAfterLongPress(
-                        onDragStart = { point ->
-                            boxStart = unitPoint(point, clamped = true)
-                            boxEnd = boxStart
-                            onBoxing(true)
-                        },
-                        onDrag = { change, _ ->
-                            change.consume()
-                            boxEnd = unitPoint(change.position, clamped = true)
-                        },
-                        onDragEnd = {
-                            val start = boxStart
-                            val end = boxEnd
-                            boxStart = null
-                            boxEnd = null
-                            onBoxing(false)
-                            if (start != null && end != null) {
-                                val rect = ComicUnitRect(
-                                    min(start.x, end.x).toDouble(),
-                                    min(start.y, end.y).toDouble(),
-                                    abs(end.x - start.x).toDouble(),
-                                    abs(end.y - start.y).toDouble()
-                                )
-                                if (rect.width * drawn.width >= 12f && rect.height * drawn.height >= 12f) {
-                                    session.box(page, rect)
-                                }
+                .pointerInput(page, image, width, height, boxMode) {
+                    val startBox: (Offset) -> Unit = { point ->
+                        boxStart = unitPoint(point, clamped = true)
+                        boxEnd = boxStart
+                        onBoxing(true)
+                    }
+                    val dragBox: (PointerInputChange, Offset) -> Unit = { change, _ ->
+                        change.consume()
+                        boxEnd = unitPoint(change.position, clamped = true)
+                    }
+                    val endBox: () -> Unit = {
+                        val start = boxStart
+                        val end = boxEnd
+                        boxStart = null
+                        boxEnd = null
+                        onBoxing(false)
+                        if (start != null && end != null) {
+                            val rect = ComicUnitRect(
+                                min(start.x, end.x).toDouble(),
+                                min(start.y, end.y).toDouble(),
+                                abs(end.x - start.x).toDouble(),
+                                abs(end.y - start.y).toDouble()
+                            )
+                            if (rect.width * drawn.width >= 12f && rect.height * drawn.height >= 12f) {
+                                session.box(page, rect)
                             }
-                        },
-                        onDragCancel = {
-                            boxStart = null
-                            boxEnd = null
-                            onBoxing(false)
                         }
-                    )
+                    }
+                    val cancelBox: () -> Unit = {
+                        boxStart = null
+                        boxEnd = null
+                        onBoxing(false)
+                    }
+                    if (boxMode) {
+                        // 框选模式 (2.2.3 §4.4): a plain drag draws the box.
+                        detectDragGestures(
+                            onDragStart = startBox,
+                            onDragEnd = endBox,
+                            onDragCancel = cancelBox,
+                            onDrag = dragBox
+                        )
+                    } else {
+                        // A long press (2.2.3 §7.2): on text, the word or line under
+                        // the finger is selected and a drag extends it piece by
+                        // piece; on no text, the drag draws a free box as before.
+                        awaitEachGesture {
+                            // Unconsumed only: a selection handle takes its own touches.
+                            val down = awaitFirstDown()
+                            val press = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
+                            val pressPoint = unitPoint(press.position, clamped = true) ?: return@awaitEachGesture
+                            selectingText = true
+                            onBoxing(true)
+                            session.pressText(page, pressPoint)
+                            var drawingFreeBox = false
+                            val lifted = try {
+                                drag(press.id) { change ->
+                                    change.consume()
+                                    val point = unitPoint(change.position, clamped = true) ?: return@drag
+                                    when (session.pressPhase) {
+                                        ComicReaderSession.PressPhase.FOUND -> session.extendPressedSelection(point)
+                                        ComicReaderSession.PressPhase.MISSING -> {
+                                            if (!drawingFreeBox) {
+                                                drawingFreeBox = true
+                                                boxStart = pressPoint
+                                            }
+                                            boxEnd = point
+                                        }
+                                        else -> Unit
+                                    }
+                                }
+                            } finally {
+                                selectingText = false
+                                onBoxing(false)
+                            }
+                            if (lifted) {
+                                // The lift ends the press: no tap after it.
+                                currentEvent.changes.forEach { if (it.changedToUp()) it.consume() }
+                            }
+                            if (drawingFreeBox) {
+                                session.abandonPress()
+                                val start = boxStart
+                                val end = boxEnd
+                                boxStart = null
+                                boxEnd = null
+                                val rect = if (start != null && end != null) {
+                                    ComicUnitRect(
+                                        min(start.x, end.x).toDouble(),
+                                        min(start.y, end.y).toDouble(),
+                                        abs(end.x - start.x).toDouble(),
+                                        abs(end.y - start.y).toDouble()
+                                    )
+                                } else {
+                                    null
+                                }
+                                if (lifted && rect != null &&
+                                    rect.width * drawn.width >= 12f && rect.height * drawn.height >= 12f
+                                ) {
+                                    session.box(page, rect)
+                                } else {
+                                    session.endPress()
+                                }
+                            } else {
+                                session.endPress()
+                            }
+                        }
+                    }
                 }
                 .pointerInput(page, image, width, height) {
                     awaitEachGesture {
@@ -737,7 +1034,14 @@ private fun ComicPage(
                         do {
                             val event = awaitPointerEvent()
                             val pressed = event.changes.count { it.pressed }
-                            if (boxStart == null && (pressed >= 2 || scale > 1.01f)) {
+                            // In 框选模式 one finger draws the box, never pans.
+                            if (ComicTapArbiter.panOrZoom(
+                                    pressedPointers = pressed,
+                                    zoomedIn = scale > 1.01f,
+                                    boxMode = session.boxSelectionMode,
+                                    drawingBox = boxStart != null || selectingText
+                                )
+                            ) {
                                 val zoom = event.calculateZoom()
                                 val pan = event.calculatePan()
                                 if (!transforming) {
@@ -745,6 +1049,8 @@ private fun ComicPage(
                                     transforming = pressed >= 2 || travelled.getDistance() > touchSlop
                                 }
                                 if (transforming) {
+                                    // Zooming clears a long-press selection (§7.2).
+                                    if (zoom != 1f && session.textSelection != null) session.clearSelection()
                                     scale = (scale * zoom).coerceIn(1f, 4f)
                                     offset = if (scale <= 1.01f) Offset.Zero else clampOffset(offset + pan)
                                     onZoomChange(scale > 1.01f)
@@ -752,6 +1058,41 @@ private fun ComicPage(
                                 }
                             }
                         } while (event.changes.any { it.pressed })
+                    }
+                }
+                .pointerInput(page, image, width, height) {
+                    // The selection's handles come first (2.2.3 §6.6): a touch on
+                    // one drags it, snapping to whole pieces; nothing is read and
+                    // the page does not turn until it is let go.
+                    val reach = 24.dp.toPx()
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val knobs = handleKnobs() ?: return@awaitEachGesture
+                        val startDistance = (down.position - knobs.first).getDistance()
+                        val endDistance = (down.position - knobs.second).getDistance()
+                        val handle = when {
+                            min(startDistance, endDistance) > reach -> return@awaitEachGesture
+                            startDistance <= endDistance -> ComicTextSelection.Handle.START
+                            else -> ComicTextSelection.Handle.END
+                        }
+                        down.consume()
+                        selectingText = true
+                        onBoxing(true)
+                        session.beginHandleDrag()
+                        // Where on the knob the finger took it; the knob follows the finger.
+                        val grab = down.position -
+                            if (handle == ComicTextSelection.Handle.START) knobs.first else knobs.second
+                        val lifted = try {
+                            drag(down.id) { change ->
+                                change.consume()
+                                unitPoint(change.position - grab, clamped = true)?.let { session.dragHandle(handle, it) }
+                            }
+                        } finally {
+                            selectingText = false
+                            onBoxing(false)
+                        }
+                        if (lifted) currentEvent.changes.forEach { if (it.changedToUp()) it.consume() }
+                        session.endHandleDrag()
                     }
                 }
         ) {
@@ -772,7 +1113,8 @@ private fun ComicPage(
                     modifier = Modifier.fillMaxSize()
                 )
                 val flash = session.flash?.takeIf { it.first == page }?.second
-                val markers = if (session.showsMarkers) session.markers[page].orEmpty() else emptyList()
+                // Both 预扫 and 显示标记 (2.2.2 §6.4), as on iOS.
+                val markers = ComicPrescan.markersToDraw(session.prescans, session.showsMarkers, session.markers[page])
                 val selection = boxStart?.let { start ->
                     boxEnd?.let { end ->
                         ComicUnitRect(
@@ -784,9 +1126,15 @@ private fun ComicPage(
                     }
                 } ?: flash
 
+                // Where the tap landed, before its text is read (2.2.3 §4.4).
+                val preview = session.locatedPreview?.takeIf { it.page == page }?.block?.highlightRects.orEmpty()
+                // A long-press selection: its pieces, and which way its text runs (§7.2).
+                val selectedRects = textSelection?.rects.orEmpty()
+                val selectionVertical = textSelection?.target?.block?.isVertical == true
+
                 Canvas(Modifier.fillMaxSize()) {
-                    val pad = 3.dp.toPx() / scale
-                    fun place(rect: ComicUnitRect) = Pair(
+                    val blockPad = 3.dp.toPx() / scale
+                    fun place(rect: ComicUnitRect, pad: Float = blockPad) = Pair(
                         Offset(
                             origin.x + rect.x.toFloat() * drawn.width - pad,
                             origin.y + rect.y.toFloat() * drawn.height - pad
@@ -809,15 +1157,64 @@ private fun ComicPage(
                             )
                         )
                     }
-                    highlight?.let { rect ->
-                        val (topLeft, size) = place(rect)
-                        drawRoundRect(accent.copy(alpha = 0.22f), topLeft, size, CornerRadius(8.dp.toPx() / scale))
+                    val linePad = 2.dp.toPx() / scale
+                    val lineCorner = CornerRadius(5.dp.toPx() / scale)
+                    // Dashed and pale: located, not read yet.
+                    preview.forEach { rect ->
+                        val (topLeft, size) = place(rect, linePad)
+                        drawRoundRect(accent.copy(alpha = 0.10f), topLeft, size, lineCorner)
                         drawRoundRect(
-                            accent,
+                            accent.copy(alpha = 0.75f),
                             topLeft,
                             size,
-                            CornerRadius(8.dp.toPx() / scale),
-                            style = Stroke(2.dp.toPx() / scale)
+                            lineCorner,
+                            style = Stroke(
+                                1.4.dp.toPx() / scale,
+                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 5f))
+                            )
+                        )
+                    }
+                    // A long-press selection, piece by piece in the selection
+                    // colour, with the stems of its handles (§7.2); it stands
+                    // for the card's highlight while it is there.
+                    if (selectedRects.isNotEmpty()) {
+                        selectedRects.forEach { rect ->
+                            val (topLeft, size) = place(rect, linePad)
+                            drawRoundRect(accent.copy(alpha = 0.32f), topLeft, size, lineCorner)
+                        }
+                        val stem = 2.dp.toPx() / scale
+                        fun content(x: Double, y: Double) =
+                            Offset(origin.x + x.toFloat() * drawn.width, origin.y + y.toFloat() * drawn.height)
+                        val first = selectedRects.first()
+                        val last = selectedRects.last()
+                        if (selectionVertical) {
+                            drawLine(accent, content(first.x, first.y), content(first.x + first.width, first.y), stem)
+                            drawLine(
+                                accent,
+                                content(last.x, last.y + last.height),
+                                content(last.x + last.width, last.y + last.height),
+                                stem
+                            )
+                        } else {
+                            drawLine(accent, content(first.x, first.y), content(first.x, first.y + first.height), stem)
+                            drawLine(
+                                accent,
+                                content(last.x + last.width, last.y),
+                                content(last.x + last.width, last.y + last.height),
+                                stem
+                            )
+                        }
+                    }
+                    // The card's text, one rounded box per line (2.2.3 §4.4).
+                    highlight?.takeIf { selectedRects.isEmpty() }?.rects?.forEach { rect ->
+                        val (topLeft, size) = place(rect, linePad)
+                        drawRoundRect(accent.copy(alpha = 0.26f), topLeft, size, lineCorner)
+                        drawRoundRect(
+                            accent.copy(alpha = 0.85f),
+                            topLeft,
+                            size,
+                            lineCorner,
+                            style = Stroke(1.6.dp.toPx() / scale)
                         )
                     }
                     selection?.let { rect ->
@@ -835,7 +1232,67 @@ private fun ComicPage(
                     }
                 }
             }
+            // The handles' knobs, on top and unscaled; TalkBack reads them as
+            // 选区起点 / 选区终点 with one-piece steps (2.2.3 §7.2). Their
+            // touches are taken by the page's handle gesture above.
+            handleKnobs()?.let { (startKnob, endKnob) ->
+                ComicSelectionKnob(
+                    center = startKnob,
+                    label = "选区起点",
+                    color = accent,
+                    onExtend = { session.stepSelection(ComicTextSelection.Handle.START, 1) },
+                    onShrink = { session.stepSelection(ComicTextSelection.Handle.START, -1) }
+                )
+                ComicSelectionKnob(
+                    center = endKnob,
+                    label = "选区终点",
+                    color = accent,
+                    onExtend = { session.stepSelection(ComicTextSelection.Handle.END, 1) },
+                    onShrink = { session.stepSelection(ComicTextSelection.Handle.END, -1) }
+                )
+            }
         }
+    }
+}
+
+/** The radius of a selection handle's knob (2.2.3 §7.2). */
+private val HANDLE_KNOB_RADIUS = 9.dp
+
+/** One handle of a long-press selection: its knob, and what TalkBack says and offers. */
+@Composable
+private fun ComicSelectionKnob(
+    center: Offset,
+    label: String,
+    color: Color,
+    onExtend: () -> Unit,
+    onShrink: () -> Unit
+) {
+    val half = with(LocalDensity.current) { 22.dp.roundToPx() }
+    Box(
+        modifier = Modifier
+            .offset { IntOffset(center.x.roundToInt() - half, center.y.roundToInt() - half) }
+            .size(44.dp)
+            .semantics {
+                contentDescription = label
+                customActions = listOf(
+                    CustomAccessibilityAction("扩展一段") {
+                        onExtend()
+                        true
+                    },
+                    CustomAccessibilityAction("收缩一段") {
+                        onShrink()
+                        true
+                    }
+                )
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            Modifier
+                .size(HANDLE_KNOB_RADIUS * 2)
+                .background(color, CircleShape)
+                .border(1.5.dp, Color.White.copy(alpha = 0.9f), CircleShape)
+        )
     }
 }
 
@@ -860,6 +1317,8 @@ private fun ComicFloatingTranslationLayer(
     val translationPreferences by graph.translationSettings.preferences.collectAsState()
     val interfacePreferences by graph.appSettings.preferences.collectAsState()
     val aiSnapshot by session.aiActions.snapshots.collectAsState()
+    val lensState by session.readingLens.state.collectAsState()
+    val view = LocalView.current
 
     val cardState = session.card
     val placement = remember { ComicFloatingPlacement() }
@@ -869,7 +1328,8 @@ private fun ComicFloatingTranslationLayer(
     var popupAvoidanceY by remember(cardState?.id) { mutableFloatStateOf(0f) }
     var floatingCardDragging by remember(cardState?.id) { mutableStateOf(false) }
     var aiInputFocused by remember(cardState?.id) { mutableStateOf(false) }
-    var showLensChooser by remember(cardState?.id) { mutableStateOf(false) }
+    // 查看这一块原图 from 更多 (2.2.3): the block's picture, enlarged.
+    var showsBlockPicture by remember(cardState?.id) { mutableStateOf(false) }
     var showStandaloneAIModels by remember { mutableStateOf<(() -> Unit)?>(null) }
 
     fun dragFloatingCard(dx: Float, dy: Float) {
@@ -884,18 +1344,27 @@ private fun ComicFloatingTranslationLayer(
     // Auxiliary modals
     session.contextualLookupInput?.let { input ->
         key(input) {
+            // The card's word, once the card counted it, is not counted again
+            // by the sheet's first record (2.1.0 §8), as on the reader's card.
+            var firstRecord by remember { mutableStateOf(true) }
             ContextualLookupSheet(
                 input = input,
                 dictionary = { graph.offlineDictionary.japaneseChinese },
+                bundledJapanese = { word, context -> graph.offlineDictionary.bundledJapanese(word, context) },
                 lookup = remember { DefaultLexicalLookupService(offline = graph.offlineDictionary) },
                 explanationService = (graph.translationService as? ContextExplanationService)
                     .takeIf { graph.translationSettings.isAIFeatureConfigured() },
                 onRecord = { explanation ->
+                    val counted = com.jerreader.android.learning.LearningRecordRepository.sheetLookupCounts(
+                        explanation,
+                        session.countedLookupKey(cardState?.id).takeIf { firstRecord }
+                    )
                     graph.learningRecords.recordLookup(
                         explanation = explanation,
                         sourceBookId = session.bookId,
-                        sourceBookTitle = session.title.ifEmpty { null }
-                    )
+                        sourceBookTitle = session.title.ifEmpty { null },
+                        counted = counted
+                    ).also { firstRecord = false }
                 },
                 onAnalysis = { snapshot, result -> graph.learningRecords.updateContextualAnalysis(snapshot, result) },
                 onFavorite = { snapshot, favorite -> graph.learningRecords.setContextualFavorite(snapshot.lookupKey, favorite) },
@@ -945,7 +1414,8 @@ private fun ComicFloatingTranslationLayer(
                             try {
                                 val notice = ChatGPTPlanActions.signIn(activity, graph.translationSettings)
                                 session.aiSetupOnReady = null
-                                session.showNotice(notice)
+                                // iOS shows the sign-in notice as a toast for 4 seconds.
+                                session.showToast(notice, forMillis = 4_000)
                                 if (graph.translationSettings.isAIFeatureConfigured()) onReady()
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
@@ -964,11 +1434,6 @@ private fun ComicFloatingTranslationLayer(
                     showStandaloneAIModels = {
                         if (graph.translationSettings.isAIFeatureConfigured()) onReady()
                     }
-                },
-                onHideButtons = {
-                    graph.appSettings.updateAIActionBarHidden(true)
-                    session.aiSetupOnReady = null
-                    session.showNotice("可在阅读设置里重新打开")
                 },
                 onDismiss = { session.aiSetupOnReady = null }
             )
@@ -994,41 +1459,11 @@ private fun ComicFloatingTranslationLayer(
         }
     }
 
-    if (showLensChooser) {
-        AlertDialog(
-            onDismissRequest = { showLensChooser = false },
-            title = { Text("AI 助读") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    AIReadingLensMode.entries.forEach { mode ->
-                        TextButton(
-                            onClick = {
-                                showLensChooser = false
-                                session.explainCurrentSentence(mode)
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(Modifier.fillMaxWidth()) {
-                                Text(mode.title, fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    mode.detail,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = jerreaderPalette.secondaryText
-                                )
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showLensChooser = false }) { Text("取消") }
-            }
-        )
-    }
-
     session.correctionDraft?.takeIf { it.cardId == cardState?.id }?.let { draft ->
         ComicCorrectionDialog(
             text = draft.text,
+            isManualEntry = draft.isManualEntry,
+            remembers = draft.remembers,
             onTextChange = session::updateCorrectionDraft,
             onConfirm = session::confirmCorrection,
             onDismiss = session::cancelCorrection
@@ -1036,10 +1471,14 @@ private fun ComicFloatingTranslationLayer(
     }
 
     if (cardState == null) return
+    // 手输 before anything is typed: iOS shows only 输入原文, no card yet.
+    if (cardState.isManualEntry && cardState.block.text.isEmpty()) return
 
     val translation = cardState.translationState
+    // 更多 › AI 解读 once the whole translation is in, on any card but a
+    // sound effect's dictionary entry (2.2.3).
     val aiCard = (translation as? TranslationCardState.Success)
-        ?.takeIf { !it.isStreaming && cardState.soundLookup == null && !interfacePreferences.aiActionBarHidden }
+        ?.takeIf { !it.isStreaming && cardState.soundLookup == null }
         ?.let { success ->
             ReaderAIActions.Card(
                 sourceText = success.sourceText,
@@ -1049,6 +1488,10 @@ private fun ComicFloatingTranslationLayer(
             )
         }
     val aiResultShowing = aiCard != null && aiSnapshot.card == aiCard && aiSnapshot.selected != null
+    // Only an answer opened from 更多 (an AI answer or 让 AI 看图) lets the
+    // card take half of the safe area (2.2.3), as on the reader's card; the
+    // reading lens answers in its own sheet.
+    val aiResultUnfolded = aiResultShowing || cardState.vision != null
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val density = LocalDensity.current
@@ -1093,13 +1536,14 @@ private fun ComicFloatingTranslationLayer(
         val roomBelow = (safeBottom - selectionBottom - selectionGap).coerceAtLeast(0.dp)
         val roomAbove = (selectionTop - safeTop - selectionGap).coerceAtLeast(0.dp)
         val safeSpan = (safeBottom - safeTop).coerceAtLeast(1.dp)
-        val minimumCardHeight = minOf(132.dp, safeSpan)
-        // Comic cards carry the OCR source row + chips above the translation, so give them a slightly
-        // roomier standard height (44% of screen, matching iOS overlay comfort) while still clearing balloons.
-        val standardCardHeight = (availableHeight * 0.44f).coerceAtLeast(220.dp)
+        // The same sizes as the reader's card since 2.2.3, as on iOS: the
+        // card holds only the translation now, its reading being in 更多.
+        // 108, iOS `minimumOverlayCardHeight`: the card's own 88 plus its header.
+        val minimumCardHeight = minOf(108.dp, safeSpan)
+        val standardCardHeight = (availableHeight * 0.30f).coerceAtLeast(166.dp)
         val preferredCardHeight = minOf(
-            if (aiResultShowing || cardState.vision != null) {
-                maxOf((restingSafeBottom - safeTop).coerceAtLeast(1.dp) * 0.56f, standardCardHeight)
+            if (aiResultUnfolded) {
+                maxOf((restingSafeBottom - safeTop).coerceAtLeast(1.dp) * 0.5f, standardCardHeight)
             } else {
                 standardCardHeight
             },
@@ -1120,7 +1564,7 @@ private fun ComicFloatingTranslationLayer(
         )
 
         val safeHorizontalInset = 12.dp
-        val topBannerHeight = if (aiResultShowing) preferredCardHeight else minOf(preferredCardHeight, availableHeight * 0.36f)
+        val topBannerHeight = if (aiResultUnfolded) preferredCardHeight else minOf(preferredCardHeight, availableHeight * 0.30f)
         val topBannerCollides = anchorBounds != null &&
             rawAnchorTop < safeTop + topBannerHeight + selectionGap &&
             rawAnchorBottom > safeTop - selectionGap
@@ -1235,19 +1679,20 @@ private fun ComicFloatingTranslationLayer(
         val layerWidthPx = constraints.maxWidth.toFloat()
         val cardModifier = if (useTopBanner) {
             placedCard { width, _ -> Offset((layerWidthPx - width) / 2f, safeTopPx) }
-                .widthIn(max = 420.dp)
+                // 320, as iOS: 顶部悬浮 uses the same card, only placed at the top.
+                .widthIn(max = 320.dp)
                 .fillMaxWidth()
                 .heightIn(max = topBannerHeight)
                 .then(popupCollisionModifier)
         } else {
             val belowPx = with(density) { (selectionBottom + selectionGap).toPx() }
             val abovePx = with(density) { (selectionTop - selectionGap).toPx() }
-            val centerAnchorPx = anchorBounds?.centerX() ?: (layerWidthPx / 2f)
             placedCard { width, height ->
-                val x = (centerAnchorPx - width / 2f).coerceIn(safeLeftPx, maxOf(safeLeftPx, safeRightPx - width))
+                val x = ((layerWidthPx - width) / 2f).coerceIn(safeLeftPx, maxOf(safeLeftPx, safeRightPx - width))
                 Offset(x, if (placeBelow) belowPx else abovePx - height)
             }
-                .widthIn(max = 340.dp)
+                // As wide as the reader's card (2.2.3).
+                .widthIn(max = 320.dp)
                 .fillMaxWidth()
                 .heightIn(max = cardHeight)
                 .then(popupCollisionModifier)
@@ -1265,20 +1710,37 @@ private fun ComicFloatingTranslationLayer(
                 state = translation,
                 requestSourceLanguage = cardState.sourceLanguage,
                 requestTargetLanguage = translationPreferences.targetLanguage,
+                // iOS `loadingTitle` / `loadingDetail`, as on the reader's card.
                 loadingDetail = when {
                     cardState.prefersSoundLookup -> "正在查询本地词典…"
-                    translationPreferences.providerMode == TranslationProviderMode.ON_DEVICE -> "正在使用 Android 本机翻译"
+                    translationPreferences.providerMode == TranslationProviderMode.ON_DEVICE ->
+                        "使用已下载的语言包离线翻译；尚未下载时请到“设置 → 翻译与 AI → 离线资源”准备。"
                     else -> "正在安全请求所选 AI 服务"
                 },
-                eyebrowOverride = if (isSoundCard) "拟声词 · 词典" else null,
-                headerContent = {
-                    ComicCardSourceHeader(session = session, card = cardState)
+                directionOverride = if (isSoundCard) "拟声词 · 词典" else null,
+                loadingTitle = when {
+                    isSoundCard -> "正在查询词典…"
+                    translationPreferences.providerMode == TranslationProviderMode.ON_DEVICE -> "正在准备 Android 本机翻译…"
+                    else -> "正在翻译…"
+                },
+                // The reading of the block, in 更多 since 2.2.3 (it was the
+                // card's first layer in 2.2.3 §6.6).
+                subjectMenuEntries = comicReadingMenuEntries(
+                    session = session,
+                    card = cardState,
+                    onShowBlockPicture = { showsBlockPicture = true }
+                ),
+                // 让 AI 看图, once asked for, under the translation in every phase.
+                belowTranslation = cardState.vision?.let { vision ->
+                    @Composable { ComicVisionResult(session = session, card = cardState, vision = vision) }
                 },
                 japaneseFuriganaEnabled = interfacePreferences.japaneseFuriganaEnabled && soundLookup == null,
-                onToggleFurigana = if (soundLookup == null &&
-                    translation is TranslationCardState.Success &&
-                    (translation.result.sourceLanguage == LanguageCode.JAPANESE ||
-                        translation.result.targetLanguage == LanguageCode.JAPANESE)
+                // iOS offers 日语注音 in every phase when the request reads or
+                // writes Japanese, on any card but a sound effect's.
+                onToggleFurigana = if (!isSoundCard && (
+                    ((translation as? TranslationCardState.Success)?.result?.sourceLanguage ?: cardState.sourceLanguage) == LanguageCode.JAPANESE ||
+                        ((translation as? TranslationCardState.Success)?.result?.targetLanguage ?: translationPreferences.targetLanguage) == LanguageCode.JAPANESE
+                    )
                 ) {
                     { graph.appSettings.updateJapaneseFurigana(!interfacePreferences.japaneseFuriganaEnabled) }
                 } else {
@@ -1286,26 +1748,8 @@ private fun ComicFloatingTranslationLayer(
                 },
                 translationContent = { success ->
                     if (soundLookup != null) {
-                        ComicSoundLookupBody(
-                            lookup = soundLookup,
-                            onOpenContextualLookup = { session.openContextualLookupForCurrentCard(soundLookup.headword) }
-                        )
+                        ComicSoundLookupBody(lookup = soundLookup)
                     } else {
-                        if (interfacePreferences.japaneseFuriganaEnabled &&
-                            success.result.sourceLanguage == LanguageCode.JAPANESE
-                        ) {
-                            Text(
-                                "原文注音",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = jerreaderPalette.secondaryText
-                            )
-                            JapaneseFuriganaText(
-                                success.sourceText,
-                                graph.offlineDictionary,
-                                Modifier.fillMaxWidth()
-                            )
-                            JerreaderDivider(color = jerreaderPalette.line)
-                        }
                         if (interfacePreferences.japaneseFuriganaEnabled &&
                             success.result.targetLanguage == LanguageCode.JAPANESE
                         ) {
@@ -1321,6 +1765,22 @@ private fun ComicFloatingTranslationLayer(
                                 style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.5.sp)
                             )
                         }
+                        // With 日语注音 on, the source's furigana under the translation (2.2.3).
+                        if (interfacePreferences.japaneseFuriganaEnabled &&
+                            success.result.sourceLanguage == LanguageCode.JAPANESE
+                        ) {
+                            JerreaderDivider(color = jerreaderPalette.line)
+                            Text(
+                                "原文注音",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = jerreaderPalette.secondaryText
+                            )
+                            JapaneseFuriganaText(
+                                success.sourceText,
+                                graph.offlineDictionary,
+                                Modifier.fillMaxWidth()
+                            )
+                        }
                     }
                 },
                 onDismiss = session::dismissCard,
@@ -1329,34 +1789,46 @@ private fun ComicFloatingTranslationLayer(
                 onOpenSettings = { session.openSettings(atTranslation = true) },
                 onFavorite = if (soundLookup == null) session::favoriteCurrentTranslation else null,
                 isFavorited = session.isCurrentCardFavorited,
-                isSpeaking = graph.speechService.isSpeaking.collectAsState().value &&
+                isSpeaking = com.jerreader.android.speech.SpeechFeatureAvailability.IS_ENABLED &&
+                    graph.speechService.isSpeaking.collectAsState().value &&
                     graph.speechService.speakingText.collectAsState().value == cardState.block.text.trim(),
-                onToggleSpeak = session::toggleSpeakCurrentCard,
+                onToggleSpeak = if (com.jerreader.android.speech.SpeechFeatureAvailability.IS_ENABLED) {
+                    session::toggleSpeakCurrentCard
+                } else {
+                    null
+                },
                 onChangeSourceLanguage = session::changeCurrentSourceLanguage,
-                onExplain = if (aiCard == null && soundLookup == null) {
-                    { session.explainCurrentSentence(null) }
-                } else {
-                    null
-                },
                 onLens = if (soundLookup == null) {
-                    { showLensChooser = true }
+                    { session.openReadingLens() }
                 } else {
                     null
                 },
-                onSaveAnalysis = {
-                    val analysis = (translation as? TranslationCardState.Success)?.analysisText
-                    if (analysis != null) session.openGrammarDraft(analysis)
+                isRetryCoolingDown = session.isRetryCoolingDown,
+                // 第 N 次查 · 上次 … of a one-word card, as on the reader's card.
+                lookupHint = session.lookupHint?.takeIf { it.first == cardState.id }?.second,
+                onAddToVocabulary = if (soundLookup == null &&
+                    translation is TranslationCardState.Success &&
+                    !translation.isStreaming
+                ) {
+                    session::addCurrentToVocabulary
+                } else {
+                    null
                 },
-                onAddToVocabulary = session::addCurrentToVocabulary,
                 onLookup = { session.openContextualLookupForCurrentCard() },
                 onDrag = ::dragFloatingCard,
                 onDraggingChange = { floatingCardDragging = it },
                 onShowTranslationSource = { src ->
                     session.aiSourceModal = ComicSourceModalData(cardState.block.text, src)
                 },
-                aiBar = aiCard?.let { card ->
+                // 更多 › AI 解读 (2.2.3): the AI actions, each opening its
+                // answer under the translation.
+                aiActions = aiCard?.let { card -> AIReadingActionPolicy.actions(card.sourceLanguage) }.orEmpty(),
+                onAIAction = aiCard?.let { card ->
+                    { action: AIReadingAction -> session.openAIAnswer(card, action) }
+                },
+                aiAnswer = aiCard?.let { card ->
                     @Composable { _: TranslationCardState.Success ->
-                        ComicCardAIBar(
+                        ComicCardAIAnswer(
                             session = session,
                             card = card,
                             snapshot = aiSnapshot,
@@ -1367,44 +1839,84 @@ private fun ComicFloatingTranslationLayer(
             )
         }
     }
+
+    // The sheets opened from 更多 draw over the card.
+    if (showsBlockPicture) {
+        ComicBlockPictureDialog(session = session, card = cardState, onDismiss = { showsBlockPicture = false })
+    }
+
+    // 更多 › AI 阅读透镜: iOS `ReaderContextExplanationSheet`.
+    lensState?.let { shown ->
+        ComicBottomModal(onDismiss = session.readingLens::dismiss) {
+            AIReadingLensSheet(
+                state = shown,
+                onSelectMode = session.readingLens::select,
+                onRetry = session.readingLens::retry,
+                onDismiss = session.readingLens::dismiss,
+                saveGrammarNote = { answer ->
+                    session.grammarNoteDraft(answer.explanation)?.let { draft ->
+                        SaveGrammarNoteButton(draft = draft, repository = graph.learningRecords)
+                    }
+                },
+                onAnswered = {
+                    if (translationPreferences.translationHapticsEnabled) {
+                        view.performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK)
+                    }
+                }
+            )
+        }
+    }
 }
 
+/**
+ * An action of 更多 › AI 解读 (2.2.3): 查词 opens the lookup sheet; every
+ * other action needs a model.
+ */
+private fun ComicReaderSession.openAIAnswer(aiCard: ReaderAIActions.Card, action: AIReadingAction) {
+    if (action == AIReadingAction.LOOKUP) {
+        openContextualLookupForCurrentCard()
+    } else {
+        withAIModel(aiCard) { aiActions.open(aiCard, action) }
+    }
+}
+
+/**
+ * Runs [run] now with a model set up; otherwise 先接入一个 AI 模型 opens, and
+ * once a model is set up from it [run] runs, if [aiCard] is still the card's.
+ */
+private fun ComicReaderSession.withAIModel(aiCard: ReaderAIActions.Card, run: () -> Unit) {
+    if (graph.translationSettings.isAIFeatureConfigured()) {
+        run()
+    } else {
+        aiSetupOnReady = {
+            val latest = card?.translationState as? TranslationCardState.Success
+            if (latest != null && latest.sourceText == aiCard.sourceText) run()
+        }
+    }
+}
+
+/** The open AI answer of [card] under the translation, closed with 收起 (2.2.3). */
 @Composable
-private fun ComicCardAIBar(
+private fun ComicCardAIAnswer(
     session: ComicReaderSession,
     card: ReaderAIActions.Card,
     snapshot: ReaderAIActions.Snapshot,
     onInputFocusChanged: (Boolean) -> Unit
 ) {
-    fun withModel(run: () -> Unit) {
-        if (session.graph.translationSettings.isAIFeatureConfigured()) {
-            run()
-        } else {
-            session.aiSetupOnReady = {
-                val latest = session.card?.translationState as? TranslationCardState.Success
-                if (latest != null && latest.sourceText == card.sourceText) run()
-            }
-        }
-    }
-    TranslationAIBar(
+    TranslationAIAnswer(
         state = session.aiActions.barState(
             card = card,
             snapshot = snapshot,
-            noteUnavailableReason = "漫画页面暂不支持划线批注"
+            // The caption iOS gives a 存为笔记 that has no selection to keep it on.
+            noteUnavailableReason = "这段选区不能存笔记"
         ),
-        onSelect = { action ->
-            if (action == AIReadingAction.LOOKUP) {
-                session.openContextualLookupForCurrentCard()
-            } else {
-                withModel { session.aiActions.select(card, action) }
-            }
-        },
+        onCollapse = session.aiActions::collapse,
         onStop = session.aiActions::stop,
         onRetry = { session.aiActions.retry(card) },
         onSaveNote = { _, _ -> },
         onExpand = { title, text -> session.aiFullTextModal = ComicFullTextModalData(title, text) },
         onShowSource = { source -> session.aiSourceModal = ComicSourceModalData(card.sourceText, source) },
-        onAsk = { question -> withModel { session.aiActions.ask(card, question) } },
+        onAsk = { question -> session.withAIModel(card) { session.aiActions.ask(card, question) } },
         onSaveGrammar = session::openGrammarDraft,
         onInputFocusChanged = onInputFocusChanged
     )
@@ -1434,54 +1946,70 @@ private fun ComicFloatingSurface(
 }
 
 /**
- * 1:1 port of iOS `ReaderComicSourceRow`: OCR source text + capsule action chips
- * (`改字` / `这不是字` / `让 AI 看图`) + optional AI vision result card + divider.
+ * The comic group of 更多 (2.2.3), as on iOS: what was read (原文：…), 改字;
+ * when only part of the block was read, a line saying so, 查看这一块原图 and
+ * 调整范围 (框选模式); then 让 AI 看图 and, last, 这不是字 (with its
+ * 5-second 撤销). The last two need a place on the page. Nothing while there
+ * is no text yet (手输 before anything is typed).
+ */
+private fun comicReadingMenuEntries(
+    session: ComicReaderSession,
+    card: ComicCardState,
+    onShowBlockPicture: () -> Unit
+): List<TranslationMenuEntry> {
+    val text = card.block.text
+    if (text.isEmpty()) return emptyList()
+    return buildList<TranslationMenuEntry> {
+        // iOS shows the whole reading, however long.
+        add(TranslationMenuEntry.Note("原文：$text", maxLines = Int.MAX_VALUE))
+        add(TranslationMenuEntry.Action("改字", JerreaderIcon.PENCIL, run = session::beginCorrection))
+        if (card.block.isPartial && card.hasLocation) {
+            add(TranslationMenuEntry.Note("只读到部分"))
+            add(TranslationMenuEntry.Action("查看这一块原图", JerreaderIcon.PHOTO, run = onShowBlockPicture))
+            // iOS `crop`.
+            add(TranslationMenuEntry.Action("调整范围", JerreaderIcon.CROP, run = session::beginBoxSelection))
+        }
+        if (card.hasLocation) {
+            add(
+                TranslationMenuEntry.Action(
+                    title = "让 AI 看图",
+                    icon = JerreaderIcon.EYE,
+                    enabled = card.vision !is ComicVisionPhase.Loading,
+                    run = session::askAIToRead
+                )
+            )
+            add(
+                TranslationMenuEntry.Action(
+                    title = "这不是字",
+                    icon = JerreaderIcon.CLOSE_CIRCLE,
+                    destructive = true,
+                    run = session::markNotText
+                )
+            )
+        }
+    }
+}
+
+/**
+ * 让 AI 看图 under the translation (2.2.3): 正在看图 while it works, then what
+ * the AI read, its translation and note, and 用 AI 读出的原文重新翻译 when it
+ * read something else; or why it could not. It scrolls into view as it
+ * changes.
  */
 @Composable
-private fun ComicCardSourceHeader(session: ComicReaderSession, card: ComicCardState) {
+private fun ComicVisionResult(session: ComicReaderSession, card: ComicCardState, vision: ComicVisionPhase) {
     val palette = jerreaderPalette
-
+    val requester = remember { BringIntoViewRequester() }
+    LaunchedEffect(vision) { requester.bringIntoView() }
     Column(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            // iOS has no hairline here, only the card's own spacing.
+            .padding(top = 4.dp)
+            .bringIntoViewRequester(requester),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text(
-            "识别出的原文",
-            style = MaterialTheme.typography.labelMedium,
-            color = palette.secondaryText
-        )
-        SelectionContainer {
-            Text(
-                card.block.text,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.semantics { contentDescription = "识别出的原文：${card.block.text}" }
-            )
-        }
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            ComicCapsuleChip(
-                title = "改字",
-                icon = JerreaderIcon.PENCIL,
-                onClick = session::beginCorrection
-            )
-            ComicCapsuleChip(
-                title = "这不是字",
-                icon = JerreaderIcon.CLOSE_CIRCLE,
-                onClick = session::markNotText
-            )
-            ComicCapsuleChip(
-                title = "让 AI 看图",
-                icon = JerreaderIcon.EYE,
-                enabled = card.vision !is ComicVisionPhase.Loading,
-                onClick = session::askAIToRead
-            )
-        }
-
-        when (val vision = card.vision) {
-            null -> Unit
+        when (vision) {
             ComicVisionPhase.Loading -> Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1489,10 +2017,10 @@ private fun ComicCardSourceHeader(session: ComicReaderSession, card: ComicCardSt
                 CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.8.dp, color = palette.accent)
                 Text("AI 正在看图…", style = MaterialTheme.typography.bodySmall, color = palette.secondaryText)
             }
+            // iOS `.quaternary.opacity(0.5)` behind the answer, no border.
             is ComicVisionPhase.Answer -> Surface(
                 shape = RoundedCornerShape(10.dp),
-                color = palette.mutedSurface,
-                border = BorderStroke(0.5.dp, palette.line)
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = VisionAnswerFillAlpha)
             ) {
                 Column(
                     Modifier.fillMaxWidth().padding(10.dp),
@@ -1514,11 +2042,11 @@ private fun ComicCardSourceHeader(session: ComicReaderSession, card: ComicCardSt
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            JerreaderGlyph(JerreaderIcon.RESTORE, tint = palette.accent, modifier = Modifier.size(13.dp))
+                            // iOS `arrow.triangle.2.circlepath` in footnote.
+                            JerreaderGlyph(JerreaderIcon.ARROW_TRIANGLE_CIRCLEPATH, tint = palette.accent, modifier = Modifier.size(13.dp))
                             Text(
                                 "用 AI 读出的原文重新翻译",
                                 style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.Medium,
                                 color = palette.accent
                             )
                         }
@@ -1531,29 +2059,82 @@ private fun ComicCardSourceHeader(session: ComicReaderSession, card: ComicCardSt
                 color = palette.secondaryText
             )
         }
+    }
+}
 
-        JerreaderDivider(color = palette.line)
+/**
+ * 查看这一块原图 (2.2.3), as iOS `ReaderComicBlockImageSheet`: a sheet titled
+ * 原图 with 完成, the block's full-size picture at least 320 wide, scrolling
+ * both ways. Nothing shows until the picture is cut out.
+ */
+@Composable
+private fun ComicBlockPictureDialog(session: ComicReaderSession, card: ComicCardState, onDismiss: () -> Unit) {
+    val picture by produceState<Bitmap?>(null, card.id) {
+        value = session.blockPicture(card)
+    }
+    val shown = picture ?: return
+    val density = LocalDensity.current
+    ComicBottomModal(onDismiss = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                // iOS opens it at the medium detent.
+                .fillMaxHeight(0.62f)
+        ) {
+            AISheetBar(
+                "原图",
+                trailing = AIBarAction("完成", emphasized = true, onClick = onDismiss)
+            )
+            // scaledToFit at its own size, but never narrower than 320.
+            val width = maxOf(with(density) { shown.width.toDp() }, 320.dp)
+            val height = width * (shown.height.toFloat() / shown.width.coerceAtLeast(1))
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .horizontalScroll(rememberScrollState())
+            ) {
+                Image(
+                    bitmap = shown.asImageBitmap(),
+                    contentDescription = "这一块的原图",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .padding(16.dp)
+                        .size(width = width, height = height)
+                        .testTag("comic_partial_thumbnail")
+                )
+            }
+        }
     }
 }
 
 /**
  * 改字: drawn by the floating layer from the session's draft, so neither the
- * dialog nor what was typed goes away when the translation arrives.
+ * dialog nor what was typed goes away when the translation arrives. 手输
+ * (2.2.3 §4.4) uses it too, as 输入原文 with 翻译, the keyboard already up.
  */
 @Composable
 private fun ComicCorrectionDialog(
     text: String,
+    isManualEntry: Boolean,
+    remembers: Boolean,
     onTextChange: (String) -> Unit,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val focus = remember { FocusRequester() }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("改正原文") },
+        title = { Text(if (isManualEntry) "输入原文" else "改正原文") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "改好的原文会记在这本书里，下次点到这里直接用。",
+                    when {
+                        !remembers -> "只翻译这次输入的文字，不会记在这本书里。"
+                        isManualEntry -> "输入的原文会记在这本书里，下次点到这里直接用。"
+                        else -> "改好的原文会记在这本书里，下次点到这里直接用。"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = jerreaderPalette.secondaryText
                 )
@@ -1561,12 +2142,18 @@ private fun ComicCorrectionDialog(
                     value = text,
                     onValueChange = onTextChange,
                     singleLine = false,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focus)
                 )
+                if (isManualEntry) {
+                    // 手输: the keyboard comes up with the dialog.
+                    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+                }
             }
         },
         confirmButton = {
-            TextButton(onClick = onConfirm) { Text("重新翻译") }
+            TextButton(onClick = onConfirm) { Text(if (isManualEntry) "翻译" else "重新翻译") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("取消") }
@@ -1579,20 +2166,22 @@ private fun ComicVisionLabeled(title: String, text: String) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(title, style = MaterialTheme.typography.labelSmall, color = jerreaderPalette.secondaryText)
         SelectionContainer {
-            Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+            // iOS callout: 16 points.
+            Text(
+                text,
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 16.sp, lineHeight = 21.sp),
+                color = MaterialTheme.colorScheme.onSurface
+            )
         }
     }
 }
 
 /**
- * 1:1 port of iOS `ReaderComicSoundLookupView`: inline dictionary headword,
- * reading, bulleted definitions and a `语境查词` capsule button.
+ * iOS `ReaderComicSoundLookupView`: the dictionary headword, its reading and
+ * bulleted definitions. 语境查词 is in 更多 (2.2.3).
  */
 @Composable
-private fun ComicSoundLookupBody(
-    lookup: ComicSoundLookup,
-    onOpenContextualLookup: () -> Unit
-) {
+private fun ComicSoundLookupBody(lookup: ComicSoundLookup) {
     val palette = jerreaderPalette
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -1629,41 +2218,6 @@ private fun ComicSoundLookupBody(
                 }
             }
         }
-        Spacer(Modifier.height(2.dp))
-        ComicCapsuleChip(
-            title = "语境查词",
-            icon = JerreaderIcon.DICTIONARY,
-            onClick = onOpenContextualLookup
-        )
-    }
-}
-
-@Composable
-private fun ComicCapsuleChip(
-    title: String,
-    icon: JerreaderIcon,
-    enabled: Boolean = true,
-    onClick: () -> Unit
-) {
-    val palette = jerreaderPalette
-    val tint = if (enabled) palette.accent else palette.secondaryText.copy(alpha = 0.45f)
-    Row(
-        modifier = Modifier
-            .clip(CircleShape)
-            .background(palette.accentFill.copy(alpha = if (enabled) palette.accentFill.alpha else 0.05f))
-            .border(0.75.dp, palette.line, CircleShape)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
-    ) {
-        JerreaderGlyph(icon, tint = tint, modifier = Modifier.size(13.dp))
-        Text(
-            title,
-            style = MaterialTheme.typography.bodySmall,
-            fontWeight = FontWeight.Medium,
-            color = tint
-        )
     }
 }
 
@@ -1820,3 +2374,6 @@ private fun ComicBookmarksSheet(
         }
     }
 }
+
+/** iOS `.quaternary` (about 18% of the label colour) at 50% behind 让 AI 看图's answer. */
+private const val VisionAnswerFillAlpha = 0.18f * 0.5f

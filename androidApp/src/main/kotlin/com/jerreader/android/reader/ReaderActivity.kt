@@ -45,6 +45,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -90,7 +91,6 @@ import com.jerreader.android.data.ReadingAnnotationEntity
 import com.jerreader.android.data.ReadingBookmarkEntity
 import com.jerreader.android.library.PublicationIntegrity
 import com.jerreader.android.library.PublicationSnapshot
-import com.jerreader.android.translation.chatgptplan.ChatGPTPlanMessages
 import com.jerreader.shared.domain.BookFormat
 import com.jerreader.shared.library.LibraryBook
 import com.jerreader.shared.library.ReaderAnnotationColor
@@ -103,7 +103,6 @@ import com.jerreader.shared.domain.LanguageCode
 import com.jerreader.shared.lexical.WordAnalysis
 import com.jerreader.shared.lexical.WordExplanation
 import com.jerreader.android.learning.LearningRecordRepository
-import com.jerreader.shared.translation.ContextExplanationRequest
 import com.jerreader.shared.translation.ContextExplanationService
 import com.jerreader.shared.translation.ReaderCrossPageTranslationResolver
 import com.jerreader.shared.translation.TranslationDisplayMode
@@ -116,19 +115,21 @@ import com.jerreader.shared.learning.ReadingCompanionMode
 import com.jerreader.shared.learning.ReadingConfusionMap
 import com.jerreader.shared.learning.ReadingConfusionMapPolicy
 import com.jerreader.shared.learning.ReadingErrorSignal
-import com.jerreader.shared.translation.AIReadingLensMode
 import com.jerreader.shared.translation.AIAnswerSource
 import com.jerreader.shared.translation.AIReadingAction
 import com.jerreader.shared.translation.ReadingLensOptions
-import com.jerreader.shared.learning.CalendarDay
 import com.jerreader.shared.learning.ChapterTimeEstimatePolicy
 import com.jerreader.shared.learning.LookupHintPolicy
 import com.jerreader.shared.learning.ReaderCompanionDotPolicy
 import com.jerreader.shared.ui.AIFullTextSheet
-import com.jerreader.shared.ui.AIReadingLensChooser
+import com.jerreader.shared.ui.AIReadingLensSheet
+import com.jerreader.shared.ui.ReaderActivityPill
+import com.jerreader.shared.ui.ReaderAlert
+import com.jerreader.shared.ui.ReaderToast
+import com.jerreader.shared.ui.ReaderToastHost
 import com.jerreader.shared.ui.AISetupSheet
 import com.jerreader.shared.ui.AISourceSheet
-import com.jerreader.shared.ui.TranslationAIBar
+import com.jerreader.shared.ui.TranslationAIAnswer
 import com.jerreader.shared.ui.isSingleWord
 import com.jerreader.shared.ui.JerreaderGlyph
 import com.jerreader.shared.ui.JerreaderIcon
@@ -309,6 +310,23 @@ class ReaderActivity : AppCompatActivity() {
     }
     internal val aiActionsSnapshotsForTesting: kotlinx.coroutines.flow.StateFlow<ReaderAIActions.Snapshot>
         get() = aiActions.snapshots
+    /** The AI 阅读透镜 sheet of the translation card (iOS `ReaderContextExplanationSheet`). */
+    private val readingLens by lazy {
+        ReaderLensExplanation(
+            scope = lifecycleScope,
+            service = { graph.translationService },
+            isConfigured = { graph.translationSettings.isAIFeatureConfigured() },
+            lensOptions = { mode ->
+                ReadingLensOptions.from(
+                    mode,
+                    companionMode,
+                    AdaptiveReadingAssistPolicy.resolve(readingSignals(), companionMode, book?.id)
+                )
+            },
+            // iOS leaves the chapter out when it is only the book's title.
+            chapterTitle = { currentChapterName.takeIf { it != book?.title } }
+        )
+    }
     /** The 追问 field has the keyboard (2.1.0 §5). */
     private var aiInputFocused by mutableStateOf(false)
     /** The window's adjust mode from before the 追问 field took the keyboard. */
@@ -367,7 +385,17 @@ class ReaderActivity : AppCompatActivity() {
     private var hasCompanionUpdate by mutableStateOf(false)
     /** The chapter the reader last finished by reading on into the next one. */
     private var finishedChapterTitle: String? = null
-    private var crossPageMessage by mutableStateOf<String?>(null)
+    /** iOS `cardAIToast`: 已复制译文, 已存为笔记 … at the top of the reader for a moment. */
+    private var cardToast by mutableStateOf<ReaderToast?>(null)
+    private var cardToastJob: Job? = null
+    /** iOS `readerAlertMessage`, shown as 阅读器提示. */
+    private var readerAlertMessage by mutableStateOf<String?>(null)
+    /**
+     * The passage whose 重新翻译 is greyed out for 5 seconds after it was used
+     * (iOS `isTranslationRetryCoolingDown`), instead of a message.
+     */
+    private var retryCooldownSource by mutableStateOf<String?>(null)
+    private var retryCooldownJob: Job? = null
     private var isExpandingCrossPage by mutableStateOf(false)
     private var anchorTopPx by mutableIntStateOf(0)
     private var anchorBottomPx by mutableIntStateOf(0)
@@ -777,6 +805,16 @@ class ReaderActivity : AppCompatActivity() {
         val overlayView = readerComposeView { ReaderFloatingLayer() }
         root.addView(
             overlayView,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+        // iOS's reader notices over everything: the card's toast or
+        // 正在读取跨页句段… under the top bar, and 阅读器提示. It takes no touch.
+        val noticeView = readerComposeView { ReaderNoticeLayer() }
+        root.addView(
+            noticeView,
             FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
@@ -2239,6 +2277,26 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     /**
+     * iOS `readerActivityIndicator` while 扩展跨页句段 reads the next page,
+     * otherwise the card's toast, both 8dp under the top bar (the status bar
+     * while the bars are away); and `readerAlertMessage` as 阅读器提示.
+     */
+    @androidx.compose.runtime.Composable
+    private fun ReaderNoticeLayer() {
+        val topPx = if (isChromeVisible) maxOf(topChromeHeightPx, systemBarTopPx) else systemBarTopPx
+        val top = with(LocalDensity.current) { topPx.toDp() } + 8.dp
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = top),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            if (isExpandingCrossPage) ReaderActivityPill("正在读取跨页句段…") else ReaderToastHost(cardToast)
+        }
+        readerAlertMessage?.let { message -> ReaderAlert(message) { readerAlertMessage = null } }
+    }
+
+    /**
      * Renders the translation and word cards as compact floating panels anchored
      * to the selection, instead of a bottom sheet that covered half the page.
      */
@@ -2255,9 +2313,11 @@ class ReaderActivity : AppCompatActivity() {
         val translationPreferences by graph.translationSettings.preferences.collectAsState()
         val interfacePreferences by graph.appSettings.preferences.collectAsState()
         val aiSnapshot by aiActions.snapshots.collectAsState()
-        // The AI chips come once the whole translation is in (2.1.0 §4),
-        // unless the reader turned them off.
-        val aiCard = aiCardOf(translation, interfacePreferences.aiActionBarHidden)
+        // The AI actions come once the whole translation is in (2.1.0 §4),
+        // in 更多 › AI 解读 since 2.2.3.
+        val aiCard = aiCardOf(translation)
+        // An AI answer open under the translation lets the card take half of
+        // the safe area (2.2.3); the reading lens answers in its own sheet.
         val aiResultShowing = aiCard != null && aiSnapshot.card == aiCard && aiSnapshot.selected != null
         val tally = lookupTally
         val translatedWordTally = tally?.takeIf { translation != null && it.word == translation.sourceText.trim() }
@@ -2326,6 +2386,7 @@ class ReaderActivity : AppCompatActivity() {
             val roomBelow = (safeBottom - selectionBottom - selectionGap).coerceAtLeast(0.dp)
             val roomAbove = (selectionTop - safeTop - selectionGap).coerceAtLeast(0.dp)
             val safeSpan = (safeBottom - safeTop).coerceAtLeast(1.dp)
+            // 108, iOS `minimumOverlayCardHeight`: the card's own 88 plus its header.
             val minimumCardHeight = minOf(108.dp, safeSpan)
             // With an AI answer open the card may take half of the safe area
             // (2.1.0 §4), the translation and the answer scrolling together,
@@ -2533,7 +2594,8 @@ class ReaderActivity : AppCompatActivity() {
             val cardModifier = when {
                 useTopBanner ->
                     placedCard { width, _ -> Offset((layerWidthPx - width) / 2f, safeTopPx) }
-                        .widthIn(max = 420.dp)
+                        // 320, as iOS: 顶部悬浮 uses the same card, only placed at the top.
+                        .widthIn(max = 320.dp)
                         .fillMaxWidth()
                         .heightIn(max = topBannerHeight)
                         .then(popupCollisionModifier)
@@ -2553,11 +2615,11 @@ class ReaderActivity : AppCompatActivity() {
                 else -> {
                     val belowPx = with(density) { (selectionBottom + selectionGap).toPx() }
                     val abovePx = with(density) { (selectionTop - selectionGap).toPx() }
-                    placedCard { _, height ->
-                        Offset(safeLeftPx, if (placeBelow) belowPx else abovePx - height)
+                    // Centred and at most 320 wide, as iOS's card (2.2.3): the
+                    // page stays readable on both sides of it.
+                    placedCard { width, height ->
+                        Offset((layerWidthPx - width) / 2f, if (placeBelow) belowPx else abovePx - height)
                     }
-                        // iOS keeps the overlay narrow so the page stays readable
-                        // beside it instead of spanning the full width.
                         .widthIn(max = 320.dp)
                         .fillMaxWidth()
                         .heightIn(max = cardHeight)
@@ -2569,6 +2631,7 @@ class ReaderActivity : AppCompatActivity() {
                 androidx.compose.runtime.key(input) {
                 com.jerreader.android.ui.ContextualLookupSheet(
                     input = input, dictionary = { graph.offlineDictionary.japaneseChinese },
+                    bundledJapanese = { word, context -> graph.offlineDictionary.bundledJapanese(word, context) },
                     lookup = androidx.compose.runtime.remember { com.jerreader.android.lexical.DefaultLexicalLookupService(offline = graph.offlineDictionary) },
                     explanationService = (graph.translationService as? ContextExplanationService)
                         .takeIf { graph.translationSettings.isAIFeatureConfigured() },
@@ -2595,30 +2658,38 @@ class ReaderActivity : AppCompatActivity() {
                 }
             }
             if (translation != null) {
+                val success = translation as? TranslationCardState.Success
+                val requestSource = translationPreferences.sourceChoice.language ?: currentBookLanguage()
+                val onDeviceTranslation = translationPreferences.providerMode ==
+                    com.jerreader.shared.translation.TranslationProviderMode.ON_DEVICE
+                // iOS `canAnnotateCurrentSelection`: 划线 and 添加笔记 only for a
+                // selection a note can be kept on.
+                val canAnnotate = canAnnotateTranslation(translation.sourceText)
                 FloatingSurface(cardModifier, dragging = floatingCardDragging) {
                     TranslationCard(
                         state = translation,
-                        // The eyebrow names the direction while it loads, from
-                        // the same choice the tap controllers send.
-                        requestSourceLanguage = translationPreferences.sourceChoice.language ?: currentBookLanguage(),
+                        // 更多 names the direction while it loads, from the
+                        // same choice the tap controllers send.
+                        requestSourceLanguage = requestSource,
                         requestTargetLanguage = translationPreferences.targetLanguage,
-                        loadingDetail = if (translationPreferences.providerMode ==
-                            com.jerreader.shared.translation.TranslationProviderMode.ON_DEVICE
-                        ) "正在使用 Android 本机翻译" else "正在安全请求所选 AI 服务",
+                        // iOS `loadingTitle` / `loadingDetail`: the system
+                        // translator names itself and its language packs.
+                        loadingTitle = if (onDeviceTranslation) ON_DEVICE_LOADING_TITLE else "正在翻译…",
+                        loadingDetail = if (onDeviceTranslation) ON_DEVICE_LOADING_DETAIL else "正在安全请求所选 AI 服务",
                         japaneseFuriganaEnabled = interfacePreferences.japaneseFuriganaEnabled,
-                        onToggleFurigana = if (translation is TranslationCardState.Success &&
-                            (translation.result.sourceLanguage == LanguageCode.JAPANESE || translation.result.targetLanguage == LanguageCode.JAPANESE)) {
+                        // iOS offers 日语注音 in every phase when the request
+                        // reads or writes Japanese.
+                        onToggleFurigana = if (
+                            (success?.result?.sourceLanguage ?: requestSource) == LanguageCode.JAPANESE ||
+                            (success?.result?.targetLanguage ?: translationPreferences.targetLanguage) == LanguageCode.JAPANESE
+                        ) {
                             { graph.appSettings.updateJapaneseFurigana(!interfacePreferences.japaneseFuriganaEnabled) }
                         } else null,
-                        // iOS: a caption 原文注音 and the furigana above a
-                        // hairline, then the translation in body text with 5pt
-                        // of extra line spacing.
+                        // The translation, with furigana when 日语注音 is on
+                        // and it is Japanese; then, with 日语注音 on, the
+                        // source's furigana under a hairline (2.2.3: what 更多
+                        // opens goes under the translation).
                         translationContent = { success ->
-                            if (interfacePreferences.japaneseFuriganaEnabled && success.result.sourceLanguage == LanguageCode.JAPANESE) {
-                                Text("原文注音", style = MaterialTheme.typography.labelMedium, color = jerreaderPalette.secondaryText)
-                                com.jerreader.android.ui.JapaneseFuriganaText(success.sourceText, graph.offlineDictionary, Modifier.fillMaxWidth())
-                                com.jerreader.shared.ui.JerreaderDivider(color = jerreaderPalette.line)
-                            }
                             if (interfacePreferences.japaneseFuriganaEnabled && success.result.targetLanguage == LanguageCode.JAPANESE)
                                 com.jerreader.android.ui.JapaneseFuriganaText(success.result.translatedText, graph.offlineDictionary, Modifier.fillMaxWidth())
                             else Text(
@@ -2626,48 +2697,49 @@ class ReaderActivity : AppCompatActivity() {
                                 modifier = Modifier.semantics { contentDescription = "译文：${success.result.translatedText}" },
                                 style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.5.sp)
                             )
+                            if (interfacePreferences.japaneseFuriganaEnabled && success.result.sourceLanguage == LanguageCode.JAPANESE) {
+                                com.jerreader.shared.ui.JerreaderDivider(color = jerreaderPalette.line)
+                                Text("原文注音", style = MaterialTheme.typography.labelMedium, color = jerreaderPalette.secondaryText)
+                                com.jerreader.android.ui.JapaneseFuriganaText(success.sourceText, graph.offlineDictionary, Modifier.fillMaxWidth())
+                            }
                         },
                         onDismiss = ::dismissTranslation,
                         onRetry = ::retryTranslation,
-                        onCopy = ::copyToClipboard,
+                        onCopy = ::copyTranslation,
                         onFavorite = { result -> favoriteTranslation(translation, result) },
                         isFavorited = isCurrentTranslationFavorited,
-                        isSpeaking = graph.speechService.isSpeaking.collectAsState().value &&
+                        isSpeaking = com.jerreader.android.speech.SpeechFeatureAvailability.IS_ENABLED &&
+                            graph.speechService.isSpeaking.collectAsState().value &&
                             graph.speechService.speakingText.collectAsState().value == translation.sourceText.trim(),
-                        onToggleSpeak = { toggleSpeakTranslationSource(translation) },
-                        onHighlight = ::highlightTranslatedText,
+                        onToggleSpeak = if (com.jerreader.android.speech.SpeechFeatureAvailability.IS_ENABLED) {
+                            { toggleSpeakTranslationSource(translation) }
+                        } else {
+                            null
+                        },
+                        onHighlight = if (canAnnotate) ::highlightTranslatedText else null,
                         hasExistingAnnotation = hasExistingAnnotationFor(translation.sourceText),
                         isAddingToVocabulary = isAddingCurrentWordToVocabulary,
                         isInVocabulary = isCurrentWordInVocabulary || lookupTally?.inVocabulary == true,
                         onChangeSourceLanguage = { language -> changeTranslationSourceLanguage(translation, language) },
-                        // The 结构 chip takes its place while the chips show (2.1.0 §4).
-                        onExplain = { _: TranslationResult -> explainTranslation(translation) }
-                            .takeIf { aiCard == null },
-                        onLens = { showReadingLensChooser(translation) },
-                        onSaveAnalysis = {
-                            val success = translation as? TranslationCardState.Success
-                            val analysis = success?.analysisText
-                            if (analysis != null) {
-                                grammarDraft = com.jerreader.android.data.GrammarNoteEntity(
-                                    title = com.jerreader.android.data.grammarNoteTitle(success.sourceText), sentence = success.sourceText,
-                                    explanation = analysis, language = success.result.sourceLanguage.tag,
-                                    bookId = book?.id, bookTitle = book?.title,
-                                    locatorJson = currentTranslationLocatorJson ?: latestLocatorJson)
-
-                            }
-                        },
-                        onAnnotate = ::annotateTranslatedText,
+                        onLens = { openReadingLens(translation) },
+                        onAnnotate = if (canAnnotate) ::annotateTranslatedText else null,
                         onExpandCrossPage = { expandCrossPageSegment(translation) },
                         onAddToVocabulary = { addTranslatedWordToVocabulary(translation) },
                         onLookup = { openContextualLookup(translation) },
-                        crossPageMessage = crossPageMessage,
                         isExpandingCrossPage = isExpandingCrossPage,
+                        // iOS greys 扩展跨页句段 out on a passage it already completed.
+                        canExpandCrossPage = translation.sourceText != expandedSourceText,
+                        isRetryCoolingDown = retryCooldownSource == translation.sourceText,
                         onDrag = ::dragFloatingCard,
                         onDraggingChange = { floatingCardDragging = it },
                         onOpenSettings = ::openTranslationSettings,
-                        aiBar = aiCard?.let { card ->
+                        // 更多 › AI 解读 (2.2.3): the AI actions, each opening
+                        // its answer under the translation.
+                        aiActions = aiCard?.let { card -> com.jerreader.shared.translation.AIReadingActionPolicy.actions(card.sourceLanguage) }.orEmpty(),
+                        onAIAction = aiCard?.let { card -> { action: AIReadingAction -> openAIAnswer(card, action) } },
+                        aiAnswer = aiCard?.let { card ->
                             @androidx.compose.runtime.Composable { _: TranslationCardState.Success ->
-                                ReaderAIBar(card, aiSnapshot) { text ->
+                                ReaderAIAnswer(card, aiSnapshot) { text ->
                                     grammarDraft = com.jerreader.android.data.GrammarNoteEntity(
                                         title = com.jerreader.android.data.grammarNoteTitle(card.sourceText), sentence = card.sourceText,
                                         explanation = text, language = (card.sourceLanguage ?: LanguageCode.ENGLISH).tag,
@@ -2677,10 +2749,7 @@ class ReaderActivity : AppCompatActivity() {
                             }
                         },
                         lookupHint = translatedWordTally?.hint,
-                        onShowTranslationSource = { source -> showAISource(translation.sourceText, source) },
-                        onPrimaryAddToVocabulary = translatedWordTally
-                            ?.takeIf { LookupHintPolicy.addToVocabularyIsPrimary(it.count) && !it.inVocabulary }
-                            ?.let { { addTranslatedWordToVocabulary(translation) } }
+                        onShowTranslationSource = { source -> showAISource(translation.sourceText, source) }
                     )
                 }
             } else if (lookup != null) {
@@ -2722,45 +2791,55 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     /**
-     * The AI chips of [card] and the open answer (2.1.0 §4–§7). 查词 opens
-     * the lookup sheet; every other chip needs a model, and without one it
-     * opens 先接入一个 AI 模型 instead.
+     * The open AI answer of [card] under the translation (2.1.0 §4–§7; 2.2.3
+     * opens it from 更多 › AI 解读 and closes it with 收起).
      */
     @androidx.compose.runtime.Composable
-    private fun ReaderAIBar(
+    private fun ReaderAIAnswer(
         card: ReaderAIActions.Card,
         snapshot: ReaderAIActions.Snapshot,
         onSaveGrammar: (String) -> Unit
     ) {
-        fun withModel(run: () -> Unit) {
-            if (graph.translationSettings.isAIFeatureConfigured()) {
-                run()
-            } else {
-                // Once a model is set up from the sheet the chip runs, as on
-                // iOS, if its card is still the one shown.
-                showAISetupSheet(onReady = {
-                    if (aiCardOf(currentTranslationState, graph.appSettings.preferences.value.aiActionBarHidden) == card) run()
-                })
-            }
-        }
-        TranslationAIBar(
+        TranslationAIAnswer(
             state = aiActions.barState(card, snapshot, noteUnavailableReason(card)),
-            onSelect = { action ->
-                if (action == AIReadingAction.LOOKUP) {
-                    currentTranslationState?.let(::openContextualLookup)
-                } else {
-                    withModel { aiActions.select(card, action) }
-                }
-            },
+            onCollapse = aiActions::collapse,
             onStop = aiActions::stop,
             onRetry = { aiActions.retry(card) },
             onSaveNote = { title, text -> saveAIResultAsNote(card, title, text) },
             onExpand = ::showAIFullText,
             onShowSource = { source -> showAISource(card.sourceText, source) },
-            onAsk = { question -> withModel { aiActions.ask(card, question) } },
+            onAsk = { question -> withAIModel(card) { aiActions.ask(card, question) } },
             onSaveGrammar = onSaveGrammar,
             onInputFocusChanged = ::followUpInputFocused
         )
+    }
+
+    /**
+     * An action of 更多 › AI 解读 (2.2.3): 查词 opens the lookup sheet; every
+     * other action needs a model, and without one it opens 先接入一个 AI 模型
+     * instead.
+     */
+    private fun openAIAnswer(card: ReaderAIActions.Card, action: AIReadingAction) {
+        if (action == AIReadingAction.LOOKUP) {
+            currentTranslationState?.let(::openContextualLookup)
+        } else {
+            withAIModel(card) { aiActions.open(card, action) }
+        }
+    }
+
+    /**
+     * Runs [run] now with a model set up; otherwise opens 先接入一个 AI 模型,
+     * and once a model is set up from it runs it, as on iOS, if [card] is
+     * still the one shown.
+     */
+    private fun withAIModel(card: ReaderAIActions.Card, run: () -> Unit) {
+        if (graph.translationSettings.isAIFeatureConfigured()) {
+            run()
+        } else {
+            showAISetupSheet(onReady = {
+                if (aiCardOf(currentTranslationState) == card) run()
+            })
+        }
     }
 
     /**
@@ -2911,7 +2990,6 @@ class ReaderActivity : AppCompatActivity() {
         currentTranslationLocatorJson = null
         currentWordLookupState = null
         hasSelectionAnchor = false
-        crossPageMessage = null
         isExpandingCrossPage = false
         cardDragX = 0f
         cardDragY = 0f
@@ -2933,7 +3011,6 @@ class ReaderActivity : AppCompatActivity() {
         isCurrentTranslationFavorited = false
         isAddingCurrentWordToVocabulary = false
         isCurrentWordInVocabulary = false
-        crossPageMessage = null
         popupAvoidanceX = 0f
         popupAvoidanceY = 0f
         forgetTranslationCardAI()
@@ -2994,7 +3071,6 @@ class ReaderActivity : AppCompatActivity() {
         currentTranslationState = null
         currentTranslationLocatorJson = null
         currentWordLookupState = null
-        crossPageMessage = null
         isExpandingCrossPage = false
         cardDragX = 0f
         cardDragY = 0f
@@ -3055,40 +3131,25 @@ class ReaderActivity : AppCompatActivity() {
 
     /**
      * Records one lookup of [explanation] and works out 第 N 次查 · 上次 …
-     * (2.1.0 §8). 上次 is read before the record is written, which replaces it.
+     * (2.1.0 §8), with the comic reader's card through the same repository call.
      */
     private suspend fun recordLookupTally(
         explanation: WordExplanation,
         word: String,
         favorite: Boolean = false
     ): LookupTally {
-        val key = LearningRecordRepository.wordKey(explanation)
-        val previous = graph.learningRecords.lookupRecord(key)
-        val recorded = graph.learningRecords.recordLookup(
+        val counted = graph.learningRecords.recordCountedLookup(
             explanation = explanation,
             sourceBookId = book?.id,
             sourceBookTitle = book?.title,
             favorite = favorite
         )
         return LookupTally(
-            key = key,
+            key = counted.key,
             word = word,
-            count = recorded.lookupCount,
-            hint = LookupHintPolicy.hint(
-                lookupCount = recorded.lookupCount,
-                previousLookup = previous?.lastLookedUpAtEpochMillis?.let(::calendarDay),
-                today = calendarDay(System.currentTimeMillis())
-            ),
-            inVocabulary = recorded.isFavorite
-        )
-    }
-
-    private fun calendarDay(millis: Long): CalendarDay {
-        val calendar = java.util.Calendar.getInstance().apply { timeInMillis = millis }
-        return CalendarDay(
-            year = calendar.get(java.util.Calendar.YEAR),
-            month = calendar.get(java.util.Calendar.MONTH) + 1,
-            day = calendar.get(java.util.Calendar.DAY_OF_MONTH)
+            count = counted.count,
+            hint = counted.hint,
+            inVocabulary = counted.isFavorite
         )
     }
 
@@ -3099,7 +3160,7 @@ class ReaderActivity : AppCompatActivity() {
      */
     private fun recordTranslatedWord(state: TranslationCardState.Success) {
         val word = state.sourceText.trim()
-        if (!word.isSingleWord() || recordedTranslationWord == word) return
+        if (!word.isSingleWord(translationSourceLanguage(state)) || recordedTranslationWord == word) return
         if (translatedWordCountDeferred?.first == word) return
         recordedTranslationWord = word
         val deferred = kotlinx.coroutines.CompletableDeferred<LookupTally?>()
@@ -3196,7 +3257,8 @@ class ReaderActivity : AppCompatActivity() {
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                crossPageMessage = e.message ?: "无法朗读，请检查系统语音。"
+                // iOS tells a failed reading in an alert.
+                readerAlertMessage = e.message ?: "无法朗读，请检查系统语音。"
             }
         }
     }
@@ -3236,8 +3298,8 @@ class ReaderActivity : AppCompatActivity() {
                 otherTexts = listOfNotNull(selected?.text?.highlight),
                 geometryJson = geometryJson
             )
+            // iOS shows the new highlight on the page and says nothing.
             saveAnnotation(draft, note = "", color = draft.color)
-            crossPageMessage = "已划线高亮。"
         }
     }
 
@@ -3361,16 +3423,31 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     private fun retryTranslation() {
+        val source = currentTranslationState?.sourceText
         val pdf = pdfTranslationController
-        if (pdf != null) {
-            if (!pdf.retry()) {
-                crossPageMessage = "同一段文字 5 秒内只能手动重试一次。"
-            }
-            return
+        val accepted = if (pdf != null) pdf.retry() else tapTranslationController?.retryManually() ?: false
+        // iOS greys 重新翻译 out for the 5 seconds the controllers refuse
+        // another manual retry, instead of saying so.
+        if (accepted && source != null) startRetryCooldown(source)
+    }
+
+    private fun startRetryCooldown(source: String) {
+        retryCooldownJob?.cancel()
+        retryCooldownSource = source
+        retryCooldownJob = lifecycleScope.launch {
+            delay(RETRY_COOLDOWN_MILLIS)
+            retryCooldownSource = null
         }
-        val accepted = tapTranslationController?.retryManually() ?: false
-        if (!accepted) {
-            crossPageMessage = "同一段文字 5 秒内只能手动重试一次。"
+    }
+
+    /** iOS `cardAI.showToast`: [text] at the top of the reader for 2 seconds, or [millis]. */
+    private fun showCardToast(text: String, millis: Long = CARD_TOAST_MILLIS) {
+        cardToastJob?.cancel()
+        val toast = ReaderToast(text, (cardToast?.id ?: 0L) + 1)
+        cardToast = toast
+        cardToastJob = lifecycleScope.launch {
+            delay(millis)
+            if (cardToast == toast) cardToast = null
         }
     }
 
@@ -3384,7 +3461,8 @@ class ReaderActivity : AppCompatActivity() {
         // only star that record. A card still being written has not started
         // its lookup, so 加入生词本 is then the card's one lookup.
         val pending = translatedWordCountDeferred?.takeIf { it.first == word }?.second
-        val claimed = word.isSingleWord() && pending == null && recordedTranslationWord != word && lookupTally?.word != word
+        val claimed = word.isSingleWord(translationSourceLanguage(state)) && pending == null &&
+            recordedTranslationWord != word && lookupTally?.word != word
         val ownDeferred = if (claimed) {
             recordedTranslationWord = word
             kotlinx.coroutines.CompletableDeferred<LookupTally?>().also { translatedWordCountDeferred = word to it }
@@ -3400,7 +3478,7 @@ class ReaderActivity : AppCompatActivity() {
                     graph.learningRecords.setWordFavorite(tally.key, true)
                     if (lookupTally?.key == tally.key) lookupTally = tally.copy(inVocabulary = true)
                     if (currentTranslationState?.sourceText?.trim() == word) isCurrentWordInVocabulary = true
-                    crossPageMessage = "已加入生词本。"
+                    readerAlertMessage = vocabularyAddedMessage(word)
                     return@launch
                 }
                 val language = translationSourceLanguage(state) ?: LanguageCode.ENGLISH
@@ -3430,7 +3508,7 @@ class ReaderActivity : AppCompatActivity() {
                     if (claimed && translatedWordCountDeferred?.second === ownDeferred) translatedWordCountDeferred = null
                     // Nothing was counted; the card may still count its word.
                     if (claimed && recordedTranslationWord == word) recordedTranslationWord = null
-                    crossPageMessage = "词典暂时不可用，未加入生词本。"
+                    readerAlertMessage = VOCABULARY_FAILED
                     return@launch
                 }
                 val counted = recordLookupTally(explanation, word, favorite = true)
@@ -3442,7 +3520,12 @@ class ReaderActivity : AppCompatActivity() {
                     translationCountedLookupKey = counted.key
                 }
                 if (currentTranslationState?.sourceText?.trim() == word) isCurrentWordInVocabulary = true
-                crossPageMessage = "已加入生词本。"
+                readerAlertMessage = vocabularyAddedMessage(word)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                ownDeferred?.complete(null)
+                readerAlertMessage = VOCABULARY_FAILED
             } finally {
                 isAddingCurrentWordToVocabulary = false
             }
@@ -3459,100 +3542,73 @@ class ReaderActivity : AppCompatActivity() {
     private fun favoriteTranslation(state: TranslationCardState, result: TranslationResult) {
         val willBeFavorite = !isCurrentTranslationFavorited
         isCurrentTranslationFavorited = willBeFavorite
+        // iOS stars the translation without a message; only a failure is told.
         lifecycleScope.launch {
-            if (willBeFavorite) {
-                crossPageMessage = "已收藏到学习页。"
-                graph.learningRecords.saveTranslationFavorite(
-                    sourceText = state.sourceText,
-                    result = result,
-                    bookId = book?.id,
-                    bookTitle = book?.title,
-                    locatorJson = currentTranslationLocatorJson ?: latestLocatorJson
-                )
-            } else {
-                crossPageMessage = "已取消收藏。"
-                graph.learningRecords.deleteTranslationFavorite(
-                    sourceText = state.sourceText,
-                    result = result
-                )
+            try {
+                if (willBeFavorite) {
+                    graph.learningRecords.saveTranslationFavorite(
+                        sourceText = state.sourceText,
+                        result = result,
+                        bookId = book?.id,
+                        bookTitle = book?.title,
+                        locatorJson = currentTranslationLocatorJson ?: latestLocatorJson
+                    )
+                } else {
+                    graph.learningRecords.deleteTranslationFavorite(
+                        sourceText = state.sourceText,
+                        result = result
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                isCurrentTranslationFavorited = !willBeFavorite
+                readerAlertMessage = "暂时无法保存译文收藏，请稍后重试。"
             }
         }
     }
 
     /**
-     * Without [lensMode] this is the original sentence-structure analysis. With
-     * one it is an AI reading-lens question, asked with a little surrounding
-     * text and a hint level drawn from this book's real reading difficulties.
+     * 更多 › AI 阅读透镜: the lens sheet on the card's passage, starting with
+     * 读懂这段, as iOS `requestContextExplanation(lensMode: .comprehension)`.
+     * It asks with the context that went with the translation, as iOS does.
      */
-    private fun explainTranslation(state: TranslationCardState, lensMode: AIReadingLensMode? = null) {
-        val service = graph.translationService as? ContextExplanationService ?: return
-        lifecycleScope.launch {
-            crossPageMessage = if (lensMode == null) "正在请求 AI 解析…" else "正在生成“${lensMode.title}”…"
-            val context = if (lensMode == null) null else readingLensContext(state.sourceText)
-            val lens = lensMode?.let { mode ->
-                ReadingLensOptions.from(
-                    mode,
-                    companionMode,
-                    AdaptiveReadingAssistPolicy.resolve(readingSignals(), companionMode, book?.id)
+    private fun openReadingLens(translation: TranslationCardState) {
+        val success = translation as? TranslationCardState.Success
+        readingLens.open(
+            ReaderLensExplanation.Passage(
+                text = translation.sourceText,
+                context = success?.context,
+                sourceLanguage = translationSourceLanguage(translation)
+            )
+        )
+        showComposeDialog(sheet = true) { dialog ->
+            val state by readingLens.state.collectAsState()
+            val preferences by graph.translationSettings.preferences.collectAsState()
+            state?.let { shown ->
+                AIReadingLensSheet(
+                    state = shown,
+                    onSelectMode = readingLens::select,
+                    onRetry = readingLens::retry,
+                    onDismiss = dialog::dismiss,
+                    saveGrammarNote = { answer ->
+                        com.jerreader.android.ui.SaveGrammarNoteButton(
+                            draft = com.jerreader.android.data.GrammarNoteEntity(
+                                title = com.jerreader.android.data.grammarNoteTitle(answer.focusedText),
+                                sentence = answer.focusedText,
+                                explanation = answer.explanation,
+                                language = (translationSourceLanguage(translation) ?: LanguageCode.JAPANESE).tag,
+                                bookId = book?.id,
+                                bookTitle = book?.title,
+                                locatorJson = currentTranslationLocatorJson ?: latestLocatorJson
+                            ),
+                            repository = graph.learningRecords
+                        )
+                    },
+                    onAnswered = { if (preferences.translationHapticsEnabled) performTranslationHaptic() }
                 )
             }
-            val outcome = runCatching {
-                withContext(Dispatchers.IO) { service.explain(
-                    ContextExplanationRequest(
-                        focusedText = state.sourceText,
-                        contextText = context,
-                        sourceLanguage = translationSourceLanguage(state),
-                        lens = lens
-                    )
-                ) }
-            }
-            val explained = outcome.getOrNull()
-            if (explained == null) {
-                // A ChatGPT plan out of quota, signed out or refused says so instead.
-                crossPageMessage = outcome.exceptionOrNull()?.takeIf { ChatGPTPlanMessages.isStop(it) }?.message
-                    ?: if (lensMode == null) {
-                        "AI 解析不可用，请先在设置里配置 AI 服务。"
-                    } else {
-                        "AI 阅读透镜不可用，请先在设置里配置 AI 服务。"
-                    }
-                return@launch
-            }
-            crossPageMessage = null
-            val current = currentTranslationState
-            if (current is TranslationCardState.Success && current.sourceText == state.sourceText) {
-                currentTranslationState = if (lensMode == null || lens == null) {
-                    current.copy(
-                        analysisText = explained.explanation,
-                        analysisTitle = "句子结构",
-                        analysisDetail = null,
-                        analysisSavable = true
-                    )
-                } else {
-                    current.copy(
-                        analysisText = explained.explanation,
-                        analysisTitle = lensMode.title,
-                        analysisDetail = buildString {
-                            append(if (context.isNullOrBlank()) "依据：当前选区" else "依据：当前选区 + 有限前后文")
-                            currentChapterName.takeIf(String::isNotBlank)?.let { append(" · $it") }
-                            append(" · ${lens.companionMode.title}伴读 · ${lens.assistLevel.title} · 防剧透")
-                        },
-                        analysisSavable = lensMode == AIReadingLensMode.GRAMMAR
-                    )
-                }
-            }
-        }
-    }
-
-    /** A little text around the selection; a slow page never holds the request up. */
-    private suspend fun readingLensContext(sourceText: String): String? = try {
-        kotlinx.coroutines.withTimeoutOrNull(1_000) {
-            pdfTranslationController?.crossPageContext(sourceText)
-                ?: tapTranslationController?.crossPageContext(sourceText)
-        }
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (_: Exception) {
-        null
+        }.setOnDismissListener { readingLens.dismiss() }
     }
 
     private suspend fun readingSignals(): List<ReadingErrorSignal> = try {
@@ -3561,20 +3617,6 @@ class ReaderActivity : AppCompatActivity() {
         throw cancelled
     } catch (_: Exception) {
         emptyList()
-    }
-
-    private fun showReadingLensChooser(state: TranslationCardState) {
-        showComposeDialog { dialog ->
-            AIReadingLensChooser(
-                companionMode = companionMode,
-                onChoose = { mode ->
-                    dialog.dismiss()
-                    explainTranslation(state, mode)
-                },
-                onModeChange = ::persistCompanionMode,
-                onDismiss = dialog::dismiss
-            )
-        }
     }
 
     private fun showReadingCompanion() {
@@ -3656,7 +3698,6 @@ class ReaderActivity : AppCompatActivity() {
     private fun expandCrossPageSegment(state: TranslationCardState) {
         if (isExpandingCrossPage) return
         isExpandingCrossPage = true
-        crossPageMessage = null
         lifecycleScope.launch {
             try {
                 val pdfController = pdfTranslationController
@@ -3669,7 +3710,7 @@ class ReaderActivity : AppCompatActivity() {
                     language = translationSourceLanguage(state)
                 )
                 if (expansion == null) {
-                    crossPageMessage = "没有找到可确认的完整句段，已保留当前译文。"
+                    readerAlertMessage = "未找到可确认的跨页完整句段，请在页边界附近重新选择。"
                     return@launch
                 }
                 // The completed passage reaches past the selection, so there
@@ -3755,10 +3796,10 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     /**
-     * 先接入一个 AI 模型 (2.1.0 §7), for an AI chip tapped while no AI
-     * provider is set up. Signing in happens here, as the plan page does it;
-     * a key is entered on the AI 大模型 page; or the chips leave the card.
-     * [onReady] runs once either way leaves an AI model set up.
+     * 先接入一个 AI 模型 (2.1.0 §7), for an AI action of 更多 › AI 解读 chosen
+     * while no AI provider is set up. Signing in happens here, as the plan
+     * page does it, or a key is entered on the AI 大模型 page. [onReady] runs
+     * once either way leaves an AI model set up.
      */
     private fun showAISetupSheet(onReady: () -> Unit) {
         var busy by mutableStateOf(false)
@@ -3774,7 +3815,8 @@ class ReaderActivity : AppCompatActivity() {
                         try {
                             val notice = com.jerreader.android.ui.ChatGPTPlanActions.signIn(this@ReaderActivity, graph.translationSettings)
                             dialog.dismiss()
-                            crossPageMessage = notice
+                            // iOS shows the sign-in notice as a toast for 4 seconds.
+                            showCardToast(notice, millis = SIGN_IN_TOAST_MILLIS)
                             // The signed-in plan answers the chips (2.1.0 §7).
                             if (graph.translationSettings.isAIFeatureConfigured()) onReady()
                         } catch (cancelled: CancellationException) {
@@ -3793,11 +3835,6 @@ class ReaderActivity : AppCompatActivity() {
                     showAIModelsPage(onClosed = {
                         if (graph.translationSettings.isAIFeatureConfigured()) onReady()
                     })
-                },
-                onHideButtons = {
-                    graph.appSettings.updateAIActionBarHidden(true)
-                    dialog.dismiss()
-                    crossPageMessage = "可在阅读设置里重新打开"
                 },
                 onDismiss = dialog::dismiss
             )
@@ -3856,10 +3893,10 @@ class ReaderActivity : AppCompatActivity() {
         dialog.show()
     }
 
-    /** The sentence the AI chips ask about: a whole translation, while the bar is shown (2.1.0 §4). */
-    private fun aiCardOf(translation: TranslationCardState?, barHidden: Boolean): ReaderAIActions.Card? =
+    /** The sentence the AI actions ask about: a whole translation (2.1.0 §4). */
+    private fun aiCardOf(translation: TranslationCardState?): ReaderAIActions.Card? =
         (translation as? TranslationCardState.Success)
-            ?.takeIf { !it.isStreaming && !barHidden }
+            ?.takeIf { !it.isStreaming }
             ?.let { success ->
                 ReaderAIActions.Card(
                     sourceText = success.sourceText,
@@ -3888,13 +3925,17 @@ class ReaderActivity : AppCompatActivity() {
      * passage completed across the page, or a PDF tap without an anchor, has
      * none.
      */
-    private fun noteUnavailableReason(card: ReaderAIActions.Card): String? {
-        val anchored = if (pdfPublicationOpen) {
-            pdfTranslationController?.selectionGeometry() != null
-        } else {
-            hasSelectionAnchor && card.sourceText != expandedSourceText
-        }
-        return if (anchored) null else NOTE_UNAVAILABLE
+    private fun noteUnavailableReason(card: ReaderAIActions.Card): String? =
+        if (canAnnotateTranslation(card.sourceText)) null else NOTE_UNAVAILABLE
+
+    /**
+     * iOS `canAnnotateCurrentSelection`: 划线, 添加笔记 and 存为笔记 need the
+     * selection a note is kept on.
+     */
+    private fun canAnnotateTranslation(sourceText: String): Boolean = if (pdfPublicationOpen) {
+        pdfTranslationController?.selectionGeometry() != null
+    } else {
+        hasSelectionAnchor && sourceText != expandedSourceText
     }
 
     /**
@@ -3906,7 +3947,7 @@ class ReaderActivity : AppCompatActivity() {
     private fun saveAIResultAsNote(card: ReaderAIActions.Card, title: String, text: String) {
         val libraryBook = book ?: return
         if (noteUnavailableReason(card) != null) {
-            crossPageMessage = NOTE_UNAVAILABLE
+            readerAlertMessage = NOTE_INVALID_SELECTION
             return
         }
         lifecycleScope.launch {
@@ -3931,7 +3972,7 @@ class ReaderActivity : AppCompatActivity() {
                 val selected = navigator?.currentSelection()?.locator
                     ?.takeIf { !it.text.highlight.isNullOrBlank() }
                 if (selected == null) {
-                    crossPageMessage = NOTE_UNAVAILABLE
+                    readerAlertMessage = NOTE_INVALID_SELECTION
                     return@launch
                 }
                 locator = selected
@@ -3954,11 +3995,11 @@ class ReaderActivity : AppCompatActivity() {
                     geometryJson = geometryJson,
                     otherSelectedTexts = otherSelectedTexts
                 )
-                crossPageMessage = "已存为笔记"
+                showCardToast("已存为笔记")
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                crossPageMessage = "笔记没有存好，请再试一次。"
+                readerAlertMessage = "笔记没有存好，请再试一次。"
             }
         }
     }
@@ -3990,10 +4031,16 @@ class ReaderActivity : AppCompatActivity() {
     private fun copyToClipboard(text: String) {
         val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText("Jerreader", text))
-        // These actions used to finish silently, which reads as "nothing
-        // happened"; the card now confirms each one.
-        crossPageMessage = "已复制到剪贴板。"
     }
+
+    /** 复制译文 of the translation card, confirmed by iOS's toast. */
+    private fun copyTranslation(text: String) {
+        copyToClipboard(text)
+        showCardToast("已复制译文")
+    }
+
+    /** iOS `“term”已加入生词本。`. */
+    private fun vocabularyAddedMessage(word: String) = "“$word”已加入生词本。"
 
     internal fun showTranslationGeometryForTesting(selection: RectF, vertical: Boolean, state: TranslationCardState.Success) {
         check(com.jerreader.android.BuildConfig.DEBUG)
@@ -4111,7 +4158,7 @@ class ReaderActivity : AppCompatActivity() {
     private fun showComposeDialog(
         sheet: Boolean = false,
         content: @androidx.compose.runtime.Composable (Dialog) -> Unit
-    ) {
+    ): Dialog {
         val dialog = ComponentDialog(this)
         dialog.setContentView(dialogComposeView {
             ReaderTheme {
@@ -4126,6 +4173,7 @@ class ReaderActivity : AppCompatActivity() {
             if (sheet) dialog.window?.setGravity(Gravity.BOTTOM)
         }
         dialog.show()
+        return dialog
     }
 
     @androidx.compose.runtime.Composable
@@ -4253,5 +4301,14 @@ class ReaderActivity : AppCompatActivity() {
         /** 本章还剩约 N 分钟 is worked out again this often while the book is open (2.1.0 §9). */
         private const val CHAPTER_ESTIMATE_REFRESH_MILLIS = 30_000L
         private const val NOTE_UNAVAILABLE = "这段选区不能存笔记"
+        /** iOS `ReadingAnnotationError.invalidSelection`. */
+        private const val NOTE_INVALID_SELECTION = "当前选区暂时无法保存，请重新选择文字后再试。"
+        private const val VOCABULARY_FAILED = "暂时无法加入生词本，请稍后重试。"
+        /** iOS `manualRetryCooldown`. */
+        private const val RETRY_COOLDOWN_MILLIS = 5_000L
+        private const val CARD_TOAST_MILLIS = 2_000L
+        private const val SIGN_IN_TOAST_MILLIS = 4_000L
+        private const val ON_DEVICE_LOADING_TITLE = "正在准备 Android 本机翻译…"
+        private const val ON_DEVICE_LOADING_DETAIL = "使用已下载的语言包离线翻译；尚未下载时请到“设置 → 翻译与 AI → 离线资源”准备。"
     }
 }

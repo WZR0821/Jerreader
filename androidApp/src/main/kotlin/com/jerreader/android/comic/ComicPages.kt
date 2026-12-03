@@ -35,7 +35,7 @@ interface ComicPageSource : Closeable {
 
 /** The page images of a CBZ, in the order of their names, as Readium reads them on iOS. */
 object ComicArchive {
-    private val imageExtensions = setOf("jpg", "jpeg", "png", "gif", "webp", "bmp")
+    private val imageExtensions = setOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "tif", "tiff", "heic", "heif", "avif")
 
     /** Natural path order so `page_2.jpg` precedes `page_10.jpg`, matching Readium on iOS. */
     private val naturalPathComparator = Comparator<String> { a, b ->

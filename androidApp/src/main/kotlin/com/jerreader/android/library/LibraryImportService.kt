@@ -30,8 +30,18 @@ class LibraryImportService(
 
     suspend fun importEpub(source: Uri): LibraryImportOutcome = importPublication(source)
 
-    /** @param asComic 漫画 was chosen in the import sheet: an EPUB or PDF is read as a comic (2.2.0). */
-    suspend fun importPublication(source: Uri, asComic: Boolean = false): LibraryImportOutcome = withContext(Dispatchers.IO) {
+    /**
+     * @param asComic 漫画 was chosen in the import sheet: a PDF is read as a
+     *   comic, an EPUB becomes one page per picture when its layout allows it
+     *   and is otherwise refused with [LibraryImportException.ComicLayoutUnsupported].
+     * @param keepsOriginalLayout 用原版打开 (2.2.2): an EPUB is imported as it
+     *   is, never turned into a comic.
+     */
+    suspend fun importPublication(
+        source: Uri,
+        asComic: Boolean = false,
+        keepsOriginalLayout: Boolean = false
+    ): LibraryImportOutcome = withContext(Dispatchers.IO) {
         val importContext = currentCoroutineContext()
         var staged = store.copyToStaging(
             source,
@@ -45,13 +55,37 @@ class LibraryImportService(
             return@withContext LibraryImportOutcome.AlreadyImported(existing)
         }
 
-        // AZW3, MOBI and CBZ are comics; an EPUB of one picture a page is one
-        // whichever way it was chosen, as on iOS.
-        val isComic = sourceFormat.isComicFile ||
-            (asComic && (sourceFormat == BookFormat.EPUB || sourceFormat == BookFormat.PDF)) ||
-            (sourceFormat == BookFormat.EPUB && comics.isImageComicEpub(staged.file))
-        if (isComic) {
+        // AZW3, MOBI and CBZ are comics, and so is an EPUB or PDF chosen as
+        // 漫画 (an EPUB whose layout a comic would not keep is refused with
+        // the reason, and the shelf offers 用原版打开), as on iOS.
+        val chosenAsComic = asComic && !keepsOriginalLayout &&
+            (sourceFormat == BookFormat.EPUB || sourceFormat == BookFormat.PDF)
+        if (sourceFormat.isComicFile || chosenAsComic) {
             return@withContext comics.import(staged, sourceFormat, sourceFingerprint)
+        }
+        // Chosen normally, an EPUB whose every spine document is one whole
+        // picture is still a comic; one whose pictures cannot be read stays
+        // an EPUB, and so does anything else (2.2.2).
+        if (sourceFormat == BookFormat.EPUB && !keepsOriginalLayout && comics.isImageComicEpub(staged.file)) {
+            val comic = try {
+                comics.import(
+                    staged,
+                    sourceFormat,
+                    sourceFingerprint,
+                    explicitlyChosen = false,
+                    discardOriginalOnFailure = false
+                )
+            } catch (error: LibraryImportException) {
+                if (!ComicImporter.fallsBackToEpub(error)) {
+                    store.discard(staged)
+                    throw error
+                }
+                null
+            } catch (error: Throwable) {
+                store.discard(staged)
+                throw error
+            }
+            if (comic != null) return@withContext comic
         }
         // An EPUB was copied under the comics' limit in case it is one; as a
         // book it has the EPUB limit.
@@ -192,4 +226,19 @@ sealed class LibraryImportException(message: String) : Exception(message) {
     data object TextMobiUnsupported : LibraryImportException("这本 AZW3/MOBI 是文字书。Jerreader 目前只把 AZW3/MOBI 当漫画导入；文字书请先转换成 EPUB。")
     data object InvalidComic : LibraryImportException("这本漫画无法读取，文件可能已经损坏或里面没有图片。")
     data object FileTooLarge : LibraryImportException("文件过大。当前上限为 TXT 20 MB、DOCX 100 MB、EPUB/PDF 300 MB、漫画 600 MB。")
+
+    /**
+     * 2.2.2: 漫画 chosen for an EPUB a comic would not show faithfully, in
+     * iOS `ComicEPUBUnsupportedLayoutError`'s words; the shelf offers 用原版打开.
+     */
+    class ComicLayoutUnsupported(
+        /** The spine document, counted from 1. */
+        val documentNumber: Int,
+        val documentName: String,
+        val issue: ComicEpubLayout.Issue
+    ) : LibraryImportException(ComicEpubLayout.unsupportedLayoutMessage(documentNumber, documentName, issue)) {
+        /** What the page does, for messages that do not offer 用原版打开. */
+        val reason: String
+            get() = ComicEpubLayout.unsupportedLayoutReason(documentNumber, documentName, issue)
+    }
 }

@@ -80,8 +80,9 @@ sealed interface AIResultState {
 data class AIFollowUpEntry(val question: String, val answer: AIResultState)
 
 /**
- * What the card's AI action bar shows: its chips, the selected one and that
- * chip's answer. 追问 shows [followUps] and [presets] instead of [result].
+ * The card's AI actions and what they have answered (2.1.0 §4): the
+ * [actions] 更多 › AI 解读 offers, the [selected] one whose answer is open and
+ * that answer. 追问 shows [followUps] and [presets] instead of [result].
  */
 data class TranslationAIBarState(
     val actions: List<AIReadingAction>,
@@ -101,19 +102,18 @@ private val ChipHeight = 30.dp
 private val ChipShape = RoundedCornerShape(10.dp)
 
 /**
- * The AI chips between the translation and the action row (2.1.0 §4), and
- * the selected chip's answer under them: an accent eyebrow with the result
- * title, the text as it streams, 生成中… and 停止 while it is written, the
- * error and 重试 when it fails, and 存为笔记, 展开看全文 and the source badge
- * once it is done. The chips wrap on a narrow card instead of scrolling.
- *
- * Each chip is 30dp high; Compose extends a touch target that small to the
- * platform minimum, so it still takes a 48dp tap.
+ * The answer of the AI action chosen in 更多 › AI 解读 (2.2.3), under the
+ * translation and the card's 10dp spacing, with no hairline (iOS
+ * `ReaderCardAIBar`): the result title in an accent eyebrow with 收起 on
+ * its right, then the text as it streams, 生成中… and 停止 while it is
+ * written, the error and 重试 when it fails, and 存为笔记, 展开看全文 and the
+ * source badge once it is done. 追问 shows its presets, its conversation and
+ * the question field instead. Nothing shows while no answer is open.
  */
 @Composable
-fun TranslationAIBar(
+fun TranslationAIAnswer(
     state: TranslationAIBarState,
-    onSelect: (AIReadingAction) -> Unit,
+    onCollapse: () -> Unit,
     onStop: () -> Unit,
     onRetry: () -> Unit,
     onSaveNote: (title: String, text: String) -> Unit,
@@ -124,87 +124,85 @@ fun TranslationAIBar(
     onSaveGrammar: ((String) -> Unit)? = null,
     onInputFocusChanged: (Boolean) -> Unit = {}
 ) {
-    // A new result area scrolls into view, and so does each new piece of
-    // text while it is written: the whole bar, so the card follows the
-    // answer until the chips reach its top and then keeps them in view, as
-    // iOS does (2.1.0 §4). 追问 keeps its latest answer in view instead.
-    val barRequester = remember { BringIntoViewRequester() }
-    val selected = state.selected
-    val title = selected?.resultTitle
-    Column(
-        modifier = modifier.fillMaxWidth().bringIntoViewRequester(barRequester),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            state.actions.forEach { action ->
-                AIChip(title = action.title, selected = action == state.selected, onClick = { onSelect(action) })
-            }
+    val selected = state.selected ?: return
+    val title = selected.resultTitle ?: return
+    // The answer scrolls into view when it opens, and so does each new
+    // piece of text while it is written: the whole area, so the card
+    // follows the answer until its title reaches the top and then keeps the
+    // title and 收起 in view, as iOS does. 追问 keeps its latest answer in
+    // view instead.
+    val areaRequester = remember { BringIntoViewRequester() }
+    key(selected) {
+        val endRequester = remember { BringIntoViewRequester() }
+        val followed = if (selected == AIReadingAction.FOLLOW_UP) {
+            state.followUps.size to (state.followUps.lastOrNull()?.answer?.text?.length ?: 0)
+        } else {
+            0 to (state.result?.text?.length ?: 0)
         }
-        if (selected != null && title != null) {
-            key(selected) {
-                val endRequester = remember { BringIntoViewRequester() }
-                val followed = if (selected == AIReadingAction.FOLLOW_UP) {
-                    state.followUps.size to (state.followUps.lastOrNull()?.answer?.text?.length ?: 0)
-                } else {
-                    0 to (state.result?.text?.length ?: 0)
+        LaunchedEffect(followed) {
+            if (selected == AIReadingAction.FOLLOW_UP) endRequester.bringIntoView() else areaRequester.bringIntoView()
+        }
+        Box(modifier = modifier.fillMaxWidth().bringIntoViewRequester(areaRequester)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .jerreaderReveal(order = 0),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(JerreaderSpacing.xs)
+                ) {
+                    JerreaderEyebrow(text = title, modifier = Modifier.weight(1f).semantics { heading() })
+                    // iOS `Label("收起", systemImage: "chevron.up")` in footnote,
+                    // a borderless button: the accent in regular weight.
+                    AIFooterButton("收起", JerreaderIcon.CHEVRON_UP, fontWeight = FontWeight.Normal, onClick = onCollapse)
                 }
-                LaunchedEffect(followed) {
-                    if (selected == AIReadingAction.FOLLOW_UP) endRequester.bringIntoView() else barRequester.bringIntoView()
-                }
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .jerreaderReveal(order = 0),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        JerreaderEyebrow(text = title, modifier = Modifier.semantics { heading() })
-                        if (selected == AIReadingAction.FOLLOW_UP) {
-                            FollowUpConversation(
-                                state = state,
-                                onAsk = onAsk,
-                                onStop = onStop,
-                                onRetry = onRetry,
-                                onSaveNote = onSaveNote,
-                                onShowSource = onShowSource,
-                                onInputFocusChanged = onInputFocusChanged
-                            )
-                        } else {
-                            state.result?.let { result ->
-                                AIResultContent(
-                                    action = selected,
-                                    title = title,
-                                    result = result,
-                                    noteUnavailableReason = state.noteUnavailableReason,
-                                    onStop = onStop,
-                                    onRetry = onRetry,
-                                    onSaveNote = onSaveNote,
-                                    onExpand = onExpand,
-                                    onShowSource = onShowSource,
-                                    onSaveGrammar = onSaveGrammar?.takeIf { selected == AIReadingAction.STRUCTURE }
-                                )
-                            }
-                        }
-                    }
-                    // The end of the answer, which 追问 keeps in view.
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .fillMaxWidth()
-                            .height(1.dp)
-                            .bringIntoViewRequester(endRequester)
+                if (selected == AIReadingAction.FOLLOW_UP) {
+                    FollowUpConversation(
+                        state = state,
+                        onAsk = onAsk,
+                        onStop = onStop,
+                        onRetry = onRetry,
+                        onSaveNote = onSaveNote,
+                        onShowSource = onShowSource,
+                        onInputFocusChanged = onInputFocusChanged
                     )
+                } else {
+                    state.result?.let { result ->
+                        AIResultContent(
+                            action = selected,
+                            title = title,
+                            result = result,
+                            noteUnavailableReason = state.noteUnavailableReason,
+                            onStop = onStop,
+                            onRetry = onRetry,
+                            onSaveNote = onSaveNote,
+                            onExpand = onExpand,
+                            onShowSource = onShowSource,
+                            onSaveGrammar = onSaveGrammar?.takeIf { selected == AIReadingAction.STRUCTURE }
+                        )
+                    }
                 }
             }
+            // The end of the answer, which 追问 keeps in view.
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .bringIntoViewRequester(endRequester)
+            )
         }
     }
 }
 
-/** A chip: paper and a hairline, or the accent wash and accent text when selected. */
+/**
+ * A 追问 preset: paper and a hairline, or the accent wash and accent text when
+ * selected. At least 30 high, and up to two lines on a narrow card, as iOS
+ * `ReaderCardAIChip(allowsWrapping: true)`.
+ */
 @Composable
 private fun AIChip(title: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val palette = jerreaderPalette
@@ -226,13 +224,13 @@ private fun AIChip(title: String, selected: Boolean, onClick: () -> Unit, modifi
     )
     Box(
         modifier = modifier
-            .height(ChipHeight)
+            .heightIn(min = ChipHeight)
             .jerreaderPressScale(source, pressedScale = 0.95f)
             .background(fill, ChipShape)
             .border(1.dp, edge, ChipShape)
             .clickable(interactionSource = source, indication = null, role = Role.Button, onClick = onClick)
             .semantics { this.selected = selected }
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 12.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -241,7 +239,8 @@ private fun AIChip(title: String, selected: Boolean, onClick: () -> Unit, modifi
             fontSize = 13.sp,
             lineHeight = 16.sp,
             fontWeight = FontWeight.Medium,
-            maxLines = 1
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -384,12 +383,16 @@ private fun AIResultFooter(
     }
 }
 
-/** A small accent text action of a result: 存为笔记, 展开看全文, 停止, 重试. */
+/**
+ * A small accent text action: 收起 (in regular weight, as iOS's footnote
+ * label), and a result's 存为笔记, 展开看全文, 停止, 重试.
+ */
 @Composable
-private fun AIFooterButton(
+internal fun AIFooterButton(
     text: String,
     icon: JerreaderIcon?,
     enabled: Boolean = true,
+    fontWeight: FontWeight = FontWeight.SemiBold,
     onClick: () -> Unit
 ) {
     val palette = jerreaderPalette
@@ -405,7 +408,7 @@ private fun AIFooterButton(
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         icon?.let { JerreaderGlyph(it, tint, Modifier.size(14.dp)) }
-        Text(text, color = tint, fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(text, color = tint, fontSize = 13.sp, lineHeight = 16.sp, fontWeight = fontWeight, maxLines = 1)
     }
 }
 
@@ -497,7 +500,10 @@ private fun FollowUpConversation(
     FollowUpInput(enabled = !generating, onAsk = onAsk, onFocusChanged = onInputFocusChanged)
 }
 
-/** One line: 问问这句话… and a round send button; sending puts the keyboard away. */
+/**
+ * One line, as iOS's `TextField` with 9 above and below: 问问这句话… and a
+ * round send button; sending puts the keyboard away.
+ */
 @Composable
 private fun FollowUpInput(enabled: Boolean, onAsk: (String) -> Unit, onFocusChanged: (Boolean) -> Unit) {
     val palette = jerreaderPalette
@@ -525,7 +531,7 @@ private fun FollowUpInput(enabled: Boolean, onAsk: (String) -> Unit, onFocusChan
             .padding(start = 12.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(modifier = Modifier.weight(1f).padding(vertical = 8.dp)) {
+        Box(modifier = Modifier.weight(1f).padding(vertical = 9.dp)) {
             if (text.isEmpty()) {
                 Text("问问这句话…", style = MaterialTheme.typography.bodyMedium, color = palette.secondaryText, maxLines = 1)
             }
@@ -540,7 +546,7 @@ private fun FollowUpInput(enabled: Boolean, onAsk: (String) -> Unit, onFocusChan
                 cursorBrush = SolidColor(palette.accent),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                 keyboardActions = KeyboardActions(onSend = { send() }),
-                maxLines = 4
+                singleLine = true
             )
         }
         val source = remember { MutableInteractionSource() }

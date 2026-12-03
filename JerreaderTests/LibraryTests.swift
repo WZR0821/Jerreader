@@ -2189,3 +2189,813 @@ func writeVerticalJapaneseEPUB(
     }
     return destinationURL
 }
+
+// MARK: - 2.2.2 comic EPUB import completeness
+
+/// Image EPUB import (2.2.2 §3): every picture becomes a page in reading
+/// order, layouts a page per picture cannot keep stay with Readium or are
+/// refused with a reason, a failed conversion leaves nothing behind, and a
+/// comic imported with pages missing can be rebuilt from its EPUB. Android's
+/// `ComicEpubLayoutTest` and `ComicEpubImportTest` use the same cases.
+@MainActor
+final class ComicEPUBImportTests: XCTestCase {
+    // MARK: Pages per spine document
+
+    func testExplicitComicKeepsEveryPictureOfDocumentsWithOneTwoThreeAndFiveImages() async throws {
+        let root = try makeComicTestRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let images = (0 ..< 11).map { ComicTestImage(path: "images/p\($0).png", data: comicTestPNG($0)) }
+        let counts = [1, 2, 3, 5]
+        var next = 0
+        var documents: [String] = []
+        for count in counts {
+            documents.append((0 ..< count).map { _ in
+                defer { next += 1 }
+                return #"<div><img src="images/p\#(next).png" alt=""/></div>"#
+            }.joined())
+        }
+        let source = try await writeComicTestEPUB(
+            to: root.appendingPathComponent("counts.epub"),
+            documents: documents,
+            images: images
+        )
+
+        let comicRoot = try makeComicTestRoot()
+        defer { try? FileManager.default.removeItem(at: comicRoot) }
+        let comic = try await EPUBImportService(rootDirectoryURL: comicRoot)
+            .importBook(from: source, existingFingerprints: [], asComic: true)
+        XCTAssertEqual(comic.sourceFormat, .comic)
+        let pages = try await comicTestPageFingerprints(comic, root: comicRoot)
+        XCTAssertEqual(pages, images.map { comicTestSHA256($0.data) })
+
+        // Chosen normally, several pictures on a page stay with Readium,
+        // which shows all of them.
+        let plainRoot = try makeComicTestRoot()
+        defer { try? FileManager.default.removeItem(at: plainRoot) }
+        let plain = try await EPUBImportService(rootDirectoryURL: plainRoot)
+            .importBook(from: source, existingFingerprints: [])
+        XCTAssertEqual(plain.sourceFormat, .epub)
+        try await assertReadiumShowsAllPictures(plain, root: plainRoot, documents: 4, images: images)
+    }
+
+    func testFourPicturesInTwoDocumentsShowInFullThroughBothEntrances() async throws {
+        // The 2026-12-02 review fixture: the first spine document references
+        // p0–p2, the second p3; 2.2.1 kept pictures 1, 2 and 4.
+        let root = try makeComicTestRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let images = (0 ..< 4).map { ComicTestImage(path: "p\($0).png", data: comicTestPNG($0)) }
+        let source = try await writeComicTestEPUB(
+            to: root.appendingPathComponent("ComicAudit.epub"),
+            documents: [
+                #"<img alt="" src="p0.png"/><img alt="" src="p1.png"/><img alt="" src="p2.png"/>"#,
+                #"<img alt="" src="p3.png"/>"#,
+            ],
+            images: images,
+            fixedLayout: false
+        )
+
+        let comicRoot = try makeComicTestRoot()
+        defer { try? FileManager.default.removeItem(at: comicRoot) }
+        let comic = try await EPUBImportService(rootDirectoryURL: comicRoot)
+            .importBook(from: source, existingFingerprints: [], asComic: true)
+        let pages = try await comicTestPageFingerprints(comic, root: comicRoot)
+        XCTAssertEqual(pages.count, 4)
+        XCTAssertEqual(pages, images.map { comicTestSHA256($0.data) })
+
+        let plainRoot = try makeComicTestRoot()
+        defer { try? FileManager.default.removeItem(at: plainRoot) }
+        let plain = try await EPUBImportService(rootDirectoryURL: plainRoot)
+            .importBook(from: source, existingFingerprints: [])
+        XCTAssertEqual(plain.sourceFormat, .epub)
+        try await assertReadiumShowsAllPictures(plain, root: plainRoot, documents: 2, images: images)
+    }
+
+    func testOnePicturePerDocumentStaysAComicAndKeepsARepeatedPicture() async throws {
+        let root = try makeComicTestRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let a = ComicTestImage(path: "a.png", data: comicTestPNG(1))
+        let b = ComicTestImage(path: "b.png", data: comicTestPNG(2))
+        let source = try await writeComicTestEPUB(
+            to: root.appendingPathComponent("repeated.epub"),
+            documents: [
+                #"<img src="a.png" alt=""/>"#,
+                #"<img src="a.png" alt=""/>"#,
+                // The SVG wrapper fixed-layout manga use: one whole picture.
+                #"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 12 18"><image width="12" height="18" xlink:href="b.png"/></svg>"#,
+                #"<img src="a.png" alt=""/>"#,
+            ],
+            images: [a, b]
+        )
+        let imported = try await EPUBImportService(rootDirectoryURL: root)
+            .importBook(from: source, existingFingerprints: [])
+        XCTAssertEqual(imported.sourceFormat, .comic)
+        let pages = try await comicTestPageFingerprints(imported, root: root)
+        XCTAssertEqual(pages, [a, a, b, a].map { comicTestSHA256($0.data) })
+    }
+
+    // MARK: Layouts a comic would not keep
+
+    func testUnsupportedLayoutsStayWithReadiumAndExplicitComicExplainsWhy() async throws {
+        let a = ComicTestImage(path: "a.png", data: comicTestPNG(3))
+        let b = ComicTestImage(path: "b.png", data: comicTestPNG(4))
+        let svg = #"xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink""#
+        let cases: [(name: String, documents: [String], number: Int, issue: ComicEPUBInspector.Issue)] = [
+            ("svg-crop", [
+                #"<svg \#(svg) viewBox="0 0 6 18"><image width="12" height="18" xlink:href="a.png"/></svg>"#,
+                #"<svg \#(svg) viewBox="6 0 6 18"><image width="12" height="18" xlink:href="a.png"/></svg>"#,
+            ], 1, .svgLayout),
+            ("cover-decoration", [
+                #"<img src="a.png" alt="" style="width:100%"/><img src="b.png" alt="" style="position:absolute; top:4%; right:4%; width:20%"/>"#,
+                #"<img src="b.png" alt=""/>"#,
+            ], 1, .positionedLayout),
+            ("mixed-text", [
+                #"<img src="a.png" alt=""/>"#,
+                #"<h1>第二章</h1><p>雨はなかなか止まなかった。</p><img src="b.png" alt=""/>"#,
+            ], 2, .visibleText),
+            ("missing-image", [
+                #"<img src="a.png" alt=""/>"#,
+                #"<img src="missing.png" alt=""/>"#,
+            ], 2, .missingImage),
+        ]
+        for testCase in cases {
+            let root = try makeComicTestRoot()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let source = try await writeComicTestEPUB(
+                to: root.appendingPathComponent("\(testCase.name).epub"),
+                documents: testCase.documents,
+                images: [a, b]
+            )
+
+            let comicRoot = try makeComicTestRoot()
+            defer { try? FileManager.default.removeItem(at: comicRoot) }
+            let service = EPUBImportService(rootDirectoryURL: comicRoot)
+            do {
+                _ = try await service.importBook(from: source, existingFingerprints: [], asComic: true)
+                XCTFail("\(testCase.name): expected an unsupported layout")
+            } catch let error as ComicEPUBUnsupportedLayoutError {
+                XCTAssertEqual(error.documentNumber, testCase.number, testCase.name)
+                XCTAssertEqual(error.issue, testCase.issue, testCase.name)
+                XCTAssertTrue(error.errorDescription?.contains("用原版打开") == true, testCase.name)
+            }
+            try assertNoLibraryFiles(in: comicRoot, testCase.name)
+
+            // 用原版打开: the same file as it is.
+            let original = try await service.importBook(
+                from: source,
+                existingFingerprints: [],
+                keepsOriginalLayout: true
+            )
+            XCTAssertEqual(original.sourceFormat, .epub, testCase.name)
+
+            let plainRoot = try makeComicTestRoot()
+            defer { try? FileManager.default.removeItem(at: plainRoot) }
+            let plain = try await EPUBImportService(rootDirectoryURL: plainRoot)
+                .importBook(from: source, existingFingerprints: [])
+            XCTAssertEqual(plain.sourceFormat, .epub, testCase.name)
+        }
+    }
+
+    // MARK: Failures leave nothing
+
+    func testFailureOnTheLastPageOrCancellationLeavesNoHalfBook() async throws {
+        let root = try makeComicTestRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let service = EPUBImportService(rootDirectoryURL: root)
+        let pages = (0 ..< 3).map { comicTestPNG($0) }
+
+        do {
+            _ = try await service.writeComicArchive(
+                title: "Half",
+                author: nil,
+                language: "ja",
+                direction: .rightToLeft,
+                fingerprint: "write-failure",
+                pageCount: pages.count
+            ) { @Sendable index in
+                if index == pages.count - 1 { throw BookImportError.invalidComic }
+                return (pages[index], "png")
+            }
+            XCTFail("Expected the last page to fail")
+        } catch {
+            XCTAssertEqual(error as? BookImportError, .invalidComic)
+        }
+        try assertNoLibraryFiles(in: root, "last page")
+
+        do {
+            _ = try await service.writeComicArchive(
+                title: "Cancelled",
+                author: nil,
+                language: "ja",
+                direction: .rightToLeft,
+                fingerprint: "cancelled",
+                pageCount: pages.count
+            ) { @Sendable index in
+                if index == pages.count - 1 { throw CancellationError() }
+                return (pages[index], "png")
+            }
+            XCTFail("Expected a cancellation")
+        } catch {
+            XCTAssertTrue(error is CancellationError, "\(error)")
+        }
+        try assertNoLibraryFiles(in: root, "cancelled")
+
+        // A complete one still goes through and checks out.
+        let complete = try await service.writeComicArchive(
+            title: "Complete",
+            author: nil,
+            language: "ja",
+            direction: .rightToLeft,
+            fingerprint: "complete",
+            pageCount: pages.count
+        ) { @Sendable index in (pages[index], "png") }
+        let completePages = try await comicTestPageFingerprints(complete, root: root)
+        XCTAssertEqual(completePages, pages.map(comicTestSHA256))
+        let staging = try LibraryPaths.stagingDirectory(rootDirectoryURL: root)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: staging.path), [])
+    }
+
+    // MARK: Books are read-only inputs
+
+    func testComicImportOpenAndCloseKeepSourceAndLibraryCopyUnchangedToTheNanosecond() async throws {
+        let root = try makeComicTestRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let images = (0 ..< 3).map { ComicTestImage(path: "p\($0).png", data: comicTestPNG($0 + 20)) }
+        let source = try await writeComicTestEPUB(
+            to: root.appendingPathComponent("immutable.epub"),
+            documents: images.map { #"<img src="\#($0.path)" alt=""/>"# },
+            images: images
+        )
+        try setComicTestModificationTime(source, seconds: 1_700_000_000, nanoseconds: 123_456_789)
+        let sourceBefore = try comicTestSnapshot(source)
+
+        let service = EPUBImportService(rootDirectoryURL: root)
+        let imported = try await service.importBook(from: source, existingFingerprints: [])
+        XCTAssertEqual(imported.sourceFormat, .comic)
+        let copy = try LibraryPaths.bookURL(fileName: imported.localFileName, rootDirectoryURL: root)
+        try setComicTestModificationTime(copy, seconds: 1_700_000_100, nanoseconds: 987_654_321)
+        let copyBefore = try comicTestSnapshot(copy)
+
+        // Open, read every page, close: what the reader does.
+        let shown = try await comicTestPageFingerprints(imported, root: root)
+        XCTAssertEqual(shown, images.map { comicTestSHA256($0.data) })
+
+        XCTAssertEqual(try comicTestSnapshot(source), sourceBefore)
+        XCTAssertEqual(try comicTestSnapshot(copy), copyBefore)
+
+        // Importing it again finds the book already on the shelf.
+        do {
+            _ = try await service.importBook(from: source, existingFingerprints: [imported.fileFingerprint])
+            XCTFail("Expected a duplicate")
+        } catch {
+            XCTAssertEqual(error as? DuplicateBookImportError, DuplicateBookImportError(fingerprint: imported.fileFingerprint))
+        }
+        XCTAssertEqual(try comicTestSnapshot(source), sourceBefore)
+    }
+
+    // MARK: Rules shared with Android
+
+    func testMarkupRulesMatchAndroid() throws {
+        let plain = ComicEPUBInspector.analyzeMarkup(
+            #"<html><head><title>3</title><style>body{margin:0}</style></head><body><div style="text-align:center;top:0.0%;"><img src="a.jpg" alt="Page 3"/></div></body></html>"#
+        )
+        XCTAssertEqual(plain.imageSources, ["a.jpg"])
+        XCTAssertEqual(plain.visibleTextLength, 0)
+        XCTAssertEqual(plain.issues, [])
+
+        let wrapped = ComicEPUBInspector.analyzeMarkup(
+            #"<body><svg viewBox="0 0 1280 1825" preserveAspectRatio="xMidYMid meet"><image width="1280" height="1825" xlink:href="../image/i-001.jpg"/></svg></body>"#
+        )
+        XCTAssertEqual(wrapped.imageSources, ["../image/i-001.jpg"])
+        XCTAssertEqual(wrapped.issues, [])
+
+        let cropped = ComicEPUBInspector.analyzeMarkup(
+            #"<body><svg viewBox="0 0 640 1825"><image width="1280" height="1825" xlink:href="a.jpg"/></svg></body>"#
+        )
+        XCTAssertEqual(cropped.issues, [.svgLayout])
+        XCTAssertEqual(
+            ComicEPUBInspector.analyzeMarkup(#"<body><svg viewBox="0 0 10 10"><image width="10" height="10" preserveAspectRatio="xMidYMid slice" href="a.jpg"/></svg></body>"#).issues,
+            [.svgLayout]
+        )
+
+        let several = ComicEPUBInspector.analyzeMarkup(
+            #"<body><img src="1.png"/><img src="2.png"/><img src="1.png"/></body>"#
+        )
+        XCTAssertEqual(several.imageSources, ["1.png", "2.png", "1.png"])
+        XCTAssertEqual(several.issues, [])
+
+        XCTAssertEqual(
+            ComicEPUBInspector.analyzeMarkup(#"<body><img src="1.png" style="float:left"/><img src="2.png"/></body>"#).issues,
+            [.positionedLayout]
+        )
+        // Positioning one whole picture loses nothing; cropping it does.
+        XCTAssertEqual(
+            ComicEPUBInspector.analyzeMarkup(#"<body><img src="1.png" style="position:absolute;top:0;left:0;width:100%"/></body>"#).issues,
+            []
+        )
+        XCTAssertEqual(
+            ComicEPUBInspector.analyzeMarkup(#"<body><img src="1.png" style="object-fit: cover"/></body>"#).issues,
+            [.positionedLayout]
+        )
+        XCTAssertEqual(
+            ComicEPUBInspector.analyzeMarkup(#"<body><p style="text-transform: uppercase"><img src="1.png"/></p></body>"#).issues,
+            []
+        )
+
+        let text = ComicEPUBInspector.analyzeMarkup(#"<body><p>あ</p><img src="1.png"/></body>"#)
+        XCTAssertEqual(text.visibleTextLength, 1)
+        XCTAssertEqual(text.issues, [.visibleText])
+        XCTAssertEqual(
+            ComicEPUBInspector.analyzeMarkup("<body>&#160;\u{200B}<!-- 3 --><img src=\"1.png\"/></body>").visibleTextLength,
+            0
+        )
+        XCTAssertEqual(
+            ComicEPUBInspector.analyzeMarkup(#"<body><video src="a.mp4"></video></body>"#).issues,
+            [.unsupportedMedia]
+        )
+
+        XCTAssertEqual(ComicEPUBInspector.comicImageExtension(mediaType: "image/jpeg", path: "x"), "jpg")
+        XCTAssertEqual(ComicEPUBInspector.comicImageExtension(mediaType: nil, path: "a/B.JPEG?v=1"), "jpg")
+        XCTAssertEqual(ComicEPUBInspector.comicImageExtension(mediaType: nil, path: "a/b.tif"), "tiff")
+        XCTAssertNil(ComicEPUBInspector.comicImageExtension(mediaType: "image/svg+xml", path: "a.svg"))
+        XCTAssertNil(ComicEPUBInspector.comicImageExtension(mediaType: nil, path: "a.svg"))
+
+        // Telling whether a book is a comic and listing its pages are apart.
+        func reference(_ path: String, exists: Bool = true) -> ComicEPUBInspector.ImageReference {
+            ComicEPUBInspector.ImageReference(
+                source: path,
+                url: AnyURL(string: path),
+                fileExtension: ComicEPUBInspector.comicImageExtension(mediaType: nil, path: path),
+                exists: exists
+            )
+        }
+        func document(_ index: Int, _ paths: [String], missing: Bool = false) -> ComicEPUBInspector.Document {
+            ComicEPUBInspector.document(
+                spineIndex: index,
+                name: "p\(index).xhtml",
+                images: paths.map { reference($0, exists: !missing) },
+                markup: .init(imageSources: paths, visibleTextLength: 0, issues: [])
+            )
+        }
+        let single = ComicEPUBInspector.Analysis(documents: [document(0, ["a.png"]), document(1, ["a.png"])], isComplete: true)
+        XCTAssertTrue(single.isAutomaticComic)
+        XCTAssertEqual(try single.comicPages().map(\.url.string), ["a.png", "a.png"])
+        let multiple = ComicEPUBInspector.Analysis(documents: [document(0, ["a.png", "b.png", "c.png"]), document(1, ["d.png"])], isComplete: true)
+        XCTAssertFalse(multiple.isAutomaticComic)
+        XCTAssertEqual(try multiple.comicPages().map(\.spineIndex), [0, 0, 0, 1])
+        XCTAssertEqual(try multiple.comicPages().map(\.order), [0, 1, 2, 0])
+        let missing = ComicEPUBInspector.Analysis(documents: [document(0, ["a.png"]), document(1, ["x.png"], missing: true)], isComplete: true)
+        XCTAssertFalse(missing.isAutomaticComic)
+        XCTAssertThrowsError(try missing.comicPages()) { error in
+            XCTAssertEqual(error as? ComicEPUBUnsupportedLayoutError,
+                           ComicEPUBUnsupportedLayoutError(documentNumber: 2, documentName: "p1.xhtml", issue: .missingImage))
+        }
+        let blank = ComicEPUBInspector.Analysis(documents: [document(0, [])], isComplete: true)
+        XCTAssertFalse(blank.isAutomaticComic)
+        XCTAssertThrowsError(try blank.comicPages()) { error in
+            XCTAssertEqual(error as? BookImportError, .notImageComic)
+        }
+    }
+
+    func testPageRemapMatchesPicturesByFingerprintAndOccurrence() {
+        XCTAssertEqual(ComicPageRemap.mapping(old: ["h1", "h2", "h4"], new: ["h1", "h2", "h3", "h4"]), [0, 1, 3])
+        XCTAssertEqual(ComicPageRemap.mapping(old: ["a", "a", "b"], new: ["a", "b", "a", "a"]), [0, 2, 1])
+        XCTAssertEqual(ComicPageRemap.mapping(old: ["a", "a", "x"], new: ["a"]), [0, nil, nil])
+
+        let hrefs = ["0001.png", "0002.png", "0003.png"]
+        XCTAssertEqual(ComicPageRemap.oldPageIndex(
+            locatorJSON: #"{"href":"0003.png","type":"image/png","locations":{"position":1}}"#,
+            oldHrefs: hrefs
+        ), 2)
+        XCTAssertEqual(ComicPageRemap.oldPageIndex(
+            locatorJSON: #"{"href":"gone.png","type":"image/png","locations":{"position":2}}"#,
+            oldHrefs: hrefs
+        ), 1)
+        XCTAssertEqual(ComicPageRemap.oldPageIndex(
+            locatorJSON: #"{"href":"gone.png","type":"image/png","locations":{"totalProgression":1}}"#,
+            oldHrefs: hrefs
+        ), 2)
+        XCTAssertNil(ComicPageRemap.oldPageIndex(locatorJSON: "not json", oldHrefs: hrefs))
+    }
+
+    // MARK: Rebuilding a comic imported with pages missing
+
+    func testRebuildingALeakyComicMovesPositionBookmarksAndStateOntoTheRightPages() async throws {
+        let root = try makeComicTestRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let images = (0 ..< 4).map { ComicTestImage(path: "p\($0).png", data: comicTestPNG($0 + 40)) }
+        let source = try await writeComicTestEPUB(
+            to: root.appendingPathComponent("leaky.epub"),
+            documents: [
+                #"<img alt="" src="p0.png"/><img alt="" src="p1.png"/><img alt="" src="p2.png"/>"#,
+                #"<img alt="" src="p3.png"/>"#,
+            ],
+            images: images,
+            fixedLayout: false
+        )
+        let sourceFingerprint = comicTestSHA256(try Data(contentsOf: source))
+        let service = EPUBImportService(rootDirectoryURL: root)
+
+        // The copy 2.2.1 made: pictures 1, 2 and 4.
+        let leaky = [images[0], images[1], images[3]]
+        let old = try await service.writeComicArchive(
+            title: "Leaky",
+            author: nil,
+            language: "en",
+            direction: .leftToRight,
+            fingerprint: sourceFingerprint,
+            pageCount: leaky.count
+        ) { @Sendable index in (leaky[index].data, "png") }
+        let oldURL = try LibraryPaths.bookURL(fileName: old.localFileName, rootDirectoryURL: root)
+        let oldBefore = try comicTestSnapshot(oldURL)
+        let oldHrefs = try await service.libraryComicPages(localFileName: old.localFileName).hrefs
+        func oldLocator(_ page: Int) -> String {
+            #"{"href":"\#(oldHrefs[page])","type":"image/png","title":"第 \#(page + 1) / 3 页","locations":{"position":\#(page + 1),"progression":0,"totalProgression":\#(Double(page) / 2)}}"#
+        }
+
+        let container = try ModelContainer(
+            for: BookRecord.self,
+            ReadingBookmarkRecord.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        )
+        let context = container.mainContext
+        let book = BookRecord(
+            title: "Leaky",
+            author: "Tester",
+            sourceFormat: BookFormat.comic.rawValue,
+            localFileName: old.localFileName,
+            fileFingerprint: sourceFingerprint,
+            lastReadLocatorJSON: oldLocator(2),
+            lastReadProgress: 1
+        )
+        context.insert(book)
+        for page in [0, 2] {
+            context.insert(ReadingBookmarkRecord(
+                bookmarkKey: "old-\(page)",
+                bookID: book.id,
+                bookTitle: "Leaky",
+                locatorJSON: oldLocator(page),
+                chapterTitle: "第 \(page + 1) / 3 页",
+                progress: Double(page) / 2
+            ))
+        }
+        try context.save()
+        let states = ComicBookStateStore(rootDirectoryURL: root)
+        states.update(book.id) { state in
+            state.notText["2"] = [ComicUnitRect(CGRect(x: 0.1, y: 0.1, width: 0.2, height: 0.2))]
+        }
+
+        // A different EPUB is refused before anything is written.
+        let other = try await writeComicTestEPUB(
+            to: root.appendingPathComponent("other.epub"),
+            documents: [#"<img alt="" src="p0.png"/>"#],
+            images: [images[0]]
+        )
+        do {
+            _ = try await service.prepareComicRegeneration(
+                localFileName: old.localFileName,
+                recordedFingerprint: sourceFingerprint,
+                from: other
+            )
+            XCTFail("Expected a different-source error")
+        } catch {
+            XCTAssertEqual(error as? ComicRegenerationError, .differentSource)
+        }
+        let booksDirectory = try LibraryPaths.prepareDirectories(rootDirectoryURL: root).books
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: booksDirectory.path), [old.localFileName])
+
+        let plan = try await service.prepareComicRegeneration(
+            localFileName: old.localFileName,
+            recordedFingerprint: sourceFingerprint,
+            from: source
+        )
+        XCTAssertEqual(plan.oldPageCount, 3)
+        XCTAssertEqual(plan.newPageCount, 4)
+        XCTAssertEqual(plan.pageMapping, [0, 1, 3])
+        XCTAssertNotEqual(plan.newLocalFileName, old.localFileName)
+        XCTAssertEqual(try comicTestSnapshot(oldURL), oldBefore)
+
+        let preview = try ComicRegenerationApplier.preview(plan, for: book, in: context, states: states)
+        XCTAssertEqual(preview, ComicRegenerationPreview(oldPageCount: 3, newPageCount: 4, mappedRecords: 4, unmappedRecords: 0))
+        XCTAssertTrue(preview.message.hasPrefix("页数 3→4，可映射 4 条，无法映射 0 条。"))
+
+        let stateResult = try ComicRegenerationApplier.apply(plan, to: book, in: context, states: states)
+        XCTAssertTrue(stateResult.isSaved)
+        XCTAssertEqual(book.localFileName, plan.newLocalFileName)
+        XCTAssertEqual(book.lastReadLocatorJSON, plan.newPageLocatorJSON[3])
+        XCTAssertEqual(book.lastReadProgress, 1)
+        let bookmarks = try context.fetch(FetchDescriptor<ReadingBookmarkRecord>())
+            .sorted { $0.progress < $1.progress }
+        XCTAssertEqual(bookmarks.map(\.locatorJSON), [plan.newPageLocatorJSON[0], plan.newPageLocatorJSON[3]])
+        XCTAssertEqual(bookmarks.map(\.chapterTitle), ["第 1 / 4 页", "第 4 / 4 页"])
+        XCTAssertEqual(Set(bookmarks.map(\.bookmarkKey)).count, 2)
+        XCTAssertEqual(states.state(for: book.id).notText.keys.sorted(), ["3"])
+
+        // The old copy stays until the shelf removes it after the switch.
+        XCTAssertEqual(try comicTestSnapshot(oldURL), oldBefore)
+        try await service.removeFiles(localFileName: old.localFileName, coverFileName: nil)
+        let rebuilt = ImportedBook(
+            sourceFormat: .comic,
+            publicationIdentifier: nil,
+            title: "Leaky",
+            author: "Tester",
+            language: "en",
+            localFileName: plan.newLocalFileName,
+            coverFileName: nil,
+            fileFingerprint: sourceFingerprint
+        )
+        let rebuiltPages = try await comicTestPageFingerprints(rebuilt, root: root)
+        XCTAssertEqual(rebuiltPages, images.map { comicTestSHA256($0.data) })
+
+        // Nothing is left to rebuild.
+        do {
+            _ = try await service.prepareComicRegeneration(
+                localFileName: plan.newLocalFileName,
+                recordedFingerprint: sourceFingerprint,
+                from: source
+            )
+            XCTFail("Expected the book to be up to date")
+        } catch {
+            XCTAssertEqual(error as? ComicRegenerationError, .upToDate(pageCount: 4))
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: booksDirectory.path), [plan.newLocalFileName])
+    }
+
+    func testCancellingARebuildKeepsTheBookOnItsCopy() async throws {
+        let root = try makeComicTestRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let images = (0 ..< 2).map { ComicTestImage(path: "p\($0).png", data: comicTestPNG($0 + 60)) }
+        let source = try await writeComicTestEPUB(
+            to: root.appendingPathComponent("two.epub"),
+            documents: [#"<img alt="" src="p0.png"/><img alt="" src="p1.png"/>"#],
+            images: images
+        )
+        let sourceFingerprint = comicTestSHA256(try Data(contentsOf: source))
+        let service = EPUBImportService(rootDirectoryURL: root)
+        let first = images[0].data
+        let old = try await service.writeComicArchive(
+            title: "Two",
+            author: nil,
+            language: "ja",
+            direction: .rightToLeft,
+            fingerprint: sourceFingerprint,
+            pageCount: 1
+        ) { @Sendable _ in (first, "png") }
+
+        let container = try ModelContainer(
+            for: BookRecord.self,
+            ReadingBookmarkRecord.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        )
+        let context = container.mainContext
+        let book = BookRecord(
+            title: "Two",
+            author: "Tester",
+            sourceFormat: BookFormat.comic.rawValue,
+            localFileName: old.localFileName,
+            fileFingerprint: sourceFingerprint
+        )
+        context.insert(book)
+        try context.save()
+        XCTAssertTrue(ComicRegenerationApplier.canRegenerate(book))
+
+        let plan = try await service.prepareComicRegeneration(
+            localFileName: old.localFileName,
+            recordedFingerprint: sourceFingerprint,
+            from: source
+        )
+        XCTAssertEqual(plan.oldPageCount, 1)
+        XCTAssertEqual(plan.newPageCount, 2)
+        let preview = try ComicRegenerationApplier.preview(
+            plan,
+            for: book,
+            in: context,
+            states: ComicBookStateStore(rootDirectoryURL: root)
+        )
+        XCTAssertEqual(preview, ComicRegenerationPreview(oldPageCount: 1, newPageCount: 2, mappedRecords: 0, unmappedRecords: 0))
+
+        // 取消.
+        await service.discardComicRegeneration(plan)
+        let booksDirectory = try LibraryPaths.prepareDirectories(rootDirectoryURL: root).books
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: booksDirectory.path), [old.localFileName])
+        XCTAssertEqual(book.localFileName, old.localFileName)
+        let staging = try LibraryPaths.stagingDirectory(rootDirectoryURL: root)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: staging.path), [])
+    }
+}
+
+private struct ComicTestImage {
+    let path: String
+    let data: Data
+}
+
+private struct ComicTestSnapshot: Equatable {
+    let sha256: String
+    let seconds: Int
+    let nanoseconds: Int
+}
+
+private func makeComicTestRoot() throws -> URL {
+    let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent("comic-epub-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    return root
+}
+
+/// A small PNG whose bytes differ for every index.
+@MainActor
+private func comicTestPNG(_ index: Int) -> Data {
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    let renderer = UIGraphicsImageRenderer(size: CGSize(width: 12, height: 18), format: format)
+    return renderer.pngData { context in
+        UIColor(
+            hue: CGFloat(index % 24) / 24,
+            saturation: 0.85,
+            brightness: max(0.95 - CGFloat(index / 24) * 0.2, 0.2),
+            alpha: 1
+        ).setFill()
+        context.fill(CGRect(x: 0, y: 0, width: 12, height: 18))
+        UIColor.black.setFill()
+        context.fill(CGRect(x: index % 12, y: (index / 12) % 18, width: 1, height: 1))
+    }
+}
+
+private func comicTestSHA256(_ data: Data) -> String {
+    SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+}
+
+/// An EPUB of the given spine document bodies, with the pictures beside them.
+@discardableResult
+private func writeComicTestEPUB(
+    to url: URL,
+    documents: [String],
+    images: [ComicTestImage],
+    fixedLayout: Bool = true
+) async throws -> URL {
+    let identifier = "urn:uuid:\(UUID().uuidString.lowercased())"
+    var manifest = [#"<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>"#]
+    var spine: [String] = []
+    var files: [(path: String, data: Data, compressed: Bool)] = [
+        ("mimetype", Data("application/epub+zip".utf8), false),
+        ("META-INF/container.xml", Data("""
+        <?xml version="1.0" encoding="UTF-8"?>
+        <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+          <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+        </container>
+        """.utf8), true),
+        ("OEBPS/nav.xhtml", Data("""
+        <?xml version="1.0" encoding="UTF-8"?>
+        <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+          <head><title>Contents</title></head>
+          <body><nav epub:type="toc"><ol><li><a href="page-1.xhtml">Start</a></li></ol></nav></body>
+        </html>
+        """.utf8), true),
+    ]
+    for (index, body) in documents.enumerated() {
+        let name = "page-\(index + 1).xhtml"
+        manifest.append(#"<item id="page\#(index + 1)" href="\#(name)" media-type="application/xhtml+xml"/>"#)
+        spine.append(#"<itemref idref="page\#(index + 1)"/>"#)
+        files.append(("OEBPS/\(name)", Data("""
+        <?xml version="1.0" encoding="UTF-8"?>
+        <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xmlns:xlink="http://www.w3.org/1999/xlink">
+          <head><meta charset="utf-8"/><title>Page \(index + 1)</title></head>
+          <body>\(body)</body>
+        </html>
+        """.utf8), true))
+    }
+    for (index, image) in images.enumerated() {
+        manifest.append(#"<item id="image\#(index + 1)" href="\#(image.path)" media-type="image/png"/>"#)
+        files.append(("OEBPS/\(image.path)", image.data, false))
+    }
+    let layout = fixedLayout ? #"<meta property="rendition:layout">pre-paginated</meta>"# : ""
+    files.insert(("OEBPS/content.opf", Data("""
+    <?xml version="1.0" encoding="UTF-8"?>
+    <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="book-id">
+      <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+        <dc:identifier id="book-id">\(identifier)</dc:identifier>
+        <dc:title>Comic Test</dc:title>
+        <dc:language>en</dc:language>
+        <meta property="dcterms:modified">2026-12-02T00:00:00Z</meta>
+        \(layout)
+      </metadata>
+      <manifest>
+        \(manifest.joined(separator: "\n    "))
+      </manifest>
+      <spine>
+        \(spine.joined(separator: "\n    "))
+      </spine>
+    </package>
+    """.utf8), true), at: 2)
+
+    let archive = try await Archive(url: url, accessMode: .create)
+    for file in files {
+        let data = file.data
+        try await archive.addEntry(
+            with: file.path,
+            type: .file,
+            uncompressedSize: Int64(data.count),
+            compressionMethod: file.compressed ? .deflate : .none
+        ) { position, size in
+            let start = min(max(Int(position), 0), data.count)
+            let end = min(start + size, data.count)
+            return data.subdata(in: start ..< end)
+        }
+    }
+    return url
+}
+
+/// The SHA-256 of every page the comic reader shows, read through Readium
+/// the way the reader opens the book, then closed again.
+@MainActor
+private func comicTestPageFingerprints(_ imported: ImportedBook, root: URL) async throws -> [String] {
+    let record = BookRecord(
+        title: imported.title,
+        author: imported.author,
+        sourceFormat: imported.sourceFormat.rawValue,
+        localFileName: imported.localFileName,
+        fileFingerprint: imported.fileFingerprint
+    )
+    let service = EPUBPublicationService(rootDirectoryURL: root)
+    let publication = try await service.open(book: record)
+    var fingerprints: [String] = []
+    for link in publication.readingOrder {
+        let data = await ComicEPUBInspector.data(of: publication, link: link)
+        fingerprints.append(comicTestSHA256(try XCTUnwrap(data)))
+    }
+    service.reassertBookFileMetadata()
+    publication.close()
+    service.finishBookFileAccess()
+    return fingerprints
+}
+
+/// The EPUB as Readium opens it: every spine document, every picture there.
+@MainActor
+private func assertReadiumShowsAllPictures(
+    _ imported: ImportedBook,
+    root: URL,
+    documents: Int,
+    images: [ComicTestImage],
+    file: StaticString = #filePath,
+    line: UInt = #line
+) async throws {
+    let record = BookRecord(
+        title: imported.title,
+        author: imported.author,
+        sourceFormat: imported.sourceFormat.rawValue,
+        localFileName: imported.localFileName,
+        fileFingerprint: imported.fileFingerprint
+    )
+    let service = EPUBPublicationService(rootDirectoryURL: root)
+    let publication = try await service.open(book: record)
+    XCTAssertEqual(publication.readingOrder.count, documents, file: file, line: line)
+    for image in images {
+        let url = try XCTUnwrap(AnyURL(string: "OEBPS/\(image.path)"), file: file, line: line)
+        let read = await ComicEPUBInspector.data(of: publication, at: url)
+        let data = try XCTUnwrap(read, image.path, file: file, line: line)
+        XCTAssertEqual(data, image.data, image.path, file: file, line: line)
+    }
+    publication.close()
+    service.finishBookFileAccess()
+}
+
+private func assertNoLibraryFiles(
+    in root: URL,
+    _ label: String,
+    file: StaticString = #filePath,
+    line: UInt = #line
+) throws {
+    let directories = try LibraryPaths.prepareDirectories(rootDirectoryURL: root)
+    let staging = try LibraryPaths.stagingDirectory(rootDirectoryURL: root)
+    for directory in [directories.books, directories.covers, staging] {
+        XCTAssertEqual(
+            try FileManager.default.contentsOfDirectory(atPath: directory.path),
+            [],
+            "\(label): \(directory.lastPathComponent)",
+            file: file,
+            line: line
+        )
+    }
+}
+
+private func setComicTestModificationTime(_ url: URL, seconds: Int, nanoseconds: Int) throws {
+    let times = [timespec(tv_sec: 0, tv_nsec: Int(UTIME_OMIT)), timespec(tv_sec: seconds, tv_nsec: nanoseconds)]
+    let status = url.withUnsafeFileSystemRepresentation { path in
+        guard let path else { return Int32(-1) }
+        return times.withUnsafeBufferPointer { Darwin.utimensat(AT_FDCWD, path, $0.baseAddress, 0) }
+    }
+    guard status == 0 else { throw POSIXError(.EIO) }
+}
+
+private func comicTestSnapshot(_ url: URL) throws -> ComicTestSnapshot {
+    var value = stat()
+    let status = url.withUnsafeFileSystemRepresentation { path in
+        guard let path else { return Int32(-1) }
+        return Darwin.lstat(path, &value)
+    }
+    guard status == 0 else { throw POSIXError(.EIO) }
+    return ComicTestSnapshot(
+        sha256: comicTestSHA256(try Data(contentsOf: url)),
+        seconds: value.st_mtimespec.tv_sec,
+        nanoseconds: value.st_mtimespec.tv_nsec
+    )
+}

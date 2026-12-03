@@ -209,6 +209,16 @@ private struct CompanionDotFixture: Decodable {
     let cases: [Case]
 }
 
+private struct WordEligibilityFixture: Decodable {
+    struct Case: Decodable {
+        let name: String
+        let text: String
+        let language: String?
+        let term: String?
+    }
+    let cases: [Case]
+}
+
 private var failures = 0
 
 private func expect<T: Equatable>(_ actual: T, _ expected: T, _ label: String) {
@@ -552,6 +562,27 @@ private func checkCompanionDot() throws {
     print("checked \(root.cases.count) companion-dot cases")
 }
 
+/// 2.2.2 §6.5: which card texts 加入生词本 takes. Terms are compared scalar by
+/// scalar: Swift's `==` treats canonically equivalent strings as equal, which
+/// would hide a missing NFC step.
+private func checkWordEligibility() throws {
+    let root = try load("word_eligibility.json", as: WordEligibilityFixture.self)
+    for testCase in root.cases {
+        let tag = language(testCase.language, testCase.name)
+        guard tag.ok else { continue }
+        let term = ReaderVocabularyCandidate.term(from: testCase.text, language: tag.value)
+        expect(
+            term.map { $0.unicodeScalars.map(\.value) },
+            testCase.term.map { $0.unicodeScalars.map(\.value) },
+            testCase.name
+        )
+    }
+    if root.cases.count < 40 {
+        fail("word eligibility: word_eligibility.json lost its cases")
+    }
+    print("checked \(root.cases.count) word-eligibility cases")
+}
+
 @main
 struct ParityFixtureTests {
     static func main() throws {
@@ -615,6 +646,7 @@ struct ParityFixtureTests {
         try checkChapterEstimate()
         try checkLookupHint()
         try checkCompanionDot()
+        try checkWordEligibility()
 
         guard failures == 0 else {
             print("FAIL: \(failures) parity mismatch(es)")

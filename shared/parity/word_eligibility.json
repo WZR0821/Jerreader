@@ -1,0 +1,323 @@
+{
+  "note": "2.2.2 §6.5: whether a card's text may go into 加入生词本, and the term saved (NFC, white space collapsed and trimmed), or null. Android VocabularyCandidatePolicy.term (ParityFixturesTest) and iOS ReaderVocabularyCandidate.term (host-test parity-fixtures) run every case.",
+  "cases": [
+    {
+      "name": "english word with apostrophe",
+      "text": "reader's",
+      "language": "en",
+      "term": "reader's"
+    },
+    {
+      "name": "english curly apostrophe",
+      "text": "reader’s",
+      "language": "en",
+      "term": "reader’s"
+    },
+    {
+      "name": "english hyphen inside the word",
+      "text": "well-known",
+      "language": "en",
+      "term": "well-known"
+    },
+    {
+      "name": "english several hyphens",
+      "text": "mother-in-law",
+      "language": "en",
+      "term": "mother-in-law"
+    },
+    {
+      "name": "english leading hyphen",
+      "text": "-ing",
+      "language": "en",
+      "term": null
+    },
+    {
+      "name": "english trailing hyphen",
+      "text": "end-",
+      "language": "en",
+      "term": null
+    },
+    {
+      "name": "english double hyphen",
+      "text": "a--b",
+      "language": "en",
+      "term": null
+    },
+    {
+      "name": "english en dash is not a hyphen",
+      "text": "well–known",
+      "language": "en",
+      "term": null
+    },
+    {
+      "name": "english decomposed accent composes",
+      "text": "cafe\u0301",
+      "language": "en",
+      "term": "café"
+    },
+    {
+      "name": "english precomposed accent",
+      "text": "café",
+      "language": "en",
+      "term": "café"
+    },
+    {
+      "name": "english sentence",
+      "text": "This is a sentence.",
+      "language": "en",
+      "term": null
+    },
+    {
+      "name": "english punctuation only",
+      "text": "!?",
+      "language": "en",
+      "term": null
+    },
+    {
+      "name": "english digits",
+      "text": "mp3",
+      "language": "en",
+      "term": null
+    },
+    {
+      "name": "english surrounding white space is trimmed",
+      "text": "  apple \n",
+      "language": "en",
+      "term": "apple"
+    },
+    {
+      "name": "english 48 letters",
+      "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "language": "en",
+      "term": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "name": "english 49 letters is too long",
+      "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "language": "en",
+      "term": null
+    },
+    {
+      "name": "japanese inflected verb",
+      "text": "食べました",
+      "language": "ja",
+      "term": "食べました"
+    },
+    {
+      "name": "japanese katakana sound effect",
+      "text": "ドキドキ",
+      "language": "ja",
+      "term": "ドキドキ"
+    },
+    {
+      "name": "japanese small tsu",
+      "text": "ドキッ",
+      "language": "ja",
+      "term": "ドキッ"
+    },
+    {
+      "name": "japanese long vowel inside a word",
+      "text": "ラーメン",
+      "language": "ja",
+      "term": "ラーメン"
+    },
+    {
+      "name": "japanese long vowel mark alone",
+      "text": "ー",
+      "language": "ja",
+      "term": null
+    },
+    {
+      "name": "japanese long vowel marks only",
+      "text": "ーー",
+      "language": "ja",
+      "term": null
+    },
+    {
+      "name": "japanese middle dots only",
+      "text": "・・",
+      "language": "ja",
+      "term": null
+    },
+    {
+      "name": "japanese middle dots inside katakana",
+      "text": "ドキ・・ドキ",
+      "language": "ja",
+      "term": null
+    },
+    {
+      "name": "japanese one middle dot inside katakana",
+      "text": "ドキ・ドキ",
+      "language": "ja",
+      "term": null
+    },
+    {
+      "name": "japanese ellipsis only",
+      "text": "……",
+      "language": "ja",
+      "term": null
+    },
+    {
+      "name": "japanese full stop",
+      "text": "これは文です。",
+      "language": "ja",
+      "term": null
+    },
+    {
+      "name": "japanese combining voiced mark composes",
+      "text": "か\u3099き",
+      "language": "ja",
+      "term": "がき"
+    },
+    {
+      "name": "japanese combining semi-voiced mark without a composed form",
+      "text": "ア\u309a",
+      "language": "ja",
+      "term": "ア\u309a"
+    },
+    {
+      "name": "japanese combining voiced mark first",
+      "text": "\u3099か",
+      "language": "ja",
+      "term": null
+    },
+    {
+      "name": "japanese spacing voiced mark",
+      "text": "か゛",
+      "language": "ja",
+      "term": null
+    },
+    {
+      "name": "japanese kana iteration mark",
+      "text": "こゝろ",
+      "language": "ja",
+      "term": "こゝろ"
+    },
+    {
+      "name": "japanese kanji iteration mark",
+      "text": "人々",
+      "language": "ja",
+      "term": "人々"
+    },
+    {
+      "name": "japanese kanji iteration mark alone",
+      "text": "々",
+      "language": "ja",
+      "term": null
+    },
+    {
+      "name": "japanese small ke",
+      "text": "一ヶ月",
+      "language": "ja",
+      "term": "一ヶ月"
+    },
+    {
+      "name": "japanese closing mark",
+      "text": "〆切",
+      "language": "ja",
+      "term": "〆切"
+    },
+    {
+      "name": "japanese half-width katakana",
+      "text": "ｶﾀｶﾅ",
+      "language": "ja",
+      "term": null
+    },
+    {
+      "name": "japanese kanji with a variation selector",
+      "text": "葛\udb40\udd00城",
+      "language": "ja",
+      "term": "葛\udb40\udd00城"
+    },
+    {
+      "name": "japanese extension B kanji",
+      "text": "𠮟る",
+      "language": "ja",
+      "term": "𠮟る"
+    },
+    {
+      "name": "japanese kangxi radical",
+      "text": "⼈",
+      "language": "ja",
+      "term": null
+    },
+    {
+      "name": "japanese latin letter",
+      "text": "Tシャツ",
+      "language": "ja",
+      "term": null
+    },
+    {
+      "name": "japanese ideographic space between words",
+      "text": "ドキ\u3000ドキ",
+      "language": "ja",
+      "term": null
+    },
+    {
+      "name": "japanese ideographic space trimmed",
+      "text": "\u3000ドキドキ\n",
+      "language": "ja",
+      "term": "ドキドキ"
+    },
+    {
+      "name": "japanese 8 characters",
+      "text": "ありがとうござい",
+      "language": "ja",
+      "term": "ありがとうござい"
+    },
+    {
+      "name": "japanese 9 characters is too long",
+      "text": "ありがとうございま",
+      "language": "ja",
+      "term": null
+    },
+    {
+      "name": "japanese sentence",
+      "text": "日本の医療を背負っていくのは君達です",
+      "language": "ja",
+      "term": null
+    },
+    {
+      "name": "chinese word",
+      "text": "结构",
+      "language": "zh-Hans",
+      "term": "结构"
+    },
+    {
+      "name": "chinese with kana",
+      "text": "食べ",
+      "language": "zh-Hans",
+      "term": null
+    },
+    {
+      "name": "chinese with full stop",
+      "text": "结构。",
+      "language": "zh-Hans",
+      "term": null
+    },
+    {
+      "name": "chinese ideographic zero",
+      "text": "二〇",
+      "language": "zh-Hans",
+      "term": "二〇"
+    },
+    {
+      "name": "no language",
+      "text": "apple",
+      "language": null,
+      "term": null
+    },
+    {
+      "name": "empty",
+      "text": "",
+      "language": "en",
+      "term": null
+    },
+    {
+      "name": "white space only",
+      "text": "   ",
+      "language": "ja",
+      "term": null
+    }
+  ]
+}

@@ -70,6 +70,49 @@ class ReaderAIActionsTest {
         assertNull(actions.barState(card).result)
     }
 
+    /**
+     * 2.2.3: the answers open from 更多 › AI 解读, where choosing the open one
+     * again keeps it, and close with 收起: a finished answer is shown again
+     * when it is chosen again, not asked again; one 收起 while it was being
+     * written is asked again.
+     */
+    @Test fun openFromTheMenuKeepsTheAnswerAndCollapseClosesIt() = runBlocking<Unit> {
+        val service = FakeService()
+        val actions = controller(service)
+        actions.open(card, AIReadingAction.STRUCTURE)
+        awaitResult(actions) { it is AIResultState.Generating && it.text.isNotEmpty() }
+
+        // 收起 while it is written: closed, and nothing late lands.
+        actions.collapse()
+        assertNull(actions.barState(card).selected)
+        service.release()
+        delay(150)
+        assertNull(actions.barState(card).result)
+        assertTrue(actions.snapshots.value.results.isEmpty())
+
+        // Chosen again: asked again, and the answer comes in whole.
+        actions.open(card, AIReadingAction.STRUCTURE)
+        val done = awaitResult(actions) { it is AIResultState.Done }
+        assertEquals(2, service.explanations.size)
+
+        // Choosing the open answer again from the menu keeps it open.
+        actions.open(card, AIReadingAction.STRUCTURE)
+        assertEquals(AIReadingAction.STRUCTURE, actions.barState(card).selected)
+        assertEquals(done, actions.barState(card).result)
+
+        // 收起 a finished answer, then open it again: shown, not asked again.
+        actions.collapse()
+        assertNull(actions.barState(card).selected)
+        actions.open(card, AIReadingAction.STRUCTURE)
+        assertEquals(done, actions.barState(card).result)
+        assertEquals(2, service.explanations.size)
+
+        // 收起 with nothing open changes nothing.
+        actions.collapse()
+        actions.collapse()
+        assertNull(actions.barState(card).selected)
+    }
+
     @Test fun aLatePieceNeverReachesAClosedOrNewerCard() = runBlocking<Unit> {
         val service = FakeService()
         val actions = controller(service)

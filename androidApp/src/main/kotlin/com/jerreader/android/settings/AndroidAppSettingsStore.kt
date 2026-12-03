@@ -41,8 +41,10 @@ data class AndroidAppPreferences(
     /** 背景光晕 (2.0.1): the faint accent wash at the top of every page. */
     val backdropGlow: Boolean = true,
     /**
-     * 翻译卡片显示 AI 按钮 switched off (2.1.0 §7), from the reader settings or
-     * 不再显示这些按钮; the card then shows no AI chips.
+     * 翻译卡片显示 AI 按钮 switched off (2.1.0 §7). Since 2.2.3 the AI actions
+     * live in the card's 更多 and cannot be hidden: nothing reads this any
+     * more, and only a restored backup still sets it. It is still stored and
+     * backed up, so backups keep their shape for older versions.
      */
     val aiActionBarHidden: Boolean = false
 )

@@ -358,8 +358,9 @@ class PdfTapTranslationController(
                     // two-column papers and small print), capped at 3200px to stay memory-safe.
                     val longEdge = maxOf(pageWidth, pageHeight).toFloat()
                     val minQualityScale = 2200f / longEdge
-                    val maxSafeScale = 3200f / longEdge
-                    val scale = maxOf(viewportScale, minQualityScale).coerceIn(0.25f, maxSafeScale)
+                    val maxSafeScale = (3200f / longEdge).coerceAtLeast(0.01f)
+                    val minBound = minOf(0.25f, maxSafeScale)
+                    val scale = maxOf(viewportScale, minQualityScale).coerceIn(minBound, maxSafeScale)
                     val width = (pageWidth * scale).toInt().coerceAtLeast(1)
                     val height = (pageHeight * scale).toInt().coerceAtLeast(1)
                     createBitmap(width, height, Bitmap.Config.ARGB_8888).also { bitmap ->

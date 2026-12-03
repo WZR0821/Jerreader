@@ -20,6 +20,7 @@ enum ComicVisionError: LocalizedError, Equatable, Sendable {
     case invalidConfiguration
     /// The model refused the request, most likely as it cannot see pictures.
     case imageRejected
+    case notFound
     case authenticationFailed
     case unreadableAnswer
     case failed
@@ -34,6 +35,8 @@ enum ComicVisionError: LocalizedError, Equatable, Sendable {
             return "AI 模型的地址、模型名或 API Key 不完整，请到设置里检查。"
         case .imageRejected:
             return "这个模型没有接受图片，可能不支持看图。换一个能看图的模型再试。"
+        case .notFound:
+            return "AI 接口地址或模型名称不存在（HTTP 404），请到设置里检查地址和模型名。"
         case .authenticationFailed:
             return "AI 服务拒绝了 API Key，请到设置里检查。"
         case .unreadableAnswer:
@@ -101,7 +104,9 @@ struct ComicVisionAIService: Sendable {
             break
         case 401, 403:
             throw ComicVisionError.authenticationFailed
-        case 400, 404, 413, 415, 422:
+        case 404:
+            throw ComicVisionError.notFound
+        case 400, 413, 415, 422:
             throw ComicVisionError.imageRejected
         default:
             throw ComicVisionError.failed
@@ -229,7 +234,14 @@ struct ComicVisionAIService: Sendable {
         case .responses:
             if let text = object["output_text"] as? String, !text.isEmpty { return text }
             for item in object["output"] as? [[String: Any]] ?? [] {
+                if let itemType = item["type"] as? String, itemType != "message" { continue }
                 for content in item["content"] as? [[String: Any]] ?? [] {
+                    if let contentType = content["type"] as? String,
+                       contentType != "output_text",
+                       contentType != "text"
+                    {
+                        continue
+                    }
                     if let text = content["text"] as? String { parts.append(text) }
                 }
             }

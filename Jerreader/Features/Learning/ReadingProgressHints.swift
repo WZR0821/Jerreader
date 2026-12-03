@@ -107,3 +107,168 @@ enum ReaderCompanionDotPolicy {
         return now.timeIntervalSince(lastOpenedAt) >= quietInterval
     }
 }
+
+/// Whether a card's source text is one word that 加入生词本 (and a one-word
+/// card's lookup count) may take, and the term it is saved under (2.2.2 §6.5).
+///
+/// Mirrors shared/src/commonMain/kotlin/com/jerreader/shared/learning/VocabularyCandidate.kt;
+/// both are checked against shared/parity/word_eligibility.json. Characters
+/// are named by code point rather than by regex script classes, so the two
+/// platforms agree whatever Unicode version their regex engines carry.
+///
+/// - The text is normalized as `TranslationCacheStore.normalizedText` does
+///   (line breaks, runs of white space, trimmed, NFC), so a decomposed accent
+///   or a combining dakuten counts as the letter it composes into, and the
+///   term is that normalized text.
+/// - English: letters (and their combining marks), joined by single `'`, `’`
+///   or `-` inside the word; at most `maximumCharacters` characters.
+/// - Japanese: kanji, kana, ー, 々, 〆, the iteration marks ゝゞヽヾ, the
+///   combining (semi-)voiced marks after a letter; at least one kanji or kana
+///   letter, so 「ー」「々」 alone are not words; no punctuation such as 「・」;
+///   at most `maximumCJKCharacters` characters.
+/// - Simplified Chinese: hanzi (with 々 and 〇); at most `maximumCJKCharacters`.
+/// - Kanji may carry an ideographic variation selector. Half-width katakana,
+///   the spacing voiced marks ゛゜ and the Kangxi radicals are not taken.
+enum ReaderVocabularyCandidate {
+    static let maximumCharacters = 48
+    static let maximumCJKCharacters = 8
+
+    static func term(
+        from text: String,
+        language: LanguageCode?
+    ) -> String? {
+        guard let language else { return nil }
+        let value = normalized(text)
+        guard !value.isEmpty, value.count <= maximumCharacters else { return nil }
+        let scalars = value.unicodeScalars.map(\.value)
+        let accepted: Bool
+        switch language {
+        case .english:
+            accepted = isLetterWord(value.unicodeScalars)
+        case .japanese:
+            accepted = value.count <= maximumCJKCharacters && isJapaneseWord(scalars)
+        case .simplifiedChinese:
+            accepted = value.count <= maximumCJKCharacters && isChineseWord(scalars)
+        }
+        return accepted ? value : nil
+    }
+
+    /// `TranslationCacheStore.normalizedText`, repeated here so this file
+    /// builds on its own in the host suite.
+    private static func normalized(_ text: String) -> String {
+        text
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .precomposedStringWithCanonicalMapping
+    }
+
+    private static func isLetterWord(_ scalars: String.UnicodeScalarView) -> Bool {
+        guard let first = scalars.first, isLetter(first) else { return false }
+        var afterJoiner = false
+        for scalar in scalars {
+            if isLetter(scalar) || isMark(scalar) {
+                afterJoiner = false
+            } else if wordJoiners.contains(scalar.value) {
+                if afterJoiner { return false }
+                afterJoiner = true
+            } else {
+                return false
+            }
+        }
+        return !afterJoiner
+    }
+
+    private static func isJapaneseWord(_ scalars: [UInt32]) -> Bool {
+        var hasLetter = false
+        for (index, scalar) in scalars.enumerated() {
+            if isIdeograph(scalar) || isKanaLetter(scalar) || scalar == closingMark || scalar == ideographicZero {
+                hasLetter = true
+            } else if scalar == iterationMark || scalar == prolongedSoundMark || kanaIterationMarks.contains(scalar) {
+                continue
+            } else if index > 0, combiningKanaMarks.contains(scalar) || isVariationSelector(scalar) {
+                continue
+            } else {
+                return false
+            }
+        }
+        return hasLetter
+    }
+
+    private static func isChineseWord(_ scalars: [UInt32]) -> Bool {
+        var hasLetter = false
+        for (index, scalar) in scalars.enumerated() {
+            if isIdeograph(scalar) || scalar == ideographicZero {
+                hasLetter = true
+            } else if scalar == iterationMark {
+                continue
+            } else if index > 0, isVariationSelector(scalar) {
+                continue
+            } else {
+                return false
+            }
+        }
+        return hasLetter
+    }
+
+    /// A letter of the Basic Multilingual Plane (Lu, Ll, Lt, Lm, Lo), as
+    /// Kotlin's `Char.isLetter()`.
+    private static func isLetter(_ scalar: Unicode.Scalar) -> Bool {
+        guard scalar.value <= 0xFFFF else { return false }
+        switch scalar.properties.generalCategory {
+        case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter:
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// A combining mark of the Basic Multilingual Plane (Mn, Mc, Me).
+    private static func isMark(_ scalar: Unicode.Scalar) -> Bool {
+        guard scalar.value <= 0xFFFF else { return false }
+        switch scalar.properties.generalCategory {
+        case .nonspacingMark, .spacingMark, .enclosingMark:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private static func isIdeograph(_ scalar: UInt32) -> Bool {
+        ideographRanges.contains { $0.contains(scalar) }
+    }
+
+    private static func isKanaLetter(_ scalar: UInt32) -> Bool {
+        kanaLetterRanges.contains { $0.contains(scalar) }
+    }
+
+    private static let ideographRanges: [ClosedRange<UInt32>] = [
+        0x3400 ... 0x4DBF, // Extension A
+        0x4E00 ... 0x9FFF, // Unified Ideographs
+        0xF900 ... 0xFAFF, // Compatibility Ideographs
+        0x20000 ... 0x2FA1F, // Extensions B–F, I and the compatibility supplement
+        0x30000 ... 0x323AF, // Extensions G and H
+    ]
+
+    private static let kanaLetterRanges: [ClosedRange<UInt32>] = [
+        0x3041 ... 0x3096, // Hiragana
+        0x309F ... 0x309F, // ゟ
+        0x30A1 ... 0x30FA, // Katakana, ヵ and ヶ among them
+        0x30FF ... 0x30FF, // ヿ
+        0x31F0 ... 0x31FF, // Small katakana for Ainu
+    ]
+
+    private static func isVariationSelector(_ scalar: UInt32) -> Bool {
+        (0xFE00 ... 0xFE0F as ClosedRange<UInt32>).contains(scalar)
+            || (0xE0100 ... 0xE01EF as ClosedRange<UInt32>).contains(scalar)
+    }
+
+    private static let wordJoiners: Set<UInt32> = [0x27, 0x2019, 0x2D] // ' ’ -
+    private static let kanaIterationMarks: Set<UInt32> = [0x309D, 0x309E, 0x30FD, 0x30FE]
+    private static let combiningKanaMarks: Set<UInt32> = [0x3099, 0x309A]
+    private static let iterationMark: UInt32 = 0x3005 // 々
+    private static let closingMark: UInt32 = 0x3006 // 〆
+    private static let ideographicZero: UInt32 = 0x3007 // 〇
+    private static let prolongedSoundMark: UInt32 = 0x30FC // ー
+}

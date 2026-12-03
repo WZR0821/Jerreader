@@ -4,68 +4,56 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
- * How the translate card's header divides its width.
+ * The translate card's header (2.2.3), the same on iOS: 更多 on the left and
+ * 关闭 on the right, each a 28dp circle in a 44dp target, and a 36×5 grabber
+ * centred in the header. Everything between the two buttons is the drag zone.
  *
- * The header is a row of fixed-size pieces around one flexible drag handle, and
- * the flexible piece is the one that pays for everything else. Left to itself
- * that goes wrong in both directions: Compose shrinks a weighted child to
- * nothing, so the handle silently becomes undraggable, while the unweighted
- * title keeps its size and pushes the buttons past the card's edge. On a narrow
- * card — a phone in split view, or the card docked beside a vertical page — the
- * result is a header with no handle and a "…" button hanging off the side.
- *
- * So the header decides by arithmetic instead: work out what the flexible space
- * would be, and if it cannot seat a real drag target, give something up. The
- * title goes first, because it says "译文" on a card that is obviously the
- * translation; the buttons are actions and cannot be guessed from context.
+ * The grabber is centred on the card rather than placed in a row, so it keeps
+ * to the card's middle at every width. It is drawn under the buttons, so the
+ * one thing that can go wrong is a card so narrow that a button covers it:
+ * the narrowest card there is, the side card beside a vertical column, must
+ * still leave the grabber clear with room to spare.
  */
 object TranslationCardHeaderMetrics {
-    /** Padding on each side of the header row. */
-    val horizontalPadding: Dp = 10.dp
+    /** The header's height, as the old header's. */
+    val height: Dp = 44.dp
 
-    /** One circular header action button. */
-    val buttonWidth: Dp = 32.dp
+    /** Between each button's target and the card's edge. */
+    val horizontalPadding: Dp = 2.dp
 
-    /** Gap between adjacent action buttons. */
-    val buttonSpacing: Dp = 0.dp
+    /** One button's touch target. */
+    val buttonHitSize: Dp = 44.dp
 
-    /** The 字 badge that opens the title. */
-    val titleIconWidth: Dp = 24.dp
+    /** The tinted circle drawn in that target. */
+    val buttonCircle: Dp = 28.dp
 
-    /** Gap between the badge and the 译文 label. */
-    val titleGap: Dp = 7.dp
+    /** The ellipsis or the cross in the circle. */
+    val buttonGlyph: Dp = 15.dp
 
-    /** Enough for "译文" — below this the label is noise rather than a title. */
-    val titleTextMinimum: Dp = 30.dp
+    val grabberWidth: Dp = 36.dp
+    val grabberHeight: Dp = 5.dp
 
-    /** Gap between the flexible handle slot and the buttons beside it. */
-    val spacing: Dp = 7.dp
+    /** The grabber is the text colour at this opacity on light paper… */
+    const val GRABBER_LIGHT_ALPHA: Float = 0.20f
 
-    /**
-     * The narrowest the handle slot may be and still be worth dragging. Below
-     * this the header drops the title rather than shipping a handle nobody can
-     * hit.
-     */
-    val handleSlotMinimum: Dp = 44.dp
+    /** …and at this one on dark paper, where 20% would all but vanish. */
+    const val GRABBER_DARK_ALPHA: Float = 0.40f
 
-    /** Everything the title occupies when it is shown. */
-    val titleWidth: Dp = titleIconWidth + titleGap + titleTextMinimum
+    /** The button circles' wash: the text colour at 6%, 12% while pressed. */
+    const val BUTTON_WASH_ALPHA: Float = 0.06f
+    const val BUTTON_PRESSED_WASH_ALPHA: Float = 0.12f
 
-    /** Total width of [buttonCount] action buttons and the gaps between them. */
-    fun trailingWidth(buttonCount: Int): Dp {
-        val count = buttonCount.coerceAtLeast(0)
-        return buttonWidth * count + buttonSpacing * (count - 1).coerceAtLeast(0)
-    }
+    /** The narrowest card: the side card beside a vertical column (iOS 144pt). */
+    val narrowestCard: Dp = 144.dp
 
-    /** What is left for the title and the handle once the buttons are placed. */
-    fun flexibleWidth(cardWidth: Dp, buttonCount: Int): Dp =
-        cardWidth - horizontalPadding * 2 - trailingWidth(buttonCount) - spacing
+    /** The span between the two buttons' targets, all of it drag zone. */
+    fun dragSpan(cardWidth: Dp): Dp = cardWidth - horizontalPadding * 2 - buttonHitSize * 2
 
     /**
-     * Whether the title fits beside a handle that is still worth dragging.
-     *
-     * This is the whole decision: everything else follows from it.
+     * Whether the centred grabber clears both buttons' targets with [gap] to
+     * spare on each side. The buttons sit symmetrically, so this is the same
+     * on both sides.
      */
-    fun fitsTitle(cardWidth: Dp, buttonCount: Int): Boolean =
-        flexibleWidth(cardWidth, buttonCount) >= titleWidth + spacing + handleSlotMinimum
+    fun grabberClearsButtons(cardWidth: Dp, gap: Dp = 0.dp): Boolean =
+        dragSpan(cardWidth) >= grabberWidth + gap * 2
 }

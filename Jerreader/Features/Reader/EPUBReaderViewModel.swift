@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import OSLog
+import UIKit
 @preconcurrency import ReadiumNavigator
 @preconcurrency import ReadiumShared
 import SwiftData
@@ -69,8 +70,21 @@ final class EPUBReaderViewModel {
     @ObservationIgnored private var comicVisionTask: Task<Void, Never>?
     /// Sound-effect dictionary lookup shown inline on a comic card (2.2.0).
     private(set) var comicSoundLookup: ReaderComicSoundLookup?
+    private(set) var comicSoundLookupPendingRequestID: UUID?
     @ObservationIgnored private var comicSoundLookupTask: Task<Void, Never>?
     private(set) var comicLearnedRevision = 0
+    /// The notice above a comic about its 改字 and 这不是字, with 撤销 or
+    /// 重试 (2.2.2); `comicStateNoticeSerial` tells two equal notices apart.
+    private(set) var comicStateNotice: ComicStateNotice?
+    private(set) var comicStateNoticeSerial = 0
+    /// A comic tap is being read and has taken a moment: 正在识字… with
+    /// 取消, 框选 and 手输 shows (2.2.3 §4).
+    private(set) var isComicReading = false
+    /// The 手输 dialog: the reader types the text a read could not give.
+    var isComicTypedEntryPresented = false
+    /// Whether the text 手输 takes is remembered for the block the tap found.
+    private(set) var comicTypedEntryRemembers = false
+    @ObservationIgnored private var comicStateNoticeTask: Task<Void, Never>?
     /// 「第 N 次查 · 上次 MM-dd」 over a one-word card's translation (2.1.0 §8).
     private(set) var currentLookupHint: String?
     /// How often the one word of this card has been looked up, this card included.
@@ -180,6 +194,9 @@ final class EPUBReaderViewModel {
     @ObservationIgnored private var backendTranslationTask: Task<Void, Never>?
     @ObservationIgnored private var translationWatchdogTask: Task<Void, Never>?
     @ObservationIgnored private var translationWatchdogRequestID: UUID?
+    /// When the card's translation was asked for, so its first streamed text
+    /// and its end are logged with how long they took (2.2.3 §4).
+    @ObservationIgnored private var translationStopwatch: (requestID: UUID, started: ContinuousClock.Instant, firstText: Bool)?
     /// The deltas of the AI translation in flight, which keep its watchdog waiting.
     @ObservationIgnored private var translationStreamActivity: (requestID: UUID, activity: AIStreamActivity)?
     @ObservationIgnored private var translationThrottle: (requestID: UUID, throttle: AIPartialTextThrottle)?
@@ -193,6 +210,7 @@ final class EPUBReaderViewModel {
     @ObservationIgnored private var contextExplanationTask: Task<Void, Never>?
     @ObservationIgnored private var contextExplanationWatchdogTask: Task<Void, Never>?
     @ObservationIgnored private var crossPageExpansionTask: Task<Void, Never>?
+    @ObservationIgnored private var crossPageExpansionRequestID: UUID?
     var isShowingContextualLookup = false
     /// The word a short tap looked up. The lookup sheet opens on it instead
     /// of the translation card's text; nil once that sheet has gone.
@@ -653,6 +671,12 @@ final class EPUBReaderViewModel {
             }
 
             comicReadingDirection = (controller as? ComicReaderViewController)?.direction
+            (controller as? ComicReaderViewController)?.onComicReadActivityChange = { [weak self] reading in
+                self?.isComicReading = reading
+            }
+            if let notice = (controller as? ComicReaderViewController)?.stateOpeningNotice {
+                showComicStateNotice(notice)
+            }
             self.publication = publication
             outline = ReaderOutlineBuilder.build(
                 tableOfContents: publication.manifest.tableOfContents,
@@ -1453,6 +1477,10 @@ final class EPUBReaderViewModel {
         // geometry callback could leave the existing request stuck loading.
         stopTranslationSpeech()
         cancelTranslationWatchdog()
+        comicSoundLookupTask?.cancel()
+        comicSoundLookupTask = nil
+        comicSoundLookup = nil
+        comicSoundLookupPendingRequestID = nil
         backendTranslationTask?.cancel()
         backendTranslationTask = nil
         crossPageExpansionTask?.cancel()
@@ -1582,6 +1610,10 @@ final class EPUBReaderViewModel {
 
         stopTranslationSpeech()
         cancelTranslationWatchdog()
+        comicSoundLookupTask?.cancel()
+        comicSoundLookupTask = nil
+        comicSoundLookup = nil
+        comicSoundLookupPendingRequestID = nil
         backendTranslationTask?.cancel()
         backendTranslationTask = nil
         // The AI answers went with the old translation.
@@ -1642,6 +1674,10 @@ final class EPUBReaderViewModel {
 
         stopTranslationSpeech()
         cancelTranslationWatchdog()
+        comicSoundLookupTask?.cancel()
+        comicSoundLookupTask = nil
+        comicSoundLookup = nil
+        comicSoundLookupPendingRequestID = nil
         backendTranslationTask?.cancel()
         backendTranslationTask = nil
         // The AI answers went with the old translation.
@@ -1844,12 +1880,14 @@ final class EPUBReaderViewModel {
         }
         let requestID = current.id
         crossPageExpansionTask?.cancel()
+        crossPageExpansionRequestID = requestID
         isExpandingCrossPageTranslation = true
         readerActivityMessage = "正在读取跨页句段…"
         crossPageExpansionTask = Task { @MainActor [weak self, weak controller] in
             guard let self, let controller else { return }
             defer {
-                if self.translationState.request?.id == requestID || self.isExpandingCrossPageTranslation {
+                if self.crossPageExpansionRequestID == requestID {
+                    self.crossPageExpansionRequestID = nil
                     self.crossPageExpansionTask = nil
                     self.isExpandingCrossPageTranslation = false
                     if self.readerActivityMessage == "正在读取跨页句段…" {
@@ -2442,6 +2480,7 @@ final class EPUBReaderViewModel {
         guard translationState.request?.id == request.id,
               let sourceLanguage = request.sourceLanguage
         else { return }
+        translationStopwatch = (request.id, .now, false)
 
 #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--jerreader-selection-ui-test") {
@@ -2976,6 +3015,10 @@ final class EPUBReaderViewModel {
         let throttle = AIPartialTextThrottle { [weak self] text in
             guard let self, self.isLoadingTranslation(requestID) else { return }
             self.streamingTranslation = ReaderStreamingText(requestID: requestID, text: text)
+            if let timing = self.translationStopwatch, timing.requestID == requestID, !timing.firstText {
+                self.translationStopwatch?.firstText = true
+                self.logTranslationTiming(requestID: requestID, "first text", since: timing.started)
+            }
         }
         translationThrottle = (requestID, throttle)
         let activity = translationStreamActivity?.requestID == requestID
@@ -3098,6 +3141,44 @@ final class EPUBReaderViewModel {
         subsystem: Bundle.main.bundleIdentifier ?? "Jerreader",
         category: "WordLookup"
     )
+
+    /// How long the card's translations take (2.2.3 §4), beside the comic
+    /// tap's own stages in `ComicTap`.
+    private static let translationTimingLog = Logger(
+        subsystem: Bundle.main.bundleIdentifier ?? "Jerreader",
+        category: "TranslationTiming"
+    )
+
+    /// The card calls this as its phase changes: a translation that ended,
+    /// or a card closed before it did, is logged with its time since it was
+    /// asked for.
+    func noteTranslationPhase() {
+        guard let timing = translationStopwatch else { return }
+        let outcome: String
+        switch translationState {
+        case .loading:
+            return
+        case .idle:
+            outcome = "card closed before the translation"
+        case let .success(request, _, source):
+            guard request.id == timing.requestID else { return }
+            outcome = "translated (\(String(describing: source)))"
+        case let .failure(request, error):
+            guard request.id == timing.requestID else { return }
+            outcome = "failed (\(String(describing: error)))"
+        }
+        translationStopwatch = nil
+        logTranslationTiming(requestID: timing.requestID, outcome, since: timing.started)
+    }
+
+    private func logTranslationTiming(requestID: UUID, _ stage: String, since started: ContinuousClock.Instant) {
+        let elapsed = ContinuousClock.now - started
+        let milliseconds = elapsed.components.seconds * 1_000 + elapsed.components.attoseconds / 1_000_000_000_000_000
+        let kind = isComicBook ? "comic" : "text"
+        let provider = translationState.request.map { String(describing: $0.provider) } ?? "-"
+        let id = String(requestID.uuidString.prefix(8))
+        Self.translationTimingLog.info("\(kind, privacy: .public) translation \(id, privacy: .public) via \(provider, privacy: .public): \(stage, privacy: .public) at \(milliseconds) ms")
+    }
 
     /// The AI-bar UI test: the Mock streams its answers and stands in for an
     /// AI model, so the chips run without any provider set up.
@@ -3449,6 +3530,16 @@ extension EPUBReaderViewModel {
     /// test, where it stands in for a model.
     var translationAnswerSource: ReaderAIAnswerSource? {
         guard case let .success(request, _, source) = translationState else { return nil }
+        // A comic sound effect the local lexicon knew (2.2.2 §6.5): no model
+        // or translator wrote it, whatever the request's provider says.
+        if currentComicSoundLookup != nil {
+            return ReaderAIAnswerSource(
+                modelName: ReaderComicSoundLookup.sourceBadge,
+                isAIModel: false,
+                sentSource: request.sourceText,
+                sentContext: nil
+            )
+        }
         let provider: TranslationProviderChoice?
         switch source {
         case .appleTranslation:
@@ -3493,15 +3584,15 @@ extension EPUBReaderViewModel {
     func openContextualLookupFromCard() {
         // Avoid double-counting when the user opens 查词 while the card's
         // background lookup task is still in flight and hasn't recorded yet.
+        // Keep `recordedLookupCardID` pinned to `translationCardID` so retrying
+        // or changing source language on this card will not count it again.
         if let pending = cardLookupTask,
            pending.cardID == translationCardID,
            countedCardLookupKey == nil
         {
             pending.task.cancel()
             cardLookupTask = nil
-            if recordedLookupCardID == translationCardID {
-                recordedLookupCardID = nil
-            }
+            recordedLookupCardID = translationCardID
         }
         isShowingContextualLookup = true
     }
@@ -3513,8 +3604,9 @@ extension EPUBReaderViewModel {
         }
         guard let key = cardAIKey else { return }
         cardAI.adopt(key)
+        // Chosen again from 更多 while open, it stays open (2.2.3; 收起
+        // on the answer closes it), as Android's.
         if cardAI.selectedAction == action {
-            cardAI.collapse()
             return
         }
         guard isCardAIConfigured, resolvedCardAIProvider() != nil else {
@@ -3594,15 +3686,6 @@ extension EPUBReaderViewModel {
               cardAIKey != nil
         else { return }
         selectCardAIAction(action)
-    }
-
-    /// 不再显示这些按钮: hides the whole bar until 阅读设置 → 翻译与 AI turns it on.
-    func hideCardAIBar() {
-        UserDefaults.standard.set(true, forKey: ReaderInterfaceDefaults.aiActionBarHiddenKey)
-        cardAI.clearPendingAction()
-        cardAI.collapse()
-        cardAI.isShowingSetup = false
-        cardAI.showToast(ReaderCardAICopy.buttonsHidden, duration: .seconds(3))
     }
 
     /// 存为笔记 (2.1.0 §6): adds the result to the sentence's note, or makes
@@ -3997,6 +4080,10 @@ struct ReaderComicVisionState: Equatable {
 
 /// Dictionary entry shown inline on a comic sound-effect card.
 struct ReaderComicSoundLookup: Equatable {
+    /// The source badge of a hit (2.2.2 §6.5), as Android `ComicSoundLookupFlow.SOURCE_BADGE`;
+    /// a miss is translated and carries that service's own badge.
+    static let sourceBadge = "本地词典"
+
     let requestID: UUID
     let headword: String
     let reading: String?
@@ -4026,68 +4113,114 @@ extension EPUBReaderViewModel {
         return comicSoundLookup
     }
 
+    var isComicSoundCard: Bool {
+        if currentComicSoundLookup != nil { return true }
+        guard let pending = comicSoundLookupPendingRequestID,
+              case let .loading(request) = translationState
+        else { return false }
+        return pending == request.id
+    }
+
     var comicHasLearnedChanges: Bool {
         _ = comicLearnedRevision
         return comicController?.hasLearnedChanges ?? false
     }
 
     func resetComicLearnedChanges() {
-        comicController?.resetLearnedChanges()
+        guard let comicController else { return }
+        let result = comicController.resetLearnedChanges()
         comicLearnedRevision += 1
-        readerActivityMessage = "已重置本书的改字与误标记录"
-        Task { [weak self] in
-            try? await Task.sleep(for: .seconds(2))
-            guard let self, self.readerActivityMessage == "已重置本书的改字与误标记录" else { return }
-            self.readerActivityMessage = nil
-        }
+        showComicStateNotice(result.notice)
     }
 
     func startComicSoundLookupOrTranslate(for request: ReaderTranslationRequest) {
         comicSoundLookupTask?.cancel()
         comicSoundLookup = nil
+        comicSoundLookupPendingRequestID = request.id
         let lookupWord = MangaTextPolicy.soundEffectLookupForm(request.sourceText)
         let context = request.contextText ?? request.sourceText
-        let lookupService = lexicalLookupService
         comicSoundLookupTask = Task { [weak self] in
-            do {
-                let entry = try await lookupService.lookup(
-                    word: lookupWord,
-                    sentenceContext: context,
+            // Only query the local dictionaries so a miss falls back to full
+            // translation immediately instead of waiting on online Wiktionary
+            // outside the translation watchdog: the bundled JMdict first
+            // (2.2.3), then the offline Japanese-Chinese lexicon.
+            let bundled = await OfflineFirstLexicalLookupService.bundledExplanation(
+                word: lookupWord,
+                sentenceContext: context,
+                language: .japanese
+            )
+            let localEntry: JapaneseChineseLexicon.Entry? = bundled != nil ? nil : await Task.detached(priority: .userInitiated) {
+                let candidates = WiktionaryLexicalLookupService.lookupCandidates(
+                    for: lookupWord,
                     language: .japanese
                 )
-                guard let self, !Task.isCancelled, self.translationState.request?.id == request.id else { return }
-                let definitions = entry.definitions.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-                guard !definitions.isEmpty else {
+                return JapaneseChineseLexicon.shared.japanese(lookupWord, candidates: candidates)
+            }.value
+            guard let self, !Task.isCancelled, self.translationState.request?.id == request.id else { return }
+            self.comicSoundLookupPendingRequestID = nil
+            let explanation: WordExplanation
+            let finalDefinitions: [String]
+            if let bundled {
+                explanation = bundled
+                finalDefinitions = bundled.definitions
+            } else {
+                guard let localEntry else {
                     self.startTranslation(for: request)
                     return
                 }
-                let headword = entry.lemma ?? entry.surfaceForm
-                self.comicSoundLookup = ReaderComicSoundLookup(
-                    requestID: request.id,
-                    headword: headword,
-                    reading: entry.reading,
-                    definitions: definitions
+                let definitions = localEntry.definition
+                    .components(separatedBy: CharacterSet(charactersIn: "；;\n"))
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+                finalDefinitions = definitions.isEmpty
+                    ? [localEntry.definition.trimmingCharacters(in: .whitespacesAndNewlines)].filter { !$0.isEmpty }
+                    : definitions
+                guard !finalDefinitions.isEmpty else {
+                    self.startTranslation(for: request)
+                    return
+                }
+                explanation = WordExplanation(
+                    surfaceForm: lookupWord,
+                    lemma: localEntry.term,
+                    reading: localEntry.reading.isEmpty ? nil : localEntry.reading,
+                    language: .japanese,
+                    partOfSpeech: localEntry.partOfSpeech.isEmpty ? nil : localEntry.partOfSpeech,
+                    definitions: finalDefinitions,
+                    inflectionNote: JapaneseChineseLexicon.shared.inflectionNote(lookupWord, entry: localEntry),
+                    usageNote: localEntry.attribution + " · 离线释义",
+                    sentenceContext: context
                 )
-                let summaryLines = [
-                    entry.reading.map { "\(headword)（\($0)）" } ?? headword,
-                    definitions.map { "· \($0)" }.joined(separator: "\n")
-                ]
-                let result = TranslationResult(
-                    sourceText: request.sourceText,
-                    translatedText: summaryLines.joined(separator: "\n"),
-                    sourceLanguage: .japanese,
-                    targetLanguage: request.targetLanguage,
-                    providerIdentifier: "local-dictionary",
-                    providerVersion: "2.2",
-                    isFromCache: true
-                )
-                self.translationState = .success(request: request, result: result, source: .cache)
-            } catch is CancellationError {
-                return
-            } catch {
-                guard let self, !Task.isCancelled, self.translationState.request?.id == request.id else { return }
-                self.startTranslation(for: request)
             }
+            _ = try? WordLookupStore.record(
+                explanation,
+                sourceBookID: self.book.id,
+                sourceBookTitle: self.book.title,
+                in: self.modelContext
+            )
+            let headword = explanation.lemma ?? explanation.surfaceForm
+            self.comicSoundLookup = ReaderComicSoundLookup(
+                requestID: request.id,
+                headword: headword,
+                reading: explanation.reading,
+                definitions: finalDefinitions
+            )
+            let summaryLines = [
+                // A kana headword (ドキドキ) is its own reading: name it once.
+                explanation.reading.flatMap { reading -> String? in
+                    reading == headword ? nil : "\(headword)（\(reading)）"
+                } ?? headword,
+                finalDefinitions.map { "· \($0)" }.joined(separator: "\n")
+            ]
+            let result = TranslationResult(
+                sourceText: request.sourceText,
+                translatedText: summaryLines.joined(separator: "\n"),
+                sourceLanguage: .japanese,
+                targetLanguage: request.targetLanguage,
+                providerIdentifier: "local-dictionary",
+                providerVersion: "2.2",
+                isFromCache: true
+            )
+            self.translationState = .success(request: request, result: result, source: .cache)
         }
     }
 
@@ -4107,8 +4240,9 @@ extension EPUBReaderViewModel {
     func setComicDirection(_ direction: ComicReadingDirection) {
         guard let comicController else { return }
         dismissTranslation()
-        comicController.setDirection(direction)
+        let failure = comicController.setDirection(direction)
         comicReadingDirection = comicController.direction
+        if let failure { showComicStateNotice(failure) }
     }
 
     func comicMarkersChanged() {
@@ -4117,27 +4251,124 @@ extension EPUBReaderViewModel {
 
     /// 这不是字: remembered for this book; a tap there turns the page or
     /// shows the bars from now on.
+    /// 2.2.2: only once that is saved; a failed save keeps the card and
+    /// offers 重试, a saved one offers 撤销.
     func markComicBlockNotText() {
         guard let comicController else { return }
-        comicController.markPresentedBlockNotText()
+        let result = comicController.markPresentedBlockNotText()
         comicLearnedRevision += 1
-        dismissTranslation()
-        readerActivityMessage = "已记住：这里不是字"
-        Task { [weak self] in
-            try? await Task.sleep(for: .seconds(2))
-            guard let self, self.readerActivityMessage == "已记住：这里不是字" else { return }
-            self.readerActivityMessage = nil
+        handleComicStateEdit(result)
+    }
+
+    /// 改字: the corrected reading is remembered for this book and translated,
+    /// once it is saved (2.2.2).
+    func correctComicReading(_ text: String) {
+        guard let comicController else { return }
+        let context = translationState.request?.contextText
+        let result = comicController.correctPresentedBlock(text, context: context)
+        comicLearnedRevision += 1
+        handleComicStateEdit(result)
+    }
+
+    /// 撤销 or 重试 on the comic notice.
+    func performComicStateNoticeAction() {
+        guard let action = comicStateNotice?.action, let comicController else { return }
+        switch action {
+        case .undo:
+            let result = comicController.undoLastNotText()
+            comicLearnedRevision += 1
+            showComicStateNotice(result.notice)
+        case .retry:
+            let result = comicController.retryStateEdits(context: translationState.request?.contextText)
+            comicLearnedRevision += 1
+            handleComicStateEdit(result)
         }
     }
 
-    /// 改字: the corrected reading is remembered for this book and translated.
-    func correctComicReading(_ text: String) {
-        let context = translationState.request?.contextText
-        guard let payload = comicController?.correctPresentedBlock(text, context: context) else { return }
+    func dismissComicStateNotice() {
+        comicStateNoticeTask?.cancel()
+        comicStateNotice = nil
+    }
+
+    // MARK: Comic reads (2.2.3 §4)
+
+    /// 取消 on 正在识字….
+    func cancelComicReading() {
+        comicController?.cancelRead()
+    }
+
+    /// 框选 on 正在识字…, or 调整范围 on a card read only in part: the next
+    /// drag on the page draws the box to read.
+    func armComicBoxSelection() {
+        dismissTranslation()
+        comicController?.armBoxSelection()
+    }
+
+    /// 手输 on 正在识字…: the read stops and the reader types the text.
+    func beginComicTypedEntry() {
+        comicController?.beginTypedEntry()
+        comicTypedEntryRemembers = comicController?.typedEntryRemembers ?? false
+        isComicTypedEntryPresented = true
+    }
+
+    /// The text typed for 手输: translated, and remembered for the block the
+    /// tap had found, once that is saved.
+    func translateComicTypedText(_ text: String) {
+        guard let comicController else { return }
+        let result = comicController.translateTypedText(text)
         comicLearnedRevision += 1
+        handleComicStateEdit(result)
+    }
+
+    /// The card's reading is a block on the page (not typed text), which
+    /// 让 AI 看图 can look at and 这不是字 can mark.
+    var comicCardHasBlock: Bool {
+        guard isComicBook, translationState.request != nil else { return false }
+        return comicController?.presented != nil
+    }
+
+    /// The card's reading covers only part of what was found there (2.2.3 §5.1).
+    var comicCardIsPartial: Bool {
+        guard isComicBook, translationState.request != nil else { return false }
+        return comicController?.presentedIsPartial ?? false
+    }
+
+    /// The card's block cut from the page, for a closer look.
+    func comicCardBlockImage() -> UIImage? {
+        comicController?.presentedBlockImage()
+    }
+
+    private func handleComicStateEdit(_ result: ComicReaderViewController.StateEditResult) {
+        showComicStateNotice(result.notice)
+        if result.closesCard {
+            dismissTranslation()
+        }
+        guard let payload = result.payload else { return }
         comicSoundLookupTask?.cancel()
+        comicSoundLookupTask = nil
         comicSoundLookup = nil
+        comicSoundLookupPendingRequestID = nil
         requestTranslation(for: payload)
+    }
+
+    /// Shows `notice` for a while: longer when it offers 撤销 or 重试.
+    private func showComicStateNotice(_ notice: ComicStateNotice?) {
+        comicStateNoticeTask?.cancel()
+        comicStateNotice = notice
+        guard let notice else { return }
+        comicStateNoticeSerial += 1
+        let serial = comicStateNoticeSerial
+        let seconds: Double
+        switch notice.action {
+        case .retry?: seconds = 8
+        case .undo?: seconds = 5
+        case nil: seconds = 2.5
+        }
+        comicStateNoticeTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard let self, !Task.isCancelled, self.comicStateNoticeSerial == serial else { return }
+            self.comicStateNotice = nil
+        }
     }
 
     /// 让 AI 看图: the block's picture goes to the AI model set up, on this

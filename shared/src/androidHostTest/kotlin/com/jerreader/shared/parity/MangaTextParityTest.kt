@@ -78,21 +78,43 @@ class MangaTextParityTest {
                         allowsVertical = lang.supportsVerticalText
                     )
                 ) {
-                    is MangaLocateOutcome.Text -> checkLocation(checks, outcome.location, expected, label)
-                    is MangaLocateOutcome.NothingFound -> checkLocation(checks, null, expected, label)
+                    is MangaLocateOutcome.Text -> {
+                        checkLocation(checks, outcome.location, expected, label)
+                        checkSegments(checks, target, outcome.location, x, y, expected, lang, label)
+                    }
+                    is MangaLocateOutcome.NothingFound -> {
+                        val localFound = if (!dark) {
+                            MangaTextLocator.coloredBoxAnalysis(image, x, y, analysis.whiteThreshold)?.let { local ->
+                                (MangaTextLocator.locate(
+                                    local.analysis,
+                                    local.tapX,
+                                    local.tapY,
+                                    isInverted = false,
+                                    detectsFurigana = lang.detectsFurigana,
+                                    allowsVertical = lang.supportsVerticalText
+                                ) as? MangaLocateOutcome.Text)?.location
+                            }
+                        } else {
+                            null
+                        }
+                        checkLocation(checks, localFound, expected, label)
+                    }
                 }
             }
             for (manual in page.optJSONArray("manual")?.objects() ?: emptyList()) {
                 val values = manual.getJSONArray("rect").ints()
                 val rect = MangaPixelRect(minX = values[0], minY = values[1], maxX = values[2], maxY = values[3])
+                // As the reader does on a page that is not dark there (2.2.3):
+                // a coloured caption is read on a locally stretched copy.
+                val target = MangaTextLocator.manualTarget(
+                    analysis,
+                    rect,
+                    detectsFurigana = lang.detectsFurigana,
+                    allowsVertical = lang.supportsVerticalText
+                )
                 checkLocation(
                     checks,
-                    MangaTextLocator.manualSelection(
-                        analysis,
-                        rect,
-                        detectsFurigana = lang.detectsFurigana,
-                        allowsVertical = lang.supportsVerticalText
-                    ),
+                    target?.let { pageLocation(it.location, it.offsetX, it.offsetY) },
                     manual.getJSONObject("expected"),
                     "$name manual $values"
                 )
@@ -242,6 +264,16 @@ class MangaTextParityTest {
             }
         }
 
+        for (item in root.optJSONArray("completeness")?.objects() ?: emptyList()) {
+            val text = item.getString("text")
+            val expectedCount = item.getInt("expected")
+            val want = item.getDouble("value")
+            val value = MangaTextPolicy.completeness(text, expectedCount)
+            checks.expect(kotlin.math.abs(value - want) < 0.001) {
+                "completeness ${quoted(text)} / $expectedCount → $value, expected $want"
+            }
+        }
+
         checks.expect(MangaTextPolicy.prefersDictionaryLookup("ドドド", isSoundEffect = true, language = MangaTextLanguage.JAPANESE)) {
             "bare sfx prefers dictionary"
         }
@@ -326,6 +358,42 @@ class MangaTextParityTest {
         }
 
         checks.finish()
+    }
+
+    /** The selection segments of a located block (2.2.3 §7), as the reader makes them; reach one glyph. */
+    private fun checkSegments(
+        checks: Checks,
+        analysis: MangaPageAnalysis,
+        location: MangaTextLocation,
+        x: Int,
+        y: Int,
+        expected: JSONObject,
+        lang: MangaTextLanguage,
+        label: String
+    ) {
+        if (!expected.has("segments") && !expected.has("segmentAt") && !expected.has("segmentRects")) return
+        val segments = MangaTextLocator.selectionSegments(
+            analysis, location, latin = lang == MangaTextLanguage.ENGLISH
+        )
+        if (expected.has("segments")) {
+            val count = expected.getInt("segments")
+            checks.expect(segments.size == count) { "$label: segments ${segments.size}, expected $count" }
+        }
+        if (expected.has("segmentAt")) {
+            val index = expected.getInt("segmentAt")
+            val actual = MangaTextLocator.segmentIndex(
+                segments, x, y, reach = maxOf(location.layout.glyphSize, 8.0)
+            )
+            checks.expect(actual == index) { "$label: segment at point $actual, expected $index" }
+        }
+        expected.optJSONArray("segmentRects")?.let { rects ->
+            val want = (0 until rects.length()).map { i ->
+                val r = rects.getJSONArray(i)
+                listOf(r.getInt(0), r.getInt(1), r.getInt(2), r.getInt(3))
+            }
+            val actual = segments.map { listOf(it.rect.minX, it.rect.minY, it.rect.maxX, it.rect.maxY) }
+            checks.expect(actual == want) { "$label: segment rects $actual, expected $want" }
+        }
     }
 
     private fun checkLocation(checks: Checks, location: MangaTextLocation?, expected: JSONObject, label: String) {
@@ -473,6 +541,15 @@ class MangaTextParityTest {
             segments.add(MangaPixelRect(minX = startX, minY = minY, maxX = image.width - 1, maxY = maxY))
         }
         return segments
+    }
+
+    /** A location found on a locally stretched copy, moved back onto the page. */
+    private fun pageLocation(location: MangaTextLocation, offsetX: Int, offsetY: Int): MangaTextLocation {
+        fun moved(rect: MangaPixelRect) = MangaPixelRect(
+            minX = rect.minX + offsetX, minY = rect.minY + offsetY,
+            maxX = rect.maxX + offsetX, maxY = rect.maxY + offsetY
+        )
+        return location.copy(bounds = moved(location.bounds), textBounds = moved(location.textBounds))
     }
 
     private fun language(name: String): MangaTextLanguage =

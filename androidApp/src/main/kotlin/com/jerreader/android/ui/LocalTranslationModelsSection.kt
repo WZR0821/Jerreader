@@ -24,7 +24,7 @@ import kotlinx.coroutines.launch
 
 /**
  * The Chinese–Japanese sentence models (Android only: iOS leaves its language
- * packs to the system). Laid out like the 英语扩展词典 card under it — tile,
+ * packs to the system). Laid out like the 完整英汉词库 card under it — tile,
  * headline and status chip, the hint, filled 下载 beside a tinted 卸载 — so the
  * 离线资源 page reads as one list of resources.
  */

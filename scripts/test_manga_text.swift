@@ -22,6 +22,11 @@ private struct MangaFixture: Decodable {
         let furigana: Int?
         let glyphs: Int?
         let textBounds: [Int]?
+        /// 2.2.3 selection: how many segments (words, or lines) the block
+        /// has, which one the point is on, and their boxes.
+        let segments: Int?
+        let segmentAt: Int?
+        let segmentRects: [[Int]]?
     }
     struct Tap: Decodable { let x: Int; let y: Int; let expected: Expected }
     struct Manual: Decodable { let rect: [Int]; let expected: Expected }
@@ -57,6 +62,7 @@ private struct MangaFixture: Decodable {
     struct OrderCase: Decodable { let rects: [[Int]]; let rightToLeft: Bool; let expected: [Int] }
     struct ContextCase: Decodable { let texts: [String]; let index: Int; let expected: String? }
     struct ResolvedCase: Decodable { let bookLanguage: String?; let recognized: String; let expected: String }
+    struct CompletenessCase: Decodable { let text: String; let expected: Int; let value: Double }
     let pages: [Page]
     let tidy: [TidyCase]
     let plausible: [PlausibleCase]
@@ -67,6 +73,7 @@ private struct MangaFixture: Decodable {
     let readingOrder: [OrderCase]
     let context: [ContextCase]
     let resolvedLanguage: [ResolvedCase]
+    let completeness: [CompletenessCase]?
 }
 
 private struct MobiFixture: Decodable {
@@ -165,6 +172,49 @@ private func check(_ location: MangaTextLocation?, _ expected: MangaFixture.Expe
     }
 }
 
+/// The selection segments of a located block (2.2.3 §7), as the reader
+/// makes them: words for English rows, lines otherwise; reach one glyph.
+private func checkSegments(
+    _ analysis: MangaPageAnalysis,
+    _ location: MangaTextLocation,
+    _ tap: MangaFixture.Tap,
+    _ lang: MangaTextLanguage,
+    _ label: String
+) {
+    let expected = tap.expected
+    guard expected.segments != nil || expected.segmentAt != nil || expected.segmentRects != nil else { return }
+    let segments = MangaTextLocator.selectionSegments(analysis, location: location, latin: lang == .english)
+    if let count = expected.segments {
+        expect(segments.count == count, "\(label): segments \(segments.count), expected \(count)")
+    }
+    if let index = expected.segmentAt {
+        let actual = MangaTextLocator.segmentIndex(
+            segments, x: tap.x, y: tap.y, reach: max(location.layout.glyphSize, 8)
+        )
+        expect(actual == index, "\(label): segment at point \(String(describing: actual)), expected \(index)")
+    }
+    if let rects = expected.segmentRects {
+        let actual = segments.map { [$0.rect.minX, $0.rect.minY, $0.rect.maxX, $0.rect.maxY] }
+        expect(actual == rects, "\(label): segment rects \(actual), expected \(rects)")
+    }
+}
+
+/// A location found on a locally stretched copy, moved back onto the page.
+private func pageLocation(_ location: MangaTextLocation, offsetX: Int, offsetY: Int) -> MangaTextLocation {
+    func moved(_ rect: MangaPixelRect) -> MangaPixelRect {
+        MangaPixelRect(minX: rect.minX + offsetX, minY: rect.minY + offsetY, maxX: rect.maxX + offsetX, maxY: rect.maxY + offsetY)
+    }
+    return MangaTextLocation(
+        source: location.source,
+        bounds: moved(location.bounds),
+        textBounds: moved(location.textBounds),
+        layout: location.layout,
+        inkIDs: location.inkIDs,
+        region: location.region,
+        isInverted: location.isInverted
+    )
+}
+
 private func language(_ name: String) -> MangaTextLanguage {
     MangaTextLanguage(rawValue: name)!
 }
@@ -220,19 +270,41 @@ private func runManga(_ fixture: MangaFixture) {
             )
             let label = "\(page.name) tap (\(tap.x),\(tap.y))"
             switch outcome {
-            case let .text(location): check(location, tap.expected, label)
-            case .nothing: check(nil, tap.expected, label)
+            case let .text(location):
+                check(location, tap.expected, label)
+                checkSegments(target, location, tap, lang, label)
+            case .nothing:
+                if !dark,
+                   let local = MangaTextLocator.coloredBoxAnalysis(
+                       image, x: tap.x, y: tap.y, whiteThreshold: analysis.whiteThreshold
+                   ),
+                   case let .text(localLocation) = MangaTextLocator.locate(
+                       in: local.analysis,
+                       x: local.tapX,
+                       y: local.tapY,
+                       isInverted: false,
+                       detectsFurigana: lang.detectsFurigana,
+                       allowsVertical: lang.supportsVerticalText
+                   )
+                {
+                    check(localLocation, tap.expected, label)
+                } else {
+                    check(nil, tap.expected, label)
+                }
             }
         }
         for manual in page.manual ?? [] {
             let rect = MangaPixelRect(minX: manual.rect[0], minY: manual.rect[1], maxX: manual.rect[2], maxY: manual.rect[3])
+            // As the reader does on a page that is not dark there (2.2.3):
+            // a coloured caption is read on a locally stretched copy.
+            let target = MangaTextLocator.manualTarget(
+                in: analysis,
+                rect: rect,
+                detectsFurigana: lang.detectsFurigana,
+                allowsVertical: lang.supportsVerticalText
+            )
             check(
-                MangaTextLocator.manualSelection(
-                    in: analysis,
-                    rect: rect,
-                    detectsFurigana: lang.detectsFurigana,
-                    allowsVertical: lang.supportsVerticalText
-                ),
+                target.map { pageLocation($0.location, offsetX: $0.offsetX, offsetY: $0.offsetY) },
                 manual.expected,
                 "\(page.name) manual \(manual.rect)"
             )
@@ -320,6 +392,10 @@ private func runManga(_ fixture: MangaFixture) {
             resolved.rawValue == item.expected,
             "resolved \(item.bookLanguage.debugDescription) \(item.recognized.debugDescription) → \(resolved.rawValue), expected \(item.expected)"
         )
+    }
+    for item in fixture.completeness ?? [] {
+        let value = MangaTextPolicy.completeness(item.text, expected: item.expected)
+        expect(abs(value - item.value) < 0.001, "completeness \(item.text.debugDescription) / \(item.expected) → \(value), expected \(item.value)")
     }
     expect(MangaTextPolicy.prefersDictionaryLookup("ドドド", isSoundEffect: true, language: .japanese) == true, "bare sfx prefers dictionary")
     expect(MangaTextPolicy.prefersDictionaryLookup("シャコーン", isSoundEffect: false, language: .japanese) == true, "enclosed katakana sfx prefers dictionary")

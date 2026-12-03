@@ -28,6 +28,7 @@ enum LibraryPaths {
     private static let rootDirectoryName = "Jerreader"
     private static let booksDirectoryName = "Books"
     private static let coversDirectoryName = "Covers"
+    private static let stagingDirectoryName = "Staging"
 
     static func prepareDirectories(
         fileManager: FileManager = .default,
@@ -54,6 +55,26 @@ enum LibraryPaths {
         } catch {
             throw BookImportError.storageUnavailable
         }
+    }
+
+    /// Where a comic archive is written and checked before it moves into
+    /// Books (2.2.2), beside Books so the move stays on one volume.
+    static func stagingDirectory(
+        fileManager: FileManager = .default,
+        rootDirectoryURL: URL? = nil
+    ) throws -> URL {
+        let books = try prepareDirectories(
+            fileManager: fileManager,
+            rootDirectoryURL: rootDirectoryURL
+        ).books
+        let staging = books.deletingLastPathComponent()
+            .appendingPathComponent(stagingDirectoryName, isDirectory: true)
+        do {
+            try fileManager.createDirectory(at: staging, withIntermediateDirectories: true)
+        } catch {
+            throw BookImportError.storageUnavailable
+        }
+        return staging
     }
 
     static func bookURL(
@@ -221,11 +242,15 @@ actor EPUBImportService {
     }
 
     /// - Parameter asComic: the reader chose 漫画 in the import sheet: an
-    ///   EPUB must be one picture a page, and a PDF is read as a comic.
+    ///   EPUB becomes one page per picture when its layout allows it (else
+    ///   `ComicEPUBUnsupportedLayoutError`), and a PDF is read as a comic.
+    /// - Parameter keepsOriginalLayout: 用原版打开 (2.2.2): an EPUB is
+    ///   imported as it is, never turned into a comic.
     func importBook(
         from sourceURL: URL,
         existingFingerprints: Set<String>,
-        asComic: Bool = false
+        asComic: Bool = false,
+        keepsOriginalLayout: Bool = false
     ) async throws -> ImportedBook {
         if sourceURL.pathExtension.lowercased() == "doc" {
             throw BookImportError.legacyWordUnsupported
@@ -234,31 +259,38 @@ actor EPUBImportService {
             throw BookImportError.unsupportedFormat
         }
 
-        // A PDF or EPUB chosen as 漫画 gets the comics' size limit.
-        let sizeFormat = asComic ? BookFormat.comic : format
-        let preparedSource = try prepareSourceForReading(sourceURL, format: sizeFormat)
+        // A PDF or EPUB chosen as 漫画 gets the comics' size limit. An EPUB
+        // chosen normally may still turn out to be an image comic, so allow up
+        // to the comic ceiling while checking and enforce the 300 MB EPUB cap
+        // once it is known to be a regular EPUB.
+        let initialSizeFormat: BookFormat = (asComic || format == .epub) ? .comic : format
+        let preparedSource = try prepareSourceForReading(sourceURL, format: initialSizeFormat)
         defer { discardPreparedSource(preparedSource) }
 
-        try validateFileSize(preparedSource.url, format: sizeFormat)
+        try validateFileSize(preparedSource.url, format: initialSizeFormat)
 
         switch format {
         case .epub:
-            // A fixed-layout EPUB of one picture a page is a comic whichever
-            // way it was chosen (2.2.0).
-            if asComic {
+            // 漫画 chosen: one page per picture, or an explained refusal the
+            // shelf answers with 用原版打开 (2.2.2).
+            if asComic, !keepsOriginalLayout {
                 return try await importComicEPUB(
                     from: preparedSource.url,
                     existingFingerprints: existingFingerprints
                 )
             }
-            if await isImageComicEPUB(at: preparedSource.url),
-               let comic = try? await importComicEPUB(
+            // Chosen normally, an EPUB whose every spine document is one
+            // whole picture is still a comic; anything else (several
+            // pictures on a page, SVG crops, text) stays with Readium.
+            if !keepsOriginalLayout,
+               let comic = try await importAutomaticComicEPUB(
                    from: preparedSource.url,
                    existingFingerprints: existingFingerprints
                )
             {
                 return comic
             }
+            try validateFileSize(preparedSource.url, format: .epub)
             return try await importEPUB(
                 from: preparedSource.url,
                 existingFingerprints: existingFingerprints
@@ -387,6 +419,28 @@ actor EPUBImportService {
             throw BookImportError.inaccessibleFile
         }
         return try fileFingerprint(for: preparedSource.url)
+    }
+
+    /// 从原 EPUB 重新生成 (2.2.2): rebuilds the library copy of a comic made
+    /// from an EPUB, from that EPUB picked again. The picked file must be the
+    /// one the book was imported from; the old copy is left alone, and the
+    /// plan's new copy is either switched to by the shelf or discarded.
+    func prepareComicRegeneration(
+        localFileName: String,
+        recordedFingerprint: String,
+        from sourceURL: URL
+    ) async throws -> ComicRegenerationPlan {
+        guard sourceURL.pathExtension.lowercased() == "epub" else {
+            throw ComicRegenerationError.notEPUB
+        }
+        let preparedSource = try prepareSourceForReading(sourceURL, format: .comic)
+        defer { discardPreparedSource(preparedSource) }
+        try validateFileSize(preparedSource.url, format: .comic)
+        return try await buildComicRegeneration(
+            localFileName: localFileName,
+            recordedFingerprint: recordedFingerprint,
+            epubURL: preparedSource.url
+        )
     }
 
     func importEPUB(

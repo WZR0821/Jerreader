@@ -101,6 +101,46 @@ class LearningRecordRepository(
      */
     suspend fun lookupRecord(key: String): WordLookupEntity? = dao.word(key)
 
+    /** One counted lookup of a word, with what a card shows of it (2.1.0 §8). */
+    data class CountedLookup(
+        val key: String,
+        val count: Int,
+        /** 第 N 次查 · 上次 …, or null for a first lookup. */
+        val hint: String?,
+        val isFavorite: Boolean
+    )
+
+    /**
+     * Records one lookup of [explanation] and works out 第 N 次查 · 上次 …
+     * (2.1.0 §8), as the reader's and the comic reader's cards both show it.
+     * 上次 is read before the record is written, which replaces it.
+     */
+    suspend fun recordCountedLookup(
+        explanation: WordExplanation,
+        sourceBookId: String?,
+        sourceBookTitle: String?,
+        favorite: Boolean = false
+    ): CountedLookup {
+        val key = wordKey(explanation)
+        val previous = lookupRecord(key)
+        val recorded = recordLookup(
+            explanation = explanation,
+            sourceBookId = sourceBookId,
+            sourceBookTitle = sourceBookTitle,
+            favorite = favorite
+        )
+        return CountedLookup(
+            key = key,
+            count = recorded.lookupCount,
+            hint = com.jerreader.shared.learning.LookupHintPolicy.hint(
+                lookupCount = recorded.lookupCount,
+                previousLookup = previous?.lastLookedUpAtEpochMillis?.let { calendarDay(it) },
+                today = calendarDay(now())
+            ),
+            isFavorite = recorded.isFavorite
+        )
+    }
+
     suspend fun setContextualFavorite(key: String, favorite: Boolean): Boolean {
         val changed = dao.setWordFavorite(key, favorite) == 1
         dao.removeOrphanedWords()
@@ -186,6 +226,16 @@ class LearningRecordRepository(
          */
         fun sheetLookupCounts(explanation: WordExplanation, cardCountedKey: String?): Boolean =
             cardCountedKey == null || wordKey(explanation) != cardCountedKey
+
+        /** The local calendar day of [millis], as 上次 compares days. */
+        fun calendarDay(millis: Long): com.jerreader.shared.learning.CalendarDay {
+            val calendar = java.util.Calendar.getInstance().apply { timeInMillis = millis }
+            return com.jerreader.shared.learning.CalendarDay(
+                year = calendar.get(java.util.Calendar.YEAR),
+                month = calendar.get(java.util.Calendar.MONTH) + 1,
+                day = calendar.get(java.util.Calendar.DAY_OF_MONTH)
+            )
+        }
 
         fun translationKey(source: String, translated: String, target: String): String {
             val digest = MessageDigest.getInstance("SHA-256")

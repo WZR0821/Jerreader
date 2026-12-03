@@ -188,7 +188,7 @@ struct VocabularyView: View {
             if !translations.isEmpty {
                 LearningListHeading(
                     title: "收藏译文",
-                    detail: "阅读中点按译文卡片上的星标即可保存。"
+                    detail: "阅读中在译文浮窗左上角“更多”里点“收藏译文”即可保存。"
                 )
                 ForEach(translations) { record in
                     TranslationFavoriteRow(record: record)
@@ -220,7 +220,7 @@ struct VocabularyView: View {
         JerreaderEmptyState(
             title: searchText.isEmpty ? "收藏还是空的" : "没有匹配内容",
             message: searchText.isEmpty
-                ? "在翻译的词语模式收藏词典结果，或在阅读中的译文卡片点按星标，内容就会出现在这里。"
+                ? "在翻译的词语模式收藏词典结果，或在阅读中的译文浮窗“更多”里收藏译文，内容就会出现在这里。"
                 : "请尝试搜索其他词语、原文、译文或书名。",
             systemImage: searchText.isEmpty ? "bookmark" : "magnifyingglass"
         )

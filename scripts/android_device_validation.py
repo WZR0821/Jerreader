@@ -21,6 +21,8 @@ REGRESSION_CLASSES = [
     "reader.PdfLocatorFormatTest",
     "learning.AndroidOfflineExperienceTest",
     "backup.BackupInheritanceTest",
+    # 2.2.2: comic 改字/误标/方向 restored onto the book with the same content.
+    "backup.ComicStateBackupRestoreTest",
     "translation.AIProviderSettingsStoreTest",
     # 2026-11-16: these were in androidTest from the start but never listed, so
     # no device run had executed them.
@@ -31,6 +33,15 @@ REGRESSION_CLASSES = [
     "reader.ReaderScrollGestureTest",
     # 2026-11-22, 2.1.0: furigana painted as one region with their kanji.
     "reader.ReaderRubySelectionTest",
+    # 2026-12-02, 2.2.2 §6.3: one progress figure for a comic's footer, shelf,
+    # bookmark and locator, through a real session and Room, files unchanged.
+    "comic.ComicReaderProgressTest",
+    # 2026-12-02, 2.2.2 P1 导入完整性: every picture of an image EPUB through
+    # both entrances, refused layouts, no half book, and 从原 EPUB 重新生成.
+    "library.ComicEpubImportTest",
+    # 2026-12-03, 2.2.3: the bundled ECDICT and JMdict through real SQLite
+    # (asset copy, lookups, and their place ahead of the older dictionaries).
+    "lexical.BundledDictionaryStoreTest",
     # 2026-11-21: 2.0.1's PDF fixes on a generated text PDF (last: it closes
     # the reader mid-OCR, and a crash there would end the run).
     "reader.ReaderPdfTapTranslationTest",

@@ -1090,6 +1090,25 @@ struct TranslateToolView: View {
         isTranslating = true
         translateTask = Task { @MainActor in
             if request.mode == .word, provider == .apple {
+                // 2.2.3: the bundled JMdict / ECDICT answer first, one sense a
+                // line, as on Android; the lexicon and the downloaded package
+                // below stay for the words they lack.
+                if request.targetLanguage == .simplifiedChinese,
+                   request.sourceLanguage == .japanese || request.sourceLanguage == .english,
+                   let bundled = await OfflineFirstLexicalLookupService.bundledExplanation(
+                       word: request.text, sentenceContext: nil, language: request.sourceLanguage) {
+                    guard !Task.isCancelled, activeRequestID == request.id else { return }
+                    let japanese = request.sourceLanguage == .japanese
+                    result = TranslationResult(sourceText: request.text,
+                        translatedText: bundled.definitions.joined(separator: "\n"),
+                        sourceLanguage: request.sourceLanguage, targetLanguage: .simplifiedChinese,
+                        providerIdentifier: japanese ? "中日词典 · 离线" : "ECDICT 离线词库",
+                        providerVersion: japanese ? JapaneseChineseLexicon.version : OfflineDictionaryManifest.version,
+                        isFromCache: false)
+                    isTranslating = false; activeRequestID = nil
+                    beginWordLookup(for: request)
+                    return
+                }
                 let lexicon: JapaneseChineseLexicon?
                 if (request.sourceLanguage == .japanese && request.targetLanguage == .simplifiedChinese) ||
                    (request.sourceLanguage == .simplifiedChinese && request.targetLanguage == .japanese) {

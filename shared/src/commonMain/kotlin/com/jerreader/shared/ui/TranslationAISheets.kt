@@ -28,9 +28,10 @@ import androidx.compose.ui.unit.dp
 import com.jerreader.shared.translation.AIAnswerSource
 
 /**
- * 先接入一个 AI 模型 (2.1.0 §7): what an AI chip opens while no AI provider
- * is set up. 查词 never comes here, because it needs no model. [message] is
- * why the last sign-in failed; [busy] while the sign-in page is open.
+ * 先接入一个 AI 模型 (2.1.0 §7): what an AI action of 更多 › AI 解读 opens
+ * while no AI provider is set up. [message] is why the last sign-in failed;
+ * [busy] while the sign-in page is open. Since 2.2.3 the AI actions live in
+ * 更多 and cannot be hidden, so the sheet no longer offers 不再显示这些按钮.
  */
 @Composable
 fun AISetupSheet(
@@ -38,7 +39,6 @@ fun AISetupSheet(
     message: String?,
     onSignIn: () -> Unit,
     onEnterKey: () -> Unit,
-    onHideButtons: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -60,8 +60,6 @@ fun AISetupSheet(
             AISetupRow("用 ChatGPT 账号登录", enabled = !busy, onClick = onSignIn, busy = busy)
             JerreaderDivider(Modifier.padding(start = JerreaderSpacing.md), color = colors.line)
             AISetupRow("填 API Key", enabled = !busy, onClick = onEnterKey)
-            JerreaderDivider(Modifier.padding(start = JerreaderSpacing.md), color = colors.line)
-            AISetupRow("不再显示这些按钮", enabled = !busy, onClick = onHideButtons, opens = false)
         }
         message?.takeIf { it.isNotBlank() }?.let { text ->
             Text(

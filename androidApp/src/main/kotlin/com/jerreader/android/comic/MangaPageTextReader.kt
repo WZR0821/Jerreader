@@ -14,6 +14,7 @@ import com.jerreader.shared.manga.MangaPageAnalysis
 import com.jerreader.shared.manga.MangaPixelRect
 import com.jerreader.shared.manga.MangaTextCrops
 import com.jerreader.shared.manga.MangaTextLanguage
+import com.jerreader.shared.manga.MangaTextLine
 import com.jerreader.shared.manga.MangaTextLocation
 import com.jerreader.shared.manga.MangaTextLocator
 import com.jerreader.shared.manga.MangaTextPolicy
@@ -22,7 +23,13 @@ import com.jerreader.shared.manga.MangaTextSource
 import java.nio.charset.Charset
 import kotlin.coroutines.resume
 import kotlin.math.abs
+import android.util.Log
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -42,8 +49,74 @@ data class MangaReadBlock(
      * book without a language tag, what [MangaTextLanguage.resolved] made of
      * the reading.
      */
-    val language: MangaTextLanguage
-)
+    val language: MangaTextLanguage,
+    /**
+     * The block's lines (columns for vertical text) in reading order, in the
+     * same unit coordinates; empty when the geometry is unknown (a window
+     * read around the finger). What is highlighted (2.2.3, as iOS).
+     */
+    val lines: List<ComicUnitRect> = emptyList(),
+    /**
+     * Only part of the block was read: the fullest reading still covers too
+     * few of the glyphs found there. The card says so (2.2.3).
+     */
+    val isPartial: Boolean = false
+) {
+    /** What the page highlights: the text's own lines, or its glyph box. */
+    val highlightRects: List<ComicUnitRect>
+        get() = lines.ifEmpty { listOf(textBounds) }
+
+    /** The union of [highlightRects]. */
+    val highlightBounds: ComicUnitRect
+        get() {
+            val rects = highlightRects
+            val minX = rects.minOf { it.x }
+            val minY = rects.minOf { it.y }
+            val maxX = rects.maxOf { it.x + it.width }
+            val maxY = rects.maxOf { it.y + it.height }
+            return ComicUnitRect(minX, minY, maxX - minX, maxY - minY)
+        }
+}
+
+/**
+ * What a long press can select in a block (2.2.3 §7, as iOS
+ * `MangaSelectionTarget`): its pieces in reading order, words for English
+ * rows and lines (columns) otherwise, in unit coordinates of the page, and
+ * the one under the finger. Selections snap to whole pieces.
+ */
+data class MangaSelectionTarget(
+    /** The block the pieces belong to, located but not read (text ""). */
+    val block: MangaReadBlock,
+    val segments: List<ComicUnitRect>,
+    val index: Int,
+    val byWord: Boolean
+) {
+    /** The union of the pieces [from]..[to]. */
+    fun bounds(from: Int, to: Int): ComicUnitRect {
+        val rects = segments.subList(minOf(from, to), maxOf(from, to) + 1)
+        val minX = rects.minOf { it.x }
+        val minY = rects.minOf { it.y }
+        val maxX = rects.maxOf { it.x + it.width }
+        val maxY = rects.maxOf { it.y + it.height }
+        return ComicUnitRect(minX, minY, maxX - minX, maxY - minY)
+    }
+
+    /** The piece nearest a unit point, for a handle being dragged. */
+    fun nearestSegment(x: Double, y: Double): Int {
+        var best = index
+        var bestDistance = Double.POSITIVE_INFINITY
+        for ((offset, rect) in segments.withIndex()) {
+            val dx = maxOf(0.0, maxOf(rect.x - x, x - (rect.x + rect.width)))
+            val dy = maxOf(0.0, maxOf(rect.y - y, y - (rect.y + rect.height)))
+            val distance = dx * dx + dy * dy
+            if (distance < bestDistance) {
+                bestDistance = distance
+                best = offset
+            }
+        }
+        return best
+    }
+}
 
 sealed interface MangaReadOutcome {
     data class Found(val block: MangaReadBlock) : MangaReadOutcome
@@ -69,7 +142,32 @@ class MangaPageTextReader(bookLanguage: String?) {
     enum class Language { JAPANESE, CHINESE, ENGLISH }
 
     /** A reading and the language it was tidied in; empty text: nothing believable. */
-    private data class Reading(val text: String, val language: MangaTextLanguage)
+    private data class Reading(
+        val text: String,
+        val language: MangaTextLanguage,
+        /** [MangaTextPolicy.completeness] of the reading against its block. */
+        val completeness: Double = 1.0,
+        val isPartial: Boolean = false
+    )
+
+    /**
+     * A block located by geometry, ready to read: the analysis it was found
+     * in, the tap in that analysis, and where that analysis sits on the page.
+     */
+    private class LocatedTarget(
+        val location: MangaTextLocation,
+        val analysis: MangaPageAnalysis,
+        val tap: Pair<Int, Int>?,
+        val offsetX: Int = 0,
+        val offsetY: Int = 0
+    )
+
+    private sealed interface TapTarget {
+        class Located(val target: LocatedTarget) : TapTarget
+        /** Dark surroundings with no blobs: the square around the finger. */
+        data object DarkWindow : TapTarget
+        data object Nothing : TapTarget
+    }
 
     private class PageState(val analysis: MangaPageAnalysis) {
         var inverted: MangaPageAnalysis? = null
@@ -98,23 +196,49 @@ class MangaPageTextReader(bookLanguage: String?) {
     private val pages = mutableMapOf<Int, PageState>()
     private val recency = mutableListOf<Int>()
     private val stateLock = Any()
+    /** Page analyses under way, so a tap and the page scan preparing the same page share one (2.2.3 §4). */
+    private val preparing = mutableMapOf<Int, Deferred<MangaPageAnalysis>>()
+    private val analysisScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    /**
+     * What a tap read on a page before the page itself was analysed (the
+     * window around the finger, [quickRead]), in page coordinates; handed to
+     * the page once it is.
+     */
+    private val earlyReadings = mutableMapOf<Int, MutableMap<Pair<MangaPixelRect, Boolean>, Reading>>()
+    private val earlyBlocks = mutableMapOf<Int, MutableList<MangaReadBlock>>()
 
+    /**
+     * Labels a page once; later calls are free, and a call while the page is
+     * being labelled waits for that one instead of labelling it again.
+     */
     suspend fun prepare(page: Int, bitmap: Bitmap) {
-        val alreadyPrepared = synchronized(stateLock) {
+        val started = System.nanoTime()
+        val pending = synchronized(stateLock) {
             if (pages.containsKey(page)) {
                 touch(page)
-                true
-            } else {
-                false
+                return
             }
+            preparing[page] ?: analysisScope.async {
+                MangaPageAnalysis(grayImage(bitmap, MAXIMUM_ANALYSIS_SIDE))
+            }.also { preparing[page] = it }
         }
-        if (alreadyPrepared) return
-        val gray = withContext(Dispatchers.Default) { grayImage(bitmap, MAXIMUM_ANALYSIS_SIDE) }
-        val analysis = withContext(Dispatchers.Default) { MangaPageAnalysis(gray) }
+        val analysis = pending.await()
         synchronized(stateLock) {
-            if (!pages.containsKey(page)) pages[page] = PageState(analysis)
+            if (preparing[page] === pending) preparing.remove(page)
+            if (!pages.containsKey(page)) {
+                val state = PageState(analysis)
+                earlyReadings.remove(page)?.forEach { (key, reading) -> state.readings.putIfAbsent(key, reading) }
+                earlyBlocks.remove(page)?.let { state.blocks += it }
+                pages[page] = state
+                Log.d(LOG_TAG, "page $page analysed in ${(System.nanoTime() - started) / 1_000_000} ms, ${analysis.width}x${analysis.height}")
+            }
             touch(page)
-            while (recency.size > CACHED_PAGES) pages.remove(recency.removeAt(0))
+            while (recency.size > CACHED_PAGES) {
+                val oldest = recency.removeAt(0)
+                pages.remove(oldest)
+                earlyReadings.remove(oldest)
+                earlyBlocks.remove(oldest)
+            }
         }
     }
 
@@ -123,16 +247,15 @@ class MangaPageTextReader(bookLanguage: String?) {
         recency.add(page)
     }
 
-    /** What is under a tap at a unit point of the page. */
-    suspend fun read(page: Int, x: Double, y: Double): MangaReadOutcome {
-        val state = synchronized(stateLock) { pages[page] } ?: return MangaReadOutcome.Nothing
+    fun isPrepared(page: Int): Boolean = synchronized(stateLock) { pages.containsKey(page) }
+
+    /** Where the text under a tap is, by geometry alone. */
+    private suspend fun tapTarget(state: PageState, px: Int, py: Int): TapTarget {
         val analysis = state.analysis
-        val px = (x * analysis.width).toInt()
-        val py = (y * analysis.height).toInt()
         val dark = withContext(Dispatchers.Default) { MangaTextLocator.isDark(analysis.image, px, py) }
         val target = if (dark) invertedAnalysis(state) else analysis
-        val outcome = withContext(Dispatchers.Default) {
-            MangaTextLocator.locate(
+        return withContext(Dispatchers.Default) {
+            val outcome = MangaTextLocator.locate(
                 target,
                 px,
                 py,
@@ -140,13 +263,73 @@ class MangaPageTextReader(bookLanguage: String?) {
                 detectsFurigana = rulesLanguage.detectsFurigana,
                 allowsVertical = rulesLanguage.supportsVerticalText
             )
+            if (outcome is MangaLocateOutcome.Text) {
+                return@withContext TapTarget.Located(LocatedTarget(outcome.location, target, px to py))
+            }
+            // Coloured/shaded caption boxes (e.g. orange narration boxes in colour comics)
+            // sit below page white but hold dark lettering; locally stretch and retry once.
+            if (!dark) {
+                val local = MangaTextLocator.coloredBoxAnalysis(
+                    analysis.image, px, py, analysis.whiteThreshold
+                )
+                if (local != null) {
+                    val localOutcome = MangaTextLocator.locate(
+                        local.analysis,
+                        local.tapX,
+                        local.tapY,
+                        isInverted = false,
+                        detectsFurigana = rulesLanguage.detectsFurigana,
+                        allowsVertical = rulesLanguage.supportsVerticalText
+                    )
+                    if (localOutcome is MangaLocateOutcome.Text) {
+                        return@withContext TapTarget.Located(
+                            LocatedTarget(
+                                localOutcome.location,
+                                local.analysis,
+                                local.tapX to local.tapY,
+                                offsetX = local.offsetX,
+                                offsetY = local.offsetY
+                            )
+                        )
+                    }
+                }
+            }
+            if (dark) TapTarget.DarkWindow else TapTarget.Nothing
         }
-        return when (outcome) {
-            is MangaLocateOutcome.Text -> read(outcome.location, target, page, state, px to py)
-            is MangaLocateOutcome.NothingFound -> {
+    }
+
+    /**
+     * The block under a tap as geometry finds it, nothing read (its text is
+     * empty): shown while the recognizer runs (2.2.3). Null when nothing there
+     * looks like text, or the page is not prepared.
+     */
+    suspend fun locatedBlock(page: Int, x: Double, y: Double): MangaReadBlock? {
+        val state = synchronized(stateLock) { pages[page] } ?: return null
+        val analysis = state.analysis
+        val located = tapTarget(state, (x * analysis.width).toInt(), (y * analysis.height).toInt())
+        if (located !is TapTarget.Located) return null
+        return block("", isSoundEffect = false, language = rulesLanguage, target = located.target)
+    }
+
+    /** The ink inside a dragged rectangle as geometry finds it, nothing read. */
+    suspend fun locatedBlock(page: Int, rect: ComicUnitRect): MangaReadBlock? {
+        val state = synchronized(stateLock) { pages[page] } ?: return null
+        val target = manualTarget(state, rect) ?: return null
+        return block("", isSoundEffect = false, language = rulesLanguage, target = target)
+    }
+
+    /** What is under a tap at a unit point of the page. */
+    suspend fun read(page: Int, x: Double, y: Double): MangaReadOutcome {
+        val state = synchronized(stateLock) { pages[page] } ?: return MangaReadOutcome.Nothing
+        val analysis = state.analysis
+        val px = (x * analysis.width).toInt()
+        val py = (y * analysis.height).toInt()
+        return when (val located = tapTarget(state, px, py)) {
+            is TapTarget.Located -> read(located.target, page, state)
+            TapTarget.Nothing -> MangaReadOutcome.Nothing
+            TapTarget.DarkWindow -> {
                 // White lettering on black may not separate into blobs at all:
                 // the square around the finger is still worth one reading.
-                if (!dark) return MangaReadOutcome.Nothing
                 val half = maxOf(analysis.scaled(MangaTextRules.WINDOW_CROP_HALF), 24)
                 val window = withContext(Dispatchers.Default) {
                     MangaTextCrops.window(analysis.image, px, py, half)
@@ -173,30 +356,244 @@ class MangaPageTextReader(bookLanguage: String?) {
         }
     }
 
-    /** The ink inside a rectangle the reader dragged. */
-    suspend fun read(page: Int, rect: ComicUnitRect): MangaReadOutcome {
-        val state = synchronized(stateLock) { pages[page] } ?: return MangaReadOutcome.Nothing
+    private fun manualPixelRect(rect: ComicUnitRect, analysis: MangaPageAnalysis) = MangaPixelRect(
+        (rect.x * analysis.width).toInt(),
+        (rect.y * analysis.height).toInt(),
+        ((rect.x + rect.width) * analysis.width).toInt(),
+        ((rect.y + rect.height) * analysis.height).toInt()
+    )
+
+    /** The ink inside a dragged rectangle, located. */
+    private suspend fun manualTarget(state: PageState, rect: ComicUnitRect): LocatedTarget? {
         val analysis = state.analysis
-        val pixelRect = MangaPixelRect(
-            (rect.x * analysis.width).toInt(),
-            (rect.y * analysis.height).toInt(),
-            ((rect.x + rect.width) * analysis.width).toInt(),
-            ((rect.y + rect.height) * analysis.height).toInt()
-        )
+        val pixelRect = manualPixelRect(rect, analysis)
         val dark = withContext(Dispatchers.Default) {
             analysis.image.meanValue(pixelRect) < MangaTextRules.DARK_MEAN
         }
-        val target = if (dark) invertedAnalysis(state) else analysis
+        if (!dark) {
+            // A box over a coloured caption: stretched locally first (2.2.3).
+            val manual = withContext(Dispatchers.Default) {
+                MangaTextLocator.manualTarget(
+                    analysis,
+                    pixelRect,
+                    detectsFurigana = rulesLanguage.detectsFurigana,
+                    allowsVertical = rulesLanguage.supportsVerticalText
+                )
+            } ?: return null
+            return LocatedTarget(manual.location, manual.analysis, null, manual.offsetX, manual.offsetY)
+        }
+        val target = invertedAnalysis(state)
         val location = withContext(Dispatchers.Default) {
             MangaTextLocator.manualSelection(
                 target,
                 pixelRect,
-                isInverted = dark,
+                isInverted = true,
                 detectsFurigana = rulesLanguage.detectsFurigana,
                 allowsVertical = rulesLanguage.supportsVerticalText
             )
-        } ?: return MangaReadOutcome.Unreadable(unitRect(pixelRect, analysis))
-        return read(location, target, page, state, null)
+        } ?: return null
+        return LocatedTarget(location, target, null)
+    }
+
+    /** The ink inside a rectangle the reader dragged. */
+    suspend fun read(page: Int, rect: ComicUnitRect): MangaReadOutcome {
+        val state = synchronized(stateLock) { pages[page] } ?: return MangaReadOutcome.Nothing
+        val target = manualTarget(state, rect)
+            ?: return MangaReadOutcome.Unreadable(unitRect(manualPixelRect(rect, state.analysis), state.analysis))
+        return read(target, page, state)
+    }
+
+    // MARK: A tap before the page is analysed (2.2.3 §4, as iOS)
+
+    /**
+     * A tap on a page not analysed yet: the area around the finger is
+     * analysed alone, and a balloon found whole inside it is read at once, in
+     * page coordinates, its reading held for the page. Null when that is not
+     * conclusive (dark there, no balloon, or one the window cuts): the caller
+     * then prepares the page and reads as usual.
+     *
+     * [onLocated] gets the balloon as geometry found it, nothing read (its
+     * text empty), before the recognizer runs, as [locatedBlock] does on an
+     * analysed page, so the caller can outline where it is reading (as iOS).
+     */
+    suspend fun quickRead(
+        page: Int,
+        bitmap: Bitmap,
+        x: Double,
+        y: Double,
+        onLocated: (suspend (MangaReadBlock) -> Unit)? = null
+    ): MangaReadOutcome? {
+        if (synchronized(stateLock) { pages.containsKey(page) }) return null
+        val started = System.nanoTime()
+        val target = withContext(Dispatchers.Default) { quickWindow(bitmap, x, y) }
+        Log.d(
+            LOG_TAG,
+            "page $page quick window ${if (target == null) "inconclusive" else "found a balloon"} in " +
+                "${(System.nanoTime() - started) / 1_000_000} ms"
+        )
+        if (target == null || !currentCoroutineContext().isActive) return null
+        if (synchronized(stateLock) { pages.containsKey(page) }) return null
+        if (onLocated != null) {
+            val located = withContext(Dispatchers.Default) {
+                block("", isSoundEffect = false, language = rulesLanguage, target = target)
+            }
+            onLocated(located)
+            if (!currentCoroutineContext().isActive) return null
+            if (synchronized(stateLock) { pages.containsKey(page) }) return null
+        }
+        return read(target, page, null)
+    }
+
+    private fun quickWindow(bitmap: Bitmap, ux: Double, uy: Double): LocatedTarget? {
+        val gray = grayImage(bitmap, MAXIMUM_ANALYSIS_SIDE)
+        val x = (ux * gray.width).toInt()
+        val y = (uy * gray.height).toInt()
+        if (x < 0 || y < 0 || x >= gray.width || y >= gray.height) return null
+        if (MangaTextLocator.isDark(gray, x, y)) return null
+        val halfWidth = maxOf((gray.width * QUICK_WINDOW_HALF_WIDTH).toInt(), 60)
+        val halfHeight = maxOf((gray.height * QUICK_WINDOW_HALF_HEIGHT).toInt(), 60)
+        val x0 = maxOf(x - halfWidth, 0)
+        val y0 = maxOf(y - halfHeight, 0)
+        val x1 = minOf(x + halfWidth, gray.width - 1)
+        val y1 = minOf(y + halfHeight, gray.height - 1)
+        val width = x1 - x0 + 1
+        val height = y1 - y0 + 1
+        // A window about as large as the page saves nothing.
+        if (width.toLong() * height * 2 >= gray.width.toLong() * gray.height) return null
+        val pixels = ByteArray(width * height)
+        for (row in 0 until height) {
+            System.arraycopy(gray.pixels, (y0 + row) * gray.width + x0, pixels, row * width, width)
+        }
+        val analysis = MangaPageAnalysis(
+            MangaGrayImage(width, height, pixels),
+            pageWidth = gray.width,
+            pageHeight = gray.height
+        )
+        val outcome = MangaTextLocator.locate(
+            analysis,
+            x - x0,
+            y - y0,
+            isInverted = false,
+            detectsFurigana = rulesLanguage.detectsFurigana,
+            allowsVertical = rulesLanguage.supportsVerticalText
+        )
+        val location = (outcome as? MangaLocateOutcome.Text)?.location ?: return null
+        if (location.source != MangaTextSource.ENCLOSED) return null
+        // Whole inside the window, unless the window's edge is the page's.
+        val bounds = location.bounds
+        val margin = 2
+        if (bounds.minX <= margin && x0 > 0) return null
+        if (bounds.minY <= margin && y0 > 0) return null
+        if (bounds.maxX >= width - 1 - margin && x1 < gray.width - 1) return null
+        if (bounds.maxY >= height - 1 - margin && y1 < gray.height - 1) return null
+        return LocatedTarget(location, analysis, (x - x0) to (y - y0), offsetX = x0, offsetY = y0)
+    }
+
+    // MARK: Selecting words or lines (2.2.3 §7, as iOS)
+
+    /**
+     * What a long press at a unit point can select; null when no located text
+     * is within a glyph of it (the press then drags a free box).
+     */
+    suspend fun selectionTarget(page: Int, x: Double, y: Double): MangaSelectionTarget? {
+        val state = synchronized(stateLock) { pages[page] } ?: return null
+        val analysis = state.analysis
+        val located = tapTarget(state, (x * analysis.width).toInt(), (y * analysis.height).toInt())
+        if (located !is TapTarget.Located) return null
+        val target = located.target
+        val tap = target.tap ?: return null
+        val (segments, byWord) = withContext(Dispatchers.Default) { selectionPieces(target) }
+        val index = MangaTextLocator.segmentIndex(
+            segments, tap.first, tap.second, reach = maxOf(target.location.layout.glyphSize, 8.0)
+        ) ?: return null
+        return MangaSelectionTarget(
+            block = block("", isSoundEffect = false, language = rulesLanguage, target = target),
+            segments = segments.map { unitRect(offsetRect(it.rect, target.offsetX, target.offsetY), target.analysis) },
+            index = index,
+            byWord = byWord
+        )
+    }
+
+    private fun selectionPieces(target: LocatedTarget): Pair<List<MangaTextLine>, Boolean> {
+        val latin = rulesLanguage == MangaTextLanguage.ENGLISH && !target.location.layout.isVertical
+        return MangaTextLocator.selectionSegments(target.analysis, target.location, latin) to latin
+    }
+
+    /**
+     * Reads the pieces [from]..[to] of the selection a long press found at the
+     * unit point ([anchorX], [anchorY]): only those pieces are cropped and read.
+     * The result is not kept as one of the page's blocks.
+     */
+    suspend fun readSelection(page: Int, anchorX: Double, anchorY: Double, from: Int, to: Int): MangaReadOutcome {
+        val state = synchronized(stateLock) { pages[page] } ?: return MangaReadOutcome.Nothing
+        val pageAnalysis = state.analysis
+        val located = tapTarget(state, (anchorX * pageAnalysis.width).toInt(), (anchorY * pageAnalysis.height).toInt())
+        if (located !is TapTarget.Located) return MangaReadOutcome.Nothing
+        val target = located.target
+        val location = target.location
+        val analysis = target.analysis
+        val segments = withContext(Dispatchers.Default) { selectionPieces(target).first }
+        val low = minOf(from, to)
+        val high = maxOf(from, to)
+        if (low < 0 || high >= segments.size) return MangaReadOutcome.Nothing
+        val chosen = segments.subList(low, high + 1)
+        val ids = chosen.flatMap { it.glyphIDs }.sorted()
+        val union = analysis.bounds(ids) ?: return MangaReadOutcome.Nothing
+        val pageRect = offsetRect(union, target.offsetX, target.offsetY)
+        val unitBounds = unitRect(pageRect, analysis)
+        val key = pageRect to location.isInverted
+        var reading = synchronized(stateLock) { state.readings[key] }
+        if (reading == null) {
+            val layout = location.layout
+            val factor = MangaTextCrops.readingFactor(layout.glyphSize)
+            // ML Kit reads rows: the chosen columns of vertical text are re-stacked into one.
+            val restacks = rulesLanguage.supportsVerticalText && layout.isVertical
+            val crop = withContext(Dispatchers.Default) {
+                if (restacks) {
+                    MangaTextCrops.restackedVertical(
+                        analysis,
+                        location.copy(
+                            inkIDs = ids,
+                            layout = layout.copy(
+                                lineCenters = chosen.map { (it.rect.minX + it.rect.maxX) / 2.0 },
+                                furiganaIDs = emptySet()
+                            )
+                        )
+                    ) ?: MangaTextCrops.glyphsOnly(analysis, ids)
+                } else {
+                    MangaTextCrops.glyphsOnly(analysis, ids)
+                }
+            }
+            var found = Reading("", rulesLanguage, completeness = 0.0)
+            if (crop != null) {
+                val raw = recognize(crop, factor, verticalHint = false).orEmpty()
+                val readLanguage = languageOf(raw)
+                val text = MangaTextPolicy.tidy(raw, readLanguage)
+                if (plausible(text, freeText = true, textLanguage = readLanguage)) found = Reading(text, readLanguage)
+            }
+            if (!currentCoroutineContext().isActive) return MangaReadOutcome.Nothing
+            store(found, key, page, state)
+            reading = found
+        }
+        if (reading.text.isEmpty()) return MangaReadOutcome.Unreadable(unitBounds)
+        return MangaReadOutcome.Found(
+            MangaReadBlock(
+                text = reading.text,
+                isEnclosed = false,
+                isManual = true,
+                isSoundEffect = false,
+                bounds = unitBounds,
+                textBounds = unitBounds,
+                isVertical = location.layout.isVertical,
+                language = reading.language,
+                lines = chosen.map { unitRect(offsetRect(it.rect, target.offsetX, target.offsetY), analysis) }
+            )
+        )
+    }
+
+    /** The reading of the block a selection was made in, when the page has read it: its translation context. */
+    fun knownText(page: Int, blockBounds: ComicUnitRect): String? = synchronized(stateLock) {
+        pages[page]?.blocks?.firstOrNull { it.bounds.matches(blockBounds) }?.text
     }
 
     /** Reads every balloon and caption box; stops between boxes when cancelled. */
@@ -224,10 +621,13 @@ class MangaPageTextReader(bookLanguage: String?) {
         pages[page]?.enclosedBounds
     }
 
-    suspend fun scanEnclosedText(page: Int): List<MangaReadBlock> {
+    suspend fun scanEnclosedText(
+        page: Int,
+        isNotText: (ComicUnitRect) -> Boolean = { false }
+    ): List<MangaReadBlock> {
         val state = synchronized(stateLock) { pages[page] } ?: return emptyList()
         synchronized(stateLock) {
-            if (state.didScanEnclosed) return state.blocks.toList()
+            if (state.didScanEnclosed) return state.blocks.filterNot { isNotText(it.bounds) }
         }
         val analysis = state.analysis
         val locations = withContext(Dispatchers.Default) {
@@ -238,13 +638,16 @@ class MangaPageTextReader(bookLanguage: String?) {
             )
         }
         for (location in locations) {
-            if (!currentCoroutineContext().isActive) return synchronized(stateLock) { state.blocks.toList() }
-            read(location, analysis, page, state, null)
+            if (!currentCoroutineContext().isActive) {
+                return synchronized(stateLock) { state.blocks.filterNot { isNotText(it.bounds) } }
+            }
+            if (isNotText(unitRect(location.bounds, analysis))) continue
+            read(LocatedTarget(location, analysis, null), page, state)
         }
         val completed = currentCoroutineContext().isActive
         return synchronized(stateLock) {
             if (completed) state.didScanEnclosed = true
-            state.blocks.toList()
+            state.blocks.filterNot { isNotText(it.bounds) }
         }
     }
 
@@ -253,12 +656,17 @@ class MangaPageTextReader(bookLanguage: String?) {
     }
 
     /** The block with its neighbours in reading order, as translation context. */
-    fun context(page: Int, block: MangaReadBlock, rightToLeft: Boolean): String? {
+    fun context(
+        page: Int,
+        block: MangaReadBlock,
+        rightToLeft: Boolean,
+        isNotText: (ComicUnitRect) -> Boolean = { false }
+    ): String? {
         val (analysis, snapshot) = synchronized(stateLock) {
             val state = pages[page] ?: return null
             state.analysis to state.blocks.toList()
         }
-        val blocks = snapshot.filter { !it.isSoundEffect }.toMutableList()
+        val blocks = snapshot.filter { !it.isSoundEffect && !isNotText(it.bounds) }.toMutableList()
         if (blocks.none { it.bounds == block.bounds }) blocks += block
         if (blocks.size <= 1) return null
         val rects = blocks.map { pixelRect(it.bounds, analysis) }
@@ -298,6 +706,7 @@ class MangaPageTextReader(bookLanguage: String?) {
     }
 
     fun close() {
+        analysisScope.cancel()
         recognizer.close()
     }
 
@@ -308,67 +717,163 @@ class MangaPageTextReader(bookLanguage: String?) {
         val build: () -> Pair<MangaGrayImage, Double>?
     )
 
-    private suspend fun read(
-        location: MangaTextLocation,
-        analysis: MangaPageAnalysis,
-        page: Int,
-        state: PageState,
-        tap: Pair<Int, Int>?
-    ): MangaReadOutcome {
-        val key = location.bounds to location.isInverted
-        val unitBounds = unitRect(location.bounds, analysis)
-        synchronized(stateLock) { state.readings[key] }?.let { cached ->
+    /** [state] is null for a page not analysed yet (a [quickRead]); what is read is then held for it. */
+    private suspend fun read(target: LocatedTarget, page: Int, state: PageState?): MangaReadOutcome {
+        val location = target.location
+        val analysis = target.analysis
+        val pageBounds = offsetRect(location.bounds, target.offsetX, target.offsetY)
+        val key = pageBounds to location.isInverted
+        val unitBounds = unitRect(pageBounds, analysis)
+        synchronized(stateLock) { state?.readings?.get(key) ?: earlyReadings[page]?.get(key) }?.let { cached ->
             if (cached.text.isEmpty()) return MangaReadOutcome.Unreadable(unitBounds)
-            return outcome(cached, location, analysis, state, remembers = false)
+            return outcome(cached, target, page, state, remembers = false)
         }
         val freeText = location.source != MangaTextSource.ENCLOSED
-        var found: Reading? = null
-        for (attempt in attempts(location, analysis, tap)) {
+        val lines = withContext(Dispatchers.Default) { MangaTextLocator.textLines(analysis, location) }
+        // 2.2.3, as iOS: the first plausible reading is taken only when it
+        // covers the block's lines; otherwise the other crops are tried and
+        // the fullest reading kept, then the lines one by one.
+        var best: Reading? = null
+        var considered = 0
+        val started = System.nanoTime()
+        fun consider(raw: String): Boolean {
+            considered += 1
+            val readLanguage = languageOf(raw)
+            val text = MangaTextPolicy.tidy(raw, readLanguage)
+            if (!plausible(text, freeText, readLanguage)) return false
+            val expected = MangaTextLocator.expectedCharacters(
+                lines, location.layout, latin = readLanguage == MangaTextLanguage.ENGLISH
+            )
+            val completeness = MangaTextPolicy.completeness(text, expected)
+            val current = best
+            if (current != null && (current.completeness > completeness + 0.05 ||
+                    (abs(current.completeness - completeness) <= 0.05 && current.text.length >= text.length))
+            ) {
+                return current.completeness >= MangaTextPolicy.PARTIAL_READING
+            }
+            best = Reading(text, readLanguage, completeness)
+            return completeness >= MangaTextPolicy.PARTIAL_READING
+        }
+        for (attempt in attempts(location, analysis, target.tap)) {
             if (!currentCoroutineContext().isActive) return MangaReadOutcome.Nothing
             val (crop, factor) = withContext(Dispatchers.Default) { attempt.build() } ?: continue
             val raw = recognize(crop, factor, verticalHint = attempt.verticalHint).orEmpty()
-            val readLanguage = languageOf(raw)
-            val text = MangaTextPolicy.tidy(raw, readLanguage)
-            if (plausible(text, freeText, readLanguage)) {
-                found = Reading(text, readLanguage)
-                break
+            if (consider(raw)) break
+        }
+        // Several lines and still a word of them: read each line alone and
+        // join them in reading order. ML Kit reads rows, so a column of
+        // vertical text is re-stacked into one row first.
+        if ((best?.completeness ?: 0.0) < MangaTextPolicy.PARTIAL_READING &&
+            lines.size in 2..MangaTextRules.MAXIMUM_LINES_READ_ONE_BY_ONE &&
+            currentCoroutineContext().isActive
+        ) {
+            val layout = location.layout
+            val factor = MangaTextCrops.readingFactor(layout.glyphSize)
+            val restacks = rulesLanguage.supportsVerticalText && layout.isVertical
+            val parts = mutableListOf<String>()
+            for (line in lines) {
+                if (!currentCoroutineContext().isActive) return MangaReadOutcome.Nothing
+                val crop = withContext(Dispatchers.Default) {
+                    if (restacks) {
+                        val center = (line.rect.minX + line.rect.maxX) / 2.0
+                        MangaTextCrops.restackedVertical(
+                            analysis,
+                            location.copy(
+                                inkIDs = line.glyphIDs,
+                                layout = layout.copy(lineCenters = listOf(center), furiganaIDs = emptySet())
+                            )
+                        )
+                    } else {
+                        MangaTextCrops.glyphsOnly(analysis, line.glyphIDs)
+                    }
+                } ?: continue
+                val part = recognize(crop, factor, verticalHint = false).orEmpty().trim()
+                if (part.isNotEmpty()) parts += part
             }
+            if (parts.isNotEmpty()) consider(parts.joinToString("\n"))
         }
         if (!currentCoroutineContext().isActive) return MangaReadOutcome.Nothing
-        synchronized(stateLock) { state.readings[key] = found ?: Reading("", rulesLanguage) }
-        val reading = found ?: return MangaReadOutcome.Unreadable(unitBounds)
-        return outcome(reading, location, analysis, state, remembers = true)
+        val partialBelow = if (location.source == MangaTextSource.MANUAL) {
+            MangaTextPolicy.PARTIAL_READING
+        } else {
+            MangaTextRules.PARTIAL_TAP_READING
+        }
+        val reading = best?.let { it.copy(isPartial = it.completeness < partialBelow) }
+        store(reading ?: Reading("", rulesLanguage, completeness = 0.0), key, page, state)
+        Log.d(
+            LOG_TAG,
+            "page $page ${location.source.rawValue} block: $considered readings in " +
+                "${(System.nanoTime() - started) / 1_000_000} ms, ${lines.size} lines, " +
+                "completeness ${reading?.completeness ?: 0.0}"
+        )
+        reading ?: return MangaReadOutcome.Unreadable(unitBounds)
+        return outcome(reading, target, page, state, remembers = true)
     }
 
     private fun outcome(
         reading: Reading,
-        location: MangaTextLocation,
-        analysis: MangaPageAnalysis,
-        state: PageState,
+        target: LocatedTarget,
+        page: Int,
+        state: PageState?,
         remembers: Boolean
     ): MangaReadOutcome {
         val text = reading.text
+        val location = target.location
+        val analysis = target.analysis
+        val pageTextBounds = offsetRect(location.textBounds, target.offsetX, target.offsetY)
         if (location.source != MangaTextSource.MANUAL &&
-            MangaTextPolicy.isPageFurniture(text, location.textBounds, analysis.width, analysis.height)
+            MangaTextPolicy.isPageFurniture(text, pageTextBounds, analysis.pageWidth, analysis.pageHeight)
         ) return MangaReadOutcome.PageFurniture
         val isSoundEffect = MangaTextPolicy.isSoundEffect(text, location.source, reading.language)
-        val block = MangaReadBlock(
-            text = if (isSoundEffect) MangaTextPolicy.repairedSoundEffect(text) else text,
-            isEnclosed = location.source == MangaTextSource.ENCLOSED,
-            isManual = location.source == MangaTextSource.MANUAL,
+        val block = block(
+            if (isSoundEffect) MangaTextPolicy.repairedSoundEffect(text) else text,
             isSoundEffect = isSoundEffect,
-            bounds = unitRect(location.bounds, analysis),
-            textBounds = unitRect(location.textBounds, analysis),
-            isVertical = location.layout.isVertical,
-            language = reading.language
-        )
+            language = reading.language,
+            target = target
+        ).copy(isPartial = reading.isPartial)
         synchronized(stateLock) {
-            if (remembers || state.blocks.none { it.bounds == block.bounds }) {
-                state.blocks.removeAll { it.bounds == block.bounds }
-                state.blocks += block
+            val blocks = state?.blocks ?: earlyBlocks.getOrPut(page) { mutableListOf() }
+            if (remembers || blocks.none { it.bounds == block.bounds }) {
+                blocks.removeAll { it.bounds == block.bounds }
+                blocks += block
             }
         }
         return MangaReadOutcome.Found(block)
+    }
+
+    /** A block for a located target, its lines included, in unit coordinates of the page. */
+    private fun block(
+        text: String,
+        isSoundEffect: Boolean,
+        language: MangaTextLanguage,
+        target: LocatedTarget
+    ): MangaReadBlock {
+        val location = target.location
+        val analysis = target.analysis
+        val lines = MangaTextLocator.textLines(analysis, location).map {
+            unitRect(offsetRect(it.rect, target.offsetX, target.offsetY), analysis)
+        }
+        return MangaReadBlock(
+            text = text,
+            isEnclosed = location.source == MangaTextSource.ENCLOSED,
+            isManual = location.source == MangaTextSource.MANUAL,
+            isSoundEffect = isSoundEffect,
+            bounds = unitRect(offsetRect(location.bounds, target.offsetX, target.offsetY), analysis),
+            textBounds = unitRect(offsetRect(location.textBounds, target.offsetX, target.offsetY), analysis),
+            isVertical = location.layout.isVertical,
+            language = language,
+            lines = lines
+        )
+    }
+
+    private fun store(reading: Reading, key: Pair<MangaPixelRect, Boolean>, page: Int, state: PageState?) {
+        synchronized(stateLock) {
+            if (state != null) {
+                state.readings[key] = reading
+            } else {
+                earlyReadings.getOrPut(page) { mutableMapOf() }[key] = reading
+            }
+        }
     }
 
     private fun remember(state: PageState, block: MangaReadBlock) {
@@ -402,6 +907,9 @@ class MangaPageTextReader(bookLanguage: String?) {
                         MangaTextCrops.window(analysis.image, tap.first, tap.second, half)?.let { it to 1.0 }
                     }
                 }
+                // 2.2.3: tried only when the balloon's own crop reads too little.
+                val glyphs = location.glyphIDs
+                crops += prepared(verticalCjk) { MangaTextCrops.glyphsOnly(analysis, glyphs) }
             }
             else -> {
                 val glyphs = location.glyphIDs
@@ -409,9 +917,9 @@ class MangaPageTextReader(bookLanguage: String?) {
                 val textBounds = location.textBounds
                 crops += prepared(verticalCjk) { MangaTextCrops.glyphsOnly(analysis, glyphs) }
                 crops += prepared(verticalCjk) {
-                    MangaTextCrops.box(analysis.image, textBounds, maxOf((layout.glyphSize * 0.8).toInt(), 24))
+                    MangaTextCrops.box(analysis, textBounds, maxOf((layout.glyphSize * 0.8).toInt(), 24))
                 }
-                crops += prepared(verticalCjk) { MangaTextCrops.box(analysis.image, textBounds.expanded(size), 0) }
+                crops += prepared(verticalCjk) { MangaTextCrops.box(analysis, textBounds.expanded(size), 0) }
             }
         }
         return crops
@@ -432,11 +940,21 @@ class MangaPageTextReader(bookLanguage: String?) {
             text, freeText, textLanguage
         ) { character -> shiftJIS.newEncoder().canEncode(character) }
 
+    private fun offsetRect(rect: MangaPixelRect, offsetX: Int, offsetY: Int): MangaPixelRect {
+        if (offsetX == 0 && offsetY == 0) return rect
+        return MangaPixelRect(
+            minX = rect.minX + offsetX,
+            minY = rect.minY + offsetY,
+            maxX = rect.maxX + offsetX,
+            maxY = rect.maxY + offsetY
+        )
+    }
+
     private fun unitRect(rect: MangaPixelRect, analysis: MangaPageAnalysis) = ComicUnitRect(
-        rect.minX.toDouble() / analysis.width,
-        rect.minY.toDouble() / analysis.height,
-        rect.width.toDouble() / analysis.width,
-        rect.height.toDouble() / analysis.height
+        rect.minX.toDouble() / analysis.pageWidth,
+        rect.minY.toDouble() / analysis.pageHeight,
+        rect.width.toDouble() / analysis.pageWidth,
+        rect.height.toDouble() / analysis.pageHeight
     )
 
     private fun pixelRect(rect: ComicUnitRect, analysis: MangaPageAnalysis): MangaPixelRect {
@@ -523,6 +1041,10 @@ class MangaPageTextReader(bookLanguage: String?) {
 
     companion object {
         private const val MAXIMUM_ANALYSIS_SIDE = 2_200
+        private const val LOG_TAG = "JerreaderComicRead"
+        /** The window around the finger of [quickRead], as shares of the page on each side (as iOS). */
+        private const val QUICK_WINDOW_HALF_WIDTH = 0.24
+        private const val QUICK_WINDOW_HALF_HEIGHT = 0.17
         private const val CACHED_PAGES = 3
 
         /** Japanese for Japanese books and books of unknown language, as iOS. */

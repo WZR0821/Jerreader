@@ -47,16 +47,10 @@ class JapaneseChineseLexicon(tsv: String, supplement: String = "") {
 
     private fun resolvedSingleEntry(local: List<Entry>): Entry? {
         if (local.isEmpty() || local.map { it.term }.distinct().size != 1) return null
-        val first = local.first()
-        if (first.sourcePage.isEmpty()) return first
-        val grouped = local.distinctBy { it.reading }
-        if (grouped.size <= 1) return first
-        val limited = grouped.take(4)
-        val combinedReading = limited.map { it.reading }.filter(String::isNotEmpty).joinToString(" / ")
-        val combinedDefinition = limited.joinToString("；") { entry ->
-            if (entry.reading.isEmpty()) entry.definition else "【${entry.reading}】${entry.definition}"
-        }
-        return first.copy(reading = combinedReading, definition = combinedDefinition)
+        // Keep the primary reading clean when persisting into vocabulary and
+        // review cards; the lookup sheet exposes all alternate readings via
+        // `matches(...)` so the reader can switch explicitly.
+        return local.first()
     }
 
     fun japanese(word: String, candidates: List<String> = emptyList()): Entry? {

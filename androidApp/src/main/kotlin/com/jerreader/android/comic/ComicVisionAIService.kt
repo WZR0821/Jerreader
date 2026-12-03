@@ -22,6 +22,7 @@ sealed class ComicVisionException(message: String) : Exception(message) {
     data object UnsupportedProvider : ComicVisionException("ChatGPT 套餐和 AI 代理暂时不能看图。请换成填了 API Key 的模型再试。")
     data object InvalidConfiguration : ComicVisionException("AI 模型的地址、模型名或 API Key 不完整，请到设置里检查。")
     data object ImageRejected : ComicVisionException("这个模型没有接受图片，可能不支持看图。换一个能看图的模型再试。")
+    data object NotFound : ComicVisionException("AI 接口地址或模型名称不存在（HTTP 404），请到设置里检查地址和模型名。")
     data object AuthenticationFailed : ComicVisionException("AI 服务拒绝了 API Key，请到设置里检查。")
     data object UnreadableAnswer : ComicVisionException("AI 的回答里没有读到文字，请重试。")
     data object Failed : ComicVisionException("AI 暂时没有回答，请稍后重试。")
@@ -61,7 +62,8 @@ class ComicVisionAIService(private val configuration: DirectAIConfiguration) {
             when (connection.responseCode) {
                 in 200..299 -> Unit
                 401, 403 -> throw ComicVisionException.AuthenticationFailed
-                400, 404, 413, 415, 422 -> throw ComicVisionException.ImageRejected
+                404 -> throw ComicVisionException.NotFound
+                400, 413, 415, 422 -> throw ComicVisionException.ImageRejected
                 else -> throw ComicVisionException.Failed
             }
             val body = connection.inputStream.use { it.readBytes() }.decodeToString()
@@ -183,7 +185,13 @@ class ComicVisionAIService(private val configuration: DirectAIConfiguration) {
                 AIAPIStyle.RESPONSES -> {
                     json.optString("output_text").takeIf { it.isNotEmpty() }?.let { return it }
                     json.optJSONArray("output").objects().forEach { item ->
+                        val itemType = item.optString("type")
+                        if (itemType.isNotEmpty() && itemType != "message") return@forEach
                         item.optJSONArray("content").objects().forEach { content ->
+                            val contentType = content.optString("type")
+                            if (contentType.isNotEmpty() && contentType != "output_text" && contentType != "text") {
+                                return@forEach
+                            }
                             content.optString("text").takeIf { it.isNotEmpty() }?.let(parts::add)
                         }
                     }

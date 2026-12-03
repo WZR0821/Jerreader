@@ -10,6 +10,8 @@ struct EPUBReaderScreen: View {
 
     // `@State` owns the observable model for the life of the screen.
     @State private var model: EPUBReaderViewModel
+    /// What is typed in 手输 (2.2.3 §4).
+    @State private var comicTypedDraft = ""
     @State private var isShowingNavigation = false
     @State private var navigationSection: ReaderNavigationSection = .contents
     @State private var isShowingSettings = false
@@ -97,13 +99,18 @@ struct EPUBReaderScreen: View {
                 ReaderTranslationLayer(
                     model: model,
                     topChromeHeight: topChromeHeight,
-                    bottomChromeHeight: bottomChromeHeight
+                    bottomChromeHeight: bottomChromeHeight,
+                    onOpenSettings: { isShowingSettings = true }
                 )
                 .transition(translationLayerTransition)
                 .zIndex(2)
             }
 
-            if let activity = model.readerActivityMessage {
+            if model.isComicReading {
+                comicReadingBar
+                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                    .zIndex(3)
+            } else if let activity = model.readerActivityMessage {
                 readerActivityIndicator(activity)
                     .transition(.opacity.combined(with: .scale(scale: 0.96)))
                     .zIndex(3)
@@ -121,6 +128,14 @@ struct EPUBReaderScreen: View {
                 .id(toast.id)
                 .transition(.move(edge: .top).combined(with: .opacity))
                 .zIndex(3)
+            }
+
+            // A comic's 已记住 / 没有保存成功 with 撤销 or 重试 (2.2.2).
+            if let notice = model.comicStateNotice, model.readerActivityMessage == nil {
+                comicStateNoticeBar(notice)
+                    .id(model.comicStateNoticeSerial)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .zIndex(4)
             }
         }
         // The follow-up field's keyboard must not resize the page, which
@@ -140,6 +155,35 @@ struct EPUBReaderScreen: View {
             reduceMotion ? nil : JerreaderMotion.stateChange,
             value: model.cardAI.toast?.id
         )
+        .animation(
+            reduceMotion ? nil : JerreaderMotion.stateChange,
+            value: model.comicStateNoticeSerial
+        )
+        .animation(
+            reduceMotion ? nil : JerreaderMotion.stateChange,
+            value: model.isComicReading
+        )
+        .alert(
+            "输入原文",
+            isPresented: Binding(
+                get: { model.isComicTypedEntryPresented },
+                set: { model.isComicTypedEntryPresented = $0 }
+            )
+        ) {
+            TextField("原文", text: $comicTypedDraft)
+            Button("取消", role: .cancel) {
+                comicTypedDraft = ""
+            }
+            Button("翻译") {
+                let text = comicTypedDraft
+                comicTypedDraft = ""
+                model.translateComicTypedText(text)
+            }
+        } message: {
+            Text(model.comicTypedEntryRemembers
+                ? "输入的原文会记在这本书里，下次点到这里直接用。"
+                : "只翻译这次输入的文字，不会记在这本书里。")
+        }
         // The immersive layout is full screen by definition; the standard one
         // keeps the separate status-bar choice.
         .statusBarHidden(immersiveReading || model.layoutMode == .immersive)
@@ -774,6 +818,92 @@ struct EPUBReaderScreen: View {
         model.isChromeVisible ? topChromeHeight : 0
     }
 
+    /// The notice of a comic edit: what was (or was not) saved, and 撤销 or
+    /// 重试 beside it. Only the pill takes touches; the page around it does not.
+    private func comicStateNoticeBar(_ notice: ComicStateNotice) -> some View {
+        VStack {
+            HStack(spacing: 12) {
+                Text(notice.message)
+                    .font(.caption.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+                if let action = notice.action {
+                    Button(action.title) {
+                        model.performComicStateNoticeAction()
+                    }
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(JerreaderTheme.accent)
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("comic-state-notice-\(action.rawValue)")
+                }
+            }
+            .padding(.horizontal, 16)
+            .frame(minHeight: 42)
+            .background(JerreaderTheme.paper, in: Capsule())
+            .overlay {
+                Capsule()
+                    .strokeBorder(JerreaderTheme.line, lineWidth: 0.75)
+            }
+            .jerreaderElevation(.raised, cornerRadius: 21)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("comic-state-notice")
+
+            Spacer(minLength: 0)
+        }
+        .padding(.top, noticeTopClearance)
+        .padding(.horizontal, 16)
+        .safeAreaPadding(.top, 8)
+    }
+
+    /// 正在识字… with 取消, 框选 and 手输 (2.2.3 §4): the reader can stop a
+    /// slow read, box the text instead, or type it.
+    private var comicReadingBar: some View {
+        VStack {
+            HStack(spacing: 12) {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(JerreaderTheme.accent)
+                Text("正在识字…")
+                    .font(.caption.weight(.semibold))
+                    .accessibilityAddTraits(.updatesFrequently)
+                comicReadingButton("取消", identifier: "comic-reading-cancel") {
+                    model.cancelComicReading()
+                }
+                comicReadingButton("框选", identifier: "comic-reading-box") {
+                    model.armComicBoxSelection()
+                }
+                comicReadingButton("手输", identifier: "comic-reading-type") {
+                    model.beginComicTypedEntry()
+                }
+            }
+            .padding(.horizontal, 16)
+            .frame(minHeight: 42)
+            .background(JerreaderTheme.paper, in: Capsule())
+            .overlay {
+                Capsule()
+                    .strokeBorder(JerreaderTheme.line, lineWidth: 0.75)
+            }
+            .jerreaderElevation(.raised, cornerRadius: 21)
+
+            Spacer()
+        }
+        .padding(.top, noticeTopClearance)
+        .safeAreaPadding(.top, 8)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("comic-reading-bar")
+    }
+
+    private func comicReadingButton(
+        _ title: String,
+        identifier: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(title, action: action)
+            .font(.caption.weight(.bold))
+            .foregroundStyle(JerreaderTheme.accent)
+            .frame(minWidth: 32, minHeight: 44)
+            .accessibilityIdentifier(identifier)
+    }
+
     private func readerActivityIndicator(_ message: String) -> some View {
         VStack {
             HStack(spacing: 10) {
@@ -809,6 +939,7 @@ private struct ReaderTranslationLayer: View {
     /// The bars' measured heights, which the card keeps clear of while they show.
     let topChromeHeight: CGFloat
     let bottomChromeHeight: CGFloat
+    let onOpenSettings: () -> Void
     @ObservedObject private var settings: TranslationSettingsStore
     @State private var cardHeight: CGFloat = 108
     @State private var manualPosition: CGPoint?
@@ -816,15 +947,19 @@ private struct ReaderTranslationLayer: View {
     @State private var latestSelectionMovementAt = Date.distantPast
     @State private var selectionSettleTask: Task<Void, Never>?
     @GestureState private var dragState = TranslationOverlayDragState.inactive
-    @AppStorage(ReaderInterfaceDefaults.aiActionBarHiddenKey)
-    private var aiActionBarHidden = false
     /// Where the keyboard is on screen while it shows, for the follow-up field.
     @State private var keyboardFrame: CGRect?
 
-    init(model: EPUBReaderViewModel, topChromeHeight: CGFloat, bottomChromeHeight: CGFloat) {
+    init(
+        model: EPUBReaderViewModel,
+        topChromeHeight: CGFloat,
+        bottomChromeHeight: CGFloat,
+        onOpenSettings: @escaping () -> Void
+    ) {
         self.model = model
         self.topChromeHeight = topChromeHeight
         self.bottomChromeHeight = bottomChromeHeight
+        self.onOpenSettings = onOpenSettings
         _settings = ObservedObject(wrappedValue: model.translationSettings)
     }
 
@@ -871,6 +1006,7 @@ private struct ReaderTranslationLayer: View {
                 maximumCardHeight: maximumCardHeight,
                 usesCompactHeader: cardWidth < 238,
                 isDragging: dragState.isActive || isSelectionMoving,
+                onOpenSettings: onOpenSettings,
                 handleGesture: dragGesture(
                     from: basePosition,
                     in: geometry,
@@ -1000,6 +1136,12 @@ private struct ReaderTranslationLayer: View {
         return max(min(preferredMaximumCardHeight(in: geometry), room), 108)
     }
 
+    /// The same for every card since 2.2.3: a comic's card no longer
+    /// carries its reading and buttons above the translation.
+    private func minimumOverlayCardHeight(in geometry: GeometryProxy) -> CGFloat {
+        108
+    }
+
     private func layout(
         in geometry: GeometryProxy,
         cardWidth: CGFloat
@@ -1008,8 +1150,9 @@ private struct ReaderTranslationLayer: View {
         let allowsHorizontalAvoidance = usesVerticalSideAvoidance
             || prefersExpandedMaximumHeight
         let preferredMaximumHeight = preferredMaximumCardHeight(in: geometry)
+        let minCardHeight = minimumOverlayCardHeight(in: geometry)
         let proposedCardHeight = min(
-            max(cardHeight, 108),
+            max(cardHeight, minCardHeight),
             preferredMaximumHeight
         )
         return ReaderTranslationOverlayPlacement.layout(
@@ -1026,7 +1169,7 @@ private struct ReaderTranslationLayer: View {
                 isParagraph: isQuickParagraphTranslation,
                 usesVerticalSideAvoidance: usesVerticalSideAvoidance
             ),
-            minimumCardHeight: 108,
+            minimumCardHeight: minCardHeight,
             preferredMaximumCardHeight: preferredMaximumHeight,
             prefersTop: settings.displayMode == .topBanner
                 && !usesVerticalSideAvoidance,
@@ -1053,69 +1196,14 @@ private struct ReaderTranslationLayer: View {
         )
     }
 
+    /// As Android's card (2.2.3): as wide as the screen allows, up to 320pt,
+    /// whatever the phase or the translation's length; beside a vertical
+    /// column at most 220 (320 on a wide screen), and the placement may
+    /// narrow it further.
     private func preferredCardWidth(in geometry: GeometryProxy) -> CGFloat {
-        let availableWidth = max(geometry.size.width - 32, 1)
-        let maximumWidth = min(
-            availableWidth,
-            geometry.size.width >= 700 ? 440 : 376
-        )
-        let minimumWidth = min(maximumWidth, 260)
-        let preferredWidth: CGFloat
-
-        switch model.translationState {
-        case .idle:
-            preferredWidth = minimumWidth
-        case let .loading(request):
-            // A streamed translation widens with its text as the result
-            // would, so the card does not jump when it completes.
-            if let streaming = model.streamingTranslation,
-               streaming.requestID == request.id {
-                preferredWidth = resultWidth(
-                    characterCount: streaming.text.count,
-                    in: geometry
-                )
-            } else {
-                preferredWidth = 304
-            }
-        case .failure:
-            preferredWidth = 340
-        case let .success(_, result, _):
-            preferredWidth = resultWidth(
-                characterCount: result.translatedText.count,
-                in: geometry
-            )
-        }
-
-        let resolvedWidth = min(
-            max(preferredWidth, minimumWidth),
-            maximumWidth
-        )
-        guard usesVerticalSideAvoidance(in: geometry) else {
-            return resolvedWidth
-        }
-
-        // Keep this as a normal floating window. In vertical books it starts
-        // narrower so it can sit immediately to the left or right of the
-        // original column; the placement solver can shrink it further on an
-        // iPhone without docking it to an edge.
-        return min(
-            resolvedWidth,
-            geometry.size.width >= 700 ? 320 : 220
-        )
-    }
-
-    private func resultWidth(
-        characterCount: Int,
-        in geometry: GeometryProxy
-    ) -> CGFloat {
-        switch characterCount {
-        case ...24:
-            return 300
-        case ...90:
-            return 334
-        default:
-            return geometry.size.width >= 700 ? 420 : 376
-        }
+        let width = min(max(geometry.size.width - 32, 1), 320)
+        guard usesVerticalSideAvoidance(in: geometry) else { return width }
+        return min(width, geometry.size.width >= 700 ? 320 : 220)
     }
 
     private func usesVerticalSideAvoidance(
@@ -1149,13 +1237,13 @@ private struct ReaderTranslationLayer: View {
     private func preferredMaximumCardHeight(
         in geometry: GeometryProxy
     ) -> CGFloat {
-        // A chip's answer (2.1.0 §4) may take half the height outside the
-        // safe areas; the placement still keeps the card off the selection
-        // and shrinks it to the larger side when half does not fit. So may a
-        // comic's card (2.2.0), which carries the reading and its three
-        // buttons above the translation or its status: it grows with them
-        // and scrolls only past that.
-        guard model.isComicBook || (model.isCardAIResultShowing && !aiActionBarHidden) else {
+        // An AI answer chosen from 更多 (2.1.0 §4) may take half the height
+        // outside the safe areas; the placement still keeps the card off the
+        // selection and shrinks it to the larger side when half does not
+        // fit. So may what 让 AI 看图 brought back on a comic's card.
+        guard model.isCardAIResultShowing
+                || (model.isComicBook && model.currentComicVision != nil)
+        else {
             return standardMaximumCardHeight(in: geometry)
         }
         let available = geometry.size.height
@@ -1320,42 +1408,39 @@ private struct TranslationTextHeightKey: PreferenceKey {
 private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
     @AppStorage(ReaderInterfaceDefaults.japaneseFuriganaKey)
     private var japaneseFuriganaEnabled = false
-    @AppStorage(ReaderInterfaceDefaults.aiActionBarHiddenKey)
-    private var aiActionBarHidden = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
     let model: EPUBReaderViewModel
     let maximumCardHeight: CGFloat
     let usesCompactHeader: Bool
     let isDragging: Bool
+    let onOpenSettings: () -> Void
     let handleGesture: HandleGesture
     @State private var translatedContentHeight: CGFloat = 54
-    /// The AI bar's height, chips and result together (2.1.0 §4).
+    /// The AI answer's height (2.1.0 §4), for scrolling the card to it.
     @State private var cardAIBarHeight: CGFloat = 0
-    /// Bumped by the star button only: its bounce and success haptic.
-    @State private var favoriteAddedCount = 0
+    /// 改字 of a comic card, from its 更多 menu: the dialog and its draft
+    /// live on the card, so a translation arriving does not close them.
+    @State private var isCorrectingComic = false
+    @State private var comicDraft = ""
+    @State private var enlargedComicImage: ReaderComicBlockImage?
 
-    /// Header and action row heights, reserved around the scrolling text.
+    /// The header (更多, the grabber, 关闭), reserved above the scrolling text.
     private static var headerHeight: CGFloat { 44 }
-    private static var actionRowHeight: CGFloat { 44 }
 
+    // 2.2.3: the card shows only the translation, under a header with 更多 on
+    // the left, a grabber to move it in the middle and 关闭 on the right.
+    // Everything else (the language direction, favourite, read aloud, the AI
+    // actions, a comic's reading and 改字, …) is in the 更多 menu. Android's
+    // card is the same (shared/.../ui/TranslationCard.kt).
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: JerreaderRadius.card, style: .continuous)
         VStack(spacing: 0) {
             overlayHeader
 
             translationBody
-
-            if showsActionRow {
-                actionRow
-            } else {
-                // A small breathing room keeps the last line from visually
-                // sitting on the rounded bottom edge.
-                Color.clear
-                    .frame(height: 12)
-            }
         }
-        .frame(minHeight: 108, alignment: .top)
+        .frame(minHeight: 88, alignment: .top)
         .background(JerreaderTheme.paper, in: shape)
         .clipShape(shape)
         .overlay {
@@ -1385,12 +1470,29 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
         }
         // A streamed translation keeps its measured height into its result,
         // so the card does not shrink and grow again when it completes. A
-        // comic's body is measured whole, its reading row included, and keeps
-        // its height until the new request is measured, so the row is never
-        // cut short for a moment (2.2.0).
+        // comic's body keeps its height until the new request is measured
+        // (2.2.0).
         .onChange(of: model.translationState.request?.id) {
             guard !model.isComicBook else { return }
             translatedContentHeight = 54
+        }
+        // How long the translation took, in the log (2.2.3 §4).
+        .onChange(of: translationPhaseIdentity, initial: true) {
+            model.noteTranslationPhase()
+        }
+        .alert("改正原文", isPresented: $isCorrectingComic) {
+            TextField("原文", text: $comicDraft)
+            Button("取消", role: .cancel) {}
+            Button("重新翻译") {
+                model.correctComicReading(comicDraft)
+            }
+        } message: {
+            Text("改好的原文会记在这本书里，下次点到这里直接用。")
+        }
+        .sheet(item: $enlargedComicImage) { item in
+            ReaderComicBlockImageSheet(item: item) {
+                enlargedComicImage = nil
+            }
         }
         .jerreaderReveal(order: 0)
         .accessibilityElement(children: .contain)
@@ -1400,11 +1502,11 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
         colorScheme != .dark && !isDragging
     }
 
-    /// The AI bar (2.1.0 §4): under a whole translation, unless it was
-    /// turned off in 阅读设置 or with 不再显示这些按钮.
-    private var showsAIBar: Bool {
+    /// The answer of an AI action chosen from 更多 (2.1.0 §4), under a whole
+    /// translation.
+    private var showsCardAIResult: Bool {
         guard case .success = model.translationState else { return false }
-        return !aiActionBarHidden
+        return model.isCardAIResultShowing
     }
 
     /// A streamed translation's text so far, while it is still the request
@@ -1416,36 +1518,26 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
         return TranslationOutputPolicy.displayText(streaming.text)
     }
 
-    /// Every state with a request has the action row (the 更多 menu works
-    /// while a translation loads or after it fails, as before).
-    private var showsActionRow: Bool {
-        model.translationState.request != nil
-    }
-
-    /// The language eyebrow over a drag zone that fills the header, with the
-    /// close button on top. The eyebrow lets touches through and the drag
-    /// zone sits underneath, so the two hit targets cannot overlap whatever
-    /// the card's width (the compact card can be 144pt wide). A 32×4 grabber
-    /// at the top centre shows the card can be moved.
+    /// 更多 on the left and 关闭 on the right over a drag zone that fills the
+    /// header; a 36×5 grabber in the middle shows the card can be moved.
+    /// The buttons sit on top of the drag zone, so the hit targets cannot
+    /// overlap whatever the card's width (the side card can be 144pt wide).
     private var overlayHeader: some View {
-        ZStack(alignment: .leading) {
+        ZStack {
             dragHandle
 
-            HStack(spacing: 8) {
-                eyebrow
-                    .allowsHitTesting(false)
+            HStack(spacing: 0) {
+                translationActionsMenu
                 Spacer(minLength: 0)
                 closeButton
             }
-            .padding(.leading, JerreaderSpacing.md)
-            .padding(.trailing, 2)
+            .padding(.horizontal, 2)
         }
         .frame(height: Self.headerHeight)
-        .overlay(alignment: .top) {
+        .overlay {
             Capsule(style: .continuous)
-                .fill(Color.primary.opacity(0.16))
-                .frame(width: 32, height: 4)
-                .padding(.top, 6)
+                .fill(Color.primary.opacity(colorScheme == .dark ? 0.4 : 0.2))
+                .frame(width: 36, height: 5)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
@@ -1461,109 +1553,6 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
             .accessibilityHint("拖动到屏幕中的其他位置")
     }
 
-    private var eyebrow: some View {
-        JerreaderEyebrow(
-            text: eyebrowText,
-            tint: isFailure ? JerreaderTheme.vermilion : JerreaderTheme.accent
-        )
-        .lineLimit(1)
-        .truncationMode(.tail)
-        .accessibilityLabel(eyebrowAccessibilityLabel)
-    }
-
-    /// Favourite and (when speech is on) read aloud on the left, 更多 on the
-    /// right, under a hairline.
-    private var actionRow: some View {
-        HStack(spacing: 0) {
-            if case .success = model.translationState {
-                favoriteButton
-            }
-
-            if SpeechFeatureAvailability.isEnabled,
-               model.translationState.request?.sourceLanguage != nil
-            {
-                speechButton
-            }
-
-            Spacer(minLength: 0)
-
-            if model.showsPrimaryAddToVocabulary {
-                primaryAddToVocabularyButton
-            }
-
-            translationActionsMenu
-        }
-        .padding(.horizontal, 6)
-        .frame(height: Self.actionRowHeight)
-        .overlay(alignment: .top) {
-            Rectangle()
-                .fill(JerreaderTheme.line)
-                .frame(height: 0.5)
-                .padding(.horizontal, JerreaderSpacing.md)
-                .accessibilityHidden(true)
-        }
-    }
-
-    /// From a word's third lookup (2.1.0 §8): the solid 加入生词本 beside 更多,
-    /// 32pt high in a 44pt target, as Android's card has it.
-    private var primaryAddToVocabularyButton: some View {
-        Button {
-            model.addCurrentSelectionToVocabulary()
-        } label: {
-            Text("加入生词本")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(JerreaderTheme.onPrimaryAction)
-                .lineLimit(1)
-                .padding(.horizontal, 14)
-                .frame(height: 32)
-                .background(JerreaderTheme.accent, in: Capsule(style: .continuous))
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(JerreaderPressButtonStyle(pressedScale: 0.96))
-        .disabled(model.isAddingCurrentSelectionToVocabulary)
-        .padding(.trailing, 4)
-        .accessibilityIdentifier("card-primary-add-vocabulary")
-    }
-
-    private var speechButton: some View {
-        Button {
-            model.toggleTranslationSpeech()
-        } label: {
-            Image(
-                systemName: model.isSpeakingTranslationSource
-                    ? "stop.fill"
-                    : "speaker.wave.2.fill"
-            )
-            .font(.footnote.weight(.semibold))
-        }
-        .buttonStyle(ReaderCardIconButtonStyle(isOn: model.isSpeakingTranslationSource))
-        .accessibilityLabel(
-            model.isSpeakingTranslationSource ? "停止朗读" : "朗读当前句段"
-        )
-    }
-
-    private var favoriteButton: some View {
-        Button {
-            let wasFavorite = model.isCurrentTranslationFavorite
-            model.toggleTranslationFavorite()
-            if !wasFavorite, model.isCurrentTranslationFavorite {
-                favoriteAddedCount += 1
-            }
-        } label: {
-            JerreaderSymbol(
-                name: model.isCurrentTranslationFavorite ? "star.fill" : "star",
-                size: 18
-            )
-            .jerreaderBounce(trigger: favoriteAddedCount)
-        }
-        .buttonStyle(ReaderCardIconButtonStyle(isOn: model.isCurrentTranslationFavorite))
-        .accessibilityLabel(
-            model.isCurrentTranslationFavorite ? "取消收藏译文" : "收藏译文"
-        )
-        .sensoryFeedback(.success, trigger: favoriteAddedCount)
-    }
-
     private var closeButton: some View {
         Button {
             model.dismissTranslation()
@@ -1574,122 +1563,267 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
         .accessibilityLabel("关闭翻译")
     }
 
+    /// Everything but the translation, in groups (2.2.3). Android's menu
+    /// has the same groups, items and words.
     private var translationActionsMenu: some View {
         Menu {
-            if case .success = model.translationState {
-                Button {
-                    model.toggleTranslationFavorite()
-                } label: {
-                    Label(
-                        model.isCurrentTranslationFavorite ? "取消收藏译文" : "收藏译文",
-                        systemImage: model.isCurrentTranslationFavorite
-                            ? "star.slash"
-                            : "star"
+            Section {
+                if let direction = eyebrowText {
+                    Text(direction)
+                }
+                if let hint = model.currentLookupHint {
+                    Text(hint)
+                }
+            }
+
+            if let source = model.comicCardSourceText {
+                comicMenuSection(source: source)
+            }
+
+            Section {
+                if case let .success(_, result, _) = model.translationState {
+                    if !model.isComicSoundCard {
+                        Button {
+                            model.toggleTranslationFavorite()
+                        } label: {
+                            Label(
+                                model.isCurrentTranslationFavorite ? "取消收藏译文" : "收藏译文",
+                                systemImage: model.isCurrentTranslationFavorite ? "star.slash" : "star"
+                            )
+                        }
+                    }
+
+                    if let displayText = TranslationOutputPolicy.displayText(result.translatedText) {
+                        Button {
+                            UIPasteboard.general.string = displayText
+                            model.cardAI.showToast("已复制译文")
+                        } label: {
+                            Label("复制译文", systemImage: "doc.on.doc")
+                        }
+                    }
+                }
+
+                if SpeechFeatureAvailability.isEnabled,
+                   model.translationState.request?.sourceLanguage != nil
+                {
+                    Button {
+                        model.toggleTranslationSpeech()
+                    } label: {
+                        Label(
+                            model.isSpeakingTranslationSource ? "停止朗读" : "朗读当前句段",
+                            systemImage: model.isSpeakingTranslationSource ? "stop.fill" : "speaker.wave.2"
+                        )
+                    }
+                }
+
+                // What was sent to a model; the system translator sends none.
+                if case .success = model.translationState,
+                   let source = model.translationAnswerSource,
+                   source.isAIModel
+                {
+                    Button {
+                        model.cardAI.presentedSource = source
+                    } label: {
+                        Label("查看翻译来源", systemImage: "info.circle")
+                    }
+                }
+            }
+
+            if case .success = model.translationState, !model.isComicSoundCard {
+                Section("AI 解读") {
+                    ForEach(model.cardAIActions.filter { $0.resultTitle != nil }) { action in
+                        Button {
+                            model.selectCardAIAction(action)
+                        } label: {
+                            Label(action.resultTitle ?? action.title, systemImage: Self.menuSymbol(for: action))
+                        }
+                    }
+
+                    Button {
+                        model.requestContextExplanation(lensMode: .comprehension)
+                    } label: {
+                        Label("AI 阅读透镜", systemImage: "sparkle.magnifyingglass")
+                    }
+                }
+            }
+
+            Section {
+                if model.canAnnotateCurrentSelection {
+                    Button {
+                        if model.isCurrentSelectionAnnotated {
+                            model.editCurrentSelectionAnnotation()
+                        } else {
+                            model.addHighlightForCurrentSelection()
+                        }
+                    } label: {
+                        Label(
+                            model.isCurrentSelectionAnnotated ? "编辑划线与批注" : "划线",
+                            systemImage: model.isCurrentSelectionAnnotated ? "pencil.line" : "highlighter"
+                        )
+                    }
+
+                    Button {
+                        model.editCurrentSelectionAnnotation()
+                    } label: {
+                        Label("添加笔记", systemImage: "note.text.badge.plus")
+                    }
+                }
+
+                Button { model.openContextualLookupFromCard() } label: {
+                    Label("语境查词 / 修改词语", systemImage: "character.book.closed")
+                }
+
+                if model.canAddCurrentSelectionToVocabulary, !model.isComicSoundCard {
+                    Button {
+                        model.addCurrentSelectionToVocabulary()
+                    } label: {
+                        Label(
+                            model.isAddingCurrentSelectionToVocabulary
+                                ? "正在查询词形…"
+                                : model.isCurrentSelectionInVocabulary
+                                ? "已加入生词本"
+                                : "加入生词本",
+                            systemImage: model.isAddingCurrentSelectionToVocabulary
+                                ? "hourglass"
+                                : model.isCurrentSelectionInVocabulary
+                                ? "bookmark.fill"
+                                : "bookmark"
+                        )
+                    }
+                    .disabled(
+                        model.isCurrentSelectionInVocabulary
+                            || model.isAddingCurrentSelectionToVocabulary
                     )
                 }
 
-                Divider()
+                // A comic's balloons stand on their own; there is no sentence
+                // running on to the next page.
+                if !model.isComicBook {
+                    Button {
+                        model.expandTranslationAcrossPage()
+                    } label: {
+                        Label(
+                            model.isExpandingCrossPageTranslation
+                                ? "正在扩展跨页句段…"
+                                : "扩展跨页句段",
+                            systemImage: "rectangle.split.2x1"
+                        )
+                    }
+                    .disabled(!model.canExpandTranslationAcrossPage)
+                }
             }
 
-            if model.canAnnotateCurrentSelection {
+            Section {
+                if !model.isComicSoundCard,
+                   model.translationState.request?.sourceLanguage == .japanese
+                    || model.translationState.request?.targetLanguage == .japanese
+                {
+                    Toggle("日语注音", isOn: $japaneseFuriganaEnabled)
+                        .accessibilityIdentifier("reader-furigana-toggle")
+                }
+
+                if case let .failure(failedRequest, _) = model.translationState {
+                    let options: [(LanguageCode, String)] = [
+                        (.japanese, "源语言：日语"),
+                        (.english, "源语言：英语"),
+                        (.simplifiedChinese, "源语言：简体中文")
+                    ]
+                    ForEach(options, id: \.0) { code, title in
+                        if code != failedRequest.sourceLanguage {
+                            Button {
+                                model.changeTranslationSource(code)
+                            } label: {
+                                Label(title, systemImage: "arrow.left.arrow.right")
+                            }
+                        }
+                    }
+
+                    Button {
+                        onOpenSettings()
+                    } label: {
+                        Label("翻译设置", systemImage: "gearshape")
+                    }
+                }
+
                 Button {
-                    if model.isCurrentSelectionAnnotated {
-                        model.editCurrentSelectionAnnotation()
-                    } else {
-                        model.addHighlightForCurrentSelection()
+                    model.retryTranslation()
+                } label: {
+                    Label("重新翻译", systemImage: "arrow.clockwise")
+                }
+                .disabled(!model.canRetryTranslation)
+            }
+        } label: {
+            ReaderCardIconLabel(systemImage: "ellipsis", size: 15, circle: 28)
+        }
+        .menuOrder(.fixed)
+        .accessibilityLabel("更多翻译操作")
+        .accessibilityIdentifier("translation-card-more")
+    }
+
+    /// A comic card's reading and what can be done about it (2.2.0, 2.2.3
+    /// §5.1, §6.6): 改字, 只读到部分 with the block's picture and 调整范围,
+    /// 让 AI 看图 and 这不是字.
+    @ViewBuilder
+    private func comicMenuSection(source: String) -> some View {
+        Section {
+            Text("原文：\(source)")
+
+            Button {
+                comicDraft = source
+                isCorrectingComic = true
+            } label: {
+                Label("改字", systemImage: "pencil")
+            }
+            .accessibilityHint("改正识别错的字，改好后重新翻译")
+
+            if model.comicCardIsPartial {
+                Text("只读到部分")
+
+                Button {
+                    if let image = model.comicCardBlockImage() {
+                        enlargedComicImage = ReaderComicBlockImage(image: image)
                     }
                 } label: {
-                    Label(
-                        model.isCurrentSelectionAnnotated ? "编辑划线与批注" : "划线",
-                        systemImage: model.isCurrentSelectionAnnotated
-                            ? "pencil.line"
-                            : "highlighter"
-                    )
+                    Label("查看这一块原图", systemImage: "photo")
                 }
 
                 Button {
-                    model.editCurrentSelectionAnnotation()
+                    model.armComicBoxSelection()
                 } label: {
-                    Label("添加笔记", systemImage: "note.text.badge.plus")
+                    Label("调整范围", systemImage: "crop")
                 }
+                .accessibilityHint("重新拖出一个框，只框住要翻的字")
             }
 
-            // The AI bar's 结构 does this while the bar shows (2.1.0 §4).
-            if !showsAIBar {
+            // Typed text (手输) has no block on the page to look at or mark.
+            if model.comicCardHasBlock {
                 Button {
-                    model.requestContextExplanation()
+                    model.askAIToReadComicBlock()
                 } label: {
-                    Label("AI 句子结构分析", systemImage: "text.line.magnify")
+                    Label("让 AI 看图", systemImage: "eye")
                 }
-            }
+                .disabled(model.currentComicVision?.phase == .loading)
+                .accessibilityHint("把这一块的图发给你设置的 AI 模型，让它读字并翻译")
 
-            Button {
-                model.requestContextExplanation(lensMode: .comprehension)
-            } label: {
-                Label("AI 阅读透镜", systemImage: "sparkle.magnifyingglass")
-            }
-
-            Button { model.openContextualLookupFromCard() } label: {
-                Label("语境查词 / 修改词语", systemImage: "character.book.closed")
-            }
-
-            if model.canAddCurrentSelectionToVocabulary {
-                Button {
-                    model.addCurrentSelectionToVocabulary()
+                Button(role: .destructive) {
+                    model.markComicBlockNotText()
                 } label: {
-                    Label(
-                        model.isAddingCurrentSelectionToVocabulary
-                            ? "正在查询词形…"
-                            : model.isCurrentSelectionInVocabulary
-                            ? "已加入生词本"
-                            : "加入生词本",
-                        systemImage: model.isAddingCurrentSelectionToVocabulary
-                            ? "hourglass"
-                            : model.isCurrentSelectionInVocabulary
-                            ? "bookmark.fill"
-                            : "bookmark"
-                    )
+                    Label("这不是字", systemImage: "xmark.circle")
                 }
-                .disabled(
-                    model.isCurrentSelectionInVocabulary
-                        || model.isAddingCurrentSelectionToVocabulary
-                )
+                .accessibilityHint("记住这里不是字，以后点到这里直接翻页；之后几秒内可以撤销")
             }
-
-            // A comic's balloons stand on their own; there is no sentence
-            // running on to the next page.
-            if !model.isComicBook {
-                Button {
-                    model.expandTranslationAcrossPage()
-                } label: {
-                    Label(
-                        model.isExpandingCrossPageTranslation
-                            ? "正在扩展跨页句段…"
-                            : "扩展跨页句段",
-                        systemImage: "rectangle.split.2x1"
-                    )
-                }
-                .disabled(!model.canExpandTranslationAcrossPage)
-            }
-
-            Divider()
-
-            if model.translationState.request?.sourceLanguage == .japanese
-                || model.translationState.request?.targetLanguage == .japanese {
-                Toggle("日语注音", isOn: $japaneseFuriganaEnabled)
-                    .accessibilityIdentifier("reader-furigana-toggle")
-            }
-
-            Button {
-                model.retryTranslation()
-            } label: {
-                Label("重新翻译", systemImage: "arrow.clockwise")
-            }
-            .disabled(!model.canRetryTranslation)
-        } label: {
-            ReaderCardIconLabel(systemImage: "ellipsis")
         }
-        .accessibilityLabel("更多翻译操作")
+    }
+
+    private static func menuSymbol(for action: AIReadingAction) -> String {
+        switch action {
+        case .structure: "text.line.magnify"
+        case .comprehension: "lightbulb"
+        case .reference: "arrow.uturn.left"
+        case .literal: "text.alignleft"
+        case .lookup: "character.book.closed"
+        case .followUp: "bubble.left.and.bubble.right"
+        }
     }
 
     private var isFailure: Bool {
@@ -1697,14 +1831,16 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
         return false
     }
 
-    /// The language direction, as the result reports it once it is in.
-    private var eyebrowText: String {
-        if model.currentComicSoundLookup != nil {
+    /// The language direction, as the result reports it once it is in: the
+    /// first line of the 更多 menu (自动识别 → … while the source language
+    /// is not known yet), as Android's.
+    private var eyebrowText: String? {
+        if model.isComicSoundCard {
             return "拟声词 · 词典"
         }
         switch model.translationState {
         case .idle:
-            return "译文"
+            return nil
         case let .loading(request):
             return directionText(from: request.sourceLanguage, to: request.targetLanguage)
         case let .success(_, result, _):
@@ -1714,54 +1850,20 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
         }
     }
 
-    private var eyebrowAccessibilityLabel: String {
-        switch model.translationState {
-        case let .loading(request):
-            return spokenDirection(from: request.sourceLanguage, to: request.targetLanguage)
-        case let .success(_, result, _):
-            return spokenDirection(from: result.sourceLanguage, to: result.targetLanguage)
-        case .idle, .failure:
-            return eyebrowText
-        }
-    }
-
     private func directionText(from source: LanguageCode?, to target: LanguageCode) -> String {
-        let from: String
-        if let source {
-            from = languageName(source)
-        } else {
-            from = "自动识别"
-        }
-        return "\(from) → \(languageName(target))"
-    }
-
-    private func spokenDirection(from source: LanguageCode?, to target: LanguageCode) -> String {
-        guard let source else { return "自动识别语言，译为\(target.displayName)" }
-        return "\(source.displayName)译为\(target.displayName)"
-    }
-
-    /// One character on the compact card, which can be 144pt wide.
-    private func languageName(_ language: LanguageCode) -> String {
-        guard usesCompactHeader else { return language.displayName }
-        switch language {
-        case .japanese: return "日"
-        case .english: return "英"
-        case .simplifiedChinese: return "中"
-        }
+        let from = source?.displayName ?? "自动识别"
+        return "\(from) → \(target.displayName)"
     }
 
     private var maximumContentHeight: CGFloat {
-        // The header (44) and the action row (44), or 12pt of breathing room
-        // without one, are outside the ScrollView. Reserve both so the last
-        // translated line never lands under them; a long card then fills
+        // The header (44) is outside the ScrollView; a long card then fills
         // `maximumCardHeight` exactly.
-        let reserved = Self.headerHeight + (showsActionRow ? Self.actionRowHeight : 12)
-        return max(maximumCardHeight - reserved, 54)
+        max(maximumCardHeight - Self.headerHeight, 54)
     }
 
     /// What the body shows. A streamed translation and its result are one
     /// text view, so the text does not cross-fade with itself when the
-    /// stream completes; the badge and the AI bar join it then.
+    /// stream completes.
     private enum BodyContent {
         case text(String, isStreaming: Bool)
         case invalid
@@ -1838,20 +1940,11 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
         )
     }
 
-    /// A comic's body (2.2.0): the reading with 改字, 这不是字 and 让 AI 看图
-    /// stays put while what is under it changes from status to translation,
-    /// so it does not fade out and in with each phase, and 改字's dialog and
-    /// what was typed in it survive the translation arriving. Row and phase
-    /// share one scroll view, as tall as both up to `maximumContentHeight`.
+    /// A comic's body (2.2.0): the phase in one scroll view measured whole,
+    /// and under it what 让 AI 看图 brought back, once asked for from 更多.
     private var comicTranslationBody: some View {
         measuredScrollView(identifier: comicScrollIdentifier) {
             VStack(alignment: .leading, spacing: 0) {
-                if model.translationState != .idle {
-                    ReaderComicSourceRow(model: model)
-                        .padding(.horizontal, 16)
-                        .padding(.top, 2)
-                        .padding(.bottom, 8)
-                }
                 // Old and new phase overlap while they cross-fade instead of
                 // stacking, so the card does not grow for the moment.
                 ZStack(alignment: .topLeading) {
@@ -1860,6 +1953,11 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
                         .transition(
                             .opacity.combined(with: .scale(scale: 0.985, anchor: .top))
                         )
+                }
+                if model.currentComicVision != nil {
+                    ReaderComicVisionAnswer(model: model)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 14)
                 }
             }
         }
@@ -1887,8 +1985,8 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
     }
 
     /// The scrolling part of the card, as tall as its content up to
-    /// `maximumContentHeight`. With a chip's result open it follows the
-    /// answer as it grows (2.1.0 §4, `scrollToCardAIBar`).
+    /// `maximumContentHeight`. With an AI answer open it follows the answer
+    /// as it grows (2.1.0 §4, `scrollToCardAIBar`).
     private func measuredScrollView<Content: View>(
         identifier: String,
         @ViewBuilder content: () -> Content
@@ -1935,8 +2033,8 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
                     scrollToCardAIBar(proxy, viewport: shownHeight)
                 }
             }
-            // The answer that grew the bar past the card was scrolled to
-            // with the bar's height before it grew: settle on its chips.
+            // The answer that grew past the card was scrolled to with its
+            // height before it grew: settle on its title.
             .onChange(of: cardAIBarHeight + Self.cardAIBarScrollMargin > shownHeight + 0.5) { _, isTaller in
                 guard isTaller, cardAIScrollToken != nil else { return }
                 withAnimation(reduceMotion ? nil : JerreaderMotion.stateChange) {
@@ -1948,18 +2046,18 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
 
     private static var cardAIBarScrollID: String { "card-ai-bar-scroll-anchor" }
 
-    /// The spacing above the AI bar, a view of its own the card scrolls to.
+    /// The spacing above the AI answer, a view of its own the card scrolls to.
     private static var cardAIBarTopScrollID: String { "card-ai-bar-top-scroll-anchor" }
 
-    /// The spacing above the AI bar, kept in view with its chips when the
-    /// card scrolls to them: more than a chip's 7 pt touch margin.
+    /// The spacing above the AI answer, kept in view with its title when
+    /// the card scrolls to it.
     private static var cardAIBarScrollMargin: CGFloat { 10 }
 
-    /// Where the card scrolls the AI bar (2.1.0 §4), as Android's: its end
-    /// at the bottom, so the answer stays in view as it is written, until
-    /// the bar is taller than the card. Then its chips stay at the top, under
-    /// the spacing above them, and the rest of the answer is a scroll away.
-    /// 追问 keeps its latest answer in view instead.
+    /// Where the card scrolls the AI answer (2.1.0 §4), as Android's: its
+    /// end at the bottom, so the answer stays in view as it is written,
+    /// until it is taller than the card. Then its title stays at the top,
+    /// under the spacing above it, and the rest is a scroll away. 追问
+    /// keeps its latest answer in view instead.
     private func scrollToCardAIBar(_ proxy: ScrollViewProxy, viewport: CGFloat) {
         if model.cardAI.selectedAction != .followUp,
            cardAIBarHeight + Self.cardAIBarScrollMargin > viewport + 0.5 {
@@ -1969,12 +2067,11 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
         }
     }
 
-    /// Changes when a chip opens, a question goes out, an answer grows or
-    /// completes, so the card keeps the end of the result area in view.
+    /// Changes when an answer opens, a question goes out, an answer grows or
+    /// completes, so the card keeps the end of the answer in view.
     private var cardAIScrollToken: String? {
         let cardAI = model.cardAI
-        guard showsAIBar,
-              cardAI.isShowing(card: model.cardAIKey),
+        guard showsCardAIResult,
               let selected = cardAI.selectedAction
         else { return nil }
         if selected == .followUp {
@@ -1985,37 +2082,16 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
         return "\(selected.rawValue)-\(phase?.text.count ?? 0)-\(phase?.isGenerating == true)"
     }
 
-    /// The lookup line of a one-word card, the translation, then (once it is
-    /// whole) the source badge and the AI bar (2.1.0 §4, §6, §8).
+    /// The translation, then (once it is whole) the answer of an AI action
+    /// chosen from 更多 (2.1.0 §4, 2.2.3).
     private func translationTextContent(_ text: String, isStreaming: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 10) {
-                if !isStreaming, let hint = model.currentLookupHint {
-                    Text(hint)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("lookup-count-hint")
-                }
+            translatedText(text)
 
-                translatedText(text)
-
-                if !isStreaming, let source = model.translationAnswerSource {
-                    ReaderAISourceBadge(
-                        source: source,
-                        onShowSource: { model.cardAI.presentedSource = $0 },
-                        identifier: "translation-source-badge"
-                    )
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                }
-            }
-
-            if !isStreaming, showsAIBar {
-                // The spacing above the bar, as a view of its own: a card
-                // scrolled to its chips scrolls to this, so they show whole,
-                // outline and touch area, instead of flush with its top edge.
-                // (scrollTo goes by the bar's own frame: padding the bar
-                // and taking it back left the chips flush all the same.)
+            if !isStreaming, showsCardAIResult {
+                // The spacing above the answer, as a view of its own: a card
+                // scrolled to the answer scrolls to this, so its title shows
+                // whole instead of flush with the card's top edge.
                 Color.clear
                     .frame(height: Self.cardAIBarScrollMargin)
                     .id(Self.cardAIBarTopScrollID)
@@ -2028,7 +2104,6 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16)
-        // The eyebrow above already gives the text its top margin.
         .padding(.top, 2)
         .padding(.bottom, 14)
     }
@@ -2036,24 +2111,24 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
     private func translatedText(_ text: String) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             if let lookup = model.currentComicSoundLookup {
-                ReaderComicSoundLookupView(lookup: lookup) {
-                    model.openContextualLookupFromCard()
-                }
+                ReaderComicSoundLookupView(lookup: lookup)
             } else {
-                if japaneseFuriganaEnabled,
-                   let request = model.translationState.request,
-                   request.sourceLanguage == .japanese {
-                    Text("原文注音").font(.caption).foregroundStyle(.secondary)
-                    JapaneseFuriganaText(text: request.sourceText)
-                        .accessibilityIdentifier("japanese-source-furigana")
-                    Divider()
-                }
                 if japaneseFuriganaEnabled,
                    model.translationState.request?.targetLanguage == .japanese {
                     JapaneseFuriganaText(text: text)
                 } else {
                     Text(text).font(.body).lineSpacing(5).textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
+                }
+                // 日语注音 from 更多: the original with its readings, under
+                // the translation (2.2.3: the translation comes first).
+                if japaneseFuriganaEnabled,
+                   let request = model.translationState.request,
+                   request.sourceLanguage == .japanese {
+                    Divider()
+                    Text("原文注音").font(.caption).foregroundStyle(.secondary)
+                    JapaneseFuriganaText(text: request.sourceText)
+                        .accessibilityIdentifier("japanese-source-furigana")
                 }
             }
         }
@@ -2062,32 +2137,29 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
     }
 
     private var invalidTranslationContent: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("译文内容为空，请重新翻译。")
+        VStack(alignment: .leading, spacing: 4) {
+            Text("译文内容为空。")
                 .font(.subheadline)
-            Button {
-                model.retryTranslation()
-            } label: {
-                JerreaderLabel(title: "重新翻译", icon: "arrow.clockwise", size: 14)
-            }
-            .buttonStyle(JerreaderTintedButtonStyle(height: 36))
-            .disabled(!model.canRetryTranslation)
+            Text(Self.moreMenuHint)
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16)
-        .padding(.top, 4)
+        .padding(.top, 2)
         .padding(.bottom, 14)
     }
 
+    /// Under an error or an empty translation: where 重新翻译 went.
+    private static var moreMenuHint: String { "可在左上角“更多”里重新翻译。" }
+
     private var statusContent: some View {
-        // A comic's reading row, which can be corrected while this shows,
-        // sits above it in `comicTranslationBody` (2.2.0).
         VStack(alignment: .leading, spacing: 10) {
             translationContent
         }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16)
-            .padding(.top, 4)
+            .padding(.top, 2)
             .padding(.bottom, 14)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -2117,30 +2189,23 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
         case .success:
             EmptyView()
         case let .failure(_, error):
-            VStack(alignment: .leading, spacing: 11) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text(error.message)
                     .font(.subheadline)
                     .fixedSize(horizontal: false, vertical: true)
-
                 if error.canRetry {
-                    Button {
-                        model.retryTranslation()
-                    } label: {
-                        JerreaderLabel(title: "重新翻译", icon: "arrow.clockwise", size: 14)
-                    }
-                    .buttonStyle(JerreaderTintedButtonStyle(height: 36))
-                    .disabled(!model.canRetryTranslation)
-                    .accessibilityHint(
-                        model.isTranslationRetryCoolingDown
-                            ? "刚刚已经发起请求，请稍候再试"
-                            : "重新请求当前选中的文字"
-                    )
+                    Text(Self.moreMenuHint)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
         }
     }
 
     private var loadingDetail: String {
+        if model.isComicSoundCard {
+            return "正在查询本地词典…"
+        }
         guard let provider = model.translationState.request?.provider else {
             return "正在准备翻译服务"
         }
@@ -2150,7 +2215,10 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
     }
 
     private var loadingTitle: String {
-        model.translationState.request?.provider == .apple
+        if model.isComicSoundCard {
+            return "正在查询词典…"
+        }
+        return model.translationState.request?.provider == .apple
             ? "正在准备 Apple 翻译…"
             : "正在翻译…"
     }

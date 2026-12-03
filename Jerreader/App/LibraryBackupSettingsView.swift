@@ -599,9 +599,10 @@ struct LibraryBackupSettingsView: View {
             let policyText = result.inheritedProfile == nil
                 ? ""
                 : " 备份计划（频率、保留、范围）已按这份备份继续。"
+            let comicText = result.comicStates.summary.map { " " + $0 } ?? ""
             message = BackupMessage(
                 title: "恢复完成",
-                body: restoredText + settingsText + policyText + folderText
+                body: restoredText + settingsText + policyText + comicText + folderText
             )
         } catch {
             message = BackupMessage(

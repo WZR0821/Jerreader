@@ -123,7 +123,7 @@ private fun QuickStartSection(modifier: Modifier = Modifier) {
         GuideStepRow(1, "导入书籍", "在“书架”右上角点“＋”，先选 EPUB、PDF、DOCX 或 TXT 格式，再选文件；导入完成后会直接打开。")
         GuideStepRow(2, "打开阅读", "轻点封面进入阅读器；应用会自动保存每本书的阅读位置和排版偏好。")
         GuideStepRow(3, "选择翻译", "在设置的“翻译与 AI”中选择“句子”或“段落”，再轻点正文即可一次翻译一个句子或段落；长按会启用系统选区，并可从菜单选择翻译、查词或划线。")
-        GuideStepRow(4, "保存学习内容", "查词卡片可直接收藏进生词本，译文卡片可收藏译文；两者统一放在“学习”栏。", showDivider = false)
+        GuideStepRow(4, "保存学习内容", "译文浮窗只显示译文：拖顶部横条移动，右上角关闭；收藏、朗读、加入生词本、AI 解读等都在左上角“更多”里。译文收藏与生词统一放在“学习”栏。", showDivider = false)
     }
 }
 
@@ -177,7 +177,13 @@ private fun ReadingSection(modifier: Modifier = Modifier) {
         GuideItem(
             "PDF 翻译",
             "开启轻点翻译后，直接轻点 PDF 句子即可翻译。双栏论文可在阅读设置开启“论文双栏模式”，自动点句、点段和文字识别会只读取点击的左栏或右栏；横跨整页的标题与图注仍按普通版式处理。",
-            JerreaderIcon.NOTE, GuideTint.reading, showDivider = false
+            JerreaderIcon.NOTE, GuideTint.reading
+        )
+        // 2.2.3 §6.6: the same wording as iOS AppGuideView.
+        GuideItem(
+            "漫画",
+            "支持 AZW3、MOBI、CBZ，以及一页一张图的 EPUB 和扫描版 PDF（导入时选“漫画”）。点对白、旁白或拟声词，就在本机识字并翻译；长按文字选一个词或一行，拖动两端调整范围；长按空白处可以拖出一个框。识别出的原文、改字、这不是字和让 AI 看图在译文浮窗左上角“更多”里。",
+            JerreaderIcon.PHOTO, GuideTint.reading, showDivider = false
         )
     }
 }
@@ -222,7 +228,7 @@ private fun FeatureSection(modifier: Modifier = Modifier) {
         )
         GuideItem(
             "AI 句子结构分析",
-            "译文卡片的“AI 解析”可分析句子主干、成分、从句或修饰关系，以及英语时态、日语助词和活用等语法点；需要先设置 AI 大模型或 AI 代理。",
+            "译文浮窗“更多 → AI 解读 → 句子结构”可分析句子主干、成分、从句或修饰关系，以及英语时态、日语助词和活用等语法点；需要先设置 AI 大模型或 AI 代理。",
             JerreaderIcon.SEARCH, GuideTint.models
         )
         GuideItem("学习内容导出", "在“学习”页选择 CSV、Markdown 或 Anki TSV，分享导出到其他应用。", JerreaderIcon.SHARE, GuideTint.learning)

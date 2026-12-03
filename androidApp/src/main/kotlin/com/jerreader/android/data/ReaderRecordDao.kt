@@ -26,6 +26,10 @@ interface ReaderRecordDao {
     @Query("DELETE FROM reading_bookmarks WHERE bookId = :bookId")
     suspend fun deleteBookmarksByBookId(bookId: String)
 
+    /** The book's bookmarks at once, for moving them onto a rebuilt comic (2.2.2). */
+    @Query("SELECT * FROM reading_bookmarks WHERE bookId = :bookId ORDER BY progress")
+    suspend fun bookmarksForBook(bookId: String): List<ReadingBookmarkEntity>
+
     @Query("SELECT * FROM reading_annotations WHERE bookId = :bookId ORDER BY progress")
     fun observeAnnotations(bookId: String): Flow<List<ReadingAnnotationEntity>>
 

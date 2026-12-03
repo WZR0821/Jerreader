@@ -10,10 +10,11 @@ struct OfflineDictionaryView: View {
     var body: some View {
         LearningPage {
             LearningHint(text: "基础词典已内置，无需下载。句段翻译语言包由 iOS 在首次使用时管理。")
+            bundledDictionaries
             LearningCard {
                 HStack(alignment: .center, spacing: JerreaderSpacing.sm) {
                     JerreaderIconTile(systemImage: "externaldrive", size: 40)
-                    Text("英语扩展词典").font(.headline)
+                    Text("完整英汉词库（可选下载）").font(.headline)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     LearningChip(
                         text: installed ? "已下载" : "未下载",
@@ -60,5 +61,53 @@ struct OfflineDictionaryView: View {
         .navigationTitle("离线资源")
         .task { installed = await OfflineDictionaryPackageStore.shared.installed() }
         .onDisappear { task?.cancel() }
+    }
+
+    /// 内置词典 (2.2.3): the two dictionaries inside the app. The ECDICT row
+    /// opens the project page, the JMdict row its licence; the texts match
+    /// Android word for word.
+    private var bundledDictionaries: some View {
+        LearningCard {
+            HStack(alignment: .center, spacing: JerreaderSpacing.sm) {
+                JerreaderIconTile(systemImage: "character.book.closed", size: 40)
+                Text(BundledDictionaryInfo.groupTitle).font(.headline)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Link(destination: BundledDictionaryInfo.englishProjectURL) {
+                bundledRow {
+                    Text(BundledDictionaryInfo.englishTitle).font(.subheadline.weight(.semibold))
+                }
+            }
+            .buttonStyle(JerreaderPressButtonStyle(pressedScale: 0.98))
+            Link(destination: BundledDictionaryInfo.japaneseLicenseURL) {
+                bundledRow {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(BundledDictionaryInfo.japaneseTitle).font(.subheadline.weight(.semibold))
+                        Text(BundledDictionaryInfo.japaneseAttribution).font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .buttonStyle(JerreaderPressButtonStyle(pressedScale: 0.98))
+        }
+    }
+
+    private func bundledRow<RowLabel: View>(@ViewBuilder _ label: () -> RowLabel) -> some View {
+        HStack(alignment: .center, spacing: JerreaderSpacing.sm) {
+            label()
+                .foregroundStyle(.primary)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            JerreaderSymbol(name: "chevron.forward", size: 13)
+                .foregroundStyle(.tertiary)
+        }
+        .padding(JerreaderSpacing.sm)
+        .frame(minHeight: 44)
+        .background(
+            JerreaderTheme.mutedSurface,
+            in: RoundedRectangle(cornerRadius: JerreaderRadius.control, style: .continuous)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: JerreaderRadius.control, style: .continuous))
     }
 }

@@ -1,10 +1,17 @@
 package com.jerreader.android.ui
 
 import android.content.Intent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -18,26 +25,34 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.jerreader.android.lexical.BundledEnglishDictionary
+import com.jerreader.android.lexical.BundledJapaneseDictionary
 import com.jerreader.android.lexical.JapaneseChineseLexicon
 import com.jerreader.android.lexical.OfflineDictionaryManifest
 import com.jerreader.android.lexical.OfflineDictionaryPackageStore
+import com.jerreader.shared.ui.JerreaderGlyph
 import com.jerreader.shared.ui.JerreaderIcon
 import com.jerreader.shared.ui.JerreaderIconTile
 import com.jerreader.shared.ui.JerreaderLearningChip
 import com.jerreader.shared.ui.JerreaderLearningType
+import com.jerreader.shared.ui.JerreaderRadius
 import com.jerreader.shared.ui.jerreaderPalette
+import com.jerreader.shared.ui.jerreaderPressScale
 import com.jerreader.shared.ui.plainSecondary
+import com.jerreader.shared.ui.plainTertiary
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
- * iOS `OfflineDictionaryView` (离线资源): the guidance, the sentence models,
- * then the English dictionary card (drive tile 40, headline, a jade 已下载 or
- * grey 未下载 chip; filled 下载 beside a destructive tinted 卸载) and the two
- * licence links.
+ * iOS `OfflineDictionaryView` (离线资源): the guidance, the bundled
+ * dictionaries (2.2.3), the sentence models, then the optional full English
+ * dictionary card (drive tile 40, headline, a jade 已下载 or grey 未下载 chip;
+ * filled 下载 beside a destructive tinted 卸载) and the two licence links.
  */
 @Composable
 fun OfflineDictionaryScreen(store: OfflineDictionaryPackageStore, models: com.jerreader.android.translation.LocalTranslationModels, modifier: Modifier = Modifier) {
@@ -50,11 +65,12 @@ fun OfflineDictionaryScreen(store: OfflineDictionaryPackageStore, models: com.je
     DisposableEffect(store) { onDispose { job?.cancel() } }
     LearningPage(modifier) {
         item { LearningHint("基础词典已内置，无需下载。句段翻译需先下载语言包。") }
+        item { BundledDictionariesCard() }
         item { LocalTranslationModelsSection(models) }
         item { LearningCard {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 JerreaderIconTile(JerreaderIcon.EXTERNAL_DRIVE, size = 40.dp)
-                Text("英语扩展词典", Modifier.weight(1f), style = JerreaderLearningType.headline)
+                Text("完整英汉词库（可选下载）", Modifier.weight(1f), style = JerreaderLearningType.headline)
                 JerreaderLearningChip(
                     text = if (status.installed) "已下载" else "未下载",
                     tint = if (status.installed) palette.jade else palette.secondaryText
@@ -87,4 +103,53 @@ fun OfflineDictionaryScreen(store: OfflineDictionaryPackageStore, models: com.je
             }
         } }
     }
+}
+
+/**
+ * 内置词典 (2.2.3), as iOS `bundledDictionaries`: the two SQLite
+ * dictionaries in the APK, word for word as on iOS, each on a muted 44-high
+ * row with a tertiary chevron. The ECDICT row opens the project page; the
+ * JMdict row, with its attribution, opens the CC BY-SA 4.0 licence.
+ */
+@Composable
+private fun BundledDictionariesCard() {
+    val context = LocalContext.current
+    LearningCard {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            JerreaderIconTile(JerreaderIcon.DICTIONARY, size = 40.dp)
+            Text("内置词典", Modifier.weight(1f), style = JerreaderLearningType.headline)
+        }
+        BundledDictionaryRow(BundledEnglishDictionary.TITLE, null) { context.openLink(BundledEnglishDictionary.SOURCE) }
+        BundledDictionaryRow(BundledJapaneseDictionary.TITLE, BundledJapaneseDictionary.ATTRIBUTION) {
+            context.openLink(BundledJapaneseDictionary.LICENSE)
+        }
+    }
+}
+
+@Composable
+private fun BundledDictionaryRow(title: String, detail: String?, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .jerreaderPressScale(interaction, pressedScale = 0.98f)
+            .background(jerreaderPalette.mutedSurface, RoundedCornerShape(JerreaderRadius.control))
+            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
+            .heightIn(min = 44.dp)
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title, style = JerreaderLearningType.subheadline.copy(fontWeight = FontWeight.SemiBold))
+            detail?.let {
+                Text(it, style = JerreaderLearningType.caption, color = MaterialTheme.colorScheme.plainSecondary)
+            }
+        }
+        JerreaderGlyph(JerreaderIcon.CHEVRON_FORWARD, MaterialTheme.colorScheme.plainTertiary, Modifier.size(13.dp))
+    }
+}
+
+private fun android.content.Context.openLink(url: String) {
+    runCatching { startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }
 }

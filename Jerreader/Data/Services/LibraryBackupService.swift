@@ -89,17 +89,22 @@ struct LibraryBackupRestoreResult: Equatable, Sendable {
     /// The regimen the archive carried, already written to `UserDefaults`.
     /// Nil for archives written before archives carried one.
     let inheritedProfile: LibraryBackupProfile?
+    /// What became of the comics' 改字, 误标 and directions (2.2.2); empty
+    /// for a backup without them.
+    let comicStates: ComicStateRestoreReport
 
     init(
         archive: LibraryBackupArchiveInfo,
         restored: LibraryBackupSummary,
         didRestoreSettings: Bool,
-        inheritedProfile: LibraryBackupProfile? = nil
+        inheritedProfile: LibraryBackupProfile? = nil,
+        comicStates: ComicStateRestoreReport = ComicStateRestoreReport()
     ) {
         self.archive = archive
         self.restored = restored
         self.didRestoreSettings = didRestoreSettings
         self.inheritedProfile = inheritedProfile
+        self.comicStates = comicStates
     }
 }
 
@@ -127,15 +132,20 @@ struct LibraryBackupService: @unchecked Sendable {
     /// The imported-library root, not the managed backup directory.
     private let rootDirectoryURL: URL?
     private let defaults: UserDefaults
+    /// Where the comics' learned states are read and merged (2.2.2); by
+    /// default the one beside the library.
+    private let injectedComicStates: ComicBookStateStore?
 
     private var fileManager: FileManager { .default }
 
     init(
         rootDirectoryURL: URL? = nil,
-        defaults: UserDefaults = .standard
+        defaults: UserDefaults = .standard,
+        comicStates: ComicBookStateStore? = nil
     ) {
         self.rootDirectoryURL = rootDirectoryURL
         self.defaults = defaults
+        self.injectedComicStates = comicStates
     }
 
     // MARK: - Export
@@ -160,6 +170,11 @@ struct LibraryBackupService: @unchecked Sendable {
         ] as? String ?? ""
         let appBuild = Bundle.main.infoDictionary?["CFBundleVersion"] as? String
         let profile = LibraryBackupPolicyStore.currentProfile(defaults: defaults)
+        let comicStates = Self.comicStateBackupData(
+            books: payload.records.books,
+            options: options,
+            store: comicStateStore()
+        )
 
         // Snapshot SwiftData on the main actor, then do hashing and archive I/O
         // on a utility task so a large library cannot freeze the interface or
@@ -173,9 +188,40 @@ struct LibraryBackupService: @unchecked Sendable {
                 defaults: exportedDefaults,
                 appVersion: appVersion,
                 appBuild: appBuild,
-                profile: profile
+                profile: profile,
+                comicStates: comicStates
             )
         }.value
+    }
+
+    /// The comics' learned states for the archive (2.2.2), with the
+    /// library or the reading records; nil when no book has any.
+    @MainActor
+    private static func comicStateBackupData(
+        books: [BackupBook],
+        options: LibraryBackupOptions,
+        store: ComicBookStateStore
+    ) -> Data? {
+        guard options.includes(.library) || options.includes(.reading) else { return nil }
+        let records = books.compactMap { book -> ComicStateBackupRecord? in
+            guard let state = store.backupState(for: book.id) else { return nil }
+            return ComicStateBackupRecord(
+                bookID: book.id.uuidString.lowercased(),
+                fingerprint: book.fileFingerprint,
+                sourceFingerprint: nil,
+                title: book.title,
+                state: state
+            )
+        }
+        guard !records.isEmpty else { return nil }
+        return try? ComicStateBackup.encode(records, exportedAt: Date())
+    }
+
+    @MainActor
+    private func comicStateStore() -> ComicBookStateStore {
+        if let injectedComicStates { return injectedComicStates }
+        if let rootDirectoryURL { return ComicBookStateStore(rootDirectoryURL: rootDirectoryURL) }
+        return .shared
     }
 
     private func exportPayload(
@@ -186,7 +232,8 @@ struct LibraryBackupService: @unchecked Sendable {
         defaults: [String: BackupDefaultValue]?,
         appVersion: String,
         appBuild: String?,
-        profile: LibraryBackupProfile?
+        profile: LibraryBackupProfile?,
+        comicStates: Data?
     ) async throws -> LibraryBackupArchiveInfo {
         var payload = originalPayload
         if options.includes(.library) {
@@ -254,6 +301,11 @@ struct LibraryBackupService: @unchecked Sendable {
             try await add(data: encoder.encode(payload.records), at: Self.recordsPath, to: archive)
             if let defaults {
                 try await add(data: encoder.encode(defaults), at: Self.defaultsPath, to: archive)
+            }
+            // Its own versioned entry: older builds skip it, and a newer
+            // one restores a backup without it as before.
+            if let comicStates {
+                try await add(data: comicStates, at: ComicStateBackup.entryPath, to: archive)
             }
             if options.includes(.library) {
                 for book in payload.records.books {
@@ -486,6 +538,14 @@ struct LibraryBackupService: @unchecked Sendable {
             )
             try context.save()
 
+            // After the books are in, so each record finds its book; a bad
+            // record is reported and skipped, never failing the restore.
+            let comicStates = await restoreComicStates(
+                from: inspected.archive,
+                archiveBooks: records.books,
+                context: context
+            )
+
             let didRestoreSettings = restoredDefaults != nil
             if let values = restoredDefaults {
                 Self.restoreDefaults(values, defaults: defaults)
@@ -517,7 +577,8 @@ struct LibraryBackupService: @unchecked Sendable {
                 archive: info,
                 restored: restored,
                 didRestoreSettings: didRestoreSettings,
-                inheritedProfile: inheritedProfile
+                inheritedProfile: inheritedProfile,
+                comicStates: comicStates
             )
         } catch let error as LibraryBackupError {
             context.rollback()
@@ -531,6 +592,48 @@ struct LibraryBackupService: @unchecked Sendable {
                 try? fileManager.removeItem(at: url)
             }
             throw LibraryBackupError.storageUnavailable
+        }
+    }
+
+    /// Merges the archive's comic records into the books they belong to,
+    /// found by content fingerprint (so a book restored under a new ID, or
+    /// one already here, gets its own records and a namesake does not).
+    @MainActor
+    private func restoreComicStates(
+        from archive: Archive,
+        archiveBooks: [BackupBook],
+        context: ModelContext
+    ) async -> ComicStateRestoreReport {
+        guard (try? await archive.get(ComicStateBackup.entryPath)) != nil else {
+            return ComicStateRestoreReport()
+        }
+        let payload: Data
+        do {
+            payload = try await data(
+                at: ComicStateBackup.entryPath,
+                in: archive,
+                maximumBytes: Self.maximumMetadataBytes
+            )
+        } catch {
+            return ComicStateRestoreReport(present: true, skipped: ["漫画记录无法读取"])
+        }
+        let decoded = ComicStateBackup.decode(payload)
+        var localByFingerprint: [String: UUID] = [:]
+        for book in (try? context.fetch(FetchDescriptor<BookRecord>())) ?? []
+        where localByFingerprint[book.fileFingerprint] == nil {
+            localByFingerprint[book.fileFingerprint] = book.id
+        }
+        var archiveFingerprints: [String: String] = [:]
+        for book in archiveBooks {
+            archiveFingerprints[book.id.uuidString.lowercased()] = book.fileFingerprint
+        }
+        return ComicStateBackup.restore(
+            decoded,
+            archiveFingerprints: archiveFingerprints,
+            into: comicStateStore()
+        ) { record in
+            localByFingerprint[record.fingerprint]
+                ?? record.sourceFingerprint.flatMap { localByFingerprint[$0] }
         }
     }
 

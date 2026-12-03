@@ -1010,7 +1010,7 @@ struct TranslationSettingsDetailView: View {
     @Binding var quickSentenceEnabled: Bool
     @Binding var disablesTapPageTurnsDuringQuickTranslation: Bool
     let showsQuickSentenceToggle: Bool
-    /// The reader's own 翻译与 AI also has 翻译卡片显示 AI 按钮 (2.1.0 §7).
+    /// No longer shows anything (2.2.3: the AI actions are in the card's 更多).
     var showsAIActionBarToggle = false
 
     var body: some View {
@@ -1091,9 +1091,9 @@ struct TranslationPreferencesSection: View {
     @Binding var quickSentenceEnabled: Bool
     @Binding var disablesTapPageTurnsDuringQuickTranslation: Bool
     let showsQuickSentenceToggle: Bool
+    /// Kept for callers; since 2.2.3 the card's AI actions are always in its
+    /// 更多 menu, so there is no 翻译卡片显示 AI 按钮 to show.
     var showsAIActionBarToggle = false
-    @AppStorage(ReaderInterfaceDefaults.aiActionBarHiddenKey)
-    private var aiActionBarHidden = false
     @State private var connectionTestState: TranslationConnectionTestState = .idle
     @State private var connectionTestTask: Task<Void, Never>?
 
@@ -1175,17 +1175,6 @@ struct TranslationPreferencesSection: View {
             Text(settings.displayMode.detail)
                 .font(.caption)
                 .foregroundStyle(.secondary)
-
-            if showsAIActionBarToggle {
-                Toggle(
-                    "翻译卡片显示 AI 按钮",
-                    isOn: Binding(
-                        get: { !aiActionBarHidden },
-                        set: { aiActionBarHidden = !$0 }
-                    )
-                )
-                .accessibilityIdentifier("reader-ai-action-bar-toggle")
-            }
 
             Toggle("翻译完成时触感反馈", isOn: $settings.translationHapticsEnabled)
 

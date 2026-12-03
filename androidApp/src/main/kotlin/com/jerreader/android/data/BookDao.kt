@@ -87,6 +87,34 @@ interface BookDao {
     @Query("UPDATE books SET sourceFormat = :sourceFormat WHERE id = :id")
     suspend fun updateSourceFormat(id: String, sourceFormat: String)
 
+    /**
+     * Switches a comic to a rebuilt copy of its pages (2.2.2, 从原 EPUB 重新生成)
+     * with its reading position moved onto it. Changes nothing, and returns
+     * 0, unless the book still reads [expectedPublicationFileName].
+     */
+    @Query(
+        """
+        UPDATE books SET
+            publicationFileName = :publicationFileName,
+            fingerprint = :fingerprint,
+            fileSize = :fileSize,
+            publicationLastModified = :publicationLastModified,
+            locatorJson = :locatorJson,
+            lastReadProgress = :progress
+        WHERE id = :id AND publicationFileName = :expectedPublicationFileName
+        """
+    )
+    suspend fun replacePublication(
+        id: String,
+        expectedPublicationFileName: String,
+        publicationFileName: String,
+        fingerprint: String,
+        fileSize: Long,
+        publicationLastModified: Long,
+        locatorJson: String?,
+        progress: Double
+    ): Int
+
     // Backup reads and writes the whole table at once. Restoring ignores rows
     // that already exist so re-running a restore cannot duplicate a book.
     @Query("SELECT * FROM books")

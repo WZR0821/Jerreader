@@ -235,11 +235,16 @@ class LearningUiParityTest {
             waitForFolderPicker(); back(); waitFor("备份中心"); back()
             tap("操作指南"); waitFor("快速开始"); waitFor("学习"); capture("android-settings-guide"); back()
             tap("翻译与 AI"); waitFor("翻译服务"); capture("android-settings-translation"); reveal("离线资源"); tap("离线资源")
-            waitFor("英语扩展词典"); waitFor("中日句段翻译"); waitFor("下载"); waitFor("卸载")
+            // 2.2.3: the bundled ECDICT and JMdict lead the page; the full
+            // ECDICT download now follows the sentence models further down.
+            waitFor("内置词典"); waitFor("英汉词典：ECDICT 常用词 58,249 条 · MIT")
+            waitFor("日汉 / 日英词典：JMdict 常用词 22,671 条 · CC BY-SA 4.0")
             check(find("来源与许可") == null)
             check(find("仅使用 Wi-Fi 下载") == null)
             check(find("查词") == null)
             capture("android-offline-resources")
+            reveal("中日句段翻译"); reveal("完整英汉词库（可选下载）"); reveal("卸载"); waitFor("下载")
+            capture("android-offline-resources-lower")
             back(); back(); reveal("Jerry Wong"); capture("android-about")
             tap("学习"); waitFor("practice draft")
             tap("生词本"); tap("翻译"); waitFor("practice draft"); capture("android-draft-restored")
@@ -335,7 +340,8 @@ class LearningUiParityTest {
     @Test fun japaneseAndChineseLookupWorkWithoutNetwork() {
         launch(empty = true).use {
             tap("自动识别"); tap("日语"); tap("词语"); setInput("食べる"); tap("翻译", last = true)
-            waitFor("吃")
+            // 2.2.3: the bundled JMdict answers first, one sense a line.
+            waitFor("吃；食用（to eat）")
             // The dictionary entry takes the spare height; 清空 and 翻译 must
             // stay in the input area all the same.
             waitFor("清空"); capture("android-japanese-offline-result")
@@ -350,7 +356,8 @@ class LearningUiParityTest {
     @Test fun bundledDictionaryFindsNonCoreWordsAndHandlesMisses() {
         launch(empty = true).use {
             tap("词语"); tap("自动识别"); tap("日语")
-            setInput("曖昧"); tap("翻译", last = true); waitFor("含糊，模糊"); waitFor("清空")
+            // 2.2.3: JMdict, ahead of the Wiktionary lexicon, has this word.
+            setInput("曖昧"); tap("翻译", last = true); waitFor("含糊；模糊不清（vague; ambiguous; unclear）"); waitFor("清空")
             capture("android-dictionary-japanese")
         }
     }

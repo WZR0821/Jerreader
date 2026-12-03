@@ -3,120 +3,71 @@ package com.jerreader.shared.ui
 import androidx.compose.ui.unit.dp
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * The header lays itself out by arithmetic rather than letting the row
- * negotiate, so the arithmetic has to be right on its own. The invariant
- * throughout: whatever the header decides to show must sum to no more than the
- * card is wide, and the drag handle must never be squeezed below a real touch
- * target while a droppable title is still on screen.
+ * The 2.2.3 header: 更多 on the left, 关闭 on the right, a centred grabber
+ * between them. The header places its pieces by these numbers, so they have
+ * to hold on their own: the buttons are real touch targets, they never meet,
+ * and on every card from the narrowest up the grabber stays clear of both
+ * with a drag zone around it.
  */
 class TranslationCardHeaderMetricsTests {
 
     private val metrics = TranslationCardHeaderMetrics
 
-    /** Phone portrait through tablet, at 0.5dp resolution. */
-    private val cardWidths: List<Int> = (280..1200).toList()
-
-    /** Two fixed buttons ("…" and close), optionally the favourite star. */
-    private val buttonCounts = listOf(2, 3)
+    /** The side card beside a vertical column through a tablet's top banner. */
+    private val cardWidths: List<Int> = (metrics.narrowestCard.value.toInt()..1200).toList()
 
     @Test
-    fun trailingWidthCountsGapsNotEdges() {
-        assertEquals(0.dp, metrics.trailingWidth(0))
-        assertEquals(metrics.buttonWidth, metrics.trailingWidth(1))
-        assertEquals(
-            metrics.buttonWidth * 3 + metrics.buttonSpacing * 2,
-            metrics.trailingWidth(3)
-        )
+    fun theButtonsAreRealTouchTargets() {
+        assertTrue(metrics.buttonHitSize >= 44.dp)
+        assertTrue(metrics.height >= metrics.buttonHitSize, "the header must hold a whole target")
+        assertTrue(metrics.buttonCircle < metrics.buttonHitSize)
+        assertTrue(metrics.buttonGlyph < metrics.buttonCircle)
     }
 
     @Test
-    fun trailingWidthTreatsNegativeCountsAsEmpty() {
-        assertEquals(0.dp, metrics.trailingWidth(-2))
+    fun theButtonsNeverMeet() {
+        for (width in cardWidths) {
+            assertTrue(metrics.dragSpan(width.dp) > 0.dp, "cardWidth=$width")
+        }
     }
 
     @Test
-    fun showingTheTitleAlwaysLeavesARealHandle() {
+    fun theGrabberClearsBothButtonsOnEveryCard() {
         var checked = 0
         for (width in cardWidths) {
-            for (count in buttonCounts) {
-                if (!metrics.fitsTitle(width.dp, count)) continue
-                val handle = metrics.flexibleWidth(width.dp, count) -
-                    metrics.titleWidth - metrics.spacing
-                assertTrue(
-                    handle >= metrics.handleSlotMinimum,
-                    "cardWidth=$width buttons=$count handle=$handle"
-                )
-                checked += 1
-            }
+            assertTrue(
+                metrics.grabberClearsButtons(width.dp, gap = 8.dp),
+                "cardWidth=$width dragSpan=${metrics.dragSpan(width.dp)}"
+            )
+            checked += 1
         }
-        assertTrue(checked > 1_000, "swept only $checked combinations")
+        assertTrue(checked > 1_000, "swept only $checked widths")
+    }
+
+    /** The narrowest card is the one that decides: 144 − 2×2 − 2×44 = 52 for a 36 grabber. */
+    @Test
+    fun theNarrowestCardStillLeavesADragZone() {
+        assertEquals(52.dp, metrics.dragSpan(metrics.narrowestCard))
+        assertTrue(metrics.grabberClearsButtons(metrics.narrowestCard))
     }
 
     @Test
-    fun theRowNeverOverflowsTheCard() {
-        for (width in cardWidths) {
-            for (count in buttonCounts) {
-                val flexible = metrics.flexibleWidth(width.dp, count)
-                val content = if (metrics.fitsTitle(width.dp, count)) {
-                    // Title, then whatever is left goes to the handle.
-                    metrics.titleWidth + metrics.spacing +
-                        (flexible - metrics.titleWidth - metrics.spacing)
-                } else {
-                    // No title: the handle takes the flexible space, which the
-                    // row clamps at zero when there is none to give.
-                    if (flexible > 0.dp) flexible else 0.dp
-                }
-                val total = metrics.horizontalPadding * 2 + content +
-                    metrics.spacing + metrics.trailingWidth(count)
-                val floor = metrics.horizontalPadding * 2 + metrics.spacing +
-                    metrics.trailingWidth(count)
-                assertTrue(
-                    total <= maxOf(width.dp, floor) + 0.001.dp,
-                    "cardWidth=$width buttons=$count total=$total"
-                )
-            }
-        }
-    }
-
-    /**
-     * The narrow case the report was about: a small dialog must give up the
-     * title rather than draw the handle underneath the "…" button.
-     */
-    @Test
-    fun aNarrowCardDropsTheTitleInsteadOfTheHandle() {
-        assertFalse(metrics.fitsTitle(200.dp, 3), "a 200dp card cannot seat title and handle")
-        assertFalse(metrics.fitsTitle(200.dp, 2))
-    }
-
-    /** A comfortable card keeps everything, star included. */
-    @Test
-    fun aFullWidthPhoneCardKeepsTitleAndStar() {
-        assertTrue(metrics.fitsTitle(390.dp, 3), "a 390dp card should seat the whole header")
-    }
-
-    /**
-     * Folding the star is only worth doing when it actually buys the title;
-     * otherwise the header would lose a button for nothing.
-     */
-    @Test
-    fun droppingTheStarOnlyEverHelps() {
-        for (width in cardWidths) {
-            if (metrics.fitsTitle(width.dp, 3)) {
-                assertTrue(
-                    metrics.fitsTitle(width.dp, 2),
-                    "cardWidth=$width: fewer buttons must never fit less"
-                )
-            }
+    fun theDragZoneGrowsWithTheCard() {
+        for ((narrower, wider) in cardWidths.zipWithNext()) {
+            assertTrue(metrics.dragSpan(wider.dp) > metrics.dragSpan(narrower.dp), "cardWidth=$narrower→$wider")
         }
     }
 
     @Test
-    fun theHandleMinimumIsARealTouchTarget() {
-        assertTrue(metrics.handleSlotMinimum >= 44.dp)
-        assertTrue(metrics.titleWidth > 0.dp)
+    fun theGrabberIsAPillThatShowsOnBothPapers() {
+        assertEquals(36.dp, metrics.grabberWidth)
+        assertEquals(5.dp, metrics.grabberHeight)
+        assertTrue(metrics.grabberHeight < metrics.height)
+        assertTrue(metrics.GRABBER_LIGHT_ALPHA > 0f && metrics.GRABBER_LIGHT_ALPHA < 1f)
+        assertTrue(metrics.GRABBER_DARK_ALPHA > metrics.GRABBER_LIGHT_ALPHA && metrics.GRABBER_DARK_ALPHA < 1f)
+        assertTrue(metrics.BUTTON_PRESSED_WASH_ALPHA > metrics.BUTTON_WASH_ALPHA)
     }
 }

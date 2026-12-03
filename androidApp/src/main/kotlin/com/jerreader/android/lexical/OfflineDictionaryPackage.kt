@@ -130,7 +130,18 @@ object DictionaryPackageValidation {
 
 data class OfflinePackageStatus(val installed: Boolean, val busy: Boolean = false, val message: String? = null)
 
-class OfflineDictionaryPackageStore(context: Context) : LexicalLookupService {
+/**
+ * The device's dictionaries in lookup order (2.2.3). English: the bundled
+ * ECDICT common words ([bundled]), the downloaded full ECDICT package, then
+ * the basic `en-zh-basic.tsv` list. Japanese: the bundled JMdict common words,
+ * then the Wiktionary lexicon. Nothing here reaches the network; a miss throws
+ * [LexicalLookupFailure.ResultNotFound] for the caller's next step.
+ */
+class OfflineDictionaryPackageStore(
+    context: Context,
+    /** ECDICT and JMdict from the APK; null leaves that layer out. */
+    private val bundled: BundledDictionaryStore? = BundledDictionaryStore.get(context)
+) : LexicalLookupService {
     val englishChinese by lazy { EnglishChineseLexicon(context.assets.open("en-zh-basic.tsv")
         .bufferedReader(Charsets.UTF_8).use { it.readText() }) }
     val englishChineseNotice by lazy { context.assets.open("en-zh-NOTICE.txt").bufferedReader(Charsets.UTF_8).use { it.readText() } }
@@ -198,13 +209,27 @@ class OfflineDictionaryPackageStore(context: Context) : LexicalLookupService {
         } finally { installing.set(false) }
     }
 
+    private fun japaneseLemmaCandidates(word: String, candidates: List<String>): List<String> {
+        val analysis = com.jerreader.shared.lexical.WordMorphologyAnalyzer(
+            com.jerreader.android.reader.AndroidWordBoundaryTokenizer()).analyze(
+            com.jerreader.shared.lexical.WordAnalysisRequest(word, languageHint = LanguageCode.JAPANESE,
+                source = com.jerreader.shared.lexical.WordSelectionSource.NATIVE_SELECTION))
+        return candidates + analysis?.lemmaCandidates.orEmpty()
+    }
+
+    /**
+     * The bundled JMdict alone, as iOS `OfflineFirstLexicalLookupService.bundledExplanation`:
+     * 语境查词 asks it before the small lexicon, whose entries stay as 更换词条 choices (2.2.3).
+     */
+    suspend fun bundledJapanese(word: String, sentenceContext: String?): WordExplanation? = withContext(Dispatchers.IO) {
+        bundled?.lookupJapanese(word, sentenceContext, japaneseLemmaCandidates(word, emptyList()))
+    }
+
     override suspend fun lookup(word: String, sentenceContext: String?, language: LanguageCode, candidates: List<String>): WordExplanation = withContext(Dispatchers.IO) {
         if (language == LanguageCode.JAPANESE) {
-            val analysis = com.jerreader.shared.lexical.WordMorphologyAnalyzer(
-                com.jerreader.android.reader.AndroidWordBoundaryTokenizer()).analyze(
-                com.jerreader.shared.lexical.WordAnalysisRequest(word, languageHint = language,
-                    source = com.jerreader.shared.lexical.WordSelectionSource.NATIVE_SELECTION))
-            val entry = japaneseChinese.japanese(word, candidates + analysis?.lemmaCandidates.orEmpty())
+            val lemmaCandidates = japaneseLemmaCandidates(word, candidates)
+            bundled?.lookupJapanese(word, sentenceContext, lemmaCandidates)?.let { return@withContext it }
+            val entry = japaneseChinese.japanese(word, lemmaCandidates)
                 ?: throw LexicalLookupFailure.ResultNotFound
             return@withContext WordExplanation(word, entry.term, entry.reading, language,
                 entry.partOfSpeech, listOf(entry.definition),
@@ -212,6 +237,7 @@ class OfflineDictionaryPackageStore(context: Context) : LexicalLookupService {
                 sentenceContext = sentenceContext, providerIdentifier = "ja-zh-bundled-" + JapaneseChineseLexicon.VERSION)
         }
         if (language != LanguageCode.ENGLISH) throw LexicalLookupFailure.ResultNotFound
+        bundled?.lookupEnglish(word, sentenceContext)?.let { return@withContext it }
         val core = englishChinese.lookup(word, sentenceContext, candidates)
         if (!index.isFile) return@withContext core ?: throw LexicalLookupFailure.ResultNotFound
         val result = try {

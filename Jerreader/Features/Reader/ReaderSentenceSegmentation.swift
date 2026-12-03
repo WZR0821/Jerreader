@@ -1445,7 +1445,7 @@ enum ReaderWordSegmenter {
                 break
             }
         }
-        var lower = tokens[first].lowerBound
+        let lower = tokens[first].lowerBound
         var upper = tokens[last].upperBound
         // Preserve trailing period for multi-part abbreviations like "U.S."
         if first != last,

@@ -126,7 +126,9 @@ fun ContextualLookupSheet(
     onAnalysis: suspend (WordLookupEntity, ContextExplanationResult) -> Boolean,
     onFavorite: suspend (WordLookupEntity, Boolean) -> Boolean,
     onDismiss: () -> Unit,
-    speech: com.jerreader.android.speech.AndroidSpeechService? = null
+    speech: com.jerreader.android.speech.AndroidSpeechService? = null,
+    /** The bundled JMdict, asked first for Japanese as on iOS `LookupView` (2.2.3). */
+    bundledJapanese: (suspend (word: String, context: String?) -> WordExplanation?)? = null
 ) {
     val scope = rememberCoroutineScope()
     val lookupSession = remember(scope) { TranslationToolSession(scope) }
@@ -170,11 +172,19 @@ fun ContextualLookupSheet(
                 val matches = withContext(Dispatchers.Default) { local?.matches(word).orEmpty() }
                 ensureActive()
                 if (revision != token) return@launch
+                // The bundled JMdict answers first (2.2.3), as on iOS; the
+                // lexicon's entries stay as 更换词条 choices. A chosen entry skips it.
+                val bundled = if (chosen == null && direction == LanguageCode.JAPANESE) {
+                    bundledJapanese?.invoke(word, input.context)
+                } else null
+                ensureActive()
+                if (revision != token) return@launch
                 choices = matches.takeIf { it.size > 1 }.orEmpty()
-                if (chosen == null && matches.map { it.term to it.reading }.distinct().size > 1) return@launch
+                if (bundled == null && chosen == null && matches.map { it.term to it.reading }.distinct().size > 1) return@launch
                 if (chosen != null && chosen !in matches) { status = "选词已变化，请重新查询。"; return@launch }
                 val entry = chosen ?: matches.firstOrNull()
-                val value = if (entry != null) WordExplanation(word, entry.term, entry.reading, direction,
+                val value = if (bundled != null) bundled
+                else if (entry != null) WordExplanation(word, entry.term, entry.reading, direction,
                     entry.partOfSpeech, listOf(entry.definition), inflectionNote = local?.inflectionNote(word, entry),
                     usageNote = entry.attribution + " · 离线释义", sentenceContext = input.context,
                     providerIdentifier = "ja-zh-bundled-" + JapaneseChineseLexicon.VERSION)
@@ -367,8 +377,11 @@ fun ContextualLookupSheet(
                                 lookupCount = saved?.lookupCount,
                                 canChangeSense = choices.isNotEmpty(),
                                 favoriteEnabled = !loading && !analyzing,
-                                isSpeaking = isSpeaking && speakingText == value.surfaceForm.trim(),
-                                onSpeak = speech?.let { { toggleSpeak(value) } },
+                                isSpeaking = com.jerreader.android.speech.SpeechFeatureAvailability.IS_ENABLED &&
+                                    isSpeaking && speakingText == value.surfaceForm.trim(),
+                                onSpeak = speech?.takeIf {
+                                    com.jerreader.android.speech.SpeechFeatureAvailability.IS_ENABLED
+                                }?.let { { toggleSpeak(value) } },
                                 onChangeSense = ::changeSense,
                                 onCopy = { copyEntry(value) },
                                 onToggleFavorite = { toggleFavorite(value) }

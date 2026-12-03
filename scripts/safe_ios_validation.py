@@ -677,6 +677,9 @@ class Supervisor:
             ("learning-features", ["WordReviewState", "SentencePractice", "ReadingActivity"], "test_learning_features"),
             ("offline-dictionary", ["OfflineDictionaryPackage"], "test_offline_dictionary"),
             ("japanese-chinese-lexicon", ["JapaneseChineseLexicon"], "test_japanese_chinese_lexicon"),
+            # The bundled ECDICT and JMdict files in shared/dictionaries/ (2.2.3),
+            # the same cases as Android's bundled dictionary test.
+            ("bundled-dictionary", ["BundledDictionary"], "test_bundled_dictionary"),
         ]
         suites = [(name, [learning + source + ".swift" for source in sources], harness)
                   for name, sources, harness in suites]
@@ -700,6 +703,12 @@ class Supervisor:
         suites.append(("manga-text", ["Jerreader/Features/Reader/MangaTextGeometry.swift",
                                       "Jerreader/Features/Reader/MangaTextPolicy.swift",
                                       "Jerreader/Data/Services/MobiComicExtractor.swift"], "test_manga_text"))
+        # The comic reader on drawn pages with a scripted recognizer (2.2.3): the
+        # fullest crop, line-by-line reading, partial readings, the window read
+        # before a page is analysed, and word/line selection.
+        suites.append(("manga-reader", ["Jerreader/Features/Reader/MangaTextGeometry.swift",
+                                        "Jerreader/Features/Reader/MangaTextPolicy.swift",
+                                        "Jerreader/Features/Reader/MangaTextReader.swift"], "test_manga_reader"))
         # Ruby-aware selection tiles: the reader's JavaScript runs in JavaScriptCore
         # against shared/parity/selection_tiles.json, the same cases as Android.
         suites.append(("selection-tiles", ["Jerreader/Features/Reader/ReaderSelectionTileScript.swift"],

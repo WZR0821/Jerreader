@@ -139,6 +139,18 @@ enum MangaTextPolicy {
     /// gives no confidence, so the string itself is judged.
     /// - Parameter freeText: outside a balloon, where a lone letter or digit
     ///   is almost always a misread shape.
+    /// How much of a block a reading covers: its characters (spaces left
+    /// out) over the count the block's lines suggest, at most 1 (2.2.3).
+    /// Below `partialReading` another crop is tried, and a dragged box still
+    /// below it after every try is shown as read only in part.
+    static func completeness(_ text: String, expected: Int) -> Double {
+        guard expected > 0 else { return 1 }
+        let read = text.unicodeScalars.filter { !CharacterSet.whitespacesAndNewlines.contains($0) }.count
+        return min(1, Double(read) / Double(expected))
+    }
+
+    static let partialReading = 0.6
+
     static func isPlausible(
         _ text: String,
         freeText: Bool,

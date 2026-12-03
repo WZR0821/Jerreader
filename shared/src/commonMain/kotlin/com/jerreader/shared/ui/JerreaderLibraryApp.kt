@@ -147,7 +147,13 @@ fun JerreaderLibraryApp(
     coverContent: (@Composable (LibraryBook) -> Unit)? = null,
     bottomBar: @Composable () -> Unit = {},
     /** 本章还剩约 N 分钟 on the 继续阅读 card (2.1.0 §9); null for no line. */
-    chapterEstimate: ((LibraryBook) -> String?)? = null
+    chapterEstimate: ((LibraryBook) -> String?)? = null,
+    /**
+     * 从原 EPUB 重新生成 (2.2.2): offered in the menu of each book
+     * [canRegenerateComic] accepts; null hides it everywhere.
+     */
+    onRegenerateComic: ((String) -> Unit)? = null,
+    canRegenerateComic: (LibraryBook) -> Boolean = { false }
 ) {
     var pendingDeletion by remember { mutableStateOf<LibraryBook?>(null) }
     var editingBook by remember { mutableStateOf<LibraryBook?>(null) }
@@ -433,7 +439,10 @@ fun JerreaderLibraryApp(
                                         // iOS: 24 between rows, outside the tile's own reveal.
                                         .padding(bottom = JerreaderSpacing.xl)
                                         .libraryShelfReveal(order = index + 4, isEnabled = isShelfRevealOpen),
-                                    coverContent = coverContent
+                                    coverContent = coverContent,
+                                    onRegenerateComic = onRegenerateComic
+                                        ?.takeIf { canRegenerateComic(book) }
+                                        ?.let { regenerate -> { regenerate(book.id) } }
                                 )
                             }
                         }

@@ -1,5 +1,6 @@
 import CoreGraphics
 import ImageIO
+import OSLog
 import UIKit
 @preconcurrency import ReadiumShared
 
@@ -129,13 +130,18 @@ final class ComicPDFPageSource: ComicPageSource {
 /// Draws the block being translated, the balloons the scan found and the
 /// box being dragged, in unit coordinates of the page. Never takes touches.
 final class ComicOverlayView: UIView {
-    var highlight: CGRect? { didSet { setNeedsLayout() } }
+    /// The text on the card: each of its lines, or its glyph box (2.2.3:
+    /// the lines, not the whole balloon, so the drawing beside stays clear).
+    var highlights: [CGRect] = [] { didSet { setNeedsLayout() } }
+    /// Where a tap is being read, before there is any text (2.2.3 §4).
+    var preview: [CGRect] = [] { didSet { setNeedsLayout() } }
     var markers: [CGRect] = [] { didSet { setNeedsLayout() } }
     var selection: CGRect? { didSet { setNeedsLayout() } }
     var zoomScale: CGFloat = 1 { didSet { setNeedsLayout() } }
     var palette: ReaderSelectionVisualPalette = .light { didSet { applyColors() } }
 
     private let highlightLayer = CAShapeLayer()
+    private let previewLayer = CAShapeLayer()
     private let markerLayer = CAShapeLayer()
     private let selectionLayer = CAShapeLayer()
 
@@ -143,11 +149,12 @@ final class ComicOverlayView: UIView {
         super.init(frame: frame)
         isUserInteractionEnabled = false
         backgroundColor = .clear
-        for shape in [markerLayer, highlightLayer, selectionLayer] {
+        for shape in [markerLayer, previewLayer, highlightLayer, selectionLayer] {
             layer.addSublayer(shape)
         }
         markerLayer.fillColor = UIColor.clear.cgColor
         markerLayer.lineDashPattern = [5, 4]
+        previewLayer.lineDashPattern = [4, 3]
         selectionLayer.lineDashPattern = [6, 4]
         applyColors()
     }
@@ -160,6 +167,8 @@ final class ComicOverlayView: UIView {
     private func applyColors() {
         highlightLayer.fillColor = palette.fill.cgColor
         highlightLayer.strokeColor = palette.stroke.cgColor
+        previewLayer.fillColor = palette.fill.withAlphaComponent(0.12).cgColor
+        previewLayer.strokeColor = palette.stroke.withAlphaComponent(0.8).cgColor
         markerLayer.strokeColor = palette.stroke.withAlphaComponent(0.55).cgColor
         selectionLayer.fillColor = palette.fill.withAlphaComponent(0.18).cgColor
         selectionLayer.strokeColor = palette.stroke.cgColor
@@ -180,13 +189,23 @@ final class ComicOverlayView: UIView {
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        for shape in [markerLayer, highlightLayer, selectionLayer] {
+        for shape in [markerLayer, previewLayer, highlightLayer, selectionLayer] {
             shape.frame = bounds
         }
         highlightLayer.lineWidth = 2 / scale
+        previewLayer.lineWidth = 1.5 / scale
         markerLayer.lineWidth = 1.5 / scale
         selectionLayer.lineWidth = 2 / scale
-        highlightLayer.path = highlight.map { path($0, radius: 8) }
+        func joined(_ rects: [CGRect], radius: CGFloat) -> CGPath? {
+            guard !rects.isEmpty else { return nil }
+            let joined = CGMutablePath()
+            for rect in rects {
+                joined.addPath(path(rect, radius: radius))
+            }
+            return joined
+        }
+        highlightLayer.path = joined(highlights, radius: 5)
+        previewLayer.path = joined(preview, radius: 5)
         let markerPath = CGMutablePath()
         for marker in markers {
             markerPath.addPath(path(marker, radius: 8))
@@ -206,8 +225,82 @@ private final class ComicTapArbiter: NSObject, UIGestureRecognizerDelegate {
     weak var pageView: ComicPageView?
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        guard let pageView, !pageView.isZoomedIn else { return true }
+        guard let pageView else { return true }
+        // A selection handle takes its own touches (2.2.3 §7).
+        if pageView.isOnSelectionHandle(touch.location(in: pageView)) { return false }
+        guard gestureRecognizer.tapsRequired == 2, !pageView.isZoomedIn else { return true }
         return !pageView.isInPageTurnZone(touch.location(in: pageView))
+    }
+}
+
+private extension UIGestureRecognizer {
+    /// 2 for the page's double tap, 1 for everything else.
+    var tapsRequired: Int {
+        (self as? UITapGestureRecognizer)?.numberOfTapsRequired ?? 1
+    }
+}
+
+/// One end of a text selection on a comic page (2.2.3 §7): a knob on a
+/// stem, with a touch area of 44 points. Adjustable with VoiceOver.
+@MainActor
+final class ComicSelectionHandle: UIView {
+    enum End { case start, end }
+
+    let end: End
+    /// VoiceOver's swipe up or down: one piece further or back.
+    var onAdjust: ((Int) -> Void)?
+    private let knob = UIView()
+    private let stem = UIView()
+
+    init(end: End) {
+        self.end = end
+        super.init(frame: CGRect(x: 0, y: 0, width: 44, height: 44))
+        backgroundColor = .clear
+        for part in [stem, knob] {
+            part.isUserInteractionEnabled = false
+            addSubview(part)
+        }
+        knob.layer.cornerRadius = 6
+        isAccessibilityElement = true
+        accessibilityLabel = end == .start ? "选区起点" : "选区终点"
+        accessibilityTraits = .adjustable
+        accessibilityHint = "上下轻扫，按词或按行调整选区"
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    var color: UIColor = .systemBlue {
+        didSet {
+            knob.backgroundColor = color
+            stem.backgroundColor = color
+        }
+    }
+
+    /// Placed at the corner of the selection it marks: the knob above the
+    /// start, below the end.
+    func place(at corner: CGPoint, lineHeight: CGFloat) {
+        let stemHeight = max(min(lineHeight, 40), 14)
+        center = CGPoint(x: corner.x, y: end == .start ? corner.y - 6 : corner.y + 6)
+        let mid = CGPoint(x: bounds.midX, y: bounds.midY)
+        knob.frame = CGRect(x: mid.x - 6, y: mid.y - 6, width: 12, height: 12)
+        stem.frame = end == .start
+            ? CGRect(x: mid.x - 1, y: mid.y, width: 2, height: stemHeight)
+            : CGRect(x: mid.x - 1, y: mid.y - stemHeight, width: 2, height: stemHeight)
+    }
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        bounds.insetBy(dx: -4, dy: -4).contains(point)
+    }
+
+    override func accessibilityIncrement() {
+        onAdjust?(1)
+    }
+
+    override func accessibilityDecrement() {
+        onAdjust?(-1)
     }
 }
 
@@ -229,10 +322,34 @@ final class ComicPageView: UIScrollView, UIScrollViewDelegate {
     /// Whether a point in the superview (as `onTap` reports it) is in an
     /// edge that turns the page.
     var isPageTurnZone: ((CGPoint) -> Bool)?
+    /// A long press began at a unit point (2.2.3 §7); the reader answers
+    /// with `beginTextSelection` when there is text to select there.
+    var onLongPressBegan: ((CGPoint) -> Void)?
+    /// A text selection was made or changed and the finger lifted: read it.
+    var onTextSelectionEnded: ((MangaSelectionTarget, CGPoint, ClosedRange<Int>) -> Void)?
+    /// The text selection's range changed while a finger moves (highlight only).
+    var onTextSelectionChanged: (() -> Void)?
 
     private var fittedForSize: CGSize = .zero
     private var dragStart: CGPoint?
     private let tapArbiter = ComicTapArbiter()
+    /// 框选 (2.2.3 §4): the next drag on the page draws a box, without a long press.
+    private let boxPan = UIPanGestureRecognizer()
+    var isBoxModeArmed = false {
+        didSet {
+            boxPan.isEnabled = isBoxModeArmed
+            panGestureRecognizer.isEnabled = !isBoxModeArmed
+        }
+    }
+
+    /// The words or lines a long press selected, the press's unit point,
+    /// and the pieces chosen (2.2.3 §7).
+    private(set) var textSelection: (target: MangaSelectionTarget, anchor: CGPoint, range: ClosedRange<Int>)?
+    /// The end a finger is extending: the long press itself, or a handle.
+    private var extending: ComicSelectionHandle.End?
+    private let startHandle = ComicSelectionHandle(end: .start)
+    private let endHandle = ComicSelectionHandle(end: .end)
+    private var loupe: UITextLoupeSession?
 
     var image: UIImage? {
         get { imageView.image }
@@ -272,11 +389,28 @@ final class ComicPageView: UIScrollView, UIScrollViewDelegate {
         let press = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
         press.minimumPressDuration = 0.35
         press.allowableMovement = 12
+        press.delegate = tapArbiter
         addGestureRecognizer(press)
+        boxPan.addTarget(self, action: #selector(handleBoxPan(_:)))
+        boxPan.maximumNumberOfTouches = 1
+        boxPan.isEnabled = false
+        addGestureRecognizer(boxPan)
+
+        for handle in [startHandle, endHandle] {
+            handle.isHidden = true
+            let drag = UIPanGestureRecognizer(target: self, action: #selector(handleHandleDrag(_:)))
+            drag.maximumNumberOfTouches = 1
+            handle.addGestureRecognizer(drag)
+            handle.onAdjust = { [weak self, weak handle] step in
+                guard let self, let handle else { return }
+                self.adjustSelection(end: handle.end, by: step)
+            }
+            addSubview(handle)
+        }
 
         isAccessibilityElement = true
         accessibilityTraits = .image
-        accessibilityHint = "轻点对白翻译；长按后拖动可以框选文字"
+        accessibilityHint = "轻点对白翻译；长按文字选一个词或一行，拖动两端调整；长按空白处后拖动可以框选文字"
     }
 
     @available(*, unavailable)
@@ -290,6 +424,17 @@ final class ComicPageView: UIScrollView, UIScrollViewDelegate {
             fitImage()
         }
         centerContent()
+        placeHandles()
+    }
+
+    /// The scroll view does not pan or zoom from a selection handle.
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === panGestureRecognizer || gestureRecognizer === pinchGestureRecognizer,
+           isOnSelectionHandle(gestureRecognizer.location(in: self))
+        {
+            return false
+        }
+        return super.gestureRecognizerShouldBegin(gestureRecognizer)
     }
 
     private func fitImage() {
@@ -326,10 +471,12 @@ final class ComicPageView: UIScrollView, UIScrollViewDelegate {
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
         centerContent()
         overlay.zoomScale = zoomScale
+        placeHandles()
         onGeometryChange?()
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        placeHandles()
         onGeometryChange?()
     }
 
@@ -368,7 +515,148 @@ final class ComicPageView: UIScrollView, UIScrollViewDelegate {
 
     @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
         let point = gesture.location(in: self)
+        if isOnSelectionHandle(point) { return }
+        if isBoxModeArmed {
+            // A tap instead of a drag: 框选 is put away.
+            isBoxModeArmed = false
+            onBoxDragActive?(false)
+            return
+        }
         onTap?(unitPoint(at: point), convert(point, to: superview))
+    }
+
+    // MARK: Text selection (2.2.3 §7)
+
+    func isOnSelectionHandle(_ point: CGPoint) -> Bool {
+        guard textSelection != nil else { return false }
+        return [startHandle, endHandle].contains { !$0.isHidden && $0.frame.insetBy(dx: -4, dy: -4).contains(point) }
+    }
+
+    /// Shows a selection of the piece under a long press, if the press is
+    /// still down and has not started dragging a box.
+    func beginTextSelection(_ target: MangaSelectionTarget, anchor: CGPoint) {
+        guard dragStart != nil, (overlay.selection.map { $0.width < 0.02 && $0.height < 0.02 } ?? true) else { return }
+        overlay.selection = nil
+        textSelection = (target, anchor, target.index ... target.index)
+        extending = .end
+        UISelectionFeedbackGenerator().selectionChanged()
+        showSelection()
+    }
+
+    /// Takes the selection and its handles away.
+    func clearTextSelection() {
+        textSelection = nil
+        extending = nil
+        loupe?.invalidate()
+        loupe = nil
+        overlay.highlights = []
+        startHandle.isHidden = true
+        endHandle.isHidden = true
+    }
+
+    private func showSelection() {
+        guard let selection = textSelection else { return }
+        overlay.highlights = Array(selection.target.segments[selection.range])
+        overlay.preview = []
+        let color = overlay.palette.stroke
+        startHandle.color = color
+        endHandle.color = color
+        startHandle.isHidden = false
+        endHandle.isHidden = false
+        placeHandles()
+        onTextSelectionChanged?()
+    }
+
+    private func placeHandles() {
+        guard let selection = textSelection else { return }
+        let size = imageView.bounds.size
+        guard size.width > 0, size.height > 0 else { return }
+        let vertical = selection.target.block.isVertical
+        let first = selection.target.segments[selection.range.lowerBound]
+        let last = selection.target.segments[selection.range.upperBound]
+        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            imageView.convert(CGPoint(x: x * size.width, y: y * size.height), to: self)
+        }
+        // Horizontal text runs from the top left of the first piece to the
+        // bottom right of the last; a column, from its top right down, the
+        // next column to its left.
+        let start = vertical ? point(first.maxX, first.minY) : point(first.minX, first.minY)
+        let end = vertical ? point(last.minX, last.maxY) : point(last.maxX, last.maxY)
+        let lineHeight = (vertical ? first.width * size.width : first.height * size.height) * zoomScale
+        startHandle.place(at: start, lineHeight: lineHeight)
+        endHandle.place(at: end, lineHeight: lineHeight)
+    }
+
+    /// Moves one end to the piece nearest a unit point; the other stays.
+    private func extend(_ end: ComicSelectionHandle.End, to unit: CGPoint) {
+        guard let selection = textSelection else { return }
+        let piece = selection.target.nearestSegment(to: unit)
+        let fixed = end == .start ? selection.range.upperBound : selection.range.lowerBound
+        let range = min(piece, fixed) ... max(piece, fixed)
+        guard range != selection.range else { return }
+        textSelection = (selection.target, selection.anchor, range)
+        UISelectionFeedbackGenerator().selectionChanged()
+        showSelection()
+    }
+
+    private func adjustSelection(end: ComicSelectionHandle.End, by step: Int) {
+        guard let selection = textSelection else { return }
+        let count = selection.target.segments.count
+        var lower = selection.range.lowerBound
+        var upper = selection.range.upperBound
+        if end == .start {
+            lower = min(max(lower + step, 0), upper)
+        } else {
+            upper = max(min(upper + step, count - 1), lower)
+        }
+        guard lower ... upper != selection.range else { return }
+        textSelection = (selection.target, selection.anchor, lower ... upper)
+        showSelection()
+        onTextSelectionEnded?(selection.target, selection.anchor, lower ... upper)
+    }
+
+    private func unitPointClamped(_ point: CGPoint) -> CGPoint {
+        let local = imageView.convert(point, from: self)
+        let size = imageView.bounds.size
+        return CGPoint(
+            x: min(max(local.x / max(size.width, 1), 0), 1),
+            y: min(max(local.y / max(size.height, 1), 0), 1)
+        )
+    }
+
+    @objc private func handleHandleDrag(_ gesture: UIPanGestureRecognizer) {
+        guard let handle = gesture.view as? ComicSelectionHandle, textSelection != nil else { return }
+        let point = gesture.location(in: self)
+        switch gesture.state {
+        case .began:
+            extending = handle.end
+            onBoxDragActive?(true)
+            loupe = UITextLoupeSession.begin(at: point, fromSelectionWidgetView: handle, in: self)
+        case .changed:
+            extend(handle.end, to: unitPointClamped(point))
+            loupe?.move(to: point, withCaretRect: handle.frame, trackingCaret: false)
+        case .ended:
+            finishExtending()
+        default:
+            finishExtending()
+        }
+    }
+
+    private func finishExtending() {
+        loupe?.invalidate()
+        loupe = nil
+        extending = nil
+        onBoxDragActive?(false)
+        if let selection = textSelection {
+            onTextSelectionEnded?(selection.target, selection.anchor, selection.range)
+        }
+    }
+
+    @objc private func handleBoxPan(_ gesture: UIPanGestureRecognizer) {
+        dragBox(gesture.state, at: gesture.location(in: imageView))
+        if gesture.state == .ended || gesture.state == .cancelled || gesture.state == .failed {
+            isBoxModeArmed = false
+        }
     }
 
     @objc private func handleDoubleTap(_ gesture: UITapGestureRecognizer) {
@@ -383,14 +671,44 @@ final class ComicPageView: UIScrollView, UIScrollViewDelegate {
     }
 
     @objc private func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
-        let point = gesture.location(in: imageView)
+        // A long press on text selects its word or line; the press then
+        // extends that end, and lifting reads it (2.2.3 §7).
+        if textSelection != nil, extending == .end, dragStart != nil {
+            switch gesture.state {
+            case .changed:
+                extend(.end, to: unitPointClamped(gesture.location(in: self)))
+                return
+            case .ended, .cancelled, .failed:
+                dragStart = nil
+                panGestureRecognizer.isEnabled = !isBoxModeArmed
+                finishExtending()
+                return
+            default:
+                break
+            }
+        }
+        if gesture.state == .began {
+            clearTextSelection()
+            let point = gesture.location(in: imageView)
+            let size = imageView.bounds.size
+            if size.width > 0, size.height > 0 {
+                onLongPressBegan?(CGPoint(x: point.x / size.width, y: point.y / size.height))
+            }
+        }
+        dragBox(gesture.state, at: gesture.location(in: imageView))
+    }
+
+    /// A box dragged on the page, in unit coordinates: after a long press,
+    /// or any drag while 框选 is armed.
+    private func dragBox(_ state: UIGestureRecognizer.State, at point: CGPoint) {
         let size = imageView.bounds.size
         guard size.width > 0, size.height > 0 else { return }
         func unit(_ p: CGPoint) -> CGPoint {
             CGPoint(x: min(max(p.x / size.width, 0), 1), y: min(max(p.y / size.height, 0), 1))
         }
-        switch gesture.state {
+        switch state {
         case .began:
+            overlay.selection = nil
             dragStart = unit(point)
             panGestureRecognizer.isEnabled = false
             onBoxDragActive?(true)
@@ -427,6 +745,7 @@ final class ComicPageViewController: UIViewController {
     private let loader: @MainActor (Int) async -> UIImage?
     private var loadTask: Task<Void, Never>?
     private let spinner = UIActivityIndicatorView(style: .medium)
+    private let failureStack = UIStackView()
 
     init(index: Int, loader: @escaping @MainActor (Int) async -> UIImage?) {
         self.index = index
@@ -448,22 +767,50 @@ final class ComicPageViewController: UIViewController {
         spinner.translatesAutoresizingMaskIntoConstraints = false
         spinner.hidesWhenStopped = true
         view.addSubview(spinner)
+
+        let label = UILabel()
+        label.text = "第 \(index + 1) 页图片无法读取"
+        label.font = .preferredFont(forTextStyle: .subheadline)
+        label.textColor = .secondaryLabel
+        label.textAlignment = .center
+        var buttonConfig = UIButton.Configuration.tinted()
+        buttonConfig.title = "重新加载"
+        buttonConfig.cornerStyle = .capsule
+        let retryButton = UIButton(configuration: buttonConfig)
+        retryButton.addTarget(self, action: #selector(retryLoad), for: .touchUpInside)
+        failureStack.axis = .vertical
+        failureStack.alignment = .center
+        failureStack.spacing = 10
+        failureStack.translatesAutoresizingMaskIntoConstraints = false
+        failureStack.isHidden = true
+        failureStack.addArrangedSubview(label)
+        failureStack.addArrangedSubview(retryButton)
+        view.addSubview(failureStack)
+
         NSLayoutConstraint.activate([
             spinner.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             spinner.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            failureStack.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            failureStack.centerYAnchor.constraint(equalTo: view.centerYAnchor),
         ])
         pageView.accessibilityLabel = "第 \(index + 1) 页"
         load()
     }
 
+    @objc private func retryLoad() {
+        load()
+    }
+
     private func load() {
         guard pageView.image == nil, loadTask == nil else { return }
+        failureStack.isHidden = true
         spinner.startAnimating()
         loadTask = Task { [weak self] in
             guard let self else { return }
             let image = await loader(index)
             spinner.stopAnimating()
             pageView.image = image
+            failureStack.isHidden = image != nil
             loadTask = nil
         }
     }
@@ -506,6 +853,12 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
     private let detectedDirection: ComicReadingDirection
     private let textReader: MangaPageTextReader
     private let stateStore: ComicBookStateStore
+    /// The reader's 改字, 这不是字 and direction, each saved before the page
+    /// acts on it (2.2.2).
+    let stateEditor: ComicStateEditor
+    /// The block each 改字 still waiting to be saved was made on, so the
+    /// page's reading is corrected once it is.
+    private var correctionBlocks: [ComicStateEditor.Action: MangaReadBlock] = [:]
     private let pageController: UIPageViewController
     private(set) var direction: ComicReadingDirection
     private(set) var currentIndex: Int
@@ -530,6 +883,21 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
     /// Until when an animated turn counts as running. The page controller
     /// reports its end; this bounds the wait should it never do so.
     private var turnAnimationDeadline: Date?
+    /// The read a tap, box or selection asked for (2.2.3 §4). A result
+    /// arriving for an older one is dropped, and only a read's own end
+    /// takes its 正在识字… away.
+    private struct ReadRequest: Equatable {
+        let serial: Int
+        let page: Int
+    }
+    private var readSerial = 0
+    private var currentRead: ReadRequest?
+    private var activityRead: ReadRequest?
+    /// The block the read under way located, for 手输.
+    private var locatedForRead: (page: Int, block: MangaReadBlock)?
+    /// 正在识字… with 取消, 框选 and 手输 is shown (true) or gone (2.2.3 §4).
+    var onComicReadActivityChange: ((Bool) -> Void)?
+    private static let tapLog = Logger(subsystem: "com.jerreader.app", category: "ComicTap")
     private static let cachedImageCount = 5
 
     /// - Parameter bookFileURL: the library copy; a PDF comic's pages are
@@ -549,6 +917,7 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         self.publication = publication
         self.bookID = bookID
         self.stateStore = stateStore
+        stateEditor = ComicStateEditor(bookID: bookID, store: stateStore)
         let languageTag = (bookLanguage ?? publication.metadata.languages.first)
             .flatMap { $0.isEmpty ? nil : $0 }
         bookLanguageTag = languageTag
@@ -627,7 +996,7 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        readTask?.cancel()
+        cancelRead()
         scanTask?.cancel()
     }
 
@@ -650,9 +1019,18 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
             guard let self, let page, self.presented?.page == page.index else { return }
             self.reportPresentedFrame()
         }
-        page.pageView.onBoxDragActive = { [weak self] active in
+        page.pageView.onBoxDragActive = { [weak self, weak page] active in
             if active { self?.flashTask?.cancel() }
-            self?.setPageTurning(enabled: !active)
+            // A text selection keeps the pages still until it is put away.
+            self?.setPageTurning(enabled: !active && page?.pageView.textSelection == nil)
+        }
+        page.pageView.onLongPressBegan = { [weak self, weak page] unit in
+            guard let self, let page else { return }
+            self.offerTextSelection(page: page.index, at: unit)
+        }
+        page.pageView.onTextSelectionEnded = { [weak self, weak page] target, anchor, range in
+            guard let self, let page else { return }
+            self.readSelection(page: page.index, target: target, anchor: anchor, range: range)
         }
         page.pageView.isPageTurnZone = { [weak self] point in
             guard let self else { return false }
@@ -785,7 +1163,8 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
     }
 
     private func pageDidChange() {
-        readTask?.cancel()
+        cancelRead()
+        locatedForRead = nil
         knownBlockBounds = knownBlockBounds.filter { abs($0.key - currentIndex) <= 2 }
         clearPresented()
         if let locator = locator(for: currentIndex) {
@@ -795,20 +1174,28 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
     }
 
     /// Labels the page and, if allowed, reads its balloons in the background.
-    private func pageDidSettle() {
+    /// A tap pauses this (2.2.3 §4) and starts it again at once when its
+    /// own read is done; what was read before is kept, so nothing is read twice.
+    private func pageDidSettle(after delay: Int = 450) {
         scanTask?.cancel()
         let index = currentIndex
         scanTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(450))
+            if delay > 0 {
+                try? await Task.sleep(for: .milliseconds(delay))
+            }
             guard let self, !Task.isCancelled, index == self.currentIndex else { return }
             await self.prepare(index)
             // The balloons by geometry first: from here an edge tap knows at
             // once whether it is on one, before anything has been read.
+            let bookState = self.stateStore.state(for: self.bookID)
             if !Task.isCancelled, let balloons = await self.textReader.enclosedBounds(page: index) {
-                self.rememberBlockBounds(balloons, page: index)
+                let activeBalloons = balloons.filter { !bookState.isNotText(page: index, bounds: $0) }
+                self.rememberBlockBounds(activeBalloons, page: index)
             }
             guard !Task.isCancelled, ComicReaderDefaults.prescansBalloons else { return }
-            let blocks = await self.textReader.scanEnclosedText(page: index)
+            let blocks = await self.textReader.scanEnclosedText(page: index) { bounds in
+                bookState.isNotText(page: index, bounds: bounds)
+            }
             self.rememberBlockBounds(blocks.map(\.bounds), page: index)
             guard !Task.isCancelled, index == self.currentIndex else { return }
             await self.refreshMarkers(page: index)
@@ -826,7 +1213,7 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         let blocks = await textReader.knownBlocks(page: index)
         rememberBlockBounds(blocks.map(\.bounds), page: index)
         guard let pageView = pageView(for: index) else { return }
-        guard ComicReaderDefaults.showsBalloonMarkers else {
+        guard ComicReaderDefaults.prescansBalloons, ComicReaderDefaults.showsBalloonMarkers else {
             pageView.overlay.markers = []
             return
         }
@@ -843,7 +1230,7 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
     /// The edges turn the page; `pointInPage` is in the page's own view.
     private func tapZone(at pointInPage: CGPoint) -> TapZone {
         let width = max(view.bounds.width, 1)
-        let edge = max(64, width * 0.18)
+        let edge = max(44, width * 0.12)
         return pointInPage.x <= edge ? .left : pointInPage.x >= width - edge ? .right : .middle
     }
 
@@ -866,6 +1253,11 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
     }
 
     private func handleTap(page: Int, unitPoint: CGPoint?, pointInPage: CGPoint) {
+        // A tap puts a text selection away first (2.2.3 §7).
+        if let pageView = pageView(for: page), pageView.textSelection != nil {
+            pageView.clearTextSelection()
+            setPageTurning(enabled: true)
+        }
         let zone = tapZone(at: pointInPage)
         guard let unitPoint else {
             turnOrToggle(zone, page: page)
@@ -880,45 +1272,235 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
             turnOrToggle(zone, page: page)
             return
         }
-        readTask?.cancel()
+        let request = beginRead(page: page)
+        let touched = Date()
         readTask = Task { [weak self] in
             guard let self else { return }
-            let outcome = await self.readWithActivity(page: page) {
-                await self.textReader.read(page: page, at: unitPoint)
-            }
-            guard !Task.isCancelled, page == self.currentIndex else { return }
+            let outcome = await self.readTap(request, at: unitPoint, touched: touched)
+            guard !Task.isCancelled, self.isCurrent(request) else { return }
+            self.finishRead(request)
             self.handle(outcome, page: page, zone: zone, manual: false)
+            self.logStage(request, "shown", since: touched)
         }
+    }
+
+    /// A tap's read: the window around the finger first on a page not yet
+    /// analysed; otherwise the page, the block's place shown as soon as
+    /// geometry finds it, then its reading (2.2.3 §4).
+    private func readTap(_ request: ReadRequest, at point: CGPoint, touched: Date) async -> MangaReadOutcome {
+        let page = request.page
+        scheduleActivity(request)
+        let wasPrepared = await textReader.isPrepared(page: page)
+        guard let image = await pageImage(page)?.cgImage else { return .nothing }
+        logStage(request, "image ready (page analysed before: \(wasPrepared), prescan: \(ComicReaderDefaults.prescansBalloons))", since: touched)
+        // The balloon the window found is outlined while it is read, as a
+        // located block is on an analysed page.
+        var quick: MangaReadOutcome?
+        if !wasPrepared {
+            quick = await textReader.quickRead(page: page, image: image, at: point) { [weak self] located in
+                await self?.showLocated(located, for: request, stage: "located in the window around the finger", since: touched)
+            }
+        }
+        if let quick {
+            logStage(request, "read from the window around the finger", since: touched)
+            return quick
+        }
+        await textReader.prepare(page: page, image: image)
+        logStage(request, "page analysed", since: touched)
+        guard isCurrent(request) else { return .nothing }
+        if let located = await textReader.locatedBlock(page: page, at: point) {
+            showLocated(located, for: request, stage: "located", since: touched)
+        }
+        let outcome = await textReader.read(page: page, at: point)
+        logStage(request, "read", since: touched)
+        return outcome
+    }
+
+    /// The dashed outline of the block a tap's read located, while it is
+    /// read; kept for 手输.
+    private func showLocated(_ located: MangaReadBlock, for request: ReadRequest, stage: String, since touched: Date) {
+        guard isCurrent(request) else { return }
+        locatedForRead = (request.page, located)
+        pageView(for: request.page)?.overlay.preview = located.highlightRects
+        logStage(request, stage, since: touched)
     }
 
     private func handleBox(page: Int, unitRect: CGRect) {
-        readTask?.cancel()
+        let request = beginRead(page: page)
+        let touched = Date()
         readTask = Task { [weak self] in
             guard let self else { return }
-            let outcome = await self.readWithActivity(page: page) {
-                await self.textReader.read(page: page, in: unitRect)
+            self.scheduleActivity(request)
+            await self.prepare(page)
+            if let located = await self.textReader.locatedBlock(page: page, in: unitRect), self.isCurrent(request) {
+                self.locatedForRead = (page, located)
+                self.pageView(for: page)?.overlay.preview = located.highlightRects
             }
+            let outcome = await self.textReader.read(page: page, in: unitRect)
             self.pageView(for: page)?.overlay.selection = nil
-            guard !Task.isCancelled, page == self.currentIndex else { return }
+            guard !Task.isCancelled, self.isCurrent(request) else { return }
+            self.finishRead(request)
             self.handle(outcome, page: page, zone: .middle, manual: true)
+            self.logStage(request, "box shown", since: touched)
         }
     }
 
-    /// Prepares the page, reads, and shows 正在识字… if it takes a moment.
-    private func readWithActivity(
-        page: Int,
-        _ read: @escaping @MainActor () async -> MangaReadOutcome
-    ) async -> MangaReadOutcome {
-        let activity = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(350))
-            guard !Task.isCancelled else { return }
-            self?.showActivity("正在识别这里的字…")
+    // MARK: Text selection (2.2.3 §7)
+
+    /// A long press: on located text its word or line is selected; anywhere
+    /// else the press goes on dragging a free box.
+    private func offerTextSelection(page: Int, at point: CGPoint) {
+        Task { [weak self] in
+            guard let self else { return }
+            await self.prepare(page)
+            guard let target = await self.textReader.selectionTarget(page: page, at: point),
+                  let pageView = self.pageView(for: page)
+            else { return }
+            pageView.beginTextSelection(target, anchor: point)
+            if pageView.textSelection != nil {
+                self.setPageTurning(enabled: false)
+            }
         }
-        await prepare(page)
-        let outcome = await read()
-        activity.cancel()
-        hideActivity("正在识别这里的字…")
-        return outcome
+    }
+
+    /// Reads the words or lines selected; the card shows them, with the
+    /// whole block's reading as context when the page has it.
+    private func readSelection(page: Int, target: MangaSelectionTarget, anchor: CGPoint, range: ClosedRange<Int>) {
+        let request = beginRead(page: page)
+        let touched = Date()
+        readTask = Task { [weak self] in
+            guard let self else { return }
+            self.scheduleActivity(request)
+            let outcome = await self.textReader.readSelection(page: page, anchor: anchor, range: range)
+            var context: String?
+            if case .found = outcome {
+                context = await self.textReader.knownText(page: page, blockBounds: target.block.bounds)
+            }
+            guard !Task.isCancelled, self.isCurrent(request) else { return }
+            self.finishRead(request)
+            switch outcome {
+            case let .found(block):
+                self.present(block, page: page, context: context)
+                // The selection, not a block of the page, stays highlighted with its handles.
+                self.pageView(for: page)?.overlay.highlights = block.highlightRects
+            case .unreadable, .pageFurniture, .nothing:
+                self.showNotice("选中的字没认出来。可以拖动两端调整范围，或改用框选、手输。")
+            }
+            self.logStage(request, "selection shown", since: touched)
+        }
+    }
+
+    // MARK: Requests
+
+    private func beginRead(page: Int) -> ReadRequest {
+        readTask?.cancel()
+        if let previous = currentRead {
+            endActivity(previous)
+        }
+        readSerial += 1
+        let request = ReadRequest(serial: readSerial, page: page)
+        currentRead = request
+        locatedForRead = nil
+        pageView(for: page)?.overlay.preview = []
+        // The page scan waits while the reader waits (2.2.3 §4).
+        scanTask?.cancel()
+        return request
+    }
+
+    private func isCurrent(_ request: ReadRequest) -> Bool {
+        currentRead == request && request.page == currentIndex
+    }
+
+    private func finishRead(_ request: ReadRequest) {
+        guard currentRead == request else { return }
+        currentRead = nil
+        endActivity(request)
+        pageView(for: request.page)?.overlay.preview = []
+        if request.page == currentIndex {
+            pageDidSettle(after: 0)
+        }
+    }
+
+    /// 取消 on 正在识字…, a page turn, or the card going: the read under way
+    /// stops, and nothing it still returns is shown.
+    func cancelRead() {
+        readTask?.cancel()
+        guard let request = currentRead else { return }
+        currentRead = nil
+        endActivity(request)
+        pageView(for: request.page)?.overlay.preview = []
+        if request.page == currentIndex {
+            pageDidSettle(after: 0)
+        }
+    }
+
+    /// 正在识字… with its buttons, shown only if the read takes a moment.
+    private func scheduleActivity(_ request: ReadRequest) {
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(350))
+            guard let self, self.currentRead == request, self.activityRead == nil else { return }
+            self.activityRead = request
+            self.onComicReadActivityChange?(true)
+        }
+    }
+
+    private func endActivity(_ request: ReadRequest) {
+        guard activityRead == request else { return }
+        activityRead = nil
+        onComicReadActivityChange?(false)
+    }
+
+    private func logStage(_ request: ReadRequest, _ stage: String, since touched: Date) {
+        let elapsed = Int(Date().timeIntervalSince(touched) * 1_000)
+        Self.tapLog.info("read #\(request.serial) page \(request.page): \(stage, privacy: .public) at \(elapsed) ms")
+    }
+
+    /// 框选 (2.2.3 §4): the read under way stops and the next drag on the
+    /// page draws a box.
+    func armBoxSelection() {
+        cancelRead()
+        clearPresented()
+        onSelectionFrameChange?(nil)
+        guard let pageView = pageView(for: currentIndex) else { return }
+        pageView.clearTextSelection()
+        pageView.isBoxModeArmed = true
+        setPageTurning(enabled: false)
+        showNotice("拖出一个框，只框住要翻的字。", forMilliseconds: 6_000)
+    }
+
+    /// 手输 (2.2.3 §4): the read under way stops; the block it had located,
+    /// if any, is the one the typed text will belong to.
+    func beginTypedEntry() {
+        cancelRead()
+    }
+
+    /// Whether what 手输 takes will be remembered for a located block.
+    var typedEntryRemembers: Bool {
+        guard let located = locatedForRead else { return false }
+        return located.page == currentIndex
+    }
+
+    /// The text the reader typed for 手输: translated, and saved as the
+    /// block's 改字 when the read had located one (so the next tap there
+    /// uses it); otherwise only translated.
+    func translateTypedText(_ text: String) -> StateEditResult {
+        let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !typed.isEmpty else { return .none }
+        if let located = locatedForRead, located.page == currentIndex {
+            presented = (located.page, located.block)
+            pageView(for: located.page)?.overlay.highlights = located.block.highlightRects
+            onSelectionFrameChange?(frameInWindow(for: located.block, page: located.page))
+            return correctPresentedBlock(typed, context: nil)
+        }
+        let payload = ReaderSelectionPayload(
+            text: typed,
+            contextText: nil,
+            locatorJSON: locator(for: currentIndex)?.readerJSONString,
+            allowsAnnotation: false,
+            frame: nil,
+            trigger: .quickSentence
+        )
+        return StateEditResult(notice: nil, payload: payload, closesCard: false)
     }
 
     private func handle(_ outcome: MangaReadOutcome, page: Int, zone: TapZone, manual: Bool) {
@@ -933,7 +1515,7 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
                 knownBlockBounds[page, default: []].append(found.bounds)
             }
             var block = found
-            if let corrected = state.correction(page: page, bounds: found.bounds) {
+            if let corrected = state.correction(page: page, bounds: found.bounds, recognized: found.text) {
                 block = MangaReadBlock(
                     text: corrected,
                     source: found.source,
@@ -941,7 +1523,8 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
                     bounds: found.bounds,
                     textBounds: found.textBounds,
                     isVertical: found.isVertical,
-                    language: readingLanguage(for: corrected)
+                    language: readingLanguage(for: corrected),
+                    lines: found.lines
                 )
             }
             present(block, page: page)
@@ -1002,10 +1585,10 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         onReaderActivityChange?(nil)
     }
 
-    private func showNotice(_ message: String) {
+    private func showNotice(_ message: String, forMilliseconds duration: Int = 2_400) {
         showActivity(message)
         noticeTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(2_400))
+            try? await Task.sleep(for: .milliseconds(duration))
             guard !Task.isCancelled else { return }
             self?.hideActivity(message)
         }
@@ -1013,15 +1596,34 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
 
     // MARK: Translation
 
-    private func present(_ block: MangaReadBlock, page: Int) {
+    /// Shows `block` on the card: its lines highlighted on the page (2.2.3).
+    /// `context` is given for a selection (its block's reading); a block's
+    /// own context is its neighbours in reading order.
+    private func present(_ block: MangaReadBlock, page: Int, context given: String? = nil) {
         presented = (page, block)
-        pageView(for: page)?.overlay.highlight = block.bounds
+        locatedForRead = nil
+        if let pageView = pageView(for: page) {
+            pageView.overlay.preview = []
+            pageView.overlay.highlights = block.highlightRects
+        }
         let frame = frameInWindow(for: block, page: page)
         onSelectionFrameChange?(frame)
         let rightToLeft = direction == .rightToLeft
+        let bookState = stateStore.state(for: bookID)
         Task { [weak self] in
             guard let self else { return }
-            let context = await self.textReader.context(page: page, for: block, rightToLeft: rightToLeft)
+            let context: String?
+            if let given {
+                context = given
+            } else {
+                context = await self.textReader.context(
+                    page: page,
+                    for: block,
+                    rightToLeft: rightToLeft
+                ) { bounds in
+                    bookState.isNotText(page: page, bounds: bounds)
+                }
+            }
             guard let current = self.presented, current.page == page, current.block == block else { return }
             self.onSelectedText?(self.payload(for: block, page: page, context: context))
         }
@@ -1039,8 +1641,10 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         )
     }
 
+    /// Where the card keeps clear of: the text's own lines (2.2.3), not
+    /// the whole balloon.
     private func frameInWindow(for block: MangaReadBlock, page: Int) -> CGRect? {
-        pageView(for: page)?.frameInWindow(unitRect: block.bounds)
+        pageView(for: page)?.frameInWindow(unitRect: block.highlightBounds)
     }
 
     private func reportPresentedFrame() {
@@ -1049,10 +1653,19 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
     }
 
     private func clearPresented() {
-        if let presented {
-            pageView(for: presented.page)?.overlay.highlight = nil
+        if let presented, let pageView = pageView(for: presented.page) {
+            pageView.overlay.highlights = []
+            if pageView.textSelection != nil {
+                pageView.clearTextSelection()
+                setPageTurning(enabled: true)
+            }
         }
         presented = nil
+    }
+
+    /// The card's block was read only in part (2.2.3 §5.1).
+    var presentedIsPartial: Bool {
+        presented?.block.isPartial ?? false
     }
 
     /// The reading on the card, for the card's own row.
@@ -1090,60 +1703,118 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         stateStore.state(for: bookID).hasLearnedChanges
     }
 
-    func resetLearnedChanges() {
-        stateStore.update(bookID) { state in
-            state.notText = [:]
-            state.corrections = [:]
-        }
-        Task { [weak self] in
-            guard let self else { return }
-            await self.refreshMarkers(page: self.currentIndex)
+    /// What an edit of the card's block did, for the card and the notice
+    /// above the page (2.2.2).
+    struct StateEditResult {
+        let notice: ComicStateNotice?
+        /// The corrected reading to translate, when the card shows its block.
+        let payload: ReaderSelectionPayload?
+        /// The card's block is now not text: the card closes.
+        let closesCard: Bool
+
+        static var none: StateEditResult {
+            StateEditResult(notice: nil, payload: nil, closesCard: false)
         }
     }
 
-    /// The reader says the box on the card is not text: it is remembered for
-    /// this book and never offered again.
-    func markPresentedBlockNotText() {
-        guard let presented else { return }
-        let bounds = presented.block.bounds
-        let page = presented.page
-        stateStore.update(bookID) { state in
-            state.notText[String(page), default: []].append(ComicUnitRect(bounds))
-        }
-        Task { [weak self] in
-            await self?.textReader.forget(page: page, bounds: bounds)
-            await self?.refreshMarkers(page: page)
-        }
-        clearSelection()
+    /// What to say as the comic opens when its record file could not be read.
+    var stateOpeningNotice: ComicStateNotice? {
+        stateEditor.openingNotice
     }
 
-    /// The reader corrected the reading on the card. Returns the request to
-    /// translate the corrected text with, beside the same balloons.
-    func correctPresentedBlock(_ text: String, context: String?) -> ReaderSelectionPayload? {
+    @discardableResult
+    func resetLearnedChanges() -> StateEditResult {
+        correctionBlocks = [:]
+        return applyStateEdits(stateEditor.resetLearned(), context: nil)
+    }
+
+    /// The reader says the box on the card is not text: once that is saved
+    /// it is remembered for this book and never offered again.
+    func markPresentedBlockNotText() -> StateEditResult {
+        guard let presented else { return .none }
+        return applyStateEdits(
+            stateEditor.markNotText(page: presented.page, bounds: presented.block.bounds),
+            context: nil
+        )
+    }
+
+    /// 撤销 on 已记住：这里不是字: takes the last mark back.
+    func undoLastNotText() -> StateEditResult {
+        guard let outcome = stateEditor.undoLastNotText() else { return .none }
+        return applyStateEdits(outcome, context: nil)
+    }
+
+    /// 重试 after a failed save.
+    func retryStateEdits(context: String?) -> StateEditResult {
+        applyStateEdits(stateEditor.retry(), context: context)
+    }
+
+    /// The reader corrected the reading on the card. Once that is saved the
+    /// result carries the request to translate the corrected text with,
+    /// beside the same balloons; until then the card stays as it was.
+    func correctPresentedBlock(_ text: String, context: String?) -> StateEditResult {
         let corrected = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let presented, !corrected.isEmpty else { return nil }
+        guard let presented, !corrected.isEmpty else { return .none }
         let page = presented.page
         let old = presented.block
-        let block = MangaReadBlock(
-            text: corrected,
-            source: old.source,
-            isSoundEffect: false,
-            bounds: old.bounds,
-            textBounds: old.textBounds,
-            isVertical: old.isVertical,
-            language: readingLanguage(for: corrected)
-        )
-        stateStore.update(bookID) { state in
-            state.corrections[String(page), default: []].removeAll { $0.bounds.matches(old.bounds) }
-            state.corrections[String(page), default: []].append(
-                ComicBookState.Correction(bounds: ComicUnitRect(old.bounds), text: corrected)
-            )
+        correctionBlocks[.correct(page: page, bounds: ComicUnitRect(old.bounds), text: corrected)] = old
+        let outcome = stateEditor.correct(page: page, bounds: old.bounds, recognized: old.text, text: corrected)
+        return applyStateEdits(outcome, context: context)
+    }
+
+    /// Acts on the page for edits now saved: forgets blocks that are not
+    /// text, corrects readings, redraws the markers.
+    private func applyStateEdits(_ outcome: ComicStateEditor.Outcome, context: String?) -> StateEditResult {
+        var translation: ReaderSelectionPayload?
+        var closesCard = false
+        for action in outcome.applied {
+            switch action {
+            case let .markNotText(page, rect):
+                let bounds = rect.rect
+                Task { [weak self] in
+                    await self?.textReader.forget(page: page, bounds: bounds)
+                    await self?.refreshMarkers(page: page)
+                }
+                if let presented, presented.page == page, rect.matches(presented.block.bounds) {
+                    clearSelection()
+                    closesCard = true
+                }
+            case let .correct(page, rect, corrected):
+                let old = correctionBlocks.removeValue(forKey: action)
+                if let presented, presented.page == page, rect.matches(presented.block.bounds) {
+                    let shown = presented.block
+                    let block = MangaReadBlock(
+                        text: corrected,
+                        source: shown.source,
+                        isSoundEffect: false,
+                        bounds: shown.bounds,
+                        textBounds: shown.textBounds,
+                        isVertical: shown.isVertical,
+                        language: readingLanguage(for: corrected),
+                        lines: shown.lines
+                    )
+                    self.presented = (page, block)
+                    translation = payload(for: block, page: page, context: context)
+                }
+                if let old {
+                    Task { [weak self] in
+                        await self?.textReader.correct(page: page, block: old, text: corrected)
+                    }
+                }
+            case let .undoNotText(page, _):
+                Task { [weak self] in
+                    await self?.refreshMarkers(page: page)
+                }
+            case .reset:
+                Task { [weak self] in
+                    guard let self else { return }
+                    await self.refreshMarkers(page: self.currentIndex)
+                }
+            case .direction:
+                break
+            }
         }
-        self.presented = (page, block)
-        Task { [weak self] in
-            await self?.textReader.correct(page: page, block: old, text: corrected)
-        }
-        return payload(for: block, page: page, context: context)
+        return StateEditResult(notice: outcome.notice, payload: translation, closesCard: closesCard)
     }
 
     /// The picture of the block on the card, a little larger than the
@@ -1201,18 +1872,20 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
 
     // MARK: Direction and switches
 
-    func setDirection(_ newDirection: ComicReadingDirection) {
-        guard newDirection != direction else { return }
+    /// Turns the pages the other way at once; the notice is for a choice
+    /// that could not be saved, which 重试 saves.
+    @discardableResult
+    func setDirection(_ newDirection: ComicReadingDirection) -> ComicStateNotice? {
+        guard newDirection != direction else { return nil }
         clearSelection()
         direction = newDirection
-        stateStore.update(bookID) { state in
-            state.directionOverride = newDirection == detectedDirection ? nil : newDirection
-        }
+        let outcome = stateEditor.setDirectionOverride(newDirection == detectedDirection ? nil : newDirection)
         // The neighbours the page controller holds were made for the old direction.
         pageController.dataSource = nil
         pageController.dataSource = self
         pageController.setViewControllers([makePage(currentIndex)], direction: .forward, animated: false)
         pageDidSettle()
+        return outcome.isSaved ? nil : outcome.notice
     }
 
     func balloonMarkersChanged() {
@@ -1254,8 +1927,15 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
     }
 
     func clearSelection() {
-        readTask?.cancel()
+        cancelRead()
         clearPresented()
+        if let pageView = pageView(for: currentIndex) {
+            pageView.overlay.preview = []
+            if pageView.textSelection != nil {
+                pageView.clearTextSelection()
+                setPageTurning(enabled: true)
+            }
+        }
         onSelectionFrameChange?(nil)
     }
 

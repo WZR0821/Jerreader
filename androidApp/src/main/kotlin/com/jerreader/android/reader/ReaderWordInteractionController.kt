@@ -391,7 +391,7 @@ class ReaderWordInteractionController(
               ? range.startOffset - 1
               : Math.max(0, Math.min(range.startOffset, node.data.length - 1));
           const probe = node.data.charAt(tapOffset);
-          const japaneseTap = /[\u3040-\u30FF\u3400-\u9FFF]/.test(probe);
+          const japaneseTap = /[\u3005\u3040-\u30FF\u3400-\u9FFF\uF900-\uFAFF]/.test(probe);
           // Chromium's Android ICU has no Chinese/Japanese dictionary: its
           // Intl.Segmenter('ja') only chains runs of kanji and of kana, so a
           // particle runs on into the word after it (\u5BB6|\u306B\u3044\u308B, \u6642\u9593|\u304C\u306A\u3044).
@@ -487,7 +487,7 @@ class ReaderWordInteractionController(
             const isKanji = (c) => /^[\u3400-\u9FFF]$/.test(c);
             const allKanji = (s) => /^[\u3400-\u9FFF]+$/.test(s);
             const hasKanji = (s) => /[\u3400-\u9FFF]/.test(s);
-            const startsWithKanji = (s) => /^[\u3400-\u9FFF]/.test(s);
+            const startsWithKanji = (s) => /^[\u3005\u3400-\u9FFF\uF900-\uFAFF]/.test(s);
             const startsWithHiragana = (s) => /^[\u3040-\u309F]/.test(s);
             const isJapanese = (s) => /[\u3040-\u30FF\u3400-\u9FFF]/.test(s);
             // ん after a kanji, or after a kanji and one kana (楽しん, 浮かん).
@@ -723,7 +723,7 @@ class ReaderWordInteractionController(
             const isCompoundStem = (s) => isMasuStem(s) && !/[いにでてへ]$/.test(s) && s !== '少し' && s !== '同じ';
             // Kana an adjective ends in (早く, 高い), which no compound ends in.
             const adjectiveTails = new Set(['く', 'い', 'さ', 'しい', 'しく', 'かった', 'くて', 'くない']);
-            const startsWithKanji = (s) => /^[\u3400-\u9FFF]/.test(s);
+            const startsWithKanji = (s) => /^[\u3005\u3400-\u9FFF\uF900-\uFAFF]/.test(s);
             // The second half of a compound (振り|返|っ|た, 読み|方): a kanji, not
             // an adjective (少し|早く) or the stem of a compound of its own
             // before another kanji (立ち|止まり|振り|返った).

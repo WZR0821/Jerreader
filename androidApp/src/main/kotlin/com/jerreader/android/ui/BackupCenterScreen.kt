@@ -392,7 +392,7 @@ private suspend fun restoreArchive(
             onRestored(result)
             onResult(
                 if (result.isEmpty && result.skippedExisting > 0) {
-                    "备份中的数据已存在，没有产生重复记录。"
+                    "备份中的数据已存在，没有产生重复记录。" + result.comicStates.summary.orEmpty()
                 } else {
                     buildString {
                         append("恢复完成：")
@@ -415,6 +415,7 @@ private suspend fun restoreArchive(
                         if (result.inheritedProfile != null) {
                             append("备份计划（频率、保留、范围）已按这份备份继续。")
                         }
+                        result.comicStates.summary?.let { append(it) }
                         result.adoptedFolderName?.let {
                             append("备份文件夹已继续使用「$it」。")
                         }

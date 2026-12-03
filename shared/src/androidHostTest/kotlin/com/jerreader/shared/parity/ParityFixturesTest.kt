@@ -22,6 +22,7 @@ import com.jerreader.shared.learning.CalendarDay
 import com.jerreader.shared.learning.ChapterTimeEstimatePolicy
 import com.jerreader.shared.learning.LookupHintPolicy
 import com.jerreader.shared.learning.ReaderCompanionDotPolicy
+import com.jerreader.shared.learning.VocabularyCandidatePolicy
 import com.jerreader.shared.translation.AIFollowUpTurn
 import com.jerreader.shared.translation.AIReadingAction
 import com.jerreader.shared.translation.AIReadingActionPolicy
@@ -350,6 +351,19 @@ class ParityFixturesTest {
                 case.getString("name")
             )
         }
+    }
+
+    /** 2.2.2 §6.5: which card texts 加入生词本 takes, and the term saved. */
+    @Test
+    fun wordEligibilityMatchesFixtures() {
+        val cases = fixture("word_eligibility.json").getJSONArray("cases").objects()
+        cases.forEach { case ->
+            val name = case.getString("name")
+            val language = case.nullableString("language")?.let(::language)
+            assertEquals(case.nullableString("term"), VocabularyCandidatePolicy.term(case.getString("text"), language), name)
+        }
+        // The fixture is meant to cover these; a trimmed file would pass vacuously.
+        assertEquals(true, cases.size >= 40, "word_eligibility.json lost its cases")
     }
 
     private fun signal(json: JSONObject) = ReadingErrorSignal(

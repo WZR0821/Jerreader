@@ -59,7 +59,7 @@ class MainActivity : ComponentActivity() {
         get() = (application as JerreaderApplication).graph
 
     private val viewModel by viewModels<LibraryViewModel> {
-        LibraryViewModel.factory(graph.repository, graph.importService, graph.bookService)
+        LibraryViewModel.factory(graph.repository, graph.importService, graph.bookService, graph.comicRepair)
     }
 
     /** 漫画 was chosen in the import sheet for the pick in progress (2.2.0). */
@@ -69,6 +69,15 @@ class MainActivity : ComponentActivity() {
             val asComic = pendingImportAsComic
             pendingImportAsComic = false
             uri?.let { viewModel.importPublication(it, asComic) }
+        }
+
+    /** The comic whose original EPUB is being picked for 从原 EPUB 重新生成 (2.2.2). */
+    private var pendingComicRepairBookId: String? = null
+    private val chooseComicRepairSource =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            val bookId = pendingComicRepairBookId
+            pendingComicRepairBookId = null
+            if (uri != null && bookId != null) viewModel.prepareComicRepair(bookId, uri)
         }
 
     /** Counts the reader's requests to show 翻译与 AI (`EXTRA_OPEN_SETTINGS`). */
@@ -110,6 +119,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val state by viewModel.uiState.collectAsStateWithLifecycle()
+            val libraryPrompt by viewModel.prompt.collectAsStateWithLifecycle()
             val translationPreferences by graph.translationSettings.preferences.collectAsStateWithLifecycle()
             val appPreferences by graph.appSettings.preferences.collectAsStateWithLifecycle()
             val opensTranslationSettings = intent.getBooleanExtra(EXTRA_OPEN_SETTINGS, false)
@@ -226,6 +236,12 @@ class MainActivity : ComponentActivity() {
                         },
                         coverContent = { book -> AndroidBookCover(book) },
                         bottomBar = bottomBar,
+                        // 从原 EPUB 重新生成 (2.2.2): only a comic made from an EPUB.
+                        onRegenerateComic = { bookId ->
+                            pendingComicRepairBookId = bookId
+                            chooseComicRepairSource.launch(arrayOf("application/epub+zip"))
+                        },
+                        canRegenerateComic = { book -> com.jerreader.android.library.ComicRepairService.canRegenerate(book) },
                         // 本章还剩约 N 分钟 (2.1.0 §9): EPUB only, from where the
                         // reader last saw this chapter end.
                         chapterEstimate = { book ->
@@ -297,9 +313,54 @@ class MainActivity : ComponentActivity() {
                         bookCount = state.books.size
                     )
                 } }
+                libraryPrompt?.let { prompt -> LibraryPromptDialog(prompt) }
             }
         }
         handleIncomingPublication(intent)
+    }
+
+    /** The shelf's questions about a comic import or rebuild (2.2.2), worded as on iOS. */
+    @Composable
+    private fun LibraryPromptDialog(prompt: LibraryPrompt) {
+        when (prompt) {
+            is LibraryPrompt.OpenOriginalLayout -> androidx.compose.material3.AlertDialog(
+                onDismissRequest = viewModel::dismissPrompt,
+                title = { Text(prompt.title) },
+                text = { Text(prompt.message) },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(onClick = { viewModel.openOriginalLayout(prompt) }) {
+                        Text("用原版打开")
+                    }
+                },
+                dismissButton = {
+                    androidx.compose.material3.TextButton(onClick = viewModel::dismissPrompt) { Text("取消") }
+                }
+            )
+            is LibraryPrompt.ConfirmComicRepair -> androidx.compose.material3.AlertDialog(
+                // Dismissing is 取消: the new copy is deleted.
+                onDismissRequest = { viewModel.cancelComicRepair(prompt) },
+                title = { Text(prompt.title) },
+                text = { Text(prompt.message) },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(onClick = { viewModel.confirmComicRepair(prompt) }) {
+                        Text("重新生成")
+                    }
+                },
+                dismissButton = {
+                    androidx.compose.material3.TextButton(onClick = { viewModel.cancelComicRepair(prompt) }) {
+                        Text("取消")
+                    }
+                }
+            )
+            is LibraryPrompt.Notice -> androidx.compose.material3.AlertDialog(
+                onDismissRequest = viewModel::dismissPrompt,
+                title = { Text(prompt.title) },
+                text = { Text(prompt.message) },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(onClick = viewModel::dismissPrompt) { Text("好") }
+                }
+            )
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

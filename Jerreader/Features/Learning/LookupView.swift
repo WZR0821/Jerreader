@@ -202,10 +202,11 @@ struct LookupView: View {
                         loadingCard
                     } else if let result {
                         VStack(alignment: .leading, spacing: 12) {
-                            if localChoices.count > 1 {
+                            if !opensInReader && localChoices.count > 1 {
                                 Button {
-                                    resultID = nil
-                                    transientResult = nil
+                                    let choices = localChoices
+                                    invalidateInput()
+                                    localChoices = choices
                                 } label: {
                                     Label("更换词条 / 释义", systemImage: "list.bullet")
                                         .font(.caption.weight(.medium))
@@ -698,13 +699,23 @@ struct LookupView: View {
                 }.value : []
                 try Task.checkCancellation()
                 guard requestID == currentRequestID else { return }
+                // The bundled JMdict answers first (2.2.3); the lexicon's
+                // entries stay as 更换词条 choices. A chosen entry skips it.
+                let bundled = entry == nil && language == .japanese
+                    ? await OfflineFirstLexicalLookupService.bundledExplanation(
+                        word: normalizedQuery, sentenceContext: context, language: language)
+                    : nil
+                try Task.checkCancellation()
+                guard requestID == currentRequestID else { return }
                 localChoices = matches.count > 1 ? matches : []
-                if entry == nil && Set(matches.map { "\($0.term)\t\($0.reading)" }).count > 1 { return }
+                if bundled == nil && entry == nil && Set(matches.map { "\($0.term)\t\($0.reading)" }).count > 1 { return }
                 if let entry, !matches.contains(where: {
                     $0.term == entry.term && $0.reading == entry.reading && $0.definition == entry.definition
                 }) { return }
                 let explanation: WordExplanation
-                if let chosen = entry ?? matches.first {
+                if let bundled {
+                    explanation = bundled
+                } else if let chosen = entry ?? matches.first {
                     explanation = WordExplanation(surfaceForm: normalizedQuery, lemma: chosen.term,
                         reading: chosen.reading, language: language, partOfSpeech: chosen.partOfSpeech,
                         definitions: [chosen.definition],

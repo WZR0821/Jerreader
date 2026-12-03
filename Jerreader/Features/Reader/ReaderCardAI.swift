@@ -63,7 +63,6 @@ enum ReaderCardAICopy {
     static let noteSaved = "已存为笔记"
     static let noteFailed = "笔记没有存好，请再试一次。"
     static let noteUnavailable = "这段选区不能存笔记"
-    static let buttonsHidden = "可在阅读设置里重新打开"
     static let placeholder = "问问这句话…"
     static let followUpNoteTitle = "追问"
 }
@@ -546,8 +545,9 @@ struct ReaderCardAIChip: View {
     }
 }
 
-/// The chips between the translation and the action row, and the selected
-/// chip's answer under them.
+/// The answer of the AI action chosen from the card's 更多 menu, under the
+/// translation, with 收起 (2.2.3: the card itself shows only the
+/// translation; the actions are in the menu, `ReaderTranslationOverlay`).
 struct ReaderCardAIBar: View {
     let model: EPUBReaderViewModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -557,23 +557,21 @@ struct ReaderCardAIBar: View {
         let isCurrent = cardAI.isShowing(card: model.cardAIKey)
         let selected = isCurrent ? cardAI.selectedAction : nil
         VStack(alignment: .leading, spacing: 10) {
-            ReaderCardFlowLayout(spacing: 6, lineSpacing: 6) {
-                ForEach(model.cardAIActions) { action in
-                    ReaderCardAIChip(
-                        title: action.title,
-                        isSelected: selected == action,
-                        identifier: "card-ai-chip-\(action.rawValue)"
-                    ) {
-                        model.selectCardAIAction(action)
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
             if let selected, let title = selected.resultTitle {
                 VStack(alignment: .leading, spacing: 8) {
-                    JerreaderEyebrow(text: title)
-                        .accessibilityAddTraits(.isHeader)
+                    HStack(alignment: .center, spacing: 8) {
+                        JerreaderEyebrow(text: title)
+                            .accessibilityAddTraits(.isHeader)
+                        Spacer(minLength: 0)
+                        Button {
+                            model.cardAI.collapse()
+                        } label: {
+                            Label("收起", systemImage: "chevron.up")
+                                .font(.footnote)
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityIdentifier("card-ai-collapse")
+                    }
                     if selected == .followUp {
                         ReaderCardFollowUpView(model: model)
                     } else if let answer = cardAI.answers[selected] {
@@ -1090,17 +1088,6 @@ private struct ReaderAISetupSheet: View {
                     }
                     .disabled(isSigningIn)
                     .accessibilityIdentifier("ai-setup-api-key")
-
-                    Button {
-                        model.hideCardAIBar()
-                    } label: {
-                        Text("不再显示这些按钮")
-                            .foregroundStyle(Color.primary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
-                    }
-                    .disabled(isSigningIn)
-                    .accessibilityIdentifier("ai-setup-hide-buttons")
                 } footer: {
                     if let message {
                         Text(message)

@@ -536,8 +536,9 @@ private fun TranslationTool(graph: AppGraph, showsChatGPTPlanIndicator: Boolean 
                     catch (_: com.jerreader.shared.lexical.LexicalLookupFailure.ResultNotFound) { null }
                     if (local != null) {
                         explanation = local
-                        return@runCatchingActive TranslationResult(local.definitions.joinToString("；"), prepared.sourceLanguage,
-                            LanguageCode.CHINESE_SIMPLIFIED, if (prepared.sourceLanguage == LanguageCode.JAPANESE) "中日词典 · 离线" else "英语词典 · 离线")
+                        // One sense a line and iOS's source labels (2.2.3, iOS `TranslateToolView`).
+                        return@runCatchingActive TranslationResult(local.definitions.joinToString("\n"), prepared.sourceLanguage,
+                            LanguageCode.CHINESE_SIMPLIFIED, if (prepared.sourceLanguage == LanguageCode.JAPANESE) "中日词典 · 离线" else "ECDICT 离线词库")
                     }
                 }
                 graph.cachedTranslationService.translate(
@@ -1015,7 +1016,9 @@ private fun TranslationTool(graph: AppGraph, showsChatGPTPlanIndicator: Boolean 
                             horizontalArrangement = Arrangement.spacedBy(18.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            if (sourceToSpeak.isNotEmpty()) {
+                            if (com.jerreader.android.speech.SpeechFeatureAvailability.IS_ENABLED &&
+                                sourceToSpeak.isNotEmpty()
+                            ) {
                                 JerreaderInlineAction(
                                     text = if (speakingThis) "停止" else "朗读",
                                     icon = if (speakingThis) JerreaderIcon.STOP else JerreaderIcon.SPEAKER,
@@ -1346,7 +1349,7 @@ private fun VocabularySection(
             when (shown) {
                 LearningListState.EMPTY -> LearningEmptyList(
                     title = "收藏还是空的",
-                    message = "在翻译的词语模式收藏词典结果，或在阅读中的译文卡片点按星标，内容就会出现在这里。",
+                    message = "在翻译的词语模式收藏词典结果，或在阅读中的译文浮窗“更多”里收藏译文，内容就会出现在这里。",
                     icon = JerreaderIcon.BOOKMARK_OUTLINE
                 )
                 LearningListState.NO_RESULTS -> LearningEmptyList(
@@ -1380,7 +1383,7 @@ private fun VocabularySection(
                         item(key = "heading:translations", contentType = "heading") {
                             JerreaderLearningListHeading(
                                 title = "收藏译文",
-                                detail = "阅读中点按译文卡片上的星标即可保存。"
+                                detail = "阅读中在译文浮窗左上角“更多”里点“收藏译文”即可保存。"
                             )
                         }
                         // The translations continue the words' stagger.

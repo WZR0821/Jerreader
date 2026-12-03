@@ -11,6 +11,16 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+/**
+ * Mirrors iOS `SpeechFeatureAvailability`: speech stays off in reading,
+ * translation and contextual lookup while the interaction is redesigned,
+ * and remains enabled only inside the word review card.
+ */
+object SpeechFeatureAvailability {
+    const val IS_ENABLED = false
+    const val LEARNING_REVIEW_IS_ENABLED = true
+}
+
 data class SpeechProgress(
     val text: String,
     val start: Int,

@@ -6,6 +6,7 @@ import java.nio.charset.Charset
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
+import com.jerreader.shared.ui.isSingleWord
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -229,5 +230,49 @@ class ComicArchiveAndStateTest {
         assertFalse(empty.hasLearnedChanges)
         val withNotText = empty.copy(notText = mapOf(0 to listOf(ComicUnitRect(0.1, 0.1, 0.2, 0.2))))
         assertTrue(withNotText.hasLearnedChanges)
+    }
+
+    @Test
+    fun parsePageIndexReadsComicAndReadiumPdfLocators() {
+        assertEquals(3, ComicReaderSession.parsePageIndex("""{"page":3}""", 18))
+        val readiumPdf = """{"href":"publication.pdf","type":"application/pdf","locations":{"position":5,"fragments":["page=5"],"jerreaderPdfPositions":"readium-3.4"}}"""
+        assertEquals(4, ComicReaderSession.parsePageIndex(readiumPdf, 18))
+        val legacyPdf = """{"href":"publication.pdf","type":"application/pdf","locations":{"position":5}}"""
+        assertEquals(3, ComicReaderSession.parsePageIndex(legacyPdf, 18))
+        val fragmentOnly = """{"locations":{"fragments":["page=2"]}}"""
+        assertEquals(1, ComicReaderSession.parsePageIndex(fragmentOnly, 18))
+    }
+
+    @Test
+    fun comicVisionResponsesSkipsReasoningItems() {
+        val body = """
+            {
+              "output": [
+                {"type": "reasoning", "content": [{"type": "reasoning_text", "text": "internal thought"}]},
+                {"type": "message", "content": [{"type": "output_text", "text": "{\"source\":\"はあ\",\"translation\":\"唉\",\"note\":\"\"}"}]}
+              ]
+            }
+        """.trimIndent()
+        val text = ComicVisionAIService.answerText(body, com.jerreader.android.translation.AIAPIStyle.RESPONSES)
+        val parsed = text?.let(ComicVisionAIService::parse)
+        assertEquals("はあ", parsed?.source)
+        assertEquals("唉", parsed?.translation)
+    }
+
+    @Test
+    fun singleWordMatchesIosVocabularyCandidatePolicy() {
+        assertTrue("reader's".isSingleWord())
+        assertTrue("café".isSingleWord())
+        assertTrue("食べました".isSingleWord())
+        assertTrue("结构".isSingleWord())
+        assertFalse("日本の医療を背負っていくのは君達です".isSingleWord())
+        assertFalse("This is a sentence.".isSingleWord())
+        assertFalse("これは文です。".isSingleWord())
+    }
+
+    @Test
+    fun speechAvailabilityMatchesIosDefaults() {
+        assertFalse(com.jerreader.android.speech.SpeechFeatureAvailability.IS_ENABLED)
+        assertTrue(com.jerreader.android.speech.SpeechFeatureAvailability.LEARNING_REVIEW_IS_ENABLED)
     }
 }
