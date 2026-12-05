@@ -81,6 +81,9 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
 #if DEBUG
     private var selectionUITestTargetView: UIView?
     private var selectionUITestDiagnosticView: UIView?
+    /// Debug UI tests: how far `prepareSelectionUITestTarget` got, read by a
+    /// test whose target never appears (2.5.0).
+    private var selectionUITestProgressView: UIView?
     private var layoutUITestDiagnosticView: UIView?
     private var translationUITestSelectionView: UIView?
     private var translationUITestCardView: UIView?
@@ -755,9 +758,16 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
                   self.selectionLocationValidationID == validationID
             else { return }
 
+            // The handle and the ID stay set while the snapshot is awaited, so
+            // a new selection or a reset can still cancel this check; a reset
+            // clears the ID and a newer check replaces it.
+            let candidate = await self.nativeSelectionSnapshot(at: nil)
+            // Cancelled or replaced meanwhile (a new selection, a reset, a
+            // newer page turn): leave the view to whoever did that.
+            guard !Task.isCancelled, self.selectionLocationValidationID == validationID else { return }
             self.selectionLocationValidationTask = nil
             self.selectionLocationValidationID = nil
-            if let candidate = await self.nativeSelectionSnapshot(at: nil) {
+            if let candidate {
                 let frame = self.selectionBridge.display(
                     snapshot: candidate.snapshot,
                     from: candidate.webView
@@ -1074,6 +1084,11 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
                 at: navigatorSelectionPoint,
                 pointFallbackText: readiumHighlight
             )
+            // A faster drag has started a newer selection while WebKit was
+            // answering: this snapshot is stale and must not paint over it.
+            guard !Task.isCancelled,
+                  self.pendingSelectionRequestID == selectionRequestID
+            else { return }
             var semanticHighlight = readiumHighlight
             var semanticBefore = readiumBefore
             var semanticAfter = readiumAfter
@@ -1137,10 +1152,14 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
             // Long press produces intermediate ranges. Capture once more after
             // the handles settle so translation and the visible marker refer
             // to exactly the same final base-text selection.
-            if let settledCandidate = await self.nativeSelectionSnapshot(
+            let settledCandidate = await self.nativeSelectionSnapshot(
                 at: navigatorSelectionPoint,
                 pointFallbackText: readiumHighlight
-            ) {
+            )
+            guard !Task.isCancelled,
+                  self.pendingSelectionRequestID == selectionRequestID
+            else { return }
+            if let settledCandidate {
                 semanticHighlight = settledCandidate.snapshot.baseText
                 semanticBefore = settledCandidate.snapshot.before
                 semanticAfter = settledCandidate.snapshot.after
@@ -1345,6 +1364,27 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
     }
 
 #if DEBUG
+    /// Waits (at most 20 seconds) until the page on screen is served in the
+    /// submitted direction (2.5.0): a real book can come up in its own
+    /// direction first and is laid out again by
+    /// `convergeSubmittedWritingModeIfNeeded`.
+    func waitForSubmittedWritingModeForSelectionUITest() async {
+        guard ProcessInfo.processInfo.arguments.contains("--jerreader-selection-ui-test"),
+              let expectsVerticalText = submittedPreferences.verticalText
+        else { return }
+        for _ in 0 ..< 200 {
+            if await currentDocumentServesVerticalCSS() == expectsVerticalText { return }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+    }
+
+    /// Adds an event to the selection test's progress marker (2.5.0), e.g.
+    /// that a location change closed the card.
+    func noteSelectionUITestEvent(_ event: String) {
+        guard let progress = selectionUITestProgressView else { return }
+        progress.accessibilityValue = (progress.accessibilityValue ?? "") + "; " + event
+    }
+
     /// Exposes the geometry of a real furigana glyph to XCUITest while leaving
     /// the touch itself owned by the underlying WKWebView. The target is only
     /// installed for the explicit selection-test launch argument.
@@ -1360,6 +1400,17 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
         layoutUITestDiagnosticView = nil
         clearTranslationUITestDiagnostics()
 
+        selectionUITestProgressView?.removeFromSuperview()
+        let progress = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+        progress.backgroundColor = .clear
+        progress.isUserInteractionEnabled = false
+        progress.isAccessibilityElement = true
+        progress.accessibilityIdentifier = "selection-ui-test-progress"
+        progress.accessibilityLabel = "选区测试准备进度"
+        progress.accessibilityValue = "started"
+        view.addSubview(progress)
+        selectionUITestProgressView = progress
+
         // A placed real book opens on a page of its own: the ruby is one
         // already on that page, and the page is never scrolled to one.
         let checksRubyRegions = ProcessInfo.processInfo.arguments
@@ -1368,8 +1419,12 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
             startRubyRegionUITestDiagnostic()
         }
         var rubyWebView: WKWebView?
-        for _ in 0 ..< (checksRubyRegions ? 400 : 120) {
-            for candidate in visibleContentWebViews() {
+        // 400 tries on both paths (2.5.0): a real book can take several
+        // seconds before its page's web view counts as visible.
+        for attempt in 1 ... 400 {
+            let candidates = visibleContentWebViews()
+            var lastResult = "no web view"
+            for candidate in candidates {
                 let didFindRuby = try? await candidate.evaluateJavaScript(
                     checksRubyRegions
                         ? """
@@ -1381,27 +1436,77 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
                           return true;
                         })()
                         """
+                        // 2.5.0: on a real book the first ruby is often one
+                        // with a reading per kanji (翔しよう太た), which WebKit
+                        // does not expose as one text, and centring it with
+                        // scrollIntoView moves a paginated page off its page
+                        // (the reader then takes it for a page turn and closes
+                        // the card). A ruby already on screen with a single
+                        // reading is taken first, preferably one whose kanji
+                        // occur nowhere else in the chapter; the page is only
+                        // scrolled when none is on screen (the generated book).
                         : """
                         (() => {
-                          const ruby = Array.from(document.querySelectorAll('ruby')).find(
+                          const rubies = Array.from(document.querySelectorAll('ruby')).filter(
                             (candidate) => candidate.querySelector('rt')
                           );
-                          if (!ruby) return false;
-                          ruby.scrollIntoView({ block: 'center', inline: 'center' });
+                          if (!rubies.length) return false;
+                          const onScreen = (element) => {
+                            const rects = Array.from(element.getClientRects())
+                              .filter((rect) => rect.width > 0.5 && rect.height > 0.5);
+                            return rects.length > 0 && rects.every((rect) => {
+                              const x = (rect.left + rect.right) / 2;
+                              const y = (rect.top + rect.bottom) / 2;
+                              return x >= 0 && y >= 0 && x <= window.innerWidth && y <= window.innerHeight;
+                            });
+                          };
+                          const single = (candidate) =>
+                            candidate.querySelectorAll('rt').length === 1;
+                          const base = (candidate) => Array.from(candidate.childNodes)
+                            .filter((node) => !(node.nodeType === Node.ELEMENT_NODE && node.matches('rt,rp')))
+                            .map((node) => node.textContent || '')
+                            .join('')
+                            .trim();
+                          const page = document.body.cloneNode(true);
+                          page.querySelectorAll('rt,rp').forEach((node) => node.remove());
+                          const text = page.textContent || '';
+                          const unique = (candidate) => {
+                            const value = base(candidate);
+                            return value.length > 0 && text.indexOf(value) === text.lastIndexOf(value);
+                          };
+                          const visible =
+                            rubies.find((candidate) => single(candidate) && onScreen(candidate) && unique(candidate)) ||
+                            rubies.find((candidate) => single(candidate) && onScreen(candidate)) ||
+                            rubies.find(onScreen);
+                          // A page still being laid out shows nothing yet:
+                          // wait a while before scrolling to the first ruby.
+                          const attempts = (globalThis.__jerreaderReaderUITestRubyAttempts || 0) + 1;
+                          globalThis.__jerreaderReaderUITestRubyAttempts = attempts;
+                          if (!visible && attempts < 20) return false;
+                          const ruby = visible || rubies[0];
+                          if (!onScreen(ruby)) {
+                            ruby.scrollIntoView({ block: 'center', inline: 'center' });
+                          }
                           globalThis.__jerreaderReaderUITestRuby = ruby;
                           return true;
                         })()
                         """
                 ) as? Bool
+                lastResult = didFindRuby.map { String($0) } ?? "error or not a Bool"
                 if didFindRuby == true {
                     rubyWebView = candidate
                     break
                 }
             }
+            progress.accessibilityValue =
+                "attempt \(attempt), \(candidates.count) web views, last \(lastResult)"
             if rubyWebView != nil { break }
             try? await Task.sleep(for: .milliseconds(25))
         }
-        guard let rubyWebView else { return }
+        guard let rubyWebView else {
+            progress.accessibilityValue = (progress.accessibilityValue ?? "") + "; gave up"
+            return
+        }
 
         try? await Task.sleep(for: .milliseconds(320))
         guard let rawRect = try? await rubyWebView.evaluateJavaScript(
@@ -1456,7 +1561,10 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
         ),
         let payload = rawRect as? [String: Any],
         let localRect = Self.rect(from: payload)
-        else { return }
+        else {
+            progress.accessibilityValue = (progress.accessibilityValue ?? "") + "; no rect on screen"
+            return
+        }
 
         let targetRect = EPUBSelectionBridge.convertViewportRect(
             localRect,
@@ -1465,7 +1573,11 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
         )
             .insetBy(dx: -4, dy: -4)
             .intersection(view.bounds)
-        guard !targetRect.isEmpty else { return }
+        guard !targetRect.isEmpty else {
+            progress.accessibilityValue = (progress.accessibilityValue ?? "") + "; target outside the view"
+            return
+        }
+        progress.accessibilityValue = (progress.accessibilityValue ?? "") + "; target set"
 
         let target = UIView(frame: targetRect)
         target.backgroundColor = .clear
@@ -1515,8 +1627,9 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
     /// window points:
     /// - `kind`: `quick` while a tapped sentence is highlighted, `native`
     ///   while a long-press selection is, else `none`;
-    /// - `tiles`: what was painted, the page's own markers for a tapped
-    ///   sentence and the selection view's tiles for a long press;
+    /// - `tiles`: the selection's tiles, one per line run: those the page
+    ///   keeps with the outline it paints for a tapped sentence, and the
+    ///   selection view's for a long press;
     /// - `rubies`: each kanji on the page with its reading, marked `whole`,
     ///   `partial` or `no` by the selection, or `unknown` when the
     ///   selection's range could not be read;
@@ -1866,13 +1979,32 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
       const visible = (rect) => rect.width > 0.5 && rect.height > 0.5 &&
         rect.right > 0 && rect.bottom > 0 &&
         rect.left < window.innerWidth && rect.top < window.innerHeight;
+      // Since 2.5.0 the sentence is painted as one outline per block; its
+      // tiles, one per line run, stay on the overlay relative to it, and are
+      // what the checks count.
       const overlay = document.getElementById('jerreader-reader-quick-sentence-highlight');
-      const markers = overlay
-        ? Array.from(overlay.children)
-            .map((marker) => marker.getBoundingClientRect())
-            .filter(visible)
-            .map(box)
-        : [];
+      const markers = (() => {
+        if (!overlay) return [];
+        let tiles = [];
+        try {
+          tiles = JSON.parse(overlay.dataset.jerreaderReaderTiles || '[]');
+        } catch (_) {
+          tiles = [];
+        }
+        const origin = overlay.getBoundingClientRect();
+        return tiles
+          .filter((tile) => Array.isArray(tile) && tile.length === 4)
+          .map(([x, y, width, height]) => ({
+            left: origin.left + x,
+            top: origin.top + y,
+            width,
+            height,
+            right: origin.left + x + width,
+            bottom: origin.top + y + height
+          }))
+          .filter(visible)
+          .map(box);
+      })();
 
       // The selection: the tapped sentence's range, else the long press's.
       let range = null;
@@ -2293,7 +2425,8 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
                 at: localPoint,
                 utf16Range: segment.utf16Range,
                 requestToken: requestToken,
-                palette: selectionVisualPalette
+                palette: selectionVisualPalette,
+                vertical: rendersVerticalText
             )
         ) {
             Self.rect(from: rawRect)
@@ -2421,7 +2554,7 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
 
         for webView in candidates {
             if let rawValue = try? await webView.evaluateJavaScript(
-                Self.nativeSelectionSnapshotScript
+                Self.selectionSnapshotScript(vertical: rendersVerticalText)
             ),
             let snapshot = EPUBSelectionSnapshot(javaScriptValue: rawValue) {
                 return NativeSelectionCandidate(
@@ -2441,7 +2574,8 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
                 let rawValue = try await target.webView.evaluateJavaScript(
                     Self.selectionPointSnapshotScript(
                         at: target.point,
-                        selectedText: pointFallbackText
+                        selectedText: pointFallbackText,
+                        vertical: rendersVerticalText
                     )
                 )
                 guard let snapshot = EPUBSelectionSnapshot(javaScriptValue: rawValue) else {

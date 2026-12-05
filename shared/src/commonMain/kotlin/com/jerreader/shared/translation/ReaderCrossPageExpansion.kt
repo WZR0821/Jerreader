@@ -1,6 +1,7 @@
 package com.jerreader.shared.translation
 
 import com.jerreader.shared.domain.LanguageCode
+import com.jerreader.shared.learning.VocabularyCandidatePolicy
 
 /**
  * Kotlin port of the iOS cross-page sentence expansion
@@ -185,6 +186,11 @@ object ReaderSentenceSegmenter {
         if (!closesSpeech) {
             if (character !in TERMINATORS) return false
             if (character == '.' && isAbbreviationDot(text, index)) return false
+            // 待って...まだ。 is one sentence: in Japanese a run of ASCII dots is
+            // an ellipsis typed without 「…」 (iOS merges the same run).
+            if (japanese && character == '.' &&
+                (text.getOrNull(index - 1) == '.' || text.getOrNull(index + 1) == '.')
+            ) return false
             // Inside 「…」 the terminator punctuates the quoted line; the
             // sentence keeps running until the quote itself closes.
             if (quotes.enclosed[index]) return false
@@ -466,4 +472,132 @@ object ReaderCrossPageTranslationResolver {
         if (!expanded.contains(source)) return null
         return ReaderCrossPageExpansion(text = expanded, contextText = context)
     }
+
+    /**
+     * Whether 更多 offers 扩展跨页句段 for a translated passage (2.5.0): not
+     * for a single word ([isSingleWord]), and only when a page edge seems to
+     * cut it ([touchesPageEdge]). iOS
+     * `ReaderCrossPageTranslationResolver.offersExpansion` is the same rule.
+     */
+    fun offersExpansion(sourceText: String, contextText: String?, language: LanguageCode?): Boolean =
+        !isSingleWord(sourceText, language) && touchesPageEdge(sourceText, contextText, language)
+
+    /**
+     * Whether a translated passage looks cut by a page edge (2.5.0), so the
+     * card's 更多 offers 扩展跨页句段: the text around it shows its sentence
+     * going on past it, or it stops without ending a sentence. A heading
+     * ([looksLikeHeading]) and a line that ends with 「――」 or 「：」
+     * ([endsLine]) end where they are meant to. The caller leaves out a
+     * single word ([offersExpansion]). iOS
+     * `ReaderCrossPageTranslationResolver.touchesPageEdge` is the same rule.
+     */
+    fun touchesPageEdge(sourceText: String, contextText: String?, language: LanguageCode?): Boolean {
+        val source = ReaderTextNormalizer.normalized(sourceText)
+        if (source.isEmpty() || looksLikeHeading(source) || endsLine(source)) return false
+        if (expansion(source, contextText, language) != null) return true
+        return !endsSentence(source)
+    }
+
+    /**
+     * Whether [text] ends a sentence: with 。．.！？!?…‥, or with 」』 (a
+     * spoken line ends there), past any closing quotes and brackets.
+     */
+    fun endsSentence(text: String): Boolean {
+        val last = lastMark(text) ?: return false
+        return last in SENTENCE_ENDINGS || last in SPOKEN_LINE_CLOSERS
+    }
+
+    /**
+     * Whether [text] ends its line on purpose without ending a sentence
+     * (2.5.0): with a dash 「――」「——」「──」 or a colon 「：」「:」, past any
+     * closing quotes and brackets.
+     */
+    fun endsLine(text: String): Boolean {
+        val last = lastMark(text) ?: return false
+        return last in LINE_ENDINGS
+    }
+
+    /**
+     * Whether [text] is a single word, which 扩展跨页句段 leaves out (2.5.0):
+     * a word 加入生词本 would take ([VocabularyCandidatePolicy.term]), unless
+     * it reads as a phrase cut from a sentence. In Japanese a phrase has a
+     * particle は・が・を・の・へ・で・も right after a kanji or katakana
+     * (「彼はそう言って」「ゲームを」), or を anywhere after its first
+     * character; Chinese passages of more than four hanzi are phrases.
+     */
+    fun isSingleWord(text: String, language: LanguageCode?): Boolean {
+        val term = VocabularyCandidatePolicy.term(text, language) ?: return false
+        return when (language) {
+            LanguageCode.JAPANESE -> !readsAsJapanesePhrase(term)
+            LanguageCode.CHINESE_SIMPLIFIED -> textCharacterCount(term) <= MAXIMUM_CHINESE_WORD_CHARACTERS
+            else -> true
+        }
+    }
+
+    /**
+     * Whether [text] reads as a heading (2.5.0): 第一章・第3話…, 序章,
+     * プロローグ, Chapter 3, Part II, Prologue, or a bare number such as
+     * 「1」「Ⅱ」「十二」. At most 40 characters.
+     */
+    fun looksLikeHeading(text: String): Boolean {
+        val value = text.trim()
+        if (value.isEmpty() || textCharacterCount(value) > MAXIMUM_HEADING_CHARACTERS) return false
+        return HEADING_PATTERNS.any { it.containsMatchIn(value) }
+    }
+
+    /** The last character of [text] that is not a closing quote, bracket or space. */
+    private fun lastMark(text: String): Char? =
+        text.lastOrNull { it !in CLOSING_MARKS && !it.isWhitespace() }
+
+    private fun readsAsJapanesePhrase(text: String): Boolean {
+        val points = codePoints(text)
+        for (index in 1 until points.size) {
+            val point = points[index]
+            if (point == 'を'.code) return true
+            if (point !in JAPANESE_PARTICLES) continue
+            // は with a combining voiced mark is ば, a letter.
+            if (points.getOrNull(index + 1) in COMBINING_KANA_MARKS) continue
+            if (isKanjiOrKatakana(points[index - 1])) return true
+        }
+        return false
+    }
+
+    private fun isKanjiOrKatakana(point: Int): Boolean =
+        point in 0x4E00..0x9FFF || point in 0x3400..0x4DBF || point in 0xF900..0xFAFF ||
+            point in 0x20000..0x3134F || point in 0x30A1..0x30FA || point == 0x30FC || point == 0x3005
+
+    private fun codePoints(text: String): List<Int> {
+        val points = ArrayList<Int>(text.length)
+        var index = 0
+        while (index < text.length) {
+            val high = text[index]
+            if (high.isHighSurrogate() && index + 1 < text.length && text[index + 1].isLowSurrogate()) {
+                points += ((high.code - 0xD800) shl 10) + (text[index + 1].code - 0xDC00) + 0x10000
+                index += 2
+            } else {
+                points += high.code
+                index += 1
+            }
+        }
+        return points
+    }
+
+    private const val MAXIMUM_CHINESE_WORD_CHARACTERS = 4
+    private const val MAXIMUM_HEADING_CHARACTERS = 40
+    private val JAPANESE_PARTICLES = "はがをのへでも".map { it.code }.toSet()
+    private val COMBINING_KANA_MARKS = setOf(0x3099, 0x309A)
+
+    /** iOS `headingPatterns`, the same expressions. */
+    private val HEADING_PATTERNS = listOf(
+        "^第[0-9０-９〇零一二三四五六七八九十百千两兩]+[章話话回部編编巻卷節节幕篇集]",
+        "^(序章|終章|终章|序幕|終幕|终幕|序言|前言|楔子|尾声|尾聲|後記|后记|目次|目录|目錄|プロローグ|エピローグ|あとがき|まえがき|はじめに|おわりに)",
+        "^(?i:chapter|prologue|epilogue|interlude|afterword|foreword|preface|contents)(?![A-Za-z])",
+        "^(?i:part|book|act)\\s+([0-9]+|[ivxlcdmIVXLCDM]+)(?![A-Za-z0-9])",
+        "^[0-9０-９ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩⅪⅫ一二三四五六七八九十]+[.．、]?$"
+    ).map(::Regex)
+
+    private const val SENTENCE_ENDINGS = "。．.！？!?…‥"
+    private const val SPOKEN_LINE_CLOSERS = "」』"
+    private const val LINE_ENDINGS = "―—─：:"
+    private const val CLOSING_MARKS = ")）]】》〉〕\"'”’»›"
 }

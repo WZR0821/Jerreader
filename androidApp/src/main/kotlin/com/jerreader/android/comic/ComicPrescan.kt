@@ -1,5 +1,6 @@
 package com.jerreader.android.comic
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -46,6 +47,20 @@ internal class ComicPrescan(
         /** Reading the page's balloons in the background (OCR). */
         suspend fun scanText(page: Int)
 
+        /**
+         * Reading the page in full for 整页翻译 (2.5.0): every balloon and
+         * caption box, black ones too. The same as [scanText] unless the
+         * reader does more.
+         */
+        suspend fun scanFullText(page: Int) = scanText(page)
+
+        /**
+         * Reading [page] in full for 整页翻译 failed: the page could not be
+         * prepared, or its reading threw (2.5.0). Not called for a round that
+         * was cancelled or replaced.
+         */
+        fun fullTextFailed(page: Int) {}
+
         /** The balloons to mark on [page], from what has been read there. */
         fun markerBounds(page: Int): List<ComicUnitRect>
     }
@@ -65,6 +80,14 @@ internal class ComicPrescan(
 
     /** The tap holding the page's reading back: its token and page; null when none is. */
     private var pausedFor: Pair<Long, Int>? = null
+
+    /**
+     * The page 整页翻译 needs read in full (2.5.0), even with 预扫 off; null
+     * when none is. Its rounds read every box ([Worker.scanFullText]) and
+     * give way to taps as any round does.
+     */
+    var textRequired: Int? = null
+        private set
 
     /** Whether a tap is holding a page's reading back. */
     val isPaused: Boolean get() = pausedFor != null
@@ -91,6 +114,22 @@ internal class ComicPrescan(
     /** Markers for [page] from what is known there now; none at all while 预扫 is off. */
     fun refresh(page: Int) {
         publish(if (isEnabled()) markers() + (page to worker.markerBounds(page)) else emptyMap())
+    }
+
+    /**
+     * 整页翻译 needs [page] read in full (2.5.0): a round for it starts now,
+     * whether 预扫 is on or not, unless a tap on it is being read, whose end
+     * starts it ([resumeAfterTap]).
+     */
+    fun requireText(page: Int) {
+        textRequired = page
+        if (pausedFor?.second == page) return
+        start(page, 0)
+    }
+
+    /** 整页翻译 no longer needs [page] read; a round under way finishes. */
+    fun releaseText(page: Int) {
+        if (textRequired == page) textRequired = null
     }
 
     /** Stops the round under way; whatever it still returns is dropped. */
@@ -133,7 +172,7 @@ internal class ComicPrescan(
 
     /** Whether a result of [round] for [page] may still be shown. */
     fun isCurrent(round: Int, page: Int): Boolean =
-        round == generation && page == this.page && isEnabled()
+        round == generation && page == this.page && (isEnabled() || textRequired == page)
 
     private fun start(page: Int, delayMillis: Long) {
         job?.cancel()
@@ -141,13 +180,32 @@ internal class ComicPrescan(
         this.page = page
         job = scope.launch {
             if (delayMillis > 0) delay(delayMillis)
-            if (!worker.prepareGeometry(page)) return@launch
+            val prepared = try {
+                worker.prepareGeometry(page)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                false
+            }
+            if (!prepared) {
+                // 整页翻译 waits on this page: say so, or its progress would hang.
+                if (currentCoroutineContext().isActive && round == generation && textRequired == page) {
+                    worker.fullTextFailed(page)
+                }
+                return@launch
+            }
             if (!currentCoroutineContext().isActive || !isCurrent(round, page)) return@launch
             // A tap on this page is being read: it goes first (2.2.3 §4.2).
             if (pausedFor?.second == page) return@launch
             scanningRound = round
+            val full = textRequired == page
             try {
-                worker.scanText(page)
+                if (full) worker.scanFullText(page) else worker.scanText(page)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (full && round == generation && textRequired == page) worker.fullTextFailed(page)
+                return@launch
             } finally {
                 if (scanningRound == round) scanningRound = -1
             }

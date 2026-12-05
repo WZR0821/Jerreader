@@ -53,6 +53,11 @@ private struct MangaFixture: Decodable {
         let enclosedCount: Int
         let restackedWidthAtLeast: Int?
         let restacked: RestackedCheck?
+        /// 2.5.0 §2: the shapes of the first enclosed block's character
+        /// cells (`MangaTextCrops.verticalCells`), in reading order, and the
+        /// indices of the cells turned in the restacked line.
+        let cells: [String]?
+        let cellsRotated: [Int]?
     }
     struct TidyCase: Decodable { let language: String; let input: String; let output: String }
     struct PlausibleCase: Decodable { let language: String; let freeText: Bool; let text: String; let expected: Bool }
@@ -63,6 +68,12 @@ private struct MangaFixture: Decodable {
     struct ContextCase: Decodable { let texts: [String]; let index: Int; let expected: String? }
     struct ResolvedCase: Decodable { let bookLanguage: String?; let recognized: String; let expected: String }
     struct CompletenessCase: Decodable { let text: String; let expected: Int; let value: Double }
+    struct ShapeRepairCase: Decodable { let text: String; let shapes: [String]; let expected: String; let language: String? }
+    struct RepairCase: Decodable {
+        let language: String; let vertical: Bool; let text: String; let shapes: [String]; let expected: String
+    }
+    struct PageTextCase: Decodable { let text: String; let language: String?; let expected: Bool }
+    struct ContextRepairCase: Decodable { let language: String; let vertical: Bool; let text: String; let expected: String }
     let pages: [Page]
     let tidy: [TidyCase]
     let plausible: [PlausibleCase]
@@ -74,6 +85,10 @@ private struct MangaFixture: Decodable {
     let context: [ContextCase]
     let resolvedLanguage: [ResolvedCase]
     let completeness: [CompletenessCase]?
+    let shapeRepair: [ShapeRepairCase]?
+    let contextRepair: [ContextRepairCase]?
+    let repair: [RepairCase]?
+    let plausiblePage: [PageTextCase]?
 }
 
 private struct MobiFixture: Decodable {
@@ -345,6 +360,15 @@ private func runManga(_ fixture: MangaFixture) {
                 }
             }
         }
+        if let expectedCells = page.cells, let first = enclosed.first {
+            let cells = MangaTextCrops.verticalCells(analysis, location: first)
+            let shapes = cells.map(\.shape.rawValue)
+            expect(shapes == expectedCells, "\(page.name): cells \(shapes), expected \(expectedCells)")
+            if let rotated = page.cellsRotated {
+                let turned = cells.indices.filter { cells[$0].rotates }
+                expect(turned == rotated, "\(page.name): turned cells \(turned), expected \(rotated)")
+            }
+        }
         if let first = enclosed.first {
             expect(MangaTextCrops.enclosed(analysis, location: first) != nil, "\(page.name): no enclosed crop")
         }
@@ -391,6 +415,30 @@ private func runManga(_ fixture: MangaFixture) {
         expect(
             resolved.rawValue == item.expected,
             "resolved \(item.bookLanguage.debugDescription) \(item.recognized.debugDescription) → \(resolved.rawValue), expected \(item.expected)"
+        )
+    }
+    for item in fixture.shapeRepair ?? [] {
+        let shapes = item.shapes.map { MangaCellShape(rawValue: $0)! }
+        let output = MangaTextPolicy.repairedByShapes(item.text, shapes: shapes, language: language(item.language ?? "japanese"))
+        expect(output == item.expected, "shape repair \(item.text.debugDescription) \(item.shapes) → \(output.debugDescription), expected \(item.expected.debugDescription)")
+    }
+    for item in fixture.repair ?? [] {
+        let shapes = item.shapes.map { MangaCellShape(rawValue: $0)! }
+        let output = MangaTextPolicy.repaired(item.text, shapes: shapes, vertical: item.vertical, language: language(item.language))
+        expect(
+            output == item.expected,
+            "repair \(item.text.debugDescription) \(item.shapes) (\(item.language), vertical \(item.vertical)) → \(output.debugDescription), expected \(item.expected.debugDescription)"
+        )
+    }
+    for item in fixture.plausiblePage ?? [] {
+        let verdict = MangaTextPolicy.isPlausiblePageText(item.text, languageTag: item.language)
+        expect(verdict == item.expected, "page text \(item.text.debugDescription) (\(item.language ?? "unknown")) → \(verdict)")
+    }
+    for item in fixture.contextRepair ?? [] {
+        let output = MangaTextPolicy.repairedByContext(item.text, vertical: item.vertical, language: language(item.language))
+        expect(
+            output == item.expected,
+            "context repair \(item.text.debugDescription) (\(item.language), vertical \(item.vertical)) → \(output.debugDescription), expected \(item.expected.debugDescription)"
         )
     }
     for item in fixture.completeness ?? [] {

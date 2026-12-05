@@ -33,6 +33,10 @@ data class ComicTextSelection(
 
     val bounds: ComicUnitRect get() = target.bounds(from, to)
 
+    /** The furigana over the selected pieces (2.5.0): the outline takes them in. */
+    val furigana: List<ComicUnitRect>
+        get() = target.furigana.filter { it.segment in from..to }.map { it.rect }
+
     /**
      * A long-pressing finger moved on to [index]: the selection runs from the
      * piece first pressed to there, either way in reading order.

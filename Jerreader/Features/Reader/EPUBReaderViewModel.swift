@@ -85,6 +85,26 @@ final class EPUBReaderViewModel {
     /// Whether the text 手输 takes is remembered for the block the tap found.
     private(set) var comicTypedEntryRemembers = false
     @ObservationIgnored private var comicStateNoticeTask: Task<Void, Never>?
+    /// 整页翻译 on a comic (2.5.0): what shows for the page on screen.
+    private(set) var comicPageTranslation = ComicPageTranslationStatus()
+    /// 整页翻译这一页？: the page it asks about and what it says.
+    private(set) var comicPageTranslationConfirmation: ReaderComicPageTranslationConfirmation?
+    var isComicPageTranslationConfirmationPresented = false
+    /// The service the confirmation names, used once the reader confirms.
+    @ObservationIgnored fileprivate var comicPageTranslationPendingProvider: ComicPageTranslationProvider?
+    /// Each tap of 整页翻译 gets a number: what its kept translations turn
+    /// out to be only counts for the newest one.
+    @ObservationIgnored fileprivate var comicPageTranslationAskSerial = 0
+    /// The page the newest tap asked about, until it is confirmed or cancelled.
+    @ObservationIgnored fileprivate var comicPageTranslationAskedPage: Int?
+    /// 重新翻译 on a comic card: its answer replaces the page's translation
+    /// of the block (2.5.0).
+    @ObservationIgnored fileprivate var comicRetranslationRequestID: UUID?
+    /// The system translator's session for 整页翻译, apart from the card's
+    /// (`translationConfiguration`), so a page and a card never wait on each other.
+    private(set) var pageTranslationConfiguration: TranslationSession.Configuration?
+    /// The page the system translator is to translate once its session comes.
+    @ObservationIgnored fileprivate var applePageJob: ReaderApplePageJob?
     /// 「第 N 次查 · 上次 MM-dd」 over a one-word card's translation (2.1.0 §8).
     private(set) var currentLookupHint: String?
     /// How often the one word of this card has been looked up, this card included.
@@ -142,10 +162,61 @@ final class EPUBReaderViewModel {
             && !isExpandingCrossPageTranslation
     }
 
+    /// Whether 更多 offers 扩展跨页句段 (2.5.0): only for a sentence a page
+    /// edge seems to cut (`ReaderCrossPageTranslationResolver
+    /// .touchesPageEdge`), never for a single word or a passage already
+    /// expanded, and greyed out while it expands. Android's card asks the
+    /// same of the shared resolver.
+    var offersCrossPageExpansion: Bool {
+        guard !isComicBook, let request = translationState.request else { return false }
+        if isExpandingCrossPageTranslation { return true }
+        guard request.trigger != .crossPageExpansion else { return false }
+        var language = request.sourceLanguage
+        if case let .success(_, result, _) = translationState {
+            language = result.sourceLanguage
+        }
+        let key = [
+            request.id.uuidString,
+            language?.rawValue ?? "",
+        ].joined(separator: "\u{1F}")
+        if let cached = crossPageEdgeCache, cached.key == key {
+            return cached.touches
+        }
+        let judged = language
+            ?? ReaderLanguageDetector.detect(text: request.sourceText, bookLanguage: book.language)
+        // A short fragment such as 「彼はそう言って」 is not a word (2.5.0):
+        // the resolver's own rule, the same as Android's.
+        let touches = ReaderCrossPageTranslationResolver.offersExpansion(
+            sourceText: request.sourceText,
+            contextText: request.contextText,
+            language: judged
+        )
+        crossPageEdgeCache = (key, touches)
+        return touches
+    }
+
+    /// `offersCrossPageExpansion` of the card shown, worked out once: the
+    /// sentence segmenter is too slow to run on every redraw of the menu.
+    @ObservationIgnored private var crossPageEdgeCache: (key: String, touches: Bool)?
+
     var canAddCurrentSelectionToVocabulary: Bool {
         guard case let .success(request, _, _) = translationState else {
             return false
         }
+        return ReaderVocabularyCandidate.term(
+            from: request.sourceText,
+            language: request.sourceLanguage
+        ) != nil
+    }
+
+    /// Whether 更多 offers 查词典 (2.5.0): on a comic's card, and on a book's
+    /// card that holds a single word (`ReaderVocabularyCandidate`), whether
+    /// or not its translation came; never on a sentence's. Android's card
+    /// asks the same.
+    var offersDictionaryLookup: Bool {
+        guard let request = translationState.request else { return false }
+        if comicCardSourceText != nil { return true }
+        guard !isComicBook else { return false }
         return ReaderVocabularyCandidate.term(
             from: request.sourceText,
             language: request.sourceLanguage
@@ -190,6 +261,11 @@ final class EPUBReaderViewModel {
     @ObservationIgnored private var activePublicationService: (any ReaderPublicationOpening)?
     @ObservationIgnored private var pendingLocator: Locator?
     @ObservationIgnored private var currentLocator: Locator?
+#if DEBUG
+    /// When the reader last reported a location, for the selection UI
+    /// test's wait for a settled page (2.5.0).
+    @ObservationIgnored private var selectionUITestLastLocationAt: Date?
+#endif
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var backendTranslationTask: Task<Void, Never>?
     @ObservationIgnored private var translationWatchdogTask: Task<Void, Never>?
@@ -211,6 +287,9 @@ final class EPUBReaderViewModel {
     @ObservationIgnored private var contextExplanationWatchdogTask: Task<Void, Never>?
     @ObservationIgnored private var crossPageExpansionTask: Task<Void, Never>?
     @ObservationIgnored private var crossPageExpansionRequestID: UUID?
+    /// 先接入一个 AI 模型 was opened by 更多 › AI 解读 (2.5.0): once a model is
+    /// set up there, the explanation page opens.
+    @ObservationIgnored var opensAIReadingAfterSetup = false
     var isShowingContextualLookup = false
     /// The word a short tap looked up. The lookup sheet opens on it instead
     /// of the translation card's text; nil once that sheet has gone.
@@ -367,8 +446,29 @@ final class EPUBReaderViewModel {
             UserDefaults.standard.set(false, forKey: ReaderInterfaceDefaults.japaneseFuriganaKey)
         }
         try? await Task.sleep(for: .milliseconds(300))
+        // 2.5.0: a real book is laid out more than once on opening (first in
+        // its own direction, then again in the submitted one), and each pass
+        // reports a location; `receive(locator:)` closes a card on the next
+        // one. A ruby picked, or the overlay test's card shown, before the
+        // last pass is gone after it, so both wait for a settled page.
+        await waitForSettledLocationForSelectionUITest()
+        await controller.waitForSubmittedWritingModeForSelectionUITest()
+        await waitForSettledLocationForSelectionUITest()
         await controller.prepareSelectionUITestTarget()
+        await waitForSettledLocationForSelectionUITest()
         prepareTranslationOverlayUITestIfNeeded(using: controller)
+    }
+
+    /// Returns once the reader has reported no location for 1.5 seconds
+    /// (at most 20 seconds).
+    private func waitForSettledLocationForSelectionUITest() async {
+        let start = Date()
+        let deadline = start.addingTimeInterval(20)
+        while Date() < deadline {
+            let last = max(selectionUITestLastLocationAt ?? start, start)
+            if Date().timeIntervalSince(last) >= 1.5 { return }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
     }
 
     private func prepareTranslationOverlayUITestIfNeeded(
@@ -673,6 +773,9 @@ final class EPUBReaderViewModel {
             comicReadingDirection = (controller as? ComicReaderViewController)?.direction
             (controller as? ComicReaderViewController)?.onComicReadActivityChange = { [weak self] reading in
                 self?.isComicReading = reading
+            }
+            if let comic = controller as? ComicReaderViewController {
+                connectComicPageTranslation(comic)
             }
             if let notice = (controller as? ComicReaderViewController)?.stateOpeningNotice {
                 showComicStateNotice(notice)
@@ -1685,6 +1788,8 @@ final class EPUBReaderViewModel {
         isCurrentTranslationFavorite = false
         isCurrentSelectionInVocabulary = false
         translationState = .loading(request)
+        // On a comic, the answer also replaces the page's translation of the block.
+        comicRetranslationRequestID = isComicBook ? request.id : nil
         startTranslation(for: request, ignoreCache: true)
     }
 
@@ -1726,6 +1831,15 @@ final class EPUBReaderViewModel {
             refreshFavoriteState(for: result, request: request)
             refreshVocabularyState(for: request)
             recordCardLookupIfNeeded(for: request)
+            if comicRetranslationRequestID == requestID {
+                // 重新翻译 on a comic card (2.5.0): the page shows and keeps it too.
+                comicRetranslationRequestID = nil
+                comicController?.pageTranslationReplacedForPresentedBlock(
+                    text: result.translatedText,
+                    providerIdentifier: result.providerIdentifier,
+                    identity: comicPageTranslationIdentity()
+                )
+            }
             if !didCacheResult {
                 readerAlertMessage = ReaderTranslationDisplayError.persistenceFailed.message
             }
@@ -2082,6 +2196,19 @@ final class EPUBReaderViewModel {
     }
 
     func dismissTranslation() {
+#if DEBUG
+        // Who closed an open card, for the selection UI tests (2.5.0).
+        if translationState.request != nil,
+           ProcessInfo.processInfo.arguments.contains("--jerreader-selection-ui-test")
+        {
+            let callers = Thread.callStackSymbols.dropFirst().prefix(4).map { frame in
+                String(frame.split(separator: " ", omittingEmptySubsequences: true)
+                    .dropFirst(3).joined(separator: " ").prefix(140))
+            }
+            (controller as? EPUBReaderViewController)?
+                .noteSelectionUITestEvent("card closed by " + callers.joined(separator: " < "))
+        }
+#endif
         dismissContextExplanation()
         comicVisionTask?.cancel()
         comicVisionTask = nil
@@ -2226,7 +2353,13 @@ final class EPUBReaderViewModel {
     }
 
     private func receive(locator: Locator) {
+#if DEBUG
+        selectionUITestLastLocationAt = Date()
+#endif
         if pendingLocator != nil, translationState.request != nil {
+#if DEBUG
+            (controller as? EPUBReaderViewController)?.noteSelectionUITestEvent("card closed by a location change")
+#endif
             dismissTranslation()
         }
         pendingLocator = locator
@@ -2481,6 +2614,29 @@ final class EPUBReaderViewModel {
               let sourceLanguage = request.sourceLanguage
         else { return }
         translationStopwatch = (request.id, .now, false)
+
+        // 整页翻译 (2.5.0): a block the page was translated with shows that
+        // translation, with no new request.
+        if !ignoreCache, isComicBook,
+           let page = comicController?.pageTranslationForPresentedBlock(identity: comicPageTranslationIdentity())
+        {
+            cancelTranslationWatchdog(matching: request.id)
+            translationConfiguration = nil
+            let result = TranslationResult(
+                sourceText: request.sourceText,
+                translatedText: page.text,
+                sourceLanguage: sourceLanguage,
+                targetLanguage: request.targetLanguage,
+                providerIdentifier: page.providerIdentifier,
+                providerVersion: page.providerVersion,
+                isFromCache: true
+            )
+            translationState = .success(request: request, result: result, source: .cache)
+            refreshFavoriteState(for: result, request: request)
+            refreshVocabularyState(for: request)
+            recordCardLookupIfNeeded(for: request)
+            return
+        }
 
 #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--jerreader-selection-ui-test") {
@@ -2808,6 +2964,13 @@ final class EPUBReaderViewModel {
         identifier: String,
         version: String
     )? {
+#if DEBUG
+        // The card-AI UI tests (2.5.0: 更多 › AI 解读 opens this page): the
+        // Mock answers in place of a model, as it does for the card's AI.
+        if Self.isCardAIUITest {
+            return (MockTranslationService(), "mock-explanation", "1.0")
+        }
+#endif
         func direct() -> (
             service: any ContextExplanationService,
             identifier: String,
@@ -3392,6 +3555,10 @@ final class EPUBReaderViewModel {
         if error is CancellationError {
             return .userCancelled
         }
+        // 2.5.0: a balance, quota or rate used up says so, not 暂时无法连接.
+        if let limit = error as? AIProviderLimitError {
+            return .providerPlanRejected(limit.errorDescription ?? "")
+        }
 
         switch error as? ServiceError {
         case .emptyText:
@@ -3428,6 +3595,9 @@ final class EPUBReaderViewModel {
     private static func contextExplanationError(
         for error: Error
     ) -> ReaderContextExplanationError {
+        if let limit = error as? AIProviderLimitError {
+            return .planRejected(limit.errorDescription ?? "")
+        }
         switch error as? ServiceError {
         case .invalidConfiguration:
             return .configurationInvalid
@@ -3679,8 +3849,34 @@ extension EPUBReaderViewModel {
         }
     }
 
+    /// 更多 › AI 解读 (2.5.0): the explanation page on 读懂这段. With no AI
+    /// model set up it first opens 先接入一个 AI 模型, as the AI chips do,
+    /// rather than a page that only says nothing is set up; once a model is
+    /// set up there, the page opens by itself.
+    func requestAIReadingFromCard() {
+        guard resolvedContextExplanationService() == nil else {
+            requestContextExplanation(lensMode: .comprehension)
+            return
+        }
+        guard let key = cardAIKey else {
+            requestContextExplanation(lensMode: .comprehension)
+            return
+        }
+        cardAI.adopt(key)
+        opensAIReadingAfterSetup = true
+        cardAI.requestSetup(for: .comprehension)
+    }
+
     /// 先接入一个 AI 模型 closed: the chip that opened it runs once a model is set up.
     func cardAISetupDismissed() {
+        if opensAIReadingAfterSetup {
+            // Opened by 更多 › AI 解读: its page, not a chip's answer.
+            opensAIReadingAfterSetup = false
+            cardAI.clearPendingAction()
+            guard resolvedContextExplanationService() != nil, translationState.request != nil else { return }
+            requestContextExplanation(lensMode: .comprehension)
+            return
+        }
         guard let action = cardAI.takePendingAction(),
               isCardAIConfigured,
               cardAIKey != nil
@@ -3743,6 +3939,9 @@ extension EPUBReaderViewModel {
     /// Nil for a cancellation, which shows nothing.
     static func cardAIFailure(for error: Error) -> (message: String, canRetry: Bool)? {
         if error is CancellationError { return nil }
+        if let limit = error as? AIProviderLimitError {
+            return (limit.errorDescription ?? ReaderCardAICopy.unavailable, true)
+        }
         guard let serviceError = error as? ServiceError else {
             return (ReaderCardAICopy.unavailable, true)
         }
@@ -4416,5 +4615,402 @@ extension EPUBReaderViewModel {
             guard !Task.isCancelled, self.comicVision?.requestID == requestID else { return }
             self.comicVision?.phase = phase
         }
+    }
+}
+
+// MARK: - 整页翻译 (2.5.0)
+
+/// 整页翻译这一页？ for `page`; `message` gains the plan once the page has
+/// been read (the sheet shows it as it changes).
+struct ReaderComicPageTranslationConfirmation: Equatable {
+    let page: Int
+    var message: String
+    /// Said under the message while there is no plan: 正在识字… (`isReading`)
+    /// or that the page could not be read.
+    var hint: String?
+    var isReading = false
+}
+
+/// A page waiting for the system translator's session.
+struct ReaderApplePageJob {
+    let id: UUID
+    let input: MangaPageTranslationInput
+    let onPartial: MangaPagePartialHandler?
+    let continuation: CheckedContinuation<MangaPageTranslationResult, any Error>
+}
+
+/// 整页翻译 with the system translator: each page waits for the reader's own
+/// `.translationTask` (`pageTranslationConfiguration`) to hand it a session,
+/// then goes one block at a time, as the AI 代理 does.
+private struct ApplePageTranslationBridge: PageTranslationService {
+    let run: @Sendable (MangaPageTranslationInput, MangaPagePartialHandler?) async throws -> MangaPageTranslationResult
+
+    func pageTranslationPlan(for input: MangaPageTranslationInput) -> MangaPageTranslationPlan {
+        MangaPageTranslationProtocol.plan(for: input, mode: .perBlock)
+    }
+
+    func translatePage(
+        _ input: MangaPageTranslationInput,
+        onPartial: MangaPagePartialHandler?
+    ) async throws -> MangaPageTranslationResult {
+        try await run(input, onPartial)
+    }
+}
+
+/// An AI service that is not set up: a page fails as a card would, which
+/// turns 本次阅读一直开着 off and says why.
+private struct UnconfiguredPageTranslationService: PageTranslationService {
+    let mode: MangaPageTranslationPlan.Mode
+
+    func pageTranslationPlan(for input: MangaPageTranslationInput) -> MangaPageTranslationPlan {
+        MangaPageTranslationProtocol.plan(for: input, mode: mode)
+    }
+
+    func translatePage(
+        _ input: MangaPageTranslationInput,
+        onPartial: MangaPagePartialHandler?
+    ) async throws -> MangaPageTranslationResult {
+        throw ServiceError.invalidConfiguration
+    }
+}
+
+extension EPUBReaderViewModel {
+    /// The comic reader reports to the model what 整页翻译 shows.
+    fileprivate func connectComicPageTranslation(_ comic: ComicReaderViewController) {
+        comic.onPageTranslationStatusChange = { [weak self] status in
+            guard let self, self.comicPageTranslation != status else { return }
+            self.comicPageTranslation = status
+        }
+        comic.onPageTranslationScanned = { [weak self] page in
+            self?.refreshComicPageTranslationConfirmation(page: page)
+        }
+        comic.onPageTranslationScanFailed = { [weak self] page in
+            self?.comicPageTranslationScanFailed(page: page)
+        }
+        comic.describePageTranslationError = { [weak self] error in
+            let provider = self?.translationSettings.provider ?? .directAPI
+            return Self.translationDisplayError(for: error, provider: provider).message
+        }
+        comic.makePageTranslationProvider = { [weak self] in
+            self?.makeComicPageTranslationProvider()
+        }
+        comic.pageTranslationIdentity = { [weak self] in
+            self?.comicPageTranslationIdentity()
+        }
+    }
+
+    /// 整页翻译 on the top bar. While 本次阅读一直开着 it turns that off at
+    /// once. Otherwise the page starts being read and its kept translations
+    /// are read from the device first: a page whose every block is kept is
+    /// shown with nothing asked; otherwise the reader is asked, the plan
+    /// counting only what is still to send, and nothing is sent until the
+    /// reader confirms. While the page is being translated (its progress
+    /// shows 停止) it does nothing.
+    func requestComicPageTranslation() {
+        guard let comicController else { return }
+        if comicPageTranslation.isContinuous {
+            comicController.endContinuousPageTranslation()
+            return
+        }
+        guard comicPageTranslation.progress == nil else { return }
+        let provider = makeComicPageTranslationProvider()
+        comicPageTranslationPendingProvider = provider
+        comicPageTranslationAskSerial += 1
+        let serial = comicPageTranslationAskSerial
+        let page = comicController.pageTranslationRequested()
+        comicPageTranslationAskedPage = page
+        Task { [weak self, weak comicController] in
+            guard let comicController else { return }
+            let ask = await comicController.pageTranslationAsk(page: page, provider: provider)
+            self?.answerComicPageTranslationAsk(ask, page: page, serial: serial)
+        }
+    }
+
+    /// 只翻这一页 (`continuous` false) or 本次阅读一直开着.
+    func confirmComicPageTranslation(continuous: Bool) {
+        guard let asked = comicPageTranslationConfirmation, let comicController else { return }
+        let provider = comicPageTranslationPendingProvider ?? makeComicPageTranslationProvider()
+        closeComicPageTranslationConfirmation()
+        comicController.startPageTranslation(page: asked.page, provider: provider, continuous: continuous)
+    }
+
+    /// 取消, or the sheet pulled down: nothing is sent.
+    func cancelComicPageTranslation() {
+        guard let asked = comicPageTranslationConfirmation else { return }
+        closeComicPageTranslationConfirmation()
+        comicController?.pageTranslationCancelled(page: asked.page)
+    }
+
+    /// 停止 on the progress pill: the page stops; what it finished stays.
+    func stopComicPageTranslation() {
+        comicController?.stopPageTranslation()
+    }
+
+    /// 原图／译文.
+    func toggleComicPageTranslationOriginal() {
+        comicController?.togglePageTranslationOriginal()
+    }
+
+    /// 重试 on 这一页没翻成.
+    func retryComicPageTranslation() {
+        comicController?.retryPageTranslation()
+    }
+
+    /// The reader's translation settings may have changed (the reading
+    /// settings sheet closed): a comic page shows only the translations made
+    /// with the settings it names now.
+    func comicPageTranslationSettingsMayHaveChanged() {
+        comicController?.pageTranslationSettingsChanged()
+    }
+
+    /// The service and language 整页翻译 keeps and shows a page's
+    /// translations under, as the settings name them now.
+    func comicPageTranslationIdentity() -> ComicPageTranslationIdentity {
+        ComicPageTranslationIdentity(
+            providerVersion: comicPageTranslationProviderVersion(),
+            targetLanguage: translationSettings.targetLanguage
+        )
+    }
+
+    private func comicPageTranslationProviderVersion() -> String {
+#if DEBUG
+        if Self.usesMockPageTranslation { return Self.mockPageTranslationVersion }
+#endif
+        return providerDescriptor().version
+    }
+
+#if DEBUG
+    /// UI tests: the Mock answers 整页翻译 through the real numbered protocol.
+    static var usesMockPageTranslation: Bool {
+        ProcessInfo.processInfo.arguments.contains("--jerreader-mock-translation-ui-test")
+            || ProcessInfo.processInfo.arguments.contains("--jerreader-selection-ui-test")
+    }
+
+    static let mockPageTranslationVersion = "mock-1.0"
+#endif
+
+    private func closeComicPageTranslationConfirmation() {
+        comicPageTranslationConfirmation = nil
+        comicPageTranslationPendingProvider = nil
+        comicPageTranslationAskedPage = nil
+        isComicPageTranslationConfirmationPresented = false
+    }
+
+    /// Acts on what tapping 整页翻译 found (`ComicPageTranslationAsk`), for
+    /// the newest tap still waiting for its answer.
+    private func answerComicPageTranslationAsk(_ ask: ComicPageTranslationAsk, page: Int, serial: Int) {
+        guard serial == comicPageTranslationAskSerial,
+              comicPageTranslationAskedPage == page,
+              let provider = comicPageTranslationPendingProvider,
+              let comicController
+        else { return }
+        let base = ComicPageTranslationPolicy.confirmationMessage(providerName: provider.name, plan: nil)
+        switch ask {
+        case .busy:
+            closeComicPageTranslationConfirmation()
+        case .kept:
+            // Translated before: shown from the device, nothing asked or sent.
+            closeComicPageTranslationConfirmation()
+            comicController.showKeptPageTranslation(page: page)
+        case .nothing:
+            closeComicPageTranslationConfirmation()
+            comicController.pageTranslationNotNeeded(page: page, message: ComicPageTranslationPolicy.nothingToTranslate)
+        case .sameLanguage:
+            closeComicPageTranslationConfirmation()
+            comicController.pageTranslationNotNeeded(page: page, message: ComicPageTranslationPolicy.sameLanguage)
+        case .reading:
+            presentComicPageTranslationConfirmation(ReaderComicPageTranslationConfirmation(
+                page: page,
+                message: base,
+                hint: provider.name == nil ? nil : ComicPageTranslationPolicy.readingHint,
+                isReading: true
+            ))
+        case .unreadable:
+            presentComicPageTranslationConfirmation(ReaderComicPageTranslationConfirmation(
+                page: page,
+                message: base,
+                hint: ComicPageTranslationPolicy.unreadableHint
+            ))
+        case let .plan(plan):
+            presentComicPageTranslationConfirmation(ReaderComicPageTranslationConfirmation(
+                page: page,
+                message: ComicPageTranslationPolicy.confirmationMessage(providerName: provider.name, plan: plan)
+            ))
+        }
+    }
+
+    private func presentComicPageTranslationConfirmation(_ confirmation: ReaderComicPageTranslationConfirmation) {
+        if comicPageTranslationConfirmation != confirmation {
+            comicPageTranslationConfirmation = confirmation
+        }
+        if !isComicPageTranslationConfirmationPresented {
+            isComicPageTranslationConfirmationPresented = true
+        }
+    }
+
+    /// The page asked about has been read: its kept translations are read
+    /// from the device, and the confirmation names what is left to send, or
+    /// goes when nothing is.
+    private func refreshComicPageTranslationConfirmation(page: Int) {
+        guard comicPageTranslationAskedPage == page,
+              let provider = comicPageTranslationPendingProvider, let comicController
+        else { return }
+        let serial = comicPageTranslationAskSerial
+        Task { [weak self, weak comicController] in
+            guard let comicController else { return }
+            let ask = await comicController.pageTranslationAsk(page: page, provider: provider)
+            self?.answerComicPageTranslationAsk(ask, page: page, serial: serial)
+        }
+    }
+
+    /// The page asked about could not be read: the confirmation stops waiting for a plan.
+    private func comicPageTranslationScanFailed(page: Int) {
+        guard comicPageTranslationAskedPage == page, comicPageTranslationConfirmation?.isReading != false else { return }
+        answerComicPageTranslationAsk(.unreadable, page: page, serial: comicPageTranslationAskSerial)
+    }
+
+    /// The service 整页翻译 sends pages to: the translation service in use.
+    private func makeComicPageTranslationProvider() -> ComicPageTranslationProvider {
+        let target = translationSettings.targetLanguage
+        let source = translationSettings.sourceLanguageChoice.languageCode
+        let title = book.title
+#if DEBUG
+        // UI tests: the Mock answers through the real numbered protocol.
+        if Self.usesMockPageTranslation {
+            return ComicPageTranslationProvider(
+                name: "Mock",
+                providerVersion: Self.mockPageTranslationVersion,
+                targetLanguage: target,
+                sourceLanguage: source,
+                bookTitle: title,
+                idleTimeout: .seconds(30),
+                // `--jerreader-comic-ui-test-slow`: slow enough for 停止 to be tapped.
+                service: MockTranslationService(
+                    streamsPartialText: true,
+                    pieceDelay: ProcessInfo.processInfo.arguments.contains(ComicPageTranslationUITest.slowArgument)
+                        ? .seconds(2) : .milliseconds(80)
+                )
+            )
+        }
+#endif
+        let descriptor = providerDescriptor()
+        switch descriptor.choice {
+        case .apple:
+            let bridge = ApplePageTranslationBridge { [weak self] input, onPartial in
+                guard let self else { throw CancellationError() }
+                return try await self.translatePageWithApple(input, onPartial: onPartial)
+            }
+            return ComicPageTranslationProvider(
+                name: nil,
+                providerVersion: descriptor.version,
+                targetLanguage: target,
+                sourceLanguage: source,
+                bookTitle: title,
+                idleTimeout: translationTiming.appleRequestTimeout,
+                service: bridge
+            )
+        case .directAPI:
+            let service: any PageTranslationService
+            if let configuration = translationSettings.directAPIConfiguration {
+                service = DirectAITranslationService(configuration: configuration)
+            } else {
+                service = UnconfiguredPageTranslationService(mode: .wholePage)
+            }
+            return ComicPageTranslationProvider(
+                name: translationSettings.aiProviders.active.displayName,
+                providerVersion: descriptor.version,
+                targetLanguage: target,
+                sourceLanguage: source,
+                bookTitle: title,
+                idleTimeout: translationTiming.contextExplanationRequestTimeout,
+                service: service
+            )
+        case .backendProxy:
+            let service: any PageTranslationService
+            if let configuration = translationSettings.backendConfiguration {
+                if let made = backendTranslationServiceFactory(configuration) as? any PageTranslationService {
+                    service = made
+                } else {
+                    service = BackendTranslationService(configuration: configuration)
+                }
+            } else {
+                service = UnconfiguredPageTranslationService(mode: .perBlock)
+            }
+            return ComicPageTranslationProvider(
+                name: TranslationProviderChoice.backendProxy.title,
+                providerVersion: descriptor.version,
+                targetLanguage: target,
+                sourceLanguage: source,
+                bookTitle: title,
+                idleTimeout: translationTiming.contextExplanationRequestTimeout,
+                service: service
+            )
+        }
+    }
+
+    // MARK: The system translator
+
+    /// Waits for `.translationTask(pageTranslationConfiguration)` to bring a
+    /// session (`performApplePageTranslation`), then for the page. A newer
+    /// page, or the task being cancelled, ends the wait.
+    private func translatePageWithApple(
+        _ input: MangaPageTranslationInput,
+        onPartial: MangaPagePartialHandler?
+    ) async throws -> MangaPageTranslationResult {
+        endApplePageJob(nil, with: .failure(CancellationError()))
+        let id = UUID()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                applePageJob = ReaderApplePageJob(id: id, input: input, onPartial: onPartial, continuation: continuation)
+                if var configuration = pageTranslationConfiguration {
+                    configuration.source = input.sourceLanguage.localeLanguage
+                    configuration.target = input.targetLanguage.localeLanguage
+                    configuration.invalidate()
+                    pageTranslationConfiguration = configuration
+                } else {
+                    pageTranslationConfiguration = TranslationSession.Configuration(
+                        source: input.sourceLanguage.localeLanguage,
+                        target: input.targetLanguage.localeLanguage
+                    )
+                }
+            }
+        } onCancel: {
+            Task { @MainActor in
+                self.endApplePageJob(id, with: .failure(CancellationError()))
+            }
+        }
+    }
+
+    /// The page translation's session: translates the waiting page one block
+    /// at a time.
+    func performApplePageTranslation(using service: AppleTranslationService) async {
+        guard let job = applePageJob else { return }
+        let input = job.input
+        do {
+            let outcome = try await MangaPagePerBlockTranslator.run(input, onPartial: job.onPartial) { @MainActor block, _ in
+                try await service.translate(
+                    text: block.text,
+                    sourceLanguage: input.sourceLanguage,
+                    targetLanguage: input.targetLanguage
+                ).translatedText
+            }
+            endApplePageJob(job.id, with: .success(outcome.result(
+                providerIdentifier: TranslationCacheStore.appleProviderIdentifier,
+                providerVersion: TranslationCacheStore.appleProviderVersion
+            )))
+        } catch {
+            endApplePageJob(job.id, with: .failure(error))
+        }
+    }
+
+    /// Hands the waiting page (`id`, or whichever waits) its result.
+    private func endApplePageJob(_ id: UUID?, with result: Result<MangaPageTranslationResult, any Error>) {
+        guard let job = applePageJob, id == nil || job.id == id else { return }
+        applePageJob = nil
+        if case .failure = result {
+            // The session that may still be working for it goes too.
+            pageTranslationConfiguration = nil
+        }
+        job.continuation.resume(with: result)
     }
 }

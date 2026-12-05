@@ -1692,6 +1692,10 @@ final class AIReaderCardTests: XCTestCase {
         let unavailable = ReaderCardAICopy.unavailable
         checkFailure(CancellationError(), expected: nil, "cancelled")
         checkFailure(URLError(.timedOut), expected: (message: unavailable, canRetry: true), "network")
+        // 2.5.0: a balance, quota or rate used up says so, not 暂时无法连接.
+        let limit = AIProviderLimitError(statusCode: 429, code: "rate_limit_exceeded")
+        checkFailure(limit, expected: (message: limit.errorDescription ?? "", canRetry: true), "limit")
+        XCTAssertTrue((limit.errorDescription ?? "").contains("上限"))
         checkFailure(
             ServiceError.planUsageLimitReached,
             expected: (message: ReaderContextExplanationError.planUsageLimit.message, canRetry: false),

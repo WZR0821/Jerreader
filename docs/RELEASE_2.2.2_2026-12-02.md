@@ -42,7 +42,7 @@
 | iOS 模拟器 XCTest（`YomiReader QA iOS 18.2`） | 通过（364 passed, 3 skipped, 0 failed） | `.build/SafeValidationLogs/20261202-004612-1iu30rxy/summary.json` |
 | iOS Release `arm64` 构建与未签名 IPA 封装 | 通过 | 后台任务 `20261202-005546-ipa` / `.build/SafeValidationLogs/20261202-005547-0mgkjhlb` |
 | Android Release 全量构建与主机单元测试（含 241 项 `MangaTextParityTest`） | 通过 | `.build/SafeValidationLogs/20261202-010023-gybyyva9/summary.json` |
-| Android QA 模拟器 3 本真实漫画 11 点位复测与截屏核验 | 通过（11/11 命中，选区/识字/卡片视觉均已核验） | `/Users/Shared/JerreaderBuilds/2.2.2-manga-qa/screenshots/after_android/` |
+| Android QA 模拟器 3 本真实漫画 11 点位复测与截屏核验 | 通过（11/11 命中，选区/识字/卡片视觉均已核验） | 截图在仓库外 |
 | Android QA 完整设备测试 + Release 离线冒烟（`JerreaderQA_API35_20261007`） | 通过（46 项核心回归 + 13 组 UI 集成 + Release 离线冒烟全过） | `.build/SafeValidationLogs/20261202-020307-gxo1cu_b/summary.json` |
 | Android 正式 `arm64-v8a` Release APK 校验封装 | 通过（签名与 2.2.1 一致、0 重复类、`debug_fixture=false`） | `dist/Android/Jerreader-Android-2.2.2-build78-20261202-022439-release.apk` |
 | LiveContainer 本地安装页发布与三端 HTTP 下载 SHA-256 校验 | 通过（`127.0.0.1` / `RaydondeMacBook-Pro.local` / `192.168.3.6` 哈希完全一致） | `http://RaydondeMacBook-Pro.local:8787/lc/` |

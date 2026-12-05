@@ -597,8 +597,7 @@ class ReaderTapTranslationController(
      */
     private fun selectRangeScript(point: PointF, start: Int, end: Int): String {
         val palette = ReaderSelectionVisualStyle.palette(appearance())
-        val tint = palette.fillCss
-        val stroke = palette.strokeCss
+        val paint = selectionOutlinePaintScript(fill = palette.fillCss, stroke = palette.strokeCss)
         val configuredVertical = appearance().orientation == ReaderTextOrientation.VERTICAL
         return """
         (() => {
@@ -776,48 +775,41 @@ class ReaderTapTranslationController(
 
           const vertical = jerreaderSelectionIsVertical(hit.block, $configuredVertical);
 
-          // A ruby reading is deliberately not part of the selectable text,
-          // but the selected kanji and its furigana are painted as one region,
-          // as on iOS: the reading joins the tile of the kanji below it, one
-          // tile per contiguous run per line, so no pixel is ever filled or
-          // outlined twice (ReaderSelectionTileScript, the page-side twin of
-          // `ReaderSelectionRectMerger`; cases in shared/parity/selection_tiles.json).
-          const tiles = jerreaderSelectionGeometry(pieces, vertical);
-
           // WebView's stock ::selection is transparent so it cannot tint the
-          // <rt> line consistently. Paint the same merged tiles inside the
-          // document instead; the overlay follows the CSS client-rect space,
-          // covers both kanji and furigana, and stays click-through.
+          // <rt> line consistently. Paint the selection inside the document
+          // instead; the overlay follows the CSS client-rect space, covers both
+          // kanji and furigana, and stays click-through.
           const quickOverlayId = 'jerreader-quick-selection-highlight';
           document.getElementById(quickOverlayId)?.remove();
-          if (tiles.length) {
-            const overlay = document.createElement('div');
-            overlay.id = quickOverlayId;
-            overlay.setAttribute('aria-hidden', 'true');
-            // A zero-sized anchor, then measure where it actually landed.
-            // `scrollX`/`scrollY` were the wrong correction: in `vertical-rl`
-            // the scroll origin sits at the right edge and Readium paginates
-            // the columns with its own offset, so adding the window scroll put
-            // the tiles a page-column away from the text they belong to.
-            // `getBoundingClientRect()` on the anchor reports the viewport
-            // position of its own (0, 0), which is exactly the correction the
-            // client rects need, whatever the writing mode or pagination does.
-            overlay.style.cssText =
-              'position:absolute;left:0;top:0;width:0;height:0;' +
-              'pointer-events:none;z-index:2147483645;';
-            (document.body || document.documentElement)?.appendChild(overlay);
-            const origin = overlay.getBoundingClientRect();
-            tiles.forEach((tile) => {
-              const marker = document.createElement('span');
-              marker.style.cssText =
-                'position:absolute;pointer-events:none;border-radius:3px;' +
-                'box-sizing:border-box;' +
-                '${selectionMarkerPaintCss(fill = tint, stroke = stroke)}' +
-                'left:' + (tile.x - origin.left) + 'px;' +
-                'top:' + (tile.y - origin.top) + 'px;' +
-                'width:' + tile.w + 'px;height:' + tile.h + 'px;';
-              overlay.appendChild(marker);
-            });
+          const overlay = document.createElement('div');
+          overlay.id = quickOverlayId;
+          overlay.setAttribute('aria-hidden', 'true');
+          // A zero-sized anchor, then measure where it actually landed.
+          // `scrollX`/`scrollY` were the wrong correction: in `vertical-rl`
+          // the scroll origin sits at the right edge and Readium paginates
+          // the columns with its own offset, so adding the window scroll put
+          // the tiles a page-column away from the text they belong to.
+          // `getBoundingClientRect()` on the anchor reports the viewport
+          // position of its own (0, 0), which is exactly the correction the
+          // client rects need, whatever the writing mode or pagination does.
+          overlay.style.cssText =
+            'position:absolute;left:0;top:0;width:0;height:0;' +
+            'pointer-events:none;z-index:2147483645;';
+          (document.body || document.documentElement)?.appendChild(overlay);
+
+          // A ruby reading is deliberately not part of the selectable text,
+          // but the selected kanji and its furigana are painted as one region,
+          // as on iOS. Since 2.5.0 that region is one rounded outline per
+          // block, filled once and stroked round its outer edge only, each
+          // reading sticking out over its kanji (jerreaderSelectionOutline,
+          // cases in shared/parity/selection_outline.json). The tiles of the
+          // same measurement, one per line run, still go back for the card.
+          const shapes = jerreaderSelectionShapes(
+            pieces, vertical, [], jerreaderSelectionPages(overlay)
+          );
+          const tiles = shapes.tiles;
+          if (!jerreaderPaintSelectionOutline(overlay, shapes.outline.rings, $paint)) {
+            overlay.remove();
           }
 
           // Keep the native range for handles and accessibility, but make its
@@ -846,16 +838,16 @@ class ReaderTapTranslationController(
      *
      * WebView's stock blue paint does not include the furigana line because
      * `rt` is intentionally not selectable. The bridge keeps the native
-     * handles and action mode, hides only the stock paint, and draws
-     * click-through tiles over the selected base text, one per line run, with
-     * each paired ruby annotation joined into the tile of its kanji
-     * (ReaderSelectionTileScript). A selectionchange listener keeps the tiles
-     * aligned while either handle moves.
+     * handles and action mode, hides only the stock paint, and draws a
+     * click-through outline over the selected base text (2.5.0): one rounded
+     * block, filled once and stroked round its outer edge only, with each
+     * paired ruby annotation sticking out over its kanji
+     * (ReaderSelectionTileScript). A selectionchange listener keeps the
+     * outline aligned while either handle moves.
      */
     private fun nativeSelectionBridgeScript(): String {
         val palette = ReaderSelectionVisualStyle.palette(appearance())
-        val fill = palette.fillCss
-        val stroke = palette.strokeCss
+        val paint = selectionOutlinePaintScript(fill = palette.fillCss, stroke = palette.strokeCss)
         val configuredVertical = appearance().orientation == ReaderTextOrientation.VERTICAL
         return """
         (() => {
@@ -979,8 +971,8 @@ class ReaderTapTranslationController(
             return annotations;
           };
 
-          const selectionRects = (selection) => {
-            if (!selection || !selection.rangeCount || selection.isCollapsed) return [];
+          const selectionShapes = (selection, options) => {
+            if (!selection || !selection.rangeCount || selection.isCollapsed) return null;
             const range = selection.getRangeAt(0).cloneRange();
             const annotations = selectionAnnotations(selection, range);
             const nodes = selectedBaseNodes(range);
@@ -1004,13 +996,14 @@ class ReaderTapTranslationController(
               pieces.push(piece);
             });
             // Each selected kanji's paired reading is painted with it, even
-            // when the native range only exposed the base node, and joins the
-            // kanji's tile so the two read as one region, as on iOS. Readings
-            // the range touched directly join the base they belong to.
-            return jerreaderSelectionGeometry(
+            // when the native range only exposed the base node, and sticks out
+            // over the kanji as one region, as on iOS. Readings the range
+            // touched directly join the base they belong to.
+            return jerreaderSelectionShapes(
               pieces,
               jerreaderSelectionIsVertical(nodes[0], $configuredVertical),
-              annotations
+              annotations,
+              options
             );
           };
 
@@ -1020,8 +1013,7 @@ class ReaderTapTranslationController(
               return;
             }
             const selection = globalThis.getSelection?.();
-            const tiles = selectionRects(selection);
-            if (!tiles.length) {
+            if (!selection || !selection.rangeCount || selection.isCollapsed) {
               clear();
               return;
             }
@@ -1030,7 +1022,7 @@ class ReaderTapTranslationController(
               overlay = document.createElement('div');
               overlay.id = overlayId;
               overlay.setAttribute('aria-hidden', 'true');
-              // Zero-sized anchor; the tiles are placed relative to where it
+              // Zero-sized anchor; the outline is placed relative to where it
               // actually lands rather than by adding the window scroll. See the
               // quick-tap overlay for why the scroll offset is wrong in
               // `vertical-rl`.
@@ -1040,18 +1032,10 @@ class ReaderTapTranslationController(
               (document.body || document.documentElement)?.appendChild(overlay);
             }
             overlay.replaceChildren();
-            const origin = overlay.getBoundingClientRect();
-            tiles.forEach((tile) => {
-              const marker = document.createElement('span');
-              marker.style.cssText =
-                'position:absolute;pointer-events:none;border-radius:3px;' +
-                'box-sizing:border-box;' +
-                '${selectionMarkerPaintCss(fill = fill, stroke = stroke)}' +
-                'left:' + (tile.x - origin.left) + 'px;' +
-                'top:' + (tile.y - origin.top) + 'px;' +
-                'width:' + tile.w + 'px;height:' + tile.h + 'px;';
-              overlay.appendChild(marker);
-            });
+            const shapes = selectionShapes(selection, jerreaderSelectionPages(overlay));
+            if (!shapes || !jerreaderPaintSelectionOutline(overlay, shapes.outline.rings, $paint)) {
+              clear();
+            }
           };
 
           let pending = false;
@@ -1352,19 +1336,20 @@ class ReaderTapTranslationController(
 }
 
 /**
- * The fill and outline of one highlight tile, as inline CSS the page's own
- * styles cannot override.
+ * The paint of the selection outline (2.5.0) as the object literal
+ * `jerreaderPaintSelectionOutline` takes: the theme's fill and stroke and a
+ * 0.75 px stroke, as the per-line markers had before it.
  *
  * ReadiumCSS declares `background-color: transparent !important` for every
  * element under the sepia and night themes and under any explicit page colour
  * (cool grey, a custom background), and `border-color: currentColor !important`
- * at night. A plain inline declaration loses to those rules, which is why the
- * selection showed only its outline — in the text colour — and no fill on
- * every page but plain white. An inline `!important` is the one declaration
- * that outranks them. `background-image: none` keeps a publisher rule from
- * painting a pattern over the tint.
+ * at night; it also sizes every svg like an image and blends it with multiply
+ * in sepia. A plain inline declaration loses to those rules, which is why the
+ * selection once showed only its outline, in the text colour, and no fill on
+ * every page but plain white. The painter therefore writes every declaration
+ * of the SVG and its path inline and `!important`, the one declaration that
+ * outranks them. The colours are `rgba(...)` from [ReaderSelectionVisualStyle]
+ * and need no escaping inside the single quotes.
  */
-internal fun selectionMarkerPaintCss(fill: String, stroke: String): String =
-    "background-color:$fill !important;" +
-        "background-image:none !important;" +
-        "border:0.75px solid $stroke !important;"
+internal fun selectionOutlinePaintScript(fill: String, stroke: String): String =
+    "{ fill: '$fill', stroke: '$stroke', strokeWidth: 0.75 }"

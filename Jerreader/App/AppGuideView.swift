@@ -22,10 +22,10 @@ struct AppGuideView: View {
 
     private var quickStartSection: some View {
         Section {
-            GuideStepRow(number: 1, title: "导入书籍", detail: "在“书架”右上角点“＋”，先选 EPUB、PDF、DOCX、TXT 或漫画格式，再选文件；导入完成后会直接打开。")
+            GuideStepRow(number: 1, title: "导入书籍", detail: JerreaderFormatCopy.importStep)
             GuideStepRow(number: 2, title: "打开阅读", detail: "轻点封面进入阅读器；应用会自动保存每本书的阅读位置和排版偏好。")
             GuideStepRow(number: 3, title: "选择翻译", detail: "在阅读设置中选择“点句”或“点段”，再轻点正文即可一次翻译一个句子或段落；长按会智能补全，拖动手柄后则严格按最终选区翻译。")
-            GuideStepRow(number: 4, title: "保存学习内容", detail: "译文浮窗只显示译文：拖顶部横条移动，右上角关闭；收藏、朗读、加入生词本、AI 解读等都在左上角“更多”里。译文收藏与生词统一放在“学习”栏。")
+            GuideStepRow(number: 4, title: "保存学习内容", detail: "译文浮窗只显示译文，顶部一行小字写着语言方向、翻译来源和第几次查：拖顶部横条移动，右上角关闭；收藏、朗读、AI 解读、划线与笔记、加入生词本等都在左上角“更多”里。译文收藏与生词统一放在“学习”栏。")
         } header: {
             Text("快速开始").settingsHeader()
         }
@@ -35,7 +35,7 @@ struct AppGuideView: View {
         Section {
             GuideItem(
                 title: "从“文件”导入",
-                detail: "书架 → 右上角“＋” → 先选格式 → 选择文件。选 PDF 时系统文件列表里只有 PDF 能选，其他格式会变灰；导入后直接进入阅读，重复文件会打开书架中的现有副本。支持“在我的 iPhone”、iCloud Drive、下载目录和外接存储。",
+                detail: "书架 → 切到“书籍”或“漫画” → 右上角“＋” → 选格式 → 选择文件。选 PDF 时系统文件列表里只有 PDF 能选，其他格式会变灰；导入后直接进入阅读，重复文件会打开书架中的现有副本。支持“在我的 iPhone”、iCloud Drive、下载目录和外接存储。",
                 systemImage: "folder.fill", tint: JerreaderTheme.accent
             )
             GuideItem(
@@ -80,7 +80,7 @@ struct AppGuideView: View {
             )
             GuideItem(
                 title: "跨页句段",
-                detail: "句子在页边界被截断时，打开译文卡片“更多 → 扩展跨页句段”；Jerreader会先在本机补齐可确认的句子，再只请求一次翻译。",
+                detail: "句子在页边界被截断时，译文卡片的“更多”里会出现“扩展跨页句段”；Jerreader会先在本机补齐可确认的句子，再只请求一次翻译。",
                 systemImage: "rectangle.split.2x1", tint: SettingsTint.reading
             )
             GuideItem(
@@ -102,7 +102,7 @@ struct AppGuideView: View {
             GuideItem(title: "词典与生词本", detail: "“学习 → 翻译”的词语模式已合并词典功能。翻译日语或英语词语后，会继续显示词典形、读音、词性、释义和例句，自动记入历史，并可直接收藏到生词本。阅读正文中长按完整词语，翻译后也可直接加入。", systemImage: "character.book.closed.fill", tint: JerreaderTheme.jade)
             GuideItem(title: "独立翻译", detail: "“学习 → 翻译”提供词语和句子两种模式。原文可自动识别或手动选择中文、英语、日语，译文也可在三种语言间选择；页面顶部可单独选择 Apple 系统翻译、AI 大模型或 AI 代理，不会改动阅读器的翻译设置。词语模式会补充词典详情；日语原文或译文可开启“日语注音”，读音在本机生成，不改写原书。", systemImage: "character.bubble.fill", tint: SettingsTint.translation)
             GuideItem(title: "日语学习增强", detail: "日语词条会显示词典形、假名、词性、常见活用和例句；配置 AI 后可结合书中原句继续分析词语的语法角色与语境义。", systemImage: "text.book.closed.fill", tint: JerreaderTheme.jade)
-            GuideItem(title: "AI 句子结构分析", detail: "译文浮窗“更多 → AI 解读 → 句子结构”可分析句子主干、成分、从句或修饰关系，以及英语时态、日语助词和活用等语法点；需要先设置 AI 大模型或 AI 代理。", systemImage: "text.line.magnify", tint: SettingsTint.models)
+            GuideItem(title: "AI 解读", detail: "译文浮窗“更多 → AI 解读”打开解读面板，先回答“读懂这段”，也可切换“语境词义”“省略与指代”“日语语法”，分析句意、关键词在此处的含义、省略的主语与指代，以及句子主干、助词和活用等语法点；需要先设置 AI 大模型或 AI 代理。", systemImage: "text.line.magnify", tint: SettingsTint.models)
             GuideItem(title: "学习内容导出", detail: "在“学习 → 生词本”右上角选择 CSV、Markdown 或 Anki TSV，导出到“文件”或其他 App。", systemImage: "square.and.arrow.up", tint: JerreaderTheme.jade)
             GuideItem(title: "书籍管理与统计", detail: "书架上的“继续阅读”卡片一点即可回到上次打开的书；“阅读统计”汇总累计阅读时长、已开始的书和平均进度。每本书的更多菜单可更换封面，修改书名、作者、语言、系列、文件夹和标签。顶部批量整理可一次处理多本书，文件夹卡片可快速筛选。", systemImage: "chart.bar.doc.horizontal", tint: SettingsTint.backup)
             GuideItem(title: "离线能力", detail: "阅读、书架与已缓存的查询结果可离线使用；新翻译是否离线取决于所选服务和语言包。", systemImage: "wifi.slash", tint: SettingsTint.guide)
@@ -249,6 +249,10 @@ struct AppGuideView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .accessibilityIdentifier("guide-comic-formats")
+            Text(JerreaderFormatCopy.comicPageTranslationGuide)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("guide-comic-page-translation")
         } header: {
             Text("格式说明").settingsHeader()
         }
@@ -396,6 +400,30 @@ private extension View {
 /// one text, so they do not drift apart. Android's guide uses the same words.
 enum JerreaderFormatCopy {
     static let comicFormats = "AZW3、MOBI、CBZ，以及一页一张图的 EPUB 和扫描版 PDF"
-    static let comicGuide = "漫画：支持 \(comicFormats)（导入时选“漫画”）。点对白、旁白或拟声词，就在本机识字并翻译；长按文字选一个词或一行，拖动两端调整范围；长按空白处可以拖出一个框。识别出的原文、改字、这不是字和让 AI 看图在译文浮窗左上角“更多”里。"
-    static let importHint = "选择 EPUB、PDF、DOCX、TXT，或 \(comicFormats) 漫画"
+    static let comicGuide = "漫画：支持 \(comicFormats)（在书架上切到“漫画”，再点 ＋ 导入）。点对白、旁白或拟声词，就在本机识字并翻译；长按文字选一个词或一行，拖动两端调整范围；长按空白处可以拖出一个框。识别出的原文显示在译文浮窗顶部的小字里，改字、这不是字和让 AI 看图在左上角“更多”里。"
+
+    /// Quick start step 1 (2.5.0): imports go by the shelf's section.
+    static let importStep = "先在书架上方选“书籍”或“漫画”，再点右上角“＋”、选格式和文件；书籍支持 EPUB、PDF、DOCX、TXT，漫画支持 \(comicFormats)。导入完成后会直接打开。"
+
+    /// 整页翻译 and 原图／译文 (2.5.0). Android's guide uses the same words.
+    static let comicPageTranslationGuide = "整页翻译：点漫画顶栏的“整页翻译”，这一页对白框和旁白框里识别出的文字会一起翻译，译文直接排在原文的位置。每次开启都先确认，写明大约多少字、几次请求；只发文字，不发图片。可以选“只翻这一页”，或“本次阅读一直开着”（翻到哪页翻哪页，再点一次按钮就关闭）；翻译中可以点进度条上的“停止”。翻过的页存在本机，回看不再消耗 token。底栏的“原图／译文”随时切换，长按选字时会自动切回原图。"
+
+    /// VoiceOver hint of the shelf's "+" (2.5.0): it imports into the
+    /// section on show.
+    static func importHint(for kind: LibraryShelfKind) -> String {
+        switch kind {
+        case .books: return "选择 EPUB、PDF、DOCX 或 TXT"
+        case .comics: return "选择 \(comicFormats) 漫画"
+        }
+    }
+
+    /// The import sheet's footnote for each section (2.5.0).
+    static func importFootnote(for kind: LibraryShelfKind) -> String {
+        switch kind {
+        case .books:
+            return "支持 EPUB、PDF、DOCX 和 TXT；扫描 PDF 可按需使用本机 OCR。漫画请先切到“漫画”再导入。不支持受 DRM 保护的书籍、旧式 .doc 或整本上传翻译。"
+        case .comics:
+            return "支持 \(comicFormats)。在这里导入的 EPUB、PDF 都按漫画阅读；文字书请先切到“书籍”再导入。不支持受 DRM 保护的漫画。"
+        }
+    }
 }

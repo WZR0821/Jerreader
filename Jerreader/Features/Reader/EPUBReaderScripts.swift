@@ -119,11 +119,27 @@ extension EPUBReaderViewController {
     /// node model used by quick sentence hit-testing and highlighting. The raw
     /// WebKit selection can still contain visible ruby annotations, but the
     /// normalized text, context and geometry never use rt/rp nodes.
-    static let nativeSelectionSnapshotScript = #"""
+    ///
+    /// This one lets the page decide the writing mode; the reader uses
+    /// `selectionSnapshotScript(vertical:)` with the mode it resolved.
+    static var nativeSelectionSnapshotScript: String {
+        selectionSnapshotScript(vertical: nil)
+    }
+
+    /// `nativeSelectionSnapshotScript` with the reader's own writing mode
+    /// (see `quickSentenceHighlightScript`). Besides the tiles (`rects`), it
+    /// returns `rings`: the outline the selection view paints
+    /// (`jerreaderSelectionOutline`, client coordinates, `{x, y, r}` corners),
+    /// so the readings keep sticking out over their kanji in UIKit too.
+    static func selectionSnapshotScript(vertical: Bool?) -> String {
+        #"""
     (() => {
       \#(quickSentenceDOMHelpers)
       const selection = globalThis.getSelection?.();
-      const snapshot = jerreaderReaderBaseSelectionSnapshot(selection);
+      const snapshot = jerreaderReaderBaseSelectionSnapshot(
+        selection,
+        \#(javaScriptOptionalBool(vertical))
+      );
       if (!snapshot) return null;
       return {
         rawText: snapshot.rawText,
@@ -133,6 +149,9 @@ extension EPUBReaderViewController {
         rects: snapshot.rects.map(jerreaderReaderRectJSON),
         rect: jerreaderReaderUnionRectJSON(snapshot.rects),
         rectCount: snapshot.rects.length,
+        rings: snapshot.rings,
+        ringCount: snapshot.rings.length,
+        vertical: snapshot.vertical,
         recoveredFromRuby: snapshot.recoveredFromRuby,
         anchorRole: jerreaderReaderNodeRole(selection.anchorNode),
         focusRole: jerreaderReaderNodeRole(selection.focusNode),
@@ -147,6 +166,7 @@ extension EPUBReaderViewController {
       };
     })()
     """#
+    }
 
     static func crossPageDocumentContextScript(sourceText: String) -> String {
         let sourceJSON = javaScriptString(sourceText)
@@ -212,10 +232,12 @@ extension EPUBReaderViewController {
     /// Recovers the base glyph under a Readium selection frame when WebKit has
     /// already collapsed its native Range. The helper deliberately returns
     /// only a ruby base segment; ordinary non-ruby selections continue to use
-    /// Readium's own selection text and geometry.
+    /// Readium's own selection text and geometry. `vertical` as for
+    /// `selectionSnapshotScript(vertical:)`; it returns `rings` as well.
     static func selectionPointSnapshotScript(
         at point: CGPoint,
-        selectedText: String?
+        selectedText: String?,
+        vertical: Bool? = nil
     ) -> String {
         let x = String(
             format: "%.3f",
@@ -248,7 +270,11 @@ extension EPUBReaderViewController {
           range.setStart(start.node, start.offset);
           range.setEnd(end.node, end.offset);
           const subRanges = jerreaderReaderBaseSubRanges(range, hit.block);
-          const rects = jerreaderReaderSelectionRects(subRanges);
+          const shapes = jerreaderReaderSelectionShapes(
+            subRanges,
+            \(javaScriptOptionalBool(vertical))
+          );
+          const rects = shapes.tiles;
           if (!rects.length) return null;
 
           const normalizedText = subRanges
@@ -264,6 +290,9 @@ extension EPUBReaderViewController {
             rects: rects.map(jerreaderReaderRectJSON),
             rect: jerreaderReaderUnionRectJSON(rects),
             rectCount: rects.length,
+            rings: shapes.outline.rings,
+            ringCount: shapes.outline.rings.length,
+            vertical: shapes.vertical,
             recoveredFromRuby: true,
             anchorRole: 'pointFallback',
             focusRole: 'rubyBase'
@@ -304,11 +333,29 @@ extension EPUBReaderViewController {
         return css
     }
 
+    /// The paint of the selection outline (2.5.0), as the object literal
+    /// `jerreaderPaintSelectionOutline` takes: the same fill and stroke as
+    /// the markers, and the same 0.75 px stroke. The painter makes every
+    /// declaration inline `!important` itself.
+    static func outlinePaintJS(fill: String, stroke: String) -> String {
+        "{ fill: \(javaScriptString(fill)), stroke: \(javaScriptString(stroke)), strokeWidth: 0.75 }"
+    }
+
+    /// `true`, `false` or `null` (let the page decide) for a script argument.
+    private static func javaScriptOptionalBool(_ value: Bool?) -> String {
+        value.map { $0 ? "true" : "false" } ?? "null"
+    }
+
+    /// `vertical` is the writing mode the reader itself resolved. A vertical
+    /// layout the reader configured always wins over what WebKit reports (it
+    /// can report a book's `-epub-writing-mode` as horizontal); `false` or
+    /// nil leaves the page to say.
     static func quickSentenceHighlightScript(
         at point: CGPoint,
         utf16Range: Range<Int>,
         requestToken: String,
-        palette: ReaderSelectionVisualPalette = .light
+        palette: ReaderSelectionVisualPalette = .light,
+        vertical: Bool? = nil
     ) -> String {
         let x = String(
             format: "%.3f",
@@ -333,7 +380,11 @@ extension EPUBReaderViewController {
           range.setStart(start.node, start.offset);
           range.setEnd(end.node, end.offset);
           const baseRanges = jerreaderReaderBaseSubRanges(range);
-          const rects = jerreaderReaderSelectionRects(baseRanges);
+          const shapes = jerreaderReaderSelectionShapes(
+            baseRanges,
+            \(javaScriptOptionalBool(vertical))
+          );
+          const rects = shapes.tiles;
           if (!rects.length) return null;
 
           globalThis.CSS?.highlights?.delete('jerreader-reader-quick-sentence');
@@ -346,7 +397,8 @@ extension EPUBReaderViewController {
             requestToken: '\(requestToken)',
             nodes: hit.nodes,
             lowerBound: \(utf16Range.lowerBound),
-            upperBound: \(utf16Range.upperBound)
+            upperBound: \(utf16Range.upperBound),
+            vertical: shapes.vertical
           };
 
           // CSS custom highlights are deliberately not used here: WebKit
@@ -354,8 +406,10 @@ extension EPUBReaderViewController {
           // text this reader must highlight. The overlay uses absolute
           // document coordinates because a fixed child can be displaced by
           // EPUB column paging. Keep the established ruby-aware geometry and
-          // change painting only: the selection now matches other formats
-          // with a light fill and a restrained outline.
+          // change painting only: since 2.5.0 the sentence is one rounded
+          // outline per block (jerreaderSelectionOutline) with a light fill
+          // and a restrained stroke round its outer edge only, instead of a
+          // marker per line.
           const overlay = document.createElement('div');
           overlay.id = 'jerreader-reader-quick-sentence-highlight';
           overlay.dataset.jerreaderReaderRequest = '\(requestToken)';
@@ -377,23 +431,28 @@ extension EPUBReaderViewController {
           // The paint is `!important` on purpose. ReadiumCSS forces
           // `background-color: transparent !important` on every element in
           // the sepia and night themes and whenever a page colour is set
-          // (cool grey, any custom background), and `border-color:
-          // currentColor !important` at night. A plain inline declaration
-          // loses to those rules, which left only the outline — in the text
-          // colour — and no fill in every theme but plain white. Only an
-          // inline `!important` outranks an `!important` stylesheet rule.
+          // (cool grey, any custom background), sizes every svg like an
+          // image and blends it with multiply in sepia. A plain inline
+          // declaration loses to those rules; only an inline `!important`
+          // outranks an `!important` stylesheet rule, so the painter
+          // (ReaderSelectionTileScript.paintSource) writes every one so.
           const origin = overlay.getBoundingClientRect();
-          rects.slice(0, 160).forEach((rect) => {
-            const marker = document.createElement('span');
-            marker.style.cssText =
-              'position:absolute;pointer-events:none;border-radius:3px;' +
-              'box-sizing:border-box;' +
-              '\(markerPaintCSS(fill: palette.fillCSS, stroke: palette.strokeCSS))' +
-              `left:${rect.left - origin.left}px;` +
-              `top:${rect.top - origin.top}px;` +
-              `width:${rect.width}px;height:${rect.height}px;`;
-            overlay.appendChild(marker);
-          });
+          // The tiles stay with the overlay, relative to it, for the UI-test
+          // diagnostics, which count one per selected line.
+          overlay.dataset.jerreaderReaderTiles = JSON.stringify(
+            rects.slice(0, 160).map((rect) => [
+              rect.left - origin.left, rect.top - origin.top, rect.width, rect.height
+            ])
+          );
+          const paint = \(outlinePaintJS(fill: palette.fillCSS, stroke: palette.strokeCSS));
+          if (!jerreaderPaintSelectionOutline(overlay, shapes.outline.rings, paint)) {
+            // Never leave a sentence unmarked: outline the tiles instead.
+            jerreaderPaintSelectionOutline(
+              overlay,
+              jerreaderSelectionOutline(rects, [], shapes.vertical, {}).rings,
+              paint
+            );
+          }
 
           // The translation card must avoid the whole visible translation
           // target, not only the line nearest to the tap. This is especially
@@ -499,8 +558,11 @@ extension EPUBReaderViewController {
           const range = document.createRange();
           range.setStart(start.node, start.offset);
           range.setEnd(end.node, end.offset);
+          // The spoken span stays a strip per line: a slice of the sentence's
+          // tiles, laid out along the same axis as the sentence.
           const rects = jerreaderReaderSelectionRects(
-            jerreaderReaderBaseSubRanges(range)
+            jerreaderReaderBaseSubRanges(range),
+            state.vertical === true
           );
           if (!rects.length) return false;
 
@@ -1339,10 +1401,12 @@ extension EPUBReaderViewController {
         """#
     }
 
-    // The tile merge comes first so every script that measures a selection
-    // (quick sentence, speech, native selection snapshot) paints the same
-    // ruby-aware tiles.
-    private static let quickSentenceDOMHelpers = ReaderSelectionTileScript.source + #"""
+    // The tile merge and the outline come first so every script that
+    // measures a selection (quick sentence, speech, native selection
+    // snapshot) works from the same ruby-aware geometry; the painter draws
+    // the outline into the page.
+    private static let quickSentenceDOMHelpers = ReaderSelectionTileScript.source + "\n"
+        + ReaderSelectionTileScript.paintSource + #"""
     const JERREADER_READER_EXCLUDED_SELECTOR = [
       'rt', 'rp', 'script', 'style', 'noscript', 'svg',
       '[aria-hidden="true"]',
@@ -1491,7 +1555,7 @@ extension EPUBReaderViewController {
       });
     }
 
-    function jerreaderReaderBaseSelectionSnapshot(selection) {
+    function jerreaderReaderBaseSelectionSnapshot(selection, configuredVertical) {
       if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return null;
       const range = selection.getRangeAt(0).cloneRange();
       const nativeBaseRanges = jerreaderReaderBaseSubRanges(range);
@@ -1512,7 +1576,8 @@ extension EPUBReaderViewController {
         .normalize('NFC');
       if (!normalizedText.trim()) return null;
 
-      const rects = jerreaderReaderSelectionRects(subRanges);
+      const shapes = jerreaderReaderSelectionShapes(subRanges, configuredVertical);
+      const rects = shapes.tiles;
 
       let before = null;
       let after = null;
@@ -1562,6 +1627,8 @@ extension EPUBReaderViewController {
         before,
         after,
         rects,
+        rings: shapes.outline.rings,
+        vertical: shapes.vertical,
         recoveredFromRuby: recoveredRanges.length > 0
       };
     }
@@ -1901,6 +1968,15 @@ extension EPUBReaderViewController {
       return /^(vertical|sideways|tb)/i.test(mode);
     }
 
+    // The axis a selection's lines run along. A vertical layout the reader
+    // configured (`configured` true) always wins: some WebKit builds report
+    // a book's `-epub-writing-mode` as horizontal-tb. Otherwise the page
+    // says, as on Android (jerreaderSelectionIsVertical).
+    function jerreaderReaderSelectionVertical(subRanges, configured) {
+      if (configured === true) return true;
+      return jerreaderReaderIsVerticalText(subRanges[0]?.startContainer);
+    }
+
     // Selection geometry, one tile per line run. The base-text boxes are
     // measured together with the paired ruby annotation of every selected
     // ruby base: the reading is not selectable text, but the visible
@@ -1911,7 +1987,38 @@ extension EPUBReaderViewController {
     // region, with no gap and no second outline between them. When only part
     // of the annotated base is selected, the reading is clipped to the
     // selected kanji.
-    function jerreaderReaderSelectionRects(subRanges) {
+    function jerreaderReaderSelectionRects(subRanges, configuredVertical) {
+      const measured = jerreaderReaderSelectionMeasure(subRanges);
+      return jerreaderSelectionTiles(
+        measured.base,
+        measured.annotations,
+        jerreaderReaderSelectionVertical(subRanges, configuredVertical)
+      );
+    }
+
+    // Both shapes of a selection from one measurement (2.5.0): `tiles` as
+    // jerreaderReaderSelectionRects returns them (the card is placed clear of
+    // them, the spoken span is cut from them, the UI-test diagnostics count
+    // them) and `outline`, what is painted: jerreaderSelectionOutline of the
+    // same boxes, one rounded block with each reading sticking out over its
+    // kanji and the stroke round its outer edge only (rules and cases in
+    // shared/parity/selection_outline.json). Only boxes on screen are
+    // measured, so a sentence cut by a page break is outlined on this page
+    // alone and needs no page options.
+    function jerreaderReaderSelectionShapes(subRanges, configuredVertical) {
+      const measured = jerreaderReaderSelectionMeasure(subRanges);
+      const vertical = jerreaderReaderSelectionVertical(subRanges, configuredVertical);
+      return {
+        vertical,
+        tiles: jerreaderSelectionTiles(measured.base, measured.annotations, vertical),
+        outline: jerreaderSelectionOutline(measured.base, measured.annotations, vertical, {})
+      };
+    }
+
+    // The base-text boxes of the selection on screen and the readings that
+    // go with them, as jerreaderSelectionTiles and jerreaderSelectionOutline
+    // take them: { base, annotations }.
+    function jerreaderReaderSelectionMeasure(subRanges) {
       const base = [];
       const groups = new Map();
       subRanges.forEach((subRange) => {
@@ -1953,11 +2060,7 @@ extension EPUBReaderViewController {
             pairedBase.every((node) => group.nodes.has(node))
         });
       });
-      return jerreaderSelectionTiles(
-        base,
-        annotations,
-        jerreaderReaderIsVerticalText(subRanges[0]?.startContainer)
-      );
+      return { base, annotations };
     }
     """#
 }

@@ -17,10 +17,17 @@ struct MockTranslationService: StreamingTranslationService, StreamingContextExpl
     var streamsPartialText = false
     /// The pause before each piece.
     var pieceDelay: Duration = .milliseconds(80)
+    /// How a comic page is answered (2.5.0 整页翻译).
+    var pageBehavior: MockPageTranslationBehavior
 
-    init(streamsPartialText: Bool = false, pieceDelay: Duration = .milliseconds(80)) {
+    init(
+        streamsPartialText: Bool = false,
+        pieceDelay: Duration = .milliseconds(80),
+        pageBehavior: MockPageTranslationBehavior = MockPageTranslationBehavior()
+    ) {
         self.streamsPartialText = streamsPartialText
         self.pieceDelay = pieceDelay
+        self.pageBehavior = pageBehavior
     }
 
     func translate(
@@ -197,5 +204,69 @@ struct MockTranslationService: StreamingTranslationService, StreamingContextExpl
             return .simplifiedChinese
         }
         return .english
+    }
+}
+
+/// How the mock answers a comic page (2.5.0), so UI tests can reach each
+/// outcome of 整页翻译 without a network.
+struct MockPageTranslationBehavior: Equatable, Sendable {
+    enum Failure: Equatable, Sendable {
+        /// Answers without numbers, twice: 格式不符.
+        case formatMismatch
+        /// The ChatGPT plan's quota is used up, which stops continuous translation.
+        case usageLimit
+        /// A passing failure.
+        case unavailable
+    }
+
+    /// Blocks left out of the answer, which keep their original text. More
+    /// than three in ten of a request makes it 格式不符.
+    var missingNumbers: Set<Int> = []
+    /// Fails every page this way instead of answering.
+    var failure: Failure?
+
+    init(missingNumbers: Set<Int> = [], failure: Failure? = nil) {
+        self.missingNumbers = missingNumbers
+        self.failure = failure
+    }
+}
+
+extension MockTranslationService: PageTranslationService {
+    /// A block's fixed translation, which UI tests look for.
+    static func pageTranslationText(number: Int) -> String {
+        "Mock 译文 \(number)"
+    }
+
+    func pageTranslationPlan(for input: MangaPageTranslationInput) -> MangaPageTranslationPlan {
+        MangaPageTranslationProtocol.plan(for: input, mode: .wholePage)
+    }
+
+    /// Goes through the real numbered protocol: the answer is written as a
+    /// model would write it, streamed in pieces when `streamsPartialText`.
+    func translatePage(
+        _ input: MangaPageTranslationInput,
+        onPartial: MangaPagePartialHandler?
+    ) async throws -> MangaPageTranslationResult {
+        let behavior = pageBehavior
+        let outcome = try await MangaPageTranslationRunner.run(input, onPartial: onPartial) { request, onText in
+            switch behavior.failure {
+            case .usageLimit?:
+                throw ServiceError.planUsageLimitReached
+            case .unavailable?:
+                throw ServiceError.temporarilyUnavailable
+            case .formatMismatch?:
+                return MangaPageBatchAnswer(text: "Mock 没有按编号回答。")
+            case nil:
+                break
+            }
+            let text = request.tags.compactMap { tag -> String? in
+                guard let number = request.blockNumber(ofTag: tag), !behavior.missingNumbers.contains(number)
+                else { return nil }
+                return "[\(tag)] " + Self.pageTranslationText(number: number)
+            }.joined(separator: "\n")
+            try await stream(text, to: onText)
+            return MangaPageBatchAnswer(text: text)
+        }
+        return outcome.result(providerIdentifier: "mock", providerVersion: "1.0")
     }
 }

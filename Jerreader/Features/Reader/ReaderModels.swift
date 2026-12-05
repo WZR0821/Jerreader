@@ -264,6 +264,125 @@ enum ReaderCrossPageTranslationResolver {
         }
     }
 
+    /// Whether 更多 offers 扩展跨页句段 for a translated passage (2.5.0): not
+    /// for a single word (`isSingleWord`), and only when a page edge seems to
+    /// cut it (`touchesPageEdge`). Android
+    /// `ReaderCrossPageTranslationResolver.offersExpansion` is the same rule.
+    static func offersExpansion(
+        sourceText: String,
+        contextText: String?,
+        language: LanguageCode?
+    ) -> Bool {
+        !isSingleWord(sourceText, language: language)
+            && touchesPageEdge(sourceText: sourceText, contextText: contextText, language: language)
+    }
+
+    /// Whether a translated passage looks cut by a page edge (2.5.0), so the
+    /// card's 更多 offers 扩展跨页句段: the text around it shows its sentence
+    /// going on past it, or it stops without ending a sentence. A heading
+    /// (`looksLikeHeading`) and a line that ends with 「――」 or 「：」
+    /// (`endsLine`) end where they are meant to. The caller leaves out a
+    /// single word (`offersExpansion`). Android
+    /// `ReaderCrossPageTranslationResolver.touchesPageEdge` is the same rule.
+    static func touchesPageEdge(
+        sourceText: String,
+        contextText: String?,
+        language: LanguageCode?
+    ) -> Bool {
+        let source = TranslationCacheStore.normalizedText(sourceText)
+        guard !source.isEmpty, !looksLikeHeading(source), !endsLine(source) else { return false }
+        if expansion(sourceText: source, contextText: contextText, language: language) != nil {
+            return true
+        }
+        return !endsSentence(source)
+    }
+
+    /// Whether `text` ends a sentence: with 。．.！？!?…‥, or with 」』 (a
+    /// spoken line ends there), past any closing quotes and brackets.
+    static func endsSentence(_ text: String) -> Bool {
+        guard let last = lastMark(of: text) else { return false }
+        return sentenceEndings.contains(last) || spokenLineClosers.contains(last)
+    }
+
+    /// Whether `text` ends its line on purpose without ending a sentence
+    /// (2.5.0): with a dash 「――」「——」「──」 or a colon 「：」「:」, past
+    /// any closing quotes and brackets.
+    static func endsLine(_ text: String) -> Bool {
+        guard let last = lastMark(of: text) else { return false }
+        return lineEndings.contains(last)
+    }
+
+    /// Whether `text` is a single word, which 扩展跨页句段 leaves out
+    /// (2.5.0): a word 加入生词本 would take (`ReaderVocabularyCandidate
+    /// .term`), unless it reads as a phrase cut from a sentence. In Japanese
+    /// a phrase has a particle は・が・を・の・へ・で・も right after a kanji or
+    /// katakana (「彼はそう言って」「ゲームを」), or を anywhere after its
+    /// first character; Chinese passages of more than four hanzi are phrases.
+    static func isSingleWord(_ text: String, language: LanguageCode?) -> Bool {
+        guard let term = ReaderVocabularyCandidate.term(from: text, language: language) else { return false }
+        switch language {
+        case .japanese:
+            return !readsAsJapanesePhrase(term)
+        case .simplifiedChinese:
+            return term.count <= maximumChineseWordCharacters
+        case .english, nil:
+            return true
+        }
+    }
+
+    /// Whether `text` reads as a heading (2.5.0): 第一章・第3話…, 序章,
+    /// プロローグ, Chapter 3, Part II, Prologue, or a bare number such as
+    /// 「1」「Ⅱ」「十二」. At most 40 characters.
+    static func looksLikeHeading(_ text: String) -> Bool {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty, value.count <= maximumHeadingCharacters else { return false }
+        let range = NSRange(value.startIndex..., in: value)
+        return headingPatterns.contains { $0.firstMatch(in: value, range: range) != nil }
+    }
+
+    /// The last character of `text` that is not a closing quote, bracket or space.
+    private static func lastMark(of text: String) -> Character? {
+        text.reversed().first { !closingMarks.contains($0) && !$0.isWhitespace }
+    }
+
+    private static func readsAsJapanesePhrase(_ text: String) -> Bool {
+        let characters = Array(text)
+        for (index, character) in characters.enumerated() where index > 0 {
+            if character == "を" { return true }
+            guard japaneseParticles.contains(character) else { continue }
+            if isKanjiOrKatakana(characters[index - 1]) { return true }
+        }
+        return false
+    }
+
+    private static func isKanjiOrKatakana(_ character: Character) -> Bool {
+        guard let scalar = character.unicodeScalars.first?.value else { return false }
+        return (0x4E00 ... 0x9FFF).contains(scalar) || (0x3400 ... 0x4DBF).contains(scalar)
+            || (0xF900 ... 0xFAFF).contains(scalar) || (0x20000 ... 0x3134F).contains(scalar)
+            || (0x30A1 ... 0x30FA).contains(scalar) || scalar == 0x30FC || scalar == 0x3005
+    }
+
+    private static let maximumChineseWordCharacters = 4
+    private static let maximumHeadingCharacters = 40
+    private static let japaneseParticles: Set<Character> = ["は", "が", "を", "の", "へ", "で", "も"]
+
+    /// Android `HEADING_PATTERNS`, the same expressions.
+    private static let headingPatterns: [NSRegularExpression] = [
+        "^第[0-9０-９〇零一二三四五六七八九十百千两兩]+[章話话回部編编巻卷節节幕篇集]",
+        "^(序章|終章|终章|序幕|終幕|终幕|序言|前言|楔子|尾声|尾聲|後記|后记|目次|目录|目錄|プロローグ|エピローグ|あとがき|まえがき|はじめに|おわりに)",
+        "^(?i:chapter|prologue|epilogue|interlude|afterword|foreword|preface|contents)(?![A-Za-z])",
+        "^(?i:part|book|act)\\s+([0-9]+|[ivxlcdmIVXLCDM]+)(?![A-Za-z0-9])",
+        "^[0-9０-９ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩⅪⅫ一二三四五六七八九十]+[.．、]?$",
+    ].map { try! NSRegularExpression(pattern: $0) }
+
+    private static let sentenceEndings: Set<Character> = [
+        "。", "．", ".", "！", "？", "!", "?", "…", "‥",
+    ]
+    private static let spokenLineClosers: Set<Character> = ["」", "』"]
+    private static let lineEndings: Set<Character> = ["―", "—", "─", "：", ":"]
+    private static let closingMarks: Set<Character> = [
+        ")", "）", "]", "】", "》", "〉", "〕", "\"", "'", "”", "’", "»", "›",
+    ]
 }
 
 // `ReaderVocabularyCandidate` (which texts 加入生词本 takes) lives in

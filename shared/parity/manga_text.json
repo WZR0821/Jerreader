@@ -1,5 +1,5 @@
 {
-  "note": "Comic text rules (2.2.0), run by iOS host-test manga-text and Android MangaTextParityTest. resolvedLanguage: a tagged book keeps its tag's language; an untagged one (null or empty) is English when the recognized text has no kana or kanji and at least 2 Latin letters making up 60% or more of its Latin, kana, kanji and Hangul letters, otherwise Japanese. Pages are drawn from the shapes in order on a grey canvas: rect fills a box, frame draws its outline, ellipse fills one, ellipseRing draws an outline `thickness` wide (pixel centres, (dx/rx)^2+(dy/ry)^2 <= 1 and > 1 for the radii less the thickness), dots puts 2x2 squares every `spacing` pixels. Coordinates are inclusive pixels, origin top-left.",
+  "note": "Comic text rules (2.2.0), run by iOS host-test manga-text and Android MangaTextParityTest. resolvedLanguage: a tagged book keeps its tag's language; an untagged one (null or empty) is English when the recognized text has no kana or kanji and at least 2 Latin letters making up 60% or more of its Latin, kana, kanji and Hangul letters, otherwise Japanese. Pages are drawn from the shapes in order on a grey canvas: rect fills a box, frame draws its outline, ellipse fills one, ellipseRing draws an outline `thickness` wide (pixel centres, (dx/rx)^2+(dy/ry)^2 <= 1 and > 1 for the radii less the thickness), dots puts 2x2 squares every `spacing` pixels. Coordinates are inclusive pixels, origin top-left. 2.5.0: a page's cells are the shapes (glyph, dots, colon, dot, bar, dash, wave) of its first enclosed block's character cells in reading order and cellsRotated the indices of those turned in the restacked line; shapeRepair runs repairedByShapes(text, shapes) and contextRepair repairedByContext(text, vertical, language). 2.5.0 review: shapeRepair takes an optional language (japanese when absent); repair runs repaired(text, shapes, vertical, language): the shape alignment, then context rules where no cell settled the character: a glyph cell spares it the mark rules (： | 1) but not the look-alike letter rules, any other cell spares it every rule; every character when the shapes are unknown or the alignment is given up; more than 200 cells are not aligned. plausiblePage runs isPlausiblePageText(text, languageTag) (null: unknown).",
   "pages": [
     {
       "name": "vertical balloon with furigana to the right of each column",
@@ -1185,7 +1185,22 @@
             "height": 38
           }
         ]
-      }
+      },
+      "cells": [
+        "glyph",
+        "glyph",
+        "glyph",
+        "bar",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph"
+      ],
+      "cellsRotated": [
+        3
+      ]
     },
     {
       "name": "staggered multi-line horizontal japanese balloon stays horizontal",
@@ -2498,6 +2513,888 @@
         }
       ],
       "enclosedCount": 1
+    },
+    {
+      "name": "vertical marks keep their own cells: an ellipsis whole, a long vowel, a turned colon, a middle dot, a wave dash and a two-em dash turned, the stroke of ！ not (2.5.0)",
+      "language": "japanese",
+      "width": 400,
+      "height": 420,
+      "background": 255,
+      "shapes": [
+        {
+          "kind": "frame",
+          "x": 100,
+          "y": 40,
+          "w": 112,
+          "h": 330,
+          "thickness": 3,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 168,
+          "y": 60,
+          "w": 24,
+          "h": 24,
+          "thickness": 3,
+          "value": 0
+        },
+        {
+          "kind": "rect",
+          "x": 178,
+          "y": 92,
+          "w": 4,
+          "h": 4,
+          "value": 0
+        },
+        {
+          "kind": "rect",
+          "x": 178,
+          "y": 100,
+          "w": 4,
+          "h": 4,
+          "value": 0
+        },
+        {
+          "kind": "rect",
+          "x": 178,
+          "y": 108,
+          "w": 4,
+          "h": 4,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 168,
+          "y": 120,
+          "w": 24,
+          "h": 24,
+          "thickness": 3,
+          "value": 0
+        },
+        {
+          "kind": "rect",
+          "x": 178,
+          "y": 152,
+          "w": 4,
+          "h": 24,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 168,
+          "y": 184,
+          "w": 24,
+          "h": 24,
+          "thickness": 3,
+          "value": 0
+        },
+        {
+          "kind": "rect",
+          "x": 172,
+          "y": 216,
+          "w": 4,
+          "h": 4,
+          "value": 0
+        },
+        {
+          "kind": "rect",
+          "x": 184,
+          "y": 216,
+          "w": 4,
+          "h": 4,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 168,
+          "y": 228,
+          "w": 24,
+          "h": 24,
+          "thickness": 3,
+          "value": 0
+        },
+        {
+          "kind": "rect",
+          "x": 177,
+          "y": 262,
+          "w": 6,
+          "h": 6,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 168,
+          "y": 280,
+          "w": 24,
+          "h": 24,
+          "thickness": 3,
+          "value": 0
+        },
+        {
+          "kind": "rect",
+          "x": 177,
+          "y": 312,
+          "w": 6,
+          "h": 22,
+          "value": 0
+        },
+        {
+          "kind": "rect",
+          "x": 178,
+          "y": 336,
+          "w": 4,
+          "h": 4,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 124,
+          "y": 60,
+          "w": 24,
+          "h": 24,
+          "thickness": 3,
+          "value": 0
+        },
+        {
+          "kind": "rect",
+          "x": 131,
+          "y": 92,
+          "w": 4,
+          "h": 3,
+          "value": 0
+        },
+        {
+          "kind": "rect",
+          "x": 133,
+          "y": 95,
+          "w": 4,
+          "h": 3,
+          "value": 0
+        },
+        {
+          "kind": "rect",
+          "x": 135,
+          "y": 98,
+          "w": 4,
+          "h": 3,
+          "value": 0
+        },
+        {
+          "kind": "rect",
+          "x": 133,
+          "y": 101,
+          "w": 4,
+          "h": 3,
+          "value": 0
+        },
+        {
+          "kind": "rect",
+          "x": 131,
+          "y": 104,
+          "w": 4,
+          "h": 3,
+          "value": 0
+        },
+        {
+          "kind": "rect",
+          "x": 133,
+          "y": 107,
+          "w": 4,
+          "h": 3,
+          "value": 0
+        },
+        {
+          "kind": "rect",
+          "x": 135,
+          "y": 110,
+          "w": 4,
+          "h": 3,
+          "value": 0
+        },
+        {
+          "kind": "rect",
+          "x": 133,
+          "y": 113,
+          "w": 4,
+          "h": 3,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 124,
+          "y": 124,
+          "w": 24,
+          "h": 24,
+          "thickness": 3,
+          "value": 0
+        },
+        {
+          "kind": "rect",
+          "x": 134,
+          "y": 156,
+          "w": 4,
+          "h": 52,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 124,
+          "y": 216,
+          "w": 24,
+          "h": 24,
+          "thickness": 3,
+          "value": 0
+        }
+      ],
+      "taps": [
+        {
+          "x": 160,
+          "y": 200,
+          "expected": {
+            "source": "enclosed",
+            "inverted": false,
+            "vertical": true,
+            "lines": 2,
+            "glyphSize": 24
+          }
+        }
+      ],
+      "enclosedCount": 1,
+      "cells": [
+        "glyph",
+        "dots",
+        "glyph",
+        "bar",
+        "glyph",
+        "colon",
+        "glyph",
+        "dot",
+        "glyph",
+        "glyph",
+        "glyph",
+        "wave",
+        "glyph",
+        "dash",
+        "glyph"
+      ],
+      "cellsRotated": [
+        1,
+        3,
+        5,
+        11,
+        13
+      ]
+    },
+    {
+      "name": "!! set side by side is one character, its dots not a turned colon (2.5.0)",
+      "language": "japanese",
+      "width": 400,
+      "height": 300,
+      "background": 255,
+      "shapes": [
+        {
+          "kind": "frame",
+          "x": 100,
+          "y": 40,
+          "w": 112,
+          "h": 200,
+          "thickness": 3,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 168,
+          "y": 60,
+          "w": 24,
+          "h": 24,
+          "thickness": 3,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 168,
+          "y": 94,
+          "w": 24,
+          "h": 24,
+          "thickness": 3,
+          "value": 0
+        },
+        {
+          "kind": "rect",
+          "x": 172,
+          "y": 128,
+          "w": 4,
+          "h": 18,
+          "value": 0
+        },
+        {
+          "kind": "rect",
+          "x": 184,
+          "y": 128,
+          "w": 4,
+          "h": 18,
+          "value": 0
+        },
+        {
+          "kind": "rect",
+          "x": 172,
+          "y": 148,
+          "w": 4,
+          "h": 4,
+          "value": 0
+        },
+        {
+          "kind": "rect",
+          "x": 184,
+          "y": 148,
+          "w": 4,
+          "h": 4,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 124,
+          "y": 60,
+          "w": 24,
+          "h": 24,
+          "thickness": 3,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 124,
+          "y": 94,
+          "w": 24,
+          "h": 24,
+          "thickness": 3,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 124,
+          "y": 128,
+          "w": 24,
+          "h": 24,
+          "thickness": 3,
+          "value": 0
+        }
+      ],
+      "taps": [
+        {
+          "x": 160,
+          "y": 110,
+          "expected": {
+            "source": "enclosed",
+            "inverted": false,
+            "vertical": true,
+            "lines": 2,
+            "glyphSize": 24
+          }
+        }
+      ],
+      "enclosedCount": 1,
+      "cells": [
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph"
+      ],
+      "cellsRotated": []
+    },
+    {
+      "name": "two hairline bars end to end are one two-em dash; two thicker long-vowel bars stay two (2.5.0)",
+      "language": "japanese",
+      "width": 400,
+      "height": 320,
+      "background": 255,
+      "shapes": [
+        {
+          "kind": "frame",
+          "x": 100,
+          "y": 40,
+          "w": 112,
+          "h": 230,
+          "thickness": 3,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 168,
+          "y": 60,
+          "w": 24,
+          "h": 24,
+          "thickness": 3,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 168,
+          "y": 94,
+          "w": 24,
+          "h": 24,
+          "thickness": 3,
+          "value": 0
+        },
+        {
+          "kind": "rect",
+          "x": 179,
+          "y": 128,
+          "w": 1,
+          "h": 24,
+          "value": 0
+        },
+        {
+          "kind": "rect",
+          "x": 179,
+          "y": 155,
+          "w": 1,
+          "h": 24,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 124,
+          "y": 60,
+          "w": 24,
+          "h": 24,
+          "thickness": 3,
+          "value": 0
+        },
+        {
+          "kind": "rect",
+          "x": 134,
+          "y": 94,
+          "w": 4,
+          "h": 24,
+          "value": 0
+        },
+        {
+          "kind": "rect",
+          "x": 134,
+          "y": 128,
+          "w": 4,
+          "h": 24,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 124,
+          "y": 162,
+          "w": 24,
+          "h": 24,
+          "thickness": 3,
+          "value": 0
+        }
+      ],
+      "taps": [
+        {
+          "x": 160,
+          "y": 110,
+          "expected": {
+            "source": "enclosed",
+            "inverted": false,
+            "vertical": true,
+            "lines": 2,
+            "glyphSize": 24
+          }
+        }
+      ],
+      "enclosedCount": 1,
+      "cells": [
+        "glyph",
+        "glyph",
+        "dash",
+        "glyph",
+        "bar",
+        "bar",
+        "glyph"
+      ],
+      "cellsRotated": [
+        2,
+        4,
+        5
+      ]
+    },
+    {
+      "name": "a mark beside a column, more than a glyph from its centre and not a reading, belongs to the nearest column, so the selection covers it (2.5.0)",
+      "language": "japanese",
+      "width": 400,
+      "height": 420,
+      "background": 255,
+      "shapes": [
+        {
+          "kind": "ellipseRing",
+          "cx": 190,
+          "cy": 200,
+          "rx": 90,
+          "ry": 150,
+          "thickness": 3,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 200,
+          "y": 110,
+          "w": 24,
+          "h": 24,
+          "thickness": 3,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 200,
+          "y": 144,
+          "w": 24,
+          "h": 24,
+          "thickness": 3,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 200,
+          "y": 178,
+          "w": 24,
+          "h": 24,
+          "thickness": 3,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 200,
+          "y": 212,
+          "w": 24,
+          "h": 24,
+          "thickness": 3,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 172,
+          "y": 110,
+          "w": 24,
+          "h": 24,
+          "thickness": 3,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 172,
+          "y": 144,
+          "w": 24,
+          "h": 24,
+          "thickness": 3,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 172,
+          "y": 178,
+          "w": 24,
+          "h": 24,
+          "thickness": 3,
+          "value": 0
+        },
+        {
+          "kind": "rect",
+          "x": 153,
+          "y": 150,
+          "w": 4,
+          "h": 12,
+          "value": 0
+        }
+      ],
+      "taps": [
+        {
+          "x": 165,
+          "y": 215,
+          "expected": {
+            "source": "enclosed",
+            "inverted": false,
+            "vertical": true,
+            "lines": 2,
+            "glyphSize": 24,
+            "furigana": 0,
+            "glyphs": 8,
+            "segments": 2,
+            "segmentAt": 1,
+            "segmentRects": [
+              [
+                200,
+                110,
+                223,
+                235
+              ],
+              [
+                153,
+                110,
+                195,
+                201
+              ]
+            ]
+          }
+        }
+      ],
+      "enclosedCount": 1
+    },
+    {
+      "name": "？？ set side by side is one character: its dots under the hooks are not a turned colon (2.5.0 review)",
+      "language": "japanese",
+      "width": 400,
+      "height": 300,
+      "background": 255,
+      "shapes": [
+        {
+          "kind": "frame",
+          "x": 100,
+          "y": 40,
+          "w": 112,
+          "h": 200,
+          "thickness": 3,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 168,
+          "y": 60,
+          "w": 24,
+          "h": 24,
+          "thickness": 3,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 168,
+          "y": 94,
+          "w": 24,
+          "h": 24,
+          "thickness": 3,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 170,
+          "y": 128,
+          "w": 8,
+          "h": 12,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 182,
+          "y": 128,
+          "w": 8,
+          "h": 12,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "rect",
+          "x": 172,
+          "y": 144,
+          "w": 4,
+          "h": 4,
+          "value": 0
+        },
+        {
+          "kind": "rect",
+          "x": 184,
+          "y": 144,
+          "w": 4,
+          "h": 4,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 124,
+          "y": 60,
+          "w": 24,
+          "h": 24,
+          "thickness": 3,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 124,
+          "y": 94,
+          "w": 24,
+          "h": 24,
+          "thickness": 3,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 124,
+          "y": 128,
+          "w": 24,
+          "h": 24,
+          "thickness": 3,
+          "value": 0
+        }
+      ],
+      "taps": [
+        {
+          "x": 160,
+          "y": 110,
+          "expected": {
+            "source": "enclosed",
+            "inverted": false,
+            "vertical": true,
+            "lines": 2,
+            "glyphSize": 24
+          }
+        }
+      ],
+      "enclosedCount": 1,
+      "cells": [
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph"
+      ],
+      "cellsRotated": []
+    },
+    {
+      "name": "a speck more than two glyphs off a column, or beside it past its ends, joins no line and does not stretch it (2.5.0 review)",
+      "language": "japanese",
+      "width": 400,
+      "height": 420,
+      "background": 255,
+      "shapes": [
+        {
+          "kind": "ellipseRing",
+          "cx": 190,
+          "cy": 200,
+          "rx": 90,
+          "ry": 150,
+          "thickness": 3,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 200,
+          "y": 110,
+          "w": 24,
+          "h": 24,
+          "thickness": 3,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 200,
+          "y": 144,
+          "w": 24,
+          "h": 24,
+          "thickness": 3,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 200,
+          "y": 178,
+          "w": 24,
+          "h": 24,
+          "thickness": 3,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 200,
+          "y": 212,
+          "w": 24,
+          "h": 24,
+          "thickness": 3,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 172,
+          "y": 110,
+          "w": 24,
+          "h": 24,
+          "thickness": 3,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 172,
+          "y": 144,
+          "w": 24,
+          "h": 24,
+          "thickness": 3,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 172,
+          "y": 178,
+          "w": 24,
+          "h": 24,
+          "thickness": 3,
+          "value": 0
+        },
+        {
+          "kind": "rect",
+          "x": 153,
+          "y": 150,
+          "w": 4,
+          "h": 12,
+          "value": 0
+        },
+        {
+          "kind": "rect",
+          "x": 150,
+          "y": 300,
+          "w": 4,
+          "h": 4,
+          "value": 0
+        },
+        {
+          "kind": "rect",
+          "x": 128,
+          "y": 150,
+          "w": 4,
+          "h": 4,
+          "value": 0
+        }
+      ],
+      "taps": [
+        {
+          "x": 165,
+          "y": 215,
+          "expected": {
+            "source": "enclosed",
+            "inverted": false,
+            "vertical": true,
+            "lines": 2,
+            "glyphSize": 24,
+            "furigana": 0,
+            "glyphs": 10,
+            "segments": 2,
+            "segmentAt": 1,
+            "segmentRects": [
+              [
+                200,
+                110,
+                223,
+                235
+              ],
+              [
+                153,
+                110,
+                195,
+                201
+              ]
+            ]
+          }
+        }
+      ],
+      "enclosedCount": 1
     }
   ],
   "tidy": [
@@ -2550,6 +3447,91 @@
       "language": "english",
       "input": "HELLO THERE-\nWORLD\nAGAIN",
       "output": "HELLO THEREWORLD AGAIN"
+    },
+    {
+      "language": "japanese",
+      "input": "まって•••",
+      "output": "まって…"
+    },
+    {
+      "language": "japanese",
+      "input": "そんな••••••",
+      "output": "そんな……"
+    },
+    {
+      "language": "japanese",
+      "input": "8千人….",
+      "output": "8千人……"
+    },
+    {
+      "language": "japanese",
+      "input": "食っとけ....",
+      "output": "食っとけ……"
+    },
+    {
+      "language": "japanese",
+      "input": "﹁行くぞ﹂",
+      "output": "「行くぞ」"
+    },
+    {
+      "language": "japanese",
+      "input": "まさか︙",
+      "output": "まさか…"
+    },
+    {
+      "language": "japanese",
+      "input": "育藤⋯…",
+      "output": "育藤……"
+    },
+    {
+      "language": "japanese",
+      "input": "ドン･キホーテ",
+      "output": "ドン・キホーテ"
+    },
+    {
+      "language": "japanese",
+      "input": "ドン・キホーテ",
+      "output": "ドン・キホーテ"
+    },
+    {
+      "language": "japanese",
+      "input": "10:30に",
+      "output": "10:30に"
+    },
+    {
+      "language": "chinese",
+      "input": "等等⋯⋯",
+      "output": "等等……"
+    },
+    {
+      "language": "chinese",
+      "input": "他说：“好”——走吧",
+      "output": "他说：“好”——走吧"
+    },
+    {
+      "language": "english",
+      "input": "WAIT... what—no--",
+      "output": "WAIT... what—no--"
+    },
+    {
+      "language": "japanese",
+      "input": "9·11",
+      "output": "9・11"
+    },
+    {
+      "language": "japanese",
+      "input": "9・11テロ",
+      "output": "9・11テロ"
+    },
+    {
+      "language": "chinese",
+      "input": "9·11事件",
+      "output": "9・11事件"
+    },
+    {
+      "language": "japanese",
+      "input": "あと3・",
+      "output": "あと3…"
     }
   ],
   "plausible": [
@@ -2992,6 +3974,1925 @@
       "text": "長い長い",
       "expected": 2,
       "value": 1.0
+    }
+  ],
+  "shapeRepair": [
+    {
+      "text": "まって：",
+      "shapes": [
+        "glyph",
+        "glyph",
+        "glyph",
+        "dots"
+      ],
+      "expected": "まって…"
+    },
+    {
+      "text": "まって・。",
+      "shapes": [
+        "glyph",
+        "glyph",
+        "glyph",
+        "dots"
+      ],
+      "expected": "まって…"
+    },
+    {
+      "text": "そんな。。",
+      "shapes": [
+        "glyph",
+        "glyph",
+        "glyph",
+        "dots"
+      ],
+      "expected": "そんな…"
+    },
+    {
+      "text": "まって……",
+      "shapes": [
+        "glyph",
+        "glyph",
+        "glyph",
+        "dots"
+      ],
+      "expected": "まって…"
+    },
+    {
+      "text": "そんな……",
+      "shapes": [
+        "glyph",
+        "glyph",
+        "glyph",
+        "dots",
+        "dots"
+      ],
+      "expected": "そんな……"
+    },
+    {
+      "text": "すご1い",
+      "shapes": [
+        "glyph",
+        "glyph",
+        "bar",
+        "glyph"
+      ],
+      "expected": "すごーい"
+    },
+    {
+      "text": "すごしい",
+      "shapes": [
+        "glyph",
+        "glyph",
+        "bar",
+        "glyph"
+      ],
+      "expected": "すごーい"
+    },
+    {
+      "text": "コ1ヒ1",
+      "shapes": [
+        "glyph",
+        "bar",
+        "glyph",
+        "bar"
+      ],
+      "expected": "コーヒー"
+    },
+    {
+      "text": "本1",
+      "shapes": [
+        "glyph",
+        "bar"
+      ],
+      "expected": "本1"
+    },
+    {
+      "text": "11ちがう",
+      "shapes": [
+        "dash",
+        "glyph",
+        "glyph",
+        "glyph"
+      ],
+      "expected": "――ちがう"
+    },
+    {
+      "text": "1ちがう",
+      "shapes": [
+        "dash",
+        "glyph",
+        "glyph",
+        "glyph"
+      ],
+      "expected": "――ちがう"
+    },
+    {
+      "text": "１０…３０",
+      "shapes": [
+        "glyph",
+        "glyph",
+        "colon",
+        "glyph",
+        "glyph"
+      ],
+      "expected": "１０：３０"
+    },
+    {
+      "text": "12時：",
+      "shapes": [
+        "glyph",
+        "glyph",
+        "dots"
+      ],
+      "expected": "12時…"
+    },
+    {
+      "text": "ありあ",
+      "shapes": [
+        "glyph",
+        "wave",
+        "glyph"
+      ],
+      "expected": "あ〜あ"
+    },
+    {
+      "text": "あ～あ",
+      "shapes": [
+        "glyph",
+        "wave",
+        "glyph"
+      ],
+      "expected": "あ〜あ"
+    },
+    {
+      "text": "ドン.キホ1テ",
+      "shapes": [
+        "glyph",
+        "glyph",
+        "dot",
+        "glyph",
+        "glyph",
+        "bar",
+        "glyph"
+      ],
+      "expected": "ドン・キホーテ"
+    },
+    {
+      "text": "第1話",
+      "shapes": [
+        "glyph",
+        "glyph",
+        "glyph"
+      ],
+      "expected": "第1話"
+    },
+    {
+      "text": "あと1つ",
+      "shapes": [
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph"
+      ],
+      "expected": "あと1つ"
+    },
+    {
+      "text": "まって",
+      "shapes": [
+        "bar"
+      ],
+      "expected": "まって"
+    },
+    {
+      "text": "",
+      "shapes": [
+        "dots"
+      ],
+      "expected": ""
+    },
+    {
+      "text": "日本の医療を背負っていくのは君達です！",
+      "shapes": [
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "wave",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "colon"
+      ],
+      "expected": "日本の医療を背負っていくのは君達です！"
+    },
+    {
+      "text": "っていくの",
+      "shapes": [
+        "glyph",
+        "glyph",
+        "glyph",
+        "wave",
+        "glyph"
+      ],
+      "expected": "っていくの"
+    },
+    {
+      "text": "ちょっとーー",
+      "shapes": [
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "dash"
+      ],
+      "expected": "ちょっと――"
+    },
+    {
+      "text": "すごーーい",
+      "shapes": [
+        "glyph",
+        "glyph",
+        "bar",
+        "bar",
+        "glyph"
+      ],
+      "expected": "すごーーい"
+    },
+    {
+      "text": "すご11い",
+      "shapes": [
+        "glyph",
+        "glyph",
+        "bar",
+        "bar",
+        "glyph"
+      ],
+      "expected": "すごーーい"
+    },
+    {
+      "text": "本|",
+      "shapes": [
+        "glyph",
+        "bar"
+      ],
+      "expected": "本―"
+    },
+    {
+      "text": "1年",
+      "shapes": [
+        "bar",
+        "glyph"
+      ],
+      "expected": "1年"
+    },
+    {
+      "text": "10:30",
+      "shapes": [
+        "bar",
+        "glyph",
+        "colon",
+        "glyph",
+        "glyph"
+      ],
+      "expected": "10:30"
+    },
+    {
+      "text": "10：30",
+      "shapes": [
+        "glyph",
+        "glyph",
+        "dots",
+        "glyph",
+        "glyph"
+      ],
+      "expected": "10：30"
+    },
+    {
+      "text": "そんな：",
+      "shapes": [
+        "glyph",
+        "glyph",
+        "glyph",
+        "dots"
+      ],
+      "expected": "そんな…"
+    },
+    {
+      "text": "1ーちがう",
+      "shapes": [
+        "bar",
+        "bar",
+        "glyph",
+        "glyph",
+        "glyph"
+      ],
+      "expected": "――ちがう"
+    },
+    {
+      "text": "―1ちがう",
+      "shapes": [
+        "bar",
+        "bar",
+        "glyph",
+        "glyph",
+        "glyph"
+      ],
+      "expected": "――ちがう"
+    },
+    {
+      "text": "11時",
+      "shapes": [
+        "bar",
+        "bar",
+        "glyph"
+      ],
+      "expected": "11時"
+    },
+    {
+      "text": "他说：",
+      "shapes": [
+        "glyph",
+        "glyph",
+        "dots"
+      ],
+      "expected": "他说：",
+      "language": "chinese"
+    },
+    {
+      "text": "他说…",
+      "shapes": [
+        "glyph",
+        "glyph",
+        "dots"
+      ],
+      "expected": "他说…",
+      "language": "chinese"
+    },
+    {
+      "text": "他说。。",
+      "shapes": [
+        "glyph",
+        "glyph",
+        "dots"
+      ],
+      "expected": "他说…",
+      "language": "chinese"
+    },
+    {
+      "text": "そんな：",
+      "shapes": [
+        "glyph",
+        "glyph",
+        "glyph",
+        "dots"
+      ],
+      "expected": "そんな…",
+      "language": "japanese"
+    },
+    {
+      "text": "なに？：",
+      "shapes": [
+        "glyph",
+        "glyph",
+        "glyph"
+      ],
+      "expected": "なに？？"
+    },
+    {
+      "text": "だめ！：",
+      "shapes": [
+        "glyph",
+        "glyph",
+        "glyph"
+      ],
+      "expected": "だめ！！"
+    },
+    {
+      "text": "レベル1アップ",
+      "shapes": [
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph"
+      ],
+      "expected": "レベル1アップ"
+    },
+    {
+      "text": "あああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああ：",
+      "shapes": [
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "dots"
+      ],
+      "expected": "あああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああ…"
+    },
+    {
+      "text": "ああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああ：",
+      "shapes": [
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "dots"
+      ],
+      "expected": "ああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああ："
+    }
+  ],
+  "contextRepair": [
+    {
+      "language": "japanese",
+      "vertical": true,
+      "text": "そんな：",
+      "expected": "そんな…"
+    },
+    {
+      "language": "japanese",
+      "vertical": true,
+      "text": "：はい",
+      "expected": "…はい"
+    },
+    {
+      "language": "japanese",
+      "vertical": true,
+      "text": "そんな：：",
+      "expected": "そんな……"
+    },
+    {
+      "language": "japanese",
+      "vertical": true,
+      "text": "遅いぞ！：",
+      "expected": "遅いぞ！！"
+    },
+    {
+      "language": "japanese",
+      "vertical": true,
+      "text": "10:30に",
+      "expected": "10:30に"
+    },
+    {
+      "language": "japanese",
+      "vertical": true,
+      "text": "１０：３０",
+      "expected": "１０：３０"
+    },
+    {
+      "language": "japanese",
+      "vertical": true,
+      "text": "Q:なに",
+      "expected": "Q:なに"
+    },
+    {
+      "language": "japanese",
+      "vertical": true,
+      "text": "すご1い",
+      "expected": "すごーい"
+    },
+    {
+      "language": "japanese",
+      "vertical": true,
+      "text": "コ1ヒー",
+      "expected": "コーヒー"
+    },
+    {
+      "language": "japanese",
+      "vertical": true,
+      "text": "え1っ",
+      "expected": "えーっ"
+    },
+    {
+      "language": "japanese",
+      "vertical": true,
+      "text": "すご\n1い",
+      "expected": "すご\nーい"
+    },
+    {
+      "language": "japanese",
+      "vertical": true,
+      "text": "すご|い",
+      "expected": "すごーい"
+    },
+    {
+      "language": "japanese",
+      "vertical": true,
+      "text": "|ちがう",
+      "expected": "―ちがう"
+    },
+    {
+      "language": "japanese",
+      "vertical": true,
+      "text": "1年",
+      "expected": "1年"
+    },
+    {
+      "language": "japanese",
+      "vertical": true,
+      "text": "第1話",
+      "expected": "第1話"
+    },
+    {
+      "language": "japanese",
+      "vertical": true,
+      "text": "あと1つ",
+      "expected": "あと1つ"
+    },
+    {
+      "language": "japanese",
+      "vertical": true,
+      "text": "あと1か月",
+      "expected": "あと1か月"
+    },
+    {
+      "language": "japanese",
+      "vertical": true,
+      "text": "ナンバー1",
+      "expected": "ナンバー1"
+    },
+    {
+      "language": "japanese",
+      "vertical": true,
+      "text": "あ1ア",
+      "expected": "あ1ア"
+    },
+    {
+      "language": "japanese",
+      "vertical": true,
+      "text": "１２３",
+      "expected": "１２３"
+    },
+    {
+      "language": "japanese",
+      "vertical": true,
+      "text": "そんな……まさか――",
+      "expected": "そんな……まさか――"
+    },
+    {
+      "language": "japanese",
+      "vertical": true,
+      "text": "ちょっと——",
+      "expected": "ちょっと——"
+    },
+    {
+      "language": "japanese",
+      "vertical": true,
+      "text": "まさか︙",
+      "expected": "まさか…"
+    },
+    {
+      "language": "japanese",
+      "vertical": true,
+      "text": "﹁行くぞ﹂",
+      "expected": "「行くぞ」"
+    },
+    {
+      "language": "japanese",
+      "vertical": false,
+      "text": "パ二ック",
+      "expected": "パ二ック"
+    },
+    {
+      "language": "japanese",
+      "vertical": false,
+      "text": "ロ一ド",
+      "expected": "ロ一ド"
+    },
+    {
+      "language": "japanese",
+      "vertical": false,
+      "text": "カ—ド",
+      "expected": "カード"
+    },
+    {
+      "language": "japanese",
+      "vertical": false,
+      "text": "まちヘいく",
+      "expected": "まちへいく"
+    },
+    {
+      "language": "japanese",
+      "vertical": false,
+      "text": "十ニ月",
+      "expected": "十二月"
+    },
+    {
+      "language": "japanese",
+      "vertical": false,
+      "text": "出ロ付近",
+      "expected": "出ロ付近"
+    },
+    {
+      "language": "japanese",
+      "vertical": false,
+      "text": "第ー話",
+      "expected": "第一話"
+    },
+    {
+      "language": "japanese",
+      "vertical": false,
+      "text": "ニ人",
+      "expected": "ニ人"
+    },
+    {
+      "language": "japanese",
+      "vertical": false,
+      "text": "工ネルギー",
+      "expected": "工ネルギー"
+    },
+    {
+      "language": "japanese",
+      "vertical": false,
+      "text": "ドン・キホーテ",
+      "expected": "ドン・キホーテ"
+    },
+    {
+      "language": "japanese",
+      "vertical": false,
+      "text": "ラーメン",
+      "expected": "ラーメン"
+    },
+    {
+      "language": "japanese",
+      "vertical": false,
+      "text": "そんな：",
+      "expected": "そんな："
+    },
+    {
+      "language": "japanese",
+      "vertical": false,
+      "text": "すご1い",
+      "expected": "すご1い"
+    },
+    {
+      "language": "japanese",
+      "vertical": false,
+      "text": "10:30に",
+      "expected": "10:30に"
+    },
+    {
+      "language": "japanese",
+      "vertical": false,
+      "text": "Q: なに?",
+      "expected": "Q: なに?"
+    },
+    {
+      "language": "english",
+      "vertical": false,
+      "text": "WAIT... what—no--",
+      "expected": "WAIT... what—no--"
+    },
+    {
+      "language": "english",
+      "vertical": true,
+      "text": "I'm 1 of a kind: ok",
+      "expected": "I'm 1 of a kind: ok"
+    },
+    {
+      "language": "chinese",
+      "vertical": true,
+      "text": "等等：",
+      "expected": "等等："
+    },
+    {
+      "language": "chinese",
+      "vertical": true,
+      "text": "他说……——走吧",
+      "expected": "他说……——走吧"
+    },
+    {
+      "language": "chinese",
+      "vertical": false,
+      "text": "十ニ月",
+      "expected": "十二月"
+    },
+    {
+      "language": "chinese",
+      "vertical": true,
+      "text": "﹁好﹂",
+      "expected": "「好」"
+    },
+    {
+      "language": "chinese",
+      "vertical": false,
+      "text": "1年",
+      "expected": "1年"
+    },
+    {
+      "language": "japanese",
+      "vertical": false,
+      "text": "一カ月",
+      "expected": "一カ月"
+    },
+    {
+      "language": "japanese",
+      "vertical": true,
+      "text": "一カ月",
+      "expected": "一カ月"
+    },
+    {
+      "language": "japanese",
+      "vertical": false,
+      "text": "数カ所",
+      "expected": "数カ所"
+    },
+    {
+      "language": "japanese",
+      "vertical": false,
+      "text": "日ロ首脳",
+      "expected": "日ロ首脳"
+    },
+    {
+      "language": "japanese",
+      "vertical": false,
+      "text": "我ハ王",
+      "expected": "我ハ王"
+    },
+    {
+      "language": "japanese",
+      "vertical": false,
+      "text": "一ト月",
+      "expected": "一ト月"
+    },
+    {
+      "language": "chinese",
+      "vertical": false,
+      "text": "一カ月",
+      "expected": "一カ月"
+    },
+    {
+      "language": "japanese",
+      "vertical": false,
+      "text": "マイナス一ポイント",
+      "expected": "マイナス一ポイント"
+    },
+    {
+      "language": "japanese",
+      "vertical": true,
+      "text": "マイナス一ポイント",
+      "expected": "マイナス一ポイント"
+    },
+    {
+      "language": "japanese",
+      "vertical": false,
+      "text": "ゲーム二セット",
+      "expected": "ゲーム二セット"
+    },
+    {
+      "language": "japanese",
+      "vertical": false,
+      "text": "チーム力アップ",
+      "expected": "チーム力アップ"
+    },
+    {
+      "language": "japanese",
+      "vertical": false,
+      "text": "ゴールへシュート",
+      "expected": "ゴールへシュート"
+    },
+    {
+      "language": "japanese",
+      "vertical": false,
+      "text": "十ー月",
+      "expected": "十一月"
+    },
+    {
+      "language": "japanese",
+      "vertical": false,
+      "text": "ニ十",
+      "expected": "ニ十"
+    },
+    {
+      "language": "japanese",
+      "vertical": false,
+      "text": "パ口ディ",
+      "expected": "パロディ"
+    },
+    {
+      "language": "japanese",
+      "vertical": false,
+      "text": "ドりル",
+      "expected": "ドリル"
+    },
+    {
+      "language": "japanese",
+      "vertical": true,
+      "text": "レベル1アップ",
+      "expected": "レベル1アップ"
+    },
+    {
+      "language": "japanese",
+      "vertical": true,
+      "text": "ステージ1クリア",
+      "expected": "ステージ1クリア"
+    },
+    {
+      "language": "japanese",
+      "vertical": true,
+      "text": "ナンバー1の",
+      "expected": "ナンバー1の"
+    },
+    {
+      "language": "japanese",
+      "vertical": true,
+      "text": "あと1こ",
+      "expected": "あと1こ"
+    },
+    {
+      "language": "japanese",
+      "vertical": true,
+      "text": "ラ1メン",
+      "expected": "ラーメン"
+    },
+    {
+      "language": "japanese",
+      "vertical": true,
+      "text": "シュ1ト",
+      "expected": "シュート"
+    },
+    {
+      "language": "japanese",
+      "vertical": true,
+      "text": "なに？：",
+      "expected": "なに？？"
+    }
+  ],
+  "repair": [
+    {
+      "language": "japanese",
+      "vertical": true,
+      "text": "レベル1アップ",
+      "shapes": [
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph"
+      ],
+      "expected": "レベル1アップ"
+    },
+    {
+      "language": "japanese",
+      "vertical": true,
+      "text": "ステージ1クリア",
+      "shapes": [
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph"
+      ],
+      "expected": "ステージ1クリア"
+    },
+    {
+      "language": "japanese",
+      "vertical": true,
+      "text": "ナンバー1の",
+      "shapes": [
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph"
+      ],
+      "expected": "ナンバー1の"
+    },
+    {
+      "language": "japanese",
+      "vertical": true,
+      "text": "あと1こ",
+      "shapes": [
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph"
+      ],
+      "expected": "あと1こ"
+    },
+    {
+      "language": "japanese",
+      "vertical": true,
+      "text": "コ1ヒー",
+      "shapes": [
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph"
+      ],
+      "expected": "コ1ヒー"
+    },
+    {
+      "language": "japanese",
+      "vertical": true,
+      "text": "すご1い",
+      "shapes": [
+        "glyph",
+        "glyph",
+        "bar",
+        "glyph"
+      ],
+      "expected": "すごーい"
+    },
+    {
+      "language": "japanese",
+      "vertical": true,
+      "text": "そんな：",
+      "shapes": [
+        "glyph",
+        "glyph",
+        "glyph",
+        "colon"
+      ],
+      "expected": "そんな："
+    },
+    {
+      "language": "japanese",
+      "vertical": true,
+      "text": "１０：３０",
+      "shapes": [
+        "glyph",
+        "glyph",
+        "colon",
+        "glyph",
+        "glyph"
+      ],
+      "expected": "１０：３０"
+    },
+    {
+      "language": "japanese",
+      "vertical": true,
+      "text": "そんな：",
+      "shapes": [
+        "glyph",
+        "glyph",
+        "glyph",
+        "dots"
+      ],
+      "expected": "そんな…"
+    },
+    {
+      "language": "japanese",
+      "vertical": true,
+      "text": "マイナス一ポイント",
+      "shapes": [
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph"
+      ],
+      "expected": "マイナス一ポイント"
+    },
+    {
+      "language": "japanese",
+      "vertical": true,
+      "text": "なに？：",
+      "shapes": [
+        "glyph",
+        "glyph",
+        "glyph"
+      ],
+      "expected": "なに？？"
+    },
+    {
+      "language": "chinese",
+      "vertical": true,
+      "text": "他说：",
+      "shapes": [
+        "glyph",
+        "glyph",
+        "dots"
+      ],
+      "expected": "他说："
+    },
+    {
+      "language": "chinese",
+      "vertical": true,
+      "text": "十ニ月",
+      "shapes": [
+        "glyph",
+        "glyph",
+        "glyph"
+      ],
+      "expected": "十二月"
+    },
+    {
+      "language": "japanese",
+      "vertical": true,
+      "text": "第ー話",
+      "shapes": [
+        "glyph",
+        "glyph",
+        "glyph"
+      ],
+      "expected": "第一話"
+    },
+    {
+      "language": "japanese",
+      "vertical": true,
+      "text": "パ口ディ",
+      "shapes": [
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph"
+      ],
+      "expected": "パロディ"
+    },
+    {
+      "language": "japanese",
+      "vertical": true,
+      "text": "すご1い",
+      "shapes": [],
+      "expected": "すごーい"
+    },
+    {
+      "language": "japanese",
+      "vertical": true,
+      "text": "そんな：",
+      "shapes": [
+        "glyph"
+      ],
+      "expected": "そんな…"
+    },
+    {
+      "language": "japanese",
+      "vertical": false,
+      "text": "そんな：",
+      "shapes": [
+        "glyph",
+        "glyph",
+        "glyph",
+        "dots"
+      ],
+      "expected": "そんな："
+    },
+    {
+      "language": "japanese",
+      "vertical": true,
+      "text": "ああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああ：",
+      "shapes": [
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "glyph",
+        "dots"
+      ],
+      "expected": "ああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああ…"
+    },
+    {
+      "language": "english",
+      "vertical": false,
+      "text": "WAIT...",
+      "shapes": [],
+      "expected": "WAIT..."
+    }
+  ],
+  "plausiblePage": [
+    {
+      "text": "はい",
+      "language": "ja",
+      "expected": true
+    },
+    {
+      "text": "はい！",
+      "language": "ja",
+      "expected": true
+    },
+    {
+      "text": "えっ！？",
+      "language": "ja",
+      "expected": true
+    },
+    {
+      "text": "8千人……",
+      "language": "ja",
+      "expected": true
+    },
+    {
+      "text": "永禄大学医学部 卒業",
+      "language": "ja",
+      "expected": true
+    },
+    {
+      "text": "そ…そんな",
+      "language": "ja",
+      "expected": true
+    },
+    {
+      "text": "ドドド",
+      "language": "ja",
+      "expected": true
+    },
+    {
+      "text": "２人きり…",
+      "language": "ja",
+      "expected": true
+    },
+    {
+      "text": "OKですよ",
+      "language": "ja",
+      "expected": true
+    },
+    {
+      "text": "OKです",
+      "language": "ja",
+      "expected": false
+    },
+    {
+      "text": "Tシャツ",
+      "language": "ja",
+      "expected": true
+    },
+    {
+      "text": "そうだね.",
+      "language": "ja",
+      "expected": true
+    },
+    {
+      "text": "2",
+      "language": "ja",
+      "expected": false
+    },
+    {
+      "text": "HESS",
+      "language": "ja",
+      "expected": false
+    },
+    {
+      "text": "こう.",
+      "language": "ja",
+      "expected": false
+    },
+    {
+      "text": "パ。",
+      "language": "ja",
+      "expected": false
+    },
+    {
+      "text": "ア",
+      "language": "ja",
+      "expected": false
+    },
+    {
+      "text": "ーー",
+      "language": "ja",
+      "expected": false
+    },
+    {
+      "text": "!!",
+      "language": "ja",
+      "expected": false
+    },
+    {
+      "text": "……",
+      "language": "ja",
+      "expected": false
+    },
+    {
+      "text": "12",
+      "language": "ja",
+      "expected": false
+    },
+    {
+      "text": "ABC1",
+      "language": "ja",
+      "expected": false
+    },
+    {
+      "text": "lI|",
+      "language": "ja",
+      "expected": false
+    },
+    {
+      "text": "。。",
+      "language": "ja",
+      "expected": false
+    },
+    {
+      "text": "OK",
+      "language": "ja",
+      "expected": false
+    },
+    {
+      "text": "",
+      "language": "ja",
+      "expected": false
+    },
+    {
+      "text": "WAIT!",
+      "language": "en",
+      "expected": true
+    },
+    {
+      "text": "I'm fine.",
+      "language": "en",
+      "expected": true
+    },
+    {
+      "text": "HESS",
+      "language": "en",
+      "expected": true
+    },
+    {
+      "text": "OK!",
+      "language": "en",
+      "expected": false
+    },
+    {
+      "text": "a b c",
+      "language": "en",
+      "expected": false
+    },
+    {
+      "text": "12",
+      "language": "en",
+      "expected": false
+    },
+    {
+      "text": "Hi",
+      "language": "en",
+      "expected": false
+    },
+    {
+      "text": "はい",
+      "language": "en",
+      "expected": false
+    },
+    {
+      "text": "你好",
+      "language": "zh-Hans",
+      "expected": true
+    },
+    {
+      "text": "八千人",
+      "language": "zh-Hans",
+      "expected": true
+    },
+    {
+      "text": "你",
+      "language": "zh-Hans",
+      "expected": false
+    },
+    {
+      "text": "2",
+      "language": "zh-Hans",
+      "expected": false
+    },
+    {
+      "text": "HESS",
+      "language": "zh-Hans",
+      "expected": false
+    },
+    {
+      "text": "はい",
+      "language": "zh-Hans",
+      "expected": false
+    },
+    {
+      "text": "はい",
+      "language": null,
+      "expected": true
+    },
+    {
+      "text": "你好",
+      "language": null,
+      "expected": true
+    },
+    {
+      "text": "WAIT",
+      "language": null,
+      "expected": true
+    },
+    {
+      "text": "2",
+      "language": null,
+      "expected": false
+    },
+    {
+      "text": "パ。",
+      "language": null,
+      "expected": false
+    },
+    {
+      "text": "こう.",
+      "language": null,
+      "expected": false
+    },
+    {
+      "text": "OK",
+      "language": null,
+      "expected": false
     }
   ]
 }

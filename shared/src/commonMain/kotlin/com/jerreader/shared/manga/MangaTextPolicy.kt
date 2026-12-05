@@ -1,5 +1,7 @@
 package com.jerreader.shared.manga
 
+import com.jerreader.shared.domain.LanguageCode
+
 // What happens to a reading before it is shown or translated (2.2.0): the
 // Kotlin twin of `Jerreader/Features/Reader/MangaTextPolicy.swift`, checked
 // against `shared/parity/manga_text.json` by `MangaTextParityTest`.
@@ -92,6 +94,8 @@ enum class MangaTextLanguage(val rawValue: String) {
 object MangaTextPolicy {
     private val multipleSpaces = Regex(" {2,}")
     private val middleDotRun = Regex("・{2,}")
+    private val longMiddleDotRun = Regex("・{4,}")
+    private val ellipsisWithStops = Regex("…[.．]+|[.．]+…")
     private val ellipsisRun = Regex("…{2,}")
     private val longVowelRun = Regex("ー{2,}")
 
@@ -117,9 +121,19 @@ object MangaTextPolicy {
                 MangaUnicode.trimmed(text)
             }
             MangaTextLanguage.JAPANESE, MangaTextLanguage.CHINESE -> {
+                // 2.5.0: vertical presentation forms (︙ ﹁ …) as the marks they
+                // stand for, and the dots recognisers return for a middle dot
+                // or an ellipsis dot (• ･ ·) as ・.
+                text = MangaUnicode.characters(text).joinToString("") {
+                    verticalForms[it] ?: if (it in dotLookalikes) "・" else it
+                }
                 for ((pattern, replacement) in cjkReplacements) {
                     text = text.replace(pattern, replacement)
                 }
+                // Six dots of …… read as … and a few full stops (….) or one by
+                // one stay two ellipses (2.5.0).
+                text = ellipsisWithStops.replace(text, "……")
+                text = longMiddleDotRun.replace(text, "……")
                 text = middleDotRun.replace(text, "…")
                 // A lone middle dot that does not join two words is a squeezed ellipsis
                 // (Swift: `・(?![\p{Han}\p{Hiragana}\p{Katakana}A-Za-z])`).
@@ -130,7 +144,11 @@ object MangaTextPolicy {
         }
     }
 
-    /** Every `・` not followed by Han, Hiragana or Katakana (by script) or an ASCII letter becomes `…`. */
+    /**
+     * Every `・` not followed by Han, Hiragana or Katakana (by script) or an
+     * ASCII letter becomes `…`, except one between two digits (9・11, 2.5.0
+     * review).
+     */
     private fun replaceLoneMiddleDots(text: String): String {
         if (text.indexOf('・') < 0) return text
         val out = StringBuilder(text.length)
@@ -142,9 +160,573 @@ object MangaTextPolicy {
             }
             val next = index + 1
             val joinsWords = next < text.length && MangaUnicode.isWordScript(MangaUnicode.codePointAt(text, next))
-            out.append(if (joinsWords) '・' else '…')
+            val betweenDigits = index > 0 && isDigitUnit(text[index - 1]) && next < text.length && isDigitUnit(text[next])
+            out.append(if (joinsWords || betweenDigits) '・' else '…')
         }
         return out.toString()
+    }
+
+    private fun isDigitUnit(unit: Char): Boolean = unit in '0'..'9' || unit in '０'..'９'
+
+    // MARK: - Misread marks (2.5.0 §2)
+
+    /**
+     * Vertical presentation forms as the ordinary marks they stand for. A
+     * recogniser reading a column can return them; one character for one,
+     * so offsets into the text do not move.
+     */
+    val verticalForms: Map<String, String> = mapOf(
+        "︙" to "…", "︰" to "‥", "⋮" to "…", "⁝" to "…", "⋯" to "…",
+        "︱" to "―", "︲" to "―", "︴" to "〜",
+        "︵" to "（", "︶" to "）", "︷" to "｛", "︸" to "｝", "︹" to "〔", "︺" to "〕",
+        "︻" to "【", "︼" to "】", "︽" to "《", "︾" to "》", "︿" to "〈", "﹀" to "〉",
+        "﹁" to "「", "﹂" to "」", "﹃" to "『", "﹄" to "』", "﹇" to "［", "﹈" to "］",
+        "︐" to "、", "︑" to "、", "︒" to "。", "︓" to "：", "︔" to "；", "︕" to "！", "︖" to "？",
+        "︗" to "〖", "︘" to "〗"
+    )
+
+    /** Dots a recogniser returns for ・ (bullet, half-width and Latin middle dots). */
+    private val dotLookalikes: Set<String> = setOf("•", "･", "·", "∙", "⋅", "‧")
+
+    /*
+     * What a reading of each cell shape may come back as, put back to the
+     * mark the cell is (`repairedByShapes`). Anything else read there is
+     * left alone.
+     */
+    private val dotsReadings: Set<String> = setOf(
+        "…", "‥", "・", "･", "•", "·", ".", "．", "。", ":", "：", ";", "；", "︙", "︰", "⋮", "¦"
+    )
+    private val colonReadings: Set<String> = setOf(
+        "：", ":", "…", "‥", "・", "･", "•", "·", ".", "．", "︓", "¨"
+    )
+    private val dotReadings: Set<String> = setOf(
+        "・", "･", "•", "·", ".", "．", "。", "、", "‧", "∙", "⋅"
+    )
+    private val barReadings: Set<String> = setOf(
+        "ー", "―", "—", "─", "━", "－", "-", "‐", "‑", "−", "–", "ｰ", "一",
+        "1", "１", "l", "I", "|", "｜", "丨", "ǀ", "ı", "ⅼ", "〡", "し"
+    )
+    private val waveReadings: Set<String> = setOf(
+        "〜", "～", "~", "∼", "∽", "≀", "S", "s", "§", "ʃ", "∫", "ξ", "ζ", "{", "}", "(", ")", "（", "）",
+        "♪", "!", "！", "り", "る", "ろ", "ら", "う", "い", "し", "ゝ", "ゞ"
+    )
+    /**
+     * Two of these side by side in one cell: digits or marks set across a
+     * column (縦中横), read as two characters.
+     */
+    private val pairedReadings: Set<String> = setOf(
+        "0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
+        "０", "１", "２", "３", "４", "５", "６", "７", "８", "９", "!", "?", "！", "？"
+    )
+    private val colonPairReadings: Set<String> = setOf(".", "．", "・", "･")
+
+    private const val UNREACHABLE = Int.MAX_VALUE / 4
+
+    /**
+     * The most cells a reading is aligned with ([repairedByShapes]); a longer
+     * block is put right from context alone, as the alignment costs cells ×
+     * characters (2.5.0 review).
+     */
+    const val MAX_ALIGNED_CELLS = 200
+
+    /**
+     * A reading's misread marks put back (2.5.0 §2 and review): for vertical
+     * text whose cell shapes are known, by the shapes ([repairedByShapes]),
+     * then from the characters around them ([repairedByContext]) only where
+     * no cell settled them: a character in a cell judged a glyph is a
+     * character and not a mark, so the mark rules (： → …, | → ー, 1 → ー)
+     * leave it as read (レベル1アップ keeps its 1) and only the look-alike
+     * letter rules (第ー話 → 第一話) still apply; a character in any other
+     * cell (a colon, dots, a bar …) is left as the shapes put it. Context
+     * alone puts right every character when the shapes are not known (a dark
+     * box, a scanned PDF page, horizontal text) or the alignment is given up.
+     * Swift `repaired(_:shapes:vertical:language:)`, checked against
+     * `shared/parity/manga_text.json`.
+     */
+    fun repaired(
+        text: String,
+        shapes: List<MangaCellShape>,
+        vertical: Boolean,
+        language: MangaTextLanguage
+    ): String {
+        if (vertical) {
+            val aligned = shapeAlignment(text, shapes, language)
+            if (aligned != null) return contextRepaired(aligned.first, aligned.second, vertical, language)
+        }
+        return repairedByContext(text, vertical, language)
+    }
+
+    /**
+     * A reading of vertical text matched against the shapes of its cells in
+     * reading order (`MangaTextCrops.verticalCells`), its misread marks put
+     * back (2.5.0 §2): a cell of dots read as ：・; or 。 becomes …, two
+     * dots side by side become ：, a middle dot read as ．or 。 becomes ・,
+     * a bar read as 1 l | 一 or し becomes ー after kana and ― otherwise, a
+     * two-em dash becomes ――, a wave dash read as り or ～ becomes 〜, and
+     * ！ or ？ set side by side read as ！： or ？： becomes ！！ or ？？. In
+     * Chinese a cell of dots read as a colon stays one: Chinese sets its
+     * colon upright, two dots down the column.
+     *
+     * The reading (tidied, so one character a cell) is aligned with the
+     * cells allowing a cell of dots one to three characters and a cell of
+     * digits or ！？ two; a character that does not fit its cell, a missing
+     * one or an extra one costs 1. When the cheapest alignment costs more
+     * than one per eight cells (at least 1), or there are more than
+     * [MAX_ALIGNED_CELLS] cells, the reading is returned as it is. Of
+     * alignments that cost the same, the one changing the fewest cells wins,
+     * then taking characters, then skipping a cell. Swift
+     * `repairedByShapes(_:shapes:language:)`, checked against `shared/parity/manga_text.json`.
+     */
+    fun repairedByShapes(
+        text: String,
+        shapes: List<MangaCellShape>,
+        language: MangaTextLanguage = MangaTextLanguage.JAPANESE
+    ): String {
+        val aligned = shapeAlignment(text, shapes, language) ?: return text
+        return aligned.first.joinToString("")
+    }
+
+    /** What settled a character of a reading before the context rules run. */
+    private enum class SettledBy {
+        /** No cell: every context rule may change it. */
+        NOTHING,
+        /** A cell judged a glyph: a character, not a mark. */
+        GLYPH,
+        /** A cell judged a mark (dots, a colon, a bar …): as the shapes put it. */
+        MARK
+    }
+
+    /**
+     * The reading aligned with its cells and put back by their shapes, with
+     * what settled each character; null when the alignment is not tried or
+     * given up (see [repairedByShapes]).
+     */
+    private fun shapeAlignment(
+        text: String,
+        shapes: List<MangaCellShape>,
+        language: MangaTextLanguage
+    ): Pair<List<String>, List<SettledBy>>? {
+        val characters = MangaUnicode.characters(text)
+        val cellCount = shapes.size
+        val characterCount = characters.size
+        if (cellCount <= 0 || cellCount > MAX_ALIGNED_CELLS || characterCount <= 0 ||
+            characterCount > 3 * MAX_ALIGNED_CELLS
+        ) {
+            return null
+        }
+        // A cost is misfits × weight + cells changed, so equal misfits go to
+        // the alignment that changes less (cells changed < weight).
+        val weight = cellCount + 1
+        val cost = Array(cellCount + 1) { IntArray(characterCount + 1) { UNREACHABLE } }
+        // How the state was reached: k > 0 the cell took k characters, -1 the
+        // cell was skipped, -2 the character was skipped.
+        val move = Array(cellCount + 1) { IntArray(characterCount + 1) }
+        cost[0][0] = 0
+        for (cell in 0..cellCount) {
+            for (taken in 0..characterCount) {
+                if (cell == 0 && taken == 0) continue
+                var best = UNREACHABLE
+                var bestMove = 0
+                if (cell > 0) {
+                    for (width in 1..3) {
+                        if (width > taken) continue
+                        val before = cost[cell - 1][taken - width]
+                        if (before >= UNREACHABLE) continue
+                        val read = characters.subList(taken - width, taken)
+                        val price = shapePrice(shapes[cell - 1], read) ?: continue
+                        val total = before + price * weight + (if (alters(shapes[cell - 1], read, language)) 1 else 0)
+                        if (total < best) {
+                            best = total
+                            bestMove = width
+                        }
+                    }
+                    if (cost[cell - 1][taken] < UNREACHABLE && cost[cell - 1][taken] + weight < best) {
+                        best = cost[cell - 1][taken] + weight
+                        bestMove = -1
+                    }
+                }
+                if (taken > 0 && cost[cell][taken - 1] < UNREACHABLE && cost[cell][taken - 1] + weight < best) {
+                    best = cost[cell][taken - 1] + weight
+                    bestMove = -2
+                }
+                cost[cell][taken] = best
+                move[cell][taken] = bestMove
+            }
+        }
+        if (cost[cellCount][characterCount] / weight > kotlin.math.max(1, cellCount / 8)) return null
+        // Walk back to the pairing, then rebuild left to right so a bar can
+        // look at what precedes it.
+        val pairing = ArrayList<Pair<MangaCellShape?, List<String>>>()
+        var cell = cellCount
+        var taken = characterCount
+        while (cell > 0 || taken > 0) {
+            val step = move[cell][taken]
+            if (step > 0) {
+                pairing.add(Pair(shapes[cell - 1], characters.subList(taken - step, taken)))
+                cell -= 1
+                taken -= step
+            } else if (step == -1) {
+                cell -= 1
+            } else {
+                pairing.add(Pair(null, listOf(characters[taken - 1])))
+                taken -= 1
+            }
+        }
+        val ordered = pairing.asReversed()
+        val out = ArrayList<String>()
+        val settled = ArrayList<SettledBy>()
+        for ((position, pair) in ordered.withIndex()) {
+            val (shape, read) = pair
+            if (shape == null) {
+                out.addAll(read)
+                repeat(read.size) { settled.add(SettledBy.NOTHING) }
+                continue
+            }
+            var following: String? = null
+            search@ for (later in position + 1 until ordered.size) {
+                for (character in ordered[later].second) {
+                    if (!MangaUnicode.isWhitespace(character)) {
+                        following = character
+                        break@search
+                    }
+                }
+            }
+            val put = shapeRepair(shape, read, out.lastOrNull { !MangaUnicode.isWhitespace(it) }, following, language) ?: read
+            out.addAll(put)
+            val by = if (shape == MangaCellShape.GLYPH) SettledBy.GLYPH else SettledBy.MARK
+            repeat(put.size) { settled.add(by) }
+        }
+        return Pair(out, settled)
+    }
+
+    /**
+     * What pairing characters with a cell costs: 0 when they fit it, 1 for
+     * one character that does not, null when the cell cannot take that many.
+     */
+    private fun shapePrice(shape: MangaCellShape, read: List<String>): Int? = when (shape) {
+        MangaCellShape.GLYPH -> when {
+            read.size == 2 -> if (read.all { it in pairedReadings } || isMarkPairWithColon(read)) 0 else null
+            read.size != 1 -> null
+            else -> if (read[0] in dotsReadings) 1 else 0
+        }
+        MangaCellShape.DOTS -> when {
+            read.all { it in dotsReadings } -> 0
+            read.size == 1 -> 1
+            else -> null
+        }
+        MangaCellShape.COLON -> when {
+            read.size == 2 -> if (read.all { it in colonPairReadings }) 0 else null
+            read.size != 1 -> null
+            else -> if (read[0] in colonReadings) 0 else 1
+        }
+        MangaCellShape.DOT -> if (read.size != 1) null else if (read[0] in dotReadings) 0 else 1
+        MangaCellShape.BAR -> if (read.size != 1) null else if (read[0] in barReadings) 0 else 1
+        MangaCellShape.DASH -> when {
+            read.size == 2 -> if (read.all { it in barReadings }) 0 else null
+            read.size != 1 -> null
+            else -> if (read[0] in barReadings) 0 else 1
+        }
+        MangaCellShape.WAVE -> if (read.size != 1) null else if (read[0] in waveReadings) 0 else 1
+    }
+
+    private val markPairHeads: Set<String> = setOf("！", "？", "!", "?")
+
+    /** ！ or ？ and a colon: ！！ or ？？ set side by side in one cell, the dots of the second read as a colon. */
+    private fun isMarkPairWithColon(read: List<String>): Boolean =
+        read.size == 2 && read[0] in markPairHeads && read[1] in colonLookalikes
+
+    /**
+     * Whether pairing a reading with a cell changes it (a bar read as ー or
+     * ― is taken as unchanged whatever precedes it).
+     */
+    private fun alters(shape: MangaCellShape, read: List<String>, language: MangaTextLanguage): Boolean {
+        if (shape == MangaCellShape.BAR) {
+            return read.size == 1 && read[0] != "ー" && read[0] != "―" && read[0] in barReadings
+        }
+        return shapeRepair(shape, read, null, null, language) != null
+    }
+
+    /**
+     * The mark a cell's reading is put back to; null keeps the reading (it
+     * is the mark already, or not one the cell's shape can be misread as).
+     * [previous] is the character put out before it, [following] the first
+     * one read after it.
+     */
+    private fun shapeRepair(
+        shape: MangaCellShape,
+        read: List<String>,
+        previous: String?,
+        following: String?,
+        language: MangaTextLanguage
+    ): List<String>? = when (shape) {
+        // ！！ or ？？ side by side read as ！： or ？：.
+        MangaCellShape.GLYPH -> if (!isMarkPairWithColon(read)) {
+            null
+        } else {
+            val mark = if (read[0] == "!" || read[0] == "！") "！" else "？"
+            listOf(mark, mark)
+        }
+        // One cell is one ellipsis, however many dots it was read as; but a
+        // colon between digits is a colon set upright (10:30), and so is any
+        // colon in Chinese.
+        MangaCellShape.DOTS -> when {
+            read.size == 1 && read[0] in colonLookalikes && (
+                language == MangaTextLanguage.CHINESE ||
+                    (previous != null && isDigit(previous) && following != null && isDigit(following))
+                ) -> null
+            !read.all { it in dotsReadings } || read == listOf("…") || read == listOf("‥") -> null
+            else -> listOf("…")
+        }
+        MangaCellShape.COLON -> when {
+            read.size == 2 -> listOf("：")
+            read[0] !in colonReadings || read[0] == "：" || read[0] == ":" -> null
+            else -> listOf("：")
+        }
+        MangaCellShape.DOT -> if (read[0] !in dotReadings || read[0] == "・") null else listOf("・")
+        MangaCellShape.BAR -> if (read[0] !in barReadings) {
+            null
+        } else {
+            val afterKana = previous != null && isKanaOrLongVowel(previous)
+            // A digit 1 drawn as one straight stroke is a bar too: 1 becomes
+            // a mark only after kana or next to another bar (1ー for ――), and
+            // stays a digit anywhere else (1年, 10:30, 11時).
+            if ((read[0] == "1" || read[0] == "１") && !afterKana && previous != "―" &&
+                !(following != null && following in barMarks)
+            ) {
+                null
+            } else {
+                val mark = if (afterKana) "ー" else "―"
+                if (read[0] == mark) null else listOf(mark)
+            }
+        }
+        MangaCellShape.DASH ->
+            if (!read.all { it in barReadings }) null else if (read == listOf("―", "―")) null else listOf("―", "―")
+        MangaCellShape.WAVE -> if (read[0] !in waveReadings || read[0] == "〜") null else listOf("〜")
+    }
+
+    /**
+     * Marks that are vertical strokes in a recogniser's eyes but never
+     * letters of a Japanese word.
+     */
+    private val strokeLookalikes: Set<String> = setOf("|", "｜", "丨", "ǀ", "l", "I", "ı", "ⅼ", "￨", "│", "〡")
+    private val colonLookalikes: Set<String> = setOf("：", ":", "；", ";")
+    /** What the other half of a two-em dash read as one bar and a 1 can be. */
+    private val barMarks: Set<String> = setOf("ー", "―", "—", "─", "━", "一", "|", "｜")
+    private val dashLookalikes: Set<String> = setOf("—", "－", "-", "‐", "‑", "−", "─", "━", "–", "―", "ｰ")
+    /**
+     * Katakana drawn like a kanji numeral, put back between two kanji one of
+     * which is a numeral or 第 (十ニ月, 第ー話). The other look-alikes (カ ロ
+     * ト ハ ヒ ム メ …) between kanji are usually meant (一カ月, 数カ所,
+     * 日ロ首脳, 我ハ王) and stay (2.5.0 review).
+     */
+    private val katakanaToKanji: Map<String, String> = mapOf("ニ" to "二", "ー" to "一")
+    private val numeralKanji: Set<String> = setOf(
+        "〇", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十", "百", "千", "万", "億", "兆", "第"
+    )
+    /**
+     * Kanji drawn almost like a katakana and never meant between two
+     * katakana. 一 二 八 千 (numerals: マイナス一ポイント, ゲーム二セット) and
+     * 力 (チーム力アップ) are left out: they stand there as themselves
+     * (2.5.0 review).
+     */
+    private val kanjiToKatakana: Map<String, String> = mapOf(
+        "口" to "ロ", "工" to "エ", "夕" to "タ", "卜" to "ト", "匕" to "ヒ", "乂" to "メ", "厶" to "ム", "彡" to "ミ",
+        "才" to "オ", "又" to "ヌ"
+    )
+    /** Hiragana and katakana drawn alike; the particle へ between two katakana words (ゴールへシュート) stays. */
+    private val hiraganaToKatakana: Map<String, String> = mapOf("べ" to "ベ", "ぺ" to "ペ", "り" to "リ")
+    private val katakanaToHiragana: Map<String, String> = mapOf("ヘ" to "へ", "ベ" to "べ", "ペ" to "ぺ", "リ" to "り")
+    private val longVowelPartners: Set<String> = setOf("ー", "っ", "ッ")
+    private val counterKana: Set<String> = setOf("か", "が", "ヶ", "ケ", "カ", "ヵ")
+    /** Small katakana, part of the mora before them. */
+    private val smallKatakana: Set<String> = setOf("ァ", "ィ", "ゥ", "ェ", "ォ", "ャ", "ュ", "ョ", "ヮ", "ヵ", "ヶ", "ッ")
+
+    /**
+     * Misread marks and look-alike characters put back from the characters
+     * around them, for a reading whose cell shapes are not known (a window
+     * read around the finger, a dark box, a scanned PDF page) or whose
+     * alignment was given up (2.5.0 §2 and review). Conservative: when in
+     * doubt a character stays. One character for one; spaces and line
+     * breaks are looked through.
+     *
+     * - Vertical presentation forms become the ordinary marks (Japanese
+     *   and Chinese).
+     * - Vertical Japanese only: ： : ； ; becomes ！ after ！ and ？ after ？
+     *   (!! or ？？ set side by side), otherwise … unless it stands between
+     *   two digits (10:30) or after a Latin letter (Q:); | ｜ l I and the
+     *   like become ー after kana, or ― before kana when nothing Latin or
+     *   numeric is next to it; 1 or １ becomes ー between two kana of one
+     *   script (っ and ッ go with either, ー after it), but not after ー
+     *   (ナンバー1の), not before つ or こ (1つ, 1こ), not before か ヶ ケ カ ヵ
+     *   followed by a kanji (1か月), and after katakana only when it follows
+     *   the first mora of the word (コ1ヒー, not レベル1アップ).
+     * - Japanese, either direction: 口 工 夕 卜 匕 乂 厶 彡 才 又 between two
+     *   katakana become the katakana they look like, and a dash (— - ―)
+     *   there becomes ー; べ ぺ り between two katakana become katakana, and
+     *   ヘ ベ ペ リ between two hiragana become hiragana. 一 二 and other kanji
+     *   there stay.
+     * - Japanese and Chinese: ニ or ー between two kanji becomes 二 or 一 when
+     *   one of the two is a numeral or 第 (十ニ月, 第ー話).
+     */
+    fun repairedByContext(text: String, vertical: Boolean, language: MangaTextLanguage): String {
+        val characters = MangaUnicode.characters(text)
+        return contextRepaired(characters, List(characters.size) { SettledBy.NOTHING }, vertical, language)
+    }
+
+    /**
+     * [repairedByContext] on characters: one settled by a glyph cell is spared
+     * the mark rules, one settled by a mark cell every rule (both still count
+     * as the neighbours of the others).
+     */
+    private fun contextRepaired(
+        input: List<String>,
+        cells: List<SettledBy>,
+        vertical: Boolean,
+        language: MangaTextLanguage
+    ): String {
+        if (language == MangaTextLanguage.ENGLISH || input.isEmpty()) return input.joinToString("")
+        val characters = input.map { verticalForms[it] ?: it }.toMutableList()
+        fun neighbour(start: Int, step: Int): Int? {
+            var index = start + step
+            while (index >= 0 && index < characters.size) {
+                if (!MangaUnicode.isWhitespace(characters[index])) return index
+                index += step
+            }
+            return null
+        }
+        // Big katakana in the run of katakana (and ー) ending at [end].
+        fun katakanaMoras(end: Int): Int {
+            var moras = 0
+            var index: Int? = end
+            while (index != null && isKatakanaOrLongVowel(characters[index])) {
+                if (characters[index] != "ー" && characters[index] !in smallKatakana) moras += 1
+                index = neighbour(index, -1)
+            }
+            return moras
+        }
+        for (index in characters.indices) {
+            if (cells[index] == SettledBy.MARK) continue
+            val character = characters[index]
+            val beforeIndex = neighbour(index, -1)
+            val before = beforeIndex?.let { characters[it] }
+            val afterIndex = neighbour(index, 1)
+            val after = afterIndex?.let { characters[it] }
+            val afterNext = afterIndex?.let { neighbour(it, 1) }?.let { characters[it] }
+            if (vertical && language == MangaTextLanguage.JAPANESE && cells[index] == SettledBy.NOTHING) {
+                if (character in colonLookalikes) {
+                    val betweenDigits = before != null && isDigit(before) && after != null && isDigit(after)
+                    if (before == "！" || before == "？") {
+                        // !! or ？？ set side by side across the column, read as ！： or ？：
+                        characters[index] = before
+                    } else if (!betweenDigits && !(before != null && isLatinLetter(before))) {
+                        characters[index] = "…"
+                    }
+                    continue
+                }
+                if (character in strokeLookalikes) {
+                    if (before != null && isKanaOrLongVowel(before)) {
+                        characters[index] = "ー"
+                    } else if (after != null && isKanaOrLongVowel(after) &&
+                        !(before != null && (isLatinLetter(before) || isDigit(before)))
+                    ) {
+                        characters[index] = "―"
+                    }
+                    continue
+                }
+                if (character == "1" || character == "１") {
+                    val moras = beforeIndex?.let { katakanaMoras(it) } ?: 0
+                    if (longVowelFits(before, after, afterNext, moras)) {
+                        characters[index] = "ー"
+                    }
+                    continue
+                }
+            }
+            if (language == MangaTextLanguage.JAPANESE) {
+                val katakanaBoth = before != null && isKatakanaOrLongVowel(before) &&
+                    after != null && isKatakanaOrLongVowel(after)
+                val kana = kanjiToKatakana[character] ?: hiraganaToKatakana[character]
+                if (katakanaBoth && kana != null) {
+                    characters[index] = kana
+                    continue
+                }
+                if (katakanaBoth && character in dashLookalikes) {
+                    characters[index] = "ー"
+                    continue
+                }
+                val hiragana = katakanaToHiragana[character]
+                if (before != null && isHiraganaLetter(before) && after != null && isHiraganaLetter(after) &&
+                    hiragana != null
+                ) {
+                    characters[index] = hiragana
+                    continue
+                }
+            }
+            val kanji = katakanaToKanji[character]
+            if (before != null && isKanji(before) && after != null && isKanji(after) && kanji != null &&
+                (before in numeralKanji || after in numeralKanji)
+            ) {
+                characters[index] = kanji
+            }
+        }
+        return characters.joinToString("")
+    }
+
+    /**
+     * Whether a 1 between [before] and [after] is a long vowel (see
+     * [repairedByContext]); [katakanaMoras] counts the big katakana of the
+     * katakana run that ends with [before].
+     */
+    private fun longVowelFits(before: String?, after: String?, afterNext: String?, katakanaMoras: Int): Boolean {
+        if (before == null || after == null || !isKanaOrLongVowel(before) || !isKanaOrLongVowel(after) ||
+            before == "ー"
+        ) {
+            return false
+        }
+        if (before !in longVowelPartners && after !in longVowelPartners &&
+            isHiraganaLetter(before) != isHiraganaLetter(after)
+        ) {
+            return false
+        }
+        if (after == "つ" || after == "こ") return false
+        if (after in counterKana && afterNext != null && isKanji(afterNext)) return false
+        // After katakana only right after a word's first mora (コ1ヒー): a
+        // longer word before it is a name with its number (レベル1アップ).
+        if (isKatakanaOrLongVowel(before) && katakanaMoras > 1) return false
+        return true
+    }
+
+    private fun firstScalar(character: String): Int =
+        if (character.isEmpty()) 0 else MangaUnicode.codePointAt(character, 0)
+
+    /** Hiragana letters, small ones included (ぁ–ゖ). */
+    private fun isHiraganaLetter(character: String): Boolean = firstScalar(character) in 0x3041..0x3096
+
+    /** Katakana letters (ァ–ヺ, ㇰ–ㇿ) or the long vowel mark ー. */
+    private fun isKatakanaOrLongVowel(character: String): Boolean {
+        val value = firstScalar(character)
+        return value in 0x30A1..0x30FA || value == 0x30FC || value in 0x31F0..0x31FF
+    }
+
+    private fun isKanaOrLongVowel(character: String): Boolean =
+        isHiraganaLetter(character) || isKatakanaOrLongVowel(character)
+
+    /** CJK ideographs with 々 〆 〇. */
+    private fun isKanji(character: String): Boolean {
+        val value = firstScalar(character)
+        return value in 0x4E00..0x9FFF || value in 0x3400..0x4DBF ||
+            value in 0xF900..0xFAFF || value in 0x20000..0x2FFFF ||
+            value == 0x3005 || value == 0x3006 || value == 0x3007
+    }
+
+    private fun isDigit(character: String): Boolean {
+        val value = firstScalar(character)
+        return value in 0x30..0x39 || value in 0xFF10..0xFF19
+    }
+
+    private fun isLatinLetter(character: String): Boolean {
+        val value = firstScalar(character)
+        return value in 0x41..0x5A || value in 0x61..0x7A ||
+            value in 0xFF21..0xFF3A || value in 0xFF41..0xFF5A
     }
 
     private val strokeCharacters: Set<String> = setOf(
@@ -434,6 +1016,90 @@ object MangaTextPolicy {
         }
         if (parts.size <= 1) return null
         return parts.joinToString("\n")
+    }
+
+    // MARK: - Whole-page readings worth erasing and translating (2.5.0 review)
+
+    /**
+     * Whether a reading of one block found on a whole page is text worth
+     * erasing and translating, or a face, a hand or a sheet the geometry took
+     * for a box and the recogniser read as noise (「2」「HESS」「こう.」「パ。」).
+     * Judged by code point; punctuation, marks and spaces are left out, except
+     * that ASCII punctuation other than ! and ? counts as noise. [language] is
+     * the source language (null when not known):
+     *
+     * - Japanese: at least two kana or kanji, making up 60% or more of the
+     *   rest, and when there are only two, nothing Latin and no ASCII
+     *   punctuation beside them (こう. is not dialogue, はい！ is).
+     * - English: a word of at least three Latin letters.
+     * - Chinese: at least two Han characters.
+     * - Unknown: any of the three.
+     *
+     * Swift `MangaTextPolicy.isPlausiblePageText`, checked against
+     * `shared/parity/manga_text.json`.
+     */
+    fun isPlausiblePageText(text: String, language: LanguageCode?): Boolean =
+        isPlausiblePageTextForTag(text, language?.tag)
+
+    /**
+     * [isPlausiblePageText] for a language tag (ja, en, zh-Hans; anything else
+     * is unknown). Swift `isPlausiblePageText(_:languageTag:)`.
+     */
+    fun isPlausiblePageTextForTag(text: String, languageTag: String?): Boolean {
+        val tag = languageTag?.lowercase().orEmpty()
+        var letters = 0
+        var han = 0
+        var others = 0
+        var noise = 0
+        var run = 0
+        var longestWord = 0
+        for (value in MangaUnicode.codePoints(text)) {
+            val latin = value in 0x41..0x5A || value in 0x61..0x7A
+            run = if (latin) run + 1 else 0
+            longestWord = kotlin.math.max(longestWord, run)
+            when (pageTextClass(value)) {
+                PageTextClass.SPACE, PageTextClass.MARK -> Unit
+                PageTextClass.KANA -> letters += 1
+                PageTextClass.KANJI -> {
+                    letters += 1
+                    han += 1
+                }
+                PageTextClass.NOISE -> {
+                    others += 1
+                    noise += 1
+                }
+                PageTextClass.OTHER -> others += 1
+            }
+        }
+        val japanese = letters >= 2 && letters * 5 >= (letters + others) * 3 && (letters >= 3 || noise == 0)
+        val english = longestWord >= 3
+        val chinese = han >= 2
+        return when {
+            tag.startsWith("ja") -> japanese
+            tag.startsWith("en") -> english
+            tag.startsWith("zh") -> chinese
+            else -> japanese || english || chinese
+        }
+    }
+
+    private enum class PageTextClass { SPACE, MARK, KANA, KANJI, NOISE, OTHER }
+
+    /** What one code point of a page reading is, for [isPlausiblePageText]. */
+    private fun pageTextClass(value: Int): PageTextClass = when (value) {
+        in 0..0x20, 0x85, 0xA0, 0x1680, in 0x2000..0x200A, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000 ->
+            PageTextClass.SPACE
+        0x21, 0x3F -> PageTextClass.MARK
+        in 0x41..0x5A, in 0x61..0x7A, in 0xFF21..0xFF3A, in 0xFF41..0xFF5A -> PageTextClass.NOISE
+        in 0x22..0x2F, in 0x3A..0x40, in 0x5B..0x60, in 0x7B..0x7E -> PageTextClass.NOISE
+        0x3005, 0x3006, 0x3007 -> PageTextClass.KANA
+        in 0x3400..0x4DBF, in 0x4E00..0x9FFF, in 0xF900..0xFAFF, in 0x20000..0x2FFFF -> PageTextClass.KANJI
+        in 0x3041..0x3096, in 0x309D..0x309F, in 0x30A1..0x30FA, in 0x30FD..0x30FF, in 0x31F0..0x31FF,
+        in 0xFF66..0xFF6F, in 0xFF71..0xFF9D -> PageTextClass.KANA
+        in 0xA1..0xBF, 0xD7, 0xF7, in 0x2010..0x205E, in 0x2190..0x2BFF, in 0x3001..0x3004, in 0x3008..0x303F,
+        in 0x3099..0x309C, 0x30A0, 0x30FB, 0x30FC, in 0xFE10..0xFE1F, in 0xFE30..0xFE4F,
+        in 0xFF01..0xFF0F, in 0xFF1A..0xFF20, in 0xFF3B..0xFF40, in 0xFF5B..0xFF65, 0xFF70, 0xFF9E, 0xFF9F,
+        in 0x1F000..0x1FAFF -> PageTextClass.MARK
+        else -> PageTextClass.OTHER
     }
 }
 

@@ -1,0 +1,618 @@
+{
+  "description": "Erasing the source text of a comic page (2.5.0): MangaPageEraser.swift and MangaPageEraser.kt. Pictures are drawn from rules, all in whole pixels: ops paint in order over a width x height RGB picture. Shapes: rect [x0, y0, x1, y1] (half-open), rects (a list of those), ellipse [x0, y0, x1, y1] (the ellipse inscribed in that rect: pixel (x, y) is in when dx*dx*b*b + dy*dy*a*a <= a*a*b*b with a = x1 - x0, b = y1 - y0, dx = 2x + 1 - x0 - x1, dy = 2y + 1 - y0 - y1), all. Paints: color [r, g, b]; tone {period, dot, on, off}: on where x % period < dot and y % period < dot; gradient {from, to} along x: from + (to - from) * x / max(1, width - 1) a channel, divided truncating; grain {color, amplitude}: n = (x * 131 + y * 197 + x * y * 17) % 1009, every channel plus n % (2 * amplitude + 1) - amplitude, clamped to 0 ... 255. halo (rect and rects only): every rect grown by one pixel is painted that colour first, all of them before the cores. ink: the painted core pixels are also the stroke mask. interior: shapes added in order, subtract: true takes one away; null means no box (erase(interior: nil)). expected.measures: [ink, outside, grown, clipped, intruding, residual]; alphaSum: the patch's alpha channel summed; checksum: FNV-1a 32 of the patch bytes (premultiplied RGBA), lower-case hex. 2.5.0 review: pushPullPixelLimit is MangaPageEraser's limit (1,500,000 pixels); a block with more pixels that would be rebuilt with push-pull is filled flat with its background instead and marked oversized. A case's pixelLimit replaces the limit (erase(..., pixelLimit:)) so a small picture can try it.",
+  "pushPullPixelLimit": 1500000,
+  "erase": [
+    {
+      "name": "white balloon, black strokes with grey edges",
+      "width": 40,
+      "height": 48,
+      "glyphSize": 10,
+      "ops": [
+        { "all": true, "color": [255, 255, 255] },
+        { "ellipse": [0, 0, 40, 48], "color": [0, 0, 0] },
+        { "ellipse": [2, 2, 38, 46], "color": [255, 255, 255] },
+        {
+          "rects": [[24, 10, 26, 36], [21, 13, 29, 15], [21, 21, 29, 23], [21, 29, 29, 31]],
+          "color": [0, 0, 0],
+          "halo": [160, 160, 160],
+          "ink": true
+        },
+        {
+          "rects": [[13, 14, 15, 32], [10, 17, 18, 19], [10, 25, 18, 27]],
+          "color": [0, 0, 0],
+          "halo": [160, 160, 160],
+          "ink": true
+        }
+      ],
+      "interior": [{ "ellipse": [2, 2, 38, 46] }],
+      "expected": {
+        "fill": "flat",
+        "issues": [],
+        "erased": 640,
+        "grow": 3,
+        "bounds": [5, 5, 34, 41],
+        "background": [255, 255, 255],
+        "ink": [0, 0, 0],
+        "measures": [148, 0, 640, 0, 0, 0],
+        "alphaSum": 186560,
+        "checksum": "d8ff9c45"
+      }
+    },
+    {
+      "name": "text on white with no box",
+      "width": 36,
+      "height": 36,
+      "glyphSize": 9,
+      "ops": [
+        { "all": true, "color": [255, 255, 255] },
+        {
+          "rects": [[8, 6, 28, 8], [17, 6, 19, 30], [10, 16, 26, 18], [8, 28, 28, 30]],
+          "color": [20, 20, 20],
+          "halo": [170, 170, 170],
+          "ink": true
+        }
+      ],
+      "interior": null,
+      "expected": {
+        "fill": "flat",
+        "issues": [],
+        "erased": 640,
+        "grow": 3,
+        "bounds": [3, 1, 33, 35],
+        "background": [255, 255, 255],
+        "ink": [20, 20, 20],
+        "measures": [148, 0, 640, 0, 0, 0],
+        "alphaSum": 196480,
+        "checksum": "cdb41bc5"
+      }
+    },
+    {
+      "name": "white text on a black caption box",
+      "width": 40,
+      "height": 32,
+      "glyphSize": 10,
+      "ops": [
+        { "all": true, "color": [0, 0, 0] },
+        {
+          "rects": [[8, 6, 32, 8], [19, 6, 21, 26], [10, 15, 30, 17], [8, 24, 32, 26]],
+          "color": [255, 255, 255],
+          "halo": [96, 96, 96],
+          "ink": true
+        }
+      ],
+      "interior": [{ "rect": [1, 1, 39, 31] }],
+      "expected": {
+        "fill": "flat",
+        "issues": [],
+        "erased": 704,
+        "grow": 3,
+        "bounds": [3, 1, 37, 31],
+        "background": [0, 0, 0],
+        "ink": [255, 255, 255],
+        "measures": [164, 0, 704, 0, 0, 0],
+        "alphaSum": 208448,
+        "checksum": "774b18c5"
+      }
+    },
+    {
+      "name": "paper grain round the text",
+      "width": 40,
+      "height": 40,
+      "glyphSize": 10,
+      "ops": [
+        { "all": true, "grain": { "color": [236, 232, 224], "amplitude": 8 } },
+        { "rect": [0, 0, 40, 40], "color": [0, 0, 0] },
+        { "rect": [2, 2, 38, 38], "grain": { "color": [236, 232, 224], "amplitude": 8 } },
+        {
+          "rects": [[10, 8, 30, 10], [19, 8, 21, 32], [12, 18, 28, 20], [10, 30, 30, 32]],
+          "color": [30, 26, 24],
+          "halo": [140, 136, 130],
+          "ink": true
+        }
+      ],
+      "interior": [{ "rect": [2, 2, 38, 38] }],
+      "expected": {
+        "fill": "grain",
+        "issues": [],
+        "erased": 640,
+        "grow": 3,
+        "bounds": [5, 3, 35, 37],
+        "background": [236, 232, 224],
+        "ink": [30, 26, 24],
+        "measures": [148, 0, 640, 0, 0, 0],
+        "alphaSum": 196480,
+        "checksum": "8354d082"
+      }
+    },
+    {
+      "name": "black text with a white rim on screen tone",
+      "width": 40,
+      "height": 40,
+      "glyphSize": 10,
+      "ops": [
+        { "all": true, "tone": { "period": 4, "dot": 2, "on": [40, 40, 40], "off": [250, 250, 250] } },
+        {
+          "rects": [[10, 8, 30, 10], [19, 8, 21, 32], [12, 18, 28, 20], [10, 30, 30, 32]],
+          "color": [0, 0, 0],
+          "halo": [255, 255, 255],
+          "ink": true
+        }
+      ],
+      "interior": null,
+      "expected": {
+        "fill": "blended",
+        "issues": [],
+        "erased": 640,
+        "grow": 3,
+        "bounds": [5, 3, 35, 37],
+        "background": [250, 250, 250],
+        "ink": [0, 0, 0],
+        "measures": [148, 0, 640, 0, 0, 0],
+        "alphaSum": 188608,
+        "checksum": "4c479c9b"
+      }
+    },
+    {
+      "name": "more pixels than the push-pull limit: filled flat with the background, marked oversized (2.5.0 review)",
+      "width": 40,
+      "height": 40,
+      "glyphSize": 10,
+      "ops": [
+        { "all": true, "tone": { "period": 4, "dot": 2, "on": [40, 40, 40], "off": [250, 250, 250] } },
+        {
+          "rects": [[10, 8, 30, 10], [19, 8, 21, 32], [12, 18, 28, 20], [10, 30, 30, 32]],
+          "color": [0, 0, 0],
+          "halo": [255, 255, 255],
+          "ink": true
+        }
+      ],
+      "interior": null,
+      "expected": {
+        "fill": "flat",
+        "issues": ["residual", "oversized"],
+        "erased": 640,
+        "grow": 3,
+        "bounds": [5, 3, 35, 37],
+        "background": [250, 250, 250],
+        "ink": [0, 0, 0],
+        "measures": [148, 0, 640, 0, 0, 120],
+        "alphaSum": 188608,
+        "checksum": "65bbb11b"
+      },
+      "pixelLimit": 1000
+    },
+    {
+      "name": "as many pixels as the push-pull limit: still rebuilt (2.5.0 review)",
+      "width": 40,
+      "height": 40,
+      "glyphSize": 10,
+      "ops": [
+        { "all": true, "tone": { "period": 4, "dot": 2, "on": [40, 40, 40], "off": [250, 250, 250] } },
+        {
+          "rects": [[10, 8, 30, 10], [19, 8, 21, 32], [12, 18, 28, 20], [10, 30, 30, 32]],
+          "color": [0, 0, 0],
+          "halo": [255, 255, 255],
+          "ink": true
+        }
+      ],
+      "interior": null,
+      "expected": {
+        "fill": "blended",
+        "issues": [],
+        "erased": 640,
+        "grow": 3,
+        "bounds": [5, 3, 35, 37],
+        "background": [250, 250, 250],
+        "ink": [0, 0, 0],
+        "measures": [148, 0, 640, 0, 0, 0],
+        "alphaSum": 188608,
+        "checksum": "4c479c9b"
+      },
+      "pixelLimit": 1600
+    },
+    {
+      "name": "text over a gradient sky",
+      "width": 44,
+      "height": 36,
+      "glyphSize": 10,
+      "ops": [
+        { "all": true, "gradient": { "from": [90, 110, 150], "to": [210, 220, 235] } },
+        {
+          "rects": [[10, 6, 34, 8], [21, 6, 23, 30], [12, 16, 32, 18], [10, 28, 34, 30]],
+          "color": [10, 10, 10],
+          "ink": true
+        }
+      ],
+      "interior": null,
+      "expected": {
+        "fill": "blended",
+        "issues": [],
+        "erased": 736,
+        "grow": 3,
+        "bounds": [5, 1, 39, 35],
+        "background": [151, 166, 193],
+        "ink": [10, 10, 10],
+        "measures": [172, 0, 736, 0, 0, 0],
+        "alphaSum": 225056,
+        "checksum": "1d5c8b97"
+      }
+    },
+    {
+      "name": "a glyph drawn touching the outline",
+      "width": 40,
+      "height": 48,
+      "glyphSize": 10,
+      "ops": [
+        { "all": true, "color": [255, 255, 255] },
+        { "ellipse": [0, 0, 40, 48], "color": [0, 0, 0] },
+        { "ellipse": [2, 2, 38, 46], "color": [255, 255, 255] },
+        { "rects": [[2, 18, 13, 20], [9, 13, 11, 27]], "color": [0, 0, 0] },
+        {
+          "rects": [[22, 10, 24, 36], [17, 13, 29, 15], [17, 21, 29, 23], [17, 29, 29, 31]],
+          "color": [0, 0, 0],
+          "halo": [160, 160, 160],
+          "ink": true
+        }
+      ],
+      "interior": [
+        { "ellipse": [2, 2, 38, 46] },
+        { "rect": [2, 18, 13, 20], "subtract": true },
+        { "rect": [9, 13, 11, 27], "subtract": true }
+      ],
+      "expected": {
+        "fill": "flat",
+        "issues": ["outline"],
+        "erased": 496,
+        "grow": 3,
+        "bounds": [12, 5, 34, 41],
+        "background": [255, 255, 255],
+        "ink": [0, 0, 0],
+        "measures": [112, 0, 496, 0, 36, 0],
+        "alphaSum": 146768,
+        "checksum": "15c48e85"
+      }
+    },
+    {
+      "name": "text pressed against a narrow box",
+      "width": 14,
+      "height": 48,
+      "glyphSize": 10,
+      "ops": [
+        { "all": true, "color": [0, 0, 0] },
+        { "rect": [3, 2, 11, 46], "color": [255, 255, 255] },
+        {
+          "rects": [[3, 3, 11, 5], [6, 3, 8, 45], [3, 12, 11, 14], [3, 24, 11, 26], [3, 40, 11, 45]],
+          "color": [0, 0, 0],
+          "ink": true
+        }
+      ],
+      "interior": [{ "rect": [3, 2, 11, 46] }],
+      "expected": {
+        "fill": "blended",
+        "issues": ["clipped"],
+        "erased": 352,
+        "grow": 3,
+        "bounds": [3, 2, 11, 46],
+        "background": [255, 255, 255],
+        "ink": [0, 0, 0],
+        "measures": [150, 0, 594, 242, 0, 0],
+        "alphaSum": 89760,
+        "checksum": "078a7245"
+      }
+    },
+    {
+      "name": "a dot the mask missed, just past the erased strokes",
+      "width": 40,
+      "height": 32,
+      "glyphSize": 8,
+      "ops": [
+        { "all": true, "color": [255, 255, 255] },
+        { "rect": [10, 4, 12, 28], "color": [0, 0, 0], "ink": true },
+        { "rect": [6, 10, 10, 12], "color": [0, 0, 0], "ink": true },
+        { "rect": [17, 10, 18, 18], "color": [0, 0, 0] }
+      ],
+      "interior": null,
+      "expected": {
+        "fill": "flat",
+        "issues": ["residual"],
+        "erased": 272,
+        "grow": 3,
+        "bounds": [1, 0, 17, 32],
+        "background": [255, 255, 255],
+        "ink": [0, 0, 0],
+        "measures": [56, 0, 272, 0, 0, 8],
+        "alphaSum": 85232,
+        "checksum": "773bd685"
+      }
+    },
+    {
+      "name": "a long stroke the mask missed: blended round it, left standing",
+      "width": 40,
+      "height": 32,
+      "glyphSize": 8,
+      "ops": [
+        { "all": true, "color": [255, 255, 255] },
+        { "rect": [10, 4, 12, 28], "color": [0, 0, 0], "ink": true },
+        { "rect": [6, 10, 10, 12], "color": [0, 0, 0], "ink": true },
+        { "rect": [17, 4, 19, 28], "color": [0, 0, 0] }
+      ],
+      "interior": null,
+      "expected": {
+        "fill": "blended",
+        "issues": [],
+        "erased": 272,
+        "grow": 3,
+        "bounds": [1, 0, 17, 32],
+        "background": [255, 255, 255],
+        "ink": [0, 0, 0],
+        "measures": [56, 0, 272, 0, 0, 0],
+        "alphaSum": 85232,
+        "checksum": "fd032d05"
+      }
+    },
+    {
+      "name": "ink running past the box",
+      "width": 40,
+      "height": 32,
+      "glyphSize": 10,
+      "ops": [
+        { "all": true, "color": [0, 0, 0] },
+        { "rect": [4, 4, 36, 28], "color": [255, 255, 255] },
+        { "rects": [[10, 10, 40, 12], [10, 20, 30, 22], [19, 8, 21, 24]], "color": [0, 0, 0], "ink": true }
+      ],
+      "interior": [{ "rect": [4, 4, 36, 28] }],
+      "expected": {
+        "fill": "flat",
+        "issues": ["outside"],
+        "erased": 488,
+        "grow": 3,
+        "bounds": [5, 4, 36, 28],
+        "background": [255, 255, 255],
+        "ink": [0, 0, 0],
+        "measures": [124, 8, 520, 32, 0, 0],
+        "alphaSum": 146200,
+        "checksum": "3bbd6625"
+      }
+    },
+    {
+      "name": "masks from a coarser analysis grid",
+      "width": 44,
+      "height": 48,
+      "glyphSize": 12,
+      "resolutionRatio": 1.5,
+      "ops": [
+        { "all": true, "color": [255, 255, 255] },
+        { "ellipse": [0, 0, 44, 48], "color": [0, 0, 0] },
+        { "ellipse": [3, 3, 41, 45], "color": [255, 255, 255] },
+        {
+          "rects": [[21, 9, 24, 39], [14, 15, 30, 18], [14, 27, 30, 30]],
+          "color": [0, 0, 0],
+          "halo": [128, 128, 128],
+          "ink": true
+        }
+      ],
+      "interior": [{ "ellipse": [3, 3, 41, 45] }],
+      "expected": {
+        "fill": "flat",
+        "issues": [],
+        "erased": 704,
+        "grow": 4,
+        "bounds": [8, 4, 36, 44],
+        "background": [255, 255, 255],
+        "ink": [0, 0, 0],
+        "measures": [168, 0, 704, 0, 0, 0],
+        "alphaSum": 201408,
+        "checksum": "490f9a45"
+      }
+    },
+    {
+      "name": "no strokes",
+      "width": 32,
+      "height": 32,
+      "glyphSize": 10,
+      "ops": [
+        { "all": true, "color": [255, 255, 255] },
+        { "ellipse": [0, 0, 32, 32], "color": [0, 0, 0] },
+        { "ellipse": [2, 2, 30, 30], "color": [255, 255, 255] }
+      ],
+      "interior": [{ "ellipse": [2, 2, 30, 30] }],
+      "expected": {
+        "fill": "none",
+        "issues": [],
+        "erased": 0,
+        "grow": 3,
+        "bounds": [0, 0, 0, 0],
+        "background": [255, 255, 255],
+        "ink": [0, 0, 0],
+        "measures": [0, 0, 0, 0, 0, 0],
+        "alphaSum": 0,
+        "checksum": "76efddc5"
+      }
+    },
+    {
+      "name": "strokes only on the outline",
+      "width": 32,
+      "height": 32,
+      "glyphSize": 10,
+      "ops": [
+        { "all": true, "color": [0, 0, 0] },
+        { "rect": [6, 6, 26, 26], "color": [255, 255, 255] },
+        { "rect": [0, 12, 2, 20], "color": [0, 0, 0], "ink": true }
+      ],
+      "interior": [{ "rect": [6, 6, 26, 26] }],
+      "expected": {
+        "fill": "none",
+        "issues": ["outside"],
+        "erased": 0,
+        "grow": 3,
+        "bounds": [0, 0, 0, 0],
+        "background": [255, 255, 255],
+        "ink": [0, 0, 0],
+        "measures": [16, 16, 70, 70, 0, 0],
+        "alphaSum": 0,
+        "checksum": "76efddc5"
+      }
+    },
+    {
+      "name": "brown text on a cream caption",
+      "width": 40,
+      "height": 28,
+      "glyphSize": 9,
+      "ops": [
+        { "all": true, "color": [60, 30, 20] },
+        { "rect": [1, 1, 39, 27], "color": [255, 236, 180] },
+        {
+          "rects": [[8, 6, 32, 8], [19, 6, 21, 22], [10, 13, 30, 15], [8, 20, 32, 22]],
+          "color": [60, 30, 20],
+          "halo": [160, 130, 100],
+          "ink": true
+        }
+      ],
+      "interior": [{ "rect": [1, 1, 39, 27] }],
+      "expected": {
+        "fill": "flat",
+        "issues": [],
+        "erased": 636,
+        "grow": 3,
+        "bounds": [3, 1, 37, 27],
+        "background": [255, 236, 180],
+        "ink": [60, 30, 20],
+        "measures": [156, 0, 636, 0, 0, 0],
+        "alphaSum": 184964,
+        "checksum": "74664c9d"
+      }
+    }
+  ],
+  "growRadius": [
+    { "glyphSize": 10, "resolutionRatio": 1, "expected": 3 },
+    { "glyphSize": 12, "resolutionRatio": 1.5, "expected": 4 },
+    { "glyphSize": 0, "resolutionRatio": 0, "expected": 2 },
+    { "glyphSize": 25, "resolutionRatio": 2, "expected": 5 },
+    { "glyphSize": 31.3, "resolutionRatio": 1.09, "expected": 5 }
+  ],
+  "labelMask": [
+    {
+      "name": "two ids, span past the right edge",
+      "labels": ["0011", "0211", "2201"],
+      "span": [1, 0, 5, 3],
+      "ids": [1, 2],
+      "expected": ["0110", "1110", "1010"]
+    },
+    {
+      "name": "span above and left of the page",
+      "labels": ["1100", "1100", "0033"],
+      "span": [-1, -1, 2, 2],
+      "ids": [1],
+      "expected": ["000", "011", "011"]
+    }
+  ],
+  "interiorMask": [
+    {
+      "name": "white area plus what it encloses",
+      "whiteLabels": ["000000", "011110", "010010", "010010", "011110", "000000"],
+      "whiteLabel": 1,
+      "span": [0, 0, 6, 6],
+      "enclosed": ["11", "11"],
+      "enclosedSpan": [2, 2, 4, 4],
+      "expected": ["000000", "011110", "011110", "011110", "011110", "000000"]
+    },
+    {
+      "name": "enclosed holes left open, other labels ignored",
+      "whiteLabels": ["22222", "21112", "21012", "21112", "22222"],
+      "whiteLabel": 1,
+      "span": [1, 1, 5, 4],
+      "enclosed": ["0"],
+      "enclosedSpan": [2, 2, 3, 3],
+      "expected": ["1110", "1010", "1110"]
+    }
+  ],
+  "resample": [
+    {
+      "name": "analysis 4x4 to display 6x6",
+      "mask": ["0110", "1111", "1001", "0000"],
+      "source": [0, 0, 4, 4],
+      "sourceSize": [4, 4],
+      "target": [0, 0, 6, 6],
+      "targetSize": [6, 6],
+      "expected": ["011100", "111111", "111111", "100011", "000000", "000000"]
+    },
+    {
+      "name": "display 6x6 down to 4x4",
+      "mask": ["011100", "111111", "111111", "100011", "000000", "000000"],
+      "source": [0, 0, 6, 6],
+      "sourceSize": [6, 6],
+      "target": [0, 0, 4, 4],
+      "targetSize": [4, 4],
+      "expected": ["0110", "1111", "1001", "0000"]
+    },
+    {
+      "name": "a target reaching past the source reads 0 there",
+      "mask": ["11", "01"],
+      "source": [2, 2, 4, 4],
+      "sourceSize": [8, 8],
+      "target": [2, 2, 8, 8],
+      "targetSize": [12, 12],
+      "expected": ["000000", "011100", "001100", "001100", "000000", "000000"]
+    },
+    {
+      "name": "spans inside bigger pages",
+      "mask": ["11", "01"],
+      "source": [2, 2, 4, 4],
+      "sourceSize": [8, 8],
+      "target": [3, 3, 6, 6],
+      "targetSize": [12, 12],
+      "expected": ["111", "011", "011"]
+    }
+  ],
+  "morphology": [
+    {
+      "name": "dilate 1",
+      "op": "dilate",
+      "radius": 1,
+      "mask": ["00000", "00000", "00100", "00000", "00000"],
+      "expected": ["00000", "01110", "01110", "01110", "00000"]
+    },
+    {
+      "name": "dilate 2 at a corner",
+      "op": "dilate",
+      "radius": 2,
+      "mask": ["10000", "00000", "00000", "00000"],
+      "expected": ["11100", "11100", "11100", "00000"]
+    },
+    {
+      "name": "erode 1, past the edge counts as set",
+      "op": "erode",
+      "radius": 1,
+      "mask": ["11110", "11110", "11110", "11111"],
+      "expected": ["11100", "11100", "11100", "11100"]
+    },
+    {
+      "name": "close 1 fills a one-pixel gap",
+      "op": "close",
+      "radius": 1,
+      "mask": ["000000", "011011", "011011", "000000"],
+      "expected": ["000000", "011111", "011111", "000000"]
+    },
+    {
+      "name": "close 1 fills a gap between edge columns",
+      "op": "close",
+      "radius": 1,
+      "mask": ["101", "101", "101"],
+      "expected": ["111", "111", "111"]
+    },
+    {
+      "name": "close 1 does not grow past the edge",
+      "op": "close",
+      "radius": 1,
+      "mask": ["1100", "1100", "0000"],
+      "expected": ["1100", "1100", "0000"]
+    },
+    {
+      "name": "close 2 fills a notch",
+      "op": "close",
+      "radius": 2,
+      "mask": ["1111111", "1111111", "1100011", "1100011", "1111111"],
+      "expected": ["1111111", "1111111", "1111111", "1111111", "1111111"]
+    }
+  ]
+}

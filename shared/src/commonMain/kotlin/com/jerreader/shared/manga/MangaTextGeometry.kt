@@ -478,6 +478,46 @@ data class MangaTextLine(
     val glyphIDs: List<Int>
 )
 
+/**
+ * What one character cell of a vertical column is shaped like (2.5.0 §2).
+ * It decides whether the cell is turned when the column is re-laid as one
+ * line, and which misreadings of it `MangaTextPolicy.repairedByShapes`
+ * puts back. Swift `MangaCellShape`; [rawValue] is the name
+ * `shared/parity/manga_text.json` uses.
+ */
+enum class MangaCellShape(val rawValue: String) {
+    /** A character, or anything not told apart below. */
+    GLYPH("glyph"),
+    /**
+     * Small dots down the column's axis (a vertical ellipsis ︙), or three
+     * or more side by side (an ellipsis set without its vertical form).
+     */
+    DOTS("dots"),
+    /** Two small dots side by side: a colon turned for vertical text. */
+    COLON("colon"),
+    /** One small solid dot on the axis with room above and below: a middle dot (・). */
+    DOT("dot"),
+    /** One straight tall stroke on the axis, alone in its rows: a long vowel (ー) or a dash (―). */
+    BAR("bar"),
+    /** A bar at least two characters long: a two-em dash (――). */
+    DASH("dash"),
+    /** One tall stroke on the axis that sways left and right: a wave dash (〜). */
+    WAVE("wave");
+
+    companion object {
+        fun fromRawValue(rawValue: String): MangaCellShape? = entries.firstOrNull { it.rawValue == rawValue }
+    }
+}
+
+/** One character cell of a vertical column, top to bottom (2.5.0). */
+data class MangaGlyphCell(
+    val ids: List<Int>,
+    val rect: MangaPixelRect,
+    val shape: MangaCellShape,
+    /** Turned a quarter in a restacked line, so it reads as its horizontal form. */
+    val rotates: Boolean
+)
+
 sealed class MangaLocateOutcome {
     data class Text(val location: MangaTextLocation) : MangaLocateOutcome()
 
@@ -1163,19 +1203,28 @@ object MangaTextLocator {
     /**
      * The lines of a located block in reading order (2.2.3, as iOS): columns
      * right to left for vertical text, rows top to bottom for horizontal.
-     * Each glyph goes to the nearest line centre within one glyph size.
+     * A glyph within a glyph size of the nearest line centre belongs to that
+     * line. One further off joins it only when it is at most two glyph sizes
+     * from the centre and lies along the line within the span of its near
+     * glyphs, half a glyph size either way: a mark set beside a column (a
+     * vertical ！？) belongs to it (2.5.0), while a stray speck further off
+     * or past the line's ends is left out and does not stretch the line's
+     * box (2.5.0 review).
      */
     fun textLines(analysis: MangaPageAnalysis, location: MangaTextLocation): List<MangaTextLine> {
         val layout = location.layout
         val glyphs = location.glyphIDs.filter { analysis.inkBlobs[it].area >= 2 }
         if (glyphs.isEmpty()) return emptyList()
-        val size = max(layout.glyphSize, 1.0)
         val centers = if (layout.isVertical) layout.lineCenters.sortedDescending() else layout.lineCenters.sorted()
         if (centers.isEmpty()) {
             val rect = analysis.bounds(glyphs) ?: return emptyList()
             return listOf(MangaTextLine(rect, glyphs))
         }
+        // Without a glyph size every glyph goes to its nearest line.
+        val size = if (layout.glyphSize > 0) layout.glyphSize else Double.POSITIVE_INFINITY
         val members = List(centers.size) { ArrayList<Int>() }
+        // Glyphs more than a glyph size off the nearest centre: (id, line, distance).
+        val far = ArrayList<Triple<Int, Int, Double>>()
         for (id in glyphs) {
             val blob = analysis.inkBlobs[id]
             val position = if (layout.isVertical) blob.centerX else blob.centerY
@@ -1188,7 +1237,26 @@ object MangaTextLocator {
                     best = index
                 }
             }
-            if (bestDistance <= 1.0 * size) members[best].add(id)
+            if (bestDistance <= size) {
+                members[best].add(id)
+            } else {
+                far.add(Triple(id, best, bestDistance))
+            }
+        }
+        // The span of each line along its direction, from its near glyphs.
+        val spans = members.map { ids ->
+            val rect = analysis.bounds(ids) ?: return@map null
+            if (layout.isVertical) Pair(rect.minY, rect.maxY) else Pair(rect.minX, rect.maxX)
+        }
+        for ((id, line, distance) in far) {
+            if (distance > 2 * size) continue
+            val span = spans[line] ?: continue
+            val blob = analysis.inkBlobs[id]
+            val low = (if (layout.isVertical) blob.minY else blob.minX).toDouble()
+            val high = (if (layout.isVertical) blob.maxY else blob.maxX).toDouble()
+            if (low >= span.first - 0.5 * size && high <= span.second + 0.5 * size) {
+                members[line].add(id)
+            }
         }
         return members.mapNotNull { ids ->
             val rect = analysis.bounds(ids) ?: return@mapNotNull null
@@ -2057,24 +2125,84 @@ object MangaTextCrops {
         return min(4.0, max(0.25, MangaTextRules.READING_GLYPH_HEIGHT / max(glyphSize, 6.0)))
     }
 
-    private class Placed(val ids: Set<Int>, val rect: MangaPixelRect, val rotates: Boolean)
-
     /**
      * Vertical text laid out as one horizontal line, for recognisers that
      * only read horizontal text (Vision's fallback on iOS, ML Kit on
      * Android): columns right to left, each cut into character cells top to
-     * bottom, the cells placed left to right. A long-vowel bar or a column
-     * of dots is turned a quarter so it reads as its horizontal form.
+     * bottom ([verticalCells]), the cells placed left to right. A long-vowel
+     * bar, a wave dash, a column of dots or a turned colon is turned a
+     * quarter so it reads as its horizontal form.
      */
     fun restackedVertical(
         analysis: MangaPageAnalysis,
         location: MangaTextLocation
     ): MangaGrayImage? {
+        val cells = verticalCells(analysis, location)
+        if (cells.isEmpty()) return null
+        val size = location.layout.glyphSize
+        val padding = (0.6 * size).toInt()
+        val spacing = max((0.12 * size).toInt(), 2)
+        var totalWidth = padding
+        var maxDrawnHeight = 0
+        for (cell in cells) {
+            totalWidth += (if (cell.rotates) cell.rect.height else cell.rect.width) + spacing
+            maxDrawnHeight = max(maxDrawnHeight, if (cell.rotates) cell.rect.width else cell.rect.height)
+        }
+        totalWidth += padding
+        val lineHeight = max((1.3 * size).toInt(), maxDrawnHeight) + padding * 2
+        val out = MangaGrayImage(width = totalWidth, height = lineHeight, fill = 255)
+        var cursor = padding
+        val middle = lineHeight / 2
+        val baseline = min(lineHeight - padding, middle + (0.45 * size).toInt())
+        for (cell in cells) {
+            val rect = cell.rect
+            val ids = cell.ids.toHashSet()
+            val drawnWidth = if (cell.rotates) rect.height else rect.width
+            val drawnHeight = if (cell.rotates) rect.width else rect.height
+            // Marks (dots, a middle dot) sit on the middle like their
+            // horizontal forms; only a small character sits on the baseline.
+            val isSmallKana = cell.shape == MangaCellShape.GLYPH &&
+                !cell.rotates &&
+                drawnHeight.toDouble() <= 0.68 * size &&
+                drawnWidth.toDouble() <= 0.78 * size &&
+                drawnWidth.toDouble() <= drawnHeight.toDouble() * 1.75
+            val top = if (isSmallKana) max(padding, baseline - drawnHeight) else middle - drawnHeight / 2
+            for (y in 0 until rect.height) {
+                for (x in 0 until rect.width) {
+                    val pageIndex = (rect.minY + y) * analysis.width + rect.minX + x
+                    if (analysis.inkLabels[pageIndex] !in ids) continue
+                    // A quarter turn counter-clockwise: (x, y) → (y, width - 1 - x).
+                    val ox = if (cell.rotates) cursor + y else cursor + x
+                    val oy = if (cell.rotates) top + (rect.width - 1 - x) else top + y
+                    if (ox >= 0 && oy >= 0 && ox < out.width && oy < out.height) {
+                        out.pixels[oy * out.width + ox] = analysis.normalizedPixelByte(analysis.image.pixels[pageIndex])
+                    }
+                }
+            }
+            cursor += drawnWidth + spacing
+        }
+        return out
+    }
+
+    /**
+     * The character cells of vertical text in reading order (2.5.0 §2):
+     * columns right to left, each cut top to bottom, furigana left out.
+     * Marks are found first and kept whole: dots down the column's axis
+     * (about three to a cell, ︙), dots side by side (a turned colon, or an
+     * ellipsis set without its vertical form), a lone middle dot, and one
+     * tall stroke alone in its rows (a long vowel or dash, or a wave dash);
+     * nothing else joins them and they join nothing, so a long vowel no
+     * longer takes the dot of the ン after it and an ellipsis is no longer
+     * cut two and one. The other blobs are cut as before: a blob joins the
+     * cell above when it overlaps or nearly touches it, or completes a
+     * short one (the strokes of 二). Empty for horizontal text.
+     */
+    fun verticalCells(analysis: MangaPageAnalysis, location: MangaTextLocation): List<MangaGlyphCell> {
         val layout = location.layout
-        if (!layout.isVertical || !(layout.glyphSize >= 6) || layout.lineCenters.isEmpty()) return null
+        if (!layout.isVertical || !(layout.glyphSize >= 6) || layout.lineCenters.isEmpty()) return emptyList()
         val size = layout.glyphSize
         val glyphs = location.glyphIDs.map { Pair(it, analysis.inkBlobs[it]) }.filter { it.second.area >= 2 }
-        if (glyphs.isEmpty()) return null
+        if (glyphs.isEmpty()) return emptyList()
         // Right to left, as a Japanese page is read.
         val columns = layout.lineCenters.sortedDescending()
         val byColumn = List(columns.size) { ArrayList<Pair<Int, MangaBlob>>() }
@@ -2092,14 +2220,31 @@ object MangaTextCrops {
                 byColumn[best].add(glyph)
             }
         }
-        val cells = ArrayList<List<Pair<Int, MangaBlob>>>()
-        for (column in byColumn) {
+        val cells = ArrayList<MangaGlyphCell>()
+        for ((columnIndex, column) in byColumn.withIndex()) {
             if (column.isEmpty()) continue
             val sorted = column.sortedWith(compareBy<Pair<Int, MangaBlob>>({ it.second.minY }, { it.first }))
+            val marks = columnMarks(analysis, sorted, columns[columnIndex], size)
             var current = ArrayList<Pair<Int, MangaBlob>>()
             var top = 0
             var bottom = 0
-            for (glyph in sorted) {
+            fun flush() {
+                if (current.isEmpty()) return
+                cells.add(plainCell(current, size))
+                current = ArrayList()
+            }
+            var index = 0
+            while (index < sorted.size) {
+                val mark = marks[index]
+                if (mark != null) {
+                    flush()
+                    val members = sorted.subList(index, index + mark.first)
+                    cells.addAll(markCells(members, mark.second))
+                    index += mark.first
+                    continue
+                }
+                val glyph = sorted[index]
+                index += 1
                 if (current.isEmpty()) {
                     current = arrayListOf(glyph)
                     top = glyph.second.minY
@@ -2116,59 +2261,312 @@ object MangaTextCrops {
                     current.add(glyph)
                     bottom = max(bottom, glyph.second.maxY)
                 } else {
-                    cells.add(current)
+                    flush()
                     current = arrayListOf(glyph)
                     top = glyph.second.minY
                     bottom = glyph.second.maxY
                 }
             }
-            if (current.isNotEmpty()) cells.add(current)
+            flush()
         }
-        if (cells.isEmpty()) return null
+        // A bar two characters long is a two-em dash (――): measured against
+        // the cells that are characters, as the glyph size of a short
+        // balloon can be the dash itself.
+        val heights = cells.filter { it.shape == MangaCellShape.GLYPH && it.rect.height.toDouble() >= 0.3 * size }
+            .map { it.rect.height }.sorted()
+        val character = if (heights.isEmpty()) size else heights[heights.size / 2].toDouble()
+        val typed = cells.map { cell ->
+            if (cell.shape != MangaCellShape.BAR || !(cell.rect.height.toDouble() >= 1.6 * character)) {
+                cell
+            } else {
+                MangaGlyphCell(ids = cell.ids, rect = cell.rect, shape = MangaCellShape.DASH, rotates = true)
+            }
+        }
+        // Two hairline bars end to end are a two-em dash set as two ― (――).
+        // A long vowel is several times thicker in the fonts measured
+        // (height 4–11 widths against 17–40 for ― at 40 px), so ーー stays
+        // two bars; at small print the two cannot be told apart and stay too.
+        fun isHairline(rect: MangaPixelRect): Boolean =
+            rect.height.toDouble() >= 0.9 * size && rect.height.toDouble() >= 14 * rect.width.toDouble()
+        val joined = ArrayList<MangaGlyphCell>()
+        for (cell in typed) {
+            val last = joined.lastOrNull()
+            if (cell.shape == MangaCellShape.BAR && last != null && last.shape == MangaCellShape.BAR &&
+                isHairline(last.rect) && isHairline(cell.rect) &&
+                cell.rect.minY > last.rect.maxY && (cell.rect.minY - last.rect.maxY - 1).toDouble() <= 0.35 * size &&
+                abs(cell.rect.centerX - last.rect.centerX) <= 0.15 * size
+            ) {
+                joined[joined.size - 1] = MangaGlyphCell(
+                    ids = last.ids + cell.ids, rect = last.rect.union(cell.rect), shape = MangaCellShape.DASH, rotates = true
+                )
+            } else {
+                joined.add(cell)
+            }
+        }
+        return joined
+    }
 
-        val padding = (0.6 * size).toInt()
-        val spacing = max((0.12 * size).toInt(), 2)
-        val placed = ArrayList<Placed>()
-        var totalWidth = padding
-        var maxDrawnHeight = 0
-        for (cell in cells) {
-            var rect = cell[0].second.rect
-            for (position in 1 until cell.size) rect = rect.union(cell[position].second.rect)
-            val rotates = rotatesInHorizontalLine(cell.map { it.second }, size)
-            placed.add(Placed(ids = cell.map { it.first }.toHashSet(), rect = rect, rotates = rotates))
-            totalWidth += (if (rotates) rect.height else rect.width) + spacing
-            maxDrawnHeight = max(maxDrawnHeight, if (rotates) rect.width else rect.height)
+    /** A cell cut the old way; turned as before ([rotatesInHorizontalLine]). */
+    private fun plainCell(members: List<Pair<Int, MangaBlob>>, size: Double): MangaGlyphCell {
+        var rect = members[0].second.rect
+        for (position in 1 until members.size) rect = rect.union(members[position].second.rect)
+        val rotates = rotatesInHorizontalLine(members.map { it.second }, size)
+        val shape = when {
+            !rotates -> MangaCellShape.GLYPH
+            members.size == 1 -> MangaCellShape.BAR
+            else -> MangaCellShape.DOTS
         }
-        totalWidth += padding
-        val lineHeight = max((1.3 * size).toInt(), maxDrawnHeight) + padding * 2
-        val out = MangaGrayImage(width = totalWidth, height = lineHeight, fill = 255)
-        var cursor = padding
-        val middle = lineHeight / 2
-        val baseline = min(lineHeight - padding, middle + (0.45 * size).toInt())
-        for (cell in placed) {
-            val rect = cell.rect
-            val drawnWidth = if (cell.rotates) rect.height else rect.width
-            val drawnHeight = if (cell.rotates) rect.width else rect.height
-            val isSmallKana = !cell.rotates &&
-                drawnHeight.toDouble() <= 0.68 * size &&
-                drawnWidth.toDouble() <= 0.78 * size &&
-                drawnWidth.toDouble() <= drawnHeight.toDouble() * 1.75
-            val top = if (isSmallKana) max(padding, baseline - drawnHeight) else middle - drawnHeight / 2
-            for (y in 0 until rect.height) {
-                for (x in 0 until rect.width) {
-                    val pageIndex = (rect.minY + y) * analysis.width + rect.minX + x
-                    if (analysis.inkLabels[pageIndex] !in cell.ids) continue
-                    // A quarter turn counter-clockwise: (x, y) → (y, width - 1 - x).
-                    val ox = if (cell.rotates) cursor + y else cursor + x
-                    val oy = if (cell.rotates) top + (rect.width - 1 - x) else top + y
-                    if (ox >= 0 && oy >= 0 && ox < out.width && oy < out.height) {
-                        out.pixels[oy * out.width + ox] = analysis.normalizedPixelByte(analysis.image.pixels[pageIndex])
+        return MangaGlyphCell(ids = members.map { it.first }, rect = rect, shape = shape, rotates = rotates)
+    }
+
+    /**
+     * The cells of one mark: a run of dots down the axis is cut into cells
+     * of about three dots (one ellipsis each); any other mark is one cell.
+     */
+    private fun markCells(members: List<Pair<Int, MangaBlob>>, shape: MangaCellShape): List<MangaGlyphCell> {
+        fun cell(part: List<Pair<Int, MangaBlob>>, rotates: Boolean): MangaGlyphCell {
+            var rect = part[0].second.rect
+            for (position in 1 until part.size) rect = rect.union(part[position].second.rect)
+            return MangaGlyphCell(ids = part.map { it.first }, rect = rect, shape = shape, rotates = rotates)
+        }
+        return when {
+            shape == MangaCellShape.DOTS && members.size >= 2 && members[0].second.maxY < members[1].second.minY -> {
+                // Down the axis: turned. Groups of three; four stays one, five is
+                // two and three, and so on.
+                val groups = max(1, (members.size + 1) / 3)
+                (0 until groups).map { group ->
+                    cell(members.subList(group * members.size / groups, (group + 1) * members.size / groups), true)
+                }
+            }
+            // Side by side, or one middle dot: already as they read across.
+            shape == MangaCellShape.DOTS || shape == MangaCellShape.DOT -> listOf(cell(members, false))
+            shape == MangaCellShape.GLYPH -> listOf(cell(members, false))
+            // COLON, BAR, DASH, WAVE.
+            else -> listOf(cell(members, true))
+        }
+    }
+
+    /**
+     * The marks of one column, keyed by the index of their first blob in
+     * [sorted] (top to bottom): how many blobs from there belong to the
+     * mark (first) and what it is (second). Members are always consecutive
+     * in [sorted].
+     */
+    private fun columnMarks(
+        analysis: MangaPageAnalysis,
+        sorted: List<Pair<Int, MangaBlob>>,
+        axis: Double,
+        size: Double
+    ): Map<Int, Pair<Int, MangaCellShape>> {
+        val count = sorted.size
+        // A small, compact, solid blob: one dot of an ellipsis or colon.
+        fun isDot(blob: MangaBlob): Boolean =
+            blob.dimension <= 0.3 * size && blob.aspect <= 2.0 && blob.fill >= 0.4
+        // The dot of ！ (or of !! set side by side): a stroke ends just above it.
+        fun isUnderStroke(position: Int): Boolean {
+            val dot = sorted[position].second
+            for (other in 0 until count) {
+                if (other == position) continue
+                val stroke = sorted[other].second
+                val gap = dot.minY - stroke.maxY - 1
+                if (gap >= 0 && gap.toDouble() <= 0.35 * size &&
+                    stroke.height.toDouble() >= 0.4 * size && stroke.height >= 2 * stroke.width &&
+                    abs(stroke.centerX - dot.centerX) <= 0.15 * size
+                ) {
+                    return true
+                }
+            }
+            return false
+        }
+        // The dot of ？ (or of ！？ ？？ set side by side): a part of a character
+        // no wider than half a glyph and at least a third of one tall ends just
+        // above it, over it (2.5.0 review).
+        fun isUnderNarrowMark(position: Int): Boolean {
+            val dot = sorted[position].second
+            for (other in 0 until count) {
+                if (other == position) continue
+                val mark = sorted[other].second
+                val gap = dot.minY - mark.maxY - 1
+                if (gap >= 0 && gap.toDouble() <= 0.3 * size &&
+                    mark.height.toDouble() >= 0.3 * size && mark.width.toDouble() <= 0.6 * size &&
+                    dot.centerX >= mark.minX.toDouble() - 0.1 * size && dot.centerX <= mark.maxX.toDouble() + 0.1 * size
+                ) {
+                    return true
+                }
+            }
+            return false
+        }
+        // No other blob of the column reaches more than a tenth of a glyph
+        // into the rows of sorted[first until end].
+        fun isAlone(first: Int, end: Int): Boolean {
+            var top = Int.MAX_VALUE
+            var bottom = Int.MIN_VALUE
+            for (index in first until end) {
+                top = min(top, sorted[index].second.minY)
+                bottom = max(bottom, sorted[index].second.maxY)
+            }
+            for (index in 0 until count) {
+                if (index >= first && index < end) continue
+                val blob = sorted[index].second
+                val overlap = min(bottom, blob.maxY) - max(top, blob.minY) + 1
+                if (overlap.toDouble() > 0.1 * size) return false
+            }
+            return true
+        }
+        val marks = HashMap<Int, Pair<Int, MangaCellShape>>()
+        var index = 0
+        while (index < count) {
+            val blob = sorted[index].second
+            // Dots down the axis, each below the last: a vertical ellipsis.
+            if (isDot(blob) && abs(blob.centerX - axis) <= 0.25 * size) {
+                var end = index + 1
+                while (end < count) {
+                    val previous = sorted[end - 1].second
+                    val next = sorted[end].second
+                    val gap = next.minY - previous.maxY - 1
+                    if (!(isDot(next) && abs(next.centerX - axis) <= 0.25 * size &&
+                            gap >= 1 && gap.toDouble() <= 0.7 * size &&
+                            abs(next.centerX - previous.centerX) <= 0.15 * size &&
+                            max(next.dimension, previous.dimension) <= 2 * min(next.dimension, previous.dimension))
+                    ) break
+                    end += 1
+                }
+                if (end - index >= 2 && isAlone(index, end)) {
+                    marks[index] = Pair(end - index, MangaCellShape.DOTS)
+                    index = end
+                    continue
+                }
+            }
+            // Dots side by side on one row: two are a turned colon, three
+            // or more an ellipsis without its vertical form.
+            if (isDot(blob) && abs(blob.centerX - axis) <= 0.6 * size) {
+                var end = index + 1
+                while (end < count) {
+                    val next = sorted[end].second
+                    if (!(isDot(next) && abs(next.centerY - blob.centerY) <= 0.15 * size &&
+                            abs(next.centerX - axis) <= 0.6 * size)
+                    ) break
+                    end += 1
+                }
+                if (end - index >= 2) {
+                    val xs = sorted.subList(index, end).map { it.second.centerX }.sorted()
+                    var apart = true
+                    for (position in 1 until xs.size) {
+                        if (xs[position] - xs[position - 1] < 0.15 * size) apart = false
+                    }
+                    // Not the dots of !! set side by side, nor of ？？ or ！？
+                    // (each dot right under the rest of its mark).
+                    val underStrokes = (index until end).any { isUnderStroke(it) } ||
+                        (index until end).all { isUnderNarrowMark(it) }
+                    if (apart && !underStrokes && xs[xs.size - 1] - xs[0] <= 1.0 * size && isAlone(index, end)) {
+                        marks[index] = Pair(end - index, if (end - index == 2) MangaCellShape.COLON else MangaCellShape.DOTS)
+                        index = end
+                        continue
                     }
                 }
             }
-            cursor += drawnWidth + spacing
+            // A middle dot: one solid round dot on the axis with a quarter
+            // glyph of room above and below (the top stroke of う is not).
+            if (isDot(blob) && blob.fill >= 0.6 && blob.aspect <= 1.5 && abs(blob.centerX - axis) <= 0.15 * size) {
+                var above = Int.MIN_VALUE
+                for (previous in 0 until index) {
+                    above = max(above, sorted[previous].second.maxY)
+                }
+                val roomAbove = index == 0 || (blob.minY - above - 1).toDouble() >= 0.25 * size
+                val roomBelow = index + 1 >= count ||
+                    (sorted[index + 1].second.minY - blob.maxY - 1).toDouble() >= 0.25 * size
+                if (roomAbove && roomBelow && !isUnderStroke(index) && isAlone(index, index + 1)) {
+                    marks[index] = Pair(1, MangaCellShape.DOT)
+                    index += 1
+                    continue
+                }
+            }
+            // One tall stroke on the axis alone in its rows: a bar when it
+            // is straight, a wave dash when it sways twice. Not the stroke of
+            // ！ (a dot right below it) nor a digit 1 (shorter than a glyph).
+            if (blob.height.toDouble() >= 0.75 * size && abs(blob.centerX - axis) <= 0.3 * size &&
+                isAlone(index, index + 1)
+            ) {
+                var exclamation = false
+                if (index + 1 < count) {
+                    val next = sorted[index + 1].second
+                    val gap = next.minY - blob.maxY - 1
+                    exclamation = isDot(next) && gap.toDouble() <= 0.35 * size &&
+                        abs(next.centerX - blob.centerX) <= 0.15 * size
+                }
+                if (!exclamation) {
+                    val ratio = blob.height.toDouble() / max(blob.width, 1).toDouble()
+                    val turns = strokeTurns(analysis, sorted[index].first, blob, max(1.5, 0.06 * size))
+                    if (rotatesInHorizontalLine(listOf(blob), size) ||
+                        (blob.height.toDouble() >= 0.9 * size && ratio >= 3.0 && blob.fill >= 0.4 && turns <= 1)
+                    ) {
+                        marks[index] = Pair(1, MangaCellShape.BAR)
+                    } else if (ratio >= 2.7 && blob.fill <= 0.65 && turns >= 2) {
+                        marks[index] = Pair(1, MangaCellShape.WAVE)
+                    }
+                }
+            }
+            index += 1
         }
-        return out
+        return marks
+    }
+
+    /**
+     * How many times a stroke's horizontal middle turns back on its way
+     * down, counting only moves of at least [hysteresis] pixels: 0 for a
+     * straight bar, 2 for a wave dash (〜) set vertically.
+     */
+    fun strokeTurns(analysis: MangaPageAnalysis, id: Int, blob: MangaBlob, hysteresis: Double): Int {
+        val middles = ArrayList<Double>()
+        for (y in blob.minY..blob.maxY) {
+            var low = Int.MAX_VALUE
+            var high = Int.MIN_VALUE
+            val row = y * analysis.width
+            for (x in blob.minX..blob.maxX) {
+                if (analysis.inkLabels[row + x] != id) continue
+                if (x < low) low = x
+                if (x > high) high = x
+            }
+            if (high >= low) middles.add((low + high).toDouble() / 2)
+        }
+        if (middles.isEmpty()) return 0
+        val first = middles[0]
+        var trend = 0
+        var turns = 0
+        var extreme = first
+        var highest = first
+        var lowest = first
+        for (position in 1 until middles.size) {
+            val middle = middles[position]
+            if (trend == 0) {
+                highest = max(highest, middle)
+                lowest = min(lowest, middle)
+                if (middle - lowest >= hysteresis) {
+                    trend = 1
+                    extreme = middle
+                } else if (highest - middle >= hysteresis) {
+                    trend = -1
+                    extreme = middle
+                }
+            } else if (trend == 1) {
+                if (middle > extreme) {
+                    extreme = middle
+                } else if (extreme - middle >= hysteresis) {
+                    trend = -1
+                    extreme = middle
+                    turns += 1
+                }
+            } else {
+                if (middle < extreme) {
+                    extreme = middle
+                } else if (middle - extreme >= hysteresis) {
+                    trend = 1
+                    extreme = middle
+                    turns += 1
+                }
+            }
+        }
+        return turns
     }
 
     /**

@@ -207,15 +207,10 @@ struct BackendTranslationService: TranslationService, ContextExplanationService,
             throw ServiceError.temporarilyUnavailable
         }
 
-        switch response.statusCode {
-        case 200 ..< 300:
-            break
-        case 401, 403:
-            throw ServiceError.authenticationFailed
-        case 400, 404, 405, 415, 422:
-            throw ServiceError.invalidConfiguration
-        default:
-            throw ServiceError.temporarilyUnavailable
+        // 401/403 a key, 400/404/405/415/422 the settings, 402/429 or a
+        // quota, rate or billing code a used-up balance (2.5.0), else passing.
+        guard (200 ..< 300).contains(response.statusCode) else {
+            throw AIProviderFailureKind.error(statusCode: response.statusCode, body: data)
         }
 
         let payload: ResponseBody
@@ -305,15 +300,10 @@ struct BackendTranslationService: TranslationService, ContextExplanationService,
             throw ServiceError.temporarilyUnavailable
         }
 
-        switch response.statusCode {
-        case 200 ..< 300:
-            break
-        case 401, 403:
-            throw ServiceError.authenticationFailed
-        case 400, 404, 405, 415, 422:
-            throw ServiceError.invalidConfiguration
-        default:
-            throw ServiceError.temporarilyUnavailable
+        // 401/403 a key, 400/404/405/415/422 the settings, 402/429 or a
+        // quota, rate or billing code a used-up balance (2.5.0), else passing.
+        guard (200 ..< 300).contains(response.statusCode) else {
+            throw AIProviderFailureKind.error(statusCode: response.statusCode, body: data)
         }
 
         let payload: ExplanationResponseBody
@@ -386,15 +376,10 @@ struct BackendTranslationService: TranslationService, ContextExplanationService,
         } catch {
             throw ServiceError.temporarilyUnavailable
         }
-        switch response.statusCode {
-        case 200 ..< 300:
-            break
-        case 401, 403:
-            throw ServiceError.authenticationFailed
-        case 400, 404, 405, 415, 422:
-            throw ServiceError.invalidConfiguration
-        default:
-            throw ServiceError.temporarilyUnavailable
+        // 401/403 a key, 400/404/405/415/422 the settings, 402/429 or a
+        // quota, rate or billing code a used-up balance (2.5.0), else passing.
+        guard (200 ..< 300).contains(response.statusCode) else {
+            throw AIProviderFailureKind.error(statusCode: response.statusCode, body: data)
         }
         let payload: ExplanationResponseBody
         do {
@@ -711,22 +696,25 @@ struct DirectAITranslationService: StreamingTranslationService, StreamingContext
             quick: quick
         )
         var reader = AIStreamReader(format: AIStreamFormat(configuration.style))
+        // A refused request's body is read (up to 16 KB) for the error code it
+        // names, so a used-up balance or rate (2.5.0) is told from a passing
+        // failure; `AIProviderFailureKind` reads it with the status.
+        var refusedStatus: Int?
+        var refusedBody = ""
         try await streamLines(for: request) { response in
-            switch response.statusCode {
-            case 200 ..< 300:
-                break
-            case 401, 403:
-                throw ServiceError.authenticationFailed
-            case 400, 404, 405, 415, 422:
-                throw ServiceError.invalidConfiguration
-            default:
-                throw ServiceError.temporarilyUnavailable
-            }
+            if !(200 ..< 300).contains(response.statusCode) { refusedStatus = response.statusCode }
         } line: { line in
+            if refusedStatus != nil {
+                refusedBody += line + "\n"
+                return refusedBody.utf8.count < 16_384
+            }
             if reader.read(line), let onPartialText {
                 await onPartialText(reader.decoder.text)
             }
             return !reader.isFinished
+        }
+        if let refusedStatus {
+            throw AIProviderFailureKind.error(statusCode: refusedStatus, body: Data(refusedBody.utf8))
         }
         if let body = reader.plainBody {
             return AICompletion(text: try decodedText(from: body))
@@ -747,18 +735,10 @@ struct DirectAITranslationService: StreamingTranslationService, StreamingContext
         }
     }
 
-    /// An error event in a stream that began with a 2xx status.
-    private static func streamError(code: String?) -> ServiceError {
-        switch code ?? "" {
-        case "authentication_error", "invalid_api_key", "permission_error",
-             "UNAUTHENTICATED", "PERMISSION_DENIED":
-            return .authenticationFailed
-        case "invalid_request_error", "not_found_error", "model_not_found",
-             "INVALID_ARGUMENT", "NOT_FOUND":
-            return .invalidConfiguration
-        default:
-            return .temporarilyUnavailable
-        }
+    /// An error event in a stream that began with a 2xx status: a key, the
+    /// settings, a used-up balance or rate (2.5.0), else passing.
+    private static func streamError(code: String?) -> any Error {
+        AIProviderFailureKind.error(statusCode: nil, code: code)
     }
 
     /// A request paid by a ChatGPT plan: a current access token, one retry
@@ -1136,6 +1116,100 @@ struct DirectAITranslationService: StreamingTranslationService, StreamingContext
         struct Content: Decodable {
             let text: String?
         }
+    }
+}
+
+// MARK: - 整页翻译 (2.5.0)
+
+/// A model called directly or through the ChatGPT plan gets the whole page in
+/// numbered requests (`MangaPageTranslationRunner`): streamed, with the least
+/// thinking 自动 allows for a translation, and the streaming timeout of any
+/// shown answer. Nothing here falls back to another service: a page with
+/// numbered lines must never reach a system translator as plain text.
+extension DirectAITranslationService: PageTranslationService {
+    func pageTranslationPlan(for input: MangaPageTranslationInput) -> MangaPageTranslationPlan {
+        MangaPageTranslationProtocol.plan(for: input, mode: .wholePage)
+    }
+
+    func translatePage(
+        _ input: MangaPageTranslationInput,
+        onPartial: MangaPagePartialHandler?
+    ) async throws -> MangaPageTranslationResult {
+        try validateConfiguration()
+        let outcome = try await MangaPageTranslationRunner.run(input, onPartial: onPartial) { request, onText in
+            try await pageAnswer(request, onText: onText)
+        }
+        return outcome.result(providerIdentifier: providerIdentifier, providerVersion: providerVersion)
+    }
+
+    /// One numbered request. `completion` refuses an answer that stopped at a
+    /// length limit (`resultNotFound`) or whose stream ended without its last
+    /// event (`temporarilyUnavailable`); here the text that had arrived is
+    /// kept as a cut answer, so the runner keeps the blocks it finished and
+    /// asks again for the rest. A refusal, a plan out of quota or signed out
+    /// and every failure before any text stay failures.
+    private func pageAnswer(
+        _ request: MangaPageTranslationRequest,
+        onText: @escaping @Sendable (String) async -> Void
+    ) async throws -> MangaPageBatchAnswer {
+        let shown = PageAnswerText()
+        do {
+            let answer = try await completion(
+                systemInstruction: request.systemInstruction,
+                conversation: [AIChatMessage(.user, request.userContent)],
+                quick: true,
+                onPartialText: { text in
+                    shown.set(text)
+                    await onText(text)
+                }
+            )
+            return MangaPageBatchAnswer(text: answer.text)
+        } catch let error as ServiceError where error == .resultNotFound || error == .temporarilyUnavailable {
+            let text = shown.text
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw error }
+            return MangaPageBatchAnswer(text: text, cutShort: true)
+        }
+    }
+}
+
+/// The AI 代理 has no numbered requests: each block is one translation with
+/// the page's text as its context, so a page costs one request per block.
+extension BackendTranslationService: PageTranslationService {
+    func pageTranslationPlan(for input: MangaPageTranslationInput) -> MangaPageTranslationPlan {
+        MangaPageTranslationProtocol.plan(for: input, mode: .perBlock)
+    }
+
+    func translatePage(
+        _ input: MangaPageTranslationInput,
+        onPartial: MangaPagePartialHandler?
+    ) async throws -> MangaPageTranslationResult {
+        let outcome = try await MangaPagePerBlockTranslator.run(input, onPartial: onPartial) { block, context in
+            try await translate(
+                text: block.text,
+                context: context,
+                sourceLanguage: input.sourceLanguage,
+                targetLanguage: input.targetLanguage
+            ).translatedText
+        }
+        return outcome.result(providerIdentifier: Self.providerIdentifier, providerVersion: providerVersion)
+    }
+}
+
+/// The text of a numbered answer so far, kept for when its stream is cut.
+private final class PageAnswerText: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = ""
+
+    var text: String {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
+    }
+
+    func set(_ text: String) {
+        lock.lock()
+        value = text
+        lock.unlock()
     }
 }
 

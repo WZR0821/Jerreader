@@ -14,12 +14,15 @@ import com.jerreader.android.AppGraph
 import com.jerreader.android.data.GrammarNoteEntity
 import com.jerreader.android.data.ReadingBookmarkEntity
 import com.jerreader.android.data.grammarNoteTitle
+import com.jerreader.android.library.PublicationIntegrity
+import com.jerreader.android.library.PublicationSnapshot
 import com.jerreader.android.reader.PdfLocatorFormat
 import com.jerreader.android.reader.ReaderAIActions
 import com.jerreader.android.reader.ReaderLensExplanation
 import com.jerreader.android.reader.TranslationCardStreaming
 import com.jerreader.android.reader.decodeStoredReaderPreferences
 import com.jerreader.android.reader.encodeStoredReaderPreferences
+import com.jerreader.android.translation.ConfiguredTranslationService
 import com.jerreader.android.ui.ContextualLookupInput
 import com.jerreader.shared.domain.LanguageCode
 import com.jerreader.shared.learning.ReadingCompanionMode
@@ -29,7 +32,9 @@ import com.jerreader.shared.library.ReaderAppearance
 import com.jerreader.shared.manga.MangaTextLanguage
 import com.jerreader.shared.manga.MangaTextPolicy
 import com.jerreader.shared.translation.AIAnswerSource
+import com.jerreader.shared.translation.PageTranslationService
 import com.jerreader.shared.translation.ReadingLensOptions
+import com.jerreader.shared.translation.TranslationProviderMode
 import com.jerreader.shared.translation.TranslationRequest
 import com.jerreader.shared.translation.TranslationResult
 import com.jerreader.shared.ui.ReaderToast
@@ -39,7 +44,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -89,12 +96,17 @@ data class ComicCorrectionDraft(
     val remembers: Boolean = true
 )
 
-/** The formal highlight of the card's block: its lines, one rounded box each (2.2.3 §4.4). */
+/**
+ * The formal highlight of the card's block: its lines (2.2.3 §4.4), drawn as
+ * one outline with their furigana since 2.5.0.
+ */
 data class ComicHighlight(
     val page: Int,
     val rects: List<ComicUnitRect>,
     /** Their union, which the card keeps clear of. */
-    val bounds: ComicUnitRect
+    val bounds: ComicUnitRect,
+    /** The block, for its furigana, direction and glyph size (2.5.0); null draws [rects] alone. */
+    val block: MangaReadBlock? = null
 )
 
 /**
@@ -307,6 +319,8 @@ class ComicReaderSession(
     private var storedEpubPreferences: EpubPreferences = EpubPreferences()
     private var source: ComicPageSource? = null
     private var isPdfSource: Boolean = false
+    /** The library copy as imported, checked again once the comic closes (2.5.0). */
+    private var openedSnapshot: PublicationSnapshot? = null
     private var language: String? = null
     private var textReader: MangaPageTextReader? = null
     private val bitmaps = LruCache<Int, Bitmap>(3)
@@ -323,7 +337,7 @@ class ComicReaderSession(
     /** The request of the long press or handle drag under way, whose hold on 预扫 it releases. */
     private var selectionRequest: ComicReadRequests.Request? = null
     /** 预扫 (2.2.2 §6.4): geometry always, OCR and markers only while it is on. */
-    private val prescan = ComicPrescan(
+    private val prescan: ComicPrescan = ComicPrescan(
         scope = scope,
         worker = object : ComicPrescan.Worker {
             override suspend fun prepareGeometry(page: Int): Boolean {
@@ -342,6 +356,40 @@ class ComicReaderSession(
                 reader.scanEnclosedText(page) { bounds -> state.isNotText(page, bounds) }
             }
 
+            /**
+             * 整页翻译 (2.5.0): every box, black ones too, handed over once
+             * all are read. Boxes marked as not text are never read; the
+             * erasing masks are taken only for blocks that will be sent.
+             */
+            override suspend fun scanFullText(page: Int) {
+                val reader = textReader
+                if (reader == null) {
+                    pageTranslation.scanFailed(page)
+                    return
+                }
+                val state = graph.comicStates.state(bookId)
+                val scan = reader.scanForPageTranslation(
+                    page,
+                    isNotText = { bounds -> state.isNotText(page, bounds) },
+                    wantsErase = { bounds, block, isFurniture ->
+                        val corrected = block?.let { state.correction(page, bounds, recognized = it.text) }
+                        ComicPageTranslationPolicy.isCandidate(block, isFurniture, corrected)
+                    }
+                ) { done, total ->
+                    pageTranslation.scanProgress(page, done, total)
+                }
+                if (scan == null) {
+                    // Not cancelled (a tap, a turn): the page could not be read.
+                    if (currentCoroutineContext().isActive) pageTranslation.scanFailed(page)
+                    return
+                }
+                pageTranslation.scanned(scan)
+            }
+
+            override fun fullTextFailed(page: Int) {
+                pageTranslation.scanFailed(page)
+            }
+
             override fun markerBounds(page: Int): List<ComicUnitRect> {
                 val reader = textReader ?: return emptyList()
                 val state = graph.comicStates.state(bookId)
@@ -354,6 +402,64 @@ class ComicReaderSession(
         markers = { markers },
         publish = { markers = it }
     )
+    /**
+     * 整页翻译 (2.5.0): asked for on the top bar, confirmed every time, then
+     * drawn over the page; 本次阅读一直开着 lasts while this comic is open.
+     */
+    internal val pageTranslation: ComicPageTranslationController = ComicPageTranslationController(
+        scope = scope,
+        host = object : ComicPageTranslationController.Host {
+            override val bookId: String get() = this@ComicReaderSession.bookId
+            override val bookTitle: String? get() = title.ifEmpty { null }
+            override val currentPage: Int get() = this@ComicReaderSession.currentPage
+            override val rightToLeft: Boolean get() = direction == ComicReadingDirection.RIGHT_TO_LEFT
+            override val store: ComicPageTranslationStore get() = graph.comicPageTranslations
+            // Saving outlives the reader: closing the comic must not cut a save short.
+            override val persistScope: CoroutineScope get() = graph.applicationScope
+            override fun service(): PageTranslationService = graph.pageTranslationService
+            override fun identity(service: PageTranslationService): String =
+                (service as? ConfiguredTranslationService)?.pageTranslationIdentity() ?: service.javaClass.name
+            override fun providerName(): String? = pageTranslationProviderName()
+            override fun targetLanguage(): LanguageCode = graph.translationSettings.preferences.value.targetLanguage
+            override fun fixedSourceLanguage(): LanguageCode? = this@ComicReaderSession.fixedSourceLanguage()
+            override fun languageOf(block: MangaReadBlock, text: String): LanguageCode =
+                detectSourceLanguage(text, if (text == block.text) block.language else textReader?.languageOf(text))
+            override fun isNotText(page: Int, bounds: ComicUnitRect): Boolean =
+                graph.comicStates.state(this@ComicReaderSession.bookId).isNotText(page, bounds)
+            override fun correction(page: Int, bounds: ComicUnitRect, recognized: String): String? =
+                graph.comicStates.state(this@ComicReaderSession.bookId).correction(page, bounds, recognized = recognized)
+            override suspend fun pageBitmap(page: Int): Bitmap? = bitmap(page)
+            override suspend fun pageFingerprint(page: Int): String? {
+                val reader = textReader ?: return null
+                val image = bitmap(page) ?: return null
+                reader.prepare(page, image)
+                return reader.pageFingerprint(page)
+            }
+            override fun requireText(page: Int): Unit = prescan.requireText(page)
+            override fun releaseText(page: Int): Unit = prescan.releaseText(page)
+            override fun showNotice(message: String, forMillis: Long): Unit =
+                this@ComicReaderSession.showNotice(message, forMillis)
+        }
+    )
+
+    /**
+     * Who 整页翻译 sends the page to, for its confirmation: null when the
+     * device translates it (no token is spent).
+     */
+    /** The source language fixed in the translation settings; null: judged from what was read (2.5.0, as iOS). */
+    private fun fixedSourceLanguage(): LanguageCode? =
+        graph.translationSettings.preferences.value.sourceChoice.language
+
+    /** The language a card translates [text] from: the one fixed in the settings, otherwise what the text is in. */
+    private fun cardSourceLanguage(text: String, readLanguage: MangaTextLanguage?): LanguageCode =
+        fixedSourceLanguage() ?: detectSourceLanguage(text, readLanguage)
+
+    private fun pageTranslationProviderName(): String? = when (graph.translationSettings.preferences.value.providerMode) {
+        TranslationProviderMode.ON_DEVICE -> null
+        TranslationProviderMode.BACKEND_PROXY -> "AI 代理"
+        TranslationProviderMode.DIRECT_API -> graph.translationSettings.directConfiguration()?.displayName ?: "AI 大模型"
+    }
+
     private var translateJob: Job? = null
     private var visionJob: Job? = null
     private var flashJob: Job? = null
@@ -391,6 +497,23 @@ class ComicReaderSession(
 
         val file = graph.publicationStore.resolvePublication(book.publicationFileName)
         isPdfSource = file.name.endsWith(".pdf", ignoreCase = true)
+        // Books are read-only inputs (2.5.0, as ReaderActivity): the library
+        // copy must be exactly what was imported, bytes and modification
+        // time, before it is opened. A missing copy falls through to the
+        // message below.
+        val snapshot = PublicationSnapshot(
+            path = file.absolutePath,
+            sha256 = book.fingerprint,
+            lastModified = book.publicationLastModified
+        )
+        val isUnchanged = withContext(Dispatchers.IO) {
+            !file.isFile || runCatching { PublicationIntegrity.isUnchanged(snapshot) }.getOrDefault(false)
+        }
+        if (!isUnchanged) {
+            loadState = ComicLoadState.Failed("漫画副本在打开前已发生变化。可以从书架删除后重新导入。")
+            return
+        }
+        openedSnapshot = snapshot.takeIf { file.isFile }
         val opened = withContext(Dispatchers.IO) { runCatching { ComicPageSource.open(file) }.getOrNull() }
         if (opened == null || opened.pageCount == 0) {
             opened?.close()
@@ -516,6 +639,8 @@ class ComicReaderSession(
         pageShown = true
         saveProgress()
         prescan.pageSettled(page)
+        // 整页翻译 (2.5.0): another page's translation stops; 一直开着 starts this one.
+        pageTranslation.pageSettled(page)
     }
 
     /** Markers for [page] from what is known there; none while 预扫 is off. */
@@ -780,6 +905,8 @@ class ComicReaderSession(
      */
     fun pressText(page: Int, unit: Offset) {
         clearSelection()
+        // Text is selected on the page as it is (2.5.0): a translated page shows 原图.
+        pageTranslation.showOriginal(page)
         val reader = textReader
         val request = beginInteraction(page, ComicReadRequests.Kind.SELECTION)
         selectionRequest = request
@@ -960,7 +1087,7 @@ class ComicReaderSession(
             page = page,
             block = block,
             context = null,
-            sourceLanguage = detectSourceLanguage("", block.language),
+            sourceLanguage = cardSourceLanguage("", block.language),
             translationState = TranslationCardState.Loading(""),
             hasLocation = located != null,
             isManualEntry = true
@@ -983,7 +1110,13 @@ class ComicReaderSession(
             return
         }
         if (current.hasLocation) {
-            highlight = ComicHighlight(current.page, current.block.highlightRects, current.block.highlightBounds)
+            highlight = ComicHighlight(
+                current.page,
+                current.block.highlightRects,
+                ComicSelectionOutline.avoidBounds(current.block, current.block.highlightRects)
+                    ?: current.block.highlightBounds,
+                current.block
+            )
         }
         showCorrected(current, typed)
         if (!current.hasLocation) return
@@ -1102,8 +1235,14 @@ class ComicReaderSession(
         isCurrentCardFavorited = false
         aiActions.reset()
         correctionDraft = null
-        // The text's own lines, not the whole balloon (2.2.3 §4.4).
-        highlight = ComicHighlight(page, block.highlightRects, block.highlightBounds)
+        // The text's own lines, not the whole balloon (2.2.3 §4.4), as one outline (2.5.0).
+        // The card keeps clear of the readings too: the outline takes them in.
+        highlight = ComicHighlight(
+            page,
+            block.highlightRects,
+            ComicSelectionOutline.avoidBounds(block, block.highlightRects) ?: block.highlightBounds,
+            block
+        )
         chromeVisible = false
         val state = graph.comicStates.state(bookId)
         val context = contextOverride?.takeIf { it.isNotBlank() && it != block.text } ?: reader.context(
@@ -1111,7 +1250,7 @@ class ComicReaderSession(
             block = block,
             rightToLeft = direction == ComicReadingDirection.RIGHT_TO_LEFT
         ) { bounds -> state.isNotText(page, bounds) }
-        val detectedSource = detectSourceLanguage(block.text, block.language)
+        val detectedSource = cardSourceLanguage(block.text, block.language)
         val policyLanguage = when (detectedSource) {
             LanguageCode.JAPANESE -> MangaTextLanguage.JAPANESE
             LanguageCode.CHINESE_SIMPLIFIED -> MangaTextLanguage.CHINESE
@@ -1213,6 +1352,15 @@ class ComicReaderSession(
             }
             return
         }
+        // A block 整页翻译 translated (2.5.0): its card shows that, with no new request.
+        if (!ignoreCache && target.hasLocation) {
+            pageTranslation.translationFor(target.page, target.block.bounds, target.block.text)?.let { translated ->
+                showPageTranslation(target, translated, preferences.targetLanguage)
+                return
+            }
+        }
+        // 重新翻译 on a block 整页翻译 translated: the new answer replaces the page's (2.5.0).
+        val replacesPage = ignoreCache && target.hasLocation
         val request = TranslationRequest(
             text = target.block.text,
             sourceLanguage = target.sourceLanguage,
@@ -1232,6 +1380,15 @@ class ComicReaderSession(
                     }
                     card = card?.copy(soundLookup = null, translationState = nextState)
                     if (nextState is TranslationCardState.Success && !nextState.isStreaming) {
+                        if (replacesPage) {
+                            pageTranslation.replaceTranslation(
+                                page = target.page,
+                                bounds = target.block.bounds,
+                                text = target.block.text,
+                                translated = nextState.result.translatedText,
+                                providerIdentifier = nextState.result.providerIdentifier
+                            )
+                        }
                         countCardLookup(target.id, nextState)
                         scope.launch {
                             val saved = runCatching {
@@ -1246,6 +1403,38 @@ class ComicReaderSession(
             },
             unavailableMessage = "暂时无法翻译，请检查翻译设置后重试。"
         )
+    }
+
+    /** The card of a block 整页翻译 translated: the page's translation, as a finished answer. */
+    private fun showPageTranslation(
+        target: ComicCardState,
+        translated: ComicPageTranslationController.BlockTranslation,
+        targetLanguage: LanguageCode
+    ) {
+        if (card?.id != target.id) return
+        val name = pageTranslationProviderName()
+        val result = TranslationResult(
+            translatedText = translated.text,
+            sourceLanguage = target.sourceLanguage,
+            targetLanguage = targetLanguage,
+            // Who translated the block, as the page's result or kept entry says.
+            providerIdentifier = translated.providerIdentifier,
+            answerSource = AIAnswerSource(modelName = name ?: "本机翻译", isAIModel = name != null)
+        )
+        val success = TranslationCardState.Success(
+            sourceText = target.block.text,
+            result = result,
+            context = target.context
+        )
+        logTranslation(target.id, "page")
+        card = card?.copy(soundLookup = null, translationState = success)
+        countCardLookup(target.id, success)
+        scope.launch {
+            val saved = runCatching {
+                graph.learningRecords.isTranslationFavorited(target.block.text, result)
+            }.getOrDefault(false)
+            if (card?.id == target.id) isCurrentCardFavorited = saved
+        }
     }
 
     /**
@@ -1637,7 +1826,7 @@ class ComicReaderSession(
         val old = current.block
         aiActions.reset()
         val correctedLanguage = textReader?.languageOf(corrected) ?: old.language
-        val newSourceLanguage = detectSourceLanguage(corrected, correctedLanguage)
+        val newSourceLanguage = cardSourceLanguage(corrected, correctedLanguage)
         val next = current.copy(
             id = ++cardCounter,
             block = old.copy(text = corrected, isSoundEffect = false, language = correctedLanguage, isPartial = false),
@@ -1738,6 +1927,8 @@ class ComicReaderSession(
         if (newDirection == direction) return
         dismissCard()
         direction = newDirection
+        // The blocks of a translated page in the new reading order (2.5.0).
+        pageTranslation.directionChanged()
         val detected = graph.comicStates.state(bookId).detectedDirection
         val outcome = stateEditor.setDirectionOverride(if (newDirection == detected) null else newDirection)
         if (!outcome.isSaved) showStateNotice(outcome.notice)
@@ -1808,6 +1999,18 @@ class ComicReaderSession(
             }
         }
         hasLearnedChanges = graph.comicStates.state(bookId).hasLearnedChanges
+        // 整页翻译 (2.5.0): only the blocks these edits changed are translated
+        // again; a block marked as not text keeps its translation on disk, so
+        // 撤销 brings it straight back.
+        for (action in outcome.applied) {
+            when (action) {
+                is ComicStateEditor.Action.MarkNotText -> pageTranslation.markedNotText(action.page)
+                is ComicStateEditor.Action.Correct -> pageTranslation.corrected(action.page)
+                is ComicStateEditor.Action.UndoNotText -> pageTranslation.undidNotText(action.page, action.bounds)
+                ComicStateEditor.Action.Reset -> pageTranslation.reset()
+                is ComicStateEditor.Action.Direction -> Unit
+            }
+        }
         showStateNotice(outcome.notice)
     }
 
@@ -1850,6 +2053,9 @@ class ComicReaderSession(
 
         /** The bounds of a 手输 card made where nothing was located. */
         private val NO_PLACE = ComicUnitRect(0.0, 0.0, 0.0, 0.0)
+
+        /** The provider of a card whose translation 整页翻译 gave (2.5.0). */
+        const val PAGE_TRANSLATION_PROVIDER = "comic-page-translation"
 
         internal fun parsePageIndex(locatorJson: String?, pageCount: Int): Int? {
             if (pageCount <= 0) return null
@@ -1948,6 +2154,7 @@ class ComicReaderSession(
         readJob?.cancel()
         pressJob?.cancel()
         prescan.cancel()
+        pageTranslation.close()
         translateJob?.cancel()
         visionJob?.cancel()
         flashJob?.cancel()
@@ -1957,5 +2164,18 @@ class ComicReaderSession(
         source?.let { runCatching { it.close() } }
         source = null
         bitmaps.evictAll()
+        // Reading left the copy as it was (2.5.0). The app's scope outlives
+        // the screen; never hash a whole book on the main thread.
+        openedSnapshot?.let { closed ->
+            openedSnapshot = null
+            graph.applicationScope.launch {
+                if (!PublicationIntegrity.isUnchanged(closed)) {
+                    Log.e(COMIC_INTEGRITY_TAG, "Comic session changed immutable publication bytes or mtime")
+                }
+            }
+        }
     }
 }
+
+/** The log tag ReaderActivity uses for the same check. */
+private const val COMIC_INTEGRITY_TAG = "JerreaderIntegrity"

@@ -6,6 +6,12 @@ import SwiftUI
 // view model asks the models (EPUBReaderViewModel, "Translation card AI");
 // this file keeps what the card shows and draws it.
 //
+// 2.5.0: the card's 更多 no longer offers these answers. Its one AI entry,
+// AI 解读, opens the explanation page (`ReaderContextExplanationSheet`), and
+// the card no longer draws `ReaderCardAIBar`. The bar's views and the model's
+// answer state stay for now, with no way in; the toast, the setup sheet and
+// `ReaderCardAISheets` are still in use.
+//
 // Android keeps the same behaviour in androidApp/.../reader/ReaderAIActions.kt
 // and shared/.../ui/TranslationAIBar.kt and TranslationAISheets.kt.
 

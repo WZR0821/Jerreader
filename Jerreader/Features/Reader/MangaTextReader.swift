@@ -27,15 +27,18 @@ struct MangaReadBlock: Equatable, Sendable {
     /// Only part of the block was read: a manual box whose reading covers
     /// too few of the lines found in it. The card says so (2.2.3).
     var isPartial = false
+    /// The inked readings (furigana) beside the lines, one box per blob, in
+    /// the same coordinates: the selection's outline takes them in (2.5.0).
+    var furigana: [CGRect] = []
 
     /// What the page highlights: the text's own lines, or its glyph box.
     var highlightRects: [CGRect] {
         lines.isEmpty ? [textBounds] : lines.map(\.bounds)
     }
 
-    /// The union of `highlightRects`.
+    /// The union of `highlightRects` and the furigana the outline takes in.
     var highlightBounds: CGRect {
-        let rects = highlightRects
+        let rects = highlightRects + furigana
         return rects.dropFirst().reduce(rects[0]) { $0.union($1) }
     }
 }
@@ -57,6 +60,15 @@ struct MangaSelectionTarget: Equatable, Sendable {
     let segments: [CGRect]
     let index: Int
     let granularity: Granularity
+    /// The furigana beside each piece (2.5.0): every inked reading of the
+    /// block goes to the piece nearest it. As many lists as `segments`.
+    var segmentFurigana: [[CGRect]] = []
+
+    /// The furigana of the pieces `range` covers.
+    func furigana(of range: ClosedRange<Int>) -> [CGRect] {
+        guard segmentFurigana.count == segments.count else { return [] }
+        return range.flatMap { segmentFurigana[$0] }
+    }
 
     /// The union of the pieces `range` covers.
     func bounds(of range: ClosedRange<Int>) -> CGRect {
@@ -78,6 +90,29 @@ struct MangaSelectionTarget: Equatable, Sendable {
         }
         return best
     }
+}
+
+/// A balloon or caption box as 整页翻译 (2.5.0) reads it: its reading, and
+/// where it was found, which the text is wiped by.
+struct MangaPageScanItem: Sendable {
+    /// The reading tidied, as the card would show it (sound effects
+    /// repaired); text "" when no crop gave a believable reading.
+    let block: MangaReadBlock
+    /// Where geometry found it, in `analysis`.
+    let location: MangaTextLocation
+    let analysis: MangaPageAnalysis
+    /// Found on the inverted page: light lettering in a black box.
+    let isInverted: Bool
+    /// A page number or a watermark.
+    let isPageFurniture: Bool
+}
+
+/// A page read for 整页翻译 (2.5.0): its white balloons and caption boxes in
+/// label order, then its black caption boxes.
+struct MangaPageScan: Sendable {
+    /// The page as analysed, which its fingerprint is made from.
+    let analysis: MangaPageAnalysis
+    let items: [MangaPageScanItem]
 }
 
 enum MangaReadOutcome: Equatable, Sendable {
@@ -358,7 +393,9 @@ actor MangaPageTextReader {
             else { return .nothing }
             let raw = await recognizer.transcript(of: image, language: language) ?? ""
             let readLanguage = readingLanguage(for: raw)
-            let text = MangaTextPolicy.tidy(raw, language: readLanguage)
+            // The block is shown as vertical for CJK, so read as vertical.
+            let text = Self.cleaned(raw, language: readLanguage, vertical: true, shapes: [])
+            Self.log.debug("page \(page) dark window: raw «\(raw, privacy: .public)» → «\(text, privacy: .public)»")
             guard plausible(text, freeText: true, language: readLanguage) else { return .nothing }
             let half = max(analysis.scaled(MangaTextRules.windowCropHalf), 24)
             let rect = MangaPixelRect(minX: x - half, minY: y - half, maxX: x + half, maxY: y + half)
@@ -541,13 +578,38 @@ actor MangaPageTextReader {
             block: block(text: "", isSoundEffect: false, language: language, target: target),
             segments: pieces.segments.map { unitRect(offsetRect($0.rect, by: target.offset), target.analysis) },
             index: index,
-            granularity: pieces.latin ? .word : .line
+            granularity: pieces.latin ? .word : .line,
+            segmentFurigana: furiganaBySegment(target, segments: pieces.segments)
         )
     }
 
     private func selectionPieces(_ target: LocatedTarget) -> (segments: [MangaTextLine], latin: Bool) {
         let latin = language == .english && !target.location.layout.isVertical
         return (MangaTextLocator.selectionSegments(target.analysis, location: target.location, latin: latin), latin)
+    }
+
+    /// Each furigana blob of a located block given to the piece nearest its
+    /// centre, in unit coordinates of the page (2.5.0).
+    private func furiganaBySegment(_ target: LocatedTarget, segments: [MangaTextLine]) -> [[CGRect]] {
+        var result = [[CGRect]](repeating: [], count: segments.count)
+        guard !segments.isEmpty else { return result }
+        for id in target.location.layout.furiganaIDs.sorted() {
+            let blob = target.analysis.inkBlobs[Int(id)]
+            var best = 0
+            var bestDistance = Double.infinity
+            for (index, segment) in segments.enumerated() {
+                let rect = segment.rect
+                let dx = max(0, max(Double(rect.minX) - blob.centerX, blob.centerX - Double(rect.maxX)))
+                let dy = max(0, max(Double(rect.minY) - blob.centerY, blob.centerY - Double(rect.maxY)))
+                let distance = dx * dx + dy * dy
+                if distance < bestDistance {
+                    bestDistance = distance
+                    best = index
+                }
+            }
+            result[best].append(unitRect(offsetRect(blob.rect, by: target.offset), target.analysis))
+        }
+        return result
     }
 
     /// Reads the pieces `range` of the selection a long press found at
@@ -563,6 +625,7 @@ actor MangaPageTextReader {
         let segments = selectionPieces(target).segments
         guard range.lowerBound >= 0, range.upperBound < segments.count else { return .nothing }
         let chosen = Array(segments[range])
+        let chosenFurigana = furiganaBySegment(target, segments: segments)[range].flatMap { $0 }
         let ids = chosen.flatMap(\.glyphIDs).sorted()
         guard let union = analysis.bounds(of: ids) else { return .nothing }
         let pageRect = offsetRect(union, by: target.offset)
@@ -594,18 +657,21 @@ actor MangaPageTextReader {
                 MangaTextCrops.restackedVertical(analysis, location: restacked).flatMap { Self.cgImage(from: $0, factor: factor) }
             }
             var found = Reading(text: "", language: language, completeness: 0)
-            let tries: [(any MangaTextRecognizer, () -> CGImage?)] = verticalCjk && !recognizer.readsVerticalText
-                ? [(recognizer, stacked), (recognizer, glyphs)]
+            let shapes = verticalCjk ? MangaTextCrops.verticalCells(analysis, location: restacked).map(\.shape) : []
+            let tries: [(String, any MangaTextRecognizer, () -> CGImage?)] = verticalCjk && !recognizer.readsVerticalText
+                ? [("restacked", recognizer, stacked), ("glyphs", recognizer, glyphs)]
                 : verticalCjk
-                    ? [(recognizer, glyphs), (VisionMangaRecognizer(), stacked)]
-                    : [(recognizer, glyphs)]
-            for (reader, crop) in tries {
+                    ? [("glyphs", recognizer, glyphs), ("vision restacked", VisionMangaRecognizer(), stacked)]
+                    : [("glyphs", recognizer, glyphs)]
+            for (number, (name, reader, crop)) in tries.enumerated() {
                 if Task.isCancelled { return .nothing }
                 guard let image = crop() else { continue }
                 let raw = await reader.transcript(of: image, language: language) ?? ""
                 let readLanguage = readingLanguage(for: raw)
-                let text = MangaTextPolicy.tidy(raw, language: readLanguage)
-                if plausible(text, freeText: true, language: readLanguage) {
+                let text = Self.cleaned(raw, language: readLanguage, vertical: layout.isVertical, shapes: shapes)
+                let isPlausible = plausible(text, freeText: true, language: readLanguage)
+                Self.log.debug("page \(page) selection try \(number + 1) \(name, privacy: .public): raw «\(raw, privacy: .public)» → «\(text, privacy: .public)»\(isPlausible ? " used" : "", privacy: .public)")
+                if isPlausible {
                     found = Reading(text: text, language: readLanguage)
                     break
                 }
@@ -625,7 +691,8 @@ actor MangaPageTextReader {
             textBounds: unitBounds,
             isVertical: location.layout.isVertical,
             language: reading.language,
-            lines: chosen.map { MangaReadLine(bounds: unitRect(offsetRect($0.rect, by: target.offset), analysis)) }
+            lines: chosen.map { MangaReadLine(bounds: unitRect(offsetRect($0.rect, by: target.offset), analysis)) },
+            furigana: chosenFurigana
         ))
     }
 
@@ -681,6 +748,111 @@ actor MangaPageTextReader {
         pages[page]?.blocks ?? []
     }
 
+    // MARK: - 整页翻译 (2.5.0)
+
+    /// The boxes 整页翻译 reads on a prepared page: the white balloons and
+    /// caption boxes the page scan reads, then the black caption boxes found
+    /// on the inverted page, leaving out those the reader said are not text.
+    private func pageTranslationTargets(
+        page: Int,
+        excluding isNotText: (CGRect) -> Bool
+    ) -> [(location: MangaTextLocation, analysis: MangaPageAnalysis)]? {
+        guard let analysis = pages[page]?.analysis else { return nil }
+        var targets: [(location: MangaTextLocation, analysis: MangaPageAnalysis)] = []
+        for location in MangaTextLocator.enclosedRegions(
+            in: analysis,
+            detectsFurigana: language.detectsFurigana,
+            allowsVertical: language.supportsVerticalText
+        ) where !isNotText(unitRect(location.bounds, analysis)) {
+            targets.append((location, analysis))
+        }
+        if let inverted = invertedAnalysis(page: page) {
+            for location in MangaTextLocator.enclosedRegions(
+                in: inverted,
+                detectsFurigana: language.detectsFurigana,
+                allowsVertical: language.supportsVerticalText
+            ) where !isNotText(unitRect(location.bounds, inverted)) {
+                // Read as a tap on the dark box would be: its readings are
+                // kept apart from a white box of the same rectangle.
+                let dark = MangaTextLocation(
+                    source: location.source,
+                    bounds: location.bounds,
+                    textBounds: location.textBounds,
+                    layout: location.layout,
+                    inkIDs: location.inkIDs,
+                    region: location.region,
+                    isInverted: true
+                )
+                targets.append((dark, inverted))
+            }
+        }
+        return targets
+    }
+
+    /// Reads every box 整页翻译 translates on a prepared page, reusing what
+    /// was read before, and reports (read, all) as it goes. Nil when the page
+    /// is not prepared or the task is cancelled part way: what was read is
+    /// kept, so the next call goes on from there.
+    func scanForPageTranslation(
+        page: Int,
+        excluding isNotText: @Sendable (CGRect) -> Bool = { _ in false },
+        onProgress: @Sendable (Int, Int) async -> Void = { _, _ in }
+    ) async -> MangaPageScan? {
+        guard let targets = pageTranslationTargets(page: page, excluding: isNotText) else { return nil }
+        await onProgress(0, targets.count)
+        for (done, target) in targets.enumerated() {
+            if Task.isCancelled { return nil }
+            _ = await read(target.location, in: target.analysis, page: page, tap: nil)
+            await onProgress(done + 1, targets.count)
+        }
+        guard !Task.isCancelled, pages[page] != nil else { return nil }
+        pages[page]?.didScanEnclosed = true
+        return pageScan(page: page, targets: targets)
+    }
+
+    private func pageScan(
+        page: Int,
+        targets: [(location: MangaTextLocation, analysis: MangaPageAnalysis)]
+    ) -> MangaPageScan? {
+        guard let state = pages[page] else { return nil }
+        var items: [MangaPageScanItem] = []
+        for (location, analysis) in targets {
+            let key = ReadingKey(rect: location.bounds, isInverted: location.isInverted)
+            guard let reading = state.readings[key] else { return nil }
+            let target = LocatedTarget(location: location, analysis: analysis, tap: nil, offset: (0, 0))
+            var furniture = false
+            var block: MangaReadBlock
+            if reading.text.isEmpty {
+                block = self.block(text: "", isSoundEffect: false, language: reading.language, target: target)
+            } else {
+                furniture = MangaTextPolicy.isPageFurniture(
+                    reading.text,
+                    bounds: location.textBounds,
+                    pageWidth: analysis.pageWidth,
+                    pageHeight: analysis.pageHeight
+                )
+                let isSoundEffect = MangaTextPolicy.isSoundEffect(
+                    reading.text, source: location.source, language: reading.language
+                )
+                block = self.block(
+                    text: isSoundEffect ? MangaTextPolicy.repairedSoundEffect(reading.text) : reading.text,
+                    isSoundEffect: isSoundEffect,
+                    language: reading.language,
+                    target: target
+                )
+                block.isPartial = reading.isPartial
+            }
+            items.append(MangaPageScanItem(
+                block: block,
+                location: location,
+                analysis: analysis,
+                isInverted: location.isInverted,
+                isPageFurniture: furniture
+            ))
+        }
+        return MangaPageScan(analysis: state.analysis, items: items)
+    }
+
     /// The block with its neighbours in reading order, as translation context.
     func context(
         page: Int,
@@ -714,7 +886,8 @@ actor MangaPageTextReader {
                 textBounds: state.blocks[index].textBounds,
                 isVertical: state.blocks[index].isVertical,
                 language: correctedLanguage,
-                lines: state.blocks[index].lines
+                lines: state.blocks[index].lines,
+                furigana: state.blocks[index].furigana
             )
         }
         pages[page] = state
@@ -746,16 +919,25 @@ actor MangaPageTextReader {
         }
         let freeText = location.source != .enclosed
         let lines = MangaTextLocator.textLines(analysis, location: location)
+        // 2.5.0 §2: the shapes of the character cells, for putting back
+        // marks a reading of vertical text gets wrong (： for …, 1 for ー).
+        let shapes = language.supportsVerticalText && location.layout.isVertical
+            ? MangaTextCrops.verticalCells(analysis, location: location).map(\.shape)
+            : []
         // 2.2.3: the first plausible reading is taken only when it covers
         // the block's lines; otherwise the other crops are tried and the
         // fullest reading kept, then the lines one by one.
         var best: Reading?
+        var bestTry = "none"
         var crops = 0
         let started = Date()
-        func consider(_ raw: String) -> Bool {
+        func consider(_ raw: String, try name: String) -> Bool {
             crops += 1
             let readLanguage = readingLanguage(for: raw)
-            let text = MangaTextPolicy.tidy(raw, language: readLanguage)
+            let text = Self.cleaned(raw, language: readLanguage, vertical: location.layout.isVertical, shapes: shapes)
+            // 2.5.0: which crop, what the recogniser returned and what was
+            // made of it, so a misreading can be traced to its source.
+            Self.log.debug("page \(page) try \(crops) \(name, privacy: .public): raw «\(raw, privacy: .public)» → «\(text, privacy: .public)»")
             guard plausible(text, freeText: freeText, language: readLanguage) else { return false }
             let expected = MangaTextLocator.expectedCharacters(
                 lines: lines, layout: location.layout, latin: readLanguage == .english
@@ -768,25 +950,26 @@ actor MangaPageTextReader {
                 return current.completeness >= MangaTextPolicy.partialReading
             }
             best = Reading(text: text, language: readLanguage, completeness: completeness)
+            bestTry = "\(crops) \(name)"
             return completeness >= MangaTextPolicy.partialReading
         }
-        for attempt in attempts(for: location, in: analysis, tap: tap, readsVerticalText: recognizer.readsVerticalText) {
+        for (name, attempt) in attempts(for: location, in: analysis, tap: tap, readsVerticalText: recognizer.readsVerticalText) {
             if Task.isCancelled { return .nothing }
             guard let image = attempt() else { continue }
             // Recognised in the book's language (Japanese when untagged);
             // tidied and judged in the language the transcript points to.
             let raw = await recognizer.transcript(of: image, language: language) ?? ""
-            if consider(raw) { break }
+            if consider(raw, try: name) { break }
         }
         // If Live Text could not read any attempt, fall back once to Vision
         // using horizontal-first crops (with vertical Japanese restacked).
         if best == nil, !Task.isCancelled, recognizer is LiveTextMangaRecognizer {
             let vision = VisionMangaRecognizer()
-            for attempt in attempts(for: location, in: analysis, tap: tap, readsVerticalText: false) {
+            for (name, attempt) in attempts(for: location, in: analysis, tap: tap, readsVerticalText: false) {
                 if Task.isCancelled { return .nothing }
                 guard let image = attempt() else { continue }
                 let raw = await vision.transcript(of: image, language: language) ?? ""
-                if consider(raw) { break }
+                if consider(raw, try: "vision " + name) { break }
             }
         }
         // Several lines and still a word of them: read each line alone and
@@ -805,10 +988,10 @@ actor MangaPageTextReader {
                 let part = raw.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !part.isEmpty { parts.append(part) }
             }
-            if !parts.isEmpty { _ = consider(parts.joined(separator: "\n")) }
+            if !parts.isEmpty { _ = consider(parts.joined(separator: "\n"), try: "lines") }
         }
         guard !Task.isCancelled else { return .nothing }
-        Self.log.debug("page \(page) \(location.source.rawValue, privacy: .public) block: \(crops) crops read in \(Int(Date().timeIntervalSince(started) * 1_000)) ms, \(lines.count) lines, completeness \(best?.completeness ?? 0)")
+        Self.log.debug("page \(page) \(location.source.rawValue, privacy: .public) block: \(crops) crops read in \(Int(Date().timeIntervalSince(started) * 1_000)) ms, \(lines.count) lines, completeness \(best?.completeness ?? 0), used try \(bestTry, privacy: .public)")
         if var reading = best {
             let partialBelow = location.source == .manual ? MangaTextPolicy.partialReading : MangaTextRules.partialTapReading
             reading.isPartial = reading.completeness < partialBelow
@@ -869,6 +1052,9 @@ actor MangaPageTextReader {
         let lines = MangaTextLocator.textLines(analysis, location: location).map {
             MangaReadLine(bounds: unitRect(offsetRect($0.rect, by: target.offset), analysis))
         }
+        let furigana = location.layout.furiganaIDs.sorted().map {
+            unitRect(offsetRect(analysis.inkBlobs[Int($0)].rect, by: target.offset), analysis)
+        }
         return MangaReadBlock(
             text: text,
             source: location.source,
@@ -877,7 +1063,8 @@ actor MangaPageTextReader {
             textBounds: unitRect(offsetRect(location.textBounds, by: target.offset), analysis),
             isVertical: location.layout.isVertical,
             language: language,
-            lines: lines
+            lines: lines,
+            furigana: furigana
         )
     }
 
@@ -904,52 +1091,69 @@ actor MangaPageTextReader {
         }
     }
 
-    /// The crops to try, in order, built lazily so a first success costs one.
+    /// The crops to try, in order, built lazily so a first success costs
+    /// one, each with the name the log gives it (2.5.0).
     private func attempts(
         for location: MangaTextLocation,
         in analysis: MangaPageAnalysis,
         tap: (x: Int, y: Int)?,
         readsVerticalText: Bool
-    ) -> [() -> CGImage?] {
+    ) -> [(name: String, make: () -> CGImage?)] {
         let layout = location.layout
         let factor = MangaTextCrops.readingFactor(glyphSize: layout.glyphSize)
         func prepared(_ make: @escaping () -> MangaGrayImage?) -> () -> CGImage? {
             { make().flatMap { Self.cgImage(from: $0, factor: factor) } }
         }
         let verticalCjk = language.supportsVerticalText && layout.isVertical
-        var crops: [() -> CGImage?] = []
+        var crops: [(name: String, make: () -> CGImage?)] = []
         if !readsVerticalText && verticalCjk {
-            crops.append(prepared { MangaTextCrops.restackedVertical(analysis, location: location) })
+            crops.append(("restacked", prepared { MangaTextCrops.restackedVertical(analysis, location: location) }))
         }
         switch location.source {
         case .enclosed:
-            crops.append(prepared { MangaTextCrops.enclosed(analysis, location: location) })
+            crops.append(("balloon", prepared { MangaTextCrops.enclosed(analysis, location: location) }))
             if location.isInverted, let tap {
                 let half = max(analysis.scaled(MangaTextRules.windowCropHalf), 24)
-                crops.append {
+                crops.append(("window", {
                     MangaTextCrops.window(analysis.image, x: tap.x, y: tap.y, half: half)
                         .flatMap { Self.cgImage(from: $0) }
-                }
+                }))
             }
             // 2.2.3: tried only when the balloon's own crop reads too little.
             let glyphs = location.glyphIDs
-            crops.append(prepared { MangaTextCrops.glyphsOnly(analysis, ids: glyphs) })
+            crops.append(("glyphs", prepared { MangaTextCrops.glyphsOnly(analysis, ids: glyphs) }))
         case .freeText, .manual:
             let glyphs = location.glyphIDs
             let size = max(Int(layout.glyphSize), 8)
             let textBounds = location.textBounds
-            crops.append(prepared { MangaTextCrops.glyphsOnly(analysis, ids: glyphs) })
-            crops.append(prepared {
+            crops.append(("glyphs", prepared { MangaTextCrops.glyphsOnly(analysis, ids: glyphs) }))
+            crops.append(("box", prepared {
                 MangaTextCrops.box(analysis, rect: textBounds, padding: max(Int(layout.glyphSize * 0.8), 24))
-            })
-            crops.append(prepared {
+            }))
+            crops.append(("wide box", prepared {
                 MangaTextCrops.box(analysis, rect: textBounds.expanded(by: size), padding: 0)
-            })
+            }))
         }
         if readsVerticalText && verticalCjk {
-            crops.append(prepared { MangaTextCrops.restackedVertical(analysis, location: location) })
+            crops.append(("restacked", prepared { MangaTextCrops.restackedVertical(analysis, location: location) }))
         }
         return crops
+    }
+
+    /// A reading tidied, then its misread marks put back (2.5.0 §2): by the
+    /// shapes of its character cells when they are known (vertical text),
+    /// and from the characters around them only where no cell settled
+    /// them, or for every character when the shapes are not known or the
+    /// alignment is given up (2.5.0 review, `MangaTextPolicy.repaired`).
+    static func cleaned(
+        _ raw: String,
+        language: MangaTextLanguage,
+        vertical: Bool,
+        shapes: [MangaCellShape]
+    ) -> String {
+        let text = MangaTextPolicy.tidy(raw, language: language)
+        let verticalText = vertical && language.supportsVerticalText
+        return MangaTextPolicy.repaired(text, shapes: shapes, vertical: verticalText, language: language)
     }
 
     private func invertedAnalysis(page: Int) -> MangaPageAnalysis? {

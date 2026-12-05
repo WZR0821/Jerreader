@@ -1,6 +1,12 @@
 package com.jerreader.shared.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,13 +35,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -45,6 +50,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -58,7 +64,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,6 +74,9 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
 import com.jerreader.shared.library.LibraryBook
+import com.jerreader.shared.library.LibraryImportRequest
+import com.jerreader.shared.library.LibraryShelfKind
+import com.jerreader.shared.library.LibraryShelfPolicy
 import kotlinx.coroutines.delay
 import kotlin.time.Clock
 import androidx.compose.foundation.background
@@ -77,8 +88,32 @@ data class LibraryUiState(
     val books: List<LibraryBook> = emptyList(),
     val isLoading: Boolean = true,
     val isImporting: Boolean = false,
-    val message: String? = null
+    val message: String? = null,
+    /** 书籍 or 漫画, the section on show (2.5.0). */
+    val shelfKind: LibraryShelfKind = LibraryShelfKind.BOOKS,
+    /** The last time an import moved the shelf to a book's section (2.5.0). */
+    val shelfLanding: LibraryShelfLanding? = null
 )
+
+/**
+ * The shelf was moved to [shelf] for a book it now shows (2.5.0): that
+ * section's folder and format filters are cleared so the book is in view.
+ * [id] tells one move from the next.
+ */
+data class LibraryShelfLanding(val shelf: LibraryShelfKind, val id: Long)
+
+/** The key of the ⋯ menu's 格式 filter for a book (2.5.0). */
+private fun LibraryBook.shelfFormatKey(): String =
+    LibraryShelfPolicy.formatKey(sourceFormat, publicationFileName)
+
+private fun LibraryBook.matchesShelfSearch(query: String): Boolean =
+    query.isEmpty() || listOf(
+        title,
+        author.orEmpty(),
+        category,
+        series,
+        tags.joinToString(" ")
+    ).any { it.contains(query, ignoreCase = true) }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -86,11 +121,17 @@ fun JerreaderLibraryApp(
     state: LibraryUiState,
     /**
      * Opens the system picker limited to the MIME types chosen in the import
-     * sheet; `asComic` when 漫画 was chosen (2.2.0).
+     * sheet, with the section "+" was pressed on and the format (2.5.0).
      */
-    onImport: (mimeTypes: List<String>, asComic: Boolean) -> Unit,
+    onImport: (mimeTypes: List<String>, request: LibraryImportRequest) -> Unit,
     onOpenBook: (String) -> Unit,
     onDeleteBook: (String) -> Unit,
+    /**
+     * 书籍｜漫画 chosen (2.5.0); the host remembers it and hands it back in
+     * [LibraryUiState.shelfKind]. Null keeps the choice here, for hosts
+     * without a store.
+     */
+    onSelectShelf: ((LibraryShelfKind) -> Unit)? = null,
     /**
      * Offered on an empty shelf, which is what a reinstall looks like. Null
      * hides the entry point on hosts that have no backup centre.
@@ -158,28 +199,52 @@ fun JerreaderLibraryApp(
     var pendingDeletion by remember { mutableStateOf<LibraryBook?>(null) }
     var editingBook by remember { mutableStateOf<LibraryBook?>(null) }
     var searchQuery by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
-    var selectedCategory by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
-    var selectedFormat by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
-    var sortOrder by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(LibrarySortOrder.RECENT) }
+    // 书籍｜漫画 (2.5.0). Hosts without a store keep the choice here.
+    var localShelfKind by rememberSaveable { mutableStateOf(state.shelfKind) }
+    val shelfKind = if (onSelectShelf == null) localShelfKind else state.shelfKind
+    val selectShelf: (LibraryShelfKind) -> Unit = { kind ->
+        if (onSelectShelf == null) localShelfKind = kind else onSelectShelf(kind)
+    }
+    // Each section keeps its own folder, format and sort order (2.5.0).
+    var booksCategory by rememberSaveable { mutableStateOf<String?>(null) }
+    var comicsCategory by rememberSaveable { mutableStateOf<String?>(null) }
+    var booksFormat by rememberSaveable { mutableStateOf<String?>(null) }
+    var comicsFormat by rememberSaveable { mutableStateOf<String?>(null) }
+    var booksSortOrder by rememberSaveable { mutableStateOf(LibrarySortOrder.RECENT) }
+    var comicsSortOrder by rememberSaveable { mutableStateOf(LibrarySortOrder.RECENT) }
+    fun setCategory(kind: LibraryShelfKind, value: String?) {
+        if (kind == LibraryShelfKind.BOOKS) booksCategory = value else comicsCategory = value
+    }
+    fun setFormat(kind: LibraryShelfKind, value: String?) {
+        if (kind == LibraryShelfKind.BOOKS) booksFormat = value else comicsFormat = value
+    }
+    fun setSortOrder(kind: LibraryShelfKind, value: LibrarySortOrder) {
+        if (kind == LibraryShelfKind.BOOKS) booksSortOrder = value else comicsSortOrder = value
+    }
+    val selectedCategory = if (shelfKind == LibraryShelfKind.BOOKS) booksCategory else comicsCategory
+    val selectedFormat = if (shelfKind == LibraryShelfKind.BOOKS) booksFormat else comicsFormat
+    val sortOrder = if (shelfKind == LibraryShelfKind.BOOKS) booksSortOrder else comicsSortOrder
     var isBatchEditing by remember { mutableStateOf(false) }
     var isShowingImportOptions by rememberSaveable { mutableStateOf(false) }
     var isLibraryMenuExpanded by remember { mutableStateOf(false) }
-    val categories = remember(state.books) { state.books.map(LibraryBook::category)
+    // The books of the section on show.
+    val sectionBooks = remember(state.books, shelfKind) {
+        state.books.filter { LibraryShelfKind.of(it.sourceFormat) == shelfKind }
+    }
+    val categories = remember(sectionBooks) { sectionBooks.map(LibraryBook::category)
         .filter(String::isNotBlank)
         .distinct()
         .sorted() }
-    val displayedBooks = remember(state.books, searchQuery, selectedCategory, selectedFormat, sortOrder) { state.books
+    // The ⋯ menu's 格式 group: only this section's formats, and none when
+    // there is nothing to choose between.
+    val formatOptions = remember(sectionBooks) {
+        LibraryShelfPolicy.formatOptions(sectionBooks.map { it.shelfFormatKey() })
+    }
+    val displayedBooks = remember(sectionBooks, searchQuery, selectedCategory, selectedFormat, sortOrder) { sectionBooks
         .filter { book ->
             val matchesCategory = selectedCategory == null || book.category == selectedCategory
-            val query = searchQuery.trim()
-            val matchesQuery = query.isEmpty() || listOf(
-                book.title,
-                book.author.orEmpty(),
-                book.category,
-                book.series,
-                book.tags.joinToString(" ")
-            ).any { it.contains(query, ignoreCase = true) }
-            val matchesFormat = selectedFormat == null || book.sourceFormat == selectedFormat
+            val matchesQuery = book.matchesShelfSearch(searchQuery.trim())
+            val matchesFormat = selectedFormat == null || book.shelfFormatKey() == selectedFormat
             matchesCategory && matchesFormat && matchesQuery
         }
         .let { books ->
@@ -191,8 +256,57 @@ fun JerreaderLibraryApp(
                 LibrarySortOrder.AUTHOR -> books.sortedWith(compareBy(LibraryNaturalOrder) { it.author.orEmpty() })
             }
         } }
+    // 漫画里有 N 个结果: this section found nothing for the search, the other
+    // did. Both sides count by the search alone, the folder and format
+    // filters left out (2.5.0, as iOS).
+    val searchHint = remember(state.books, shelfKind, searchQuery) {
+        val query = searchQuery.trim()
+        if (query.isEmpty()) {
+            null
+        } else {
+            LibraryShelfPolicy.searchHint(
+                shelf = shelfKind,
+                currentCount = state.books.count {
+                    LibraryShelfKind.of(it.sourceFormat) == shelfKind && it.matchesShelfSearch(query)
+                },
+                otherCount = state.books.count {
+                    LibraryShelfKind.of(it.sourceFormat) == shelfKind.other && it.matchesShelfSearch(query)
+                }
+            )
+        }
+    }
+    val switchToOtherShelf: () -> Unit = {
+        // Every result it counted shows: the other section's filters go.
+        val other = shelfKind.other
+        setCategory(other, null)
+        setFormat(other, null)
+        selectShelf(other)
+    }
+    // The folder or format being filtered on can lose its last book (moved,
+    // renamed, deleted, or moved to the other section); the filter then
+    // stayed on with nothing left to clear it.
+    LaunchedEffect(state.isLoading, shelfKind, categories, formatOptions) {
+        if (state.isLoading) return@LaunchedEffect
+        if (selectedCategory != null && selectedCategory !in categories) setCategory(shelfKind, null)
+        if (selectedFormat != null && selectedFormat !in formatOptions) setFormat(shelfKind, null)
+    }
+    // An import moved the shelf to its book's section: clear that section's
+    // filters so the book shows, as iOS `showSection(of:)` does.
+    var handledLandingId by rememberSaveable { mutableStateOf<Long?>(null) }
+    LaunchedEffect(state.shelfLanding) {
+        val landing = state.shelfLanding ?: return@LaunchedEffect
+        if (landing.id == handledLandingId) return@LaunchedEffect
+        handledLandingId = landing.id
+        setCategory(landing.shelf, null)
+        setFormat(landing.shelf, null)
+    }
+    // Items of a section the switch just brought in slide in from the side
+    // of its tab; items composed later (scrolling, a closed reader) do not.
+    var shownShelfKind by remember { mutableStateOf(shelfKind) }
+    val isSwitchingShelf = shownShelfKind != shelfKind
+    SideEffect { if (shownShelfKind != shelfKind) shownShelfKind = shelfKind }
 
-    val recentBook = remember(state.books) { state.books
+    val recentBook = remember(sectionBooks) { sectionBooks
         .filter { it.lastOpenedAtEpochMillis != null }
         .maxByOrNull { it.lastOpenedAtEpochMillis ?: 0L } }
     // The shelf's first second on screen once loaded: the one time the
@@ -217,7 +331,7 @@ fun JerreaderLibraryApp(
     }
     val dateText = utcOffsetMillisAt?.let { offsetAt -> LibraryShelfDate.format(nowMillis, offsetAt(nowMillis)) }
     val isSearchActive = searchQuery.isNotBlank()
-    val statsSummary = remember(state.books) { LibraryReadingStatsSummary.of(state.books) }
+    val statsSummary = remember(sectionBooks) { LibraryReadingStatsSummary.of(sectionBooks) }
     val openBook: (String, Rect?) -> Unit = { bookId, coverBounds ->
         val openAt = onOpenBookAt
         val visibleCover = coverBounds?.takeIf { it.width > 0f && it.height > 0f }
@@ -258,48 +372,56 @@ fun JerreaderLibraryApp(
                             onClick = { isLibraryMenuExpanded = true },
                             modifier = Modifier.semantics { contentDescription = "书架更多操作" }
                         )
+                        // iOS's ⋯ menu: the section's folders and formats, then
+                        // its sort order and 批量整理 (2.5.0).
                         DropdownMenu(expanded = isLibraryMenuExpanded, onDismissRequest = { isLibraryMenuExpanded = false }) {
-                            DropdownMenuItem(text = { Text("排序方式") }, onClick = {}, enabled = false)
-                            LibrarySortOrder.entries.forEach { order ->
-                                DropdownMenuItem(text = { Text(order.title) }, onClick = {
-                                    sortOrder = order; isLibraryMenuExpanded = false
-                                }, trailingIcon = {
-                                    if (order == sortOrder) JerreaderGlyph(JerreaderIcon.CHECK, MaterialTheme.colorScheme.primary, Modifier.size(18.dp))
-                                })
+                            // The filter in effect is ticked, like the sort order.
+                            val checkMark: @Composable (Boolean) -> Unit = { chosen ->
+                                if (chosen) JerreaderGlyph(JerreaderIcon.CHECK, MaterialTheme.colorScheme.primary, Modifier.size(18.dp))
                             }
-                            DropdownMenuItem(text = { Text("批量整理书籍") }, enabled = state.books.isNotEmpty(), onClick = {
-                                isBatchEditing = true; isLibraryMenuExpanded = false
-                            })
-                            if (state.books.isNotEmpty()) {
-                                // The filter in effect is ticked, like the sort order above.
-                                val filterMark: @Composable (Boolean) -> Unit = { chosen ->
-                                    if (chosen) JerreaderGlyph(JerreaderIcon.CHECK, MaterialTheme.colorScheme.primary, Modifier.size(18.dp))
-                                }
+                            if (categories.isNotEmpty()) {
+                                LibraryMenuHeading("文件夹")
                                 DropdownMenuItem(
-                                    text = { Text("全部书籍") },
-                                    onClick = { selectedCategory = null; isLibraryMenuExpanded = false },
-                                    trailingIcon = { filterMark(selectedCategory == null) }
+                                    text = { Text(shelfKind.allFolderTitle) },
+                                    onClick = { setCategory(shelfKind, null); isLibraryMenuExpanded = false },
+                                    trailingIcon = { checkMark(selectedCategory == null) }
                                 )
                                 categories.forEach { category ->
                                     DropdownMenuItem(
                                         text = { Text(category) },
-                                        onClick = { selectedCategory = category; isLibraryMenuExpanded = false },
-                                        trailingIcon = { filterMark(selectedCategory == category) }
+                                        onClick = { setCategory(shelfKind, category); isLibraryMenuExpanded = false },
+                                        trailingIcon = { checkMark(selectedCategory == category) }
                                     )
                                 }
+                                HorizontalDivider()
+                            }
+                            if (formatOptions.isNotEmpty()) {
+                                LibraryMenuHeading("格式")
                                 DropdownMenuItem(
                                     text = { Text("全部格式") },
-                                    onClick = { selectedFormat = null; isLibraryMenuExpanded = false },
-                                    trailingIcon = { filterMark(selectedFormat == null) }
+                                    onClick = { setFormat(shelfKind, null); isLibraryMenuExpanded = false },
+                                    trailingIcon = { checkMark(selectedFormat == null) }
                                 )
-                                state.books.map { it.sourceFormat.lowercase() }.distinct().sorted().forEach { format ->
+                                formatOptions.forEach { format ->
                                     DropdownMenuItem(
-                                        text = { Text(libraryFormatLabel(format)) },
-                                        onClick = { selectedFormat = format; isLibraryMenuExpanded = false },
-                                        trailingIcon = { filterMark(selectedFormat == format) }
+                                        text = { Text(LibraryShelfPolicy.formatLabel(format)) },
+                                        onClick = { setFormat(shelfKind, format); isLibraryMenuExpanded = false },
+                                        trailingIcon = { checkMark(selectedFormat == format) }
                                     )
                                 }
+                                HorizontalDivider()
                             }
+                            LibraryMenuHeading("排序方式")
+                            LibrarySortOrder.entries.forEach { order ->
+                                DropdownMenuItem(text = { Text(order.title) }, onClick = {
+                                    setSortOrder(shelfKind, order); isLibraryMenuExpanded = false
+                                }, trailingIcon = { checkMark(order == sortOrder) })
+                            }
+                            // 批量整理 is an action, not a fourth sort order.
+                            HorizontalDivider()
+                            DropdownMenuItem(text = { Text(shelfKind.batchTitle) }, enabled = sectionBooks.isNotEmpty(), onClick = {
+                                isBatchEditing = true; isLibraryMenuExpanded = false
+                            })
                         }
                     }
                 }
@@ -329,12 +451,15 @@ fun JerreaderLibraryApp(
             when {
                 state.isLoading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                 state.books.isEmpty() -> LibraryEmptyShelfView(
+                    kind = shelfKind,
                     dateText = dateText,
                     isImporting = state.isImporting,
                     revealsOnAppear = isShelfRevealOpen,
                     onImport = { isShowingImportOptions = true },
                     onRestore = onRestoreBackup
-                )
+                ) {
+                    LibraryShelfKindPicker(selected = shelfKind, onSelect = selectShelf)
+                }
                 else -> BoxWithConstraints(Modifier.fillMaxSize()) {
                     // iOS: at most 1120 wide and centred, never closer than 20 to the edges.
                     val sidePadding = ((maxWidth - SHELF_MAX_CONTENT_WIDTH) / 2).coerceAtLeast(JerreaderSpacing.lg)
@@ -342,6 +467,11 @@ fun JerreaderLibraryApp(
                     val columns = if (maxWidth >= 600.dp) GridCells.Adaptive(132.dp) else GridCells.Fixed(3)
                     val itemFade = JerreaderMotion.stateChange<Float>()
                     val itemPlacement = JerreaderMotion.stateChange<IntOffset>()
+                    // One section at a time under the switch: its items carry
+                    // the section in their keys, so switching fades the old
+                    // ones out and the new ones in.
+                    val section = shelfKind.storageValue
+                    val sectionEnter = Modifier.librarySectionEnter(shelfKind, isSwitchingShelf)
                     LazyVerticalGrid(
                         columns = columns,
                         modifier = Modifier.fillMaxSize(),
@@ -355,95 +485,177 @@ fun JerreaderLibraryApp(
                         ),
                         horizontalArrangement = Arrangement.spacedBy(JerreaderSpacing.md)
                     ) {
-                        // The dashboard steps aside while searching, so the results
-                        // start right under the search field.
-                        if (!isSearchActive) {
-                            item(key = "shelf:dashboard", span = { GridItemSpan(maxLineSpan) }, contentType = "dashboard") {
-                                LibraryShelfDashboard(
-                                    dateText = dateText,
-                                    recentBook = recentBook,
-                                    summary = statsSummary,
-                                    nowMillis = nowMillis,
-                                    revealOpen = isShelfRevealOpen,
-                                    onOpenRecent = { coverBounds -> recentBook?.let { openBook(it.id, coverBounds) } },
-                                    modifier = Modifier.animateItem(
-                                        fadeInSpec = itemFade,
-                                        placementSpec = itemPlacement,
-                                        fadeOutSpec = itemFade
-                                    ),
-                                    coverContent = coverContent,
-                                    recentChapterEstimate = recentBook?.let { chapterEstimate?.invoke(it) }
-                                )
-                            }
-                        }
-                        item(key = "shelf:header", span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
-                            val headerTop by animateDpAsState(
-                                targetValue = if (isSearchActive) JerreaderSpacing.xxs else JerreaderSpacing.xl,
-                                animationSpec = JerreaderMotion.stateChange(),
-                                label = "shelfHeaderTop"
-                            )
-                            LibraryShelfSectionHeader(
-                                title = "所有书籍",
-                                detail = "${displayedBooks.size} 本",
-                                modifier = Modifier
-                                    .animateItem(fadeInSpec = null, placementSpec = itemPlacement, fadeOutSpec = null)
-                                    .libraryShelfReveal(order = 3, isEnabled = isShelfRevealOpen)
-                                    .padding(top = headerTop)
-                            ) {
-                                LibrarySortCapsule(selected = sortOrder, onSelect = { sortOrder = it })
-                            }
-                        }
-                        if (categories.isNotEmpty()) {
-                            item(key = "shelf:folders", span = { GridItemSpan(maxLineSpan) }, contentType = "folders") {
-                                LibraryFolderChips(
-                                    categories = categories,
-                                    books = state.books,
-                                    selectedCategory = selectedCategory,
-                                    onSelect = { selectedCategory = it },
+                        // The date steps aside while searching, so the switch
+                        // and the results start right under the search field.
+                        if (!isSearchActive && dateText != null) {
+                            item(key = "shelf:date", span = { GridItemSpan(maxLineSpan) }, contentType = "date") {
+                                LibraryShelfDateLine(
+                                    text = dateText,
                                     modifier = Modifier
                                         .animateItem(fadeInSpec = itemFade, placementSpec = itemPlacement, fadeOutSpec = itemFade)
-                                        .libraryShelfReveal(order = 3, isEnabled = isShelfRevealOpen)
-                                        .padding(top = JerreaderSpacing.sm)
+                                        .libraryShelfReveal(order = 0, isEnabled = isShelfRevealOpen)
+                                        .padding(bottom = JerreaderSpacing.sm)
                                 )
                             }
                         }
-                        if (displayedBooks.isEmpty()) {
-                            item(key = "shelf:no-match", span = { GridItemSpan(maxLineSpan) }, contentType = "no-match") {
-                                LibraryNoMatchView(
+                        item(key = "shelf:kind", span = { GridItemSpan(maxLineSpan) }, contentType = "kind") {
+                            Box(
+                                Modifier
+                                    .animateItem(fadeInSpec = null, placementSpec = itemPlacement, fadeOutSpec = null)
+                                    .libraryShelfReveal(order = 0, isEnabled = isShelfRevealOpen)
+                            ) {
+                                LibraryShelfKindPicker(selected = shelfKind, onSelect = selectShelf)
+                            }
+                        }
+                        if (sectionBooks.isEmpty()) {
+                            // A section with no books in a library that has
+                            // some in the other one.
+                            searchHint?.let { hint ->
+                                item(key = "$section:hint", span = { GridItemSpan(maxLineSpan) }, contentType = "hint") {
+                                    LibraryShelfSearchHintButton(
+                                        text = hint,
+                                        onClick = switchToOtherShelf,
+                                        modifier = Modifier
+                                            .animateItem(fadeInSpec = itemFade, placementSpec = itemPlacement, fadeOutSpec = itemFade)
+                                            .then(sectionEnter)
+                                            .padding(top = JerreaderSpacing.md)
+                                    )
+                                }
+                            }
+                            item(key = "$section:empty", span = { GridItemSpan(maxLineSpan) }, contentType = "empty") {
+                                Box(
                                     Modifier
                                         .animateItem(fadeInSpec = itemFade, placementSpec = itemPlacement, fadeOutSpec = itemFade)
-                                        .padding(top = JerreaderSpacing.sm)
-                                )
+                                        .then(sectionEnter)
+                                        .padding(top = JerreaderSpacing.xxl * 2)
+                                        .fillMaxWidth(),
+                                    contentAlignment = Alignment.TopCenter
+                                ) {
+                                    LibraryEmptyShelfContent(
+                                        kind = shelfKind,
+                                        isImporting = state.isImporting,
+                                        revealsOnAppear = false,
+                                        onImport = { isShowingImportOptions = true },
+                                        onRestore = null
+                                    )
+                                }
                             }
                         } else {
-                            item(key = "shelf:grid-top", span = { GridItemSpan(maxLineSpan) }, contentType = "grid-top") {
-                                Spacer(
-                                    Modifier
-                                        .animateItem(fadeInSpec = null, placementSpec = itemPlacement, fadeOutSpec = null)
-                                        .height(JerreaderSpacing.md)
-                                )
+                            // The dashboard steps aside while searching, so the results
+                            // start right under the search field.
+                            if (!isSearchActive) {
+                                item(key = "$section:dashboard", span = { GridItemSpan(maxLineSpan) }, contentType = "dashboard") {
+                                    LibraryShelfDashboard(
+                                        dateText = null,
+                                        recentBook = recentBook,
+                                        summary = statsSummary,
+                                        nowMillis = nowMillis,
+                                        revealOpen = isShelfRevealOpen,
+                                        onOpenRecent = { coverBounds -> recentBook?.let { openBook(it.id, coverBounds) } },
+                                        modifier = Modifier
+                                            .animateItem(
+                                                fadeInSpec = itemFade,
+                                                placementSpec = itemPlacement,
+                                                fadeOutSpec = itemFade
+                                            )
+                                            .then(sectionEnter)
+                                            .padding(top = JerreaderSpacing.sm),
+                                        coverContent = coverContent,
+                                        recentChapterEstimate = recentBook?.let { chapterEstimate?.invoke(it) }
+                                    )
+                                }
                             }
-                            itemsIndexed(
-                                displayedBooks,
-                                key = { _, book -> book.id },
-                                contentType = { _, _ -> "book" }
-                            ) { index, book ->
-                                LibraryBookTile(
-                                    book = book,
-                                    onOpen = { coverBounds -> openBook(book.id, coverBounds) },
-                                    onEdit = { editingBook = book },
-                                    onChangeCover = { onChangeCover(book.id) },
-                                    onDelete = { pendingDeletion = book },
+                            item(key = "$section:header", span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
+                                val headerTop by animateDpAsState(
+                                    targetValue = if (isSearchActive) JerreaderSpacing.sm else JerreaderSpacing.xl,
+                                    animationSpec = JerreaderMotion.stateChange(),
+                                    label = "shelfHeaderTop"
+                                )
+                                LibraryShelfSectionHeader(
+                                    title = shelfKind.allItemsTitle,
+                                    // A format filter only lives in the ⋯ menu, so the
+                                    // count says which format it is counting.
+                                    detail = selectedFormat?.let { format ->
+                                        "${LibraryShelfPolicy.formatLabel(format)} · ${displayedBooks.size} 本"
+                                    } ?: "${displayedBooks.size} 本",
                                     modifier = Modifier
                                         .animateItem(fadeInSpec = itemFade, placementSpec = itemPlacement, fadeOutSpec = itemFade)
-                                        // iOS: 24 between rows, outside the tile's own reveal.
-                                        .padding(bottom = JerreaderSpacing.xl)
-                                        .libraryShelfReveal(order = index + 4, isEnabled = isShelfRevealOpen),
-                                    coverContent = coverContent,
-                                    onRegenerateComic = onRegenerateComic
-                                        ?.takeIf { canRegenerateComic(book) }
-                                        ?.let { regenerate -> { regenerate(book.id) } }
-                                )
+                                        .then(sectionEnter)
+                                        .libraryShelfReveal(order = 3, isEnabled = isShelfRevealOpen)
+                                        .padding(top = headerTop)
+                                ) {
+                                    LibrarySortCapsule(selected = sortOrder, onSelect = { setSortOrder(shelfKind, it) })
+                                }
+                            }
+                            if (categories.isNotEmpty()) {
+                                item(key = "$section:folders", span = { GridItemSpan(maxLineSpan) }, contentType = "folders") {
+                                    LibraryFolderChips(
+                                        categories = categories,
+                                        books = sectionBooks,
+                                        selectedCategory = selectedCategory,
+                                        onSelect = { setCategory(shelfKind, it) },
+                                        modifier = Modifier
+                                            .animateItem(fadeInSpec = itemFade, placementSpec = itemPlacement, fadeOutSpec = itemFade)
+                                            .then(sectionEnter)
+                                            .libraryShelfReveal(order = 3, isEnabled = isShelfRevealOpen)
+                                            .padding(top = JerreaderSpacing.sm),
+                                        allTitle = shelfKind.allFolderTitle
+                                    )
+                                }
+                            }
+                            searchHint?.let { hint ->
+                                item(key = "$section:hint", span = { GridItemSpan(maxLineSpan) }, contentType = "hint") {
+                                    LibraryShelfSearchHintButton(
+                                        text = hint,
+                                        onClick = switchToOtherShelf,
+                                        modifier = Modifier
+                                            .animateItem(fadeInSpec = itemFade, placementSpec = itemPlacement, fadeOutSpec = itemFade)
+                                            .then(sectionEnter)
+                                            .padding(top = JerreaderSpacing.sm)
+                                    )
+                                }
+                            }
+                            if (displayedBooks.isEmpty()) {
+                                item(key = "$section:no-match", span = { GridItemSpan(maxLineSpan) }, contentType = "no-match") {
+                                    LibraryNoMatchView(
+                                        modifier = Modifier
+                                            .animateItem(fadeInSpec = itemFade, placementSpec = itemPlacement, fadeOutSpec = itemFade)
+                                            .then(sectionEnter)
+                                            .padding(top = JerreaderSpacing.sm),
+                                        title = shelfKind.noMatchTitle
+                                    )
+                                }
+                            } else {
+                                item(key = "$section:grid-top", span = { GridItemSpan(maxLineSpan) }, contentType = "grid-top") {
+                                    Spacer(
+                                        Modifier
+                                            .animateItem(fadeInSpec = null, placementSpec = itemPlacement, fadeOutSpec = null)
+                                            .height(JerreaderSpacing.md)
+                                    )
+                                }
+                                itemsIndexed(
+                                    displayedBooks,
+                                    key = { _, book -> book.id },
+                                    contentType = { _, _ -> "book" }
+                                ) { index, book ->
+                                    LibraryBookTile(
+                                        book = book,
+                                        onOpen = { coverBounds -> openBook(book.id, coverBounds) },
+                                        onEdit = { editingBook = book },
+                                        onChangeCover = { onChangeCover(book.id) },
+                                        onDelete = { pendingDeletion = book },
+                                        modifier = Modifier
+                                            .animateItem(fadeInSpec = itemFade, placementSpec = itemPlacement, fadeOutSpec = itemFade)
+                                            .then(sectionEnter)
+                                            // iOS: 24 between rows, outside the tile's own reveal.
+                                            .padding(bottom = JerreaderSpacing.xl)
+                                            .libraryShelfReveal(order = index + 4, isEnabled = isShelfRevealOpen),
+                                        coverContent = coverContent,
+                                        onRegenerateComic = onRegenerateComic
+                                            ?.takeIf { canRegenerateComic(book) }
+                                            ?.let { regenerate -> { regenerate(book.id) } }
+                                    )
+                                }
                             }
                         }
                     }
@@ -487,16 +699,26 @@ fun JerreaderLibraryApp(
                     delay(MESSAGE_DISPLAY_MILLIS)
                     onDismissMessage()
                 }
-                Card(
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.inverseSurface
-                    )
-                ) {
-                    Text(
-                        text = message,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                        color = MaterialTheme.colorScheme.inverseOnSurface
+            }
+            // The shelf's messages as iOS shows its notices (2.5.0): a paper
+            // capsule at the bottom that rises in and fades.
+            AnimatedContent(
+                targetState = state.message,
+                modifier = Modifier.align(Alignment.BottomCenter),
+                transitionSpec = {
+                    (fadeIn(JerreaderMotion.stateChange()) + slideInVertically(JerreaderMotion.stateChange()) { it }) togetherWith
+                        (fadeOut(JerreaderMotion.stateChange()) + slideOutVertically(JerreaderMotion.stateChange()) { it })
+                },
+                contentAlignment = Alignment.BottomCenter,
+                label = "shelfMessage"
+            ) { shown ->
+                if (shown != null) {
+                    ReaderCardToast(
+                        text = shown,
+                        modifier = Modifier
+                            .padding(horizontal = JerreaderSpacing.xl)
+                            .padding(bottom = JerreaderSpacing.md)
+                            .testTag("library-toast")
                     )
                 }
             }
@@ -541,19 +763,21 @@ fun JerreaderLibraryApp(
     }
     if (isShowingImportOptions) {
         BookImportOptionsSheet(
+            shelf = shelfKind,
             isImporting = state.isImporting,
             onDismiss = { isShowingImportOptions = false },
-            onChooseFile = { mimeTypes, asComic ->
+            onChooseFile = { mimeTypes, request ->
                 // The system picker covers the app anyway; iOS also closes this
                 // sheet once its picker returns, picked or cancelled.
                 isShowingImportOptions = false
-                onImport(mimeTypes, asComic)
+                onImport(mimeTypes, request)
             }
         )
     }
     if (isBatchEditing) {
         BatchBookEditDialog(
-            books = state.books,
+            kind = shelfKind,
+            books = sectionBooks,
             onDismiss = { isBatchEditing = false },
             onApply = { selectedIds, category, series, language, tags ->
                 onBatchUpdateBooks(selectedIds, category, series, language, tags)
@@ -609,6 +833,22 @@ private fun LibrarySearchField(value: String, onValueChange: (String) -> Unit) {
             ) { JerreaderGlyph(JerreaderIcon.CLOSE, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(16.dp)) }
         }
     }
+}
+
+/**
+ * A group's small title in the shelf's ⋯ menu (文件夹, 格式, 排序方式): a
+ * heading, not a greyed-out item.
+ */
+@Composable
+private fun LibraryMenuHeading(title: String) {
+    Text(
+        title,
+        style = MaterialTheme.typography.labelMedium,
+        color = jerreaderPalette.secondaryText,
+        modifier = Modifier
+            .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 4.dp)
+            .semantics { heading() }
+    )
 }
 
 private const val MESSAGE_DISPLAY_MILLIS = 3_000L
@@ -738,6 +978,8 @@ private fun BookEditDialog(
 
 @Composable
 private fun BatchBookEditDialog(
+    /** The section on show (2.5.0): only its books are listed and changed. */
+    kind: LibraryShelfKind,
     books: List<LibraryBook>,
     onDismiss: () -> Unit,
     onApply: (Set<String>, String, String, String, List<String>) -> Unit
@@ -752,6 +994,7 @@ private fun BatchBookEditDialog(
         title = { Text("批量整理") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(kind.batchSelectionTitle, style = MaterialTheme.typography.titleSmall)
                 Text("已选择 ${selected.size} 本")
                 LazyColumn(modifier = Modifier.heightIn(max = 260.dp)) {
                     lazyItems(books, key = LibraryBook::id) { book ->

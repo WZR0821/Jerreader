@@ -43,20 +43,7 @@ class ImmutablePublicationStore(
         maximumBytes: (BookFormat) -> Long = { Long.MAX_VALUE },
         checkCancelled: () -> Unit = {}
     ): StagedPublication {
-        var displayName = sourceDisplayName(source)
-        if (BookFormat.fromFileName(displayName) == null) {
-            val inferredExtension = when (context.contentResolver.getType(source)) {
-                "application/epub+zip" -> "epub"
-                "application/pdf" -> "pdf"
-                "application/vnd.openxmlformats-officedocument.wordprocessingml.document" -> "docx"
-                "text/plain" -> "txt"
-                "application/vnd.amazon.mobi8-ebook" -> "azw3"
-                "application/x-mobipocket-ebook" -> "mobi"
-                "application/vnd.comicbook+zip", "application/x-cbz" -> "cbz"
-                else -> null
-            }
-            if (inferredExtension != null) displayName = "$displayName.$inferredExtension"
-        }
+        val displayName = resolvedDisplayName(source)
         val format = requireNotNull(BookFormat.fromFileName(displayName)) {
             "仅支持 EPUB、PDF、DOCX、TXT 和 AZW3、MOBI、CBZ 漫画。"
         }
@@ -311,6 +298,29 @@ class ImmutablePublicationStore(
             ?.filter(File::isDirectory)
             ?.filter { now - it.lastModified() >= ABANDONED_DELETION_MIN_AGE_MILLIS }
             ?.forEach { it.deleteRecursively() }
+    }
+
+    /**
+     * The picked file's name as the import goes by it: the provider's display
+     * name, with an extension inferred from its MIME type when the name has
+     * none Jerreader knows. Only asks the provider; the file is not opened.
+     * The shelf checks it against the format chosen in the import sheet
+     * (2.5.0) before anything is copied.
+     */
+    fun resolvedDisplayName(source: Uri): String {
+        val displayName = sourceDisplayName(source)
+        if (BookFormat.fromFileName(displayName) != null) return displayName
+        val inferredExtension = when (context.contentResolver.getType(source)) {
+            "application/epub+zip" -> "epub"
+            "application/pdf" -> "pdf"
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document" -> "docx"
+            "text/plain" -> "txt"
+            "application/vnd.amazon.mobi8-ebook" -> "azw3"
+            "application/x-mobipocket-ebook" -> "mobi"
+            "application/vnd.comicbook+zip", "application/x-cbz" -> "cbz"
+            else -> null
+        }
+        return if (inferredExtension != null) "$displayName.$inferredExtension" else displayName
     }
 
     private fun sourceSize(source: Uri): Long? = runCatching {

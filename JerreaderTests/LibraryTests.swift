@@ -795,19 +795,27 @@ final class LibraryTests: XCTestCase {
     }
 
     func testExternalRubyEPUBRecoversBaseSelectionInHorizontalAndVerticalModes() async throws {
-        let resourceName = ProcessInfo.processInfo.environment[
-            "JERREADER_RUBY_EPUB_RESOURCE"
-        ] ?? (Bundle.main.url(
-            forResource: "RealRubyBook",
-            withExtension: "epub"
-        ) == nil ? nil : "RealRubyBook")
-        guard let resourceName else {
-            throw XCTSkip("Set JERREADER_RUBY_EPUB_RESOURCE for a real EPUB check")
+        // A real book from outside the repository: a path the simulator can
+        // read (JERREADER_RUBY_EPUB_PATH, 2.5.0), or one copied into the test
+        // host as a resource.
+        let sourceURL: URL
+        if let path = ProcessInfo.processInfo.environment["JERREADER_RUBY_EPUB_PATH"], !path.isEmpty {
+            sourceURL = URL(fileURLWithPath: path)
+        } else {
+            let resourceName = ProcessInfo.processInfo.environment[
+                "JERREADER_RUBY_EPUB_RESOURCE"
+            ] ?? (Bundle.main.url(
+                forResource: "RealRubyBook",
+                withExtension: "epub"
+            ) == nil ? nil : "RealRubyBook")
+            guard let resourceName else {
+                throw XCTSkip("Set JERREADER_RUBY_EPUB_PATH or JERREADER_RUBY_EPUB_RESOURCE for a real EPUB check")
+            }
+            sourceURL = try XCTUnwrap(
+                Bundle.main.url(forResource: resourceName, withExtension: "epub"),
+                "The requested real EPUB fixture is not present in the test host"
+            )
         }
-        let sourceURL = try XCTUnwrap(
-            Bundle.main.url(forResource: resourceName, withExtension: "epub"),
-            "The requested real EPUB fixture is not present in the test host"
-        )
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -827,8 +835,19 @@ final class LibraryTests: XCTestCase {
         let publication = try await EPUBPublicationService(rootDirectoryURL: root)
             .open(book: book)
         defer { publication.close() }
+        // The original fixture names its ruby chapter part0005; the 2.5.0
+        // verification copy of the same novel names chapters p-00N, and p-001
+        // opens with a mono ruby (base, rt, base, rt) on its first screen.
+        let chapterKeys = [
+            ProcessInfo.processInfo.environment["JERREADER_RUBY_EPUB_CHAPTER"],
+            "part0005",
+            "p-001",
+            "p-005"
+        ].compactMap { $0 }.filter { !$0.isEmpty }
         let rubyChapter = try XCTUnwrap(
-            publication.readingOrder.first(where: { $0.href.contains("part0005") }),
+            chapterKeys.lazy.compactMap { key in
+                publication.readingOrder.first(where: { $0.href.contains(key) })
+            }.first,
             "The supplied verification book no longer contains the expected ruby chapter"
         )
         let rubyHref = try XCTUnwrap(
@@ -902,49 +921,75 @@ final class LibraryTests: XCTestCase {
             "Readium did not render the real ruby chapter with selection bridge v3"
         )
 
+        // The selection geometry only keeps boxes inside the viewport, and a
+        // paginated chapter does not bring a later page in for scrollIntoView,
+        // so the fixture picks a ruby the reader actually shows. A mono ruby
+        // (base, rt, base, rt) is preferred: it exercises the paired-reading path.
+        let rubyHelpers = """
+        const jerreaderTestPickRuby = () => {
+          const onScreen = (element) => Array.from(element.getClientRects()).some((rect) =>
+            rect.width > 1 && rect.height > 1 &&
+            rect.left >= 0 && rect.top >= 0 &&
+            rect.right <= window.innerWidth && rect.bottom <= window.innerHeight
+          );
+          const readings = (candidate) =>
+            Array.from(candidate.children).filter((child) => child.matches('rt')).length;
+          const rubies = Array.from(document.querySelectorAll('ruby'));
+          return rubies.find((candidate) => readings(candidate) > 1 && onScreen(candidate)) ||
+            rubies.find((candidate) => readings(candidate) > 0 && onScreen(candidate)) ||
+            null;
+        };
+        // The v3 policy leaves no reading text to select. Selecting the base
+        // segment in front of the first annotation is the closest physical
+        // analogue of a long press on that kanji group.
+        const jerreaderTestSelectRubyBase = (ruby) => {
+          const reading = Array.from(ruby.children).find((child) => child.matches('rt'));
+          const children = Array.from(ruby.childNodes);
+          const directReading = children.find(
+            (child) => child === reading || child.contains?.(reading)
+          );
+          const readingIndex = children.indexOf(directReading);
+          let segmentStart = 0;
+          for (let index = readingIndex - 1; index >= 0; index -= 1) {
+            const child = children[index];
+            const element = child.nodeType === Node.ELEMENT_NODE ? child : null;
+            if (element?.matches?.('rt,rp') || element?.querySelector?.('rt,rp')) {
+              segmentStart = index + 1;
+              break;
+            }
+          }
+          const expectedBase = children
+            .slice(segmentStart, readingIndex)
+            .map((child) => {
+              const clone = child.cloneNode(true);
+              if (clone.querySelectorAll) {
+                clone.querySelectorAll('rt,rp').forEach((node) => node.remove());
+              }
+              return clone.textContent || '';
+            })
+            .join('');
+          const range = document.createRange();
+          range.setStart(ruby, segmentStart);
+          range.setEnd(ruby, readingIndex);
+          const selection = getSelection();
+          selection.removeAllRanges();
+          selection.addRange(range);
+          return { reading, range, selection, expectedBase };
+        };
+        const jerreaderTestRubyGeometry = (ruby) => {
+          const rect = ruby?.getBoundingClientRect?.();
+          return rect ? [rect.left, rect.top, rect.width, rect.height].map(Math.round).join(',') +
+            ' viewport=' + window.innerWidth + 'x' + window.innerHeight +
+            ' scroll=' + Math.round(window.scrollX) + ',' + Math.round(window.scrollY) : 'none';
+        };
+        """
         let fixtureRaw = try await webView.evaluateJavaScript(
             """
             (() => {
-              const ruby = Array.from(document.querySelectorAll('ruby')).find((candidate) =>
-                Array.from(candidate.children).filter((child) => child.matches('rt')).length > 1
-              );
+              \(rubyHelpers)
+              const ruby = jerreaderTestPickRuby();
               if (!ruby) return null;
-              const reading = Array.from(ruby.children).find((child) => child.matches('rt'));
-
-              const children = Array.from(ruby.childNodes);
-              const directReading = children.find(
-                (child) => child === reading || child.contains?.(reading)
-              );
-              const readingIndex = children.indexOf(directReading);
-              let segmentStart = 0;
-              for (let index = readingIndex - 1; index >= 0; index -= 1) {
-                const child = children[index];
-                const element = child.nodeType === Node.ELEMENT_NODE ? child : null;
-                if (element?.matches?.('rt,rp') || element?.querySelector?.('rt,rp')) {
-                  segmentStart = index + 1;
-                  break;
-                }
-              }
-              const expectedBase = children
-                .slice(segmentStart, readingIndex)
-                .map((child) => {
-                  const clone = child.cloneNode(true);
-                  if (clone.querySelectorAll) {
-                    clone.querySelectorAll('rt,rp').forEach((node) => node.remove());
-                  }
-                  return clone.textContent || '';
-                })
-                .join('');
-              // The v3 policy leaves no reading text to select. Selecting the
-              // base segment in front of the first annotation is the closest
-              // physical analogue of a long press on that kanji group.
-              const range = document.createRange();
-              range.setStart(ruby, segmentStart);
-              range.setEnd(ruby, readingIndex);
-              const selection = getSelection();
-              selection.removeAllRanges();
-              selection.addRange(range);
-              ruby.scrollIntoView({ block: 'center', inline: 'center' });
+              const { reading, range, selection, expectedBase } = jerreaderTestSelectRubyBase(ruby);
 
               const style = getComputedStyle(reading);
               const rect = reading.getBoundingClientRect();
@@ -952,12 +997,9 @@ final class LibraryTests: XCTestCase {
                 rect.left + rect.width / 2,
                 rect.top + rect.height / 2
               );
-              globalThis.__jerreaderRealRubyRuby = ruby;
-              globalThis.__jerreaderRealRubySegmentStart = segmentStart;
-              globalThis.__jerreaderRealRubySegmentEnd = readingIndex;
-              globalThis.__jerreaderRealRubyExpectedBase = expectedBase;
               return {
                 expectedBase,
+                geometry: jerreaderTestRubyGeometry(ruby),
                 rawRange: range.toString(),
                 selectionText: selection.toString(),
                 readingDetached: reading.firstChild === null &&
@@ -970,7 +1012,10 @@ final class LibraryTests: XCTestCase {
             })()
             """
         )
-        let fixture = try XCTUnwrap(fixtureRaw as? [String: Any])
+        let fixture = try XCTUnwrap(
+            fixtureRaw as? [String: Any],
+            "The first screen of the real ruby chapter shows no ruby"
+        )
         let expectedBase = TranslationCacheStore.normalizedText(
             try XCTUnwrap(fixture["expectedBase"] as? String)
         )
@@ -1006,7 +1051,8 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(horizontal["recoveredFromRuby"] as? Bool, false)
         XCTAssertGreaterThan(
             (horizontal["rectCount"] as? NSNumber)?.intValue ?? 0,
-            0
+            0,
+            "ruby=\(fixture["geometry"] as? String ?? "?")"
         )
 
         let bridge = EPUBSelectionBridge()
@@ -1038,26 +1084,42 @@ final class LibraryTests: XCTestCase {
         horizontalAttachment.lifetime = .keepAlways
         add(horizontalAttachment)
 
-        _ = try await webView.evaluateJavaScript(
+        // Vertical text lays the chapter out anew, so the ruby on screen may
+        // be a different one: pick again rather than reuse the horizontal one.
+        let verticalFixtureRaw = try await webView.evaluateJavaScript(
             """
             (() => {
-              document.documentElement.style.writingMode = 'vertical-rl';
-              document.documentElement.style.textOrientation = 'mixed';
-              const ruby = globalThis.__jerreaderRealRubyRuby;
-              const range = document.createRange();
-              range.setStart(ruby, globalThis.__jerreaderRealRubySegmentStart);
-              range.setEnd(ruby, globalThis.__jerreaderRealRubySegmentEnd);
-              const selection = getSelection();
-              selection.removeAllRanges();
-              selection.addRange(range);
-              ruby.scrollIntoView({
-                block: 'center',
-                inline: 'center'
-              });
-              return getComputedStyle(document.documentElement).writingMode;
+              // ReadiumCSS sets the writing mode with !important; only an
+              // inline !important wins over it (a plain inline value left
+              // this half horizontal before 2.5.0, unnoticed).
+              const root = document.documentElement.style;
+              root.setProperty('writing-mode', 'vertical-rl', 'important');
+              root.setProperty('-webkit-writing-mode', 'vertical-rl', 'important');
+              root.setProperty('text-orientation', 'mixed', 'important');
+              void document.documentElement.offsetHeight;
+              \(rubyHelpers)
+              const ruby = jerreaderTestPickRuby();
+              if (!ruby) {
+                return { writingMode: getComputedStyle(document.documentElement).writingMode };
+              }
+              const { expectedBase } = jerreaderTestSelectRubyBase(ruby);
+              return {
+                writingMode: getComputedStyle(document.documentElement).writingMode,
+                expectedBase,
+                geometry: jerreaderTestRubyGeometry(ruby)
+              };
             })()
             """
         )
+        let verticalFixture = try XCTUnwrap(verticalFixtureRaw as? [String: Any])
+        XCTAssertEqual(verticalFixture["writingMode"] as? String, "vertical-rl")
+        let verticalExpectedBase = TranslationCacheStore.normalizedText(
+            try XCTUnwrap(
+                verticalFixture["expectedBase"] as? String,
+                "The vertical layout shows no ruby on its first screen"
+            )
+        )
+        XCTAssertFalse(verticalExpectedBase.isEmpty)
         try await Task.sleep(for: .milliseconds(80))
         let verticalRaw = try await webView.evaluateJavaScript(
             EPUBReaderViewController.nativeSelectionSnapshotScript
@@ -1067,12 +1129,13 @@ final class LibraryTests: XCTestCase {
             TranslationCacheStore.normalizedText(
                 vertical["normalizedText"] as? String ?? ""
             ),
-            expectedBase
+            verticalExpectedBase
         )
         XCTAssertEqual(vertical["recoveredFromRuby"] as? Bool, false)
         XCTAssertGreaterThan(
             (vertical["rectCount"] as? NSNumber)?.intValue ?? 0,
-            0
+            0,
+            "ruby=\(verticalFixture["geometry"] as? String ?? "?")"
         )
         let verticalSnapshot = try XCTUnwrap(
             EPUBSelectionSnapshot(javaScriptValue: verticalRaw)
@@ -2780,6 +2843,416 @@ final class ComicEPUBImportTests: XCTestCase {
         XCTAssertEqual(book.localFileName, old.localFileName)
         let staging = try LibraryPaths.stagingDirectory(rootDirectoryURL: root)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: staging.path), [])
+    }
+}
+
+// MARK: - Shelf sections (2.5.0)
+
+/// The cases of shared/parity/library_shelf.json; Android's
+/// LibraryShelfParityTest (shared androidHostTest) runs the same file.
+private struct LibraryShelfFixture: Decodable {
+    struct ShelfKindCase: Decodable {
+        let sourceFormat: String
+        let kind: String
+    }
+
+    struct StorageCase: Decodable {
+        let raw: String?
+        let kind: String
+    }
+
+    struct Copy: Decodable {
+        let title: String
+        let allItemsTitle: String
+        let allFolderTitle: String
+        let noMatchTitle: String
+        let importTitle: String
+        let batchTitle: String
+        let batchSelectionTitle: String
+        let emptyTitle: String
+        let emptyMessage: String
+    }
+
+    struct AsComicCase: Decodable {
+        let shelf: String
+        let asComic: Bool
+    }
+
+    struct FileCheck: Decodable {
+        let shelf: String
+        let choice: String
+        let fileName: String
+        let accepted: Bool
+        let message: String?
+    }
+
+    struct FormatKeyCase: Decodable {
+        let sourceFormat: String
+        let fileName: String
+        let key: String
+        let label: String
+    }
+
+    struct FormatOptionsCase: Decodable {
+        let keys: [String]
+        let options: [String]
+    }
+
+    struct SearchHintCase: Decodable {
+        let shelf: String
+        let currentCount: Int
+        let otherCount: Int
+        let hint: String?
+    }
+
+    struct LandingCase: Decodable {
+        let shelf: String
+        let chosenAsComic: Bool
+        let fileName: String
+        let importedSourceFormat: String
+        let landsOn: String
+        let notice: String?
+    }
+
+    struct MoveCase: Decodable {
+        let from: String
+        let to: String
+        let notice: String?
+    }
+
+    let shelfKinds: [ShelfKindCase]
+    let storage: [StorageCase]
+    let copy: [String: Copy]
+    let importChoices: [String: [String]]
+    let importsAsComic: [AsComicCase]
+    let fileChecks: [FileCheck]
+    let formatKeys: [FormatKeyCase]
+    let formatOptions: [FormatOptionsCase]
+    let searchHints: [SearchHintCase]
+    let importLanding: [LandingCase]
+    let moveNotices: [MoveCase]
+}
+
+/// 书籍｜漫画 (2.5.0): the rules both apps share, and the PDF paths the
+/// sections add still leaving every book file as it was.
+@MainActor
+final class LibraryShelfParityTests: XCTestCase {
+    private func fixture() throws -> LibraryShelfFixture {
+        let url = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("shared/parity/library_shelf.json")
+        return try JSONDecoder().decode(LibraryShelfFixture.self, from: Data(contentsOf: url))
+    }
+
+    private func kind(_ raw: String) throws -> LibraryShelfKind {
+        try XCTUnwrap(LibraryShelfKind(rawValue: raw), raw)
+    }
+
+    private func choice(_ raw: String) throws -> LibraryImportChoice {
+        try XCTUnwrap(LibraryImportChoice(rawValue: raw), raw)
+    }
+
+    // MARK: Rules shared with Android
+
+    func testSectionsFollowTheSourceFormatAsOnAndroid() throws {
+        let fixture = try fixture()
+        XCTAssertGreaterThanOrEqual(fixture.shelfKinds.count, 8)
+        for item in fixture.shelfKinds {
+            XCTAssertEqual(
+                LibraryShelfKind(sourceFormat: item.sourceFormat).rawValue,
+                item.kind,
+                "sourceFormat \(item.sourceFormat)"
+            )
+        }
+        XCTAssertEqual(LibraryShelfKind.storageKey, "library.shelfKind")
+        for item in fixture.storage {
+            XCTAssertEqual(
+                LibraryShelfKind(storageValue: item.raw).rawValue,
+                item.kind,
+                "stored \(item.raw ?? "nil")"
+            )
+        }
+    }
+
+    func testSectionCopyMatchesAndroid() throws {
+        let fixture = try fixture()
+        for kind in LibraryShelfKind.allCases {
+            let copy = try XCTUnwrap(fixture.copy[kind.rawValue], kind.rawValue)
+            XCTAssertEqual(kind.title, copy.title)
+            XCTAssertEqual(kind.allItemsTitle, copy.allItemsTitle)
+            XCTAssertEqual(kind.allFolderTitle, copy.allFolderTitle)
+            XCTAssertEqual(kind.noMatchTitle, copy.noMatchTitle)
+            XCTAssertEqual(kind.importTitle, copy.importTitle)
+            XCTAssertEqual(kind.batchTitle, copy.batchTitle)
+            XCTAssertEqual(kind.batchSelectionTitle, copy.batchSelectionTitle)
+            XCTAssertEqual(kind.emptyTitle, copy.emptyTitle)
+            XCTAssertEqual(kind.emptyMessage, copy.emptyMessage)
+            XCTAssertEqual(kind.identifier, "library.shelfKind.\(kind.rawValue)")
+        }
+    }
+
+    func testImportChoicesAndTheFileNameCheckMatchAndroid() throws {
+        let fixture = try fixture()
+        for (rawShelf, expected) in fixture.importChoices {
+            let shelf = try kind(rawShelf)
+            XCTAssertEqual(LibraryShelfPolicy.importChoices(for: shelf).map(\.rawValue), expected, rawShelf)
+        }
+        for item in fixture.importsAsComic {
+            XCTAssertEqual(LibraryShelfPolicy.importsAsComic(on: try kind(item.shelf)), item.asComic, item.shelf)
+        }
+        XCTAssertGreaterThanOrEqual(fixture.fileChecks.count, 20)
+        for check in fixture.fileChecks {
+            let shelf = try kind(check.shelf)
+            let picked = try choice(check.choice)
+            let label = "\(check.shelf) \(check.choice) \(check.fileName)"
+            XCTAssertEqual(
+                LibraryShelfPolicy.accepts(fileName: check.fileName, choice: picked, on: shelf),
+                check.accepted,
+                label
+            )
+            if let message = check.message {
+                XCTAssertEqual(LibraryShelfPolicy.wrongFileMessage(picked, on: shelf), message, label)
+            }
+        }
+    }
+
+    func testFormatFilterMatchesAndroid() throws {
+        let fixture = try fixture()
+        for item in fixture.formatKeys {
+            let key = LibraryShelfPolicy.formatKey(sourceFormat: item.sourceFormat, libraryFileName: item.fileName)
+            XCTAssertEqual(key, item.key, "\(item.sourceFormat) \(item.fileName)")
+            XCTAssertEqual(LibraryShelfPolicy.formatLabel(key), item.label, key)
+        }
+        for item in fixture.formatOptions {
+            XCTAssertEqual(LibraryShelfPolicy.formatOptions(item.keys), item.options, "\(item.keys)")
+        }
+    }
+
+    func testSearchHintsLandingAndNoticesMatchAndroid() throws {
+        let fixture = try fixture()
+        for item in fixture.searchHints {
+            XCTAssertEqual(
+                LibraryShelfPolicy.searchHint(
+                    on: try kind(item.shelf),
+                    currentCount: item.currentCount,
+                    otherCount: item.otherCount
+                ),
+                item.hint,
+                "\(item.shelf) \(item.currentCount)/\(item.otherCount)"
+            )
+        }
+        for item in fixture.importLanding {
+            let label = "\(item.shelf) \(item.fileName) → \(item.importedSourceFormat)"
+            XCTAssertEqual(
+                LibraryShelfKind(sourceFormat: item.importedSourceFormat).rawValue,
+                item.landsOn,
+                label
+            )
+            XCTAssertEqual(
+                LibraryShelfPolicy.importNotice(
+                    shelfAtImport: try kind(item.shelf),
+                    chosenAsComic: item.chosenAsComic,
+                    sourceFileName: item.fileName,
+                    importedSourceFormat: item.importedSourceFormat
+                ),
+                item.notice,
+                label
+            )
+        }
+        for item in fixture.moveNotices {
+            XCTAssertEqual(
+                LibraryShelfPolicy.moveNotice(from: item.from, to: item.to),
+                item.notice,
+                "\(item.from) → \(item.to)"
+            )
+        }
+    }
+
+    // MARK: Books are read-only inputs
+
+    /// A text PDF imported on 书籍, opened in the PDF reader and closed.
+    func testTextPDFImportOpenAndCloseKeepSourceAndCopyUnchangedToTheNanosecond() async throws {
+        let root = try makeComicTestRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("text.pdf")
+        try writeShelfTestPDF(to: source)
+        try setComicTestModificationTime(source, seconds: 1_700_000_000, nanoseconds: 123_456_789)
+        let sourceBefore = try comicTestSnapshot(source)
+
+        let imported = try await EPUBImportService(rootDirectoryURL: root).importBook(
+            from: source,
+            existingFingerprints: [],
+            asComic: LibraryShelfPolicy.importsAsComic(on: .books)
+        )
+        XCTAssertEqual(imported.sourceFormat, .pdf)
+        XCTAssertEqual(LibraryShelfKind(sourceFormat: imported.sourceFormat.rawValue), .books)
+        XCTAssertEqual(try comicTestSnapshot(source), sourceBefore)
+
+        let copy = try LibraryPaths.bookURL(fileName: imported.localFileName, rootDirectoryURL: root)
+        try setComicTestModificationTime(copy, seconds: 1_700_000_100, nanoseconds: 987_654_321)
+        let copyBefore = try comicTestSnapshot(copy)
+
+        try await openAndCloseInPDFReader(shelfTestRecord(imported), root: root)
+
+        XCTAssertEqual(try comicTestSnapshot(source), sourceBefore)
+        XCTAssertEqual(try comicTestSnapshot(copy), copyBefore)
+    }
+
+    /// A PDF imported on 漫画 (read as a comic), its pages drawn as the comic
+    /// reader draws them, then closed.
+    func testComicPDFImportOpenAndCloseKeepSourceAndCopyUnchangedToTheNanosecond() async throws {
+        let root = try makeComicTestRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("scan.pdf")
+        try writeShelfTestPDF(to: source)
+        try setComicTestModificationTime(source, seconds: 1_700_000_200, nanoseconds: 222_333_444)
+        let sourceBefore = try comicTestSnapshot(source)
+
+        let imported = try await EPUBImportService(rootDirectoryURL: root).importBook(
+            from: source,
+            existingFingerprints: [],
+            asComic: LibraryShelfPolicy.importsAsComic(on: .comics)
+        )
+        XCTAssertEqual(imported.sourceFormat, .comic)
+        XCTAssertEqual(LibraryShelfKind(sourceFormat: imported.sourceFormat.rawValue), .comics)
+        XCTAssertTrue(imported.localFileName.hasSuffix(".pdf"))
+        XCTAssertEqual(try comicTestSnapshot(source), sourceBefore)
+
+        let copy = try LibraryPaths.bookURL(fileName: imported.localFileName, rootDirectoryURL: root)
+        try setComicTestModificationTime(copy, seconds: 1_700_000_300, nanoseconds: 555_666_777)
+        let copyBefore = try comicTestSnapshot(copy)
+
+        try await openAndCloseAsComic(shelfTestRecord(imported), root: root)
+
+        XCTAssertEqual(try comicTestSnapshot(source), sourceBefore)
+        XCTAssertEqual(try comicTestSnapshot(copy), copyBefore)
+    }
+
+    /// 按漫画阅读 switched on and off again: only the record changes; the
+    /// PDF opens both ways and stays exactly as it was.
+    func testPDFSwitchedToComicAndBackOpensBothWaysWithTheCopyUnchangedToTheNanosecond() async throws {
+        let root = try makeComicTestRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("switch.pdf")
+        try writeShelfTestPDF(to: source)
+
+        let imported = try await EPUBImportService(rootDirectoryURL: root)
+            .importBook(from: source, existingFingerprints: [])
+        let record = shelfTestRecord(imported)
+        let fileName = record.localFileName
+        let copy = try LibraryPaths.bookURL(fileName: fileName, rootDirectoryURL: root)
+        try setComicTestModificationTime(copy, seconds: 1_700_000_400, nanoseconds: 13_579_246)
+        let copyBefore = try comicTestSnapshot(copy)
+
+        try await openAndCloseInPDFReader(record, root: root)
+        XCTAssertEqual(try comicTestSnapshot(copy), copyBefore)
+
+        // 按漫画阅读 on: the book moves to 漫画.
+        let beforeComic = record.sourceFormat
+        record.format = .comic
+        XCTAssertEqual(LibraryShelfKind(sourceFormat: record.sourceFormat), .comics)
+        XCTAssertEqual(LibraryShelfPolicy.moveNotice(from: beforeComic, to: record.sourceFormat), "已移到漫画")
+        XCTAssertEqual(record.localFileName, fileName)
+        try await openAndCloseAsComic(record, root: root)
+        XCTAssertEqual(try comicTestSnapshot(copy), copyBefore)
+
+        // And off again: back to 书籍.
+        let beforeBook = record.sourceFormat
+        record.format = .pdf
+        XCTAssertEqual(LibraryShelfKind(sourceFormat: record.sourceFormat), .books)
+        XCTAssertEqual(LibraryShelfPolicy.moveNotice(from: beforeBook, to: record.sourceFormat), "已移到书籍")
+        XCTAssertEqual(record.localFileName, fileName)
+        try await openAndCloseInPDFReader(record, root: root)
+        XCTAssertEqual(try comicTestSnapshot(copy), copyBefore)
+    }
+
+    // MARK: Helpers
+
+    private func writeShelfTestPDF(to url: URL) throws {
+        try UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 320, height: 480)).pdfData { context in
+            for index in 1 ... 2 {
+                context.beginPage()
+                NSString(string: "Shelf test page \(index)")
+                    .draw(at: CGPoint(x: 24, y: 44), withAttributes: [
+                        .font: UIFont.systemFont(ofSize: 20),
+                    ])
+            }
+        }.write(to: url)
+    }
+
+    private func shelfTestRecord(_ imported: ImportedBook) -> BookRecord {
+        BookRecord(
+            title: imported.title,
+            author: imported.author,
+            language: imported.language,
+            sourceFormat: imported.sourceFormat.rawValue,
+            localFileName: imported.localFileName,
+            coverFileName: imported.coverFileName,
+            fileFingerprint: imported.fileFingerprint
+        )
+    }
+
+    /// What the PDF reader does: open the publication, show it, close.
+    private func openAndCloseInPDFReader(
+        _ record: BookRecord,
+        root: URL,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async throws {
+        let service = EPUBPublicationService(rootDirectoryURL: root)
+        let publication = try await service.open(book: record)
+        var controller: PDFReaderViewController? = try PDFReaderViewController(
+            publication: publication,
+            initialLocation: nil,
+            theme: .coolGray,
+            bookLanguage: nil
+        )
+        controller?.loadViewIfNeeded()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+
+        var pageCount = 0
+        for _ in 0 ..< 80 {
+            pageCount = controller?.view.flatMap(firstPDFView)?.document?.pageCount ?? 0
+            if pageCount > 0 {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(pageCount, 2, "PDF reader pages", file: file, line: line)
+
+        window.rootViewController = nil
+        window.isHidden = true
+        controller = nil
+        service.reassertBookFileMetadata()
+        publication.close()
+        service.finishBookFileAccess()
+    }
+
+    /// What the comic reader does with a PDF: open the publication, draw
+    /// every page from the library copy, close.
+    private func openAndCloseAsComic(
+        _ record: BookRecord,
+        root: URL,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async throws {
+        let service = EPUBPublicationService(rootDirectoryURL: root)
+        let publication = try await service.open(book: record)
+        XCTAssertEqual(publication.readingOrder.count, 1, file: file, line: line)
+        let url = try LibraryPaths.bookURL(fileName: record.localFileName, rootDirectoryURL: root)
+        let document = try XCTUnwrap(CGPDFDocument(url as CFURL), file: file, line: line)
+        let source = ComicPDFPageSource(url: url, pageCount: document.numberOfPages)
+        XCTAssertEqual(source.pageCount, 2, "comic pages", file: file, line: line)
+        for index in 0 ..< source.pageCount {
+            let image = await source.image(at: index)
+            XCTAssertNotNil(image, "comic page \(index)", file: file, line: line)
+        }
+        service.reassertBookFileMetadata()
+        publication.close()
+        service.finishBookFileAccess()
     }
 }
 

@@ -42,6 +42,10 @@ REGRESSION_CLASSES = [
     # 2026-12-03, 2.2.3: the bundled ECDICT and JMdict through real SQLite
     # (asset copy, lookups, and their place ahead of the older dictionaries).
     "lexical.BundledDictionaryStoreTest",
+    # 2026-12-04, 2.5.0 §3: a text PDF in the reader, a comic session turning
+    # pages and reading, and a PDF switched to 按漫画阅读 and back leave the
+    # picked file and the library copy unchanged; a changed copy is refused.
+    "comic.ComicPublicationIntegrityTest",
     # 2026-11-21: 2.0.1's PDF fixes on a generated text PDF (last: it closes
     # the reader mid-OCR, and a crash there would end the run).
     "reader.ReaderPdfTapTranslationTest",
@@ -60,8 +64,17 @@ UI_CLASSES = [
     "learning.LearningUiParityTest#contextualPersistenceFailure",
     "learning.LearningUiParityTest#japaneseAndChineseLookupWorkWithoutNetwork",
     "learning.LearningUiParityTest#bundledDictionaryFindsNonCoreWordsAndHandlesMisses",
-    # 2.1.0 §11: a tapped sentence, 读懂 streaming, a 追问 preset, a half-screen card.
-    "reader.ReaderAIActionBarTest#comprehensionAndFollowUpStreamIntoAHalfScreenCard",
+    # 2.5.0: a tapped sentence, the card's caption and short 更多, AI 解读's
+    # lens sheet, 划线与笔记; the card in dark and vertical text (2.1.0 §11).
+    "reader.ReaderAIActionBarTest#aiReadingOpensTheLensSheetFromAShortMenu",
+    # 2026-12-04, 2.5.0 整页翻译: 整页翻译 asks first, 只翻这一页 draws the
+    # mock translation over a real balloon, 原图／译文 switches both ways, a tap
+    # opens the card from the page's translation; the book files unchanged;
+    # opened again, the page kept on the device shows without asking.
+    "comic.ComicPageTranslationTest#aPageTranslatedOnceSwitchesToItsPictureAndBackAndOpensACard",
+    # 本次阅读一直开着, 停止 on the progress pill, and the button again turning
+    # 一直开着 off without asking.
+    "comic.ComicPageTranslationTest#stopEndsThePageAndThePressAgainTurnsKeepingItOnOff",
 ]
 # The UI tasks that run at the large system font; every other one runs at 1.0.
 LARGE_FONT_UI_CLASSES = ("#largeDarkLearningPages", "#contextualLargeFont")

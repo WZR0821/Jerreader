@@ -19,11 +19,18 @@ class ReaderSelectionTileScriptTest {
         assertEquals(iosScript("source"), ReaderSelectionTileScript.SOURCE)
     }
 
+    /** 2.5.0: the SVG painter both platforms draw the selection outline with. */
+    @Test
+    fun paintScriptIsTheSameSourceAsIos() {
+        assertEquals(iosScript("paintSource"), ReaderSelectionTileScript.PAINT_SOURCE)
+    }
+
     @Test
     fun scriptsCanBeSplicedIntoKotlinTemplates() {
         for (
             script in listOf(
                 ReaderSelectionTileScript.SOURCE,
+                ReaderSelectionTileScript.PAINT_SOURCE,
                 ReaderSelectionTileScript.DOM_SOURCE
             )
         ) {
@@ -31,8 +38,51 @@ class ReaderSelectionTileScriptTest {
             assertFalse(script.contains("\"\"\""))
         }
         assertTrue(ReaderSelectionTileScript.ALL.contains("function jerreaderSelectionTiles("))
+        // 2.5.0: the outline, its SVG path data and the pairing both share.
+        assertTrue(ReaderSelectionTileScript.SOURCE.contains("function jerreaderSelectionOutline("))
+        assertTrue(ReaderSelectionTileScript.SOURCE.contains("function jerreaderOutlinePathData("))
+        assertTrue(ReaderSelectionTileScript.SOURCE.contains("function jerreaderSelectionPairAnnotations("))
         assertTrue(ReaderSelectionTileScript.ALL.contains("function jerreaderSelectionGeometry("))
         assertTrue(ReaderSelectionTileScript.ALL.contains("function jerreaderSelectionIsVertical("))
+        // The page overlays paint the outline and still hand the tiles back.
+        assertTrue(ReaderSelectionTileScript.ALL.contains("function jerreaderSelectionShapes("))
+        assertTrue(ReaderSelectionTileScript.ALL.contains("function jerreaderSelectionMeasure("))
+        assertTrue(ReaderSelectionTileScript.ALL.contains("function jerreaderPaintSelectionOutline("))
+        // Android measures off-screen boxes too: pages keep a sentence's halves apart.
+        assertTrue(ReaderSelectionTileScript.ALL.contains("function jerreaderSelectionPages("))
+        assertTrue(
+            ReaderSelectionTileScript.DOM_SOURCE.contains(
+                "return { pageExtent: width, pageOrigin: anchor.getBoundingClientRect().left };"
+            )
+        )
+    }
+
+    /**
+     * The painter must survive ReadiumCSS: an svg is sized like an image by
+     * before.css and blended with multiply in sepia by after.css, so every
+     * declaration is inline and !important, and an XHTML page needs the SVG
+     * namespace (a plain createElement('svg') draws nothing there).
+     */
+    @Test
+    fun painterOutranksReadiumThemeRules() {
+        val paint = ReaderSelectionTileScript.PAINT_SOURCE
+        assertTrue(paint.contains("document.createElementNS(NS, 'svg')"))
+        assertTrue(paint.contains("document.createElementNS(NS, 'path')"))
+        assertTrue(paint.contains("const NS = 'http://www.w3.org/2000/svg';"))
+        assertTrue(paint.contains("' !important;'"))
+        for (
+            declaration in listOf(
+                "'position', 'absolute'", "'overflow', 'visible'", "'max-width', 'none'",
+                "'max-height', 'none'", "'mix-blend-mode', 'normal'", "'pointer-events', 'none'",
+                "'fill',", "'stroke',", "'stroke-width',"
+            )
+        ) {
+            assertTrue("missing $declaration", paint.contains(declaration))
+        }
+        // The outline is drawn from the path data the parity cases check.
+        assertTrue(paint.contains("jerreaderOutlinePathData([ring], -left, -top)"))
+        assertFalse("no text in the drawing", paint.contains("createTextNode"))
+        assertFalse(paint.contains("document.createElement('svg')"))
     }
 
     /** A `static let <name> = #\"\"\"` script in ReaderSelectionTileScript.swift, as Swift reads it. */

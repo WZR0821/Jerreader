@@ -178,6 +178,19 @@ class AndroidAppSettingsStore(context: Context) {
         }
     }
 
+    /**
+     * 书籍 or 漫画, the shelf section shown last (2.5.0). The key is the one
+     * iOS keeps in UserDefaults.
+     */
+    fun libraryShelfKind(): com.jerreader.shared.library.LibraryShelfKind =
+        com.jerreader.shared.library.LibraryShelfKind.fromStorage(
+            storage.getString(com.jerreader.shared.library.LibraryShelfKind.STORAGE_KEY, null)
+        )
+
+    fun updateLibraryShelfKind(kind: com.jerreader.shared.library.LibraryShelfKind) {
+        storage.edit { putString(com.jerreader.shared.library.LibraryShelfKind.STORAGE_KEY, kind.storageValue) }
+    }
+
     fun updateApplyReaderDefaultsToExistingBooks(value: Boolean) {
         storage.edit {
             putBoolean(KEY_APPLY_TO_EXISTING, value)

@@ -201,14 +201,26 @@ class LearningUiParityTest {
         val intent = Intent(instrumentation.targetContext, com.jerreader.android.MainActivity::class.java)
         ActivityScenario.launch<com.jerreader.android.MainActivity>(intent).use {
             waitFor("书架"); capture("android-library")
+            // 书籍｜漫画 (2.5.0): a fresh install starts on 书籍.
+            waitFor("书籍"); waitFor("漫画"); waitFor("把下一本书放进来")
             tap("书架更多操作"); waitFor("排序方式"); waitFor("批量整理书籍")
             tap("最近")
             // As on iOS, "+" first asks for a format; the system picker then
             // accepts only that type and greys the other files out.
             tap("导入电子书"); waitFor("先选择文件格式"); waitFor("选择文档"); capture("android-import-options")
+            check(find("只选 AZW3 文件") == null) { "书籍 lists only book formats" }
             tap("只选 PDF 文件"); reveal("选择 PDF 文件"); capture("android-import-options-pdf")
             tap("选择 PDF 文件"); waitForFolderPicker(); capture("android-import-picker-pdf"); back()
             waitFor("书架"); check(find("先选择文件格式") == null)
+            // 漫画: its own empty section, and "+" lists the comic formats.
+            tap("漫画"); waitFor("把下一本漫画放进来"); capture("android-library-comics-empty")
+            tap("导入电子书"); waitFor("先选择文件格式"); waitFor("导入漫画")
+            waitFor("只选 AZW3 文件"); waitFor("只选 MOBI 文件"); waitFor("只选 CBZ 文件")
+            check(find("只选 DOCX 文件") == null) { "漫画 lists only comic formats" }
+            tap("只选 CBZ 文件"); reveal("选择 CBZ 文件"); capture("android-import-options-comics")
+            tap("取消"); settleScreen(); check(find("先选择文件格式") == null)
+            // Back to 书籍, which the next launch remembers.
+            tap("书籍"); waitFor("把下一本书放进来")
             tap("学习"); waitFor("今日练习"); capture("android-main-practice")
             tap("翻译"); waitFor("词语"); capture("android-main-learning"); assertOneScreen("服务")
             setInput("practice draft")

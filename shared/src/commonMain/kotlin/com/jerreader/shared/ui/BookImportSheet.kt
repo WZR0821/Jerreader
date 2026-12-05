@@ -33,79 +33,98 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.jerreader.shared.library.LibraryImportChoice
+import com.jerreader.shared.library.LibraryImportRequest
+import com.jerreader.shared.library.LibraryShelfKind
+import com.jerreader.shared.library.LibraryShelfPolicy
+
+/** The comic formats as the import sheet and the guide name them; iOS `JerreaderFormatCopy.comicFormats`. */
+const val JERREADER_COMIC_FORMATS = "AZW3、MOBI、CBZ，以及一页一张图的 EPUB 和扫描版 PDF"
+
+/** The import sheet's footnote for each section (2.5.0); iOS `JerreaderFormatCopy.importFootnote(for:)`. */
+fun libraryImportFootnote(shelf: LibraryShelfKind): String = when (shelf) {
+    LibraryShelfKind.BOOKS ->
+        "支持 EPUB、PDF、DOCX 和 TXT；扫描 PDF 可按需使用本机 OCR。漫画请先切到“漫画”再导入。不支持受 DRM 保护的书籍、旧式 .doc 或整本上传翻译。"
+    LibraryShelfKind.COMICS ->
+        "支持 $JERREADER_COMIC_FORMATS。在这里导入的 EPUB、PDF 都按漫画阅读；文字书请先切到“书籍”再导入。不支持受 DRM 保护的漫画。"
+}
+
+/** Shared icon keys; the iOS import sheet uses the same ones. */
+val LibraryImportChoice.icon: JerreaderIcon
+    get() = when (this) {
+        LibraryImportChoice.ALL -> JerreaderIcon.GRID
+        LibraryImportChoice.EPUB -> JerreaderIcon.BOOKS
+        LibraryImportChoice.PDF -> JerreaderIcon.DOC_PDF
+        LibraryImportChoice.WORD -> JerreaderIcon.DOC_WORD
+        LibraryImportChoice.TXT -> JerreaderIcon.DOC_PLAIN
+        LibraryImportChoice.AZW3, LibraryImportChoice.MOBI -> JerreaderIcon.BOOK_CLOSED
+        LibraryImportChoice.CBZ -> JerreaderIcon.PHOTO_FILLED
+    }
 
 /**
- * The format filter of the "导入电子书" sheet, mirroring `BookImportFormatFilter`
- * in `Jerreader/Features/Library/LibraryView.swift`.
- *
- * Android's system picker, like the iOS one, cannot hide other files: it greys
- * out everything whose type is not listed, so that is what the copy promises.
+ * The MIME types handed to the system document picker for [this] format on
+ * [shelf] (2.5.0). Android's picker, like the iOS one, cannot hide other
+ * files: it greys out everything whose type is not listed. Providers often
+ * report AZW3 and MOBI as plain binary data and CBZ as a ZIP, so those are
+ * let through too and the file's name decides afterwards
+ * ([LibraryShelfPolicy.accepts]).
  */
-enum class BookImportFormat(val title: String, val icon: JerreaderIcon, private val types: List<String>) {
-    ALL("全部", JerreaderIcon.GRID, emptyList()),
-    EPUB("EPUB", JerreaderIcon.BOOKS, listOf("application/epub+zip")),
-    PDF("PDF", JerreaderIcon.DOC_PDF, listOf("application/pdf")),
-    WORD("Word", JerreaderIcon.DOC_WORD, listOf("application/vnd.openxmlformats-officedocument.wordprocessingml.document")),
-    TXT("TXT", JerreaderIcon.DOC_PLAIN, listOf("text/plain")),
-    /**
-     * 漫画 (2.2.0): AZW3, MOBI and CBZ, and an EPUB or PDF read as a comic.
-     * Providers often report AZW3 and MOBI as plain binary data, so that is
-     * offered too; the importer goes by the file's extension.
-     */
-    COMIC(
-        "漫画",
-        JerreaderIcon.PHOTO_FILLED,
-        listOf(
-            "application/vnd.amazon.mobi8-ebook",
-            "application/x-mobipocket-ebook",
-            "application/vnd.comicbook+zip",
-            "application/x-cbz",
-            "application/octet-stream",
-            "application/epub+zip",
-            "application/pdf"
-        )
-    );
+fun LibraryImportChoice.mimeTypes(shelf: LibraryShelfKind): List<String> = when (this) {
+    LibraryImportChoice.ALL -> LibraryShelfPolicy.importChoices(shelf)
+        .filter { it != LibraryImportChoice.ALL }
+        .flatMap { it.mimeTypes(shelf) }
+        .distinct()
+    LibraryImportChoice.EPUB -> listOf("application/epub+zip")
+    LibraryImportChoice.PDF -> listOf("application/pdf")
+    LibraryImportChoice.WORD -> listOf("application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+    LibraryImportChoice.TXT -> listOf("text/plain")
+    LibraryImportChoice.AZW3 -> listOf("application/vnd.amazon.mobi8-ebook", "application/octet-stream")
+    LibraryImportChoice.MOBI -> listOf("application/x-mobipocket-ebook", "application/octet-stream")
+    LibraryImportChoice.CBZ -> listOf("application/vnd.comicbook+zip", "application/x-cbz", "application/zip")
+}
 
-    /** The MIME types handed to the system document picker. */
-    val mimeTypes: List<String>
-        get() = if (this == ALL) {
-            // 全部 keeps other binary files grey; 漫画 is where they can be picked.
-            entries.flatMap { it.types }.filter { it != "application/octet-stream" }.distinct()
-        } else {
-            types
-        }
+private fun LibraryImportChoice.filePickerTitle(shelf: LibraryShelfKind): String = when (this) {
+    LibraryImportChoice.ALL -> if (shelf == LibraryShelfKind.BOOKS) "文档" else "漫画文件"
+    else -> " $title 文件"
+}
 
-    val filePickerTitle: String get() = when (this) {
-        ALL -> "文档"
-        COMIC -> "${title}文件"
-        else -> " $title 文件"
-    }
-    val filePickerDescription: String get() = when (this) {
-        ALL -> "支持的格式"
-        COMIC -> "AZW3、MOBI、CBZ、EPUB 或 PDF 漫画"
-        else -> "$title 文件"
-    }
-    val accessibilityTitle: String get() = if (this == ALL) "支持的全部格式" else "$title 文件"
+private fun LibraryImportChoice.filePickerDescription(shelf: LibraryShelfKind): String = when (this) {
+    LibraryImportChoice.ALL ->
+        if (shelf == LibraryShelfKind.BOOKS) "EPUB、PDF、DOCX 或 TXT 文件" else "AZW3、MOBI、CBZ，或一页一张图的 EPUB、PDF"
+    LibraryImportChoice.EPUB, LibraryImportChoice.PDF ->
+        if (shelf == LibraryShelfKind.COMICS) "$title 漫画" else "$title 文件"
+    else -> "$title 文件"
+}
+
+private fun LibraryImportChoice.accessibilityTitle(shelf: LibraryShelfKind): String = when {
+    this != LibraryImportChoice.ALL -> "$title 文件"
+    shelf == LibraryShelfKind.BOOKS -> "支持的全部格式"
+    else -> "支持的全部漫画格式"
 }
 
 /**
- * Android port of the iOS `BookImportOptionsView`: pick a format first, then
- * open the system picker limited to it. Layout, sizes and copy follow iOS; only
- * the two cards that describe platform features say what Android offers.
+ * Android port of the iOS `BookImportOptionsView` (2.5.0): the formats of
+ * the section "+" was pressed on, then the system picker limited to the
+ * chosen one. Layout, sizes and copy follow iOS; only the two cards that
+ * describe platform features say what Android offers.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BookImportOptionsSheet(
+    shelf: LibraryShelfKind,
     isImporting: Boolean,
     onDismiss: () -> Unit,
-    /** `asComic`: 漫画 was the chosen format (2.2.0). */
-    onChooseFile: (mimeTypes: List<String>, asComic: Boolean) -> Unit
+    /** The picker's types and what was asked for: the section and the format. */
+    onChooseFile: (mimeTypes: List<String>, request: LibraryImportRequest) -> Unit
 ) {
     val colors = LocalJerreaderColors.current
-    var selected by rememberSaveable { mutableStateOf(BookImportFormat.ALL) }
+    val choices = LibraryShelfPolicy.importChoices(shelf)
+    var selectedId by rememberSaveable(shelf) { mutableStateOf(LibraryImportChoice.ALL.id) }
+    val selected = LibraryImportChoice.fromId(selectedId)?.takeIf { it in choices } ?: LibraryImportChoice.ALL
     // iOS presents this sheet at the large detent with a visible grabber: the
     // format grid comes first, and at half height it pushed the "选择文档"
     // card below the fold. Skip the half-expanded state here as well.
@@ -124,7 +143,7 @@ fun BookImportOptionsSheet(
                 TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp)) {
                     Text("取消", style = MaterialTheme.typography.bodyLarge)
                 }
-                Text("导入电子书", modifier = Modifier.align(Alignment.Center), style = MaterialTheme.typography.titleMedium)
+                Text(shelf.importTitle, modifier = Modifier.align(Alignment.Center), style = MaterialTheme.typography.titleMedium)
             }
             Column(
                 Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())
@@ -133,11 +152,15 @@ fun BookImportOptionsSheet(
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     Text(
-                        "选择文档的传输方式",
+                        if (shelf == LibraryShelfKind.BOOKS) "选择文档的传输方式" else "选择漫画的传输方式",
                         style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold)
                     )
                     Text(
-                        "所有方式都只会将书籍复制或转换到Jerreader的本地空间，不会自动上传。",
+                        if (shelf == LibraryShelfKind.BOOKS) {
+                            "所有方式都只会将书籍复制或转换到Jerreader的本地空间，不会自动上传。"
+                        } else {
+                            "所有方式都只会将漫画复制或转换到Jerreader的本地空间，不会自动上传。"
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.secondaryText
                     )
@@ -151,10 +174,12 @@ fun BookImportOptionsSheet(
                             style = MaterialTheme.typography.labelMedium,
                             color = colors.secondaryText
                         )
-                        BookImportFormat.entries.chunked(3).forEach { row ->
+                        choices.chunked(3).forEach { row ->
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 row.forEach { format ->
-                                    FormatButton(format, format == selected, Modifier.weight(1f)) { selected = format }
+                                    FormatButton(format, shelf, format == selected, Modifier.weight(1f)) {
+                                        selectedId = format.id
+                                    }
                                 }
                                 repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                             }
@@ -163,12 +188,12 @@ fun BookImportOptionsSheet(
                 }
 
                 TransferMethodCard(
-                    title = "选择${selected.filePickerTitle}",
-                    description = "从系统“文件”、下载目录、云盘或外接存储中选择。Jerreader只读取并复制一份到本地，不会改动或写回原文件；当前只能选${selected.filePickerDescription}，其他格式会变灰。",
+                    title = "选择${selected.filePickerTitle(shelf)}",
+                    description = "从系统“文件”、下载目录、云盘或外接存储中选择。Jerreader只读取并复制一份到本地，不会改动或写回原文件；当前只能选${selected.filePickerDescription(shelf)}，其他格式会变灰。",
                     icon = JerreaderIcon.FOLDER,
                     showsDisclosure = true,
                     enabled = !isImporting,
-                    onClick = { onChooseFile(selected.mimeTypes, selected == BookImportFormat.COMIC) }
+                    onClick = { onChooseFile(selected.mimeTypes(shelf), LibraryImportRequest(shelf, selected)) }
                 )
                 TransferMethodCard(
                     title = "其他 App 与分享",
@@ -183,7 +208,7 @@ fun BookImportOptionsSheet(
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     JerreaderGlyph(JerreaderIcon.INFO, colors.secondaryText, Modifier.padding(top = 1.dp).size(13.dp))
                     Text(
-                        "支持 EPUB、PDF、DOCX 和 TXT；扫描 PDF 可按需使用本机 OCR。漫画支持 AZW3、MOBI、CBZ，以及一页一张图的 EPUB 和 PDF（选“漫画”导入）。不支持受 DRM 保护的书籍、旧式 .doc 或整本上传翻译。",
+                        libraryImportFootnote(shelf),
                         style = MaterialTheme.typography.labelMedium,
                         color = colors.secondaryText
                     )
@@ -194,14 +219,23 @@ fun BookImportOptionsSheet(
 }
 
 @Composable
-private fun FormatButton(format: BookImportFormat, isSelected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun FormatButton(
+    format: LibraryImportChoice,
+    shelf: LibraryShelfKind,
+    isSelected: Boolean,
+    modifier: Modifier,
+    onClick: () -> Unit
+) {
     val colors = LocalJerreaderColors.current
     val tint = if (isSelected) colors.onAccent else colors.accent
     Column(
         modifier.height(66.dp).clip(RoundedCornerShape(13.dp))
             .background(if (isSelected) colors.accent else colors.accentFill)
             .clickable(role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = "只选 ${format.accessibilityTitle}" },
+            .semantics {
+                contentDescription = "只选 ${format.accessibilityTitle(shelf)}"
+                selected = isSelected
+            },
         verticalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {

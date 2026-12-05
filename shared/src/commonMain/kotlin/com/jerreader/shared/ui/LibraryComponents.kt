@@ -1,7 +1,13 @@
 package com.jerreader.shared.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -72,6 +78,7 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -93,6 +100,7 @@ import androidx.compose.ui.unit.offset
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.toSize
 import com.jerreader.shared.library.LibraryBook
+import com.jerreader.shared.library.LibraryShelfKind
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -588,7 +596,9 @@ internal fun LibraryShelfSectionHeader(
                 modifier = Modifier.alignByBaseline(),
                 style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                 color = MaterialTheme.colorScheme.plainSecondary,
-                maxLines = 1
+                maxLines = 1,
+                // A format filter puts its name before the count (2.5.0).
+                overflow = TextOverflow.Ellipsis
             )
         }
         // iOS: 8dp stack spacing on each side of an 8dp minimum spacer.
@@ -667,8 +677,9 @@ internal fun LibrarySortCapsule(
 private const val ALL_BOOKS_CHIP_KEY = "\u0000all-books"
 
 /**
- * The folder filter: 全部书籍 plus one chip per folder, scrolling sideways edge
- * to edge. The selected chip's accent fill slides to the newly selected chip.
+ * The folder filter: 全部书籍 (全部漫画 on the comics shelf, 2.5.0) plus one
+ * chip per folder, scrolling sideways edge to edge. The selected chip's accent
+ * fill slides to the newly selected chip.
  */
 @Composable
 internal fun LibraryFolderChips(
@@ -676,7 +687,8 @@ internal fun LibraryFolderChips(
     books: List<LibraryBook>,
     selectedCategory: String?,
     onSelect: (String?) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    allTitle: String = LibraryShelfKind.BOOKS.allFolderTitle
 ) {
     val haptics = LocalHapticFeedback.current
     val isFirstSelection = remember { booleanArrayOf(true) }
@@ -727,7 +739,7 @@ internal fun LibraryFolderChips(
         verticalAlignment = Alignment.CenterVertically
     ) {
         LibraryFolderChip(
-            title = "全部书籍",
+            title = allTitle,
             count = books.size,
             icon = JerreaderIcon.GRID,
             isSelected = selectedCategory == null,
@@ -1050,7 +1062,10 @@ private fun LibraryFinishedBadge(modifier: Modifier = Modifier) {
 
 /** Shown in place of the grid when the search or folder matches no book. */
 @Composable
-internal fun LibraryNoMatchView(modifier: Modifier = Modifier) {
+internal fun LibraryNoMatchView(
+    modifier: Modifier = Modifier,
+    title: String = LibraryShelfKind.BOOKS.noMatchTitle
+) {
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -1065,12 +1080,12 @@ internal fun LibraryNoMatchView(modifier: Modifier = Modifier) {
             verticalArrangement = Arrangement.spacedBy(JerreaderSpacing.xxs)
         ) {
             Text(
-                text = "没有匹配的书籍",
+                text = title,
                 style = MaterialTheme.typography.titleMedium,
                 textAlign = TextAlign.Center
             )
             Text(
-                text = "请清除搜索文字或切换文件夹。",
+                text = "请清除搜索文字，或切换文件夹、格式。",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.plainSecondary,
                 textAlign = TextAlign.Center
@@ -1080,31 +1095,54 @@ internal fun LibraryNoMatchView(modifier: Modifier = Modifier) {
 }
 
 /**
- * The empty shelf: an icon block, a title, import and restore. The block sits
- * a third of the way down the free space, and the page scrolls instead when
- * large text makes it taller than the screen (iOS `ViewThatFits`). A null
- * [dateText] leaves the date line out; a null [onRestore] the restore path.
+ * The empty shelf: the date line, the 书籍｜漫画 switch ([header], 2.5.0), then
+ * an icon block, a title, import and restore for the section on show. The
+ * block sits a third of the way down the free space, and the page scrolls
+ * instead when large text makes it taller than the screen (iOS
+ * `ViewThatFits`). A null [dateText] leaves the date line out; a null
+ * [onRestore] the restore path.
  */
 @Composable
 internal fun LibraryEmptyShelfView(
+    kind: LibraryShelfKind,
     dateText: String?,
     isImporting: Boolean,
     revealsOnAppear: Boolean,
     onImport: () -> Unit,
     onRestore: (() -> Unit)?,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    header: @Composable () -> Unit = {}
 ) = SystemLineHeights {
+    val shiftPx = with(LocalDensity.current) { LIBRARY_SECTION_SHIFT.roundToPx() }
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val viewportHeight = constraints.maxHeight
         Layout(
             content = {
-                if (dateText != null) LibraryShelfDateLine(dateText) else Spacer(Modifier)
-                LibraryEmptyShelfContent(
-                    isImporting = isImporting,
-                    revealsOnAppear = revealsOnAppear,
-                    onImport = onImport,
-                    onRestore = onRestore
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(JerreaderSpacing.sm)) {
+                    if (dateText != null) {
+                        LibraryShelfDateLine(
+                            dateText,
+                            Modifier.libraryShelfReveal(order = 0, isEnabled = revealsOnAppear)
+                        )
+                    }
+                    Box(Modifier.libraryShelfReveal(order = 0, isEnabled = revealsOnAppear)) { header() }
+                }
+                // Switching sections cross-fades the block, the new one coming
+                // in from the side of its tab (iOS `LibraryShelfMotion`).
+                AnimatedContent(
+                    targetState = kind,
+                    transitionSpec = { libraryShelfSwitchTransition(targetState, shiftPx) },
+                    contentAlignment = Alignment.TopCenter,
+                    label = "emptyShelfSection"
+                ) { shownKind ->
+                    LibraryEmptyShelfContent(
+                        kind = shownKind,
+                        isImporting = isImporting,
+                        revealsOnAppear = revealsOnAppear,
+                        onImport = onImport,
+                        onRestore = onRestore
+                    )
+                }
             },
             modifier = Modifier
                 .fillMaxWidth()
@@ -1134,8 +1172,14 @@ internal fun LibraryEmptyShelfView(
     }
 }
 
+/**
+ * The empty section's block: icon, title, import and, for an empty library,
+ * restore (2.5.0: per section). Also shown in a section of a library that
+ * has books in the other one, without restore.
+ */
 @Composable
-private fun LibraryEmptyShelfContent(
+internal fun LibraryEmptyShelfContent(
+    kind: LibraryShelfKind,
     isImporting: Boolean,
     revealsOnAppear: Boolean,
     onImport: () -> Unit,
@@ -1147,7 +1191,10 @@ private fun LibraryEmptyShelfContent(
         modifier = modifier.widthIn(max = 360.dp).fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        LibraryEmptyShelfIcon(Modifier.libraryShelfReveal(order = 0, isEnabled = revealsOnAppear))
+        LibraryEmptyShelfIcon(
+            icon = if (kind == LibraryShelfKind.BOOKS) JerreaderIcon.BOOKS else JerreaderIcon.PHOTO_FILLED,
+            modifier = Modifier.libraryShelfReveal(order = 0, isEnabled = revealsOnAppear)
+        )
         Column(
             modifier = Modifier
                 .libraryShelfReveal(order = 1, isEnabled = revealsOnAppear)
@@ -1156,12 +1203,12 @@ private fun LibraryEmptyShelfContent(
             verticalArrangement = Arrangement.spacedBy(JerreaderSpacing.xs)
         ) {
             Text(
-                text = "把下一本书放进来",
+                text = kind.emptyTitle,
                 style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                 textAlign = TextAlign.Center
             )
             Text(
-                text = "导入 EPUB、PDF、DOCX、TXT 或漫画。书籍只保存在这台设备上。",
+                text = kind.emptyMessage,
                 style = MaterialTheme.typography.bodyMedium,
                 color = secondary,
                 textAlign = TextAlign.Center
@@ -1175,7 +1222,7 @@ private fun LibraryEmptyShelfContent(
             verticalArrangement = Arrangement.spacedBy(JerreaderSpacing.sm)
         ) {
             JerreaderPrimaryButton(
-                text = "导入书籍",
+                text = kind.importTitle,
                 onClick = onImport,
                 icon = JerreaderIcon.DOWNLOAD,
                 enabled = !isImporting
@@ -1219,9 +1266,9 @@ private fun LibraryEmptyShelfContent(
     }
 }
 
-/** The 72dp accent-gradient block with the bookshelf glyph. */
+/** The 72dp accent-gradient block with the section's glyph. */
 @Composable
-private fun LibraryEmptyShelfIcon(modifier: Modifier = Modifier) {
+private fun LibraryEmptyShelfIcon(icon: JerreaderIcon, modifier: Modifier = Modifier) {
     val colors = jerreaderPalette
     val blockSize = 72.dp
     val shape = RoundedCornerShape(blockSize * 0.28f)
@@ -1234,11 +1281,86 @@ private fun LibraryEmptyShelfIcon(modifier: Modifier = Modifier) {
             .background(
                 Brush.linearGradient(listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0f))),
                 shape
-            ),
+            )
+            .clearAndSetSemantics {},
         contentAlignment = Alignment.Center
     ) {
-        JerreaderGlyph(icon = JerreaderIcon.BOOKS, tint = Color.White, modifier = Modifier.size(34.dp))
+        JerreaderGlyph(icon = icon, tint = Color.White, modifier = Modifier.size(34.dp))
     }
+}
+
+// endregion
+
+// region Sections (2.5.0)
+
+/**
+ * How the shelf moves between 书籍 and 漫画 (iOS `LibraryShelfMotion`): the
+ * section below the switch cross-fades on the stateChange curve, the new one
+ * coming in 24dp from the side of its tab. The system's animation scale,
+ * which Compose follows, stands in for Reduce Motion.
+ */
+internal fun libraryShelfSwitchTransition(target: LibraryShelfKind, shiftPx: Int): ContentTransform {
+    val direction = if (target == LibraryShelfKind.COMICS) 1 else -1
+    return (
+        fadeIn(JerreaderMotion.stateChange()) +
+            slideInHorizontally(JerreaderMotion.stateChange()) { direction * shiftPx }
+        ) togetherWith fadeOut(JerreaderMotion.stateChange())
+}
+
+/** iOS shifts the incoming section 24 points. */
+internal val LIBRARY_SECTION_SHIFT = 24.dp
+
+/**
+ * The incoming section's side-in for the grid's items, which come and go one
+ * by one rather than as one block: each item of a section shown by the switch
+ * slides in 24dp from the side of its tab while `animateItem` fades it.
+ */
+internal fun Modifier.librarySectionEnter(kind: LibraryShelfKind, isEnabled: Boolean): Modifier = this.composed {
+    val animates = remember { isEnabled }
+    if (!animates) {
+        Modifier
+    } else {
+        val progress = remember { Animatable(0f) }
+        LaunchedEffect(Unit) { progress.animateTo(1f, JerreaderMotion.stateChange()) }
+        val shift = if (kind == LibraryShelfKind.COMICS) LIBRARY_SECTION_SHIFT else -LIBRARY_SECTION_SHIFT
+        Modifier.graphicsLayer { translationX = (1f - progress.value) * shift.toPx() }
+    }
+}
+
+/** 书籍｜漫画 (2.5.0): the shelf's two sections, under the date line. */
+@Composable
+internal fun LibraryShelfKindPicker(
+    selected: LibraryShelfKind,
+    onSelect: (LibraryShelfKind) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    JerreaderPillPicker(
+        options = LibraryShelfKind.entries.map { kind ->
+            JerreaderPillOption(
+                value = kind,
+                title = kind.title,
+                icon = if (kind == LibraryShelfKind.BOOKS) JerreaderIcon.BOOKS else JerreaderIcon.PHOTO_FILLED,
+                testTag = "library.shelfKind.${kind.storageValue}"
+            )
+        },
+        selected = selected,
+        onSelect = onSelect,
+        modifier = modifier
+            .widthIn(max = 420.dp)
+            .semantics { contentDescription = "书架分区" }
+    )
+}
+
+/** 漫画里有 N 个结果 (2.5.0): this section found nothing and the other did; a tap moves there. */
+@Composable
+internal fun LibraryShelfSearchHintButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    JerreaderTintedButton(
+        text = text,
+        onClick = onClick,
+        modifier = modifier.testTag("library-search-other-shelf"),
+        icon = JerreaderIcon.SEARCH,
+        fullWidth = true
+    )
 }
 
 // endregion

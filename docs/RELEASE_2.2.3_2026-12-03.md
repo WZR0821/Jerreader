@@ -123,7 +123,7 @@
 | 内容完整、可恢复 | 双端同名用例全过（iOS `ComicEPUBImportTests` 10 项在模拟器 XCTest，Android `ComicEpubImportTest` 8 项在模拟器设备测试）：四图两文档逐图 SHA-256 映射、书架导入和普通 EPUB 自动识别两个入口都看全四张；每个文档 1/2/3/5 张图；同一图片重复出现保留次数；暂不支持的布局留给 Readium 并说明原因；写最后一页失败或取消不留半本书；从原 EPUB 重新生成后阅读位置、书签和逐页状态落到对的页；取消重新生成时书仍用原副本 | 真实的漏图旧书迁移只在测试夹具上验证；没在真机上走一遍 |
 | 书籍只读 | 双端 `ComicImportOpenAndCloseKeepSourceAndLibraryCopyUnchangedToTheNanosecond`：导入、打开、关闭前后，外部原件和库内副本的 SHA-256 与纳秒修改时间都不变；iOS `testComicCbzNaturalOrderAndImmutableImportAndOpen`、`testReadOnlyBookAccessPreservesNanosecondsAndSkipsUnchangedMetadata` 和 Android `ReadiumPublicationIntegrityTest` 2 项保留并通过 | 翻页、点选、翻译之后的只读核对只在单元层面，没在设备上全流程做 |
 | 首点和取消 | Mac 上真书 8 页整页分析 65–158 ms；快读窗口 58 次点按中位 20 ms、最慢 78 ms，16 个有定论的点与整页定位 IoU 全部 ≥0.993；取消与晚到结果由单元测试覆盖 | **真机冷/热 P50/P95 没测**；iPhone 上 11–26 秒的原问题是否消失，要真机确认 |
-| 气泡覆盖与识字 | 真书探针（Mac Vision，结果在 `/Users/Shared/JerreaderBuilds/2.2.3-geometry-probe/probe-ocr-1203.txt`）：44 个文字点返回 41 个，27 个高亮覆盖 ≥85%，吞并旁边气泡 0 次，13 个负例 0 个误出字；6 个内沿复点全部命中；7 个手框都读出文字；有参考原文的 38 段转录里 21 段完全一致、29 段编辑距离 ≤10% | iOS Live Text 和 Android ML Kit 的设备端数字没单独测；手绘/斜排拟声仍多为“认不出”，可手框或手输 |
+| 气泡覆盖与识字 | 真书探针（Mac Vision，结果在仓库外）：44 个文字点返回 41 个，27 个高亮覆盖 ≥85%，吞并旁边气泡 0 次，13 个负例 0 个误出字；6 个内沿复点全部命中；7 个手框都读出文字；有参考原文的 38 段转录里 21 段完全一致、29 段编辑距离 ≤10% | iOS Live Text 和 Android ML Kit 的设备端数字没单独测；手绘/斜排拟声仍多为“认不出”，可手框或手输 |
 | 编辑和备份 | 双端单元测试：写临时文件失败、替换失败、重试、重开、单次撤销、坏档副本（iOS `ComicStateStoreTests` 18 项，Android `ComicStateStoreTest`、`ComicStateBackupTest`）；Android 设备测试 `ComicStateBackupRestoreTest` 4 项：记录落到同内容的书上且重复恢复不重复、旧包照常恢复、坏记录跳过不影响恢复、同名不同书各得各的；iOS `LibraryBackupServiceTests` 24 项全过 | 没有在设备上手动走“改一句 → 导出 → 干净书库恢复 → 重开核对” |
 | 精确选框 | 词/行两级；对拍和读字流程用例覆盖分段、吸附和只读选区 | 每类端点准确率、2× 缩放下拖动录屏没做；逐字未开放 |
 | 发布判断 | 见第 4 节 | — |

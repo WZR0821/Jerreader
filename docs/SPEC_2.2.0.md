@@ -59,7 +59,7 @@
 - 卡片上方显示「识别出的原文」，下面三个按钮：
   - **改字**：改正识别错的字，重新翻译。改过的原文按这本书记住，下次点到同一块直接用。
   - **这不是字**：按这本书记住这一块，以后点到这里直接翻页或切换工具栏。
-  - **让 AI 看图**：只在点这个按钮时，把这一块的图（比轮廓大一点，长边最多 1024 px，JPEG）发给用户设置的 AI 模型，让它读字并翻译，回答显示在卡片里；如果 AI 读出的原文和本机不同，可以一键用它重新翻译。支持四种直连格式，ChatGPT 套餐和 AI 代理暂不支持。不会自动发送，也不会发整页。
+  - **让 AI 看图**：只在点这个按钮时，把这一块的图（比轮廓大一点，长边最多 1024 px，JPEG）发给用户设置的 AI 模型，让它读字并翻译，回答显示在卡片里；如果 AI 读出的原文和本机不同，可以一键用它重新翻译。支持四种直连格式，ChatGPT 套餐和 AI 代理暂不支持。不会自动发送，也不会发整页。（2.5.0 另加了“整页翻译”：只发识字得到的文字、不发图片，每次开启先确认；“让 AI 看图”本身的规则不变。）
 - 「记住」的内容存在应用自己的文件里（iOS `Application Support/Jerreader/ComicState/<书 ID>.json`，Android `files/comic-state/<书 ID>.json`），删书时一起删掉。没有进备份。
 
 位置：iOS `ComicCardViews.swift`、`ComicVisionAIService.swift`、`EPUBReaderViewModel.swift` 末尾的漫画扩展；Android `comic/ComicVisionAIService.kt` 和 `ComicReaderActivity.kt` 里的卡片。

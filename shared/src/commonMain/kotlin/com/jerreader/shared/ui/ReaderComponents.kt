@@ -370,7 +370,7 @@ fun ReaderAnnotationEditor(
         modifier = modifier.padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("划线与批注", style = MaterialTheme.typography.headlineSmall)
+        Text("划线与笔记", style = MaterialTheme.typography.headlineSmall)
         Text(selectedText, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 5)
         // Five labels do not fit one row on a phone; without scrolling the last
         // chip wrapped its text vertically.

@@ -2,6 +2,7 @@
 
 - 开始改动前先阅读 `Jerreader_PRD_v1.0.md` 和 `docs/ARCHITECTURE.md`。
 - 一次只实施用户明确指定的里程碑，不提前增加登录、云同步、支付、DRM 绕过或整本翻译。
+- 漫画整页翻译（2.5.0 起，用户要求）：只发识字得到的文字、不发图片；每次开启都要用户确认（本页全部命中本机缓存时可直接显示）；只翻用户翻到的页，不预翻、不翻整本；结果只存应用自己的数据目录。
 - EPUB 渲染使用 Readium，不自行重写排版引擎。
 - 翻译和解释只能使用 Sheet、覆盖层或临时高亮，不得修改 EPUB 正文。
 - UI 依赖服务协议，不直接依赖第三方响应结构。
@@ -23,6 +24,7 @@
 ## 构建保护规则（适用于所有 AI 代理）
 
 - 这台 Mac 已多次在密集构建和模拟器运行期间触发 Intel 显示驱动的 `WindowServer` watchdog，并导致整个用户会话回到登录界面。这是 P0 级开发环境风险。
+- 工程的 Debug 配置自 2.5.0 起用 `SWIFT_OPTIMIZATION_LEVEL = -O`（仍带 `DEBUG` 条件和可测试性）：漫画整页识字、擦字这类逐像素计算在 `-Onone` 下慢约 270 倍（同一页 59 秒对 0.22 秒），模拟器界面测试会超时。不要改回 `-Onone`；要单步调试时临时在本机改，别提交。
 - 任何代理都不得直接调用 `xcodebuild`。iOS 构建和测试必须从仓库根目录通过 `scripts/safe_xcodebuild.sh` 执行。
 - 默认使用 `scripts/safe_xcodebuild.sh doctor` 预检、`host-test` 运行纯 Swift 离线逻辑回归；iOS 构建使用 `build` 或 `analyze`，generic iOS device、禁用签名、固定 1 个构建 job，不启动 Simulator。主机回归不能替代 iOS XCTest/UI 或书籍不可变正式验收。
 - 每个验证阶段只允许一次构建尝试。失败后先阅读并定位错误；不得对同一命令自动重试、循环构建或通过更换 DerivedData 连续重跑。

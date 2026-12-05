@@ -103,6 +103,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.changedToUp
@@ -146,9 +147,11 @@ import com.jerreader.android.ui.GrammarNoteEditor
 import com.jerreader.android.ui.JapaneseFuriganaText
 import com.jerreader.android.ui.SaveGrammarNoteButton
 import com.jerreader.shared.domain.LanguageCode
+import com.jerreader.shared.library.ReaderAppearance
 import com.jerreader.shared.library.ReaderInterfaceDefaults
 import com.jerreader.shared.library.ReaderLayoutMode
-import com.jerreader.shared.translation.AIReadingAction
+import com.jerreader.shared.library.ReaderSelectionVisualStyle
+import com.jerreader.shared.library.ReaderThemeOption
 import com.jerreader.shared.translation.AIReadingActionPolicy
 import com.jerreader.shared.translation.ContextExplanationService
 import com.jerreader.shared.translation.TranslationDisplayMode
@@ -168,9 +171,9 @@ import com.jerreader.shared.ui.JerreaderTheme
 import com.jerreader.shared.ui.ReaderBottomChrome
 import com.jerreader.shared.ui.ReaderAlert
 import com.jerreader.shared.ui.ReaderFailureView
+import com.jerreader.shared.ui.ReaderPageTranslationToggle
 import com.jerreader.shared.ui.ReaderToastHost
 import com.jerreader.shared.ui.ReaderTopChrome
-import com.jerreader.shared.ui.TranslationAIAnswer
 import com.jerreader.shared.ui.TranslationMenuEntry
 import com.jerreader.shared.ui.TranslationCard
 import com.jerreader.shared.ui.TranslationCardState
@@ -290,6 +293,10 @@ class ComicReaderActivity : ComponentActivity() {
         session = null
         super.onDestroy()
     }
+
+    /** The reading session, for device tests. */
+    internal val sessionForTesting: ComicReaderSession?
+        get() = session
 
     companion object {
         const val EXTRA_BOOK_ID = "com.jerreader.android.comic.BOOK_ID"
@@ -437,7 +444,14 @@ private fun ComicReaderScreen(
                     pageColor = pageColor,
                     transparency = appPreferences.topBarTransparency,
                     topInset = statusBarTopDp,
-                    onCompanion = null
+                    onCompanion = null,
+                    // 整页翻译 (2.5.0), where books have the AI companion.
+                    onPageTranslate = if (load is ComicLoadState.Ready) {
+                        { session.pageTranslation.request() }
+                    } else {
+                        null
+                    },
+                    pageTranslationOn = session.pageTranslation.continuous
                 )
             }
         }
@@ -483,7 +497,17 @@ private fun ComicReaderScreen(
                         showQuickTranslationToggle = false,
                         leftPageLabel = if (isRtl) "下一页" else "上一页",
                         rightPageLabel = if (isRtl) "上一页" else "下一页",
-                        progressRightToLeft = isRtl
+                        progressRightToLeft = isRtl,
+                        // 原图／译文 (2.5.0), only while this page has a translation.
+                        pageTranslationToggle = session.currentPage.let { shown ->
+                            if (session.pageTranslation.hasTranslation(shown)) {
+                                ReaderPageTranslationToggle(session.pageTranslation.showsTranslation(shown)) {
+                                    session.pageTranslation.toggle(shown)
+                                }
+                            } else {
+                                null
+                            }
+                        }
                     )
                 }
             }
@@ -523,8 +547,15 @@ private fun ComicReaderScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (session.readingIndicator != null) {
-                ComicNoticePill(
+            // One bar at a time (2.5.0, in iOS `EPUBReaderView`'s order):
+            // 正在识字…, 框选模式's hint, a short notice, then 整页翻译's
+            // progress and 这一页没翻成. A notice used to sit as a second
+            // pill under the progress bar; on iOS it takes the bar's place.
+            val pageProgress = session.pageTranslation.progress?.takeIf { it.page == session.currentPage }
+            val pageFailure = session.pageTranslation.failure?.takeIf { it.page == session.currentPage }
+            val notice = session.notice
+            when {
+                session.readingIndicator != null -> ComicNoticePill(
                     message = "正在识字…",
                     busy = true,
                     actions = listOf(
@@ -534,18 +565,32 @@ private fun ComicReaderScreen(
                     ),
                     modifier = Modifier.testTag("comic_reading_indicator")
                 )
-            }
-            if (session.boxSelectionMode) {
-                ComicNoticePill(
+                session.boxSelectionMode -> ComicNoticePill(
                     message = "拖出一个框，只框住要翻的字。",
                     actions = listOf(ComicPillAction("取消", session::endBoxSelection)),
                     modifier = Modifier.testTag("comic_box_mode_hint")
                 )
+                notice != null -> ComicNoticePill(message = notice)
+                // 整页翻译 (2.5.0): 识字 i/n, then 翻译中…, with 停止; gone once the page is done.
+                pageProgress != null -> ComicNoticePill(
+                    message = ComicPageTranslationPolicy.progressLabel(pageProgress),
+                    busy = true,
+                    actions = listOf(
+                        ComicPillAction("停止", session.pageTranslation::stop, tag = "comic-page-translate-stop")
+                    ),
+                    modifier = Modifier.testTag("comic-page-translate-progress")
+                )
+                pageFailure != null -> ComicNoticePill(
+                    message = ComicPageTranslationPolicy.FAILURE_MESSAGE,
+                    actions = listOf(
+                        ComicPillAction("重试", session.pageTranslation::retry, tag = "comic-page-translate-retry")
+                    ),
+                    modifier = Modifier.testTag("comic-page-translate-failure")
+                )
             }
-            session.notice?.let { notice -> ComicNoticePill(message = notice) }
 
             val stateNotice = session.stateNotice
-            if (stateNotice != null && session.notice == null) {
+            if (stateNotice != null && notice == null) {
                 val pillShape = CircleShape
                 val action = stateNotice.notice.action
                 Surface(
@@ -581,6 +626,17 @@ private fun ComicReaderScreen(
         ComicBookmarksSheet(session = session, onDismiss = { session.showsBookmarks = false })
     }
 
+    session.pageTranslation.confirmation?.let { asked ->
+        ComicPageTranslationDialog(
+            message = asked.message,
+            hint = asked.hint,
+            isReading = asked.isReading,
+            onOnce = { session.pageTranslation.confirm(keepsOn = false) },
+            onKeepOn = { session.pageTranslation.confirm(keepsOn = true) },
+            onCancel = session.pageTranslation::cancelConfirmation
+        )
+    }
+
     BackHandler(
         enabled = session.card != null || session.boxSelectionMode || session.readingIndicator != null
     ) {
@@ -592,7 +648,71 @@ private fun ComicReaderScreen(
     }
 }
 
-private class ComicPillAction(val title: String, val onClick: () -> Unit)
+private class ComicPillAction(val title: String, val onClick: () -> Unit, val tag: String? = null)
+
+/**
+ * 整页翻译这一页？ (2.5.0, the same words on iOS): what is sent and to whom,
+ * what it costs, then 只翻这一页, 本次阅读一直开着 and 取消, one above another.
+ * Under the message, while there is no plan yet, [hint] (as iOS): 正在识字…
+ * with a small spinner while the page is read ([isReading]), or that the page
+ * could not be read.
+ */
+@Composable
+private fun ComicPageTranslationDialog(
+    message: String,
+    hint: String?,
+    isReading: Boolean,
+    onOnce: () -> Unit,
+    onKeepOn: () -> Unit,
+    onCancel: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("整页翻译这一页？") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(JerreaderSpacing.sm)) {
+                Text(
+                    message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = jerreaderPalette.secondaryText
+                )
+                if (hint != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(JerreaderSpacing.xs),
+                        modifier = Modifier
+                            .testTag("comic-page-translate-hint")
+                            .semantics(mergeDescendants = true) {}
+                    ) {
+                        if (isReading) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 1.8.dp,
+                                color = jerreaderPalette.accent
+                            )
+                        }
+                        Text(
+                            hint,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = jerreaderPalette.secondaryText
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Column(horizontalAlignment = Alignment.End) {
+                TextButton(onClick = onOnce, modifier = Modifier.testTag("comic-page-translate-once")) {
+                    Text("只翻这一页")
+                }
+                TextButton(onClick = onKeepOn, modifier = Modifier.testTag("comic-page-translate-session")) {
+                    Text("本次阅读一直开着")
+                }
+                TextButton(onClick = onCancel) { Text("取消") }
+            }
+        }
+    )
+}
 
 /**
  * A pill above the page: a notice, 正在识字… (with a spinner) or 框选模式's
@@ -644,6 +764,7 @@ private fun ComicNoticePill(
                     style = MaterialTheme.typography.labelLarge,
                     color = palette.accent,
                     modifier = Modifier
+                        .then(if (action.tag != null) Modifier.testTag(action.tag) else Modifier)
                         .clip(RoundedCornerShape(10.dp))
                         .clickable(role = Role.Button, onClick = action.onClick)
                         .padding(horizontal = 9.dp, vertical = 10.dp)
@@ -658,13 +779,6 @@ private fun copyComicTextToClipboard(context: Context, session: ComicReaderSessi
     clipboard.setPrimaryClip(ClipData.newPlainText("Jerreader", text))
     // iOS confirms 复制译文 with the card's toast.
     session.showToast("已复制译文")
-}
-
-private fun resolveSelectionAccent(customHex: String, fallback: Color): Color {
-    val digits = customHex.trim().removePrefix("#")
-    if (digits.length != 6 || digits.any { it !in "0123456789abcdefABCDEF" }) return fallback
-    val rgb = digits.toLongOrNull(16) ?: return fallback
-    return Color(0xFF000000L or rgb)
 }
 
 @Composable
@@ -749,7 +863,20 @@ private fun ComicPage(
     }
 
     val palette = jerreaderPalette
-    val accent = resolveSelectionAccent(session.appearance.customSelectionColorHex, palette.accent)
+    // Selections on a comic page take the light reading theme's colours
+    // whatever the app's theme (2.5.0, the same values on iOS): the page is
+    // white paper. A chosen selection colour still applies.
+    val selectionPalette = remember(session.appearance.customSelectionColorHex) {
+        ReaderSelectionVisualStyle.palette(
+            ReaderAppearance(
+                theme = ReaderThemeOption.LIGHT,
+                customSelectionColorHex = session.appearance.customSelectionColorHex
+            )
+        )
+    }
+    val selectionFill = Color(selectionPalette.fillArgb.toInt())
+    val selectionStroke = Color(selectionPalette.strokeArgb.toInt())
+    val selectionSolid = selectionStroke.copy(alpha = 1f)
 
     BoxWithConstraints(
         Modifier
@@ -1112,6 +1239,31 @@ private fun ComicPage(
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize()
                 )
+                // 整页翻译 (2.5.0): each translated block, erased and set
+                // again, laid over its place; zoomed and panned with the page.
+                val translatedTiles = session.pageTranslation.tiles(page)
+                if (translatedTiles.isNotEmpty()) {
+                    Canvas(
+                        Modifier
+                            .fillMaxSize()
+                            .testTag("comic-page-translation-layer")
+                            .semantics { contentDescription = "本页译文" }
+                    ) {
+                        translatedTiles.forEach { tile ->
+                            val left = origin.x + tile.unit.x.toFloat() * drawn.width
+                            val top = origin.y + tile.unit.y.toFloat() * drawn.height
+                            val tileScaleX = tile.unit.width.toFloat() * drawn.width / tile.image.width.coerceAtLeast(1)
+                            val tileScaleY = tile.unit.height.toFloat() * drawn.height / tile.image.height.coerceAtLeast(1)
+                            withTransform({
+                                this.translate(left, top)
+                                // `this`: the page's own zoom is a variable named scale here.
+                                this.scale(tileScaleX, tileScaleY, Offset.Zero)
+                            }) {
+                                drawImage(tile.image)
+                            }
+                        }
+                    }
+                }
                 val flash = session.flash?.takeIf { it.first == page }?.second
                 // Both 预扫 and 显示标记 (2.2.2 §6.4), as on iOS.
                 val markers = ComicPrescan.markersToDraw(session.prescans, session.showsMarkers, session.markers[page])
@@ -1126,11 +1278,62 @@ private fun ComicPage(
                     }
                 } ?: flash
 
+                // Each selection is one shape traced round its outer edge
+                // (2.5.0), worked out in view pixels of the page picture.
+                val frame = ComicSelectionOutline.Frame(
+                    origin.x.toDouble(),
+                    origin.y.toDouble(),
+                    drawn.width.toDouble(),
+                    drawn.height.toDouble()
+                )
                 // Where the tap landed, before its text is read (2.2.3 §4.4).
-                val preview = session.locatedPreview?.takeIf { it.page == page }?.block?.highlightRects.orEmpty()
+                val previewBlock = session.locatedPreview?.takeIf { it.page == page }?.block
+                val previewPath = remember(previewBlock, frame) {
+                    previewBlock?.let { block -> blockOutlinePath(frame, block, block.highlightRects) }
+                }
                 // A long-press selection: its pieces, and which way its text runs (§7.2).
                 val selectedRects = textSelection?.rects.orEmpty()
                 val selectionVertical = textSelection?.target?.block?.isVertical == true
+                val selectionPath = remember(textSelection, frame) {
+                    textSelection?.let { selected ->
+                        ComicSelectionOutline.path(
+                            ComicSelectionOutline.commands(
+                                frame,
+                                lines = selected.rects,
+                                furigana = selected.furigana,
+                                vertical = selected.target.block.isVertical,
+                                glyphSize = selected.target.block.glyphSize
+                            )
+                        )
+                    }
+                }
+                // In 译文 a block set in translation is highlighted by one plain
+                // rounded box round the translated text, not the original's
+                // columns and readings (2.5.0, as iOS); 原图 is unchanged.
+                val translatedHighlight = highlight?.block?.let { block ->
+                    session.pageTranslation.translatedTextBounds(page, block.bounds)
+                }
+                // The card's text, its lines and furigana as one shape (2.5.0).
+                val highlightPath = remember(highlight, translatedHighlight, frame) {
+                    highlight?.let { shown ->
+                        translatedHighlight?.let { bounds ->
+                            ComicSelectionOutline.path(
+                                ComicSelectionOutline.commands(
+                                    frame,
+                                    lines = emptyList(),
+                                    furigana = emptyList(),
+                                    vertical = false,
+                                    boxed = true,
+                                    boxBounds = bounds
+                                )
+                            )
+                        }
+                            ?: shown.block?.let { block -> blockOutlinePath(frame, block, shown.rects) }
+                            ?: ComicSelectionOutline.path(
+                                ComicSelectionOutline.commands(frame, shown.rects, emptyList(), vertical = false, glyphSize = 0.0)
+                            )
+                    }
+                }
 
                 Canvas(Modifier.fillMaxSize()) {
                     val blockPad = 3.dp.toPx() / scale
@@ -1144,43 +1347,44 @@ private fun ComicPage(
                             rect.height.toFloat() * drawn.height + pad * 2f
                         )
                     )
+                    // The light palette's stroke, not the app's accent (2.5.0, as iOS).
+                    val markerDash = ComicSelectionStyle.MARKER_DASH.map { it.dp.toPx() / scale }.toFloatArray()
                     markers.forEach { rect ->
                         val (topLeft, size) = place(rect)
                         drawRoundRect(
-                            accent.copy(alpha = 0.55f),
+                            selectionStroke.copy(alpha = ComicSelectionStyle.MARKER_STROKE_ALPHA),
                             topLeft,
                             size,
                             CornerRadius(8.dp.toPx() / scale),
                             style = Stroke(
                                 1.5.dp.toPx() / scale,
-                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))
+                                pathEffect = PathEffect.dashPathEffect(markerDash)
                             )
                         )
                     }
-                    val linePad = 2.dp.toPx() / scale
-                    val lineCorner = CornerRadius(5.dp.toPx() / scale)
+                    // One hairline round the outside of a selection (2.5.0).
+                    val outline = Stroke(1.dp.toPx() / scale)
                     // Dashed and pale: located, not read yet.
-                    preview.forEach { rect ->
-                        val (topLeft, size) = place(rect, linePad)
-                        drawRoundRect(accent.copy(alpha = 0.10f), topLeft, size, lineCorner)
-                        drawRoundRect(
-                            accent.copy(alpha = 0.75f),
-                            topLeft,
-                            size,
-                            lineCorner,
+                    previewPath?.let { path ->
+                        drawPath(path, selectionFill.copy(alpha = ComicSelectionStyle.PREVIEW_FILL_ALPHA))
+                        drawPath(
+                            path,
+                            selectionStroke.copy(alpha = ComicSelectionStyle.PREVIEW_STROKE_ALPHA),
                             style = Stroke(
-                                1.4.dp.toPx() / scale,
-                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 5f))
+                                1.dp.toPx() / scale,
+                                pathEffect = PathEffect.dashPathEffect(
+                                    ComicSelectionStyle.PREVIEW_DASH.map { it.dp.toPx() / scale }.toFloatArray()
+                                )
                             )
                         )
                     }
-                    // A long-press selection, piece by piece in the selection
+                    // A long-press selection, one shape in the selection
                     // colour, with the stems of its handles (§7.2); it stands
                     // for the card's highlight while it is there.
                     if (selectedRects.isNotEmpty()) {
-                        selectedRects.forEach { rect ->
-                            val (topLeft, size) = place(rect, linePad)
-                            drawRoundRect(accent.copy(alpha = 0.32f), topLeft, size, lineCorner)
+                        selectionPath?.let { path ->
+                            drawPath(path, selectionFill)
+                            drawPath(path, selectionStroke, style = outline)
                         }
                         val stem = 2.dp.toPx() / scale
                         fun content(x: Double, y: Double) =
@@ -1188,45 +1392,46 @@ private fun ComicPage(
                         val first = selectedRects.first()
                         val last = selectedRects.last()
                         if (selectionVertical) {
-                            drawLine(accent, content(first.x, first.y), content(first.x + first.width, first.y), stem)
+                            drawLine(selectionSolid, content(first.x, first.y), content(first.x + first.width, first.y), stem)
                             drawLine(
-                                accent,
+                                selectionSolid,
                                 content(last.x, last.y + last.height),
                                 content(last.x + last.width, last.y + last.height),
                                 stem
                             )
                         } else {
-                            drawLine(accent, content(first.x, first.y), content(first.x, first.y + first.height), stem)
+                            drawLine(selectionSolid, content(first.x, first.y), content(first.x, first.y + first.height), stem)
                             drawLine(
-                                accent,
+                                selectionSolid,
                                 content(last.x + last.width, last.y),
                                 content(last.x + last.width, last.y + last.height),
                                 stem
                             )
                         }
                     }
-                    // The card's text, one rounded box per line (2.2.3 §4.4).
-                    highlight?.takeIf { selectedRects.isEmpty() }?.rects?.forEach { rect ->
-                        val (topLeft, size) = place(rect, linePad)
-                        drawRoundRect(accent.copy(alpha = 0.26f), topLeft, size, lineCorner)
-                        drawRoundRect(
-                            accent.copy(alpha = 0.85f),
-                            topLeft,
-                            size,
-                            lineCorner,
-                            style = Stroke(1.6.dp.toPx() / scale)
-                        )
+                    // The card's text: one filled shape with a hairline round
+                    // its outer edge (2.5.0; one box per line in 2.2.3).
+                    if (selectedRects.isEmpty()) {
+                        highlightPath?.let { path ->
+                            drawPath(path, selectionFill)
+                            drawPath(path, selectionStroke, style = outline)
+                        }
                     }
+                    // A box being dragged (框选), as iOS's selection layer.
                     selection?.let { rect ->
                         val (topLeft, size) = place(rect)
-                        drawRect(accent.copy(alpha = 0.18f), topLeft, size)
-                        drawRect(
-                            accent,
+                        val corner = CornerRadius(2.dp.toPx() / scale)
+                        drawRoundRect(selectionFill.copy(alpha = ComicSelectionStyle.BOX_FILL_ALPHA), topLeft, size, corner)
+                        drawRoundRect(
+                            selectionStroke,
                             topLeft,
                             size,
+                            corner,
                             style = Stroke(
                                 2.dp.toPx() / scale,
-                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f))
+                                pathEffect = PathEffect.dashPathEffect(
+                                    ComicSelectionStyle.BOX_DASH.map { it.dp.toPx() / scale }.toFloatArray()
+                                )
                             )
                         )
                     }
@@ -1239,14 +1444,14 @@ private fun ComicPage(
                 ComicSelectionKnob(
                     center = startKnob,
                     label = "选区起点",
-                    color = accent,
+                    color = selectionSolid,
                     onExtend = { session.stepSelection(ComicTextSelection.Handle.START, 1) },
                     onShrink = { session.stepSelection(ComicTextSelection.Handle.START, -1) }
                 )
                 ComicSelectionKnob(
                     center = endKnob,
                     label = "选区终点",
-                    color = accent,
+                    color = selectionSolid,
                     onExtend = { session.stepSelection(ComicTextSelection.Handle.END, 1) },
                     onShrink = { session.stepSelection(ComicTextSelection.Handle.END, -1) }
                 )
@@ -1254,6 +1459,26 @@ private fun ComicPage(
         }
     }
 }
+
+/**
+ * [block] (its [lines], furigana, direction and glyph size) as one outline in
+ * view pixels; slanted lettering as a rounded box round its glyphs (2.5.0).
+ */
+private fun blockOutlinePath(
+    frame: ComicSelectionOutline.Frame,
+    block: MangaReadBlock,
+    lines: List<ComicUnitRect>
+): androidx.compose.ui.graphics.Path = ComicSelectionOutline.path(
+    ComicSelectionOutline.commands(
+        frame,
+        lines = lines,
+        furigana = block.furigana,
+        vertical = block.isVertical,
+        glyphSize = block.glyphSize,
+        boxed = ComicSelectionOutline.isBoxed(block),
+        boxBounds = block.textBounds
+    )
+)
 
 /** The radius of a selection handle's knob (2.2.3 §7.2). */
 private val HANDLE_KNOB_RADIUS = 9.dp
@@ -1718,13 +1943,16 @@ private fun ComicFloatingTranslationLayer(
                     else -> "正在安全请求所选 AI 服务"
                 },
                 directionOverride = if (isSoundCard) "拟声词 · 词典" else null,
+                // What was read off the page, in the caption (2.5.0; it was
+                // 更多's first line in 2.2.3).
+                captionSubject = cardState.block.text,
                 loadingTitle = when {
                     isSoundCard -> "正在查询词典…"
                     translationPreferences.providerMode == TranslationProviderMode.ON_DEVICE -> "正在准备 Android 本机翻译…"
                     else -> "正在翻译…"
                 },
-                // The reading of the block, in 更多 since 2.2.3 (it was the
-                // card's first layer in 2.2.3 §6.6).
+                // What can be done about the reading, in 更多 since 2.2.3 (it
+                // was the card's first layer in 2.2.3 §6.6).
                 subjectMenuEntries = comicReadingMenuEntries(
                     session = session,
                     card = cardState,
@@ -1798,13 +2026,24 @@ private fun ComicFloatingTranslationLayer(
                     null
                 },
                 onChangeSourceLanguage = session::changeCurrentSourceLanguage,
+                // 更多 › AI 解读 (2.5.0): the lens sheet on 读懂这段; with no AI
+                // set up, 先接入一个 AI 模型 first, then the sheet.
                 onLens = if (soundLookup == null) {
-                    { session.openReadingLens() }
+                    {
+                        if (aiCard != null) {
+                            session.withAIModel(aiCard) { session.openReadingLens() }
+                        } else {
+                            session.openReadingLens()
+                        }
+                    }
                 } else {
                     null
                 },
+                // 更多 › 查词典 (2.5.0, as iOS): the lookup sheet on what was read.
+                onLookUpWord = { session.openContextualLookupForCurrentCard() },
+                offersLookUpForAnyText = true,
                 isRetryCoolingDown = session.isRetryCoolingDown,
-                // 第 N 次查 · 上次 … of a one-word card, as on the reader's card.
+                // The caption's 第 N 次查 of a one-word card, as on the reader's card.
                 lookupHint = session.lookupHint?.takeIf { it.first == cardState.id }?.second,
                 onAddToVocabulary = if (soundLookup == null &&
                     translation is TranslationCardState.Success &&
@@ -1814,28 +2053,8 @@ private fun ComicFloatingTranslationLayer(
                 } else {
                     null
                 },
-                onLookup = { session.openContextualLookupForCurrentCard() },
                 onDrag = ::dragFloatingCard,
-                onDraggingChange = { floatingCardDragging = it },
-                onShowTranslationSource = { src ->
-                    session.aiSourceModal = ComicSourceModalData(cardState.block.text, src)
-                },
-                // 更多 › AI 解读 (2.2.3): the AI actions, each opening its
-                // answer under the translation.
-                aiActions = aiCard?.let { card -> AIReadingActionPolicy.actions(card.sourceLanguage) }.orEmpty(),
-                onAIAction = aiCard?.let { card ->
-                    { action: AIReadingAction -> session.openAIAnswer(card, action) }
-                },
-                aiAnswer = aiCard?.let { card ->
-                    @Composable { _: TranslationCardState.Success ->
-                        ComicCardAIAnswer(
-                            session = session,
-                            card = card,
-                            snapshot = aiSnapshot,
-                            onInputFocusChanged = { aiInputFocused = it }
-                        )
-                    }
-                }
+                onDraggingChange = { floatingCardDragging = it }
             )
         }
     }
@@ -1845,7 +2064,7 @@ private fun ComicFloatingTranslationLayer(
         ComicBlockPictureDialog(session = session, card = cardState, onDismiss = { showsBlockPicture = false })
     }
 
-    // 更多 › AI 阅读透镜: iOS `ReaderContextExplanationSheet`.
+    // 更多 › AI 解读: iOS `ReaderContextExplanationSheet`.
     lensState?.let { shown ->
         ComicBottomModal(onDismiss = session.readingLens::dismiss) {
             AIReadingLensSheet(
@@ -1869,18 +2088,6 @@ private fun ComicFloatingTranslationLayer(
 }
 
 /**
- * An action of 更多 › AI 解读 (2.2.3): 查词 opens the lookup sheet; every
- * other action needs a model.
- */
-private fun ComicReaderSession.openAIAnswer(aiCard: ReaderAIActions.Card, action: AIReadingAction) {
-    if (action == AIReadingAction.LOOKUP) {
-        openContextualLookupForCurrentCard()
-    } else {
-        withAIModel(aiCard) { aiActions.open(aiCard, action) }
-    }
-}
-
-/**
  * Runs [run] now with a model set up; otherwise 先接入一个 AI 模型 opens, and
  * once a model is set up from it [run] runs, if [aiCard] is still the card's.
  */
@@ -1893,33 +2100,6 @@ private fun ComicReaderSession.withAIModel(aiCard: ReaderAIActions.Card, run: ()
             if (latest != null && latest.sourceText == aiCard.sourceText) run()
         }
     }
-}
-
-/** The open AI answer of [card] under the translation, closed with 收起 (2.2.3). */
-@Composable
-private fun ComicCardAIAnswer(
-    session: ComicReaderSession,
-    card: ReaderAIActions.Card,
-    snapshot: ReaderAIActions.Snapshot,
-    onInputFocusChanged: (Boolean) -> Unit
-) {
-    TranslationAIAnswer(
-        state = session.aiActions.barState(
-            card = card,
-            snapshot = snapshot,
-            // The caption iOS gives a 存为笔记 that has no selection to keep it on.
-            noteUnavailableReason = "这段选区不能存笔记"
-        ),
-        onCollapse = session.aiActions::collapse,
-        onStop = session.aiActions::stop,
-        onRetry = { session.aiActions.retry(card) },
-        onSaveNote = { _, _ -> },
-        onExpand = { title, text -> session.aiFullTextModal = ComicFullTextModalData(title, text) },
-        onShowSource = { source -> session.aiSourceModal = ComicSourceModalData(card.sourceText, source) },
-        onAsk = { question -> session.withAIModel(card) { session.aiActions.ask(card, question) } },
-        onSaveGrammar = session::openGrammarDraft,
-        onInputFocusChanged = onInputFocusChanged
-    )
 }
 
 @Composable
@@ -1946,11 +2126,11 @@ private fun ComicFloatingSurface(
 }
 
 /**
- * The comic group of 更多 (2.2.3), as on iOS: what was read (原文：…), 改字;
- * when only part of the block was read, a line saying so, 查看这一块原图 and
- * 调整范围 (框选模式); then 让 AI 看图 and, last, 这不是字 (with its
- * 5-second 撤销). The last two need a place on the page. Nothing while there
- * is no text yet (手输 before anything is typed).
+ * The comic group of 更多 (2.2.3), as on iOS: 改字; when only part of the
+ * block was read, a line saying so, 查看这一块原图 and 调整范围 (框选模式);
+ * then 让 AI 看图 and, last, 这不是字 (with its 5-second 撤销). The last two
+ * need a place on the page. What was read is the card's caption (2.5.0).
+ * Nothing while there is no text yet (手输 before anything is typed).
  */
 private fun comicReadingMenuEntries(
     session: ComicReaderSession,
@@ -1960,8 +2140,6 @@ private fun comicReadingMenuEntries(
     val text = card.block.text
     if (text.isEmpty()) return emptyList()
     return buildList<TranslationMenuEntry> {
-        // iOS shows the whole reading, however long.
-        add(TranslationMenuEntry.Note("原文：$text", maxLines = Int.MAX_VALUE))
         add(TranslationMenuEntry.Action("改字", JerreaderIcon.PENCIL, run = session::beginCorrection))
         if (card.block.isPartial && card.hasLocation) {
             add(TranslationMenuEntry.Note("只读到部分"))
@@ -2242,7 +2420,8 @@ private fun ComicBottomModal(
                 .align(Alignment.BottomCenter)
                 .widthIn(max = 640.dp)
                 .fillMaxWidth(),
-            shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
+            // DESIGN_2.0 §4's bottom panel, as the book reader's sheets.
+            shape = RoundedCornerShape(topStart = JerreaderRadius.sheet, topEnd = JerreaderRadius.sheet),
             color = jerreaderPalette.canvas
         ) {
             Box(Modifier.navigationBarsPadding()) {

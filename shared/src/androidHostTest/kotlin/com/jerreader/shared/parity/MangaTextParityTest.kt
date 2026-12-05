@@ -1,5 +1,7 @@
 package com.jerreader.shared.parity
 
+import com.jerreader.shared.domain.LanguageCode
+import com.jerreader.shared.manga.MangaCellShape
 import com.jerreader.shared.manga.MangaGrayImage
 import com.jerreader.shared.manga.MangaLocateOutcome
 import com.jerreader.shared.manga.MangaPageAnalysis
@@ -171,6 +173,19 @@ class MangaTextParityTest {
                     }
                 }
             }
+            // 2.5.0 §2: the shapes of the first block's character cells and
+            // which of them are turned in the restacked line.
+            val expectedCells = page.optJSONArray("cells")?.strings()
+            if (expectedCells != null && first != null) {
+                val cells = MangaTextCrops.verticalCells(analysis, first)
+                val shapes = cells.map { it.shape.rawValue }
+                checks.expect(shapes == expectedCells) { "$name: cells $shapes, expected $expectedCells" }
+                val rotated = page.optJSONArray("cellsRotated")?.ints()
+                if (rotated != null) {
+                    val turned = cells.indices.filter { cells[it].rotates }
+                    checks.expect(turned == rotated) { "$name: turned cells $turned, expected $rotated" }
+                }
+            }
             if (first != null) {
                 checks.expect(MangaTextCrops.enclosed(analysis, first) != null) { "$name: no enclosed crop" }
             }
@@ -261,6 +276,58 @@ class MangaTextParityTest {
             val resolved = MangaTextLanguage.resolved(bookLanguage, recognized)
             checks.expect(resolved.rawValue == want) {
                 "resolved ${bookLanguage?.let(::quoted)} ${quoted(recognized)} → ${resolved.rawValue}, expected $want"
+            }
+        }
+
+        for (item in root.optJSONArray("shapeRepair")?.objects() ?: emptyList()) {
+            val text = item.getString("text")
+            val shapeNames = item.getJSONArray("shapes").strings()
+            val shapes = shapeNames.map { requireNotNull(MangaCellShape.fromRawValue(it)) { "unknown shape $it" } }
+            val want = item.getString("expected")
+            val shapeLanguage = item.nullableString("language") ?: "japanese"
+            val output = MangaTextPolicy.repairedByShapes(text, shapes, language(shapeLanguage))
+            checks.expect(output == want) {
+                "shape repair ${quoted(text)} $shapeNames → ${quoted(output)}, expected ${quoted(want)}"
+            }
+        }
+
+        // 2.5.0 review: the shapes, then the context rules where no cell settled a character.
+        for (item in root.optJSONArray("repair")?.objects() ?: emptyList()) {
+            val text = item.getString("text")
+            val shapeNames = item.getJSONArray("shapes").strings()
+            val shapes = shapeNames.map { requireNotNull(MangaCellShape.fromRawValue(it)) { "unknown shape $it" } }
+            val languageName = item.getString("language")
+            val vertical = item.getBoolean("vertical")
+            val want = item.getString("expected")
+            val output = MangaTextPolicy.repaired(text, shapes, vertical = vertical, language = language(languageName))
+            checks.expect(output == want) {
+                "repair ${quoted(text)} $shapeNames ($languageName, vertical $vertical) → ${quoted(output)}, expected ${quoted(want)}"
+            }
+        }
+
+        // 2.5.0 review: whether a whole-page reading is worth erasing and translating.
+        for (item in root.optJSONArray("plausiblePage")?.objects() ?: emptyList()) {
+            val text = item.getString("text")
+            val tag = item.nullableString("language")
+            val want = item.getBoolean("expected")
+            val verdict = MangaTextPolicy.isPlausiblePageTextForTag(text, tag)
+            checks.expect(verdict == want) { "page text ${quoted(text)} (${tag ?: "unknown"}) → $verdict" }
+            val code = tag?.let { LanguageCode.fromTag(it) }
+            if (tag == null || code != null) {
+                checks.expect(MangaTextPolicy.isPlausiblePageText(text, code) == want) {
+                    "page text ${quoted(text)} (LanguageCode $code) → ${!want}"
+                }
+            }
+        }
+
+        for (item in root.optJSONArray("contextRepair")?.objects() ?: emptyList()) {
+            val text = item.getString("text")
+            val languageName = item.getString("language")
+            val vertical = item.getBoolean("vertical")
+            val want = item.getString("expected")
+            val output = MangaTextPolicy.repairedByContext(text, vertical = vertical, language = language(languageName))
+            checks.expect(output == want) {
+                "context repair ${quoted(text)} ($languageName, vertical $vertical) → ${quoted(output)}, expected ${quoted(want)}"
             }
         }
 

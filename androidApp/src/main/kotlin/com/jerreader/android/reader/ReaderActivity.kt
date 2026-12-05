@@ -9,6 +9,7 @@ import android.content.Intent
 import android.graphics.Color
 import android.graphics.PointF
 import android.graphics.RectF
+import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
@@ -44,6 +45,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
@@ -2088,7 +2090,7 @@ class ReaderActivity : AppCompatActivity() {
         dialog.setContentView(
             dialogComposeView {
                 ReaderTheme {
-                    Surface {
+                    ReaderDialogSurface(sheet = false) {
                         ReaderAnnotationEditor(
                             selectedText = target.selectedText,
                             initialNote = target.note,
@@ -2107,7 +2109,9 @@ class ReaderActivity : AppCompatActivity() {
             annotationDialog = null
             pendingAnnotation = null
         }
+        clearDialogWindow(dialog)
         dialog.show()
+        clearDialogWindow(dialog)
         dialog.window?.setLayout(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT
@@ -2187,11 +2191,13 @@ class ReaderActivity : AppCompatActivity() {
         val pageIndex = controller.selectionPageIndex() ?: return
         if (view.width <= 0 || view.height <= 0) return
         lifecycleScope.launch {
-            val mapped = controller.mapPageGeometryToView(geometry, pageIndex, view.width, view.height)
+            // Line by line, so the moved highlight keeps its outline shape.
+            val mapped = controller.mapSelectionLinesToView(view.width, view.height)
+                ?: controller.mapPageGeometryToView(geometry, pageIndex, view.width, view.height)?.let(::listOf)
                 ?: return@launch
             // The selection may have been dismissed or replaced meanwhile.
             if (selectionRects.isNotEmpty() && controller.selectionGeometry() == geometry) {
-                selectionRects = listOf(mapped)
+                selectionRects = mapped
             }
         }
     }
@@ -2662,7 +2668,7 @@ class ReaderActivity : AppCompatActivity() {
                 val requestSource = translationPreferences.sourceChoice.language ?: currentBookLanguage()
                 val onDeviceTranslation = translationPreferences.providerMode ==
                     com.jerreader.shared.translation.TranslationProviderMode.ON_DEVICE
-                // iOS `canAnnotateCurrentSelection`: 划线 and 添加笔记 only for a
+                // iOS `canAnnotateCurrentSelection`: 划线与笔记 only for a
                 // selection a note can be kept on.
                 val canAnnotate = canAnnotateTranslation(translation.sourceText)
                 FloatingSurface(cardModifier, dragging = floatingCardDragging) {
@@ -2716,40 +2722,39 @@ class ReaderActivity : AppCompatActivity() {
                         } else {
                             null
                         },
-                        onHighlight = if (canAnnotate) ::highlightTranslatedText else null,
                         hasExistingAnnotation = hasExistingAnnotationFor(translation.sourceText),
                         isAddingToVocabulary = isAddingCurrentWordToVocabulary,
                         isInVocabulary = isCurrentWordInVocabulary || lookupTally?.inVocabulary == true,
                         onChangeSourceLanguage = { language -> changeTranslationSourceLanguage(translation, language) },
-                        onLens = { openReadingLens(translation) },
+                        // 更多 › AI 解读 (2.5.0): the lens sheet on 读懂这段;
+                        // with no AI set up, 先接入一个 AI 模型 first, then the sheet.
+                        onLens = {
+                            val aiCard = aiCardOf(translation)
+                            if (aiCard != null) {
+                                withAIModel(aiCard) { openReadingLens(translation) }
+                            } else {
+                                openReadingLens(translation)
+                            }
+                        },
+                        // 更多 › 划线与笔记 (2.5.0): the note editor.
                         onAnnotate = if (canAnnotate) ::annotateTranslatedText else null,
+                        // 更多 › 查词典 (2.5.0, as iOS): a one-word card's lookup sheet.
+                        onLookUpWord = { openContextualLookup(translation) },
+                        // A recognised PDF page: 扩展跨页句段 goes by whether the
+                        // passage sits on the page's first or last line (2.5.0).
+                        pageEdgeOverride = pdfTranslationController?.selectionTouchesPageEdge(),
+                        requestContext = pdfTranslationController?.requestContext(),
                         onExpandCrossPage = { expandCrossPageSegment(translation) },
                         onAddToVocabulary = { addTranslatedWordToVocabulary(translation) },
-                        onLookup = { openContextualLookup(translation) },
                         isExpandingCrossPage = isExpandingCrossPage,
-                        // iOS greys 扩展跨页句段 out on a passage it already completed.
+                        // iOS leaves 扩展跨页句段 out on a passage it already completed.
                         canExpandCrossPage = translation.sourceText != expandedSourceText,
                         isRetryCoolingDown = retryCooldownSource == translation.sourceText,
                         onDrag = ::dragFloatingCard,
                         onDraggingChange = { floatingCardDragging = it },
                         onOpenSettings = ::openTranslationSettings,
-                        // 更多 › AI 解读 (2.2.3): the AI actions, each opening
-                        // its answer under the translation.
-                        aiActions = aiCard?.let { card -> com.jerreader.shared.translation.AIReadingActionPolicy.actions(card.sourceLanguage) }.orEmpty(),
-                        onAIAction = aiCard?.let { card -> { action: AIReadingAction -> openAIAnswer(card, action) } },
-                        aiAnswer = aiCard?.let { card ->
-                            @androidx.compose.runtime.Composable { _: TranslationCardState.Success ->
-                                ReaderAIAnswer(card, aiSnapshot) { text ->
-                                    grammarDraft = com.jerreader.android.data.GrammarNoteEntity(
-                                        title = com.jerreader.android.data.grammarNoteTitle(card.sourceText), sentence = card.sourceText,
-                                        explanation = text, language = (card.sourceLanguage ?: LanguageCode.ENGLISH).tag,
-                                        bookId = book?.id, bookTitle = book?.title,
-                                        locatorJson = currentTranslationLocatorJson ?: latestLocatorJson)
-                                }
-                            }
-                        },
-                        lookupHint = translatedWordTally?.hint,
-                        onShowTranslationSource = { source -> showAISource(translation.sourceText, source) }
+                        // The caption's 第 N 次查 (2.5.0).
+                        lookupHint = translatedWordTally?.hint
                     )
                 }
             } else if (lookup != null) {
@@ -3391,20 +3396,18 @@ class ReaderActivity : AppCompatActivity() {
                     cornerRadius = CornerRadius(4f, 4f)
                 )
             }
-            rects.forEach { rect ->
-                drawRoundRect(
-                    color = tint,
-                    topLeft = Offset(rect.left + readerContentLeftPx, rect.top + top),
-                    size = Size(rect.width(), rect.height()),
-                    cornerRadius = CornerRadius(4f, 4f)
+            // 2.5.0: one block per sentence, stroked once round its outer
+            // edge (the same outline as the EPUB page script and iOS), in
+            // place of a rounded rectangle per OCR line.
+            if (rects.isNotEmpty()) {
+                val outline = selectionOutlinePath(
+                    rects,
+                    density = density,
+                    dx = readerContentLeftPx.toFloat(),
+                    dy = top
                 )
-                drawRoundRect(
-                    color = stroke,
-                    topLeft = Offset(rect.left + readerContentLeftPx, rect.top + top),
-                    size = Size(rect.width(), rect.height()),
-                    cornerRadius = CornerRadius(4f, 4f),
-                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1f)
-                )
+                drawPath(outline, tint)
+                drawPath(outline, stroke, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1f))
             }
         }
     }
@@ -4162,10 +4165,12 @@ class ReaderActivity : AppCompatActivity() {
         val dialog = ComponentDialog(this)
         dialog.setContentView(dialogComposeView {
             ReaderTheme {
-                Surface { content(dialog) }
+                ReaderDialogSurface(sheet) { content(dialog) }
             }
         })
+        clearDialogWindow(dialog)
         dialog.setOnShowListener {
+            clearDialogWindow(dialog)
             dialog.window?.setLayout(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -4174,6 +4179,40 @@ class ReaderActivity : AppCompatActivity() {
         }
         dialog.show()
         return dialog
+    }
+
+    /**
+     * A reader dialog's window with nothing of its own (2.5.0): no platform
+     * card with square corners and an inset round it, so [ReaderDialogSurface]
+     * is all that shows. The dim behind the dialog stays.
+     */
+    private fun clearDialogWindow(dialog: Dialog) {
+        val window = dialog.window ?: return
+        window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        window.decorView.setPadding(0, 0, 0, 0)
+    }
+
+    /**
+     * What a reader dialog sits on (2.5.0, DESIGN_2.0 §4, as the comic
+     * reader's bottom panel): a [sheet] runs the full width with 28dp top
+     * corners, its content kept above the navigation bar; any other dialog is
+     * a card rounded 28dp all round, 16dp in from the screen's edges.
+     */
+    @androidx.compose.runtime.Composable
+    private fun ReaderDialogSurface(sheet: Boolean, content: @androidx.compose.runtime.Composable () -> Unit) {
+        if (sheet) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(topStart = JerreaderRadius.sheet, topEnd = JerreaderRadius.sheet)
+            ) {
+                // Full width for the content, as the Surface alone gave it.
+                Box(Modifier.navigationBarsPadding(), propagateMinConstraints = true) { content() }
+            }
+        } else {
+            Box(Modifier.fillMaxWidth().padding(16.dp)) {
+                Surface(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(JerreaderRadius.sheet)) { content() }
+            }
+        }
     }
 
     @androidx.compose.runtime.Composable

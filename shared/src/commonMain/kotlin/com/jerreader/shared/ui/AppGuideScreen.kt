@@ -123,7 +123,7 @@ private fun QuickStartSection(modifier: Modifier = Modifier) {
         GuideStepRow(1, "导入书籍", "在“书架”右上角点“＋”，先选 EPUB、PDF、DOCX 或 TXT 格式，再选文件；导入完成后会直接打开。")
         GuideStepRow(2, "打开阅读", "轻点封面进入阅读器；应用会自动保存每本书的阅读位置和排版偏好。")
         GuideStepRow(3, "选择翻译", "在设置的“翻译与 AI”中选择“句子”或“段落”，再轻点正文即可一次翻译一个句子或段落；长按会启用系统选区，并可从菜单选择翻译、查词或划线。")
-        GuideStepRow(4, "保存学习内容", "译文浮窗只显示译文：拖顶部横条移动，右上角关闭；收藏、朗读、加入生词本、AI 解读等都在左上角“更多”里。译文收藏与生词统一放在“学习”栏。", showDivider = false)
+        GuideStepRow(4, "保存学习内容", "译文浮窗只显示译文，顶部一行小字写着语言方向、翻译来源和第几次查：拖顶部横条移动，右上角关闭；收藏、朗读、AI 解读、划线与笔记、加入生词本等都在左上角“更多”里。译文收藏与生词统一放在“学习”栏。", showDivider = false)
     }
 }
 
@@ -171,7 +171,7 @@ private fun ReadingSection(modifier: Modifier = Modifier) {
         )
         GuideItem(
             "跨页句段",
-            "句子在页边界被截断时，点译文卡片的“扩展跨页句段”；应用会先在本机补齐可确认的句子，再只请求一次翻译。没有可靠上下文时不会臆造内容。",
+            "句子在页边界被截断时，译文卡片的“更多”里会出现“扩展跨页句段”；应用会先在本机补齐可确认的句子，再只请求一次翻译。没有可靠上下文时不会臆造内容。",
             JerreaderIcon.GRID, GuideTint.reading
         )
         GuideItem(
@@ -182,8 +182,14 @@ private fun ReadingSection(modifier: Modifier = Modifier) {
         // 2.2.3 §6.6: the same wording as iOS AppGuideView.
         GuideItem(
             "漫画",
-            "支持 AZW3、MOBI、CBZ，以及一页一张图的 EPUB 和扫描版 PDF（导入时选“漫画”）。点对白、旁白或拟声词，就在本机识字并翻译；长按文字选一个词或一行，拖动两端调整范围；长按空白处可以拖出一个框。识别出的原文、改字、这不是字和让 AI 看图在译文浮窗左上角“更多”里。",
-            JerreaderIcon.PHOTO, GuideTint.reading, showDivider = false
+            "支持 $JERREADER_COMIC_FORMATS（在书架上切到“漫画”，再点 ＋ 导入）。点对白、旁白或拟声词，就在本机识字并翻译；长按文字选一个词或一行，拖动两端调整范围；长按空白处可以拖出一个框。识别出的原文显示在译文浮窗顶部的小字里，改字、这不是字和让 AI 看图在左上角“更多”里。",
+            JerreaderIcon.PHOTO, GuideTint.reading
+        )
+        // 2.5.0: the same words as iOS `JerreaderFormatCopy.comicPageTranslationGuide`.
+        GuideItem(
+            "整页翻译",
+            "点漫画顶栏的“整页翻译”，这一页对白框和旁白框里识别出的文字会一起翻译，译文直接排在原文的位置。每次开启都先确认，写明大约多少字、几次请求；只发文字，不发图片。可以选“只翻这一页”，或“本次阅读一直开着”（翻到哪页翻哪页，再点一次按钮就关闭）；翻译中可以点进度条上的“停止”。翻过的页存在本机，回看不再消耗 token。底栏的“原图／译文”随时切换，长按选字时会自动切回原图。",
+            JerreaderIcon.TRANSLATION_BUBBLE_FILLED, GuideTint.reading, showDivider = false
         )
     }
 }
@@ -227,8 +233,8 @@ private fun FeatureSection(modifier: Modifier = Modifier) {
             JerreaderIcon.BOOKS, GuideTint.learning
         )
         GuideItem(
-            "AI 句子结构分析",
-            "译文浮窗“更多 → AI 解读 → 句子结构”可分析句子主干、成分、从句或修饰关系，以及英语时态、日语助词和活用等语法点；需要先设置 AI 大模型或 AI 代理。",
+            "AI 解读",
+            "译文浮窗“更多 → AI 解读”打开解读面板，先回答“读懂这段”，也可切换“语境词义”“省略与指代”“日语语法”，分析句意、关键词在此处的含义、省略的主语与指代，以及句子主干、助词和活用等语法点；需要先设置 AI 大模型或 AI 代理。",
             JerreaderIcon.SEARCH, GuideTint.models
         )
         GuideItem("学习内容导出", "在“学习”页选择 CSV、Markdown 或 Anki TSV，分享导出到其他应用。", JerreaderIcon.SHARE, GuideTint.learning)

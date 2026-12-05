@@ -20,6 +20,11 @@ import com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.jerreader.android.translation.AndroidTranslationSettingsStore
 import com.jerreader.shared.domain.LanguageCode
+import com.jerreader.shared.library.ReaderOutlinePathCommand
+import com.jerreader.shared.library.ReaderSelectionOutline
+import com.jerreader.shared.library.ReaderSelectionRect
+import com.jerreader.shared.manga.MangaTextLanguage
+import com.jerreader.shared.manga.MangaTextPolicy
 import com.jerreader.shared.translation.QuickTranslationUnit
 import com.jerreader.shared.translation.ReaderCrossPageContextBuilder
 import com.jerreader.shared.translation.ReaderCrossPageTextFragment
@@ -84,8 +89,12 @@ class PdfTapTranslationController(
     private var requestToken = 0L
     private var lastTapPoint: PointF? = null
     private var lastSelectionGeometry: RectF? = null
+    /** The selection line by line (2.5.0), page-normalized like [lastSelectionGeometry]. */
+    private var lastSelectionLines: List<RectF>? = null
     /** The page the selection sits on; not always the page Readium calls current. */
     private var lastSelectionPageIndex: Int? = null
+    /** Whether the selection takes in its page's first or last line (2.5.0); null with no selection. */
+    private var lastSelectionAtPageEdge: Boolean? = null
     private val lastRetryAtMillis = mutableMapOf<String, Long>()
     private val ocrCache = linkedMapOf<OcrCacheKey, PageOcr>()
 
@@ -108,7 +117,17 @@ class PdfTapTranslationController(
         /** Bounds in the PDF page's normalized coordinate space (0..1). */
         val normalizedBounds: RectF,
         /** The page text around [text], the window iOS sends (2.1.0). */
-        val context: String? = null
+        val context: String? = null,
+        /**
+         * One box per OCR line the text takes (2.5.0), in the space of
+         * [bounds]; their union is [bounds]. The highlight is drawn from
+         * them as one outline (see [selectionOutlinePath]).
+         */
+        val lines: List<RectF> = emptyList(),
+        /** [lines] in the page's normalized coordinate space (0..1). */
+        val normalizedLines: List<RectF> = emptyList(),
+        /** The text takes in the page's first or last line (2.5.0): it may run on from or onto the next page. */
+        val atPageEdge: Boolean = false
     )
 
     private val inputListener = object : InputListener {
@@ -158,7 +177,9 @@ class PdfTapTranslationController(
         lastRequest = null
         lastTapPoint = null
         lastSelectionGeometry = null
+        lastSelectionLines = null
         lastSelectionPageIndex = null
+        lastSelectionAtPageEdge = null
         onHighlightChanged?.invoke(emptyList())
     }
 
@@ -213,8 +234,12 @@ class PdfTapTranslationController(
             unit = settings.preferences.value.quickTranslationUnit
         ) ?: return null
         lastSelectionGeometry = RectF(extracted.normalizedBounds)
+        lastSelectionLines = extracted.normalizedLines.ifEmpty { listOf(extracted.normalizedBounds) }
+            .map(::RectF)
         lastSelectionPageIndex = pageIndex
-        onHighlightChanged?.invoke(listOf(extracted.bounds))
+        lastSelectionAtPageEdge = extracted.atPageEdge
+        // Line by line (2.5.0): the reader draws them as one outline.
+        onHighlightChanged?.invoke(extracted.lines.ifEmpty { listOf(extracted.bounds) })
         val preferences = settings.preferences.value
         val request = TranslationRequest(
             text = extracted.text,
@@ -230,8 +255,38 @@ class PdfTapTranslationController(
     /** Returns the last OCR selection in page-normalized coordinates. */
     fun selectionGeometry(): RectF? = lastSelectionGeometry?.let(::RectF)
 
+    /**
+     * The last OCR selection line by line (2.5.0), one page-normalized box per
+     * OCR line; their union is [selectionGeometry].
+     */
+    fun selectionLineGeometry(): List<RectF>? = lastSelectionLines?.map(::RectF)
+
+    /**
+     * [selectionLineGeometry] mapped into the PDF navigator view, as
+     * [mapPageGeometryToView] maps one box, so a dragged or zoomed page keeps
+     * its highlight line by line. Null when there is no selection or a line
+     * cannot be mapped.
+     */
+    suspend fun mapSelectionLinesToView(viewWidth: Int, viewHeight: Int): List<RectF>? {
+        val lines = lastSelectionLines ?: return null
+        val pageIndex = lastSelectionPageIndex ?: return null
+        return lines.map { line ->
+            mapPageGeometryToView(line, pageIndex, viewWidth, viewHeight) ?: return null
+        }
+    }
+
     /** The zero-based page of the last OCR selection. */
     fun selectionPageIndex(): Int? = lastSelectionPageIndex
+
+    /**
+     * Whether the last OCR selection takes in its page's first or last line
+     * (2.5.0): a recognised page's text says nothing of where a sentence
+     * broke, so 扩展跨页句段 goes by where it sits. Null with no selection.
+     */
+    fun selectionTouchesPageEdge(): Boolean? = lastSelectionAtPageEdge
+
+    /** The context the translation under way or last shown was asked with. */
+    fun requestContext(): String? = lastRequest?.context
 
     /** Where the PDF is scrolled to and how far it is zoomed. */
     data class ViewportSignature(val x: Float, val y: Float, val zoom: Float, val width: Int, val height: Int)
@@ -281,7 +336,9 @@ class PdfTapTranslationController(
         lastRequest = null
         lastTapPoint = null
         lastSelectionGeometry = null
+        lastSelectionLines = null
         lastSelectionPageIndex = null
+        lastSelectionAtPageEdge = null
         onHighlightChanged?.invoke(emptyList())
     }
 
@@ -294,7 +351,9 @@ class PdfTapTranslationController(
         lastRequest = null
         lastTapPoint = null
         lastSelectionGeometry = null
+        lastSelectionLines = null
         lastSelectionPageIndex = null
+        lastSelectionAtPageEdge = null
         onHighlightChanged?.invoke(emptyList())
         if (hadVisibleState) onSelectionInvalidated?.invoke()
     }
@@ -306,13 +365,15 @@ class PdfTapTranslationController(
      * builder can refuse text that does not belong to the same document flow.
      */
     suspend fun crossPageContext(sourceText: String): String? {
-        val source = ReaderTextNormalizer.normalized(sourceText)
-        if (source.isEmpty() || renderer.pageCount <= 0) return null
+        val selected = ReaderTextNormalizer.normalized(sourceText)
+        if (selected.isEmpty() || renderer.pageCount <= 0) return null
         val pageIndex = (lastSelectionPageIndex ?: currentPageIndex()).coerceIn(0, renderer.pageCount - 1)
         val documentIdentity = "pdf"
         val current = recognizePage(pageIndex) ?: return null
-        val previous = if (pageIndex > 0) recognizePage(pageIndex - 1) else null
-        val next = if (pageIndex + 1 < renderer.pageCount) recognizePage(pageIndex + 1) else null
+        // 2.5.0 §2: the sentence repaired as its page was, so it is still found in it.
+        val source = repairedOcrText(selected, current.second)
+        val previous = if (pageIndex > 0) recognizePage(pageIndex - 1)?.first else null
+        val next = if (pageIndex + 1 < renderer.pageCount) recognizePage(pageIndex + 1)?.first else null
         return ReaderCrossPageContextBuilder.context(
             sourceText = source,
             currentResourceIdentifier = documentIdentity,
@@ -320,19 +381,40 @@ class PdfTapTranslationController(
             previousPage = previous?.let {
                 ReaderCrossPageTextFragment(documentIdentity, null, it)
             },
-            localContext = current,
+            localContext = current.first,
             nextPage = next?.let {
                 ReaderCrossPageTextFragment(documentIdentity, null, it)
             }
         )
     }
 
-    private suspend fun recognizePage(pageIndex: Int): String? {
+    /** A scanned page's text, misread marks put back (2.5.0 §2), with what was recognised. */
+    private suspend fun recognizePage(pageIndex: Int): Pair<String, Text>? {
         val page = withContext(Dispatchers.IO) {
             runCatching { renderer.openPage(pageIndex).use { it.width to it.height } }.getOrNull()
         } ?: return null
         val ocr = ocrPage(pageIndex, page.first, page.second) ?: return null
-        return ReaderTextNormalizer.normalized(ocr.text.text).takeIf(String::isNotEmpty)
+        val text = ReaderTextNormalizer.normalized(repairedOcrText(ocr.text.text, ocr.text))
+        return text.takeIf(String::isNotEmpty)?.let { it to ocr.text }
+    }
+
+    /**
+     * Japanese OCR text with its misread marks put back from the characters
+     * around them (2.5.0 §2, `MangaTextPolicy.repairedByContext`, as iOS):
+     * ： for … and 1 or | for ー when the page is set vertically, 二 for ニ
+     * between katakana either way. One character for one. [page] decides:
+     * Japanese when the book or the reader's source language says so, or
+     * when nothing says and the page has kana; vertical when most of its
+     * lines are taller than wide. Other languages are left as read.
+     */
+    private fun repairedOcrText(text: String, page: Text): String {
+        val hint = ocrLanguageHint()
+        val japanese = hint == LanguageCode.JAPANESE ||
+            (hint == null && page.text.any { it in '\u3041'..'\u3096' || it in '\u30A1'..'\u30FA' })
+        if (!japanese) return text
+        val boxes = page.textBlocks.flatMap { it.lines }.mapNotNull { it.boundingBox }
+        val vertical = boxes.count { it.height() > it.width() * 1.5f } * 2 > boxes.size
+        return MangaTextPolicy.repairedByContext(text, vertical = vertical, language = MangaTextLanguage.JAPANESE)
     }
 
     private suspend fun ocrPage(
@@ -443,22 +525,26 @@ class PdfTapTranslationController(
             unit = unit
         )
             ?: return@withContext null
-        val bounds = selected.bounds
+        fun inView(box: RectF) = RectF(
+            pageRect.left + box.left / ocr.width * pageRect.width(),
+            pageRect.top + box.top / ocr.height * pageRect.height(),
+            pageRect.left + box.right / ocr.width * pageRect.width(),
+            pageRect.top + box.bottom / ocr.height * pageRect.height()
+        )
+        fun normalized(box: RectF) = RectF(
+            (box.left / ocr.width).coerceIn(0f, 1f),
+            (box.top / ocr.height).coerceIn(0f, 1f),
+            (box.right / ocr.width).coerceIn(0f, 1f),
+            (box.bottom / ocr.height).coerceIn(0f, 1f)
+        )
         ExtractedText(
             text = selected.text,
             context = selected.context,
-            bounds = RectF(
-                pageRect.left + bounds.left / ocr.width * pageRect.width(),
-                pageRect.top + bounds.top / ocr.height * pageRect.height(),
-                pageRect.left + bounds.right / ocr.width * pageRect.width(),
-                pageRect.top + bounds.bottom / ocr.height * pageRect.height()
-            ),
-            normalizedBounds = RectF(
-                (bounds.left / ocr.width).coerceIn(0f, 1f),
-                (bounds.top / ocr.height).coerceIn(0f, 1f),
-                (bounds.right / ocr.width).coerceIn(0f, 1f),
-                (bounds.bottom / ocr.height).coerceIn(0f, 1f)
-            )
+            bounds = inView(selected.bounds),
+            normalizedBounds = normalized(selected.bounds),
+            lines = selected.lines.map(::inView),
+            normalizedLines = selected.lines.map(::normalized),
+            atPageEdge = selected.atPageEdge
         )
     }
 
@@ -511,31 +597,38 @@ class PdfTapTranslationController(
         val normalizedDistanceSquared =
             (dx / pageWidth).let { it * it } + (dy / pageHeight).let { it * it }
         if (normalizedDistanceSquared > MAX_LINE_HIT_DISTANCE_SQUARED) return null
-        val blockText = nearest.first.text.trim()
+        // 2.5.0 §2: the tapped text with its misread marks put back, as its
+        // page is for the context. The repair keeps every character's place
+        // (one for one), so a line is found in its block at the same offset.
+        val rawBlock = nearest.first.text
+        val repairedBlock = repairedOcrText(rawBlock, recognized)
+        val blockText = repairedBlock.trim()
         if (blockText.isEmpty()) return null
         val selected = if (unit == QuickTranslationUnit.PARAGRAPH) {
             blockText
         } else {
-            sentenceContainingLine(blockText, nearest.second.text)
+            sentenceContainingLine(blockText, repairedLine(nearest.second.text, rawBlock, repairedBlock, recognized))
         }
         val validated = runCatching { TranslationInputPolicy.validate(selected) }.getOrNull()
             ?: return null
-        val bounds = if (unit == QuickTranslationUnit.PARAGRAPH) {
-            RectF().also { result ->
-                nearest.first.lines.mapNotNull { it.boundingBox }.forEach { result.union(RectF(it)) }
-            }
+        // One box per OCR line (2.5.0): the highlight is their outline, which
+        // steps in at a short first or last line, not one box round them all.
+        val lineBoxes = if (unit == QuickTranslationUnit.PARAGRAPH) {
+            nearest.first.lines.mapNotNull { it.boundingBox }.map(::RectF)
         } else {
-            sentenceBounds(
+            sentenceLines(
                 block = nearest.first,
                 blockText = blockText,
                 sentence = selected,
-                fallback = nearestBox
+                fallback = nearestBox,
+                page = recognized
             )
         }
+        val bounds = RectF().also { result -> lineBoxes.forEach { result.union(it) } }
         if (bounds.isEmpty) return null
         // Like iOS, up to 600 characters of the page on either side of the
         // sentence, cut to the shared window.
-        val pageText = recognized.text
+        val pageText = repairedOcrText(recognized.text, recognized)
         val start = pageText.indexOf(selected).takeIf { it >= 0 }
         val context = start?.let {
             val end = it + selected.length
@@ -545,44 +638,82 @@ class PdfTapTranslationController(
                 after = pageText.substring(end, minOf(pageText.length, end + PAGE_CONTEXT_LENGTH))
             )
         }
+        // The page's first and last line (of the column read, in 论文双栏模式):
+        // a passage on either may be half a sentence cut by the page.
+        val boxes = lines.mapNotNull { it.second.boundingBox }
+        val vertical = boxes.count { it.height() > it.width() * 1.5f } * 2 > boxes.size
+        val first = if (vertical) boxes.maxByOrNull { it.right } else boxes.minByOrNull { it.top }
+        val last = if (vertical) boxes.minByOrNull { it.left } else boxes.maxByOrNull { it.bottom }
+        fun sameLine(box: RectF, line: android.graphics.Rect): Boolean = if (vertical) {
+            box.left < line.right && box.right > line.left
+        } else {
+            box.top < line.bottom && box.bottom > line.top
+        }
+        val atPageEdge = lineBoxes.any { box ->
+            (first != null && sameLine(box, first)) || (last != null && sameLine(box, last))
+        }
         return ExtractedText(
             text = validated,
             context = context,
+            atPageEdge = atPageEdge,
             bounds = bounds,
             normalizedBounds = RectF(
                 (bounds.left / pageWidth).coerceIn(0f, 1f),
                 (bounds.top / pageHeight).coerceIn(0f, 1f),
                 (bounds.right / pageWidth).coerceIn(0f, 1f),
                 (bounds.bottom / pageHeight).coerceIn(0f, 1f)
-            )
+            ),
+            lines = lineBoxes.filterNot { it.isEmpty }
         )
     }
 
-    /** Maps a selected sentence back to only the OCR lines it occupies. */
-    private fun sentenceBounds(
+    /**
+     * [line] of a block read as [rawBlock], with its marks put back as they
+     * were in [repairedBlock] (the block repaired as a whole, so a mark at
+     * the start of the line is judged with the line before it). The repair
+     * is one character for one, so the line sits at the same offset in both.
+     */
+    private fun repairedLine(
+        line: String,
+        rawBlock: String,
+        repairedBlock: String,
+        page: Text,
+        from: Int = 0
+    ): String {
+        val at = rawBlock.indexOf(line, from.coerceIn(0, rawBlock.length))
+        if (at >= 0 && repairedBlock.length == rawBlock.length) return repairedBlock.substring(at, at + line.length)
+        return repairedOcrText(line, page)
+    }
+
+    /** Maps a selected sentence back to only the OCR lines it occupies, one box per line. */
+    private fun sentenceLines(
         block: Text.TextBlock,
         blockText: String,
         sentence: String,
-        fallback: android.graphics.Rect
-    ): RectF {
+        fallback: android.graphics.Rect,
+        page: Text
+    ): List<RectF> {
         val start = blockText.indexOf(sentence).takeIf { it >= 0 } ?: 0
         val end = (start + sentence.length).coerceAtMost(blockText.length)
-        val result = RectF()
+        val result = mutableListOf<RectF>()
         var cursor = 0
-        var included = false
+        // [blockText] is the repaired block, trimmed; its lines are repaired
+        // with it (2.5.0 §2), so each is found where it is and the boxes
+        // match the characters of the sentence.
+        val rawBlock = block.text
+        val repairedBlock = repairedOcrText(rawBlock, page)
+        var rawCursor = 0
         block.lines.forEach { line ->
-            val lineText = line.text
+            val lineText = repairedLine(line.text, rawBlock, repairedBlock, page, from = rawCursor)
+            rawBlock.indexOf(line.text, rawCursor).takeIf { it >= 0 }?.let { rawCursor = it + line.text.length }
             val lineStart = blockText.indexOf(lineText, cursor).takeIf { it >= 0 } ?: cursor
             val lineEnd = (lineStart + lineText.length).coerceAtMost(blockText.length)
             if (lineEnd > start && lineStart < end) {
-                line.boundingBox?.let {
-                    result.union(RectF(it))
-                    included = true
-                }
+                line.boundingBox?.let { result.add(RectF(it)) }
             }
             cursor = maxOf(cursor, lineEnd)
         }
-        return if (included) result else RectF(fallback)
+        return result.ifEmpty { listOf(RectF(fallback)) }
     }
 
     private fun sentenceContainingLine(block: String, line: String): String {
@@ -760,4 +891,82 @@ class PdfTapTranslationController(
         const val EDGE_PAGE_TURN_RATIO = 0.12f
         const val MAX_LINE_HIT_DISTANCE_SQUARED = 0.008f
     }
+}
+
+/**
+ * The outline of a PDF selection (2.5.0), as drawing steps in the px space of
+ * [lines]: one closed, rounded block per group of lines that touch
+ * ([ReaderSelectionOutline], the rules the EPUB reader paints with), which
+ * steps in at a short first or last line instead of boxing them all.
+ *
+ * [lines] are the selection's line boxes in px; [density] is px per dp. The
+ * outline is worked out in dp, the CSS-pixel-like unit its fixed sizes
+ * (padding, corner radius) are meant in, and scaled back to px. A PDF has no
+ * ruby, and says nothing of its writing mode: the lines run top to bottom
+ * when most of them are clearly taller than wide, as the OCR text repair
+ * decides for a scanned page.
+ */
+internal fun pdfSelectionOutlineCommands(
+    lines: List<ReaderSelectionRect>,
+    density: Double
+): List<ReaderOutlinePathCommand> {
+    val scale = if (density.isFinite() && density > 0.0) density else 1.0
+    val boxes = lines.filter {
+        it.x.isFinite() && it.y.isFinite() && it.width.isFinite() && it.height.isFinite() &&
+            it.width > 0.0 && it.height > 0.0
+    }
+    if (boxes.isEmpty()) return emptyList()
+    val vertical = boxes.count { it.height > it.width * 1.5 } * 2 > boxes.size
+    val outline = ReaderSelectionOutline.outline(
+        base = boxes.map { ReaderSelectionRect(it.x / scale, it.y / scale, it.width / scale, it.height / scale) },
+        annotations = emptyList(),
+        vertical = vertical
+    )
+    return ReaderSelectionOutline.pathCommands(outline.rings).map { command ->
+        when (command) {
+            is ReaderOutlinePathCommand.MoveTo -> ReaderOutlinePathCommand.MoveTo(command.x * scale, command.y * scale)
+            is ReaderOutlinePathCommand.LineTo -> ReaderOutlinePathCommand.LineTo(command.x * scale, command.y * scale)
+            is ReaderOutlinePathCommand.CubicTo -> ReaderOutlinePathCommand.CubicTo(
+                command.x1 * scale, command.y1 * scale,
+                command.x2 * scale, command.y2 * scale,
+                command.x * scale, command.y * scale
+            )
+            ReaderOutlinePathCommand.Close -> ReaderOutlinePathCommand.Close
+        }
+    }
+}
+
+/**
+ * [pdfSelectionOutlineCommands] as a Compose path moved by ([dx], [dy]) px:
+ * what the reader's selection layer fills with the theme's tint and strokes
+ * once round its outer edge, in place of a rounded rectangle per line.
+ */
+fun selectionOutlinePath(
+    lines: List<RectF>,
+    density: Float,
+    dx: Float = 0f,
+    dy: Float = 0f
+): androidx.compose.ui.graphics.Path {
+    val path = androidx.compose.ui.graphics.Path()
+    val commands = pdfSelectionOutlineCommands(
+        lines.map {
+            ReaderSelectionRect(
+                it.left.toDouble(), it.top.toDouble(), it.width().toDouble(), it.height().toDouble()
+            )
+        },
+        density.toDouble()
+    )
+    commands.forEach { command ->
+        when (command) {
+            is ReaderOutlinePathCommand.MoveTo -> path.moveTo(command.x.toFloat() + dx, command.y.toFloat() + dy)
+            is ReaderOutlinePathCommand.LineTo -> path.lineTo(command.x.toFloat() + dx, command.y.toFloat() + dy)
+            is ReaderOutlinePathCommand.CubicTo -> path.cubicTo(
+                command.x1.toFloat() + dx, command.y1.toFloat() + dy,
+                command.x2.toFloat() + dx, command.y2.toFloat() + dy,
+                command.x.toFloat() + dx, command.y.toFloat() + dy
+            )
+            ReaderOutlinePathCommand.Close -> path.close()
+        }
+    }
+    return path
 }

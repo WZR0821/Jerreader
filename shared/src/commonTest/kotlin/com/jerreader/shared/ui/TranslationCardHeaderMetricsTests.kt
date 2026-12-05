@@ -61,6 +61,21 @@ class TranslationCardHeaderMetricsTests {
         }
     }
 
+    /**
+     * 2.5.0: the caption sits between the buttons on every card, the
+     * narrowest included, and the grabber at the top stays above its line
+     * with room to spare, so the header keeps its 44dp.
+     */
+    @Test
+    fun theCaptionFitsBetweenTheButtonsUnderTheGrabber() {
+        for (width in cardWidths) {
+            assertTrue(metrics.captionSpan(width.dp) > 0.dp, "cardWidth=$width")
+        }
+        assertEquals(44.dp, metrics.captionSpan(metrics.narrowestCard))
+        assertTrue(metrics.grabberClearsCaption(gap = 4.dp))
+        assertEquals(44.dp, metrics.height)
+    }
+
     @Test
     fun theGrabberIsAPillThatShowsOnBothPapers() {
         assertEquals(36.dp, metrics.grabberWidth)

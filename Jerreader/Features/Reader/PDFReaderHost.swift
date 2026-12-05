@@ -1878,10 +1878,17 @@ enum PDFTranslationHighlightGeometry {
     }
 }
 
+/// The translated sentence on a PDF page, painted as the EPUB reader paints
+/// it (2.5.0): one closed, rounded outline per block of lines
+/// (`ReaderSelectionOutline`), filled once and stroked round its outer edge
+/// only, instead of a rounded rectangle per line. The line rectangles are
+/// kept for the spoken span, which is cut from them.
 final class PDFTranslationHighlightView: UIView {
     private let shapeLayer = CAShapeLayer()
     private let speechShapeLayer = CAShapeLayer()
     private(set) var highlightedRectangleCount = 0
+    /// How many outlines (blocks) the sentence is drawn as.
+    private(set) var highlightedOutlineCount = 0
     private var displayedRectangles: [CGRect] = []
     private var speechHighlight: ReaderSpeechHighlight?
 
@@ -1892,6 +1899,7 @@ final class PDFTranslationHighlightView: UIView {
         shapeLayer.fillColor = ReaderSelectionVisualStyle.fill.cgColor
         shapeLayer.strokeColor = ReaderSelectionVisualStyle.stroke.cgColor
         shapeLayer.lineWidth = 0.75
+        shapeLayer.lineJoin = .round
         speechShapeLayer.fillColor = ReaderSelectionVisualStyle.spokenFill.cgColor
         layer.addSublayer(shapeLayer)
         layer.addSublayer(speechShapeLayer)
@@ -1914,26 +1922,33 @@ final class PDFTranslationHighlightView: UIView {
         speechShapeLayer.fillColor = palette.spokenFill.cgColor
     }
 
+    /// `rectangles` are the sentence's lines (or OCR line boxes) in this
+    /// view's space. PDFs carry no ruby, so the outline has no readings.
     func show(rectangles: [CGRect]) {
-        let path = UIBezierPath()
         let visibleRectangles = rectangles.filter { rectangle in
             rectangle.minX.isFinite && rectangle.minY.isFinite
                 && rectangle.width.isFinite && rectangle.height.isFinite
                 && !rectangle.isEmpty
         }
         displayedRectangles = visibleRectangles
-        for rectangle in visibleRectangles {
-            path.append(
-                UIBezierPath(
-                    roundedRect: rectangle.insetBy(dx: -2, dy: -1),
-                    cornerRadius: 4
-                )
-            )
-        }
-        shapeLayer.path = path.cgPath
+        let outline = ReaderSelectionOutline.outline(
+            base: visibleRectangles,
+            annotations: [],
+            vertical: Self.isVerticalText(visibleRectangles)
+        )
+        shapeLayer.path = ReaderSelectionOutline.cgPath(outline.rings)
         highlightedRectangleCount = visibleRectangles.count
+        highlightedOutlineCount = outline.rings.count
         isHidden = visibleRectangles.isEmpty
         updateSpeechPath()
+    }
+
+    /// Whether the lines run top to bottom: most of them clearly taller than
+    /// wide (as Android decides for a scanned page). A PDF says nothing of its
+    /// writing mode, and the outline groups lines across the other axis.
+    static func isVerticalText(_ lines: [CGRect]) -> Bool {
+        let tall = lines.filter { $0.height > $0.width * 1.5 }.count
+        return tall * 2 > lines.count
     }
 
     func updateSpeechHighlight(_ highlight: ReaderSpeechHighlight?) {
@@ -1948,6 +1963,7 @@ final class PDFTranslationHighlightView: UIView {
         displayedRectangles.removeAll(keepingCapacity: true)
         speechHighlight = nil
         highlightedRectangleCount = 0
+        highlightedOutlineCount = 0
         isHidden = true
     }
 

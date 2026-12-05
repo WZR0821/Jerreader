@@ -44,6 +44,8 @@ class AppGraph(application: Application, val database: JerreaderDatabase = Jerre
     /** What the reader taught Jerreader about each comic (2.2.0). */
     val comicStates = com.jerreader.android.comic.ComicBookStateStore(application)
     val comicDefaults = com.jerreader.android.comic.ComicReaderDefaults(application)
+    /** 整页翻译's translations (2.5.0): a cache in the app's own files, never beside a book. */
+    val comicPageTranslations = com.jerreader.android.comic.ComicPageTranslationStore(application)
     val importService = LibraryImportService(publicationStore, readium, repository, comicStates)
     /** 从原 EPUB 重新生成 (2.2.2). */
     val comicRepair = com.jerreader.android.library.ComicRepairService(
@@ -60,6 +62,7 @@ class AppGraph(application: Application, val database: JerreaderDatabase = Jerre
         onDeleted = { bookId ->
             appSettings.updateChapterEnd(bookId, null)
             comicStates.remove(bookId)
+            comicPageTranslations.removeBook(bookId)
         }
     )
     val learningRecords = LearningRecordRepository(database.learningDao())
@@ -79,6 +82,8 @@ class AppGraph(application: Application, val database: JerreaderDatabase = Jerre
         translationSettings
     )
     var translationService: TranslationService = cachedTranslationService
+    /** 整页翻译's service (2.5.0); tests put `MockPageTranslationService` here. */
+    var pageTranslationService: com.jerreader.shared.translation.PageTranslationService = configuredTranslationService
     val lexicalLookupService = ResilientLexicalLookupService(
         DefaultLexicalLookupService(offline = offlineDictionary),
         translationService as com.jerreader.shared.translation.ContextExplanationService

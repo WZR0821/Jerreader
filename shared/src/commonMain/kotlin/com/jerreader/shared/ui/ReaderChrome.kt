@@ -149,7 +149,13 @@ fun ReaderTopChrome(
     topInset: Dp = 0.dp,
     onCompanion: (() -> Unit)? = null,
     hasCompanionUpdate: Boolean = false,
-    onInteraction: () -> Unit = {}
+    onInteraction: () -> Unit = {},
+    /**
+     * 整页翻译 (2.5.0), on comics, in the place the AI companion takes on
+     * books; null shows nothing. [pageTranslationOn] marks 本次阅读一直开着.
+     */
+    onPageTranslate: (() -> Unit)? = null,
+    pageTranslationOn: Boolean = false
 ) {
     val haptics = LocalHapticFeedback.current
     // The bookmark is saved off the main thread, so the glyph bounces once
@@ -242,6 +248,21 @@ fun ReaderTopChrome(
                     }
                 )
             }
+            if (onPageTranslate != null) {
+                ReaderBarIconButton(
+                    icon = if (pageTranslationOn) JerreaderIcon.TRANSLATION_BUBBLE_FILLED else JerreaderIcon.SPEECH_BUBBLE,
+                    label = "整页翻译",
+                    isOn = pageTranslationOn,
+                    selected = pageTranslationOn,
+                    // While on, TalkBack says so in iOS's words; a press turns it off.
+                    stateDescription = if (pageTranslationOn) "本次阅读一直开着" else null,
+                    modifier = Modifier.testTag("comic-page-translate"),
+                    onClick = {
+                        onInteraction()
+                        onPageTranslate()
+                    }
+                )
+            }
             ReaderBarIconButton(
                 icon = JerreaderIcon.TEXT_FORMAT,
                 label = "阅读设置",
@@ -294,7 +315,12 @@ fun ReaderBottomChrome(
      * left moves on, as its 下一页 button points left. The labels stay as
      * they are.
      */
-    progressRightToLeft: Boolean = false
+    progressRightToLeft: Boolean = false,
+    /**
+     * 原图／译文 of a comic page 整页翻译 translated (2.5.0), between the
+     * page buttons where books have 轻点翻译; null shows nothing.
+     */
+    pageTranslationToggle: ReaderPageTranslationToggle? = null
 ) {
     var scrubbedProgress by remember { mutableStateOf<Double?>(null) }
     var scrubStart by remember { mutableStateOf<Double?>(null) }
@@ -412,6 +438,14 @@ fun ReaderBottomChrome(
                         onClick = {
                             onInteraction()
                             onToggleQuickTranslation()
+                        }
+                    )
+                } else if (pageTranslationToggle != null) {
+                    ReaderOriginalTranslationSwitch(
+                        showsTranslation = pageTranslationToggle.showsTranslation,
+                        onClick = {
+                            onInteraction()
+                            pageTranslationToggle.onToggle()
                         }
                     )
                 }
@@ -623,7 +657,8 @@ private fun ReaderBarIconButton(
     modifier: Modifier = Modifier,
     isOn: Boolean = false,
     selected: Boolean? = null,
-    bounceTrigger: Any? = null
+    bounceTrigger: Any? = null,
+    stateDescription: String? = null
 ) {
     val colors = jerreaderPalette
     val primary = MaterialTheme.colorScheme.onSurface
@@ -650,6 +685,7 @@ private fun ReaderBarIconButton(
             .semantics {
                 contentDescription = label
                 if (selected != null) this.selected = selected
+                if (stateDescription != null) this.stateDescription = stateDescription
             }
             .clickable(interactionSource = source, indication = null, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center
@@ -773,6 +809,66 @@ private fun RowScope.ReaderPageButton(
             contentAlignment = Alignment.Center
         ) {
             JerreaderGlyph(icon, primary.copy(alpha = 0.62f), Modifier.size(BarIconSize))
+        }
+    }
+}
+
+/** 原图／译文 on a comic's bottom bar (2.5.0): which the page shows, and the switch. */
+class ReaderPageTranslationToggle(val showsTranslation: Boolean, val onToggle: () -> Unit)
+
+/**
+ * 原图／译文 (2.5.0): a small capsule of two words, the one the page shows
+ * filled with the accent tint; a tap switches. TalkBack reads it as one
+ * switch saying which is shown.
+ */
+@Composable
+private fun RowScope.ReaderOriginalTranslationSwitch(
+    showsTranslation: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = jerreaderPalette
+    val haptics = LocalHapticFeedback.current
+    val source = remember { MutableInteractionSource() }
+    Box(
+        modifier = modifier
+            .weight(1f)
+            .heightIn(min = BarHitSize)
+            .testTag("comic-page-translate-toggle")
+            .semantics {
+                contentDescription = "原图／译文"
+                stateDescription = if (showsTranslation) "正在显示译文" else "正在显示原图"
+            }
+            .clickable(interactionSource = source, indication = null, role = Role.Switch) {
+                haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                onClick()
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            modifier = Modifier
+                .jerreaderPressScale(source, pressedScale = 0.96f)
+                .background(colors.accentFill.copy(alpha = colors.accentFill.alpha * 0.5f), CircleShape)
+                .border(1.dp, colors.accent.copy(alpha = 0.28f), CircleShape)
+                .padding(2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            listOf("原图" to !showsTranslation, "译文" to showsTranslation).forEach { (title, chosen) ->
+                val fill by animateColorAsState(
+                    targetValue = if (chosen) colors.accent else colors.accent.copy(alpha = 0f),
+                    animationSpec = JerreaderMotion.stateChange(),
+                    label = "readerOriginalTranslationFill"
+                )
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (chosen) colors.onAccent else colors.accent,
+                    modifier = Modifier
+                        .background(fill, CircleShape)
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+            }
         }
     }
 }

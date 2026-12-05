@@ -643,6 +643,10 @@ enum PDFOCRTextSelector {
         guard let targetRange = ranges.first(where: { $0.line.id == target.id })?.range else {
             return nil
         }
+        // 2.5.0 §2: misread marks of Japanese OCR put back from the
+        // characters around them (： for … and 1 for ー in vertical text);
+        // one character for one, so the ranges above still hold.
+        combined = repairedOCRText(combined, language: language, vertical: isVerticalText)
 
         let relativePosition: CGFloat
         if isVerticalText {
@@ -662,9 +666,10 @@ enum PDFOCRTextSelector {
             utf16Offset: probeOffset,
             language: language
         ) else {
+            let targetText = repairedOCRText(target.text, language: language, vertical: isVerticalText)
             return PDFOCRSentenceSelection(
-                text: target.text,
-                contextText: combined == target.text ? nil : combined,
+                text: targetText,
+                contextText: combined == targetText ? nil : combined,
                 boundingBoxes: [target.box]
             )
         }
@@ -732,8 +737,10 @@ enum PDFOCRTextSelector {
         )
         let separator = language == .japanese
             || language == .simplifiedChinese ? "" : " "
-        let text = TranslationCacheStore.normalizedText(
-            window.map(\.text).joined(separator: separator)
+        let text = repairedOCRText(
+            TranslationCacheStore.normalizedText(window.map(\.text).joined(separator: separator)),
+            language: language,
+            vertical: vertical
         )
         guard !text.isEmpty,
               text.count <= 2_000
@@ -743,6 +750,14 @@ enum PDFOCRTextSelector {
             contextText: nil,
             boundingBoxes: window.map(\.box)
         )
+    }
+
+    /// Japanese OCR text with its misread marks put back (2.5.0 §2,
+    /// `MangaTextPolicy.repairedByContext`; Android does the same for a
+    /// scanned page). Other languages are left as read.
+    static func repairedOCRText(_ text: String, language: LanguageCode?, vertical: Bool) -> String {
+        guard language == .japanese else { return text }
+        return MangaTextPolicy.repairedByContext(text, vertical: vertical, language: .japanese)
     }
 
     private static func clippedBoundingBox(

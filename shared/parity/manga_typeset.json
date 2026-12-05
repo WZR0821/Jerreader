@@ -1,0 +1,829 @@
+{
+  "description": "Typesetting a translation into a comic balloon (2.5.0): MangaPageTypesetter.swift and MangaPageTypesetter.kt, widths estimated (full width 1 em, half width 0.5 em, a space 0.3 em). frame [x, y, width, height]; profile: [lower, upper] or null per sample; profileMask instead: the samples read with MangaPageTypesetter.profile off a mask size [width, height] laid at origin, drawn from shapes as in manga_erase.json (rect, ellipse, all; subtract), the frame then being [origin, size]. preferredBreaks: word starts in Unicode scalars; sourceBounds [x, y, width, height]. padding, lineGap, maximumScale, minimumScale default to 0.3, 0.2, 1.1, 0.55. expected.lines: the originals of each column (vertical) or row; glyphs: [text, original, x, y, kind, fallback, extent, room]; numbers agree to 0.01. 2.5.0 review: a vertical request set in two or more columns that hold fewer than three characters on average at the size chosen, or more columns than half its characters, is tried in rows (the profile seen across with transposedProfile) and set in rows when they take at least 0.75 of the columns' size; expected.vertical (default: the request's) is the direction it came back in, and lines and the frame check follow it.",
+  "typeset": [
+    {
+      "name": "vertical ellipse balloon",
+      "text": "要当医生，得先在医科大学读6年……",
+      "vertical": true,
+      "profileMask": {
+        "size": [130, 200],
+        "origin": [40, 30],
+        "count": 26,
+        "shapes": [{ "ellipse": [0, 0, 130, 200] }]
+      },
+      "sourceGlyphSize": 20,
+      "expected": {
+        "fontSize": 22,
+        "lineGap": 4.4,
+        "lineCount": 3,
+        "truncated": false,
+        "lines": ["要当医生，", "得先在医科大", "学读6年……"],
+        "glyphs": [
+          ["要", "要", 131.4, 75, "upright", "none", 22, 22],
+          ["当", "当", 131.4, 97, "upright", "none", 22, 22],
+          ["医", "医", 131.4, 119, "upright", "none", 22, 22],
+          ["生", "生", 131.4, 141, "upright", "none", 22, 22],
+          ["︐", "，", 131.4, 163, "upright", "shiftUpRight", 22, 22],
+          ["得", "得", 105, 75, "upright", "none", 22, 22],
+          ["先", "先", 105, 97, "upright", "none", 22, 22],
+          ["在", "在", 105, 119, "upright", "none", 22, 22],
+          ["医", "医", 105, 141, "upright", "none", 22, 22],
+          ["科", "科", 105, 163, "upright", "none", 22, 22],
+          ["大", "大", 105, 185, "upright", "none", 22, 22],
+          ["学", "学", 78.6, 75, "upright", "none", 22, 22],
+          ["读", "读", 78.6, 97, "upright", "none", 22, 22],
+          ["6", "6", 78.6, 119, "tateChuYoko", "none", 22, 22],
+          ["年", "年", 78.6, 141, "upright", "none", 22, 22],
+          ["︙", "…", 78.6, 163, "upright", "rotate", 22, 22],
+          ["︙", "…", 78.6, 185, "upright", "rotate", 22, 22]
+        ]
+      }
+    },
+    {
+      "name": "narrow tall balloon",
+      "text": "我说斋藤……",
+      "vertical": true,
+      "profileMask": { "size": [56, 230], "origin": [0, 0], "count": 14, "shapes": [{ "ellipse": [0, 0, 56, 230] }] },
+      "sourceGlyphSize": 22,
+      "expected": {
+        "fontSize": 24.2,
+        "lineGap": 4.84,
+        "lineCount": 1,
+        "truncated": false,
+        "lines": ["我说斋藤……"],
+        "glyphs": [
+          ["我", "我", 28, 54.5, "upright", "none", 24.2, 24.2],
+          ["说", "说", 28, 78.7, "upright", "none", 24.2, 24.2],
+          ["斋", "斋", 28, 102.9, "upright", "none", 24.2, 24.2],
+          ["藤", "藤", 28, 127.1, "upright", "none", 24.2, 24.2],
+          ["︙", "…", 28, 151.3, "upright", "rotate", 24.2, 24.2],
+          ["︙", "…", 28, 175.5, "upright", "rotate", 24.2, 24.2]
+        ]
+      }
+    },
+    {
+      "name": "rectangular caption, vertical",
+      "text": "然后通过国家医师资格考试。",
+      "vertical": true,
+      "frame": [10, 10, 90, 160],
+      "sourceGlyphSize": 18,
+      "expected": {
+        "fontSize": 19.8,
+        "lineGap": 3.96,
+        "lineCount": 3,
+        "truncated": false,
+        "lines": ["然后通过国", "家医师资", "格考试。"],
+        "glyphs": [
+          ["然", "然", 78.76, 50.4, "upright", "none", 19.8, 19.8],
+          ["后", "后", 78.76, 70.2, "upright", "none", 19.8, 19.8],
+          ["通", "通", 78.76, 90, "upright", "none", 19.8, 19.8],
+          ["过", "过", 78.76, 109.8, "upright", "none", 19.8, 19.8],
+          ["国", "国", 78.76, 129.6, "upright", "none", 19.8, 19.8],
+          ["家", "家", 55, 50.4, "upright", "none", 19.8, 19.8],
+          ["医", "医", 55, 70.2, "upright", "none", 19.8, 19.8],
+          ["师", "师", 55, 90, "upright", "none", 19.8, 19.8],
+          ["资", "资", 55, 109.8, "upright", "none", 19.8, 19.8],
+          ["格", "格", 31.24, 50.4, "upright", "none", 19.8, 19.8],
+          ["考", "考", 31.24, 70.2, "upright", "none", 19.8, 19.8],
+          ["试", "试", 31.24, 90, "upright", "none", 19.8, 19.8],
+          ["︒", "。", 31.24, 109.8, "upright", "shiftUpRight", 19.8, 19.8]
+        ]
+      }
+    },
+    {
+      "name": "horizontal narration",
+      "text": "所以大多数毕业生接下来2年都在大学医院当实习医生。",
+      "vertical": false,
+      "frame": [0, 0, 260, 110],
+      "sourceGlyphSize": 18,
+      "expected": {
+        "fontSize": 19.8,
+        "lineGap": 3.96,
+        "lineCount": 3,
+        "truncated": false,
+        "lines": ["所以大多数毕业生", "接下来2年都在大学", "医院当实习医生。"],
+        "glyphs": [
+          ["所以大多数毕业生", "所以大多数毕业生", 130, 31.24, "line", "none", 158.4, 248.12],
+          ["接下来2年都在大学", "接下来2年都在大学", 130, 55, "line", "none", 168.3, 248.12],
+          ["医院当实习医生。", "医院当实习医生。", 130, 78.76, "line", "none", 158.4, 248.12]
+        ]
+      }
+    },
+    {
+      "name": "ellipsis, dash and bang in vertical text",
+      "text": "这是……什么——！",
+      "vertical": true,
+      "frame": [0, 0, 80, 200],
+      "sourceGlyphSize": 20,
+      "expected": {
+        "fontSize": 22,
+        "lineGap": 4.4,
+        "lineCount": 2,
+        "truncated": false,
+        "lines": ["这是……", "什么——！"],
+        "glyphs": [
+          ["这", "这", 53.2, 56, "upright", "none", 22, 22],
+          ["是", "是", 53.2, 78, "upright", "none", 22, 22],
+          ["︙", "…", 53.2, 100, "upright", "rotate", 22, 22],
+          ["︙", "…", 53.2, 122, "upright", "rotate", 22, 22],
+          ["什", "什", 26.8, 56, "upright", "none", 22, 22],
+          ["么", "么", 26.8, 78, "upright", "none", 22, 22],
+          ["︱", "—", 26.8, 100, "upright", "rotate", 22, 22],
+          ["︱", "—", 26.8, 122, "upright", "rotate", 22, 22],
+          ["︕", "！", 26.8, 144, "upright", "upright", 22, 22]
+        ]
+      }
+    },
+    {
+      "name": "curly quotes become corner brackets",
+      "text": "他说“我不去”，然后走了。",
+      "vertical": true,
+      "profileMask": { "size": [120, 180], "origin": [0, 0], "count": 24, "shapes": [{ "ellipse": [0, 0, 120, 180] }] },
+      "sourceGlyphSize": 20,
+      "expected": {
+        "fontSize": 22,
+        "lineGap": 4.4,
+        "lineCount": 3,
+        "truncated": false,
+        "lines": ["他说「我", "不去」，", "然后走了。"],
+        "glyphs": [
+          ["他", "他", 86.4, 46, "upright", "none", 22, 22],
+          ["说", "说", 86.4, 68, "upright", "none", 22, 22],
+          ["﹁", "「", 86.4, 90, "upright", "rotate", 22, 22],
+          ["我", "我", 86.4, 112, "upright", "none", 22, 22],
+          ["不", "不", 60, 46, "upright", "none", 22, 22],
+          ["去", "去", 60, 68, "upright", "none", 22, 22],
+          ["﹂", "」", 60, 90, "upright", "rotate", 22, 22],
+          ["︐", "，", 60, 112, "upright", "shiftUpRight", 22, 22],
+          ["然", "然", 33.6, 46, "upright", "none", 22, 22],
+          ["后", "后", 33.6, 68, "upright", "none", 22, 22],
+          ["走", "走", 33.6, 90, "upright", "none", 22, 22],
+          ["了", "了", 33.6, 112, "upright", "none", 22, 22],
+          ["︒", "。", 33.6, 134, "upright", "shiftUpRight", 22, 22]
+        ]
+      }
+    },
+    {
+      "name": "question and exclamation pairs across one cell",
+      "text": "真的吗？！不会吧!!太好了!",
+      "vertical": true,
+      "frame": [0, 0, 90, 170],
+      "sourceGlyphSize": 20,
+      "expected": {
+        "fontSize": 22,
+        "lineGap": 4.4,
+        "lineCount": 3,
+        "truncated": false,
+        "lines": ["真的吗？！", "不会吧!!", "太好了！"],
+        "glyphs": [
+          ["真", "真", 71.4, 52, "upright", "none", 22, 22],
+          ["的", "的", 71.4, 74, "upright", "none", 22, 22],
+          ["吗", "吗", 71.4, 96, "upright", "none", 22, 22],
+          ["?!", "？！", 71.4, 118, "tateChuYoko", "none", 22, 22],
+          ["不", "不", 45, 52, "upright", "none", 22, 22],
+          ["会", "会", 45, 74, "upright", "none", 22, 22],
+          ["吧", "吧", 45, 96, "upright", "none", 22, 22],
+          ["!!", "!!", 45, 118, "tateChuYoko", "none", 22, 22],
+          ["太", "太", 18.6, 52, "upright", "none", 22, 22],
+          ["好", "好", 18.6, 74, "upright", "none", 22, 22],
+          ["了", "了", 18.6, 96, "upright", "none", 22, 22],
+          ["︕", "！", 18.6, 118, "upright", "upright", 22, 22]
+        ]
+      }
+    },
+    {
+      "name": "two digits across one cell, four a digit a cell",
+      "text": "斋藤英二郎，25岁，2026年入职",
+      "vertical": true,
+      "frame": [0, 0, 100, 200],
+      "sourceGlyphSize": 20,
+      "expected": {
+        "fontSize": 22,
+        "lineGap": 4.4,
+        "lineCount": 3,
+        "truncated": false,
+        "lines": ["斋藤英二郎，", "25岁，", "2026年入职"],
+        "glyphs": [
+          ["斋", "斋", 76.4, 34, "upright", "none", 22, 22],
+          ["藤", "藤", 76.4, 56, "upright", "none", 22, 22],
+          ["英", "英", 76.4, 78, "upright", "none", 22, 22],
+          ["二", "二", 76.4, 100, "upright", "none", 22, 22],
+          ["郎", "郎", 76.4, 122, "upright", "none", 22, 22],
+          ["︐", "，", 76.4, 144, "upright", "shiftUpRight", 22, 22],
+          ["25", "25", 50, 34, "tateChuYoko", "none", 22, 22],
+          ["岁", "岁", 50, 56, "upright", "none", 22, 22],
+          ["︐", "，", 50, 78, "upright", "shiftUpRight", 22, 22],
+          ["２", "2", 23.6, 34, "upright", "none", 22, 22],
+          ["０", "0", 23.6, 56, "upright", "none", 22, 22],
+          ["２", "2", 23.6, 78, "upright", "none", 22, 22],
+          ["６", "6", 23.6, 100, "upright", "none", 22, 22],
+          ["年", "年", 23.6, 122, "upright", "none", 22, 22],
+          ["入", "入", 23.6, 144, "upright", "none", 22, 22],
+          ["职", "职", 23.6, 166, "upright", "none", 22, 22]
+        ]
+      }
+    },
+    {
+      "name": "Latin words turned, two capitals across",
+      "text": "用iPhone拍的，OK吗？",
+      "vertical": true,
+      "frame": [0, 0, 80, 220],
+      "sourceGlyphSize": 20,
+      "expected": {
+        "fontSize": 22,
+        "lineGap": 4.4,
+        "lineCount": 2,
+        "truncated": false,
+        "lines": ["用iPhone拍的，", "OK吗？"],
+        "glyphs": [
+          ["用", "用", 53.2, 44, "upright", "none", 22, 22],
+          ["iPhone", "iPhone", 53.2, 88, "rotated", "none", 66, 66],
+          ["拍", "拍", 53.2, 132, "upright", "none", 22, 22],
+          ["的", "的", 53.2, 154, "upright", "none", 22, 22],
+          ["︐", "，", 53.2, 176, "upright", "shiftUpRight", 22, 22],
+          ["OK", "OK", 26.8, 44, "tateChuYoko", "none", 22, 22],
+          ["吗", "吗", 26.8, 66, "upright", "none", 22, 22],
+          ["︖", "？", 26.8, 88, "upright", "upright", 22, 22]
+        ]
+      }
+    },
+    {
+      "name": "English in a horizontal ellipse",
+      "text": "We're the ones supporting Japan's medical care!",
+      "vertical": false,
+      "profileMask": {
+        "size": [170, 150],
+        "origin": [10, 20],
+        "count": 30,
+        "shapes": [{ "ellipse": [0, 0, 170, 150] }]
+      },
+      "sourceGlyphSize": 16,
+      "expected": {
+        "fontSize": 17.6,
+        "lineGap": 3.52,
+        "lineCount": 6,
+        "truncated": false,
+        "lines": ["We're", "the ones", "supporting", "Japan's", "medical", "care!"],
+        "glyphs": [
+          ["We're", "We're", 95, 42.2, "line", "none", 44, 63.44],
+          ["the ones", "the ones", 95, 63.32, "line", "none", 66.88, 121.44],
+          ["supporting", "supporting", 95, 84.44, "line", "none", 88, 151.44],
+          ["Japan's", "Japan's", 95, 105.56, "line", "none", 61.6, 151.44],
+          ["medical", "medical", 95, 126.68, "line", "none", 61.6, 121.44],
+          ["care!", "care!", 95, 147.8, "line", "none", 44, 63.44]
+        ]
+      }
+    },
+    {
+      "name": "a long word shrinks before it is hyphenated",
+      "text": "Unbelievable!",
+      "vertical": false,
+      "frame": [0, 0, 90, 60],
+      "sourceGlyphSize": 16,
+      "expected": {
+        "fontSize": 12.676,
+        "lineGap": 2.535,
+        "lineCount": 1,
+        "truncated": false,
+        "lines": ["Unbelievable!"],
+        "glyphs": [["Unbelievable!", "Unbelievable!", 45, 30, "line", "none", 82.393, 82.395]]
+      }
+    },
+    {
+      "name": "a word too long for any row is hyphenated",
+      "text": "Internationalization matters",
+      "vertical": false,
+      "frame": [0, 0, 90, 120],
+      "sourceGlyphSize": 16,
+      "minimumScale": 0.9,
+      "expected": {
+        "fontSize": 17.6,
+        "lineGap": 3.52,
+        "lineCount": 4,
+        "truncated": false,
+        "lines": ["Internat", "ionaliza", "tion", "matters"],
+        "glyphs": [
+          ["Internat-", "Internat", 45, 28.32, "line", "none", 79.2, 79.44],
+          ["ionaliza-", "ionaliza", 45, 49.44, "line", "none", 79.2, 79.44],
+          ["tion", "tion", 45, 70.56, "line", "none", 35.2, 79.44],
+          ["matters", "matters", 45, 91.68, "line", "none", 61.6, 79.44]
+        ]
+      }
+    },
+    {
+      "name": "too long for a small box, vertical: cut with an ellipsis",
+      "text": "手术完还吃得这么香，我真讨厌这样的自己，真是太过分了吧",
+      "vertical": true,
+      "frame": [0, 0, 60, 80],
+      "sourceGlyphSize": 20,
+      "expected": {
+        "fontSize": 11,
+        "lineGap": 2.2,
+        "lineCount": 4,
+        "truncated": true,
+        "lines": ["手术完还吃得", "这么香，", "我真讨厌这样", "的自己…"],
+        "glyphs": [
+          ["手", "手", 49.8, 12.5, "upright", "none", 11, 11],
+          ["术", "术", 49.8, 23.5, "upright", "none", 11, 11],
+          ["完", "完", 49.8, 34.5, "upright", "none", 11, 11],
+          ["还", "还", 49.8, 45.5, "upright", "none", 11, 11],
+          ["吃", "吃", 49.8, 56.5, "upright", "none", 11, 11],
+          ["得", "得", 49.8, 67.5, "upright", "none", 11, 11],
+          ["这", "这", 36.6, 12.5, "upright", "none", 11, 11],
+          ["么", "么", 36.6, 23.5, "upright", "none", 11, 11],
+          ["香", "香", 36.6, 34.5, "upright", "none", 11, 11],
+          ["︐", "，", 36.6, 45.5, "upright", "shiftUpRight", 11, 11],
+          ["我", "我", 23.4, 12.5, "upright", "none", 11, 11],
+          ["真", "真", 23.4, 23.5, "upright", "none", 11, 11],
+          ["讨", "讨", 23.4, 34.5, "upright", "none", 11, 11],
+          ["厌", "厌", 23.4, 45.5, "upright", "none", 11, 11],
+          ["这", "这", 23.4, 56.5, "upright", "none", 11, 11],
+          ["样", "样", 23.4, 67.5, "upright", "none", 11, 11],
+          ["的", "的", 10.2, 12.5, "upright", "none", 11, 11],
+          ["自", "自", 10.2, 23.5, "upright", "none", 11, 11],
+          ["己", "己", 10.2, 34.5, "upright", "none", 11, 11],
+          ["︙", "…", 10.2, 45.5, "upright", "rotate", 11, 11]
+        ]
+      }
+    },
+    {
+      "name": "too long for a small box, horizontal",
+      "text": "I feel like, with this job, I'm losing my ability to care for others.",
+      "vertical": false,
+      "frame": [0, 0, 80, 40],
+      "sourceGlyphSize": 16,
+      "expected": {
+        "fontSize": 8.8,
+        "lineGap": 1.76,
+        "lineCount": 3,
+        "truncated": true,
+        "lines": ["I feel like,", "with this job,", "I'm losing my…"],
+        "glyphs": [
+          ["I feel like,", "I feel like,", 40, 9.44, "line", "none", 49.28, 74.72],
+          ["with this job,", "with this job,", 40, 20, "line", "none", 58.08, 74.72],
+          ["I'm losing my…", "I'm losing my…", 40, 30.56, "line", "none", 62.48, 74.72]
+        ]
+      }
+    },
+    {
+      "name": "one character",
+      "text": "啊",
+      "vertical": true,
+      "profileMask": { "size": [60, 80], "origin": [5, 5], "count": 12, "shapes": [{ "ellipse": [0, 0, 60, 80] }] },
+      "sourceGlyphSize": 20,
+      "expected": {
+        "fontSize": 22,
+        "lineGap": 4.4,
+        "lineCount": 1,
+        "truncated": false,
+        "lines": ["啊"],
+        "glyphs": [["啊", "啊", 35, 45, "upright", "none", 22, 22]]
+      }
+    },
+    {
+      "name": "empty text",
+      "text": "",
+      "vertical": true,
+      "frame": [0, 0, 60, 80],
+      "sourceGlyphSize": 20,
+      "expected": { "fontSize": 20, "lineGap": 4, "lineCount": 0, "truncated": false, "lines": [], "glyphs": [] }
+    },
+    {
+      "name": "only spaces and line breaks",
+      "text": "  \n \n",
+      "vertical": false,
+      "frame": [0, 0, 60, 80],
+      "sourceGlyphSize": 20,
+      "expected": { "fontSize": 20, "lineGap": 4, "lineCount": 0, "truncated": false, "lines": [], "glyphs": [] }
+    },
+    {
+      "name": "a line break starts a new column",
+      "text": "第一行\n第二行字",
+      "vertical": true,
+      "frame": [0, 0, 100, 160],
+      "sourceGlyphSize": 20,
+      "expected": {
+        "fontSize": 22,
+        "lineGap": 4.4,
+        "lineCount": 2,
+        "truncated": false,
+        "lines": ["第一行", "第二行字"],
+        "glyphs": [
+          ["第", "第", 63.2, 47, "upright", "none", 22, 22],
+          ["一", "一", 63.2, 69, "upright", "none", 22, 22],
+          ["行", "行", 63.2, 91, "upright", "none", 22, 22],
+          ["第", "第", 36.8, 47, "upright", "none", 22, 22],
+          ["二", "二", 36.8, 69, "upright", "none", 22, 22],
+          ["行", "行", 36.8, 91, "upright", "none", 22, 22],
+          ["字", "字", 36.8, 113, "upright", "none", 22, 22]
+        ]
+      }
+    },
+    {
+      "name": "word starts keep a name whole",
+      "text": "斋藤英二郎25岁的实习医生",
+      "vertical": true,
+      "profileMask": { "size": [90, 200], "origin": [0, 0], "count": 18, "shapes": [{ "ellipse": [0, 0, 90, 200] }] },
+      "sourceGlyphSize": 20,
+      "preferredBreaks": [0, 5, 7, 8, 9, 11],
+      "expected": {
+        "fontSize": 20.789,
+        "lineGap": 4.158,
+        "lineCount": 2,
+        "truncated": false,
+        "lines": ["斋藤英二郎", "25岁的实习医生"],
+        "glyphs": [
+          ["斋", "斋", 57.473, 37.634, "upright", "none", 20.789, 20.789],
+          ["藤", "藤", 57.473, 58.423, "upright", "none", 20.789, 20.789],
+          ["英", "英", 57.473, 79.211, "upright", "none", 20.789, 20.789],
+          ["二", "二", 57.473, 100, "upright", "none", 20.789, 20.789],
+          ["郎", "郎", 57.473, 120.789, "upright", "none", 20.789, 20.789],
+          ["25", "25", 32.527, 37.634, "tateChuYoko", "none", 20.789, 20.789],
+          ["岁", "岁", 32.527, 58.423, "upright", "none", 20.789, 20.789],
+          ["的", "的", 32.527, 79.211, "upright", "none", 20.789, 20.789],
+          ["实", "实", 32.527, 100, "upright", "none", 20.789, 20.789],
+          ["习", "习", 32.527, 120.789, "upright", "none", 20.789, 20.789],
+          ["医", "医", 32.527, 141.577, "upright", "none", 20.789, 20.789],
+          ["生", "生", 32.527, 162.366, "upright", "none", 20.789, 20.789]
+        ]
+      }
+    },
+    {
+      "name": "the same without word starts",
+      "text": "斋藤英二郎25岁的实习医生",
+      "vertical": true,
+      "profileMask": { "size": [90, 200], "origin": [0, 0], "count": 18, "shapes": [{ "ellipse": [0, 0, 90, 200] }] },
+      "sourceGlyphSize": 20,
+      "expected": {
+        "fontSize": 20.789,
+        "lineGap": 4.158,
+        "lineCount": 2,
+        "truncated": false,
+        "lines": ["斋藤英二郎", "25岁的实习医生"],
+        "glyphs": [
+          ["斋", "斋", 57.473, 37.634, "upright", "none", 20.789, 20.789],
+          ["藤", "藤", 57.473, 58.423, "upright", "none", 20.789, 20.789],
+          ["英", "英", 57.473, 79.211, "upright", "none", 20.789, 20.789],
+          ["二", "二", 57.473, 100, "upright", "none", 20.789, 20.789],
+          ["郎", "郎", 57.473, 120.789, "upright", "none", 20.789, 20.789],
+          ["25", "25", 32.527, 37.634, "tateChuYoko", "none", 20.789, 20.789],
+          ["岁", "岁", 32.527, 58.423, "upright", "none", 20.789, 20.789],
+          ["的", "的", 32.527, 79.211, "upright", "none", 20.789, 20.789],
+          ["实", "实", 32.527, 100, "upright", "none", 20.789, 20.789],
+          ["习", "习", 32.527, 120.789, "upright", "none", 20.789, 20.789],
+          ["医", "医", 32.527, 141.577, "upright", "none", 20.789, 20.789],
+          ["生", "生", 32.527, 162.366, "upright", "none", 20.789, 20.789]
+        ]
+      }
+    },
+    {
+      "name": "centred on the source text, off the frame's centre",
+      "text": "永大的啊？",
+      "vertical": true,
+      "frame": [0, 0, 120, 200],
+      "sourceGlyphSize": 20,
+      "sourceBounds": [70, 20, 24, 110],
+      "expected": {
+        "fontSize": 22,
+        "lineGap": 4.4,
+        "lineCount": 1,
+        "truncated": false,
+        "lines": ["永大的啊？"],
+        "glyphs": [
+          ["永", "永", 82, 31, "upright", "none", 22, 22],
+          ["大", "大", 82, 53, "upright", "none", 22, 22],
+          ["的", "的", 82, 75, "upright", "none", 22, 22],
+          ["啊", "啊", 82, 97, "upright", "none", 22, 22],
+          ["︖", "？", 82, 119, "upright", "upright", 22, 22]
+        ]
+      }
+    },
+    {
+      "name": "source text by the frame's edge: the block moves in",
+      "text": "我真讨厌这样的自己",
+      "vertical": true,
+      "frame": [0, 0, 100, 120],
+      "sourceGlyphSize": 20,
+      "sourceBounds": [0, 10, 22, 100],
+      "expected": {
+        "fontSize": 22,
+        "lineGap": 4.4,
+        "lineCount": 3,
+        "truncated": false,
+        "lines": ["我真讨", "厌这样", "的自己"],
+        "glyphs": [
+          ["我", "我", 70.4, 38, "upright", "none", 22, 22],
+          ["真", "真", 70.4, 60, "upright", "none", 22, 22],
+          ["讨", "讨", 70.4, 82, "upright", "none", 22, 22],
+          ["厌", "厌", 44, 38, "upright", "none", 22, 22],
+          ["这", "这", 44, 60, "upright", "none", 22, 22],
+          ["样", "样", 44, 82, "upright", "none", 22, 22],
+          ["的", "的", 17.6, 38, "upright", "none", 22, 22],
+          ["自", "自", 17.6, 60, "upright", "none", 22, 22],
+          ["己", "己", 17.6, 82, "upright", "none", 22, 22]
+        ]
+      }
+    },
+    {
+      "name": "kinsoku: no stop at a column start",
+      "text": "好、好的。是。走吧。",
+      "vertical": true,
+      "frame": [0, 0, 80, 92],
+      "sourceGlyphSize": 20,
+      "expected": {
+        "fontSize": 19.999,
+        "lineGap": 4,
+        "lineCount": 3,
+        "truncated": false,
+        "lines": ["好、好", "的。是。", "走吧。"],
+        "glyphs": [
+          ["好", "好", 63.999, 16.001, "upright", "none", 19.999, 19.999],
+          ["︑", "、", 63.999, 36, "upright", "shiftUpRight", 19.999, 19.999],
+          ["好", "好", 63.999, 56, "upright", "none", 19.999, 19.999],
+          ["的", "的", 40, 16.001, "upright", "none", 19.999, 19.999],
+          ["︒", "。", 40, 36, "upright", "shiftUpRight", 19.999, 19.999],
+          ["是", "是", 40, 56, "upright", "none", 19.999, 19.999],
+          ["︒", "。", 40, 75.999, "upright", "shiftUpRight", 19.999, 19.999],
+          ["走", "走", 16.001, 16.001, "upright", "none", 19.999, 19.999],
+          ["吧", "吧", 16.001, 36, "upright", "none", 19.999, 19.999],
+          ["︒", "。", 16.001, 56, "upright", "shiftUpRight", 19.999, 19.999]
+        ]
+      }
+    },
+    {
+      "name": "ASCII dots and hyphens in vertical text",
+      "text": "等等...不对--是他",
+      "vertical": true,
+      "frame": [0, 0, 80, 200],
+      "sourceGlyphSize": 20,
+      "expected": {
+        "fontSize": 22,
+        "lineGap": 4.4,
+        "lineCount": 2,
+        "truncated": false,
+        "lines": ["等等…", "不对—是他"],
+        "glyphs": [
+          ["等", "等", 53.2, 56, "upright", "none", 22, 22],
+          ["等", "等", 53.2, 78, "upright", "none", 22, 22],
+          ["︙", "…", 53.2, 100, "upright", "rotate", 22, 22],
+          ["不", "不", 26.8, 56, "upright", "none", 22, 22],
+          ["对", "对", 26.8, 78, "upright", "none", 22, 22],
+          ["︱", "—", 26.8, 100, "upright", "rotate", 22, 22],
+          ["是", "是", 26.8, 122, "upright", "none", 22, 22],
+          ["他", "他", 26.8, 144, "upright", "none", 22, 22]
+        ]
+      }
+    },
+    {
+      "name": "Chinese with Latin, horizontal",
+      "text": "这是AI翻译的结果，OK？",
+      "vertical": false,
+      "frame": [0, 0, 120, 90],
+      "sourceGlyphSize": 18,
+      "expected": {
+        "fontSize": 19.8,
+        "lineGap": 3.96,
+        "lineCount": 3,
+        "truncated": false,
+        "lines": ["这是AI翻译", "的结果，", "OK？"],
+        "glyphs": [
+          ["这是AI翻译", "这是AI翻译", 60, 21.24, "line", "none", 99, 108.12],
+          ["的结果，", "的结果，", 60, 45, "line", "none", 79.2, 108.12],
+          ["OK？", "OK？", 60, 68.76, "line", "none", 39.6, 108.12]
+        ]
+      }
+    },
+    {
+      "name": "own padding, gap and scales",
+      "text": "把切口再开大点，斋藤。",
+      "vertical": true,
+      "frame": [0, 0, 110, 150],
+      "sourceGlyphSize": 20,
+      "padding": 0.5,
+      "lineGap": 0.4,
+      "maximumScale": 1.0,
+      "minimumScale": 0.8,
+      "expected": {
+        "fontSize": 20,
+        "lineGap": 8,
+        "lineCount": 3,
+        "truncated": false,
+        "lines": ["把切口再", "开大点，", "斋藤。"],
+        "glyphs": [
+          ["把", "把", 83, 45, "upright", "none", 20, 20],
+          ["切", "切", 83, 65, "upright", "none", 20, 20],
+          ["口", "口", 83, 85, "upright", "none", 20, 20],
+          ["再", "再", 83, 105, "upright", "none", 20, 20],
+          ["开", "开", 55, 45, "upright", "none", 20, 20],
+          ["大", "大", 55, 65, "upright", "none", 20, 20],
+          ["点", "点", 55, 85, "upright", "none", 20, 20],
+          ["︐", "，", 55, 105, "upright", "shiftUpRight", 20, 20],
+          ["斋", "斋", 27, 45, "upright", "none", 20, 20],
+          ["藤", "藤", 27, 65, "upright", "none", 20, 20],
+          ["︒", "。", 27, 85, "upright", "shiftUpRight", 20, 20]
+        ]
+      }
+    },
+    {
+      "name": "a profile with gaps",
+      "text": "原来是精英啊",
+      "vertical": true,
+      "frame": [0, 0, 100, 160],
+      "profile": [null, [40, 120], [20, 140], [10, 150], [10, 150], null, [10, 150], [10, 150], [20, 140], [40, 120]],
+      "sourceGlyphSize": 18,
+      "expected": {
+        "fontSize": 14.284,
+        "lineGap": 2.857,
+        "lineCount": 2,
+        "truncated": false,
+        "lines": ["原来是", "精英啊"],
+        "glyphs": [
+          ["原", "原", 38.571, 65.716, "upright", "none", 14.284, 14.284],
+          ["来", "来", 38.571, 80, "upright", "none", 14.284, 14.284],
+          ["是", "是", 38.571, 94.284, "upright", "none", 14.284, 14.284],
+          ["精", "精", 21.429, 65.716, "upright", "none", 14.284, 14.284],
+          ["英", "英", 21.429, 80, "upright", "none", 14.284, 14.284],
+          ["啊", "啊", 21.429, 94.284, "upright", "none", 14.284, 14.284]
+        ]
+      }
+    },
+    {
+      "name": "no column of one character",
+      "text": "这样的自己真让人讨厌啊",
+      "vertical": true,
+      "profileMask": { "size": [100, 170], "origin": [0, 0], "count": 20, "shapes": [{ "ellipse": [0, 0, 100, 170] }] },
+      "sourceGlyphSize": 22,
+      "expected": {
+        "fontSize": 22.498,
+        "lineGap": 4.5,
+        "lineCount": 3,
+        "truncated": false,
+        "lines": ["这样的", "自己真让人", "讨厌啊"],
+        "glyphs": [
+          ["这", "这", 76.998, 57.999, "upright", "none", 22.498, 22.498],
+          ["样", "样", 76.998, 80.497, "upright", "none", 22.498, 22.498],
+          ["的", "的", 76.998, 102.996, "upright", "none", 22.498, 22.498],
+          ["自", "自", 50, 40.003, "upright", "none", 22.498, 22.498],
+          ["己", "己", 50, 62.502, "upright", "none", 22.498, 22.498],
+          ["真", "真", 50, 85, "upright", "none", 22.498, 22.498],
+          ["让", "让", 50, 107.498, "upright", "none", 22.498, 22.498],
+          ["人", "人", 50, 129.997, "upright", "none", 22.498, 22.498],
+          ["讨", "讨", 23.002, 57.999, "upright", "none", 22.498, 22.498],
+          ["厌", "厌", 23.002, 80.497, "upright", "none", 22.498, 22.498],
+          ["啊", "啊", 23.002, 102.996, "upright", "none", 22.498, 22.498]
+        ]
+      }
+    },
+    {
+      "name": "spaces between Chinese phrases",
+      "text": "医生 不是 神",
+      "vertical": false,
+      "frame": [0, 0, 70, 120],
+      "sourceGlyphSize": 18,
+      "expected": {
+        "fontSize": 19.8,
+        "lineGap": 3.96,
+        "lineCount": 3,
+        "truncated": false,
+        "lines": ["医生", "不是", "神"],
+        "glyphs": [
+          ["医生", "医生", 35, 36.24, "line", "none", 39.6, 58.12],
+          ["不是", "不是", 35, 60, "line", "none", 39.6, 58.12],
+          ["神", "神", 35, 83.76, "line", "none", 19.8, 58.12]
+        ]
+      }
+    },
+    {
+      "name": "full-width punctuation, horizontal",
+      "text": "「你好」——他说。",
+      "vertical": false,
+      "frame": [0, 0, 110, 70],
+      "sourceGlyphSize": 18,
+      "expected": {
+        "fontSize": 19.64,
+        "lineGap": 3.928,
+        "lineCount": 2,
+        "truncated": false,
+        "lines": ["「你好」", "——他说。"],
+        "glyphs": [
+          ["「你好」", "「你好」", 55, 23.216, "line", "none", 78.562, 98.216],
+          ["——他说。", "——他说。", 55, 46.784, "line", "none", 98.202, 98.216]
+        ]
+      }
+    },
+    {
+      "name": "a flat box asked for columns: one character a column, so set in rows (2.5.0 review)",
+      "text": "嗯……真的吗？",
+      "vertical": true,
+      "frame": [0, 0, 190, 70],
+      "sourceGlyphSize": 23,
+      "expected": {
+        "fontSize": 24.997,
+        "lineGap": 4.999,
+        "lineCount": 2,
+        "truncated": false,
+        "vertical": false,
+        "lines": ["嗯……", "真的吗？"],
+        "glyphs": [
+          ["嗯……", "嗯……", 95, 20.002, "line", "none", 74.992, 175.002],
+          ["真的吗？", "真的吗？", 95, 49.998, "line", "none", 99.989, 175.002]
+        ]
+      }
+    },
+    {
+      "name": "a flat ellipse asked for columns is set in rows on its inside seen across (2.5.0 review)",
+      "text": "那个……就是说……",
+      "vertical": true,
+      "profileMask": { "size": [320, 84], "origin": [10, 20], "count": 40, "shapes": [{ "ellipse": [0, 0, 240, 96] }] },
+      "sourceGlyphSize": 22,
+      "expected": {
+        "fontSize": 24.2,
+        "lineGap": 4.84,
+        "lineCount": 2,
+        "truncated": false,
+        "vertical": false,
+        "lines": ["那个……", "就是说……"],
+        "glyphs": [
+          ["那个……", "那个……", 130, 50.63, "line", "none", 96.8, 145.48],
+          ["就是说……", "就是说……", 130, 79.67, "line", "none", 121, 177.48]
+        ]
+      }
+    },
+    {
+      "name": "two characters in two columns of one: set in a row (2.5.0 review)",
+      "text": "好的",
+      "vertical": true,
+      "frame": [0, 0, 200, 180],
+      "sourceGlyphSize": 22,
+      "sourceBounds": [20, 40, 160, 60],
+      "expected": {
+        "fontSize": 24.2,
+        "lineGap": 4.84,
+        "lineCount": 1,
+        "truncated": false,
+        "vertical": false,
+        "lines": ["好的"],
+        "glyphs": [["好的", "好的", 100, 70, "line", "none", 48.4, 185.48]]
+      }
+    },
+    {
+      "name": "a tall box keeps its columns (2.5.0 review)",
+      "text": "嗯……真的吗？",
+      "vertical": true,
+      "frame": [0, 0, 95, 190],
+      "sourceGlyphSize": 23,
+      "expected": {
+        "fontSize": 25.3,
+        "lineGap": 5.06,
+        "lineCount": 2,
+        "truncated": false,
+        "vertical": true,
+        "lines": ["嗯……", "真的吗？"],
+        "glyphs": [
+          ["嗯", "嗯", 62.68, 57.05, "upright", "none", 25.3, 25.3],
+          ["︙", "…", 62.68, 82.35, "upright", "rotate", 25.3, 25.3],
+          ["︙", "…", 62.68, 107.65, "upright", "rotate", 25.3, 25.3],
+          ["真", "真", 32.32, 57.05, "upright", "none", 25.3, 25.3],
+          ["的", "的", 32.32, 82.35, "upright", "none", 25.3, 25.3],
+          ["吗", "吗", 32.32, 107.65, "upright", "none", 25.3, 25.3],
+          ["︖", "？", 32.32, 132.95, "upright", "upright", 25.3, 25.3]
+        ]
+      }
+    }
+  ],
+  "profiles": [
+    {
+      "name": "vertical ellipse, ten samples",
+      "size": [40, 60],
+      "origin": [100, 200],
+      "vertical": true,
+      "count": 10,
+      "shapes": [{ "ellipse": [0, 0, 40, 60] }],
+      "expected": [
+        [215, 245],
+        [208, 252],
+        [204, 256],
+        [201, 259],
+        [200, 260],
+        [200, 260],
+        [202, 258],
+        [204, 256],
+        [209, 251],
+        [219, 241]
+      ]
+    },
+    {
+      "name": "horizontal box with a notch, the longest run",
+      "size": [30, 12],
+      "origin": [0, 0],
+      "vertical": false,
+      "count": 6,
+      "shapes": [
+        { "rect": [0, 0, 30, 12] },
+        { "rect": [10, 4, 13, 8], "subtract": true },
+        { "rect": [0, 10, 30, 12], "subtract": true }
+      ],
+      "expected": [[0, 30], [0, 30], [13, 30], [13, 30], [0, 30], null]
+    }
+  ]
+}

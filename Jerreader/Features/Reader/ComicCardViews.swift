@@ -4,9 +4,10 @@ import UIKit
 // 漫画的卡片和设置（2.2.0）。
 
 /// What 让 AI 看图 brought back (2.2.0), under the translation of a comic
-/// card. Since 2.2.3 the card shows only the translation: what was read off
-/// the page, 改字, 这不是字, 只读到部分 and this request are in its 更多 menu
-/// (`ReaderTranslationOverlay`), and the answer shows here once asked for.
+/// card. Since 2.2.3 the card shows only the translation; since 2.5.0 what
+/// was read off the page is the caption's 原文 (the small line at the top),
+/// and 改字, 让 AI 看图, 这不是字, 只读到部分 and 查词典 are in its 更多
+/// menu (`ReaderTranslationOverlay`). The answer shows here once asked for.
 struct ReaderComicVisionAnswer: View {
     let model: EPUBReaderViewModel
 
@@ -103,7 +104,7 @@ struct ReaderComicBlockImageSheet: View {
 }
 
 /// Inline dictionary view on a comic sound-effect card, matching Android
-/// 1:1. 语境查词 is in the card's 更多 menu (2.2.3).
+/// 1:1. The full lookup sheet (语境查词) opens from 更多 › 查词典 (2.5.0).
 struct ReaderComicSoundLookupView: View {
     let lookup: ReaderComicSoundLookup
 

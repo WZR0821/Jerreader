@@ -63,7 +63,7 @@
 
 ## 7. 11-30 晚复核后的修复与重新打包
 
-11-30 晚对“提交 2436e5d + 第二轮未提交改动”做了只读复核（问题清单在仓库外 `/Users/Shared/JerreaderBuilds/2.2.0-review-20261130/REVIEW.md`），随后按用户“先修 P1 和视觉问题”修了下面这些。上面第 5 节的安装包都不含这些改动。
+11-30 晚对“提交 2436e5d + 第二轮未提交改动”做了只读复核（问题清单在仓库外），随后按用户“先修 P1 和视觉问题”修了下面这些。上面第 5 节的安装包都不含这些改动。
 
 ### 7.1 两端
 
@@ -95,7 +95,7 @@
 - iOS `host-test`（`20261130-220055-977wgotc`）：10 套全过，`manga-text` 215 项。
 - Android 构建（`20261130-220417-kgszu1gu`）：应用单元测试 230 项、共享主机测试 151 项全过，lint 无错。新增 `ComicArchiveAndStateTest`（方向、Shift_JIS 文件名）、`PublicationIntegrityTest`（大小上限）、`MobiByteSourceTest`（随机读取与整读一致）。
 - Android 设备测试（`20261130-221154-oc855gs7`，QA AVD，full）：回归 46 项、界面 13 组全过。
-- Android 模拟器复看（截图在 `/Users/Shared/JerreaderBuilds/2.2.0-review-20261130/android-after/`）：1 秒间隔连点左边缘 3 次翻到第 4 页（经过黑底第 2 页）；气泡位于边缘区的部分照常识字；卡片在上半气泡下方、下半气泡上方，不盖底栏；进度条镜像；状态栏按设置隐藏。
+- Android 模拟器复看（截图在仓库外）：1 秒间隔连点左边缘 3 次翻到第 4 页（经过黑底第 2 页）；气泡位于边缘区的部分照常识字；卡片在上半气泡下方、下半气泡上方，不盖底栏；进度条镜像；状态栏按设置隐藏。
 - iOS 模拟器测试第一次（`20261130-223811-xbk49zgf`）：`TEST BUILD SUCCEEDED`；测试开跑前模拟器开机让负载冲到 200 以上，监测用的 `ps` 超时，安全脚本中止，XCTest 没有执行。
 - iOS 模拟器测试按用户要求重跑一次（`20261130-230232-uvm2vyt8`，YomiReader QA iOS 18.2）：XCTest 362 项通过、0 失败、3 项跳过（都是没提供外部书样本时自动跳过的 `testExternal…`）；新加的 `testComicProgressLabelNamesThePageTheSeekLandsOn` 和 `testUntaggedComicKeepsTheSpacesOfAnEnglishBalloon` 都通过。
 - iOS 模拟器复看：电脑操控点按不稳定，用户要求不再使用；只用 openURL 导入确认了阅读器外壳和镜像进度条。卡片按钮换行、状态说明、提示条位置、改字对话框、边缘单击和双击都**没有在模拟器上看过**。

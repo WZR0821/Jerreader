@@ -105,6 +105,15 @@ private struct Canvas {
         }
     }
 
+    /// A solid box: a dot or a bar.
+    mutating func block(_ x0: Int, _ y0: Int, width: Int, height: Int) {
+        for y in y0 ..< y0 + height {
+            for x in x0 ..< x0 + width {
+                set(x, y, 0)
+            }
+        }
+    }
+
     /// Letters at `xs` on a row whose top is `y`.
     mutating func row(_ y: Int, _ xs: [Int]) {
         for x in xs {
@@ -121,6 +130,25 @@ private func threeLinePage(width: Int, height: Int, cx: Int, cy: Int) -> CGImage
     canvas.row(cy - 60, [-70, -48, -26].map { cx + $0 })
     canvas.row(cy - 15, [-100, -78, -56, -16, 6, 28, 50, 72].map { cx + $0 })
     canvas.row(cy + 30, [-64, -42, -20, 2, 24, 46].map { cx + $0 })
+    return MangaPageTextReader.cgImage(from: canvas.image)!
+}
+
+/// A balloon of two vertical Japanese columns (2.5.0 §2): on the right
+/// two letters, a long-vowel bar, a letter and a vertical ellipsis; on the
+/// left three letters, to be read すごーい…ちがう.
+private func verticalMarksPage() -> CGImage {
+    var canvas = Canvas(width: 600, height: 420)
+    canvas.ring(cx: 300, cy: 200, rx: 80, ry: 150)
+    canvas.letter(310, 100, width: 24, height: 24)
+    canvas.letter(310, 134, width: 24, height: 24)
+    canvas.block(320, 168, width: 4, height: 24)
+    canvas.letter(310, 202, width: 24, height: 24)
+    for y in [236, 244, 252] {
+        canvas.block(320, y, width: 4, height: 4)
+    }
+    canvas.letter(266, 100, width: 24, height: 24)
+    canvas.letter(266, 134, width: 24, height: 24)
+    canvas.letter(266, 168, width: 24, height: 24)
     return MangaPageTextReader.cgImage(from: canvas.image)!
 }
 
@@ -278,6 +306,36 @@ enum MangaReaderHarness {
             }
             let blank = await reader.selectionTarget(page: 0, at: CGPoint(x: 0.05, y: 0.05))
             expect(blank == nil, "selection: nothing to select in the margin")
+        }
+
+        // Vertical Japanese: the bar read as 1 and the ellipsis read as a
+        // colon are put back from the shapes of their cells (2.5.0 §2); a
+        // reading that is right already is kept as it is.
+        do {
+            let marks = verticalMarksPage()
+            let inside = CGPoint(x: 300.0 / 600, y: 290.0 / 420)
+            // し and 。 are put back only by the shapes, 1 and ： by either.
+            for (answer, expected) in [
+                ("すご1い：ちがう", "すごーい…ちがう"),
+                ("すごしい。ちがう", "すごーい…ちがう"),
+                ("すごーい…ちがう", "すごーい…ちがう"),
+            ] {
+                let recognizer = ScriptedRecognizer([answer])
+                let reader = MangaPageTextReader(bookLanguage: "ja", recognizer: recognizer)
+                await reader.prepare(page: 0, image: marks)
+                let outcome = await reader.read(page: 0, at: inside)
+                if case let .found(block) = outcome {
+                    expect(block.text == expected, "marks: \(answer) read as \(block.text), expected \(expected)")
+                    expect(block.isVertical, "marks: vertical")
+                } else {
+                    expect(false, "marks: \(answer) → \(outcome)")
+                }
+            }
+            // English is never repaired.
+            expect(
+                MangaPageTextReader.cleaned("WAIT: 1 SEC", language: .english, vertical: true, shapes: [.bar, .dots]) == "WAIT: 1 SEC",
+                "marks: English untouched"
+            )
         }
 
         if failures > 0 {

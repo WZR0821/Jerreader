@@ -17,6 +17,20 @@ import com.jerreader.shared.translation.AIReadingLensPromptPolicy
 import com.jerreader.shared.translation.AIUsage
 import com.jerreader.shared.translation.ContextExplanationRequest
 import com.jerreader.shared.translation.ContextExplanationResult
+import com.jerreader.shared.translation.MangaPageBatchAnswer
+import com.jerreader.shared.translation.MangaPageBlockTranslation
+import com.jerreader.shared.translation.MangaPagePerBlockTranslator
+import com.jerreader.shared.translation.MangaPageTextBlock
+import com.jerreader.shared.translation.MangaPageTranslationInput
+import com.jerreader.shared.translation.MangaPageTranslationPlan
+import com.jerreader.shared.translation.MangaPageTranslationPolicy
+import com.jerreader.shared.translation.MangaPageTranslationProtocol
+import com.jerreader.shared.translation.MangaPageTranslationRequest
+import com.jerreader.shared.translation.MangaPageTranslationResult
+import com.jerreader.shared.translation.MangaPageTranslationRunner
+import com.jerreader.shared.translation.PageTranslationService
+import com.jerreader.shared.translation.ProviderFailureDetails
+import com.jerreader.shared.translation.ProviderFailureKind
 import com.jerreader.shared.translation.ReaderTranslationContext
 import com.jerreader.shared.translation.StreamingContextExplanationService
 import com.jerreader.shared.translation.StreamingTranslationService
@@ -33,6 +47,7 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
+import java.security.MessageDigest
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
@@ -157,7 +172,7 @@ class ConfiguredTranslationService(
     private val settings: AndroidTranslationSettingsStore,
     private val onDeviceService: TranslationService = OnDeviceTranslationService(),
     private val transport: TranslationHttpTransport = UrlConnectionTranslationTransport()
-) : StreamingTranslationService, StreamingContextExplanationService, AIReadingActionService {
+) : StreamingTranslationService, StreamingContextExplanationService, AIReadingActionService, PageTranslationService {
     override val identifier: String = "configured-ai"
 
     /**
@@ -451,6 +466,138 @@ class ConfiguredTranslationService(
         return AIActionResult(answer.text, answerSource(configuration, context), answer.usage)
     }
 
+    // 整页翻译 (2.5.0)
+
+    /**
+     * How the configured translation service sends a page: a model called
+     * directly or the ChatGPT plan gets it in numbered requests, the AI 代理
+     * and ML Kit one block at a time.
+     */
+    override fun pageTranslationPlan(input: MangaPageTranslationInput): MangaPageTranslationPlan {
+        val mode = settings.preferences.value.providerMode
+        return MangaPageTranslationProtocol.plan(
+            input,
+            if (mode == TranslationProviderMode.DIRECT_API) {
+                MangaPageTranslationPlan.Mode.WHOLE_PAGE
+            } else {
+                MangaPageTranslationPlan.Mode.PER_BLOCK
+            }
+        )
+    }
+
+    /**
+     * Translates a comic page with the configured translation service, as iOS
+     * `translatePage` does. The numbered requests stream with the least
+     * thinking 自动 allows for a translation; an answer stopped by a length
+     * limit or a dropped stream after some text keeps the blocks it finished
+     * and the rest are asked for again. Nothing falls back to another service
+     * ([fallbackMode] is not used): numbered lines must never reach ML Kit as
+     * plain text. The result's provider version is [pageTranslationIdentity].
+     */
+    override suspend fun translatePage(
+        input: MangaPageTranslationInput,
+        onPartial: ((List<MangaPageBlockTranslation>) -> Unit)?
+    ): MangaPageTranslationResult {
+        val mode = settings.preferences.value.providerMode
+        val identity = pageTranslationIdentity()
+        if (mode == TranslationProviderMode.ON_DEVICE) {
+            val outcome = MangaPagePerBlockTranslator.run(input, onPartial, { stopsContinuousTranslation(it) }) { block, _ ->
+                translateUsing(mode, pageBlockRequest(input, block, context = null), null).translatedText
+            }
+            return outcome.result(ON_DEVICE_IDENTIFIER, identity)
+        }
+        val configuration = settings.currentServiceConfiguration(mode, null)
+        validateConfiguration(configuration)
+        val outcome = if (configuration.isProxy) {
+            MangaPagePerBlockTranslator.run(input, onPartial, { stopsContinuousTranslation(it) }) { block, context ->
+                translateUsing(mode, pageBlockRequest(input, block, context), null).translatedText
+            }
+        } else {
+            MangaPageTranslationRunner.run(input, onPartial) { request, onText ->
+                pageAnswer(configuration, request, onText)
+            }
+        }
+        return outcome.result(providerIdentifier(configuration), identity)
+    }
+
+    /**
+     * Whether [error] should end 「本次阅读一直开着」: the shared rules, and a
+     * ChatGPT plan out of quota, signed out or refused.
+     */
+    override fun stopsContinuousTranslation(error: Throwable): Boolean =
+        MangaPageTranslationPolicy.stopsContinuousTranslation(error) || ChatGPTPlanMessages.isStop(error)
+
+    /**
+     * The cache identity of a translated page (2.5.0): a digest of the
+     * translation settings' cache namespace, which changes with the service,
+     * its address, model, format and prompts.
+     */
+    fun pageTranslationIdentity(): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(settings.cacheNamespace().encodeToByteArray())
+        return digest.take(12).joinToString("") { byte -> (byte.toInt() and 0xFF).toString(16).padStart(2, '0') }
+    }
+
+    private fun pageBlockRequest(
+        input: MangaPageTranslationInput,
+        block: MangaPageTextBlock,
+        context: String?
+    ): TranslationRequest = TranslationRequest(
+        text = block.text,
+        sourceLanguage = input.sourceLanguage,
+        targetLanguage = input.targetLanguage,
+        context = context
+    )
+
+    /**
+     * One numbered request through the ChatGPT plan ([planStreaming]) or a
+     * model called directly ([performStreamingRequest]). Both refuse an
+     * answer that stopped early with [TranslationFailure.ServiceUnavailable];
+     * when text had arrived it is kept here as a cut answer.
+     */
+    private suspend fun pageAnswer(
+        configuration: TranslationServiceConfiguration,
+        request: MangaPageTranslationRequest,
+        onText: (String) -> Unit
+    ): MangaPageBatchAnswer {
+        var shown = ""
+        val showing: (String) -> Unit = { text ->
+            shown = text
+            onText(text)
+        }
+        return try {
+            val plan = configuration.planDirect
+            val answer = if (plan != null) {
+                planStreaming(
+                    configuration,
+                    plan,
+                    request.systemInstruction,
+                    listOf(AIChatRole.USER.id to request.userContent),
+                    ChatGPTPlanMessageContext.TRANSLATION,
+                    showing
+                )
+            } else {
+                performStreamingRequest(
+                    configuration,
+                    directRequest(
+                        configuration.requireDirect(),
+                        instructedMessages(request.systemInstruction, request.userContent),
+                        quick = true,
+                        stream = true
+                    ),
+                    isExplanation = false,
+                    onPartial = showing
+                )
+            }
+            MangaPageBatchAnswer(answer.text)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: TranslationFailure) {
+            currentCoroutineContext().ensureActive()
+            if (error != TranslationFailure.ServiceUnavailable || shown.isBlank()) throw error
+            MangaPageBatchAnswer(shown, cutShort = true)
+        }
+    }
+
     /**
      * The badge of a cached translation (2.1.0): the service that would answer
      * it now, which is the one the cache namespace belongs to, and the context
@@ -569,11 +716,10 @@ class ConfiguredTranslationService(
             try {
                 val response = transport.post(prepared.url, prepared.headers, prepared.body)
                 if (response.statusCode !in 200..299) {
-                    val message = providerErrorMessage(response)
                     if (response.statusCode !in 500..599 || attempt == attempts - 1) {
-                        throw TranslationFailure.ProviderRejected(message)
+                        throw providerFailure(response)
                     }
-                    lastFailure = TranslationFailure.ProviderRejected(message)
+                    lastFailure = providerFailure(response)
                     return@repeat
                 }
                 val translated = parseTranslation(configuration, response.body, isExplanation).trim()
@@ -625,7 +771,7 @@ class ConfiguredTranslationService(
                 val response = transport.postStreaming(prepared.url, prepared.headers, prepared.body, reader::line)
                 if (response.statusCode !in 200..299) {
                     if (response.statusCode !in 500..599 || isLastAttempt) {
-                        throw TranslationFailure.ProviderRejected(providerErrorMessage(response))
+                        throw providerFailure(response)
                     }
                     return@repeat
                 }
@@ -641,6 +787,7 @@ class ConfiguredTranslationService(
                         return ModelAnswer(text, reader.decoder.usage)
                     }
                     is AIStreamOutcome.Failed -> throw TranslationFailure.ProviderRejected(streamFailureMessage(outcome))
+                        .withDetails(ProviderFailureDetails.of(null, outcome.code))
                     // Stopped at the output limit or by a safety filter: what came is not the whole answer.
                     is AIStreamOutcome.Incomplete -> throw TranslationFailure.ServiceUnavailable
                     AIStreamOutcome.Interrupted -> throw IOException("The stream ended before its last event.")
@@ -732,7 +879,23 @@ class ConfiguredTranslationService(
                 failure = ChatGPTPlanServiceFailure.Temporary()
             }
         }
-        throw ChatGPTPlanMessages.translationFailure(failure, context)
+        throw ChatGPTPlanMessages.translationFailure(failure, context).withPlanDetails(failure)
+    }
+
+    /**
+     * The plan's refusal kept with what it was (2.5.0), as for any provider
+     * ([providerFailure]): a used-up plan, an ended sign-in, a request
+     * OpenAI refused. Passing failures stay as they were.
+     */
+    private fun TranslationFailure.withPlanDetails(failure: ChatGPTPlanServiceFailure): TranslationFailure {
+        if (this !is TranslationFailure.ProviderRejected) return this
+        val kind = when (failure) {
+            is ChatGPTPlanServiceFailure.UsageLimitReached -> ProviderFailureKind.LIMIT
+            is ChatGPTPlanServiceFailure.SignInRequired -> ProviderFailureKind.AUTHENTICATION
+            is ChatGPTPlanServiceFailure.Rejected -> ProviderFailureKind.CONFIGURATION
+            else -> return this
+        }
+        return withDetails(ProviderFailureDetails(kind))
     }
 
     private fun validateConfiguration(configuration: TranslationServiceConfiguration) {
@@ -743,6 +906,7 @@ class ConfiguredTranslationService(
                 // The ChatGPT plan is in use but signed out.
                 is AIProviderSettingsError.SignInRequired ->
                     TranslationFailure.ProviderRejected(ChatGPTPlanMessages.SIGN_IN_TRANSLATION)
+                        .withDetails(ProviderFailureDetails(ProviderFailureKind.AUTHENTICATION))
                 else -> TranslationFailure.AIModelNotReady
             }
         }
@@ -840,6 +1004,35 @@ class ConfiguredTranslationService(
         }
     }
 
+    /**
+     * A refused request (2.5.0): the provider's own words for the reader, with
+     * its status and error code kept as [ProviderFailureDetails], so a key
+     * that does not work (401, 403), the settings (400, 404, 405, 415, 422)
+     * or a used-up balance, quota or rate (402, 429, `insufficient_quota`,
+     * `rate_limit_…`, `billing_…`) stop 「本次阅读一直开着」 as on iOS.
+     */
+    private fun providerFailure(response: TranslationHttpResponse): TranslationFailure.ProviderRejected =
+        TranslationFailure.ProviderRejected(providerErrorMessage(response))
+            .withDetails(ProviderFailureDetails.of(response.statusCode, providerErrorCode(response.body)))
+
+    /**
+     * The code a JSON error body names, iOS `AIProviderFailureKind.errorCode(fromBody:)`:
+     * `error.code` when it is a word (not a number), else `error.type`,
+     * `error.status`, or a top-level `code`.
+     */
+    private fun providerErrorCode(body: String): String? = runCatching {
+        val root = JSONObject(body)
+        fun word(value: Any?): String? = (value as? String)?.trim()?.takeIf { text ->
+            text.isNotEmpty() && !text.all(Char::isDigit)
+        }
+        val error = root.optJSONObject("error")
+        error?.let { word(it.opt("code")) ?: word(it.opt("type")) ?: word(it.opt("status")) } ?: word(root.opt("code"))
+    }.getOrNull()
+
+    /** Keeps [details] with this refusal; its text, which the reader sees, stays the same. */
+    private fun TranslationFailure.ProviderRejected.withDetails(details: ProviderFailureDetails): TranslationFailure.ProviderRejected =
+        apply { if (cause == null) initCause(details) }
+
     private fun providerErrorMessage(response: TranslationHttpResponse): String {
         val providerMessage = runCatching {
             val error = JSONObject(response.body).opt("error")
@@ -879,5 +1072,8 @@ class ConfiguredTranslationService(
 
         /** The system translator's badge, which never gets 「含上下文」. */
         val ON_DEVICE_SOURCE = AIAnswerSource(modelName = "本机翻译", isAIModel = false)
+
+        /** Who translated a page on the device, as [providerIdentifier] names it. */
+        const val ON_DEVICE_IDENTIFIER = "Android 本机翻译"
     }
 }

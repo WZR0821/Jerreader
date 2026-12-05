@@ -298,7 +298,14 @@ struct EPUBSelectionSnapshot {
     let baseText: String
     let before: String?
     let after: String?
+    /// One tile per line run (`jerreaderSelectionTiles`): what the card is
+    /// placed clear of and the spoken span is cut from.
     let localRects: [CGRect]
+    /// What is painted (2.5.0): the selection's outline, one closed ring per
+    /// block (`jerreaderSelectionOutline`), in the same client coordinates as
+    /// `localRects`. Each reading sticks out over its kanji, which the tiles
+    /// alone can no longer tell. Empty from a page script without it.
+    let localRings: [[ReaderSelectionOutline.Vertex]]
     let recoveredFromRuby: Bool
     let anchorRole: String
     let focusRole: String
@@ -320,9 +327,37 @@ struct EPUBSelectionSnapshot {
         before = dictionary["before"] as? String
         after = dictionary["after"] as? String
         localRects = rectangles
+        localRings = Self.rings(from: dictionary["rings"])
         recoveredFromRuby = dictionary["recoveredFromRuby"] as? Bool ?? false
         anchorRole = dictionary["anchorRole"] as? String ?? "unknown"
         focusRole = dictionary["focusRole"] as? String ?? "unknown"
+    }
+
+    /// The rings of a page snapshot: lists of `{x, y, r}` corners. A ring
+    /// with a corner that is not a finite point, or with fewer than four
+    /// corners, is dropped whole; a missing or negative radius is square.
+    static func rings(from value: Any?) -> [[ReaderSelectionOutline.Vertex]] {
+        (value as? [Any] ?? []).compactMap { rawRing -> [ReaderSelectionOutline.Vertex]? in
+            guard let corners = rawRing as? [Any], corners.count >= 4 else { return nil }
+            var ring: [ReaderSelectionOutline.Vertex] = []
+            ring.reserveCapacity(corners.count)
+            for corner in corners {
+                guard let json = corner as? [String: Any],
+                      let x = (json["x"] as? NSNumber)?.doubleValue,
+                      let y = (json["y"] as? NSNumber)?.doubleValue,
+                      x.isFinite, y.isFinite
+                else { return nil }
+                let radius = (json["r"] as? NSNumber)?.doubleValue ?? 0
+                ring.append(
+                    ReaderSelectionOutline.Vertex(
+                        x: x,
+                        y: y,
+                        r: radius.isFinite ? max(0, radius) : 0
+                    )
+                )
+            }
+            return ring
+        }
     }
 
     private static func rect(from value: Any) -> CGRect? {
@@ -367,6 +402,13 @@ final class EPUBSelectionBridge {
         highlightView.displayedRects
     }
 
+    /// The outline being painted, in the highlight view's space: the page's
+    /// rings converted point by point (empty when they are drawn from the
+    /// tiles instead).
+    var displayedRings: [[ReaderSelectionOutline.Vertex]] {
+        highlightView.displayedRings
+    }
+
     func attach(to containerView: UIView) {
         guard highlightView.superview == nil else { return }
         highlightView.translatesAutoresizingMaskIntoConstraints = false
@@ -402,7 +444,8 @@ final class EPUBSelectionBridge {
         highlightView.updateWritingMode(vertical: vertical)
     }
 
-    /// Displays base-text rectangles and returns their union in window space.
+    /// Paints the snapshot's outline (its tiles when it has none) and returns
+    /// the union of its tiles in window space, which the card avoids.
     @discardableResult
     func display(
         snapshot: EPUBSelectionSnapshot,
@@ -436,9 +479,118 @@ final class EPUBSelectionBridge {
             return nil
         }
 
-        highlightView.display(converted, selectedText: snapshot.baseText)
+        // The outline is converted corner by corner. The same mapping turns
+        // every client point into the view (a move, and a scale only if the
+        // web view is zoomed), so the rings stay closed and rectilinear and
+        // only the corner radii need the scale. A ring wholly off the view
+        // is dropped; the rest are clipped by the view when drawn.
+        let rings = snapshot.localRings.compactMap { ring -> [ReaderSelectionOutline.Vertex]? in
+            let mapped = Self.convertViewportRing(ring, from: webView, to: highlightView)
+            guard let bounds = Self.bounds(of: mapped),
+                  bounds.intersects(visibleBounds)
+            else { return nil }
+            return mapped
+        }
+
+        highlightView.display(converted, rings: rings, selectedText: snapshot.baseText)
+        Self.hideNativeHighlight(in: webView)
         let union = converted.dropFirst().reduce(converted[0]) { $0.union($1) }
         return highlightView.convert(union, to: nil).standardized
+    }
+
+    /// 2.5.0: one colour per selection. WebKit's own highlight (UIKit's text
+    /// selection display, public since iOS 17) is painted per ruby base, so a
+    /// word with readings showed as separate darker boxes over the single
+    /// outline painted here. Once this bridge paints the selection, the
+    /// interaction's highlight view is swapped for an empty one; the handles,
+    /// the caret and the loupe stay WebKit's. Applied again on every display,
+    /// in case WebKit set up its interaction anew; a no-op where WebKit does
+    /// not use the interaction.
+    ///
+    /// WebKit gives UIKit a selection container of its own inside the
+    /// content view, so the whole subtree is walked (bounded), and a
+    /// highlight view found there that is not this bridge's empty one is
+    /// hidden as well: on the iOS 18.2 simulator the painted one is a
+    /// `_UITextSelectionHighlightView` directly under `WKContentView`, which
+    /// swapping the interaction's `highlightView` does not remove (checked
+    /// with a view-tree dump on the real book, 12-05). The handles
+    /// (`_UITextSelectionRangeAdjustmentContainerView`) stay.
+    static func hideNativeHighlight(in webView: WKWebView) {
+        var pending: [(view: UIView, depth: Int)] = [(webView, 0)]
+        var visited = 0
+        while let next = pending.popLast(), visited < 600 {
+            let (view, depth) = next
+            visited += 1
+            for interaction in view.interactions {
+                guard let display = interaction as? UITextSelectionDisplayInteraction,
+                      !(display.highlightView is EmptySelectionHighlightView)
+                else { continue }
+                display.highlightView = EmptySelectionHighlightView()
+            }
+            if view is UITextSelectionHighlightView,
+               !(view is EmptySelectionHighlightView),
+               !view.isHidden {
+                view.isHidden = true
+            }
+            if depth < 10 {
+                pending.append(contentsOf: view.subviews.map { ($0, depth + 1) })
+            }
+        }
+    }
+
+
+    /// A ring of client coordinates in `destinationView`'s space, through the
+    /// same rebasing as `convertViewportRect`.
+    static func convertViewportRing(
+        _ ring: [ReaderSelectionOutline.Vertex],
+        from webView: WKWebView,
+        to destinationView: UIView
+    ) -> [ReaderSelectionOutline.Vertex] {
+        guard !ring.isEmpty else { return [] }
+        let verticalInsetCompensation = max(
+            0,
+            -webView.scrollView.contentOffset.y
+        )
+        func converted(_ x: Double, _ y: Double) -> CGPoint {
+            webView.convert(
+                CGPoint(
+                    x: CGFloat(x) + webView.bounds.minX,
+                    y: CGFloat(y) + webView.bounds.minY + verticalInsetCompensation
+                ),
+                to: destinationView
+            )
+        }
+        let origin = converted(0, 0)
+        let unitX = converted(1, 0)
+        let scale = Double(hypot(unitX.x - origin.x, unitX.y - origin.y))
+        let radiusScale = scale.isFinite && scale > 0 ? scale : 1
+        return ring.map { corner in
+            let point = converted(corner.x, corner.y)
+            return ReaderSelectionOutline.Vertex(
+                x: Double(point.x),
+                y: Double(point.y),
+                r: corner.r * radiusScale
+            )
+        }
+    }
+
+    /// The bounding box of a ring, or nil when it has no finite area.
+    static func bounds(of ring: [ReaderSelectionOutline.Vertex]) -> CGRect? {
+        guard let first = ring.first else { return nil }
+        var minX = first.x
+        var minY = first.y
+        var maxX = first.x
+        var maxY = first.y
+        for corner in ring.dropFirst() {
+            minX = min(minX, corner.x)
+            minY = min(minY, corner.y)
+            maxX = max(maxX, corner.x)
+            maxY = max(maxY, corner.y)
+        }
+        guard minX.isFinite, minY.isFinite, maxX.isFinite, maxY.isFinite,
+              maxX > minX, maxY > minY
+        else { return nil }
+        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
     }
 
     static func convertViewportRect(
@@ -487,9 +639,36 @@ final class EPUBSelectionBridge {
     }
 }
 
+/// The long-press selection, painted the way the page paints a tapped
+/// sentence (2.5.0): one closed, rounded outline per block, filled once and
+/// stroked round its outer edge only, with each reading sticking out over its
+/// kanji (`ReaderSelectionOutline`; the page computes the rings). The tiles,
+/// one per line run, are still kept: the card is placed clear of them and the
+/// spoken span is cut from them.
 @MainActor
+/// Stands in for WebKit's selection highlight, which `EPUBSelectionBridge`
+/// paints itself as one outline: draws nothing and takes no touches.
+final class EmptySelectionHighlightView: UIView, UITextSelectionHighlightView {
+    var selectionRects: [UITextSelectionRect] = []
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        isHidden = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+}
+
 final class EPUBSelectionHighlightView: UIView {
     private(set) var displayedRects: [CGRect] = []
+    /// The page's outline in this view's space. Empty when the snapshot had
+    /// none, or after a writing-mode change, and the outline is then drawn
+    /// from `displayedRects`.
+    private(set) var displayedRings: [[ReaderSelectionOutline.Vertex]] = []
     /// The unmerged input behind `displayedRects`, kept so a writing-mode change
     /// can re-merge the tiles that are already on screen. Merging groups
     /// fragments along the line axis, so tiles merged as horizontal text stay
@@ -522,9 +701,14 @@ final class EPUBSelectionHighlightView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func display(_ rects: [CGRect], selectedText: String) {
+    func display(
+        _ rects: [CGRect],
+        rings: [[ReaderSelectionOutline.Vertex]] = [],
+        selectedText: String
+    ) {
         sourceRects = rects
         displayedRects = Self.merged(rects, vertical: verticalText)
+        displayedRings = displayedRects.isEmpty ? [] : rings
         isHidden = displayedRects.isEmpty
 #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--jerreader-selection-ui-test") {
@@ -545,6 +729,7 @@ final class EPUBSelectionHighlightView: UIView {
     func clear() {
         guard !displayedRects.isEmpty || !isHidden else { return }
         displayedRects.removeAll(keepingCapacity: true)
+        displayedRings.removeAll(keepingCapacity: true)
         sourceRects.removeAll(keepingCapacity: true)
         speechHighlight = nil
         isHidden = true
@@ -585,24 +770,40 @@ final class EPUBSelectionHighlightView: UIView {
         if !sourceRects.isEmpty {
             displayedRects = Self.merged(sourceRects, vertical: verticalText)
             isHidden = displayedRects.isEmpty
+            // The page's rings were grouped along the previous axis too; the
+            // outline follows the re-merged tiles until the next snapshot.
+            displayedRings = []
         }
         setNeedsDisplay()
+    }
+
+    /// The rings drawn: the page's, else an outline of the tiles.
+    var paintedRings: [[ReaderSelectionOutline.Vertex]] {
+        if !displayedRings.isEmpty { return displayedRings }
+        guard !displayedRects.isEmpty else { return [] }
+        return ReaderSelectionOutline.outline(
+            base: displayedRects,
+            annotations: [],
+            vertical: verticalText
+        ).rings
     }
 
     override func draw(_ rect: CGRect) {
         guard let context = UIGraphicsGetCurrentContext() else { return }
         context.saveGState()
-        palette.fill.setFill()
-        palette.stroke.setStroke()
-        context.setLineWidth(0.75)
 
-        for selectionRect in displayedRects {
-            let path = UIBezierPath(
-                roundedRect: selectionRect.insetBy(dx: -0.5, dy: -0.5),
-                cornerRadius: min(3, selectionRect.height * 0.16)
-            )
-            path.fill()
-            path.stroke()
+        // One path for every block: filled once, then stroked along its outer
+        // edge only, with each corner a 0.5523 cubic as the page draws it.
+        let outline = ReaderSelectionOutline.cgPath(paintedRings)
+        if !outline.isEmpty {
+            context.addPath(outline)
+            context.setFillColor(palette.fill.cgColor)
+            context.fillPath()
+            context.addPath(outline)
+            context.setStrokeColor(palette.stroke.cgColor)
+            context.setLineWidth(0.75)
+            context.setLineJoin(.round)
+            context.strokePath()
         }
 
         palette.spokenFill.setFill()

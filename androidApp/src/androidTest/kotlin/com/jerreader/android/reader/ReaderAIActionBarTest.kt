@@ -7,7 +7,6 @@ import android.graphics.PointF
 import android.graphics.Rect
 import android.graphics.RectF
 import android.net.Uri
-import android.os.Bundle
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.core.app.ActivityScenario
@@ -20,42 +19,39 @@ import com.jerreader.shared.library.ReaderAppearance
 import com.jerreader.shared.library.ReaderLayoutMode
 import com.jerreader.shared.library.ReaderTextOrientation
 import com.jerreader.shared.library.ReaderThemeOption
-import com.jerreader.shared.translation.AIReadingAction
 import com.jerreader.shared.translation.MockTranslationService
 import com.jerreader.shared.translation.QuickTranslationUnit
 import com.jerreader.shared.translation.TranslationProviderMode
-import com.jerreader.shared.ui.AIResultState
 import com.jerreader.shared.ui.TranslationCardState
 import java.io.File
-import java.util.Collections
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import org.json.JSONTokener
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
 import org.readium.r2.shared.ExperimentalReadiumApi
 
 /**
- * 2.1.0 §11 on a device, offline with the mock service: tap a sentence, 读懂
- * streams its answer into the card, 追问 answers a preset, and the card stays
- * within half of the safe area without covering the selection. A typed 追问
- * then takes the focus from the page, 存为笔记 still keeps an answer as the
- * passage's note, and 添加笔记 opens that note.
+ * The translation card's 2.5.0 menu on a device, offline with the mock
+ * service, as iOS `testCardMenuIsShortAndAIReadingOpensTheExplanationPage`:
+ * tap a sentence; the caption (the direction and who translated) sits on one
+ * line between 更多 and 关闭; 更多 is the short menu, without the entries
+ * 2.5.0 took out; AI 解读 opens the lens sheet on 读懂这段, whose lens row
+ * switches to 语境词义, and no answer opens on the card; 划线与笔记 opens the
+ * note editor, whose 保存 keeps the highlight with its note. The card stays
+ * within half of the safe area without covering the selection.
  *
- * Since 2.2.3 the AI actions are in 更多翻译操作 › AI 解读 under their result
- * titles (读懂这段, 追问), and an open answer has 收起.
- *
- * The other three of light and dark, horizontal and vertical follow, with
- * 读懂's answer on the card each time (§11).
+ * The other three of light and dark, horizontal and vertical follow (2.1.0
+ * §11), each with its caption checked and AI 解读 opening its sheet.
  *
  * The menu and its entries are tapped through accessibility, the way TalkBack
  * would, so the test goes through the same click handlers as a finger.
@@ -65,7 +61,7 @@ class ReaderAIActionBarTest {
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
 
     @Test
-    fun comprehensionAndFollowUpStreamIntoAHalfScreenCard() = runBlocking {
+    fun aiReadingOpensTheLensSheetFromAShortMenu() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val graph = (context.applicationContext as JerreaderApplication).graph
         val originalService = graph.translationService
@@ -82,8 +78,8 @@ class ReaderAIActionBarTest {
         try {
             graph.appSettings.updateLayoutMode(ReaderLayoutMode.STANDARD)
             graph.translationService = MockTranslationService()
-            // With a provider set up the AI actions answer instead of opening
-            // 先接入一个 AI 模型. Every answer still comes from the mock.
+            // With a provider set up AI 解读 asks instead of failing with
+            // 「请先配置」. Every answer still comes from the mock.
             graph.translationSettings.updateProviderMode(TranslationProviderMode.DIRECT_API)
             graph.translationSettings.updateQuickTranslationEnabled(true)
             graph.translationSettings.updateQuickTranslationUnit(QuickTranslationUnit.SENTENCE)
@@ -101,140 +97,86 @@ class ReaderAIActionBarTest {
                 assertEquals("She went home.", sentence.sourceText)
                 assertFalse("The card must hold the whole translation", sentence.isStreaming)
 
-                val snapshots = withContext(Dispatchers.Main) { activity.aiActionsSnapshotsForTesting }
-                val comprehension = Collections.synchronizedList(mutableListOf<AIResultState>())
-                val watcher = launch(Dispatchers.Default) {
-                    snapshots.collect { snapshot ->
-                        snapshot.results[AIReadingAction.COMPREHENSION]?.let(comprehension::add)
-                    }
+                // 2. The caption names the direction and who translated, on
+                // one line between 更多 and 关闭.
+                assertCaptionFitsTheHeader("translation", mentions = listOf(MockTranslationService.MODEL_NAME))
+                assertHalfScreenAndClear(activity, "translation")
+                captureReader("android-card-caption")
+
+                // 3. 更多 is the short menu.
+                click("更多翻译操作")
+                waitForNode("重新翻译 in 更多") { it.says("重新翻译") }
+                captureReader("android-card-menu")
+                for (removed in ENTRIES_TAKEN_OUT) {
+                    assertNull("更多 still offers $removed", findNode { it.says(removed) })
                 }
+                waitForNode("复制译文 in 更多") { it.says("复制译文") }
+
+                // 4. AI 解读 opens the lens sheet on 读懂这段; its lens row
+                // switches to 语境词义. No answer opens on the card.
+                click("AI 解读")
+                waitForNode("the 读懂这段 answer in the sheet") { it.mentions(MockTranslationService.COMPREHENSION_TEXT) }
+                waitForNode("the sheet's title AI 解读") { it.says("AI 解读") }
+                captureReader("android-ai-reading-comprehension")
+                click("语境词义")
+                waitForNode("the 语境词义 answer in the sheet") { it.mentions("[测试解析]") }
+                captureReader("android-ai-reading-context-meaning")
+                click("完成")
+                waitForGone("the AI 解读 sheet") { it.mentions(MockTranslationService.COMPREHENSION_TEXT) || it.mentions("[测试解析]") }
+                val snapshot = withContext(Dispatchers.Main) { activity.aiActionsSnapshotsForTesting.value }
+                assertNull("an AI answer opened on the card: ${snapshot.selected}", snapshot.selected)
+
+                // 5. 划线与笔记 opens the note editor for the passage; 保存
+                // keeps the highlight with its note.
+                click("更多翻译操作")
+                click("划线与笔记")
+                val editor = waitForState("the note editor") {
+                    withContext(Dispatchers.Main) { activity.annotationEditorForTesting }
+                }
+                assertEquals("She went home.", editor.first)
+                assertNull("划线与笔记 opened an existing note", editor.second)
+                captureReader("android-annotation-editor")
+                withContext(Dispatchers.Main) { activity.saveAnnotationEditorForTesting("测试笔记") }
+                val saved = waitForState("the saved highlight") {
+                    graph.readerRecords.observeAnnotations(book.id).first().singleOrNull()
+                }
+                assertEquals("She went home.", saved.selectedText)
+                assertEquals("测试笔记", saved.noteText)
+
+                // 6. §11 also wants the card dark and in vertical text: the
+                // other three of light and dark, horizontal and vertical.
+                // Across the page the card keeps within half of the safe
+                // area; beside a vertical column its header, caption
+                // included, still fits the narrow card, and it keeps clear of
+                // the sentence. AI 解读 opens its sheet each time.
+                val original = withContext(Dispatchers.Main) { activity.currentAppearance }
                 try {
-                    // 2. 读懂 from 更多 › AI 解读, and its answer arrives in pieces.
-                    click("更多翻译操作")
-                    click("读懂这段")
-                    val understood = waitForState("the 读懂 answer") {
-                        when (val result = snapshots.value.results[AIReadingAction.COMPREHENSION]) {
-                            is AIResultState.Done -> result
-                            is AIResultState.Failed -> error("读懂 failed: ${result.message}")
-                            else -> null
-                        }
-                    }
-                    assertEquals(MockTranslationService.COMPREHENSION_TEXT, understood.text)
-                    val pieces = synchronized(comprehension) { comprehension.toList() }
-                    assertTrue(
-                        "读懂 showed no partial text before its answer: $pieces",
-                        pieces.any { piece ->
-                            piece is AIResultState.Generating && piece.text.isNotEmpty() &&
-                                piece.text.length < understood.text.length && understood.text.startsWith(piece.text)
-                        }
-                    )
-                    waitForNode("the 读懂 answer on the card") { it.mentions(MockTranslationService.COMPREHENSION_TEXT) }
-                    waitForNode("the 读懂 result title") { it.says("读懂这段") }
-                    captureReader("android-ai-comprehension")
-                    assertHalfScreenAndClear(activity, "读懂")
-
-                    // 3. 追问, one of its presets, and the answer.
-                    click("更多翻译操作")
-                    click("追问")
-                    val preset = "这个从句修饰谁？"
-                    click(preset)
-                    val answer = waitForState("the 追问 answer") {
-                        when (val result = snapshots.value.followUps.lastOrNull()?.answer) {
-                            is AIResultState.Done -> result
-                            is AIResultState.Failed -> error("追问 failed: ${result.message}")
-                            else -> null
-                        }
-                    }
-                    assertEquals(MockTranslationService.FOLLOW_UP_PREFIX + preset, answer.text)
-                    assertEquals(listOf(preset), snapshots.value.followUps.map { it.question })
-                    assertEquals(AIReadingAction.FOLLOW_UP, snapshots.value.selected)
-                    waitForNode("the 追问 answer on the card") { it.mentions(answer.text) }
-                    captureReader("android-ai-follow-up")
-
-                    // 4. The card is at most half of the safe area and keeps clear of the selection.
-                    assertHalfScreenAndClear(activity, "追问")
-
-                    // 5. A typed 追问: the field takes the focus from the page,
-                    // and the passage must keep its selection for 存为笔记.
-                    val typed = "她为什么回家？"
-                    check(
-                        waitForNode("the 追问 field") { it.isFollowUpField() }
-                            .performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                    ) { "Could not tap the 追问 field" }
-                    val field = waitForNode("the focused 追问 field") { it.isFollowUpField() && it.isFocused }
-                    check(
-                        field.performAction(
-                            AccessibilityNodeInfo.ACTION_SET_TEXT,
-                            Bundle().apply {
-                                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, typed)
-                            }
-                        )
-                    ) { "Could not type the 追问" }
-                    click("发送追问")
-                    val typedAnswer = waitForState("the typed 追问 answer") {
-                        val entry = snapshots.value.followUps.lastOrNull()?.takeIf { it.question == typed }
-                        when (val result = entry?.answer) {
-                            is AIResultState.Done -> result
-                            is AIResultState.Failed -> error("追问 failed: ${result.message}")
-                            else -> null
-                        }
-                    }
-                    waitForNode("the typed 追问 answer on the card") { it.mentions(typedAnswer.text) }
-
-                    // 6. 存为笔记 keeps an answer as the note of the passage.
-                    click("存为笔记")
-                    val saved = waitForState("the saved note") {
-                        graph.readerRecords.observeAnnotations(book.id).first().singleOrNull()
-                    }
-                    assertEquals("She went home.", saved.selectedText)
-                    assertTrue(saved.noteText, saved.noteText.startsWith("【追问】\n问："))
-
-                    // 7. 添加笔记 then opens that note, as on iOS, instead of a
-                    // new one that would replace it.
-                    click("更多翻译操作")
-                    click("添加笔记")
-                    waitForNode("the saved note in the editor") { it.mentions("【追问】") }
-                    captureReader("android-ai-note-editor")
-                    click("取消")
-                    assertEquals(
-                        listOf(saved.noteText),
-                        graph.readerRecords.observeAnnotations(book.id).first().map { it.noteText }
-                    )
-
-                    // 8. §11 also wants the card dark and in vertical text:
-                    // the other three of light and dark, horizontal and
-                    // vertical, each with 读懂's answer on it. Across the page
-                    // the card keeps within half of the safe area; beside a
-                    // vertical column its header still fits the narrow card,
-                    // and it keeps clear of the sentence.
-                    val original = withContext(Dispatchers.Main) { activity.currentAppearance }
-                    try {
-                        for ((theme, orientation) in listOf(
-                            ReaderThemeOption.DARK to ReaderTextOrientation.HORIZONTAL,
-                            ReaderThemeOption.LIGHT to ReaderTextOrientation.VERTICAL,
-                            ReaderThemeOption.DARK to ReaderTextOrientation.VERTICAL
-                        )) {
-                            val vertical = orientation == ReaderTextOrientation.VERTICAL
-                            val label = "${theme.name.lowercase()}-${orientation.name.lowercase()}"
-                            setAppearance(activity, original.copy(theme = theme, orientation = orientation))
-                            val target = elementCenter(activity, if (vertical) "japanese-word" else "english-word")
-                            val tapped = withContext(Dispatchers.Main) { activity.translateAtForTesting(target) }
-                            assertTrue("$label: expected a sentence translation, got $tapped", tapped is TranslationCardState.Success)
-                            assertHeaderFitsTheCard(activity, label)
-                            click("更多翻译操作")
-                            click("读懂这段")
-                            waitForNode("the 读懂 answer, $label") { it.mentions(MockTranslationService.COMPREHENSION_TEXT) }
-                            assertCollapseStaysInView(activity, "读懂, $label")
-                            if (vertical) assertClearOfTheSentence(activity, "读懂, $label")
-                            else assertHalfScreenAndClear(activity, "读懂, $label")
-                            captureReader("android-ai-$label")
-                            withContext(Dispatchers.Main) { activity.dismissTranslationForTesting() }
-                        }
-                    } finally {
-                        withContext(Dispatchers.Main) { activity.applyAppearance(original) }
+                    for ((theme, orientation) in listOf(
+                        ReaderThemeOption.DARK to ReaderTextOrientation.HORIZONTAL,
+                        ReaderThemeOption.LIGHT to ReaderTextOrientation.VERTICAL,
+                        ReaderThemeOption.DARK to ReaderTextOrientation.VERTICAL
+                    )) {
+                        val vertical = orientation == ReaderTextOrientation.VERTICAL
+                        val label = "${theme.name.lowercase()}-${orientation.name.lowercase()}"
+                        setAppearance(activity, original.copy(theme = theme, orientation = orientation))
+                        val target = elementCenter(activity, if (vertical) "japanese-word" else "english-word")
+                        val tapped = withContext(Dispatchers.Main) { activity.translateAtForTesting(target) }
+                        assertTrue("$label: expected a sentence translation, got $tapped", tapped is TranslationCardState.Success)
+                        assertHeaderFitsTheCard(activity, label)
+                        assertCaptionFitsTheHeader(label)
+                        if (vertical) assertClearOfTheSentence(activity, label)
+                        else assertHalfScreenAndClear(activity, label)
+                        captureReader("android-card-$label")
+                        click("更多翻译操作")
+                        click("AI 解读")
+                        waitForNode("the 读懂这段 answer, $label") { it.mentions(MockTranslationService.COMPREHENSION_TEXT) }
+                        captureReader("android-ai-reading-$label")
+                        click("完成")
+                        waitForGone("the AI 解读 sheet, $label") { it.mentions(MockTranslationService.COMPREHENSION_TEXT) }
+                        withContext(Dispatchers.Main) { activity.dismissTranslationForTesting() }
                     }
                 } finally {
-                    watcher.cancel()
+                    withContext(Dispatchers.Main) { activity.applyAppearance(original) }
                 }
             }
 
@@ -252,9 +194,38 @@ class ReaderAIActionBarTest {
     }
 
     /**
-     * Waits until the card stops moving (an answer grows it, and the collision
-     * step may move it once more), then checks it against the safe area and
-     * the selection it was opened from.
+     * 2.5.0: the caption sits in the header between 更多 and 关闭, on one
+     * line in the buttons' row, and names the direction (and each of
+     * [mentions]). TalkBack reads it as one node whose description starts
+     * with the direction, 「…译为…」.
+     */
+    private suspend fun assertCaptionFitsTheHeader(step: String, mentions: List<String> = emptyList()) {
+        val density = instrumentation.targetContext.resources.displayMetrics.density
+        val captionNode = waitForNode("the caption, $step") { it.isCaption() }
+        val caption = Rect().also(captionNode::getBoundsInScreen)
+        val more = Rect().also { bounds ->
+            waitForNode("更多翻译操作, $step") { it.says("更多翻译操作") }.getBoundsInScreen(bounds)
+        }
+        val close = Rect().also { bounds ->
+            waitForNode("关闭翻译, $step") { it.says("关闭翻译") }.getBoundsInScreen(bounds)
+        }
+        assertTrue("$step: the caption ($caption) runs under 更多 ($more)", caption.left >= more.right - 1)
+        assertTrue("$step: the caption ($caption) runs under 关闭 ($close)", caption.right <= close.left + 1)
+        assertTrue("$step: the caption ($caption) takes more than one line", caption.height() < 22f * density)
+        assertTrue(
+            "$step: the caption ($caption) is not in the buttons' row ($more)",
+            kotlin.math.abs(caption.exactCenterY() - more.exactCenterY()) <= 4f * density
+        )
+        val spoken = captionNode.contentDescription?.toString().orEmpty()
+        for (part in mentions) {
+            assertTrue("$step: the caption「$spoken」lacks $part", spoken.contains(part))
+        }
+    }
+
+    /**
+     * Waits until the card stops moving (a translation grows it, and the
+     * collision step may move it once more), then checks it against the safe
+     * area and the selection it was opened from.
      */
     private suspend fun assertHalfScreenAndClear(activity: ReaderActivity, step: String) {
         val (card, safe, _) = settledCard(activity, step)
@@ -280,33 +251,10 @@ class ReaderAIActionBarTest {
     }
 
     /**
-     * The answer's title and 收起 stay in view with the answer (2.1.0 §4,
-     * 2.2.3): the card follows the answer until its title reaches the top, as
-     * iOS does, so 收起 is whole on screen once it has answered. A button
-     * scrolled even partly out of the card is clipped, and one scrolled right
-     * out has no node at all.
-     */
-    private suspend fun assertCollapseStaysInView(activity: ReaderActivity, step: String) {
-        settledCard(activity, step)
-        val density = instrumentation.targetContext.resources.displayMetrics.density
-        val collapse = Rect().also { bounds ->
-            // The label is a node of its own, only as tall as its line; the
-            // button is the clickable node above it.
-            var node: AccessibilityNodeInfo? = waitForNode("收起, $step") { it.says("收起") }
-            while (node != null && !node.isClickable) node = node.parent
-            checkNotNull(node) { "$step: 收起 has no clickable node" }.getBoundsInScreen(bounds)
-        }
-        assertTrue(
-            "$step: 收起 ($collapse) is cut off at the edge of the card",
-            collapse.height() >= 30f * density * 0.9f
-        )
-    }
-
-    /**
      * The side card beside a vertical column is narrow (§4, 144–220), and its
      * 2.2.3 header must still fit it: 更多 on the left and 关闭 on the right,
-     * apart, inside the card's width, with room for the 36dp grabber and its
-     * drag zone between them.
+     * apart, inside the card's width, with room for the 36dp grabber and the
+     * caption (2.5.0) between them.
      */
     private suspend fun assertHeaderFitsTheCard(activity: ReaderActivity, step: String) {
         val (card, _, _) = settledCard(activity, step)
@@ -379,23 +327,10 @@ class ReaderAIActionBarTest {
         text?.toString()?.lineSequence()?.any { it.trim() == label } == true ||
             contentDescription?.toString() == label
 
-    /**
-     * The 追问 field's editable node. Compose puts the field's 追问输入框 label
-     * on a node of its own, which takes no taps and never has the focus, so the
-     * label only tells which editable node is the field: the one whose own
-     * subtree, or its parent's or grandparent's, holds the label.
-     */
-    private fun AccessibilityNodeInfo.isFollowUpField(): Boolean {
-        if (!isEditable) return false
-        fun labelled(node: AccessibilityNodeInfo?, depth: Int): Boolean =
-            node != null && (node.says("追问输入框") ||
-                depth > 0 && (0 until node.childCount).any { labelled(node.getChild(it), depth - 1) })
-        var scope: AccessibilityNodeInfo? = this
-        repeat(3) {
-            if (labelled(scope, 3)) return true
-            scope = scope?.parent
-        }
-        return false
+    /** The caption's node: TalkBack reads it from the direction, 「…译为…」 or 翻译未完成 (2.5.0). */
+    private fun AccessibilityNodeInfo.isCaption(): Boolean {
+        val spoken = contentDescription?.toString() ?: return false
+        return spoken.substringBefore("，").contains("译为") || spoken.startsWith("翻译未完成")
     }
 
     private fun AccessibilityNodeInfo.mentions(value: String): Boolean =
@@ -419,6 +354,15 @@ class ReaderAIActionBarTest {
             delay(100)
         }
         fail("Not on screen: $what")
+    }
+
+    private suspend fun waitForGone(what: String, matches: (AccessibilityNodeInfo) -> Boolean) {
+        repeat(80) {
+            instrumentation.waitForIdleSync()
+            if (findNode(matches) == null) return
+            delay(100)
+        }
+        fail("Still on screen: $what")
     }
 
     /** Taps the control named [label] through accessibility. */
@@ -508,5 +452,18 @@ class ReaderAIActionBarTest {
             is String -> JSONObject(decoded)
             else -> null
         }
+    }
+
+    private companion object {
+        /**
+         * What 2.5.0 took out of the card's 更多, as iOS
+         * `entriesTakenOutOfTheCardMenu`: 句子结构, 读懂这段, 省略与指代 and
+         * AI 阅读透镜 are AI 解读 now; 划线 and 添加笔记 are 划线与笔记;
+         * 直译对照, 追问, 语境查词 and 查看翻译来源 are gone.
+         */
+        val ENTRIES_TAKEN_OUT = listOf(
+            "句子结构", "读懂这段", "省略与指代", "直译对照", "追问", "AI 阅读透镜",
+            "语境查词 / 修改词语", "查看翻译来源", "划线", "添加笔记", "编辑划线与批注"
+        )
     }
 }

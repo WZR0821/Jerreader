@@ -371,7 +371,8 @@ private val AIReadingLensSheetState.phaseKey: String
     }
 
 /**
- * iOS `ReaderContextExplanationSheet` as the AI 阅读透镜: the inline title with
+ * iOS `ReaderContextExplanationSheet` as AI 解读 (2.5.0; AI 阅读透镜 before),
+ * opened from the translation card's 更多: the inline title with
  * 完成, the lens capsules over a hairline, then the request's loading card,
  * answer or failure card, each fading in with a slight scale from the top.
  * [saveGrammarNote] is the 保存到语法知识库 button, shown for 日语语法 only;
@@ -404,7 +405,7 @@ fun AIReadingLensSheet(
             .testTag("ai_reading_lens_sheet")
     ) {
         CompanionSheetBar(
-            title = if (state.mode == null) "AI 句子结构分析" else "AI 阅读透镜",
+            title = if (state.mode == null) "AI 句子结构分析" else "AI 解读",
             actionTitle = "完成",
             onAction = onDismiss
         )
@@ -636,7 +637,7 @@ private fun LensFailure(state: AIReadingLensSheetState.Failure, onRetry: () -> U
                 JerreaderGlyph(JerreaderIcon.WARNING, colors.vermilion, Modifier.size(32.dp))
             }
             Text(
-                if (state.mode == null) "暂时无法完成语法分析" else "AI 阅读透镜暂不可用",
+                if (state.mode == null) "暂时无法完成语法分析" else "AI 解读暂不可用",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center
@@ -668,7 +669,7 @@ private fun LensFocusedText(text: String) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(colors.accentFill.copy(alpha = 0.58f), shape)
+            .background(colors.accentFill.copy(alpha = colors.accentFill.alpha * 0.58f), shape)
             .border(0.75.dp, colors.accent.copy(alpha = 0.12f), shape)
             .padding(15.dp)
             .clearAndSetSemantics { contentDescription = "所选原文：$text" },

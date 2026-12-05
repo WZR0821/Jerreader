@@ -199,7 +199,7 @@ enum ReaderSentenceSegmenter {
                    previous: previous,
                    next: range,
                    in: text
-               )
+               ) || endsWithASCIIEllipsis(previous, in: text)
             {
                 merged[merged.count - 1] = previous.lowerBound ..< range.upperBound
             } else {
@@ -207,6 +207,17 @@ enum ReaderSentenceSegmenter {
             }
         }
         return merged
+    }
+
+    /// `待って...まだ。` is one sentence: in Japanese a run of ASCII dots is an
+    /// ellipsis typed without 「…」, but NaturalLanguage ends a sentence after
+    /// it. Android's `ReaderCrossPageExpansion` keeps the same run whole.
+    private static func endsWithASCIIEllipsis(
+        _ range: Range<String.Index>,
+        in text: String
+    ) -> Bool {
+        let tail = text[range].reversed().drop { $0.isWhitespace }
+        return tail.prefix(2).count == 2 && tail.prefix(2).allSatisfy { $0 == "." }
     }
 
     /// NaturalLanguage only ends a Japanese sentence after 。！？, but dialogue

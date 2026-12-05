@@ -44,6 +44,7 @@ import com.jerreader.android.ui.translationSettingsActions
 import com.jerreader.android.settings.AppThemeChoice
 import com.jerreader.android.reader.encodeStoredReaderPreferences
 import com.jerreader.shared.library.LibraryBook
+import com.jerreader.shared.library.LibraryShelfKind
 import com.jerreader.shared.ui.JerreaderLibraryApp
 import com.jerreader.shared.ui.JerreaderTheme
 import android.net.Uri
@@ -59,16 +60,29 @@ class MainActivity : ComponentActivity() {
         get() = (application as JerreaderApplication).graph
 
     private val viewModel by viewModels<LibraryViewModel> {
-        LibraryViewModel.factory(graph.repository, graph.importService, graph.bookService, graph.comicRepair)
+        LibraryViewModel.factory(
+            graph.repository,
+            graph.importService,
+            graph.bookService,
+            graph.comicRepair,
+            // 书籍 or 漫画, remembered between launches (2.5.0).
+            shelfStorage = object : LibraryShelfKindStorage {
+                override fun load(): LibraryShelfKind = graph.appSettings.libraryShelfKind()
+                override fun save(kind: LibraryShelfKind) = graph.appSettings.updateLibraryShelfKind(kind)
+            },
+            // A regenerated comic's kept page translations go (2.5.0).
+            comicPageTranslations = graph.comicPageTranslations
+        )
     }
 
-    /** 漫画 was chosen in the import sheet for the pick in progress (2.2.0). */
-    private var pendingImportAsComic = false
+    // The section and format the pick in progress was started for (2.5.0)
+    // live in the view model's saved state: turning the phone or the system
+    // ending the app while the picker is open keeps them.
     private val choosePublication =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            val asComic = pendingImportAsComic
-            pendingImportAsComic = false
-            uri?.let { viewModel.importPublication(it, asComic) }
+            val request = viewModel.takePendingImport()
+            if (uri == null) return@registerForActivityResult
+            if (request != null) viewModel.importPicked(uri, request) else viewModel.importPublication(uri)
         }
 
     /** The comic whose original EPUB is being picked for 从原 EPUB 重新生成 (2.2.2). */
@@ -188,10 +202,11 @@ class MainActivity : ComponentActivity() {
                 tabStates.SaveableStateProvider(selectedTab.name) { when (selectedTab) {
                     AndroidAppTab.LIBRARY -> JerreaderLibraryApp(
                         state = state,
-                        onImport = { mimeTypes, asComic ->
-                            pendingImportAsComic = asComic
+                        onImport = { mimeTypes, request ->
+                            viewModel.beginPendingImport(request)
                             choosePublication.launch(mimeTypes.toTypedArray())
                         },
+                        onSelectShelf = viewModel::selectShelf,
                         onOpenBook = { openBook(it) },
                         // Opens the reader by scaling up from the tapped cover.
                         onOpenBookAt = { bookId, cover -> openBook(bookId, cover) },
@@ -363,6 +378,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        // Back from a reader an import opened: its notice shows now (2.5.0).
+        viewModel.shelfResumed()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -401,6 +422,7 @@ class MainActivity : ComponentActivity() {
                     it.height.roundToInt()
                 ).toBundle()
             }
+            viewModel.readerOpened()
             // A comic opens in its own reader (2.2.0).
             if (book?.sourceFormat == com.jerreader.shared.domain.BookFormat.COMIC_SOURCE_FORMAT) {
                 startActivity(

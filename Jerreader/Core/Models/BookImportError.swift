@@ -58,7 +58,7 @@ enum BookImportError: LocalizedError, Equatable, Sendable {
         case .deletionCleanupPending:
             return "书籍已从书架移除，但部分本地文件未能清理，可能暂时占用少量存储空间。"
         case .notImageComic:
-            return "这本 EPUB 的页面是文字，不是一页一张图的漫画。请在导入时选 EPUB 或“全部”，按普通电子书打开。"
+            return "这本 EPUB 的页面是文字，不是一页一张图的漫画。文字书请切到“书籍”再导入。"
         case .textMobiUnsupported:
             return "这本 AZW3/MOBI 是文字书。Jerreader 只把漫画类的 AZW3/MOBI 导入成漫画；文字书请先用 Calibre 等工具转成 EPUB 再导入。"
         case .invalidComic:

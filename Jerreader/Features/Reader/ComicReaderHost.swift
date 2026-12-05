@@ -127,23 +127,156 @@ final class ComicPDFPageSource: ComicPageSource {
 
 // MARK: - One page
 
+/// What the page outlines for a block of text (2.5.0), in unit coordinates
+/// of the page: its lines (columns) and the furigana beside them, drawn as
+/// one filled shape with a single stroke round the outside; or, for
+/// lettering with no lines to follow (a sound effect, a window read round
+/// the finger), a rounded box round its glyphs.
+struct ComicSelectionShape: Equatable {
+    var lines: [CGRect]
+    var furigana: [CGRect]
+    var isVertical: Bool
+    /// When set, drawn as a rounded box round this instead of the lines.
+    var box: CGRect?
+
+    init(lines: [CGRect], furigana: [CGRect] = [], isVertical: Bool, box: CGRect? = nil) {
+        self.lines = lines
+        self.furigana = furigana
+        self.isVertical = isVertical
+        self.box = box
+    }
+
+    init(block: MangaReadBlock) {
+        if block.isSoundEffect || block.lines.isEmpty {
+            self.init(lines: [], isVertical: block.isVertical, box: block.textBounds)
+        } else {
+            self.init(lines: block.lines.map(\.bounds), furigana: block.furigana, isVertical: block.isVertical)
+        }
+    }
+
+    /// The pieces `range` of a long-press selection, with their furigana.
+    init(target: MangaSelectionTarget, range: ClosedRange<Int>) {
+        self.init(
+            lines: Array(target.segments[range]),
+            furigana: target.furigana(of: range),
+            isVertical: target.block.isVertical
+        )
+    }
+
+    /// The outline in a view `size` big that shows the whole page: computed
+    /// there, never in unit coordinates, whose two axes have different
+    /// scales and would bend the rounded corners (2.5.0).
+    func path(in size: CGSize) -> CGPath? {
+        guard size.width > 0, size.height > 0 else { return nil }
+        func scaled(_ unit: CGRect) -> CGRect {
+            CGRect(
+                x: unit.minX * size.width,
+                y: unit.minY * size.height,
+                width: unit.width * size.width,
+                height: unit.height * size.height
+            )
+        }
+        if let box {
+            let rect = scaled(box)
+            guard rect.width > 0, rect.height > 0 else { return nil }
+            // A sound effect: about a fifth of its lettering's short side as
+            // padding and corner, as the comic outline pads its glyphs.
+            let side = min(rect.width, rect.height)
+            let padding = min(max(side * 0.08, 2), 6)
+            let padded = rect.insetBy(dx: -padding, dy: -padding)
+            let radius = min(max(side * 0.12, 3), 10, min(padded.width, padded.height) / 2)
+            return UIBezierPath(roundedRect: padded, cornerRadius: radius).cgPath
+        }
+        let base = lines.map(scaled).filter { $0.width > 0 && $0.height > 0 }
+        guard !base.isEmpty else { return nil }
+        // Each reading goes with the line (column) nearest it across the lines.
+        let annotations = furigana.map(scaled).compactMap { rect -> ReaderSelectionOutline.Annotation? in
+            guard rect.width > 0, rect.height > 0 else { return nil }
+            var best = 0
+            var bestDistance = CGFloat.infinity
+            for (index, line) in base.enumerated() {
+                let distance = isVertical ? abs(line.midX - rect.midX) : abs(line.midY - rect.midY)
+                if distance < bestDistance {
+                    bestDistance = distance
+                    best = index
+                }
+            }
+            return ReaderSelectionOutline.Annotation(baseIndices: [best], rects: [rect])
+        }
+        let result = ReaderSelectionOutline.outline(
+            base: base,
+            annotations: annotations,
+            vertical: isVertical,
+            options: .init(mode: .comic)
+        )
+        guard !result.rings.isEmpty else { return nil }
+        return ReaderSelectionOutline.cgPath(result.rings)
+    }
+}
+
+/// The colours and strokes of what a comic page outlines (2.5.0). Android's
+/// comic overlay uses the same numbers.
+enum ComicSelectionColors {
+    /// The located block while it is read (定位预览): fill and stroke alpha
+    /// over the palette's colours, and its dash (on, off), in points on screen.
+    static let previewFillAlpha: CGFloat = 0.12
+    static let previewStrokeAlpha: CGFloat = 0.8
+    static let previewDash: [CGFloat] = [4, 3]
+    /// The box being dragged (框选框): fill alpha, its stroke at full alpha.
+    static let boxFillAlpha: CGFloat = 0.18
+    static let boxDash: [CGFloat] = [6, 4]
+    /// The balloons the page scan found (预扫标记): the light palette's
+    /// stroke, whatever selection colour the reader chose.
+    static let markerStrokeAlpha: CGFloat = 0.55
+    static let markerDash: [CGFloat] = [5, 4]
+    /// Stroke widths in points on screen, whatever the zoom.
+    static let highlightLineWidth: CGFloat = 1
+    static let previewLineWidth: CGFloat = 1
+    static let markerLineWidth: CGFloat = 1.5
+    static let boxLineWidth: CGFloat = 2
+    /// Markers and the dragged box are padded by this many points; their corners.
+    static let rectPadding: CGFloat = 3
+    static let markerCornerRadius: CGFloat = 8
+    static let boxCornerRadius: CGFloat = 2
+
+    /// The selection colours of a comic: worked out on the light theme (the
+    /// page is white paper), in the reader's own selection colour when one
+    /// is set; a custom page background never counts.
+    static func palette(customSelectionColorHex: String) -> ReaderSelectionVisualPalette {
+        ReaderSelectionVisualStyle.palette(
+            theme: .light,
+            customBackgroundHex: "",
+            customSelectionColorHex: customSelectionColorHex
+        )
+    }
+}
+
 /// Draws the block being translated, the balloons the scan found and the
 /// box being dragged, in unit coordinates of the page. Never takes touches.
 final class ComicOverlayView: UIView {
-    /// The text on the card: each of its lines, or its glyph box (2.2.3:
-    /// the lines, not the whole balloon, so the drawing beside stays clear).
-    var highlights: [CGRect] = [] { didSet { setNeedsLayout() } }
+    /// The text on the card, or the words or lines a long press selected:
+    /// one outline round its lines and furigana (2.5.0; 2.2.3 drew each
+    /// line alone, and never the whole balloon, so the drawing beside stays
+    /// clear).
+    var highlight: ComicSelectionShape? { didSet { if highlight != oldValue { setNeedsLayout() } } }
     /// Where a tap is being read, before there is any text (2.2.3 §4).
-    var preview: [CGRect] = [] { didSet { setNeedsLayout() } }
+    var preview: ComicSelectionShape? { didSet { if preview != oldValue { setNeedsLayout() } } }
     var markers: [CGRect] = [] { didSet { setNeedsLayout() } }
     var selection: CGRect? { didSet { setNeedsLayout() } }
     var zoomScale: CGFloat = 1 { didSet { setNeedsLayout() } }
+    /// 2.5.0: worked out on the light theme whatever the app's theme (the
+    /// page under it is white paper), in the reader's own selection colour
+    /// when one is set (`ComicSelectionColors.palette`).
     var palette: ReaderSelectionVisualPalette = .light { didSet { applyColors() } }
 
     private let highlightLayer = CAShapeLayer()
     private let previewLayer = CAShapeLayer()
     private let markerLayer = CAShapeLayer()
     private let selectionLayer = CAShapeLayer()
+    /// The outlines last made, for the size they were made at: zooming only
+    /// changes the stroke width, not the outline.
+    private var highlightPath: (shape: ComicSelectionShape, size: CGSize, path: CGPath?)?
+    private var previewPath: (shape: ComicSelectionShape, size: CGSize, path: CGPath?)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -153,9 +286,9 @@ final class ComicOverlayView: UIView {
             layer.addSublayer(shape)
         }
         markerLayer.fillColor = UIColor.clear.cgColor
-        markerLayer.lineDashPattern = [5, 4]
-        previewLayer.lineDashPattern = [4, 3]
-        selectionLayer.lineDashPattern = [6, 4]
+        markerLayer.lineDashPattern = ComicSelectionColors.markerDash.map { NSNumber(value: Double($0)) }
+        previewLayer.lineDashPattern = ComicSelectionColors.previewDash.map { NSNumber(value: Double($0)) }
+        selectionLayer.lineDashPattern = ComicSelectionColors.boxDash.map { NSNumber(value: Double($0)) }
         applyColors()
     }
 
@@ -167,10 +300,11 @@ final class ComicOverlayView: UIView {
     private func applyColors() {
         highlightLayer.fillColor = palette.fill.cgColor
         highlightLayer.strokeColor = palette.stroke.cgColor
-        previewLayer.fillColor = palette.fill.withAlphaComponent(0.12).cgColor
-        previewLayer.strokeColor = palette.stroke.withAlphaComponent(0.8).cgColor
-        markerLayer.strokeColor = palette.stroke.withAlphaComponent(0.55).cgColor
-        selectionLayer.fillColor = palette.fill.withAlphaComponent(0.18).cgColor
+        previewLayer.fillColor = palette.fill.withAlphaComponent(ComicSelectionColors.previewFillAlpha).cgColor
+        previewLayer.strokeColor = palette.stroke.withAlphaComponent(ComicSelectionColors.previewStrokeAlpha).cgColor
+        markerLayer.strokeColor = ReaderSelectionVisualPalette.light.stroke
+            .withAlphaComponent(ComicSelectionColors.markerStrokeAlpha).cgColor
+        selectionLayer.fillColor = palette.fill.withAlphaComponent(ComicSelectionColors.boxFillAlpha).cgColor
         selectionLayer.strokeColor = palette.stroke.cgColor
     }
 
@@ -184,7 +318,7 @@ final class ComicOverlayView: UIView {
                 y: unit.minY * size.height,
                 width: unit.width * size.width,
                 height: unit.height * size.height
-            ).insetBy(dx: -3 / scale, dy: -3 / scale)
+            ).insetBy(dx: -ComicSelectionColors.rectPadding / scale, dy: -ComicSelectionColors.rectPadding / scale)
             return UIBezierPath(roundedRect: rect, cornerRadius: radius / scale).cgPath
         }
         CATransaction.begin()
@@ -192,27 +326,91 @@ final class ComicOverlayView: UIView {
         for shape in [markerLayer, previewLayer, highlightLayer, selectionLayer] {
             shape.frame = bounds
         }
-        highlightLayer.lineWidth = 2 / scale
-        previewLayer.lineWidth = 1.5 / scale
-        markerLayer.lineWidth = 1.5 / scale
-        selectionLayer.lineWidth = 2 / scale
-        func joined(_ rects: [CGRect], radius: CGFloat) -> CGPath? {
-            guard !rects.isEmpty else { return nil }
-            let joined = CGMutablePath()
-            for rect in rects {
-                joined.addPath(path(rect, radius: radius))
+        // About one point on screen however far the page is zoomed (2.5.0).
+        highlightLayer.lineWidth = ComicSelectionColors.highlightLineWidth / scale
+        previewLayer.lineWidth = ComicSelectionColors.previewLineWidth / scale
+        markerLayer.lineWidth = ComicSelectionColors.markerLineWidth / scale
+        selectionLayer.lineWidth = ComicSelectionColors.boxLineWidth / scale
+        if let highlight {
+            if highlightPath?.shape != highlight || highlightPath?.size != size {
+                highlightPath = (highlight, size, highlight.path(in: size))
             }
-            return joined
+            highlightLayer.path = highlightPath?.path
+        } else {
+            highlightPath = nil
+            highlightLayer.path = nil
         }
-        highlightLayer.path = joined(highlights, radius: 5)
-        previewLayer.path = joined(preview, radius: 5)
+        if let preview {
+            if previewPath?.shape != preview || previewPath?.size != size {
+                previewPath = (preview, size, preview.path(in: size))
+            }
+            previewLayer.path = previewPath?.path
+        } else {
+            previewPath = nil
+            previewLayer.path = nil
+        }
         let markerPath = CGMutablePath()
         for marker in markers {
-            markerPath.addPath(path(marker, radius: 8))
+            markerPath.addPath(path(marker, radius: ComicSelectionColors.markerCornerRadius))
         }
         markerLayer.path = markers.isEmpty ? nil : markerPath
-        selectionLayer.path = selection.map { path($0, radius: 2) }
+        selectionLayer.path = selection.map { path($0, radius: ComicSelectionColors.boxCornerRadius) }
         CATransaction.commit()
+    }
+}
+
+/// What 整页翻译 lays over a page (2.5.0): one picture a block, the text
+/// wiped and the translation set in its place, laid out by unit coordinates
+/// under the overlay, so it zooms and pans with the page. The page picture
+/// itself is never changed.
+final class ComicPageTranslationLayerView: UIView {
+    private var tileViews: [UIImageView] = []
+
+    var tiles: [ComicPageTile] = [] {
+        didSet {
+            let old = oldValue.map { ObjectIdentifier($0.image) }
+            let new = tiles.map { ObjectIdentifier($0.image) }
+            guard old != new else { return }
+            rebuild()
+        }
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        backgroundColor = .clear
+        isAccessibilityElement = false
+        accessibilityIgnoresInvertColors = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    private func rebuild() {
+        tileViews.forEach { $0.removeFromSuperview() }
+        tileViews = tiles.map { tile in
+            let view = UIImageView(image: UIImage(cgImage: tile.image))
+            view.contentMode = .scaleToFill
+            view.accessibilityIgnoresInvertColors = true
+            addSubview(view)
+            return view
+        }
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        for (view, tile) in zip(tileViews, tiles) {
+            let unit = tile.unitFrame
+            view.frame = CGRect(
+                x: unit.minX * bounds.width,
+                y: unit.minY * bounds.height,
+                width: unit.width * bounds.width,
+                height: unit.height * bounds.height
+            )
+        }
     }
 }
 
@@ -308,6 +506,8 @@ final class ComicSelectionHandle: UIView {
 @MainActor
 final class ComicPageView: UIScrollView, UIScrollViewDelegate {
     let imageView = UIImageView()
+    /// 整页翻译's tiles (2.5.0), between the picture and the overlay.
+    let translationLayer = ComicPageTranslationLayerView()
     let overlay = ComicOverlayView()
 
     /// A single tap: the unit point on the page (nil off the picture) and
@@ -375,6 +575,9 @@ final class ComicPageView: UIScrollView, UIScrollViewDelegate {
         imageView.isUserInteractionEnabled = false
         imageView.accessibilityIgnoresInvertColors = true
         addSubview(imageView)
+        translationLayer.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        translationLayer.isHidden = true
+        imageView.addSubview(translationLayer)
         overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         imageView.addSubview(overlay)
 
@@ -410,7 +613,17 @@ final class ComicPageView: UIScrollView, UIScrollViewDelegate {
 
         isAccessibilityElement = true
         accessibilityTraits = .image
+        accessibilityIdentifier = "comic-page"
         accessibilityHint = "轻点对白翻译；长按文字选一个词或一行，拖动两端调整；长按空白处后拖动可以框选文字"
+    }
+
+    /// Lays 整页翻译's tiles over the page (2.5.0); `visible` false shows the
+    /// picture as it is (原图), the tiles kept for 译文.
+    func showTranslation(_ tiles: [ComicPageTile], visible: Bool) {
+        translationLayer.tiles = tiles
+        let shown = visible && !tiles.isEmpty
+        translationLayer.isHidden = !shown
+        accessibilityValue = tiles.isEmpty ? nil : shown ? "正在显示译文" : "正在显示原图"
     }
 
     @available(*, unavailable)
@@ -450,6 +663,7 @@ final class ComicPageView: UIScrollView, UIScrollViewDelegate {
         let scale = min(bounds.width / size.width, bounds.height / size.height)
         let fitted = CGSize(width: floor(size.width * scale), height: floor(size.height * scale))
         imageView.frame = CGRect(origin: .zero, size: fitted)
+        translationLayer.frame = imageView.bounds
         overlay.frame = imageView.bounds
         contentSize = fitted
         centerContent()
@@ -549,15 +763,15 @@ final class ComicPageView: UIScrollView, UIScrollViewDelegate {
         extending = nil
         loupe?.invalidate()
         loupe = nil
-        overlay.highlights = []
+        overlay.highlight = nil
         startHandle.isHidden = true
         endHandle.isHidden = true
     }
 
     private func showSelection() {
         guard let selection = textSelection else { return }
-        overlay.highlights = Array(selection.target.segments[selection.range])
-        overlay.preview = []
+        overlay.highlight = ComicSelectionShape(target: selection.target, range: selection.range)
+        overlay.preview = nil
         let color = overlay.palette.stroke
         startHandle.color = color
         endHandle.color = color
@@ -897,6 +1111,77 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
     private var locatedForRead: (page: Int, block: MangaReadBlock)?
     /// 正在识字… with 取消, 框选 and 手输 is shown (true) or gone (2.2.3 §4).
     var onComicReadActivityChange: ((Bool) -> Void)?
+
+    // 整页翻译 (2.5.0); see the extension below.
+    /// What 整页翻译 shows for the page on screen changed.
+    var onPageTranslationStatusChange: ((ComicPageTranslationStatus) -> Void)?
+    /// A page was read for 整页翻译: its confirmation can name the plan now.
+    var onPageTranslationScanned: ((Int) -> Void)?
+    /// What a service's error says, for 已停止整页翻译：….
+    var describePageTranslationError: ((any Error) -> String)?
+    /// A page asked about could not be read: the confirmation stops waiting for its plan.
+    var onPageTranslationScanFailed: ((Int) -> Void)?
+    /// The service the reader's settings name now: 本次阅读一直开着 makes it
+    /// again before each page, so a change of settings counts from the next page.
+    var makePageTranslationProvider: (() -> ComicPageTranslationProvider?)?
+    /// The service and language the reader's settings name now: a page's
+    /// translations are shown (tiles, card) only while they still match.
+    var pageTranslationIdentity: (() -> ComicPageTranslationIdentity?)?
+    /// A page as read for 整页翻译 and what it has been translated into.
+    fileprivate final class PageTranslationRecord {
+        var scan: ComicPageScanRecord
+        var items: [ComicPageTranslationItem]
+        /// Block key → final translation (the service's last answer, or what
+        /// is kept on the device). Also holds blocks marked 这不是字, hidden.
+        var texts: [String: String] = [:]
+        /// Block key → translation still arriving: only drawn, never kept,
+        /// never used by the card, dropped when the page's run stops.
+        var provisional: [String: String] = [:]
+        /// The service and language `texts` came from, and who answered.
+        var source: ComicPageTranslationKey?
+        var answeredBy: String?
+        /// Block key → the text its tile was drawn with, and the tile.
+        var drawn: [String: (text: String, tile: ComicPageTile)] = [:]
+        /// Blocks already wiped at display resolution, by scan index.
+        var erased: [Int: ComicPageErasedBlock] = [:]
+
+        init(scan: ComicPageScanRecord, items: [ComicPageTranslationItem]) {
+            self.scan = scan
+            self.items = items
+        }
+    }
+    fileprivate var pageRecords: [Int: PageTranslationRecord] = [:]
+    fileprivate var pageRecordOrder: [Int] = []
+    /// The tiles of the pages round the one on screen.
+    fileprivate var pageTiles: [Int: [ComicPageTile]] = [:]
+    /// Pages showing the picture as it is (原图), translated or not.
+    fileprivate var originalPages: Set<Int> = []
+    /// Pages the reader had translated, shown again when turned back to.
+    fileprivate var translatedPages: Set<Int> = []
+    /// Pages to read in full, even with 预扫 off.
+    fileprivate var pageTextWanted: Set<Int> = []
+    /// Translated pages whose record went: read again and drawn from the
+    /// kept translations, sending nothing.
+    fileprivate var restoringPages: Set<Int> = []
+    /// The page being read or translated, once confirmed.
+    fileprivate var pageTranslationTarget: Int?
+    fileprivate var pageTranslationProgress: String?
+    fileprivate var pageTranslationFailedPage: Int?
+    /// 本次阅读一直开着: every page turned to is translated while this comic is open.
+    fileprivate(set) var pageTranslationContinuous = false
+    fileprivate var pageTranslationProvider: ComicPageTranslationProvider?
+    fileprivate var pageTranslationJob: Task<Void, Never>?
+    fileprivate var pageTranslationRun = 0
+    /// Pages whose last run finished without a failure: only these are
+    /// translated again by themselves after 改字, 这不是字 or 撤销.
+    fileprivate var completedPages: Set<Int> = []
+    /// A failure stopped 整页翻译 (`ComicPageTranslationStopTracker`):
+    /// nothing is sent by itself until the reader confirms again.
+    fileprivate var pageTranslationStopped = false
+    fileprivate var pageTranslationStopTracker = ComicPageTranslationStopTracker()
+    fileprivate var pageDrawTask: Task<Void, Never>?
+    fileprivate static let keptPageRecords = 6
+
     private static let tapLog = Logger(subsystem: "com.jerreader.app", category: "ComicTap")
     private static let cachedImageCount = 5
 
@@ -938,12 +1223,20 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         self.detectedDirection = detectedDirection ?? declared
             ?? .fallback(language: bookLanguage ?? publication.metadata.languages.first)
         direction = stateStore.state(for: bookID).directionOverride ?? self.detectedDirection
+#if DEBUG
+        // The 整页翻译 UI test (2.5.0) reads its drawn page with a scripted
+        // recognizer, so what each balloon says does not depend on the
+        // simulator's Live Text.
+        textReader = ComicPageTranslationUITest.isActive
+            ? MangaPageTextReader(bookLanguage: languageTag, recognizer: ComicPageTranslationUITest.Recognizer())
+            : MangaPageTextReader(bookLanguage: languageTag)
+#else
         textReader = MangaPageTextReader(bookLanguage: languageTag)
-        palette = ReaderSelectionVisualStyle.palette(
-            theme: theme,
-            customBackgroundHex: customBackgroundHex,
-            customSelectionColorHex: customSelectionColorHex
-        )
+#endif
+        // 2.5.0: the page is white paper whatever the app's theme, so a
+        // comic's selection is worked out on the light theme, in the reader's
+        // own selection colour when one is set (Android uses the same rule).
+        palette = ComicSelectionColors.palette(customSelectionColorHex: customSelectionColorHex)
         pageController = UIPageViewController(
             transitionStyle: .scroll,
             navigationOrientation: .horizontal,
@@ -964,6 +1257,8 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         scanTask?.cancel()
         noticeTask?.cancel()
         flashTask?.cancel()
+        pageTranslationJob?.cancel()
+        pageDrawTask?.cancel()
     }
 
     var pageCount: Int { source.pageCount }
@@ -991,6 +1286,10 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         if let locator = locator(for: currentIndex) {
             onLocationChange?(locator)
         }
+        // Back from another screen: 本次阅读一直开着 takes the page on screen
+        // up again (its work stopped as the reader went), and a translated
+        // page gets its tiles back.
+        pageTranslationPageSettled(currentIndex)
         pageDidSettle()
     }
 
@@ -998,6 +1297,7 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         super.viewWillDisappear(animated)
         cancelRead()
         scanTask?.cancel()
+        closePageTranslation()
     }
 
     // MARK: Pages
@@ -1007,6 +1307,7 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
             await self?.pageImage(index)
         }
         page.pageView.overlay.palette = palette
+        page.pageView.showTranslation(pageTiles[index] ?? [], visible: !originalPages.contains(index))
         page.pageView.onTap = { [weak self, weak page] unit, point in
             guard let self, let page else { return }
             self.handleTap(page: page.index, unitPoint: unit, pointInPage: point)
@@ -1170,6 +1471,7 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         if let locator = locator(for: currentIndex) {
             onLocationChange?(locator)
         }
+        pageTranslationPageSettled(currentIndex)
         pageDidSettle()
     }
 
@@ -1191,6 +1493,25 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
             if !Task.isCancelled, let balloons = await self.textReader.enclosedBounds(page: index) {
                 let activeBalloons = balloons.filter { !bookState.isNotText(page: index, bounds: $0) }
                 self.rememberBlockBounds(activeBalloons, page: index)
+            }
+            // 整页翻译 (2.5.0) reads every box, the black ones too, even with
+            // 预扫 off; like the page scan it waits while a tap is read.
+            if !Task.isCancelled, self.pageTextWanted.contains(index) {
+                let scan = await self.textReader.scanForPageTranslation(
+                    page: index,
+                    excluding: { bounds in bookState.isNotText(page: index, bounds: bounds) },
+                    onProgress: { [weak self] done, total in
+                        await self?.pageTranslationScanProgress(page: index, done: done, total: total)
+                    }
+                )
+                if let scan {
+                    await self.pageTranslationScanned(page: index, scan: scan)
+                } else if !Task.isCancelled, index == self.currentIndex {
+                    // Not stopped by a tap or a turn: the page could not be
+                    // read (no picture, its analysis dropped). Its progress
+                    // must not hang: 这一页没翻成 with 重试.
+                    self.pageTranslationScanFailed(page: index)
+                }
             }
             guard !Task.isCancelled, ComicReaderDefaults.prescansBalloons else { return }
             let blocks = await self.textReader.scanEnclosedText(page: index) { bounds in
@@ -1321,7 +1642,7 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
     private func showLocated(_ located: MangaReadBlock, for request: ReadRequest, stage: String, since touched: Date) {
         guard isCurrent(request) else { return }
         locatedForRead = (request.page, located)
-        pageView(for: request.page)?.overlay.preview = located.highlightRects
+        pageView(for: request.page)?.overlay.preview = ComicSelectionShape(block: located)
         logStage(request, stage, since: touched)
     }
 
@@ -1334,7 +1655,7 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
             await self.prepare(page)
             if let located = await self.textReader.locatedBlock(page: page, in: unitRect), self.isCurrent(request) {
                 self.locatedForRead = (page, located)
-                self.pageView(for: page)?.overlay.preview = located.highlightRects
+                self.pageView(for: page)?.overlay.preview = ComicSelectionShape(block: located)
             }
             let outcome = await self.textReader.read(page: page, in: unitRect)
             self.pageView(for: page)?.overlay.selection = nil
@@ -1350,6 +1671,8 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
     /// A long press: on located text its word or line is selected; anywhere
     /// else the press goes on dragging a free box.
     private func offerTextSelection(page: Int, at point: CGPoint) {
+        // A long press selects on the picture as it is (2.5.0).
+        pageTranslationShowOriginal(page)
         Task { [weak self] in
             guard let self else { return }
             await self.prepare(page)
@@ -1382,7 +1705,7 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
             case let .found(block):
                 self.present(block, page: page, context: context)
                 // The selection, not a block of the page, stays highlighted with its handles.
-                self.pageView(for: page)?.overlay.highlights = block.highlightRects
+                self.pageView(for: page)?.overlay.highlight = ComicSelectionShape(block: block)
             case .unreadable, .pageFurniture, .nothing:
                 self.showNotice("选中的字没认出来。可以拖动两端调整范围，或改用框选、手输。")
             }
@@ -1401,7 +1724,7 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         let request = ReadRequest(serial: readSerial, page: page)
         currentRead = request
         locatedForRead = nil
-        pageView(for: page)?.overlay.preview = []
+        pageView(for: page)?.overlay.preview = nil
         // The page scan waits while the reader waits (2.2.3 §4).
         scanTask?.cancel()
         return request
@@ -1415,7 +1738,7 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         guard currentRead == request else { return }
         currentRead = nil
         endActivity(request)
-        pageView(for: request.page)?.overlay.preview = []
+        pageView(for: request.page)?.overlay.preview = nil
         if request.page == currentIndex {
             pageDidSettle(after: 0)
         }
@@ -1428,7 +1751,7 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         guard let request = currentRead else { return }
         currentRead = nil
         endActivity(request)
-        pageView(for: request.page)?.overlay.preview = []
+        pageView(for: request.page)?.overlay.preview = nil
         if request.page == currentIndex {
             pageDidSettle(after: 0)
         }
@@ -1488,7 +1811,7 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         guard !typed.isEmpty else { return .none }
         if let located = locatedForRead, located.page == currentIndex {
             presented = (located.page, located.block)
-            pageView(for: located.page)?.overlay.highlights = located.block.highlightRects
+            pageView(for: located.page)?.overlay.highlight = highlightShape(for: located.block, page: located.page)
             onSelectionFrameChange?(frameInWindow(for: located.block, page: located.page))
             return correctPresentedBlock(typed, context: nil)
         }
@@ -1524,7 +1847,8 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
                     textBounds: found.textBounds,
                     isVertical: found.isVertical,
                     language: readingLanguage(for: corrected),
-                    lines: found.lines
+                    lines: found.lines,
+                    furigana: found.furigana
                 )
             }
             present(block, page: page)
@@ -1603,8 +1927,8 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         presented = (page, block)
         locatedForRead = nil
         if let pageView = pageView(for: page) {
-            pageView.overlay.preview = []
-            pageView.overlay.highlights = block.highlightRects
+            pageView.overlay.preview = nil
+            pageView.overlay.highlight = highlightShape(for: block, page: page)
         }
         let frame = frameInWindow(for: block, page: page)
         onSelectionFrameChange?(frame)
@@ -1654,7 +1978,7 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
 
     private func clearPresented() {
         if let presented, let pageView = pageView(for: presented.page) {
-            pageView.overlay.highlights = []
+            pageView.overlay.highlight = nil
             if pageView.textSelection != nil {
                 pageView.clearTextSelection()
                 setPageTurning(enabled: true)
@@ -1791,7 +2115,8 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
                         textBounds: shown.textBounds,
                         isVertical: shown.isVertical,
                         language: readingLanguage(for: corrected),
-                        lines: shown.lines
+                        lines: shown.lines,
+                        furigana: shown.furigana
                     )
                     self.presented = (page, block)
                     translation = payload(for: block, page: page, context: context)
@@ -1814,6 +2139,7 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
                 break
             }
         }
+        pageTranslationEditsApplied(outcome.applied)
         return StateEditResult(notice: outcome.notice, payload: translation, closesCard: closesCard)
     }
 
@@ -1879,6 +2205,8 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         guard newDirection != direction else { return nil }
         clearSelection()
         direction = newDirection
+        // 整页翻译 (2.5.0): the blocks' reading order, and so their numbers, change.
+        pageTranslationEditsChanged(pages: Set(pageRecords.keys))
         let outcome = stateEditor.setDirectionOverride(newDirection == detectedDirection ? nil : newDirection)
         // The neighbours the page controller holds were made for the old direction.
         pageController.dataSource = nil
@@ -1930,7 +2258,7 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         cancelRead()
         clearPresented()
         if let pageView = pageView(for: currentIndex) {
-            pageView.overlay.preview = []
+            pageView.overlay.preview = nil
             if pageView.textSelection != nil {
                 pageView.clearTextSelection()
                 setPageTurning(enabled: true)
@@ -1963,14 +2291,14 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         customBackgroundHex: String,
         customSelectionColorHex: String
     ) {
-        palette = ReaderSelectionVisualStyle.palette(
-            theme: theme,
-            customBackgroundHex: customBackgroundHex,
-            customSelectionColorHex: customSelectionColorHex
-        )
-        currentPage?.pageView.overlay.palette = palette
-        for controller in pageController.viewControllers ?? [] {
-            (controller as? ComicPageViewController)?.pageView.overlay.palette = palette
+        // A comic's selection is worked out on the light theme (2.5.0): the
+        // page is white paper whatever the reader's theme; a selection colour
+        // the reader chose still counts.
+        let updated = ComicSelectionColors.palette(customSelectionColorHex: customSelectionColorHex)
+        guard updated.fill != palette.fill || updated.stroke != palette.stroke else { return }
+        palette = updated
+        for case let page as ComicPageViewController in pageController.viewControllers ?? [] {
+            page.pageView.overlay.palette = updated
         }
     }
 
@@ -2037,6 +2365,829 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         guard let range = fragment.range(of: "page=") else { return nil }
         let digits = fragment[range.upperBound...].prefix { $0.isNumber }
         return Int(digits)
+    }
+}
+
+// MARK: - 整页翻译 (2.5.0)
+
+/// The reader asks, is told what is sent and what it costs, and chooses
+/// 只翻这一页 or 本次阅读一直开着 (while this comic stays open; never saved).
+/// The page is then read in full (in the page scan's round, which gives way
+/// to taps and stops with the page), its balloons and caption boxes go to the
+/// service as text only, and each translated block is laid over the page in
+/// place of its text. Translations are kept by page picture and block, so a
+/// page seen again costs nothing (a page whose every block is kept is shown
+/// without asking); a corrected block is the only one translated again, and
+/// only on a page that was translated through. A block marked as not text
+/// keeps its kept translation, hidden, so 撤销 brings it back for nothing.
+/// Text still arriving is drawn but never kept: a stop, a turn or a failure
+/// drops it, and the blocks finished before stay. As Android's
+/// `ComicPageTranslationController`.
+extension ComicReaderViewController {
+    // MARK: Asking
+
+    /// 整页翻译 on the top bar: the page on screen starts being read while
+    /// the reader decides (nothing is sent). Returns the page asked about.
+    func pageTranslationRequested() -> Int {
+        let page = currentIndex
+        guard pageTranslationTarget != page else { return page }
+        if pageTranslationFailedPage == page {
+            pageTranslationFailedPage = nil
+        }
+        if pageRecords[page] == nil {
+            requirePageText(page)
+        }
+        publishPageTranslationStatus()
+        return page
+    }
+
+    /// What tapping 整页翻译 on `page` finds once the page's kept translations
+    /// have been read from the disk: a page whose every block is kept is
+    /// shown without asking, and the plan counts only the blocks still to
+    /// send. Asked again once the page has been read.
+    func pageTranslationAsk(page: Int, provider: ComicPageTranslationProvider) async -> ComicPageTranslationAsk {
+        if pageTranslationTarget == page { return .busy }
+        guard let record = pageRecords[page] else {
+            return pageTextWanted.contains(page) ? .reading : .unreadable
+        }
+        await loadKeptPageTranslations(record, identity: provider.identity)
+        guard pageRecords[page] === record else { return .reading }
+        if pageTranslationTarget == page { return .busy }
+        guard !record.items.isEmpty else { return .nothing }
+        let pending = ComicPageTranslationPolicy.pending(record.items, translated: Set(record.texts.keys))
+        guard let batch = ComicPageTranslationPolicy.sendable(
+            pending, fixedSource: provider.sourceLanguage, target: provider.targetLanguage
+        ) else {
+            let hasKept = record.items.contains { record.texts[$0.key] != nil }
+            return hasKept ? .kept : .sameLanguage
+        }
+        guard provider.name != nil else { return .plan(nil) }
+        let input = pageTranslationInput(page: page, items: batch.items, source: batch.source, provider: provider)
+        return .plan(provider.service.pageTranslationPlan(for: input))
+    }
+
+    /// Every block of `page` was translated before: its kept translations
+    /// are shown, with nothing asked or sent.
+    func showKeptPageTranslation(page: Int) {
+        pageTextWanted.remove(page)
+        translatedPages.insert(page)
+        completedPages.insert(page)
+        if pageTranslationFailedPage == page {
+            pageTranslationFailedPage = nil
+        }
+        if originalPages.remove(page) != nil {
+            applyPageTiles(page)
+        }
+        drawPageTranslation(page)
+        publishPageTranslationStatus()
+    }
+
+    /// 取消: nothing is sent; the reading started for it stops unless 一直开着 wants it.
+    func pageTranslationCancelled(page: Int) {
+        guard pageTranslationTarget != page, pageTextWanted.remove(page) != nil, page == currentIndex else { return }
+        // The page scan goes on as before, without the black boxes.
+        pageDidSettle(after: 0)
+    }
+
+    /// Nothing to ask about (`ComicPageTranslationAsk.nothing`, `.sameLanguage`): says why.
+    func pageTranslationNotNeeded(page: Int, message: String) {
+        pageTranslationCancelled(page: page)
+        showNotice(message)
+    }
+
+    /// 只翻这一页 (`continuous` false) or 本次阅读一直开着 for `page`.
+    func startPageTranslation(page: Int, provider: ComicPageTranslationProvider, continuous: Bool) {
+        pageTranslationProvider = provider
+        pageTranslationContinuous = continuous
+        pageTranslationStopped = false
+        pageTranslationStopTracker.reset()
+        if page == currentIndex {
+            startPageTranslation(page, kick: true)
+        }
+        publishPageTranslationStatus()
+    }
+
+    /// 整页翻译 tapped while 本次阅读一直开着: turned off at once, with no
+    /// question; a page being translated finishes, the next pages are left alone.
+    func endContinuousPageTranslation() {
+        guard pageTranslationContinuous else { return }
+        pageTranslationContinuous = false
+        showNotice(ComicPageTranslationPolicy.continuousOffMessage)
+        publishPageTranslationStatus()
+    }
+
+    /// 停止 on the progress pill: the page on screen stops. The blocks it
+    /// finished stay (and are kept); what was still arriving goes.
+    func stopPageTranslation() {
+        guard let page = pageTranslationTarget else { return }
+        cancelPageTranslationJob()
+        pageTranslationTarget = nil
+        pageTranslationProgress = nil
+        pageTextWanted.remove(page)
+        restoringPages.remove(page)
+        completedPages.remove(page)
+        let hasFinished = pageRecords[page].map { record in
+            record.items.contains { record.texts[$0.key] != nil }
+        } ?? false
+        if !hasFinished {
+            translatedPages.remove(page)
+        }
+        publishPageTranslationStatus()
+    }
+
+    /// 重试 on 这一页没翻成: only the blocks still in the original are sent.
+    func retryPageTranslation() {
+        guard let failed = pageTranslationFailedPage else { return }
+        pageTranslationFailedPage = nil
+        pageTranslationStopped = false
+        if failed == currentIndex, pageTranslationProvider != nil {
+            startPageTranslation(failed, kick: true)
+        }
+        publishPageTranslationStatus()
+    }
+
+    /// 原图／译文.
+    func togglePageTranslationOriginal() {
+        let page = currentIndex
+        if originalPages.contains(page) {
+            originalPages.remove(page)
+        } else {
+            originalPages.insert(page)
+        }
+        applyPageTiles(page)
+        publishPageTranslationStatus()
+    }
+
+    /// The final translation the page gave the block on the card, for the
+    /// card: nil when it has none, or when the reader's settings now name
+    /// another service or target language than the page was translated with.
+    func pageTranslationForPresentedBlock(
+        identity: ComicPageTranslationIdentity?
+    ) -> (text: String, providerIdentifier: String, providerVersion: String)? {
+        guard let presented,
+              let record = pageRecords[presented.page], let source = record.source,
+              identity.map({ $0.matches(source) }) ?? true,
+              let item = ComicPageTranslationPolicy.item(
+                  in: record.items, matching: presented.block.bounds, text: presented.block.text
+              ),
+              let text = record.texts[item.key]
+        else { return nil }
+        return (text, record.answeredBy ?? "comic-page", source.providerVersion)
+    }
+
+    /// 重新翻译 on the card of a block of a translated page: the new
+    /// translation replaces the page's, on the device and on the page.
+    func pageTranslationReplacedForPresentedBlock(
+        text: String,
+        providerIdentifier: String,
+        identity: ComicPageTranslationIdentity
+    ) {
+        let translated = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !translated.isEmpty, let presented, translatedPages.contains(presented.page),
+              let record = pageRecords[presented.page],
+              let item = ComicPageTranslationPolicy.item(
+                  in: record.items, matching: presented.block.bounds, text: presented.block.text
+              )
+        else { return }
+        let key = ComicPageTranslationKey(
+            pageFingerprint: record.scan.fingerprint,
+            targetLanguage: identity.targetLanguage,
+            providerVersion: identity.providerVersion
+        )
+        if record.source == key {
+            record.texts[item.key] = translated
+            record.provisional[item.key] = nil
+            drawPageTranslation(presented.page)
+        }
+        let bookID = self.bookID
+        let blockKey = item.key
+        Task.detached(priority: .utility) {
+            ComicPageTranslationStore.shared.save([blockKey: translated], source: providerIdentifier, for: key, bookID: bookID)
+        }
+    }
+
+    /// The reader's translation settings may have changed: the tiles of the
+    /// pages round the one on screen are drawn again, hidden when they were
+    /// made with another service or language (the page on screen loads what
+    /// is kept for the new settings).
+    func pageTranslationSettingsChanged() {
+        for page in pageRecords.keys where abs(page - currentIndex) <= 1 && page != pageTranslationTarget {
+            if page == currentIndex, translatedPages.contains(page),
+               let source = pageRecords[page]?.source,
+               let identity = currentPageTranslationIdentity, !identity.matches(source)
+            {
+                translatePage(page, sends: false)
+            } else {
+                drawPageTranslation(page)
+            }
+        }
+        publishPageTranslationStatus()
+    }
+
+    // MARK: Pages
+
+    /// Has `page` read in full even with 预扫 off.
+    fileprivate func requirePageText(_ page: Int) {
+        pageTextWanted.insert(page)
+        if page == currentIndex {
+            pageDidSettle(after: 0)
+        }
+    }
+
+    /// The page settled on `page` (a turn, or the reader back on screen):
+    /// another page's work stops and its unfinished tiles are dropped;
+    /// 一直开着 starts this one with the service the settings name now; a
+    /// page translated before gets its tiles back.
+    fileprivate func pageTranslationPageSettled(_ page: Int) {
+        if let target = pageTranslationTarget, target != page {
+            cancelPageTranslationJob()
+            pageTranslationTarget = nil
+            pageTranslationProgress = nil
+        }
+        // Tiles still being made for the page left are not wanted any more.
+        pageDrawTask?.cancel()
+        pageDrawTask = nil
+        pageTextWanted = pageTextWanted.filter { $0 == page }
+        restoringPages = restoringPages.filter { $0 == page }
+        if pageTranslationFailedPage != page {
+            pageTranslationFailedPage = nil
+        }
+        // Only the pages round this one keep their tiles.
+        for far in pageTiles.keys where abs(far - page) > 1 {
+            pageTiles[far] = nil
+            pageRecords[far]?.drawn = [:]
+            pageRecords[far]?.erased = [:]
+        }
+        if pageTranslationContinuous, !pageTranslationStopped, pageTranslationTarget != page,
+           refreshProviderForAutomaticSend()
+        {
+            startPageTranslation(page, kick: false)
+        } else if translatedPages.contains(page), pageTranslationTarget != page {
+            if let record = pageRecords[page] {
+                if let source = record.source, let identity = currentPageTranslationIdentity, !identity.matches(source) {
+                    // Settings changed since: what is kept for the new ones.
+                    translatePage(page, sends: false)
+                } else {
+                    drawPageTranslation(page)
+                }
+            } else {
+                restoringPages.insert(page)
+                pageTextWanted.insert(page)
+            }
+        }
+        publishPageTranslationStatus()
+    }
+
+    /// The reader goes off screen: what is under way stops. `viewDidAppear`
+    /// takes 本次阅读一直开着 up again.
+    fileprivate func closePageTranslation() {
+        cancelPageTranslationJob()
+        pageTranslationTarget = nil
+        pageTranslationProgress = nil
+        pageTextWanted = []
+        restoringPages = []
+        pageDrawTask?.cancel()
+        pageDrawTask = nil
+        publishPageTranslationStatus()
+    }
+
+    /// A long press selects on the picture as it is.
+    fileprivate func pageTranslationShowOriginal(_ page: Int) {
+        guard !(pageTiles[page] ?? []).isEmpty, !originalPages.contains(page) else { return }
+        originalPages.insert(page)
+        applyPageTiles(page)
+        publishPageTranslationStatus()
+    }
+
+    /// The reading of `page` has done `done` of `total` boxes.
+    fileprivate func pageTranslationScanProgress(page: Int, done: Int, total: Int) {
+        guard pageTranslationTarget == page, pageRecords[page] == nil else { return }
+        pageTranslationProgress = ComicPageTranslationPolicy.readingLabel(done: done, total: total)
+        publishPageTranslationStatus()
+    }
+
+    /// `scan` is `page` read in full.
+    fileprivate func pageTranslationScanned(page: Int, scan: MangaPageScan) async {
+        let made = await Task.detached(priority: .userInitiated) {
+            ComicPageScanRecord.make(page: page, scan: scan)
+        }.value
+        rememberBlockBounds(made.blocks.compactMap { $0.block?.bounds }, page: page)
+        pageTextWanted.remove(page)
+        let items = pageTranslationItems(made.blocks, page: page)
+        if let record = pageRecords[page], record.scan.fingerprint == made.fingerprint {
+            record.scan = made
+            record.items = items
+            record.erased = [:]
+        } else {
+            pageRecords[page] = PageTranslationRecord(scan: made, items: items)
+        }
+        pageRecordOrder.removeAll { $0 == page }
+        pageRecordOrder.append(page)
+        while pageRecordOrder.count > Self.keptPageRecords,
+              let oldest = pageRecordOrder.first(where: { $0 != currentIndex && $0 != pageTranslationTarget })
+        {
+            pageRecordOrder.removeAll { $0 == oldest }
+            pageRecords[oldest] = nil
+            pageTiles[oldest] = nil
+        }
+        onPageTranslationScanned?(page)
+        if pageTranslationTarget == page {
+            translatePage(page, sends: true)
+        } else if restoringPages.remove(page) != nil {
+            translatePage(page, sends: false)
+        }
+    }
+
+    /// `page` could not be read for 整页翻译 (no picture, or its analysis
+    /// went before the reading was done): a page being translated shows
+    /// 这一页没翻成 with 重试 instead of a progress that never ends.
+    fileprivate func pageTranslationScanFailed(page: Int) {
+        pageTextWanted.remove(page)
+        restoringPages.remove(page)
+        onPageTranslationScanFailed?(page)
+        guard pageTranslationTarget == page else {
+            publishPageTranslationStatus()
+            return
+        }
+        cancelPageTranslationJob()
+        pageTranslationTarget = nil
+        pageTranslationProgress = nil
+        completedPages.remove(page)
+        pageTranslationFailedPage = page
+        publishPageTranslationStatus()
+    }
+
+    fileprivate func pageTranslationItems(_ blocks: [ComicPageScanBlock], page: Int) -> [ComicPageTranslationItem] {
+        let state = stateStore.state(for: bookID)
+        return ComicPageTranslationPolicy.items(
+            blocks,
+            rightToLeft: direction == .rightToLeft,
+            isNotText: { state.isNotText(page: page, bounds: $0) },
+            correction: { state.correction(page: page, bounds: $0, recognized: $1) }
+        )
+    }
+
+    /// 改字, 这不是字, their 撤销, 重置 or the direction changed what pages
+    /// hold: a corrected block's translation is forgotten, a block marked as
+    /// not text is only hidden; on the page on screen, if it was translated
+    /// through, only the blocks that need it are translated again.
+    fileprivate func pageTranslationEditsApplied(_ actions: [ComicStateEditor.Action]) {
+        var pages = Set<Int>()
+        var everyPage = false
+        var reread = Set<Int>()
+        for action in actions {
+            switch action {
+            case let .markNotText(page, _), let .correct(page, _, _):
+                pages.insert(page)
+            case let .undoNotText(page, rect):
+                pages.insert(page)
+                // A box the page was read without (it was marked before) is
+                // read now; one the reading has comes back as it was.
+                if let record = pageRecords[page],
+                   !record.scan.blocks.contains(where: { $0.block != nil && rect.matches($0.bounds) })
+                {
+                    reread.insert(page)
+                }
+            case .reset:
+                everyPage = true
+                reread.insert(currentIndex)
+            case .direction:
+                everyPage = true
+            }
+        }
+        pageTranslationEditsChanged(pages: everyPage ? Set(pageRecords.keys) : pages, reread: reread)
+    }
+
+    fileprivate func pageTranslationEditsChanged(pages: Set<Int>, reread: Set<Int> = []) {
+        for changed in pages.sorted() {
+            guard let record = pageRecords[changed] else { continue }
+            let before = record.items
+            let after = pageTranslationItems(record.scan.blocks, page: changed)
+            record.items = after
+            let stale = ComicPageTranslationPolicy.staleKeys(before: before, after: after)
+            for key in stale {
+                record.drawn[key] = nil
+                record.provisional[key] = nil
+            }
+            // Only corrected blocks lose their translation; a block marked as
+            // not text keeps it (in memory and on the device), hidden.
+            let corrected = ComicPageTranslationPolicy.correctedKeys(before: before, after: after)
+            if !corrected.isEmpty {
+                for key in corrected {
+                    record.texts[key] = nil
+                }
+                let fingerprint = record.scan.fingerprint
+                let bookID = self.bookID
+                Task.detached(priority: .utility) {
+                    ComicPageTranslationStore.shared.invalidate(
+                        blockKeys: corrected, pageFingerprint: fingerprint, bookID: bookID
+                    )
+                }
+            }
+            drawPageTranslation(changed)
+            // Sent by itself only on the page on screen, translated through
+            // (not one that failed or was stopped), and while 整页翻译 has
+            // not been stopped by a failure.
+            guard changed == currentIndex, pageTranslationTarget != changed, completedPages.contains(changed),
+                  !pageTranslationStopped, pageTranslationProvider != nil
+            else { continue }
+            if reread.contains(changed) {
+                guard refreshProviderForAutomaticSend() else { continue }
+                // Read the page again; the tiles stay until the new ones are drawn.
+                pageRecords[changed] = nil
+                startPageTranslation(changed, kick: true)
+            } else if !ComicPageTranslationPolicy.pending(after, translated: Set(record.texts.keys)).isEmpty {
+                guard refreshProviderForAutomaticSend() else { continue }
+                startPageTranslation(changed, kick: true)
+            }
+        }
+    }
+
+    /// Before a page is sent without being asked (本次阅读一直开着, or a
+    /// block changed on a translated page): 一直开着 takes the service the
+    /// settings name now; after 只翻这一页 only the service confirmed is
+    /// used, so once the settings name another, nothing is sent.
+    private func refreshProviderForAutomaticSend() -> Bool {
+        guard let provider = pageTranslationProvider else { return false }
+        if pageTranslationContinuous {
+            if let fresh = makePageTranslationProvider?() {
+                pageTranslationProvider = fresh
+            }
+            return true
+        }
+        guard let identity = currentPageTranslationIdentity else { return true }
+        return identity == provider.identity
+    }
+
+    fileprivate var currentPageTranslationIdentity: ComicPageTranslationIdentity? {
+        pageTranslationIdentity?()
+    }
+
+    // MARK: Translating
+
+    fileprivate func startPageTranslation(_ page: Int, kick: Bool) {
+        cancelPageTranslationJob()
+        if pageTranslationFailedPage == page {
+            pageTranslationFailedPage = nil
+        }
+        pageTranslationTarget = page
+        translatedPages.insert(page)
+        completedPages.remove(page)
+        restoringPages.remove(page)
+        if originalPages.remove(page) != nil {
+            applyPageTiles(page)
+        }
+        if pageRecords[page] != nil {
+            translatePage(page, sends: true)
+        } else {
+            pageTranslationProgress = ComicPageTranslationPolicy.readingLabel(done: 0, total: 0)
+            pageTextWanted.insert(page)
+            if kick {
+                pageDidSettle(after: 0)
+            }
+        }
+        publishPageTranslationStatus()
+    }
+
+    fileprivate func pageTranslationInput(
+        page: Int,
+        items: [ComicPageTranslationItem],
+        source: LanguageCode,
+        provider: ComicPageTranslationProvider
+    ) -> MangaPageTranslationInput {
+        var tail: [MangaPageContextLine] = []
+        if let previous = pageRecords[page - 1] {
+            tail = ComicPageTranslationPolicy.tail(previous.items, translations: previous.texts)
+        }
+        return MangaPageTranslationInput(
+            blocks: items.map {
+                MangaPageTextBlock(number: $0.number, text: $0.text, isVertical: $0.isVertical, isCaption: $0.isCaption)
+            },
+            sourceLanguage: source,
+            targetLanguage: provider.targetLanguage,
+            bookTitle: provider.bookTitle,
+            previousPageTail: tail
+        )
+    }
+
+    /// Drops whatever was under way, then shows what is kept for `page`
+    /// and (`sends`) sends the blocks with no translation yet.
+    fileprivate func translatePage(_ page: Int, sends: Bool) {
+        cancelPageTranslationJob()
+        let run = pageTranslationRun
+        pageTranslationJob = Task { [weak self] in
+            await self?.runPageTranslation(page: page, run: run, sends: sends)
+        }
+    }
+
+    /// Stops the run under way: its text still arriving is dropped and
+    /// redrawn without; what it finished stays.
+    fileprivate func cancelPageTranslationJob() {
+        pageTranslationJob?.cancel()
+        pageTranslationJob = nil
+        pageTranslationRun += 1
+        for (page, record) in pageRecords where !record.provisional.isEmpty {
+            record.provisional = [:]
+            drawPageTranslation(page)
+        }
+    }
+
+    private func runPageTranslation(page: Int, run: Int, sends: Bool) async {
+        guard let record = pageRecords[page] else { return }
+        let sender = sends ? pageTranslationProvider : nil
+        let wanted = sender?.identity ?? currentPageTranslationIdentity ?? record.source.map {
+            ComicPageTranslationIdentity(providerVersion: $0.providerVersion, targetLanguage: $0.targetLanguage)
+        }
+        guard let identity = wanted else { return }
+        await loadKeptPageTranslations(record, identity: identity)
+        guard run == pageTranslationRun, pageRecords[page] === record else { return }
+        drawPageTranslation(page)
+        guard let provider = sender else { return }
+        guard !record.items.isEmpty else {
+            finishPageTranslation(page)
+            completedPages.insert(page)
+            if !pageTranslationContinuous {
+                showNotice(ComicPageTranslationPolicy.nothingToTranslate)
+            }
+            return
+        }
+        // Blocks that come in while the page is sent (改字 during the run)
+        // are sent after it, under the same confirmation; a block the
+        // service left out, or one in the target language, is asked once.
+        var considered = Set<String>()
+        var sentAny = false
+        while true {
+            let pending = ComicPageTranslationPolicy.pending(record.items, translated: Set(record.texts.keys))
+                .filter { !considered.contains($0.key) }
+            guard !pending.isEmpty else { break }
+            considered.formUnion(pending.map(\.key))
+            guard let batch = ComicPageTranslationPolicy.sendable(
+                pending, fixedSource: provider.sourceLanguage, target: provider.targetLanguage
+            ) else { continue }
+            sentAny = true
+            switch await translateBatch(page: page, run: run, record: record, batch: batch, provider: provider) {
+            case .cancelled:
+                return
+            case let .failed(error):
+                pageTranslationFailed(page: page, error: error)
+                return
+            case .done:
+                guard run == pageTranslationRun, pageRecords[page] === record else { return }
+            }
+        }
+        finishPageTranslation(page)
+        completedPages.insert(page)
+        if sentAny {
+            pageTranslationStopTracker.succeeded()
+        } else if !record.items.contains(where: { record.texts[$0.key] != nil }), !pageTranslationContinuous {
+            showNotice(ComicPageTranslationPolicy.sameLanguage)
+        }
+    }
+
+    private enum PageBatchOutcome {
+        case done
+        case failed(any Error)
+        case cancelled
+    }
+
+    /// Sends one set of blocks. What the service finished is final: kept on
+    /// the device and drawn, even when it failed part way; the blocks it did
+    /// not finish keep their original.
+    private func translateBatch(
+        page: Int,
+        run: Int,
+        record: PageTranslationRecord,
+        batch: (source: LanguageCode, items: [ComicPageTranslationItem]),
+        provider: ComicPageTranslationProvider
+    ) async -> PageBatchOutcome {
+        guard let key = record.source else { return .cancelled }
+        let input = pageTranslationInput(page: page, items: batch.items, source: batch.source, provider: provider)
+        pageTranslationProgress = ComicPageTranslationPolicy.translatingLabel
+        publishPageTranslationStatus()
+        var byNumber: [Int: String] = [:]
+        for item in batch.items {
+            byNumber[item.number] = item.key
+        }
+        let numbers = byNumber
+        let result: MangaPageTranslationResult
+        do {
+            result = try await ComicPageTranslationRunner.translate(input, with: provider) { [weak self] blocks in
+                await self?.applyPagePartial(page: page, run: run, byNumber: numbers, blocks: blocks)
+            }
+        } catch {
+            guard run == pageTranslationRun, !Task.isCancelled, !(error is CancellationError) else { return .cancelled }
+            dropProvisionalPageTexts(page)
+            return .failed(error)
+        }
+        guard run == pageTranslationRun, !Task.isCancelled, pageRecords[page] === record else { return .cancelled }
+        var finished: [String: String] = [:]
+        for (number, text) in result.translations {
+            guard let blockKey = numbers[number],
+                  !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            else { continue }
+            finished[blockKey] = text
+        }
+        // Only the final answer counts: provisional text of a block that did
+        // not come back goes, and the block keeps its original.
+        record.provisional = [:]
+        record.texts.merge(finished) { _, new in new }
+        if !finished.isEmpty {
+            record.answeredBy = result.providerIdentifier
+            let bookID = self.bookID
+            let source = result.providerIdentifier
+            Task.detached(priority: .utility) {
+                ComicPageTranslationStore.shared.save(finished, source: source, for: key, bookID: bookID)
+            }
+        }
+        drawPageTranslation(page)
+        if let failure = result.failure {
+            return .failed(failure)
+        }
+        return .done
+    }
+
+    /// A block's translation is arriving: drawn, but not kept until the
+    /// service has finished.
+    private func applyPagePartial(page: Int, run: Int, byNumber: [Int: String], blocks: [MangaPageBlockTranslation]) {
+        guard run == pageTranslationRun, pageTranslationTarget == page, let record = pageRecords[page] else { return }
+        var changed = false
+        for block in blocks {
+            guard let blockKey = byNumber[block.number], record.texts[blockKey] == nil,
+                  !block.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  record.provisional[blockKey] != block.text
+            else { continue }
+            record.provisional[blockKey] = block.text
+            changed = true
+        }
+        if changed {
+            drawPageTranslation(page)
+        }
+    }
+
+    private func dropProvisionalPageTexts(_ page: Int) {
+        guard let record = pageRecords[page], !record.provisional.isEmpty else { return }
+        record.provisional = [:]
+        drawPageTranslation(page)
+    }
+
+    /// The page failed (all of it, or after some blocks): 这一页没翻成 with
+    /// 重试, unless the failure stops 整页翻译 (`ComicPageTranslationStopTracker`).
+    private func pageTranslationFailed(page: Int, error: any Error) {
+        dropProvisionalPageTexts(page)
+        finishPageTranslation(page)
+        completedPages.remove(page)
+        let lasting = MangaPageTranslationPolicy.stopsContinuousTranslation(error)
+        let repeated = pageTranslationStopTracker.failed(page: page, error: error)
+        if lasting || (repeated && pageTranslationContinuous) {
+            pageTranslationContinuous = false
+            pageTranslationStopped = true
+            let reason = describePageTranslationError?(error)
+                ?? (error as? LocalizedError)?.errorDescription
+                ?? "翻译服务暂时不可用。"
+            showNotice(ComicPageTranslationPolicy.stoppedMessage(reason), forMilliseconds: 5_000)
+        }
+        // Trying the page again helps unless the failure is a lasting one.
+        if !lasting {
+            pageTranslationFailedPage = page
+        }
+        publishPageTranslationStatus()
+    }
+
+    private func finishPageTranslation(_ page: Int) {
+        guard pageTranslationTarget == page else { return }
+        pageTranslationTarget = nil
+        pageTranslationProgress = nil
+        publishPageTranslationStatus()
+    }
+
+    /// Reads what the device keeps for the page under `identity` into its
+    /// record; a record holding another service's or language's
+    /// translations starts over.
+    private func loadKeptPageTranslations(_ record: PageTranslationRecord, identity: ComicPageTranslationIdentity) async {
+        let key = ComicPageTranslationKey(
+            pageFingerprint: record.scan.fingerprint,
+            targetLanguage: identity.targetLanguage,
+            providerVersion: identity.providerVersion
+        )
+        if record.source != key {
+            record.texts = [:]
+            record.provisional = [:]
+            record.drawn = [:]
+            record.answeredBy = nil
+            record.source = key
+        }
+        let bookID = self.bookID
+        let saved = await Task.detached(priority: .userInitiated) {
+            ComicPageTranslationStore.shared.translations(for: key, bookID: bookID)
+        }.value
+        guard record.source == key else { return }
+        for (blockKey, entry) in saved where record.texts[blockKey] == nil {
+            record.texts[blockKey] = entry.text
+            if record.answeredBy == nil {
+                record.answeredBy = entry.source
+            }
+        }
+    }
+
+    // MARK: Drawing
+
+    /// What the page shows for a block: its final translation, or the one
+    /// still arriving; nothing while the reader's settings name another
+    /// service or language than the page was translated with.
+    fileprivate func shownPageText(_ record: PageTranslationRecord, key: String) -> String? {
+        guard let source = record.source else { return nil }
+        if let identity = currentPageTranslationIdentity, !identity.matches(source) { return nil }
+        return record.texts[key] ?? record.provisional[key]
+    }
+
+    /// Draws the tiles `page` lacks (new or changed text) and drops those of
+    /// blocks gone; one page at a time, in order.
+    fileprivate func drawPageTranslation(_ page: Int) {
+        let previous = pageDrawTask
+        pageDrawTask = Task { [weak self] in
+            await previous?.value
+            await self?.drawPageTiles(page)
+        }
+    }
+
+    private func drawPageTiles(_ page: Int) async {
+        guard let record = pageRecords[page] else { return }
+        let keys = Set(record.items.map(\.key))
+        record.drawn = record.drawn.filter { keys.contains($0.key) && shownPageText(record, key: $0.key) != nil }
+        publishPageTiles(page, record)
+        guard abs(page - currentIndex) <= 1, !Task.isCancelled,
+              record.items.contains(where: { shownPageText(record, key: $0.key) != nil }),
+              let image = await pageImage(page)?.cgImage
+        else { return }
+        let language = record.source?.targetLanguage ?? .simplifiedChinese
+        for item in record.items {
+            guard pageRecords[page] === record, !Task.isCancelled else { return }
+            guard let text = shownPageText(record, key: item.key), record.drawn[item.key]?.text != text,
+                  item.scanIndex < record.scan.blocks.count,
+                  let source = record.scan.blocks[item.scanIndex].erase
+            else { continue }
+            let cached = record.erased[item.scanIndex]
+            let number = item.number
+            let drawn = await Task.detached(priority: .userInitiated) { () -> (ComicPageErasedBlock?, ComicPageTile?) in
+                guard let erased = cached ?? ComicPageTileRenderer.erase(source, page: image) else { return (nil, nil) }
+                return (erased, ComicPageTileRenderer.tile(erased, text: text, number: number, language: language))
+            }.value
+            guard pageRecords[page] === record else { return }
+            if let erased = drawn.0 {
+                record.erased[item.scanIndex] = erased
+            }
+            guard let tile = drawn.1, shownPageText(record, key: item.key) == text else { continue }
+            record.drawn[item.key] = (text, tile)
+            publishPageTiles(page, record)
+        }
+    }
+
+    private func publishPageTiles(_ page: Int, _ record: PageTranslationRecord) {
+        guard pageRecords[page] === record else { return }
+        let tiles = record.items.compactMap { record.drawn[$0.key]?.tile }
+        pageTiles[page] = tiles.isEmpty ? nil : tiles
+        applyPageTiles(page)
+        publishPageTranslationStatus()
+    }
+
+    fileprivate func applyPageTiles(_ page: Int) {
+        guard let currentPage, currentPage.index == page else { return }
+        currentPage.pageView.showTranslation(pageTiles[page] ?? [], visible: !originalPages.contains(page))
+        // 原图／译文 or a redrawn tile changes how the block on the card is
+        // outlined; a long-press selection keeps its own.
+        let pageView = currentPage.pageView
+        if let presented, presented.page == page, pageView.textSelection == nil, pageView.overlay.highlight != nil {
+            pageView.overlay.highlight = highlightShape(for: presented.block, page: page)
+        }
+    }
+
+    /// How the page outlines `block` (2.5.0 review): while the page shows
+    /// 译文 and the block has a tile there, a plain rounded box round the
+    /// translation's glyphs (no furigana bumps, not the original's columns);
+    /// otherwise its lines and furigana. Android outlines it the same way.
+    fileprivate func highlightShape(for block: MangaReadBlock, page: Int) -> ComicSelectionShape {
+        guard !originalPages.contains(page),
+              let tiles = pageTiles[page], !tiles.isEmpty,
+              let record = pageRecords[page],
+              let item = record.items.first(where: { item in
+                  ComicPageTranslationPolicy.sameBlock(item.bounds, block.bounds)
+                      && tiles.contains { $0.number == item.number }
+              }),
+              let tile = tiles.first(where: { $0.number == item.number })
+        else { return ComicSelectionShape(block: block) }
+        return ComicSelectionShape(lines: [], isVertical: block.isVertical, box: tile.textFrame)
+    }
+
+    fileprivate func publishPageTranslationStatus() {
+        let page = currentIndex
+        let hasTranslation = !(pageTiles[page] ?? []).isEmpty
+        onPageTranslationStatusChange?(ComicPageTranslationStatus(
+            progress: pageTranslationTarget == page ? pageTranslationProgress : nil,
+            hasTranslation: hasTranslation,
+            showsTranslation: hasTranslation && !originalPages.contains(page),
+            isContinuous: pageTranslationContinuous,
+            failed: pageTranslationFailedPage == page
+        ))
     }
 }
 

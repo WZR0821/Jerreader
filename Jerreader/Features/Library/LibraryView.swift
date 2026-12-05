@@ -16,6 +16,10 @@ struct LibraryView: View {
     @Binding private var incomingBookURL: URL?
     @ObservedObject private var translationSettings: TranslationSettingsStore
 
+    /// 书籍 or 漫画 (2.5.0), remembered between launches.
+    @AppStorage(LibraryShelfKind.storageKey)
+    private var shelfKindRawValue = LibraryShelfKind.books.rawValue
+
     @State private var isShowingImportOptions = false
     @State private var isShowingBackupRestore = false
     @State private var isImporting = false
@@ -24,10 +28,16 @@ struct LibraryView: View {
     @State private var selectedManagedBook: BookRecord?
     @State private var isShowingBatchManagement = false
     @State private var pendingDeletion: BookRecord?
-    @State private var sortOrder: LibrarySortOrder = .recent
+    /// Each section keeps its own sort order, folder and format (2.5.0).
+    @State private var sortOrders: [LibraryShelfKind: LibrarySortOrder] = [:]
+    @State private var selectedCategories: [LibraryShelfKind: String] = [:]
+    @State private var selectedFormats: [LibraryShelfKind: String] = [:]
     @State private var searchText = ""
-    @State private var selectedCategory: String?
     @State private var alert: LibraryAlert?
+    /// 已移到漫画 and the shelf's other short notices (2.5.0).
+    @State private var shelfToast: LibraryShelfToast?
+    /// What an import has to say once the reader it opened closes (2.5.0).
+    @State private var noticeAfterReader: String?
     /// 用原版打开 and 从原 EPUB 重新生成 questions (2.2.2).
     @State private var libraryPrompt: LibraryPrompt?
     /// The comic whose original EPUB the picker is choosing (2.2.2).
@@ -47,6 +57,9 @@ struct LibraryView: View {
     ) {
         _incomingBookURL = incomingBookURL
         _translationSettings = ObservedObject(wrappedValue: translationSettings)
+#if DEBUG
+        LibraryShelfUITestDefaults.resetIfTesting()
+#endif
     }
 
     /// Three columns on iPhone, as many 132–180 pt columns as fit on a wide
@@ -74,8 +87,12 @@ struct LibraryView: View {
         dynamicTypeSize.isAccessibilitySize ? .row : .grid
     }
 
+    private var trimmedSearchText: String {
+        searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     private var isSearchActive: Bool {
-        !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !trimmedSearchText.isEmpty
     }
 
     private var gridItemTransition: AnyTransition {
@@ -86,17 +103,88 @@ struct LibraryView: View {
         reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.985))
     }
 
-    private var displayedBooks: [BookRecord] {
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let filtered = books.filter { book in
-            let matchesCategory = selectedCategory == nil || book.category == selectedCategory
-            let matchesQuery = query.isEmpty
-                || book.title.localizedCaseInsensitiveContains(query)
-                || book.author.localizedCaseInsensitiveContains(query)
-                || book.category.localizedCaseInsensitiveContains(query)
-                || book.series.localizedCaseInsensitiveContains(query)
-                || book.tags.contains { $0.localizedCaseInsensitiveContains(query) }
-            return matchesCategory && matchesQuery
+    // MARK: Sections (2.5.0)
+
+    private var shelfKind: LibraryShelfKind {
+        LibraryShelfKind(storageValue: shelfKindRawValue)
+    }
+
+    private var shelfKindBinding: Binding<LibraryShelfKind> {
+        Binding(
+            get: { LibraryShelfKind(storageValue: shelfKindRawValue) },
+            set: { shelfKindRawValue = $0.rawValue }
+        )
+    }
+
+    private var sortOrder: LibrarySortOrder {
+        sortOrders[shelfKind] ?? .recent
+    }
+
+    private var sortOrderBinding: Binding<LibrarySortOrder> {
+        let kind = shelfKind
+        return Binding(
+            get: { sortOrders[kind] ?? .recent },
+            set: { sortOrders[kind] = $0 }
+        )
+    }
+
+    private var selectedCategory: String? {
+        selectedCategories[shelfKind]
+    }
+
+    private var selectedCategoryBinding: Binding<String?> {
+        let kind = shelfKind
+        return Binding(
+            get: { selectedCategories[kind] },
+            set: { selectedCategories[kind] = $0 }
+        )
+    }
+
+    private var selectedFormat: String? {
+        selectedFormats[shelfKind]
+    }
+
+    private var selectedFormatBinding: Binding<String?> {
+        let kind = shelfKind
+        return Binding(
+            get: { selectedFormats[kind] },
+            set: { selectedFormats[kind] = $0 }
+        )
+    }
+
+    private func booksInSection(_ kind: LibraryShelfKind) -> [BookRecord] {
+        books.filter { LibraryShelfKind(sourceFormat: $0.sourceFormat) == kind }
+    }
+
+    /// The books of the section on show.
+    private var shelfBooks: [BookRecord] {
+        booksInSection(shelfKind)
+    }
+
+    private func formatKey(of book: BookRecord) -> String {
+        LibraryShelfPolicy.formatKey(
+            sourceFormat: book.sourceFormat,
+            libraryFileName: book.localFileName
+        )
+    }
+
+    private func matchesSearch(_ book: BookRecord, _ query: String) -> Bool {
+        query.isEmpty
+            || book.title.localizedCaseInsensitiveContains(query)
+            || book.author.localizedCaseInsensitiveContains(query)
+            || book.category.localizedCaseInsensitiveContains(query)
+            || book.series.localizedCaseInsensitiveContains(query)
+            || book.tags.contains { $0.localizedCaseInsensitiveContains(query) }
+    }
+
+    private func displayedBooks(from sectionBooks: [BookRecord]) -> [BookRecord] {
+        let query = trimmedSearchText
+        let category = selectedCategory
+        let format = selectedFormat
+        let filtered = sectionBooks.filter { book in
+            (category == nil || book.category == category)
+                && (format == nil || formatKey(of: book) == format)
+                && matchesSearch(book, query)
         }
         switch sortOrder {
         case .recent:
@@ -114,15 +202,30 @@ struct LibraryView: View {
         }
     }
 
+    /// The folders of the section on show.
     private var categories: [String] {
-        Array(Set(books.map(\.category).filter { !$0.isEmpty }))
+        Array(Set(shelfBooks.map(\.category).filter { !$0.isEmpty }))
             .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
-    private var recentlyViewedBook: BookRecord? {
-        books
-            .filter { $0.lastOpenedAt != nil }
-            .max { ($0.lastOpenedAt ?? .distantPast) < ($1.lastOpenedAt ?? .distantPast) }
+    /// The ⋯ menu's 格式 group: the formats of the section on show.
+    private var formatOptions: [String] {
+        LibraryShelfPolicy.formatOptions(shelfBooks.map(formatKey(of:)))
+    }
+
+    /// 漫画里有 N 个结果, when this section has nothing for the search. Both
+    /// counts go by the search words alone, never by a section's folder or
+    /// format filter (as on Android), so the two sections are counted alike.
+    private func searchHint() -> String? {
+        let query = trimmedSearchText
+        guard !query.isEmpty else { return nil }
+        let currentCount = shelfBooks.filter { matchesSearch($0, query) }.count
+        let otherCount = booksInSection(shelfKind.other).filter { matchesSearch($0, query) }.count
+        return LibraryShelfPolicy.searchHint(
+            on: shelfKind,
+            currentCount: currentCount,
+            otherCount: otherCount
+        )
     }
 
     var body: some View {
@@ -159,52 +262,10 @@ struct LibraryView: View {
                     }
                     .disabled(isImporting)
                     .accessibilityLabel("导入电子书")
-                    .accessibilityHint(JerreaderFormatCopy.importHint)
+                    .accessibilityHint(JerreaderFormatCopy.importHint(for: shelfKind))
 
                     Menu {
-                        if !categories.isEmpty {
-                            Section("文件夹") {
-                                Button {
-                                    selectedCategory = nil
-                                } label: {
-                                    Label(
-                                        "全部书籍",
-                                        systemImage: selectedCategory == nil
-                                            ? "checkmark"
-                                            : "books.vertical"
-                                    )
-                                }
-
-                                ForEach(categories, id: \.self) { category in
-                                    Button {
-                                        selectedCategory = category
-                                    } label: {
-                                        Label(
-                                            category,
-                                            systemImage: selectedCategory == category
-                                                ? "checkmark"
-                                                : "folder"
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        Section("书架") {
-                            Picker("排序方式", selection: $sortOrder) {
-                                ForEach(LibrarySortOrder.allCases) { order in
-                                    Label(order.title, systemImage: order.systemImage)
-                                        .tag(order)
-                                }
-                            }
-
-                            Button {
-                                isShowingBatchManagement = true
-                            } label: {
-                                Label("批量整理书籍", systemImage: "checklist")
-                            }
-                            .disabled(books.isEmpty)
-                        }
+                        shelfMenuItems
                     } label: {
                         JerreaderSymbol(name: "ellipsis.circle", size: 22)
                     }
@@ -217,9 +278,26 @@ struct LibraryView: View {
                         .transition(importingOverlayTransition)
                 }
             }
+            .overlay(alignment: .bottom) {
+                if let shelfToast {
+                    LibraryShelfToastView(text: shelfToast.text)
+                        .padding(.bottom, JerreaderSpacing.md)
+                        .allowsHitTesting(false)
+                        .id(shelfToast.id)
+                        .transition(
+                            reduceMotion
+                                ? .opacity
+                                : .move(edge: .bottom).combined(with: .opacity)
+                        )
+                }
+            }
             .animation(
                 JerreaderMotion.choose(JerreaderMotion.stateChange, reduceMotion: reduceMotion),
                 value: isImporting
+            )
+            .animation(
+                JerreaderMotion.choose(JerreaderMotion.stateChange, reduceMotion: reduceMotion),
+                value: shelfToast?.id
             )
             .task {
                 // Only the shelf's first second on screen staggers in; tab
@@ -227,13 +305,21 @@ struct LibraryView: View {
                 try? await Task.sleep(for: .seconds(1))
                 isShelfRevealOpen = false
             }
+            .task(id: shelfToast?.id) {
+                // As long as Android's shelf message stays.
+                guard let shown = shelfToast else { return }
+                try? await Task.sleep(for: .seconds(3))
+                guard !Task.isCancelled, shelfToast?.id == shown.id else { return }
+                shelfToast = nil
+            }
         }
         .tint(JerreaderTheme.accent)
         .sheet(isPresented: $isShowingImportOptions) {
             BookImportOptionsView(
+                shelf: shelfKind,
                 isImporting: isImporting,
-                onImporterResult: { result, asComic in
-                    handleImporterResult(result, asComic: asComic)
+                onImporterResult: { result, choice, shelf in
+                    handleImporterResult(result, choice: choice, shelf: shelf)
                 }
             )
             // Full height from the start: the format grid comes first, and at
@@ -265,13 +351,18 @@ struct LibraryView: View {
             .ignoresSafeArea()
         }
         .sheet(item: $selectedManagedBook) { book in
-            BookManagementView(book: book, existingFolders: categories)
+            BookManagementView(
+                book: book,
+                existingFolders: categories,
+                onMoved: { notice in showToast(notice) }
+            )
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $isShowingBatchManagement) {
             BatchBookManagementView(
-                books: books,
+                kind: shelfKind,
+                books: shelfBooks,
                 existingFolders: categories
             )
             .presentationDetents([.large])
@@ -321,33 +412,119 @@ struct LibraryView: View {
         .onChange(of: incomingBookURL) {
             importIncomingBookIfNeeded()
         }
-        // The folder being filtered on can lose its last book (moved, renamed
-        // or deleted). The folder row and the folder menu disappear with the
-        // last folder, so the filter stayed on with nothing left to clear it:
-        // an empty shelf saying “切换文件夹” and no way to do so.
-        .onChange(of: categories) { _, current in
-            if let selectedCategory, !current.contains(selectedCategory) {
-                self.selectedCategory = nil
-            }
+        // The folder or format being filtered on can lose its last book
+        // (moved, renamed, deleted, or moved to the other section). The
+        // filter then stayed on with nothing left to clear it: an empty
+        // shelf saying “切换文件夹” and no way to do so.
+        .onChange(of: categories) {
+            dropStaleFilters()
+        }
+        .onChange(of: formatOptions) {
+            dropStaleFilters()
+        }
+        .onChange(of: shelfKindRawValue) {
+            dropStaleFilters()
         }
         .onChange(of: isImporting) {
             if !isImporting {
                 importIncomingBookIfNeeded()
             }
         }
+        // An import that opened its book says what it has to say once the
+        // reader closes over the shelf again.
+        .onChange(of: readerSession?.id) { _, current in
+            guard current == nil, let notice = noticeAfterReader else { return }
+            noticeAfterReader = nil
+            showToast(notice)
+        }
     }
 
+    /// The ⋯ menu: the section's 文件夹, 格式 and 排序方式, then 批量整理
+    /// on its own (DESIGN_2.0 §9.2). Every group is a titled Section of
+    /// check rows with the check on the left, as a system Picker draws it, and
+    /// no icons. The rows are Toggles rather than an inline Picker: a Picker
+    /// inside a Section loses the Section's title in the menu (the old 书架
+    /// title never showed), and Android titles all three groups.
+    @ViewBuilder
+    private var shelfMenuItems: some View {
+        let kind = shelfKind
+        let folders = categories
+        let formats = formatOptions
+        if !folders.isEmpty {
+            let folder = selectedCategoryBinding
+            Section("文件夹") {
+                shelfMenuChoice(kind.allFolderTitle, value: String?.none, selection: folder)
+                ForEach(folders, id: \.self) { category in
+                    shelfMenuChoice(category, value: Optional(category), selection: folder)
+                }
+            }
+        }
+
+        // Android's 全部格式 filter (2.5.0 on both): only this section's formats.
+        if !formats.isEmpty {
+            let format = selectedFormatBinding
+            Section("格式") {
+                shelfMenuChoice("全部格式", value: String?.none, selection: format)
+                ForEach(formats, id: \.self) { key in
+                    shelfMenuChoice(
+                        LibraryShelfPolicy.formatLabel(key),
+                        value: Optional(key),
+                        selection: format
+                    )
+                }
+            }
+        }
+
+        Section("排序方式") {
+            ForEach(LibrarySortOrder.allCases) { order in
+                shelfMenuChoice(order.title, value: order, selection: sortOrderBinding)
+            }
+        }
+
+        Section {
+            Button {
+                isShowingBatchManagement = true
+            } label: {
+                Label(kind.batchTitle, systemImage: "checklist")
+            }
+            .disabled(shelfBooks.isEmpty)
+        }
+    }
+
+    /// One row of a ⋯ menu group: checked while `selection` is `value`.
+    /// Choosing the checked row again keeps it, as in a Picker.
+    private func shelfMenuChoice<Value: Hashable & Sendable>(
+        _ title: String,
+        value: Value,
+        selection: Binding<Value>
+    ) -> some View {
+        Toggle(
+            title,
+            isOn: Binding(
+                get: { selection.wrappedValue == value },
+                set: { _ in selection.wrappedValue = value }
+            )
+        )
+    }
+
+    /// An empty library: the section's own invitation, under the switch.
     private var emptyLibrary: some View {
         LibraryEmptyShelfView(
+            kind: shelfKind,
             isImporting: isImporting,
             revealsOnAppear: isShelfRevealOpen,
             onImport: { isShowingImportOptions = true },
             onRestore: { isShowingBackupRestore = true }
-        )
+        ) {
+            LibraryShelfKindPicker(selection: shelfKindBinding)
+        }
     }
 
     private var bookGrid: some View {
-        let shownBooks = displayedBooks
+        let kind = shelfKind
+        let sectionBooks = shelfBooks
+        let shownBooks = displayedBooks(from: sectionBooks)
+        let hint = searchHint()
         let gridAnimation = JerreaderMotion.choose(
             JerreaderMotion.stateChange,
             reduceMotion: reduceMotion
@@ -355,34 +532,103 @@ struct LibraryView: View {
 
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                // The dashboard steps aside while searching, so the results
-                // start right under the search field.
+                // The date steps aside while searching, so the switch and
+                // the results start right under the search field.
                 if !isSearchActive {
-                    shelfDashboard
+                    LibraryShelfDateLine()
+                        .padding(.bottom, JerreaderSpacing.sm)
+                        .libraryShelfReveal(order: 0, isEnabled: isShelfRevealOpen)
                         .transition(.opacity)
                 }
 
+                LibraryShelfKindPicker(selection: shelfKindBinding)
+                    .libraryShelfReveal(order: 0, isEnabled: isShelfRevealOpen)
+
+                // One section at a time: switching cross-fades it, the new
+                // one coming in from the side of its tab.
+                ZStack(alignment: .top) {
+                    shelfSection(
+                        kind: kind,
+                        sectionBooks: sectionBooks,
+                        shownBooks: shownBooks,
+                        hint: hint,
+                        gridAnimation: gridAnimation
+                    )
+                    .id(kind)
+                    .transition(LibraryShelfMotion.contentTransition(for: kind, reduceMotion: reduceMotion))
+                }
+                .animation(LibraryShelfMotion.switchAnimation(reduceMotion: reduceMotion), value: kind)
+            }
+            .animation(gridAnimation, value: isSearchActive)
+            .frame(maxWidth: 1_120)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, JerreaderTheme.pagePadding)
+            .padding(.top, JerreaderSpacing.xxs)
+            .padding(.bottom, 36)
+        }
+    }
+
+    /// One section under the switch: its 继续阅读 and 阅读统计, then 所有书籍
+    /// or 所有漫画 with its folders and grid; or its empty-section block.
+    private func shelfSection(
+        kind: LibraryShelfKind,
+        sectionBooks: [BookRecord],
+        shownBooks: [BookRecord],
+        hint: String?,
+        gridAnimation: Animation
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if sectionBooks.isEmpty {
+                if let hint {
+                    searchHintButton(hint)
+                        .padding(.top, JerreaderSpacing.md)
+                }
+                LibraryEmptyShelfContent(
+                    kind: kind,
+                    isImporting: isImporting,
+                    revealsOnAppear: false,
+                    onImport: { isShowingImportOptions = true },
+                    onRestore: nil
+                )
+                .padding(.top, JerreaderSpacing.xxl * 2)
+            } else {
+                if !isSearchActive {
+                    shelfDashboard(sectionBooks: sectionBooks)
+                        .padding(.top, JerreaderSpacing.sm)
+                        .transition(.opacity)
+                }
+
+                // EPUB · 3 本 while a format filter is on, so the shelf shows
+                // it is filtered (DESIGN_2.0 §9.1); the title stays.
                 LibraryShelfSectionHeader(
-                    title: "所有书籍",
-                    detail: "\(shownBooks.count) 本"
+                    title: kind.allItemsTitle,
+                    detail: selectedFormats[kind].map {
+                        "\(LibraryShelfPolicy.formatLabel($0)) · \(shownBooks.count) 本"
+                    } ?? "\(shownBooks.count) 本"
                 ) {
                     sortMenu
                 }
-                .padding(.top, isSearchActive ? JerreaderSpacing.xxs : JerreaderSpacing.xl)
+                .padding(.top, isSearchActive ? JerreaderSpacing.sm : JerreaderSpacing.xl)
                 .libraryShelfReveal(order: 3, isEnabled: isShelfRevealOpen)
 
                 if !categories.isEmpty {
                     LibraryFolderChips(
                         categories: categories,
-                        books: books,
-                        selectedCategory: $selectedCategory
+                        books: sectionBooks,
+                        allTitle: kind.allFolderTitle,
+                        selectedCategory: selectedCategoryBinding
                     )
                     .padding(.top, JerreaderSpacing.sm)
                     .libraryShelfReveal(order: 3, isEnabled: isShelfRevealOpen)
                 }
 
+                if let hint {
+                    searchHintButton(hint)
+                        .padding(.top, JerreaderSpacing.sm)
+                }
+
                 if shownBooks.isEmpty {
-                    LibraryNoMatchView()
+                    LibraryNoMatchView(title: kind.noMatchTitle)
                         .padding(.top, JerreaderSpacing.sm)
                 } else {
                     LazyVGrid(columns: columns, alignment: .leading, spacing: JerreaderSpacing.xl) {
@@ -414,21 +660,28 @@ struct LibraryView: View {
                     .animation(gridAnimation, value: shownBooks.map(\.id))
                 }
             }
-            .animation(gridAnimation, value: isSearchActive)
-            .frame(maxWidth: 1_120)
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, JerreaderTheme.pagePadding)
-            .padding(.top, JerreaderSpacing.xxs)
-            .padding(.bottom, 36)
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+    }
+
+    /// 漫画里有 N 个结果: moves to the other section with its folder and
+    /// format filters cleared, so every result it counted shows.
+    private func searchHintButton(_ hint: String) -> some View {
+        LibraryShelfSearchHintButton(text: hint) {
+            let other = shelfKind.other
+            selectedCategories[other] = nil
+            selectedFormats[other] = nil
+            shelfKindRawValue = other.rawValue
         }
     }
 
-    /// The date line, the 继续阅读 hero and the 阅读统计 card.
-    private var shelfDashboard: some View {
-        VStack(alignment: .leading, spacing: JerreaderSpacing.sm) {
-            LibraryShelfDateLine()
-                .libraryShelfReveal(order: 0, isEnabled: isShelfRevealOpen)
+    /// The 继续阅读 hero and the 阅读统计 card of one section.
+    private func shelfDashboard(sectionBooks: [BookRecord]) -> some View {
+        let recentlyViewedBook = sectionBooks
+            .filter { $0.lastOpenedAt != nil }
+            .max { ($0.lastOpenedAt ?? .distantPast) < ($1.lastOpenedAt ?? .distantPast) }
 
+        return VStack(alignment: .leading, spacing: JerreaderSpacing.sm) {
             if let recentlyViewedBook {
                 let source = LibraryCoverTransitionID(
                     bookID: recentlyViewedBook.id,
@@ -445,7 +698,7 @@ struct LibraryView: View {
             }
 
             LibraryReadingStatsCard(
-                summary: LibraryReadingStatsSummary(books: books),
+                summary: LibraryReadingStatsSummary(books: sectionBooks),
                 rollsIn: isShelfRevealOpen
             )
             .frame(maxWidth: 760, alignment: .leading)
@@ -457,9 +710,9 @@ struct LibraryView: View {
     /// 排序方式 picker in the toolbar menu.
     private var sortMenu: some View {
         Menu {
-            Picker("排序方式", selection: $sortOrder) {
+            Picker("排序方式", selection: sortOrderBinding) {
                 ForEach(LibrarySortOrder.allCases) { order in
-                    Label(order.title, systemImage: order.systemImage)
+                    Text(order.title)
                         .tag(order)
                 }
             }
@@ -480,6 +733,33 @@ struct LibraryView: View {
         .padding(.vertical, -7)
         .accessibilityLabel("排序方式")
         .accessibilityValue(sortOrder.title)
+    }
+
+    /// Clears a folder or format filter of the section on show that no
+    /// longer matches any of its books.
+    private func dropStaleFilters() {
+        let kind = shelfKind
+        if let category = selectedCategories[kind], !categories.contains(category) {
+            selectedCategories[kind] = nil
+        }
+        if let format = selectedFormats[kind], !formatOptions.contains(format) {
+            selectedFormats[kind] = nil
+        }
+    }
+
+    private func showToast(_ text: String) {
+        shelfToast = LibraryShelfToast(text: text)
+    }
+
+    /// Moves the shelf to the section `book` is in, with that section's
+    /// folder and format filters cleared so the book shows (2.5.0).
+    private func showSection(of book: BookRecord) {
+        let kind = LibraryShelfKind(sourceFormat: book.sourceFormat)
+        selectedCategories[kind] = nil
+        selectedFormats[kind] = nil
+        if kind != shelfKind {
+            shelfKindRawValue = kind.rawValue
+        }
     }
 
     @ViewBuilder
@@ -525,14 +805,37 @@ struct LibraryView: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// - Parameter asComic: 漫画 was chosen in the import sheet (2.2.0).
-    private func handleImporterResult(_ result: Result<[URL], Error>, asComic: Bool) {
+    /// - Parameters:
+    ///   - choice: the format chosen in the import sheet (2.5.0).
+    ///   - shelf: the section "+" was pressed on; an EPUB or PDF picked on
+    ///     漫画 is read as a comic.
+    private func handleImporterResult(
+        _ result: Result<[URL], Error>,
+        choice: LibraryImportChoice,
+        shelf: LibraryShelfKind
+    ) {
         isShowingImportOptions = false
 
         switch result {
         case let .success(urls):
             guard let url = urls.first else { return }
-            Task { await importBook(from: url, opensAfterImport: true, asComic: asComic) }
+            // The picker already greys other files out; the name is checked
+            // all the same, by the rule Android needs for AZW3 and MOBI.
+            guard LibraryShelfPolicy.accepts(
+                fileName: url.lastPathComponent,
+                choice: choice,
+                on: shelf
+            ) else {
+                showToast(LibraryShelfPolicy.wrongFileMessage(choice, on: shelf))
+                return
+            }
+            Task {
+                await importBook(
+                    from: url,
+                    opensAfterImport: true,
+                    asComic: LibraryShelfPolicy.importsAsComic(on: shelf)
+                )
+            }
         case let .failure(error):
             if (error as NSError).code != NSUserCancelledError {
                 alert = LibraryAlert(
@@ -583,8 +886,24 @@ struct LibraryView: View {
         else { return }
 
         didStartSelectionUITestImport = true
+        // 2.5.0: a book a tester placed in tmp (the one the furigana-region
+        // checks read) comes first, so the real-book checks run on a real
+        // book without one being copied into the app bundle. A copy is
+        // imported so the placed book stays for the next launch.
+        let fileManager = FileManager.default
+        let placedBook = fileManager.temporaryDirectory
+            .appendingPathComponent("JerreaderUITestBook.epub")
+        var url = fixtureURL
+        if fileManager.fileExists(atPath: placedBook.path) {
+            let copy = fileManager.temporaryDirectory
+                .appendingPathComponent("JerreaderUITestBook-import.epub")
+            try? fileManager.removeItem(at: copy)
+            if (try? fileManager.copyItem(at: placedBook, to: copy)) != nil {
+                url = copy
+            }
+        }
         Task { @MainActor in
-            await importBook(from: fixtureURL, opensAfterImport: true)
+            await importBook(from: url, opensAfterImport: true)
         }
     }
 
@@ -607,6 +926,16 @@ struct LibraryView: View {
         UserDefaults.standard.removeObject(forKey: ReaderInterfaceDefaults.verticalMarginsKey)
         let fileManager = FileManager.default
         let temporary = fileManager.temporaryDirectory
+        // 整页翻译 (2.5.0): a one-page comic drawn for the test, imported as a
+        // comic (a second launch reopens it).
+        if ComicPageTranslationUITest.isActive {
+            ComicPageTranslationUITest.forgetKeptTranslationsUnlessKept()
+            guard let comic = try? ComicPageTranslationUITest.fixtureURL(in: temporary) else { return }
+            Task { @MainActor in
+                await importBook(from: comic, opensAfterImport: true, asComic: true)
+            }
+            return
+        }
         let placedBook = temporary.appendingPathComponent("JerreaderUITestBook.epub")
         let url: URL
         do {
@@ -642,6 +971,9 @@ struct LibraryView: View {
         guard !isImporting else { return }
         isImporting = true
         defer { isImporting = false }
+        // The section "+" was pressed on, or the one on show for a file
+        // handed over by another app (2.5.0).
+        let shelfAtImport = shelfKind
 
         do {
             let imported = try await importer.importBook(
@@ -689,14 +1021,28 @@ struct LibraryView: View {
                 throw BookImportError.persistenceFailed
             }
 
+            // The shelf follows the new book to its section (2.5.0); an EPUB
+            // imported on 书籍 that turned out to be pictures says so.
+            showSection(of: record)
+            let notice = LibraryShelfPolicy.importNotice(
+                shelfAtImport: shelfAtImport,
+                chosenAsComic: asComic && !keepsOriginalLayout,
+                sourceFileName: url.lastPathComponent,
+                importedSourceFormat: record.sourceFormat
+            )
+
             if opensAfterImport {
                 alert = nil
+                noticeAfterReader = notice
                 open(record)
             } else {
                 alert = LibraryAlert(
                     title: "导入成功",
                     message: "《\(record.title)》已作为 \(record.format.displayName) 加入书架。"
                 )
+                if let notice {
+                    showToast(notice)
+                }
             }
         } catch {
             if opensAfterImport,
@@ -713,6 +1059,7 @@ struct LibraryView: View {
                 }
 #endif
                 alert = nil
+                showSection(of: existingBook)
                 open(existingBook)
                 return
             }
@@ -869,6 +1216,13 @@ struct LibraryView: View {
             )
             return
         }
+        // 整页翻译 (2.5.0) kept the old copy's pages: forgotten, so pages the
+        // new copy draws differently are never shown a translation made for
+        // another picture. A cache; the next 整页翻译 makes it again.
+        let bookID = book.id
+        Task.detached(priority: .utility) {
+            ComicPageTranslationStore.shared.removeBook(bookID)
+        }
         await LibraryPendingFileCleanupStore.shared.enqueue(
             localFileName: oldFileName,
             coverFileName: nil
@@ -904,6 +1258,8 @@ struct LibraryView: View {
             try modelContext.save()
             // What the reader taught Jerreader about a comic (2.2.0).
             ComicBookStateStore.shared.remove(bookID)
+            // Its pages' 整页翻译 (2.5.0), a cache.
+            ComicPageTranslationStore.shared.removeBook(bookID)
         } catch {
             modelContext.rollback()
             alert = LibraryAlert(
@@ -1125,6 +1481,9 @@ private struct BookManagementView: View {
 
     let book: BookRecord
     let existingFolders: [String]
+    /// 已移到漫画 / 已移到书籍 (2.5.0), once 按漫画阅读 moved the book to the
+    /// other section of the shelf.
+    let onMoved: (String) -> Void
 
     @State private var title: String
     @State private var author: String
@@ -1139,9 +1498,10 @@ private struct BookManagementView: View {
     /// A PDF read page by page as a comic (2.2.0).
     @State private var readsAsComic: Bool
 
-    init(book: BookRecord, existingFolders: [String]) {
+    init(book: BookRecord, existingFolders: [String], onMoved: @escaping (String) -> Void = { _ in }) {
         self.book = book
         self.existingFolders = existingFolders
+        self.onMoved = onMoved
         _readsAsComic = State(initialValue: book.format == .comic)
         _title = State(initialValue: book.title)
         _author = State(initialValue: book.author)
@@ -1309,6 +1669,7 @@ private struct BookManagementView: View {
                 }
 
                 let oldCover = book.coverFileName
+                let oldSourceFormat = book.sourceFormat
                 book.title = normalizedTitle
                 book.author = author.trimmingCharacters(in: .whitespacesAndNewlines)
                     .nilIfEmpty ?? "未知作者"
@@ -1335,6 +1696,13 @@ private struct BookManagementView: View {
                 }
                 isSaving = false
                 dismiss()
+                // Only the record changed; the file stays where it is (2.5.0).
+                if let notice = LibraryShelfPolicy.moveNotice(
+                    from: oldSourceFormat,
+                    to: book.sourceFormat
+                ) {
+                    onMoved(notice)
+                }
             } catch {
                 modelContext.rollback()
                 if let newlyStoredCover {
@@ -1358,6 +1726,8 @@ private struct BatchBookManagementView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
 
+    /// The section on show (2.5.0): only its books are listed and changed.
+    let kind: LibraryShelfKind
     let books: [BookRecord]
     let existingFolders: [String]
 
@@ -1428,7 +1798,7 @@ private struct BatchBookManagementView: View {
                         .buttonStyle(.plain)
                     }
                 } header: {
-                    Text("选择书籍")
+                    Text(kind.batchSelectionTitle)
                 }
 
                 Section("批量修改") {
@@ -1645,37 +2015,38 @@ private actor BookCoverThumbnailStore {
     }
 }
 
+/// "+" on the shelf (2.5.0): the formats of the section it was pressed on,
+/// then the system picker limited to the chosen one.
 private struct BookImportOptionsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// The section "+" was pressed on: 书籍 lists EPUB, PDF, Word and TXT;
+    /// 漫画 lists EPUB, PDF, AZW3, MOBI and CBZ, an EPUB or PDF there being
+    /// read as a comic.
+    let shelf: LibraryShelfKind
     let isImporting: Bool
-    /// The picker's result, and whether 漫画 was the chosen format.
-    let onImporterResult: (Result<[URL], Error>, Bool) -> Void
+    /// The picker's result, with the format and section it was picked for.
+    let onImporterResult: (Result<[URL], Error>, LibraryImportChoice, LibraryShelfKind) -> Void
 
     @State private var isShowingFileImporter = false
-    @State private var selectedFormat: BookImportFormatFilter = .all
-
-    private var allowedContentTypes: [UTType] {
-        switch selectedFormat {
-        case .all:
-            return BookImportFormatFilter.specificCases.flatMap(\.allowedContentTypes)
-        case .epub, .pdf, .docx, .text, .comic:
-            return selectedFormat.allowedContentTypes
-        }
-    }
+    @State private var selectedFormat: LibraryImportChoice = .all
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     VStack(alignment: .leading, spacing: 7) {
-                        Text("选择文档的传输方式")
+                        Text(shelf == .books ? "选择文档的传输方式" : "选择漫画的传输方式")
                             .font(.title2.weight(.bold))
-                        Text("所有方式都只会将书籍复制或转换到Jerreader的本地空间，不会自动上传。")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
+                        Text(
+                            shelf == .books
+                                ? "所有方式都只会将书籍复制或转换到Jerreader的本地空间，不会自动上传。"
+                                : "所有方式都只会将漫画复制或转换到Jerreader的本地空间，不会自动上传。"
+                        )
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                     }
 
                     VStack(alignment: .leading, spacing: 10) {
@@ -1693,7 +2064,7 @@ private struct BookImportOptionsView: View {
                             ],
                             spacing: 10
                         ) {
-                            ForEach(BookImportFormatFilter.allCases) { format in
+                            ForEach(LibraryShelfPolicy.importChoices(for: shelf)) { format in
                                 Button {
                                     withAnimation(reduceMotion ? nil : JerreaderMotion.stateChange) {
                                         selectedFormat = format
@@ -1717,7 +2088,8 @@ private struct BookImportOptionsView: View {
                                     )
                                 }
                                 .buttonStyle(JerreaderPressButtonStyle(pressedScale: 0.97))
-                                .accessibilityLabel("只选 \(format.accessibilityTitle)")
+                                .accessibilityLabel("只选 \(format.accessibilityTitle(on: shelf))")
+                                .accessibilityAddTraits(selectedFormat == format ? .isSelected : [])
                             }
                         }
                     }
@@ -1727,8 +2099,8 @@ private struct BookImportOptionsView: View {
                         isShowingFileImporter = true
                     } label: {
                         TransferMethodCard(
-                            title: "选择\(selectedFormat.filePickerTitle)",
-                            description: "从“文件”、iCloud Drive、下载目录或外接存储中选择。系统会交给Jerreader一个只读副本，不会直接打开或写回原文件；当前只能选\(selectedFormat.filePickerDescription)，其他格式会变灰。",
+                            title: "选择\(selectedFormat.filePickerTitle(on: shelf))",
+                            description: "从“文件”、iCloud Drive、下载目录或外接存储中选择。系统会交给Jerreader一个只读副本，不会直接打开或写回原文件；当前只能选\(selectedFormat.filePickerDescription(on: shelf))，其他格式会变灰。",
                             icon: "FOLDER",
                             showsDisclosure: true
                         )
@@ -1748,7 +2120,7 @@ private struct BookImportOptionsView: View {
                         icon: "EXTERNAL_DRIVE"
                     )
 
-                    JerreaderLabel(title: "支持 EPUB、PDF、DOCX 和 TXT；扫描 PDF 可按需使用本机 OCR。漫画支持 \(JerreaderFormatCopy.comicFormats)（选“漫画”导入）。不支持受 DRM 保护的书籍、旧式 .doc 或整本上传翻译。", icon: "INFO", size: 13)
+                    JerreaderLabel(title: JerreaderFormatCopy.importFootnote(for: shelf), icon: "INFO", size: 13)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1758,7 +2130,7 @@ private struct BookImportOptionsView: View {
                 .padding(.bottom, 28)
             }
             .background(JerreaderTheme.canvas)
-            .navigationTitle("导入电子书")
+            .navigationTitle(shelf.importTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -1774,10 +2146,10 @@ private struct BookImportOptionsView: View {
         // to "touch" the books sitting in Files. `asCopy: true` makes iOS
         // produce the copy itself, so the original is never opened by this app.
         .sheet(isPresented: $isShowingFileImporter) {
-            CopyingDocumentPicker(contentTypes: allowedContentTypes) { result in
+            CopyingDocumentPicker(contentTypes: selectedFormat.allowedContentTypes(on: shelf)) { result in
                 isShowingFileImporter = false
                 dismiss()
-                onImporterResult(result, selectedFormat == .comic)
+                onImporterResult(result, selectedFormat, shelf)
             }
             .ignoresSafeArea()
         }
@@ -1884,7 +2256,7 @@ private struct TransferMethodCard: View {
     }
 }
 
-private enum LibrarySortOrder: String, CaseIterable, Identifiable {
+private enum LibrarySortOrder: String, CaseIterable, Identifiable, Sendable {
     case recent
     case title
     case author
@@ -1898,40 +2270,12 @@ private enum LibrarySortOrder: String, CaseIterable, Identifiable {
         case .author: "作者"
         }
     }
-
-    var systemImage: String {
-        switch self {
-        case .recent: "clock"
-        case .title: "textformat"
-        case .author: "person"
-        }
-    }
 }
 
-private enum BookImportFormatFilter: String, CaseIterable, Identifiable {
-    case all
-    case epub
-    case pdf
-    case docx
-    case text
-    /// 漫画 (2.2.0): AZW3, MOBI and CBZ, and EPUB or PDF read as a comic.
-    case comic
-
-    var id: Self { self }
-
-    static let specificCases: [Self] = [.epub, .pdf, .docx, .text, .comic]
-
-    var title: String {
-        switch self {
-        case .all: return "全部"
-        case .epub: return "EPUB"
-        case .pdf: return "PDF"
-        case .docx: return "Word"
-        case .text: return "TXT"
-        case .comic: return "漫画"
-        }
-    }
-
+/// How the import sheet draws a format and what the system picker lets
+/// through for it (2.5.0). The rules both apps share are in
+/// `LibraryShelfPolicy`.
+private extension LibraryImportChoice {
     /// Shared icon keys; the Android import sheet uses the same ones.
     var icon: String {
         switch self {
@@ -1939,48 +2283,56 @@ private enum BookImportFormatFilter: String, CaseIterable, Identifiable {
         case .epub: return "BOOKS"
         case .pdf: return "DOC_PDF"
         case .docx: return "DOC_WORD"
-        case .text: return "DOC_PLAIN"
-        case .comic: return "PHOTO_FILLED"
+        case .txt: return "DOC_PLAIN"
+        case .azw3, .mobi: return "BOOK_CLOSED"
+        case .cbz: return "PHOTO_FILLED"
         }
     }
 
-    var allowedContentTypes: [UTType] {
+    /// AZW3, MOBI and CBZ are declared in Info.plist, so the picker greys
+    /// out every other file.
+    func allowedContentTypes(on shelf: LibraryShelfKind) -> [UTType] {
         switch self {
         case .all:
-            return Self.specificCases.flatMap(\.allowedContentTypes)
+            return LibraryShelfPolicy.importChoices(for: shelf)
+                .filter { $0 != .all }
+                .flatMap { $0.allowedContentTypes(on: shelf) }
         case .epub:
             return [UTType(filenameExtension: "epub") ?? .data]
         case .pdf:
             return [.pdf]
         case .docx:
             return [UTType(filenameExtension: "docx") ?? .data]
-        case .text:
+        case .txt:
             return [.plainText]
-        case .comic:
-            // An EPUB or PDF chosen here is read as a comic (2.2.0).
-            return ["azw3", "mobi", "cbz"].compactMap { UTType(filenameExtension: $0, conformingTo: .data) }
-                + [UTType(filenameExtension: "epub") ?? .data, .pdf]
+        case .azw3, .mobi, .cbz:
+            return [UTType(filenameExtension: rawValue, conformingTo: .data)].compactMap { $0 }
         }
     }
 
-    var filePickerTitle: String {
+    func filePickerTitle(on shelf: LibraryShelfKind) -> String {
         switch self {
-        case .all: return "文档"
-        case .comic: return "\(title)文件"
+        case .all: return shelf == .books ? "文档" : "漫画文件"
         default: return " \(title) 文件"
         }
     }
 
-    var filePickerDescription: String {
+    func filePickerDescription(on shelf: LibraryShelfKind) -> String {
         switch self {
-        case .all: return "支持的格式"
-        case .comic: return "AZW3、MOBI、CBZ、EPUB 或 PDF 漫画"
-        default: return "\(title) 文件"
+        case .all:
+            return shelf == .books
+                ? "EPUB、PDF、DOCX 或 TXT 文件"
+                : "AZW3、MOBI、CBZ，或一页一张图的 EPUB、PDF"
+        case .epub, .pdf:
+            return shelf == .comics ? "\(title) 漫画" : "\(title) 文件"
+        default:
+            return "\(title) 文件"
         }
     }
 
-    var accessibilityTitle: String {
-        self == .all ? "支持的全部格式" : "\(title) 文件"
+    func accessibilityTitle(on shelf: LibraryShelfKind) -> String {
+        guard self == .all else { return "\(title) 文件" }
+        return shelf == .books ? "支持的全部格式" : "支持的全部漫画格式"
     }
 }
 
@@ -1989,6 +2341,33 @@ private struct LibraryAlert: Identifiable {
     let title: String
     let message: String
 }
+
+/// One showing of the shelf's bottom notice (2.5.0); the same words twice in
+/// a row are two showings.
+private struct LibraryShelfToast: Identifiable, Equatable {
+    let id = UUID()
+    let text: String
+}
+
+#if DEBUG
+/// UI automation starts on 书籍 whatever section the run before it left the
+/// shelf on (2.5.0). Compiled out of Release builds.
+@MainActor
+private enum LibraryShelfUITestDefaults {
+    private static var didReset = false
+
+    static func resetIfTesting() {
+        guard !didReset else { return }
+        didReset = true
+        let isUITest = ProcessInfo.processInfo.arguments.contains { argument in
+            argument.hasPrefix("--jerreader-")
+                && (argument.hasSuffix("-ui-test") || argument.hasSuffix("-ui-fixture"))
+        }
+        guard isUITest else { return }
+        UserDefaults.standard.removeObject(forKey: LibraryShelfKind.storageKey)
+    }
+}
+#endif
 
 private extension String {
     var nilIfEmpty: String? {

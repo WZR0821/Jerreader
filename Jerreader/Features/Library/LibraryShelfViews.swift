@@ -447,19 +447,27 @@ struct LibraryShelfSectionHeader<Accessory: View>: View {
 
 // MARK: - Folder chips
 
-/// The folder filter: 全部书籍 plus one chip per folder, scrolling sideways
-/// edge to edge. The selected chip's fill slides to the new chip.
+/// The folder filter: 全部书籍 (全部漫画 on the comics shelf) plus one chip
+/// per folder, scrolling sideways edge to edge. The selected chip's fill
+/// slides to the new chip.
 struct LibraryFolderChips: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var selectionNamespace
 
     let categories: [String]
     let books: [BookRecord]
+    let allTitle: String
     @Binding var selectedCategory: String?
 
-    init(categories: [String], books: [BookRecord], selectedCategory: Binding<String?>) {
+    init(
+        categories: [String],
+        books: [BookRecord],
+        allTitle: String = LibraryShelfKind.books.allFolderTitle,
+        selectedCategory: Binding<String?>
+    ) {
         self.categories = categories
         self.books = books
+        self.allTitle = allTitle
         _selectedCategory = selectedCategory
     }
 
@@ -467,7 +475,7 @@ struct LibraryFolderChips: View {
         ScrollView(.horizontal) {
             HStack(spacing: JerreaderSpacing.xs) {
                 chip(
-                    title: "全部书籍",
+                    title: allTitle,
                     count: books.count,
                     systemImage: "square.grid.2x2.fill",
                     isSelected: selectedCategory == nil
@@ -765,16 +773,18 @@ private struct LibraryFinishedBadge: View {
 
 // MARK: - No match
 
-/// Shown in place of the grid when the search or folder matches no book.
+/// Shown in place of the grid when the search, folder or format matches no book.
 struct LibraryNoMatchView: View {
+    var title: String = LibraryShelfKind.books.noMatchTitle
+
     var body: some View {
         VStack(spacing: JerreaderSpacing.sm) {
             JerreaderIconTile(systemImage: "magnifyingglass", tint: JerreaderTheme.accent, size: 52)
 
             VStack(spacing: JerreaderSpacing.xxs) {
-                Text("没有匹配的书籍")
+                Text(title)
                     .font(.headline)
-                Text("请清除搜索文字或切换文件夹。")
+                Text("请清除搜索文字，或切换文件夹、格式。")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -788,19 +798,45 @@ struct LibraryNoMatchView: View {
 
 // MARK: - Empty shelf
 
-/// The empty shelf: an icon block, a title, import and restore. It sits a
-/// third of the way down the screen, and scrolls instead when large text
-/// makes it taller than the screen.
-struct LibraryEmptyShelfView: View {
+/// The empty library: the date line, the 书籍｜漫画 switch (`header`), then an
+/// icon block, a title, import and restore for the section on show. The
+/// block sits a third of the way down the screen, and the page scrolls
+/// instead when large text makes it taller than the screen.
+struct LibraryEmptyShelfView<Header: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let kind: LibraryShelfKind
     let isImporting: Bool
     let revealsOnAppear: Bool
     let onImport: () -> Void
-    let onRestore: () -> Void
+    /// The restore path; nil leaves it out.
+    let onRestore: (() -> Void)?
+    let header: Header
+
+    init(
+        kind: LibraryShelfKind,
+        isImporting: Bool,
+        revealsOnAppear: Bool,
+        onImport: @escaping () -> Void,
+        onRestore: (() -> Void)?,
+        @ViewBuilder header: () -> Header
+    ) {
+        self.kind = kind
+        self.isImporting = isImporting
+        self.revealsOnAppear = revealsOnAppear
+        self.onImport = onImport
+        self.onRestore = onRestore
+        self.header = header()
+    }
 
     var body: some View {
         ViewThatFits(in: .vertical) {
             VStack(alignment: .leading, spacing: 0) {
                 LibraryShelfDateLine()
+                    .libraryShelfReveal(order: 0, isEnabled: revealsOnAppear)
+                header
+                    .padding(.top, JerreaderSpacing.sm)
+                    .libraryShelfReveal(order: 0, isEnabled: revealsOnAppear)
                 Spacer(minLength: JerreaderSpacing.xl)
                 content
                 Spacer(minLength: JerreaderSpacing.xl)
@@ -813,7 +849,10 @@ struct LibraryEmptyShelfView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: JerreaderSpacing.xl) {
-                    LibraryShelfDateLine()
+                    VStack(alignment: .leading, spacing: JerreaderSpacing.sm) {
+                        LibraryShelfDateLine()
+                        header
+                    }
                     content
                 }
                 .padding(.horizontal, JerreaderTheme.pagePadding)
@@ -823,15 +862,44 @@ struct LibraryEmptyShelfView: View {
         }
     }
 
+    /// The section's block; switching sections cross-fades it, the new one
+    /// coming in from the side of its tab.
     private var content: some View {
+        ZStack(alignment: .top) {
+            LibraryEmptyShelfContent(
+                kind: kind,
+                isImporting: isImporting,
+                revealsOnAppear: revealsOnAppear,
+                onImport: onImport,
+                onRestore: onRestore
+            )
+            .id(kind)
+            .transition(LibraryShelfMotion.contentTransition(for: kind, reduceMotion: reduceMotion))
+        }
+        .frame(maxWidth: .infinity)
+        .animation(LibraryShelfMotion.switchAnimation(reduceMotion: reduceMotion), value: kind)
+    }
+}
+
+/// The empty section's block: icon, title, import and, for an empty
+/// library, restore. Also shown in a section of a library that has books in
+/// the other one.
+struct LibraryEmptyShelfContent: View {
+    let kind: LibraryShelfKind
+    let isImporting: Bool
+    let revealsOnAppear: Bool
+    let onImport: () -> Void
+    let onRestore: (() -> Void)?
+
+    var body: some View {
         VStack(spacing: 0) {
-            LibraryEmptyShelfIcon()
+            LibraryEmptyShelfIcon(symbol: kind == .books ? "books.vertical.fill" : "PHOTO_FILLED")
                 .libraryShelfReveal(order: 0, isEnabled: revealsOnAppear)
 
             VStack(spacing: JerreaderSpacing.xs) {
-                Text("把下一本书放进来")
+                Text(kind.emptyTitle)
                     .font(.title2.weight(.bold))
-                Text("导入 EPUB、PDF、DOCX、TXT 或漫画。书籍只保存在这台设备上。")
+                Text(kind.emptyMessage)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -841,28 +909,33 @@ struct LibraryEmptyShelfView: View {
 
             VStack(spacing: JerreaderSpacing.sm) {
                 Button(action: onImport) {
-                    JerreaderLabel(title: "导入书籍", icon: "square.and.arrow.down")
+                    JerreaderLabel(title: kind.importTitle, icon: "square.and.arrow.down")
                 }
                 .buttonStyle(JerreaderPrimaryButtonStyle())
                 .disabled(isImporting)
+                .accessibilityIdentifier("library-empty-import")
 
                 // An empty shelf is what a reinstall looks like, so the restore
                 // path belongs here rather than only three taps deep in settings.
-                Button(action: onRestore) {
-                    JerreaderLabel(title: "从备份恢复", icon: "RESTORE", size: 16)
+                if let onRestore {
+                    Button(action: onRestore) {
+                        JerreaderLabel(title: "从备份恢复", icon: "RESTORE", size: 16)
+                    }
+                    .buttonStyle(JerreaderTintedButtonStyle(fullWidth: true))
+                    .disabled(isImporting)
+                    .accessibilityIdentifier("library-restore-backup")
                 }
-                .buttonStyle(JerreaderTintedButtonStyle(fullWidth: true))
-                .disabled(isImporting)
-                .accessibilityIdentifier("library-restore-backup")
             }
             .padding(.top, 28)
             .libraryShelfReveal(order: 2, isEnabled: revealsOnAppear)
 
             VStack(spacing: JerreaderSpacing.sm) {
-                Text("装过 Jerreader 的话，选择以前的备份文件夹即可恢复书架、进度和备份计划。")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
+                if onRestore != nil {
+                    Text("装过 Jerreader 的话，选择以前的备份文件夹即可恢复书架、进度和备份计划。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
 
                 JerreaderLabel(title: "本机保存，不会上传", icon: "lock.fill", size: 13)
                     .font(.footnote)
@@ -876,14 +949,15 @@ struct LibraryEmptyShelfView: View {
     }
 }
 
-/// The 72 pt accent-gradient block with the bookshelf symbol.
+/// The 72 pt accent-gradient block with the section's symbol.
 private struct LibraryEmptyShelfIcon: View {
+    var symbol = "books.vertical.fill"
     private let size: CGFloat = 72
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
 
-        JerreaderSymbol(name: "books.vertical.fill", size: 34)
+        JerreaderSymbol(name: symbol, size: 34)
             .foregroundStyle(Color.white)
             .frame(width: size, height: size)
             .background {
@@ -909,5 +983,94 @@ private struct LibraryEmptyShelfIcon: View {
             }
             .jerreaderElevation(.raised, cornerRadius: size * 0.28, tint: JerreaderTheme.accent)
             .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Sections (2.5.0)
+
+/// How the shelf moves between 书籍 and 漫画: the switch's capsule slides on
+/// the selection curve; the section below cross-fades on the stateChange
+/// curve, the new one coming in 24 pt from the side of its tab. Reduce
+/// Motion leaves a plain 0.18 s cross-fade. Android does the same.
+enum LibraryShelfMotion {
+    static func switchAnimation(reduceMotion: Bool) -> Animation {
+        JerreaderMotion.choose(JerreaderMotion.stateChange, reduceMotion: reduceMotion)
+    }
+
+    static func contentTransition(for kind: LibraryShelfKind, reduceMotion: Bool) -> AnyTransition {
+        if reduceMotion { return .opacity }
+        return .asymmetric(
+            insertion: .opacity.combined(with: .offset(x: kind == .comics ? 24 : -24)),
+            removal: .opacity
+        )
+    }
+}
+
+/// 书籍｜漫画 (2.5.0): the shelf's two sections, under the date line.
+struct LibraryShelfKindPicker: View {
+    @Binding var selection: LibraryShelfKind
+
+    var body: some View {
+        JerreaderPillPicker(
+            options: LibraryShelfKind.allCases.map { kind in
+                JerreaderPillPicker<LibraryShelfKind>.Option(
+                    value: kind,
+                    title: kind.title,
+                    systemImage: kind.icon,
+                    identifier: kind.identifier
+                )
+            },
+            selection: $selection
+        )
+        .frame(maxWidth: 420)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("书架分区")
+    }
+}
+
+/// 漫画里有 N 个结果 (2.5.0): this section found nothing for the search and
+/// the other did; a tap moves there.
+struct LibraryShelfSearchHintButton: View {
+    let text: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            JerreaderLabel(title: text, icon: "magnifyingglass", size: 15)
+        }
+        .buttonStyle(JerreaderTintedButtonStyle(fullWidth: true))
+        .accessibilityLabel(text)
+        .accessibilityHint("轻点切换过去")
+        .accessibilityIdentifier("library-search-other-shelf")
+    }
+}
+
+/// A short notice at the bottom of the shelf (2.5.0): 已移到漫画, 这本是图片版，
+/// 已放进漫画 and a picked file of the wrong format. The capsule of the
+/// reader's notices; Android shows the shelf's messages the same way.
+struct LibraryShelfToastView: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.caption.weight(.semibold))
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 11)
+            .frame(minHeight: 42)
+            .background(JerreaderTheme.paper, in: Capsule())
+            .overlay {
+                Capsule()
+                    .strokeBorder(JerreaderTheme.line, lineWidth: 0.75)
+            }
+            .jerreaderElevation(.raised, cornerRadius: 21)
+            .padding(.horizontal, JerreaderSpacing.xl)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("library-toast")
+            .onAppear {
+                AccessibilityNotification.Announcement(text).post()
+            }
     }
 }

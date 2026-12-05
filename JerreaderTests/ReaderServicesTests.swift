@@ -1673,12 +1673,23 @@ final class ReaderServicesTests: XCTestCase {
                 baseMarkers: document.getElementById(
                   'jerreader-reader-quick-sentence-highlight'
                 )?.children.length || 0,
+                // 2.5.0: the sentence is an SVG outline; its path carries the
+                // fill and the stroke.
+                baseShape: document.getElementById(
+                  'jerreader-reader-quick-sentence-highlight'
+                )?.firstElementChild?.namespaceURI || '',
                 baseBackground: document.getElementById(
                   'jerreader-reader-quick-sentence-highlight'
-                )?.firstElementChild?.style.backgroundColor || '',
+                )?.querySelector('path')?.style.fill || '',
                 baseBorder: document.getElementById(
                   'jerreader-reader-quick-sentence-highlight'
-                )?.firstElementChild?.style.border || '',
+                )?.querySelector('path')?.style.stroke || '',
+                baseStrokeWidth: document.getElementById(
+                  'jerreader-reader-quick-sentence-highlight'
+                )?.querySelector('path')?.style.strokeWidth || '',
+                baseTiles: JSON.parse(document.getElementById(
+                  'jerreader-reader-quick-sentence-highlight'
+                )?.dataset.jerreaderReaderTiles || '[]').length,
                 spokenMarkers: document.getElementById(
                   'jerreader-reader-quick-sentence-speech-highlight'
                 )?.children.length || 0,
@@ -1724,12 +1735,17 @@ final class ReaderServicesTests: XCTestCase {
             "The spoken-word highlight should paint 扉 and とびら as one tile"
         )
         XCTAssertGreaterThan((state["baseMarkers"] as? NSNumber)?.intValue ?? 0, 0)
+        XCTAssertEqual(state["baseShape"] as? String, "http://www.w3.org/2000/svg")
         XCTAssertTrue(
             (state["baseBackground"] as? String)?.contains("rgba") == true
         )
         XCTAssertTrue(
-            (state["baseBorder"] as? String)?.contains("solid") == true
+            (state["baseBorder"] as? String)?.contains("rgba") == true
         )
+        XCTAssertEqual(state["baseStrokeWidth"] as? String, "0.75px")
+        // The tiles, one per line run, stay with the overlay for the UI-test
+        // diagnostics even though the outline is what is painted.
+        XCTAssertGreaterThan((state["baseTiles"] as? NSNumber)?.intValue ?? 0, 0)
         XCTAssertGreaterThan((state["spokenMarkers"] as? NSNumber)?.intValue ?? 0, 0)
         XCTAssertEqual(state["hasRubyNode"] as? Bool, false)
 
@@ -2017,11 +2033,36 @@ final class ReaderServicesTests: XCTestCase {
         )
         XCTAssertLessThanOrEqual(baseUnion.minY, readingRect.minY + 1)
         XCTAssertGreaterThanOrEqual(baseUnion.maxY, kanjiRect.maxY - 1)
+        // 2.5.0: what the selection view paints is the outline the page
+        // works out, one ring for a one-line selection, holding the kanji
+        // and the reading that sticks out above it.
+        XCTAssertEqual((baseSnapshot["ringCount"] as? NSNumber)?.intValue, 1)
+        XCTAssertEqual(
+            baseDecoded.localRings.count, 1,
+            "A one-line ruby selection should be one outline, got \(baseDecoded.localRings)"
+        )
+        if let ring = baseDecoded.localRings.first {
+            XCTAssertGreaterThanOrEqual(ring.count, 4)
+            let ringBounds = try XCTUnwrap(EPUBSelectionBridge.bounds(of: ring))
+            XCTAssertTrue(
+                ringBounds.insetBy(dx: -1, dy: -1).contains(
+                    CGPoint(x: readingRect.midX, y: readingRect.midY)
+                ) && ringBounds.insetBy(dx: -1, dy: -1).contains(
+                    CGPoint(x: kanjiRect.midX, y: kanjiRect.midY)
+                ),
+                "Outline \(ringBounds) should hold the kanji \(kanjiRect) and kana \(readingRect)"
+            )
+            XCTAssertLessThanOrEqual(ringBounds.minY, readingRect.minY + 1)
+        }
         let baseFrame = bridge.display(snapshot: baseDecoded, from: webView)
         XCTAssertNotNil(baseFrame)
         XCTAssertEqual(
             bridge.displayedRects.count, 1,
             "The UIKit highlight must keep the ruby tile whole, got \(bridge.displayedRects)"
+        )
+        XCTAssertEqual(
+            bridge.displayedRings.count, 1,
+            "The UIKit highlight must paint the page's outline, got \(bridge.displayedRings)"
         )
 
         _ = try await webView.evaluateJavaScript(
@@ -2078,6 +2119,26 @@ final class ReaderServicesTests: XCTestCase {
                     "Tiles \(tile) and \(other) overlap"
                 )
             }
+        }
+        // The outline of the whole sentence: every reading lies in a ring.
+        XCTAssertFalse(multiDecoded.localRings.isEmpty, "No outline for \(multiDecoded.localRects)")
+        XCTAssertEqual(
+            (multi["ringCount"] as? NSNumber)?.intValue,
+            multiDecoded.localRings.count
+        )
+        for readingID in ["reading2", "reading3"] {
+            let kana = try await Self.clientRect(
+                of: "document.getElementById('\(readingID)')",
+                in: webView
+            )
+            XCTAssertTrue(
+                multiDecoded.localRings.contains { ring in
+                    EPUBSelectionBridge.bounds(of: ring)?
+                        .insetBy(dx: -1, dy: -1)
+                        .contains(CGPoint(x: kana.midX, y: kana.midY)) == true
+                },
+                "No outline holds \(readingID) \(kana): \(multiDecoded.localRings)"
+            )
         }
 
         let verticalStateRaw = try await webView.evaluateJavaScript(
@@ -2169,6 +2230,37 @@ final class ReaderServicesTests: XCTestCase {
                 "Vertical tile \(tile) should hold the kanji \(verticalKanji) and kana \(verticalKana)"
             )
         }
+        // One outline for the column, the reading sticking out beside it.
+        XCTAssertEqual(vertical["vertical"] as? Bool, true)
+        XCTAssertEqual(
+            verticalDecoded.localRings.count, 1,
+            "A one-column ruby selection should be one outline, got \(verticalDecoded.localRings)"
+        )
+        if let ring = verticalDecoded.localRings.first,
+           let ringBounds = EPUBSelectionBridge.bounds(of: ring) {
+            XCTAssertTrue(
+                ringBounds.insetBy(dx: -1, dy: -1).contains(
+                    CGPoint(x: verticalKana.midX, y: verticalKana.midY)
+                ) && ringBounds.insetBy(dx: -1, dy: -1).contains(
+                    CGPoint(x: verticalKanji.midX, y: verticalKanji.midY)
+                ),
+                "Vertical outline \(ringBounds) should hold the kanji \(verticalKanji) and kana \(verticalKana)"
+            )
+        }
+        XCTAssertFalse(
+            bridge.displayedRings.isEmpty,
+            "The vertical outline was dropped before painting"
+        )
+        // The reader's own writing mode wins over what the page reports.
+        let configuredRaw = try await webView.evaluateJavaScript(
+            EPUBReaderViewController.selectionSnapshotScript(vertical: true)
+        )
+        let configured = try XCTUnwrap(configuredRaw as? [String: Any])
+        XCTAssertEqual(configured["vertical"] as? Bool, true)
+        XCTAssertEqual(
+            (configured["rings"] as? [Any])?.count,
+            verticalDecoded.localRings.count
+        )
 
         let snapshotConfiguration = WKSnapshotConfiguration()
         snapshotConfiguration.rect = webView.bounds
@@ -2180,12 +2272,20 @@ final class ReaderServicesTests: XCTestCase {
     }
 
     func testExternalRubyPublicationFixtureWhenProvided() async throws {
-        guard let encodedHTML = ProcessInfo.processInfo.environment[
-            "JERREADER_RUBY_FIXTURE_BASE64"
-        ] else {
-            throw XCTSkip("Set JERREADER_RUBY_FIXTURE_BASE64 for a real-publication check")
+        // A chapter of a real book from outside the repository: a file the
+        // simulator can read (JERREADER_RUBY_FIXTURE_PATH, 2.5.0) or the
+        // chapter itself in base64.
+        let fixtureData: Data
+        if let path = ProcessInfo.processInfo.environment["JERREADER_RUBY_FIXTURE_PATH"], !path.isEmpty {
+            fixtureData = try Data(contentsOf: URL(fileURLWithPath: path))
+        } else {
+            guard let encodedHTML = ProcessInfo.processInfo.environment[
+                "JERREADER_RUBY_FIXTURE_BASE64"
+            ] else {
+                throw XCTSkip("Set JERREADER_RUBY_FIXTURE_PATH or JERREADER_RUBY_FIXTURE_BASE64 for a real-publication check")
+            }
+            fixtureData = try XCTUnwrap(Data(base64Encoded: encodedHTML))
         }
-        let fixtureData = try XCTUnwrap(Data(base64Encoded: encodedHTML))
         let fixtureHTML = try XCTUnwrap(String(data: fixtureData, encoding: .utf8))
         let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 430, height: 700))
         webView.loadHTMLString(fixtureHTML, baseURL: nil)
@@ -2917,7 +3017,10 @@ final class ReaderServicesTests: XCTestCase {
     /// `transparent !important` in sepia, at night, and whenever a page colour
     /// is set (cool grey, any custom background). The markers used a plain
     /// inline `background`, which loses to them: the selection kept its
-    /// outline and lost its fill on every page except plain white.
+    /// outline and lost its fill on every page except plain white. Since
+    /// 2.5.0 the sentence is an SVG outline, and ReadiumCSS also sizes every
+    /// svg like an image and blends it with multiply in sepia (the svg rules
+    /// below stand in for those).
     func testQuickSentenceHighlightKeepsItsFillUnderReadiumThemeRules() async throws {
         let rootStyles = [
             "--USER__appearance: readium-night-on;",
@@ -2954,6 +3057,16 @@ final class ReaderServicesTests: XCTestCase {
                   }
                   :root[style*="--USER__backgroundColor"] * {
                     background-color: transparent !important;
+                  }
+                  /* ReadiumCSS-before.css sizes every svg like an image,
+                     ReadiumCSS-after.css blends it with multiply in sepia. */
+                  img, svg {
+                    width: auto; height: auto;
+                    max-width: 1px; max-height: 1px;
+                  }
+                  :root[style*="readium-sepia-on"] svg {
+                    background-color: transparent !important;
+                    mix-blend-mode: multiply;
                   }
                   body { margin: 24px; font-size: 22px; color: #808080; }
                 </style>
@@ -3027,8 +3140,25 @@ final class ReaderServicesTests: XCTestCase {
                       borderWidth: style.borderTopWidth
                     };
                   };
+                  // The sentence is an SVG outline (2.5.0): its path holds
+                  // the paint, and the svg must keep its size and blending.
+                  const outline = (id) => {
+                    const shape = document.getElementById(id)?.firstElementChild;
+                    const path = shape?.querySelector('path');
+                    if (!shape || !path) return null;
+                    const style = getComputedStyle(path);
+                    const box = shape.getBoundingClientRect();
+                    return {
+                      fill: style.fill,
+                      border: style.stroke,
+                      borderWidth: style.strokeWidth,
+                      blend: getComputedStyle(shape).mixBlendMode,
+                      width: box.width,
+                      height: box.height
+                    };
+                  };
                   return {
-                    base: computed('jerreader-reader-quick-sentence-highlight'),
+                    base: outline('jerreader-reader-quick-sentence-highlight'),
                     spoken: computed(
                       'jerreader-reader-quick-sentence-speech-highlight'
                     )
@@ -3075,6 +3205,31 @@ final class ReaderServicesTests: XCTestCase {
                 base["border"] as? String,
                 "rgb(128, 128, 128)",
                 "The selection outline took the text colour under \(rootStyle)"
+            )
+            XCTAssertGreaterThan(
+                alpha(base["border"]),
+                0.25,
+                "The selection outline lost its stroke under \(rootStyle)"
+            )
+            XCTAssertEqual(
+                base["borderWidth"] as? String,
+                "0.75px",
+                "The selection outline changed its width under \(rootStyle)"
+            )
+            XCTAssertEqual(
+                base["blend"] as? String,
+                "normal",
+                "The selection outline was blended with the page under \(rootStyle)"
+            )
+            XCTAssertGreaterThan(
+                (base["width"] as? NSNumber)?.doubleValue ?? 0,
+                4,
+                "The page's svg rules shrank the selection under \(rootStyle)"
+            )
+            XCTAssertGreaterThan(
+                (base["height"] as? NSNumber)?.doubleValue ?? 0,
+                4,
+                "The page's svg rules shrank the selection under \(rootStyle)"
             )
             XCTAssertEqual(
                 spokenPaint["borderWidth"] as? String,
@@ -4259,6 +4414,33 @@ final class ReaderServicesTests: XCTestCase {
         XCTAssertEqual(picked, expected)
     }
 
+    /// 2.5.0 §2: …… ―― and ー are not sentence ends, so the marks put back
+    /// in comic and scanned-PDF readings do not cut a sentence (Android
+    /// `keepsEllipsesDashesAndLongVowelsInsideTheSentence`).
+    func testQuickSentenceSegmentationKeepsEllipsesDashesAndLongVowels() throws {
+        let cases: [(String, String, String, LanguageCode)] = [
+            ("そんな……まさか。次の文。", "まさか", "そんな……まさか。", .japanese),
+            ("そんな……。次の文。", "そんな", "そんな……。", .japanese),
+            ("彼は――いや、私は行く。次の文。", "いや", "彼は――いや、私は行く。", .japanese),
+            ("コーヒーを飲む。次の文。", "コーヒー", "コーヒーを飲む。", .japanese),
+            ("すごーい！次の文。", "すごーい", "すごーい！", .japanese),
+            ("あ……あの……ちょっと。次の文。", "あの", "あ……あの……ちょっと。", .japanese),
+            ("待って...まだ。次の文。", "まだ", "待って...まだ。", .japanese),
+            ("他说……我不知道——真的。下一句。", "我不知道", "他说……我不知道——真的。", .simplifiedChinese),
+        ]
+        for (paragraph, target, expected, language) in cases {
+            let segment = try XCTUnwrap(
+                ReaderSentenceSegmenter.sentence(
+                    in: paragraph,
+                    utf16Offset: (paragraph as NSString).range(of: target).location,
+                    language: language
+                ),
+                target
+            )
+            XCTAssertEqual(segment.text, expected, target)
+        }
+    }
+
     func testQuickSentenceSegmentationKeepsEnglishTitleWithFirstSentence() throws {
         let paragraph = "Dr. Smith looked up. The evening sky was clear."
         let segment = try XCTUnwrap(
@@ -5080,10 +5262,94 @@ final class ReaderServicesTests: XCTestCase {
 
         XCTAssertFalse(highlightView.isHidden)
         XCTAssertEqual(highlightView.highlightedRectangleCount, 2)
+        // 2.5.0: the two lines are one outline, stepped in at the short one.
+        XCTAssertEqual(highlightView.highlightedOutlineCount, 1)
 
         highlightView.clear()
         XCTAssertTrue(highlightView.isHidden)
         XCTAssertEqual(highlightView.highlightedRectangleCount, 0)
+        XCTAssertEqual(highlightView.highlightedOutlineCount, 0)
+
+        // Lines far apart stay two outlines.
+        highlightView.show(rectangles: [
+            CGRect(x: 32, y: 120, width: 250, height: 22),
+            CGRect(x: 32, y: 300, width: 180, height: 22),
+        ])
+        XCTAssertEqual(highlightView.highlightedOutlineCount, 2)
+    }
+
+    func testPDFTranslationHighlightReadsTallLinesAsVerticalText() {
+        XCTAssertTrue(PDFTranslationHighlightView.isVerticalText([
+            CGRect(x: 126, y: 0, width: 20, height: 300),
+            CGRect(x: 100, y: 0, width: 20, height: 150),
+        ]))
+        XCTAssertFalse(PDFTranslationHighlightView.isVerticalText([
+            CGRect(x: 32, y: 120, width: 250, height: 22),
+            CGRect(x: 32, y: 146, width: 18, height: 22),
+        ]))
+        XCTAssertFalse(PDFTranslationHighlightView.isVerticalText([]))
+    }
+
+    /// The page hands the selection view its outline as `{x, y, r}` corners
+    /// (2.5.0). A ring that cannot be drawn is dropped whole; a missing or
+    /// negative radius is a square corner.
+    func testSelectionSnapshotReadsOutlineRings() throws {
+        func corner(_ x: Any, _ y: Any, _ r: Any? = nil) -> [String: Any] {
+            var json: [String: Any] = ["x": x, "y": y]
+            if let r { json["r"] = r }
+            return json
+        }
+        let rings = EPUBSelectionSnapshot.rings(from: [
+            [corner(10, 20, 3), corner(110, 20, 3), corner(110, 44, 3), corner(10, 44, -1)],
+            [corner(0, 0, 3), corner(5, 0, 3), corner(5, 5, 3)],
+            [corner(0, 0), corner(Double.nan, 0), corner(5, 5), corner(0, 5)],
+            "not a ring",
+            [corner(0, 0), corner(8, 0), corner(8, 8), corner(0, 8)],
+        ] as [Any])
+        XCTAssertEqual(rings.count, 2)
+        XCTAssertEqual(rings[0], [
+            ReaderSelectionOutline.Vertex(x: 10, y: 20, r: 3),
+            ReaderSelectionOutline.Vertex(x: 110, y: 20, r: 3),
+            ReaderSelectionOutline.Vertex(x: 110, y: 44, r: 3),
+            ReaderSelectionOutline.Vertex(x: 10, y: 44, r: 0),
+        ])
+        XCTAssertEqual(rings[1].map(\.r), [0, 0, 0, 0])
+        XCTAssertTrue(EPUBSelectionSnapshot.rings(from: nil).isEmpty)
+
+        let snapshot = try XCTUnwrap(
+            EPUBSelectionSnapshot(javaScriptValue: [
+                "normalizedText": "東京",
+                "rects": [["x": 10, "y": 20, "width": 100, "height": 24]],
+                "rings": [[corner(10, 18, 3), corner(110, 18, 3), corner(110, 44, 3), corner(10, 44, 3)]],
+            ] as [String: Any])
+        )
+        XCTAssertEqual(snapshot.localRects.count, 1)
+        XCTAssertEqual(snapshot.localRings.count, 1)
+        XCTAssertEqual(
+            EPUBSelectionBridge.bounds(of: snapshot.localRings[0]),
+            CGRect(x: 10, y: 18, width: 100, height: 26)
+        )
+        // A page script without rings still gives a snapshot; the selection
+        // view then outlines its tiles.
+        let withoutRings = try XCTUnwrap(
+            EPUBSelectionSnapshot(javaScriptValue: [
+                "normalizedText": "東京",
+                "rects": [["x": 10, "y": 20, "width": 100, "height": 24]],
+            ] as [String: Any])
+        )
+        XCTAssertTrue(withoutRings.localRings.isEmpty)
+    }
+
+    /// The outline paint is an object literal for the page's painter.
+    func testOutlinePaintIsAScriptObjectLiteral() {
+        let paint = EPUBReaderViewController.outlinePaintJS(
+            fill: "rgba(64,145,209,0.300)",
+            stroke: "rgba(40,100,160,0.640)"
+        )
+        XCTAssertEqual(
+            paint,
+            "{ fill: \"rgba(64,145,209,0.300)\", stroke: \"rgba(40,100,160,0.640)\", strokeWidth: 0.75 }"
+        )
     }
 
     func testPDFTranslationHighlightFiltersAnUnrelatedTextBlock() throws {
@@ -6758,6 +7024,80 @@ final class ReaderServicesTests: XCTestCase {
         XCTAssertTrue(expansion.text.contains("彼は扉に手を"))
         XCTAssertFalse(expansion.text.contains("廊下には"))
         XCTAssertFalse(expansion.text.contains("部屋は静か"))
+    }
+
+    /// 2.5.0: the card's 更多 offers 扩展跨页句段 only for a sentence a page
+    /// edge seems to cut, as Android's `ReaderCrossPageExpansionTest`.
+    func testCrossPageExpansionIsOfferedOnlyForASentenceAPageEdgeCut() {
+        typealias Resolver = ReaderCrossPageTranslationResolver
+        // Cut at the page's end: it stops without ending its sentence.
+        XCTAssertTrue(Resolver.touchesPageEdge(sourceText: "She read until", contextText: nil, language: .english))
+        XCTAssertTrue(Resolver.touchesPageEdge(sourceText: "彼女は家に", contextText: nil, language: .japanese))
+        // Cut at the page's start: the text around it shows the sentence began earlier.
+        XCTAssertTrue(
+            Resolver.touchesPageEdge(
+                sourceText: "帰りました。",
+                contextText: "彼女は家に帰りました。それから本を開きました。",
+                language: .japanese
+            )
+        )
+        // Whole sentences inside the page.
+        XCTAssertFalse(
+            Resolver.touchesPageEdge(
+                sourceText: "She went home.",
+                contextText: "The evening was quiet. She went home. Then she slept.",
+                language: .english
+            )
+        )
+        XCTAssertFalse(Resolver.touchesPageEdge(sourceText: "彼女は家に帰りました。", contextText: nil, language: .japanese))
+        XCTAssertFalse(Resolver.touchesPageEdge(sourceText: "「何だよ」", contextText: nil, language: .japanese))
+        XCTAssertFalse(Resolver.touchesPageEdge(sourceText: "He said \"Stop.\"", contextText: nil, language: .english))
+        XCTAssertFalse(Resolver.touchesPageEdge(sourceText: "  ", contextText: nil, language: .english))
+    }
+
+    /// 2.5.0 review: a short page-end fragment is not a word, and a heading or
+    /// a line ending in 「――」「：」 is not cut by a page edge; Android's
+    /// `crossPageExpansionTellsFragmentsFromWordsAndHeadingsFromCuts`, the same cases.
+    func testCrossPageExpansionTellsFragmentsFromWordsAndHeadingsFromCuts() {
+        typealias Resolver = ReaderCrossPageTranslationResolver
+        let words: [(String, LanguageCode)] = [
+            ("食べ物", .japanese), ("話し合い", .japanese), ("特に", .japanese), ("東京", .japanese),
+            ("言って", .japanese), ("一石二鸟", .simplifiedChinese), ("reading", .english),
+        ]
+        for (text, language) in words {
+            XCTAssertTrue(Resolver.isSingleWord(text, language: language), "\(text) is a word")
+        }
+        let fragments: [(String, LanguageCode?)] = [
+            ("彼はそう言って", .japanese), ("彼女は家に", .japanese), ("ゲームを", .japanese), ("バスで", .japanese),
+            ("彼は", .japanese), ("他这么说着", .simplifiedChinese), ("She read", .english), ("食べ物", nil),
+        ]
+        for (text, language) in fragments {
+            XCTAssertFalse(Resolver.isSingleWord(text, language: language), "\(text) is not a word")
+        }
+        // 「彼はそう言って」 at a page's end is offered; a word is not.
+        XCTAssertTrue(Resolver.offersExpansion(sourceText: "彼はそう言って", contextText: nil, language: .japanese))
+        XCTAssertFalse(Resolver.offersExpansion(sourceText: "食べ物", contextText: nil, language: .japanese))
+        XCTAssertFalse(Resolver.offersExpansion(sourceText: "彼女は家に帰りました。", contextText: nil, language: .japanese))
+
+        // A line ending in a dash or a colon, and a heading, end where they are meant to.
+        let notCut: [(String, String?, LanguageCode)] = [
+            ("そうか――", nil, .japanese), ("そうか——", nil, .simplifiedChinese), ("彼は振り返って言った：", nil, .japanese),
+            ("He said:", nil, .english), ("第一章　旅立ち", "第一章 旅立ち 朝が来た。", .japanese),
+            ("第3話 再会", nil, .japanese), ("プロローグ", nil, .japanese),
+            ("Chapter 3", "Chapter 3 The rain had stopped.", .english), ("Part II", nil, .english), ("十二", nil, .japanese),
+        ]
+        for (text, context, language) in notCut {
+            XCTAssertFalse(Resolver.touchesPageEdge(sourceText: text, contextText: context, language: language), text)
+        }
+        // Not headings: they still stop without ending their sentence.
+        let cut: [(String, LanguageCode)] = [
+            ("第一に考えるべきは", .japanese), ("Chapters of my life were", .english), ("Part of the plan was", .english),
+        ]
+        for (text, language) in cut {
+            XCTAssertTrue(Resolver.touchesPageEdge(sourceText: text, contextText: nil, language: language), text)
+        }
+        XCTAssertTrue(Resolver.endsLine("（そうか――）"))
+        XCTAssertFalse(Resolver.endsLine("そうか"))
     }
 
     func testCrossPageExpansionRefusesToInventUnavailableContext() {

@@ -111,6 +111,10 @@ class ReaderTapTranslationTest {
      * forces `background-color: transparent !important` on every element in
      * sepia, at night and under any explicit page colour. Only plain white
      * showed the fill; everywhere else the selection was an empty outline.
+     *
+     * 2.5.0: the highlight is an SVG outline, and ReadiumCSS also sizes every
+     * svg like an image and blends it with multiply in sepia. The path keeps
+     * its own fill and stroke, and the svg its size and normal blending.
      */
     private suspend fun verifySelectionFillAcrossThemes(activity: ReaderActivity, point: PointF) {
         val original = withContext(Dispatchers.Main) { activity.currentAppearance }
@@ -147,15 +151,21 @@ class ReaderTapTranslationTest {
                     paint = evaluate(
                         """
                         (() => {
-                          const marker = document.getElementById(
+                          const shape = document.getElementById(
                             'jerreader-quick-selection-highlight'
                           )?.firstElementChild;
-                          if (!marker) return null;
-                          const style = getComputedStyle(marker);
+                          const path = shape?.querySelector('path');
+                          if (!shape || !path) return null;
+                          const style = getComputedStyle(path);
+                          const box = shape.getBoundingClientRect();
                           return JSON.stringify({
-                            fill: style.backgroundColor,
-                            border: style.borderTopColor,
-                            text: getComputedStyle(document.body).color
+                            svg: shape.namespaceURI === 'http://www.w3.org/2000/svg',
+                            fill: style.fill,
+                            border: style.stroke,
+                            text: getComputedStyle(document.body).color,
+                            blend: getComputedStyle(shape).mixBlendMode,
+                            width: box.width,
+                            height: box.height
                           });
                         })()
                         """.trimIndent()
@@ -163,6 +173,15 @@ class ReaderTapTranslationTest {
                     if (paint == null) SystemClock.sleep(100)
                 }
                 val resolved = checkNotNull(paint) { "No selection highlight was painted under $theme" }
+                assertTrue("The selection is not an SVG outline under $theme: $resolved", resolved.getBoolean("svg"))
+                assertTrue(
+                    "The outline lost its normal blending under $theme: $resolved",
+                    resolved.getString("blend") == "normal"
+                )
+                assertTrue(
+                    "ReadiumCSS shrank the outline's svg under $theme: $resolved",
+                    resolved.getDouble("width") > 4.0 && resolved.getDouble("height") > 4.0
+                )
                 val fill = resolved.getString("fill")
                 assertTrue(
                     "The selection fill was forced transparent under $theme: $fill",

@@ -553,6 +553,12 @@ class Supervisor:
                     alive = True
                 except ProcessLookupError:
                     pass
+                except PermissionError:
+                    # EPERM after a finished Gradle run (2.5.0): the recorded
+                    # group holds only zombies, or its id now belongs to a
+                    # process that is not ours. Nothing of ours is left in it
+                    # to signal, so it must not turn a passed phase into a stop.
+                    pass
             if not alive:
                 break
             if delay:
@@ -713,6 +719,28 @@ class Supervisor:
         # against shared/parity/selection_tiles.json, the same cases as Android.
         suites.append(("selection-tiles", ["Jerreader/Features/Reader/ReaderSelectionTileScript.swift"],
                        "test_selection_tiles"))
+        # One outline per selection (2.5.0): the page script's jerreaderSelectionOutline in
+        # JavaScriptCore and ReaderSelectionOutline.swift against shared/parity/selection_outline.json,
+        # the same cases Android's SelectionOutlineParityTest runs.
+        suites.append(("selection-outline", ["Jerreader/Features/Reader/ReaderSelectionTileScript.swift",
+                                             "Jerreader/Features/Reader/ReaderSelectionOutline.swift"],
+                       "test_selection_outline"))
+        # Whole-page comic translation (2.5.0): the numbered-line request, batching and
+        # streaming parser against shared/parity/page_translation_protocol.json, the same
+        # cases as Android's PageTranslationProtocolParityTest.
+        suites.append(("page-translation-protocol", ["Jerreader/Core/Models/LanguageCode.swift",
+                                                     "Jerreader/Core/Models/ServiceError.swift",
+                                                     "Jerreader/Core/Services/ReadingLens.swift",
+                                                     "Jerreader/Core/Services/ReadingActions.swift",
+                                                     learning + "ReadingCompanion.swift",
+                                                     "Jerreader/Core/Services/MangaPageTranslationProtocol.swift"],
+                       "test_page_translation_protocol"))
+        # Whole-page comic translation (2.5.0): erasing a balloon's text and setting the
+        # translation in its shape, against shared/parity/manga_erase.json and
+        # manga_typeset.json, the same cases as Android's MangaPageRenderParityTest.
+        suites.append(("manga-page-render", ["Jerreader/Features/Reader/MangaPageEraser.swift",
+                                             "Jerreader/Features/Reader/MangaPageTypesetter.swift"],
+                       "test_manga_page_render"))
         sdk = read(["/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-path"], self.env)
         out = ROOT / ".build/SafeHostTests"
         out.mkdir(parents=True, exist_ok=True)

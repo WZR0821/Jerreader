@@ -1,0 +1,122 @@
+{
+  "note": "2.5.0 shelf sections (书籍 / 漫画), per-section import formats and the file-name check. Android: LibraryShelfParityTest (shared androidHostTest). iOS: LibraryShelfParityTests in JerreaderTests/LibraryTests.swift.",
+  "shelfKinds": [
+    { "sourceFormat": "epub", "kind": "books" },
+    { "sourceFormat": "pdf", "kind": "books" },
+    { "sourceFormat": "docx", "kind": "books" },
+    { "sourceFormat": "txt", "kind": "books" },
+    { "sourceFormat": "text", "kind": "books" },
+    { "sourceFormat": "comic", "kind": "comics" },
+    { "sourceFormat": "COMIC", "kind": "comics" },
+    { "sourceFormat": " comic ", "kind": "comics" },
+    { "sourceFormat": "", "kind": "books" },
+    { "sourceFormat": "cbz", "kind": "books" }
+  ],
+  "storage": [
+    { "raw": "books", "kind": "books" },
+    { "raw": "comics", "kind": "comics" },
+    { "raw": null, "kind": "books" },
+    { "raw": "Comics", "kind": "books" },
+    { "raw": "manga", "kind": "books" }
+  ],
+  "copy": {
+    "books": {
+      "title": "书籍",
+      "allItemsTitle": "所有书籍",
+      "allFolderTitle": "全部书籍",
+      "noMatchTitle": "没有匹配的书籍",
+      "importTitle": "导入书籍",
+      "batchTitle": "批量整理书籍",
+      "batchSelectionTitle": "选择书籍",
+      "emptyTitle": "把下一本书放进来",
+      "emptyMessage": "导入 EPUB、PDF、DOCX 或 TXT。"
+    },
+    "comics": {
+      "title": "漫画",
+      "allItemsTitle": "所有漫画",
+      "allFolderTitle": "全部漫画",
+      "noMatchTitle": "没有匹配的漫画",
+      "importTitle": "导入漫画",
+      "batchTitle": "批量整理漫画",
+      "batchSelectionTitle": "选择漫画",
+      "emptyTitle": "把下一本漫画放进来",
+      "emptyMessage": "导入 AZW3、MOBI、CBZ，或一页一张图的 EPUB、PDF。"
+    }
+  },
+  "importChoices": {
+    "books": ["all", "epub", "pdf", "docx", "txt"],
+    "comics": ["all", "epub", "pdf", "azw3", "mobi", "cbz"]
+  },
+  "importsAsComic": [
+    { "shelf": "books", "asComic": false },
+    { "shelf": "comics", "asComic": true }
+  ],
+  "fileChecks": [
+    { "shelf": "comics", "choice": "azw3", "fileName": "ワンピース 1.azw3", "accepted": true },
+    { "shelf": "comics", "choice": "azw3", "fileName": "漫画.AZW3", "accepted": true },
+    { "shelf": "comics", "choice": "azw3", "fileName": "漫画.mobi", "accepted": false, "message": "这不是 AZW3 文件，请重新选择。" },
+    { "shelf": "comics", "choice": "azw3", "fileName": "azw3", "accepted": false, "message": "这不是 AZW3 文件，请重新选择。" },
+    { "shelf": "comics", "choice": "mobi", "fileName": "unknown.bin", "accepted": false, "message": "这不是 MOBI 文件，请重新选择。" },
+    { "shelf": "comics", "choice": "mobi", "fileName": "a.b.mobi", "accepted": true },
+    { "shelf": "comics", "choice": "cbz", "fileName": "pages.cbz", "accepted": true },
+    { "shelf": "comics", "choice": "cbz", "fileName": "pages.zip", "accepted": false, "message": "这不是 CBZ 文件，请重新选择。" },
+    { "shelf": "comics", "choice": "epub", "fileName": "画集.epub", "accepted": true },
+    { "shelf": "comics", "choice": "pdf", "fileName": "scan.Pdf", "accepted": true },
+    { "shelf": "comics", "choice": "all", "fileName": "a.pdf", "accepted": true },
+    { "shelf": "comics", "choice": "all", "fileName": "a.epub", "accepted": true },
+    { "shelf": "comics", "choice": "all", "fileName": "a.mobi", "accepted": true },
+    { "shelf": "comics", "choice": "all", "fileName": "a.cbz", "accepted": true },
+    { "shelf": "comics", "choice": "all", "fileName": "a.docx", "accepted": false, "message": "这不是 EPUB、PDF、AZW3、MOBI 或 CBZ 文件，请重新选择。" },
+    { "shelf": "comics", "choice": "all", "fileName": "no-extension", "accepted": false, "message": "这不是 EPUB、PDF、AZW3、MOBI 或 CBZ 文件，请重新选择。" },
+    { "shelf": "comics", "choice": "all", "fileName": "trailing.", "accepted": false, "message": "这不是 EPUB、PDF、AZW3、MOBI 或 CBZ 文件，请重新选择。" },
+    { "shelf": "books", "choice": "all", "fileName": "notes.txt", "accepted": true },
+    { "shelf": "books", "choice": "all", "fileName": "report.docx", "accepted": true },
+    { "shelf": "books", "choice": "all", "fileName": "manga.azw3", "accepted": false, "message": "这不是 EPUB、PDF、DOCX 或 TXT 文件，请重新选择。" },
+    { "shelf": "books", "choice": "docx", "fileName": "old.doc", "accepted": false, "message": "这不是 DOCX 文件，请重新选择。" },
+    { "shelf": "books", "choice": "txt", "fileName": "README.TXT", "accepted": true },
+    { "shelf": "books", "choice": "txt", "fileName": "plain.text", "accepted": true },
+    { "shelf": "books", "choice": "epub", "fileName": "archive.tar.epub", "accepted": true },
+    { "shelf": "books", "choice": "epub", "fileName": "book.epub.zip", "accepted": false, "message": "这不是 EPUB 文件，请重新选择。" },
+    { "shelf": "books", "choice": "pdf", "fileName": "paper.pdf", "accepted": true }
+  ],
+  "formatKeys": [
+    { "sourceFormat": "epub", "fileName": "a.epub", "key": "epub", "label": "EPUB" },
+    { "sourceFormat": "pdf", "fileName": "a.pdf", "key": "pdf", "label": "PDF" },
+    { "sourceFormat": "docx", "fileName": "a.epub", "key": "docx", "label": "DOCX" },
+    { "sourceFormat": "txt", "fileName": "a.epub", "key": "txt", "label": "TXT" },
+    { "sourceFormat": "text", "fileName": "a.epub", "key": "txt", "label": "TXT" },
+    { "sourceFormat": "comic", "fileName": "a.cbz", "key": "comic-images", "label": "AZW3、MOBI、CBZ、EPUB" },
+    { "sourceFormat": "comic", "fileName": "a.PDF", "key": "comic-pdf", "label": "PDF" },
+    { "sourceFormat": "COMIC", "fileName": "a.pdf", "key": "comic-pdf", "label": "PDF" }
+  ],
+  "formatOptions": [
+    { "keys": ["txt", "epub", "pdf", "epub"], "options": ["epub", "pdf", "txt"] },
+    { "keys": ["docx", "txt"], "options": ["docx", "txt"] },
+    { "keys": ["comic-pdf", "comic-images", "comic-pdf"], "options": ["comic-images", "comic-pdf"] },
+    { "keys": ["epub", "epub"], "options": [] },
+    { "keys": ["comic-images"], "options": [] },
+    { "keys": [], "options": [] }
+  ],
+  "searchHints": [
+    { "shelf": "books", "currentCount": 0, "otherCount": 3, "hint": "漫画里有 3 个结果" },
+    { "shelf": "comics", "currentCount": 0, "otherCount": 1, "hint": "书籍里有 1 个结果" },
+    { "shelf": "books", "currentCount": 2, "otherCount": 3, "hint": null },
+    { "shelf": "comics", "currentCount": 0, "otherCount": 0, "hint": null }
+  ],
+  "importLanding": [
+    { "shelf": "books", "chosenAsComic": false, "fileName": "图片版.epub", "importedSourceFormat": "comic", "landsOn": "comics", "notice": "这本是图片版，已放进漫画" },
+    { "shelf": "books", "chosenAsComic": false, "fileName": "IMAGE.EPUB", "importedSourceFormat": "comic", "landsOn": "comics", "notice": "这本是图片版，已放进漫画" },
+    { "shelf": "books", "chosenAsComic": false, "fileName": "小说.epub", "importedSourceFormat": "epub", "landsOn": "books", "notice": null },
+    { "shelf": "comics", "chosenAsComic": true, "fileName": "画集.epub", "importedSourceFormat": "comic", "landsOn": "comics", "notice": null },
+    { "shelf": "comics", "chosenAsComic": false, "fileName": "收到的.epub", "importedSourceFormat": "epub", "landsOn": "books", "notice": null },
+    { "shelf": "books", "chosenAsComic": false, "fileName": "收到的.azw3", "importedSourceFormat": "comic", "landsOn": "comics", "notice": null },
+    { "shelf": "comics", "chosenAsComic": false, "fileName": "收到的.pdf", "importedSourceFormat": "pdf", "landsOn": "books", "notice": null },
+    { "shelf": "books", "chosenAsComic": false, "fileName": "文档.docx", "importedSourceFormat": "docx", "landsOn": "books", "notice": null }
+  ],
+  "moveNotices": [
+    { "from": "pdf", "to": "comic", "notice": "已移到漫画" },
+    { "from": "comic", "to": "pdf", "notice": "已移到书籍" },
+    { "from": "pdf", "to": "pdf", "notice": null },
+    { "from": "comic", "to": "comic", "notice": null }
+  ]
+}

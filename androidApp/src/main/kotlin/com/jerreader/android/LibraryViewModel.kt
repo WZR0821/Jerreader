@@ -1,9 +1,13 @@
 package com.jerreader.android
 
 import android.net.Uri
+import com.jerreader.android.comic.ComicPageTranslationStore
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.CreationExtras
 import com.jerreader.android.library.ComicRepairPlan
 import com.jerreader.android.library.ComicRepairService
 import com.jerreader.android.library.LibraryBookService
@@ -11,9 +15,16 @@ import com.jerreader.android.library.LibraryImportException
 import com.jerreader.android.library.LibraryImportService
 import com.jerreader.android.data.RoomLibraryRepository
 import com.jerreader.shared.library.LibraryBook
+import com.jerreader.shared.library.LibraryImportChoice
 import com.jerreader.shared.library.LibraryImportOutcome
+import com.jerreader.shared.library.LibraryImportRequest
 import com.jerreader.shared.library.LibraryRepository
+import com.jerreader.shared.library.LibraryShelfKind
+import com.jerreader.shared.library.LibraryShelfPolicy
+import com.jerreader.shared.ui.LibraryShelfLanding
 import com.jerreader.shared.ui.LibraryUiState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,6 +32,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
 
@@ -53,44 +65,175 @@ private data class LibraryOperationState(
     val message: String? = null
 )
 
+/** Where the shelf remembers 书籍 or 漫画 (2.5.0); the app keeps it in its settings. */
+interface LibraryShelfKindStorage {
+    fun load(): LibraryShelfKind
+    fun save(kind: LibraryShelfKind)
+
+    /** For hosts without settings: remembered while the shelf lives. */
+    class InMemory(private var kind: LibraryShelfKind = LibraryShelfKind.BOOKS) : LibraryShelfKindStorage {
+        override fun load(): LibraryShelfKind = kind
+        override fun save(kind: LibraryShelfKind) {
+            this.kind = kind
+        }
+    }
+}
+
+/** The section on show and, once an import or 按漫画阅读 moved the shelf, where to. */
+private data class LibraryShelfState(
+    val kind: LibraryShelfKind,
+    val landing: LibraryShelfLanding? = null
+)
+
 class LibraryViewModel(
     private val repository: LibraryRepository,
     private val importService: LibraryImportService,
     private val bookService: LibraryBookService,
-    private val comicRepair: ComicRepairService? = null
+    private val comicRepair: ComicRepairService? = null,
+    private val shelfStorage: LibraryShelfKindStorage = LibraryShelfKindStorage.InMemory(),
+    /** 整页翻译's kept translations (2.5.0): a regenerated comic's are forgotten. */
+    private val comicPageTranslations: ComicPageTranslationStore? = null,
+    /** What must outlive the system ending the app while a picker is open. */
+    private val savedState: SavedStateHandle = SavedStateHandle()
 ) : ViewModel() {
     private val operation = MutableStateFlow(LibraryOperationState())
+    private val shelf = MutableStateFlow(LibraryShelfState(shelfStorage.load()))
     private val promptState = MutableStateFlow<LibraryPrompt?>(null)
     /** The dialog the shelf shows (2.2.2); null for none. */
     val prompt: StateFlow<LibraryPrompt?> = promptState.asStateFlow()
     private val eventChannel = Channel<LibraryEvent>(capacity = Channel.BUFFERED)
     val events = eventChannel.receiveAsFlow()
 
-    val uiState = combine(repository.observeBooks(), operation) { books, operationState ->
+    /** What an import has to say once the reader it opened closes (2.5.0). */
+    private var noticeAfterReader: String? = null
+    /** A reader was started over the shelf and has not come back yet. */
+    private var isReaderOpen = false
+    /**
+     * Numbers each landing. Kept in the saved state: the shelf remembers the
+     * last one it handled across the app being ended, so a count starting
+     * again at 1 would be taken for one already handled.
+     */
+    private var landingCount: Long
+        get() = savedState.get<Long>(KEY_LANDING_COUNT) ?: 0L
+        set(value) {
+            savedState[KEY_LANDING_COUNT] = value
+        }
+    /** The last 编辑书籍 save, which 按漫画阅读's notice waits for. */
+    private var bookUpdateJob: Job? = null
+
+    val uiState = combine(repository.observeBooks(), operation, shelf) { books, operationState, shelfState ->
         LibraryUiState(
             books = books,
             isLoading = false,
             isImporting = operationState.isImporting,
-            message = operationState.message
+            message = operationState.message,
+            shelfKind = shelfState.kind,
+            shelfLanding = shelfState.landing
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = LibraryUiState()
+        initialValue = LibraryUiState(shelfKind = shelf.value.kind)
     )
+
+    /** 书籍 or 漫画 chosen on the shelf (2.5.0); remembered between launches. */
+    fun selectShelf(kind: LibraryShelfKind) {
+        if (shelf.value.kind == kind) return
+        shelf.value = shelf.value.copy(kind = kind)
+        shelfStorage.save(kind)
+    }
+
+    /**
+     * Moves the shelf to [kind] with that section's folder and format filters
+     * cleared, so the book that took it there shows (2.5.0).
+     */
+    private fun landOn(kind: LibraryShelfKind) {
+        landingCount += 1
+        shelf.value = LibraryShelfState(kind, LibraryShelfLanding(kind, landingCount))
+        shelfStorage.save(kind)
+    }
+
+    /** The reader was started over the shelf (2.5.0). */
+    fun readerOpened() {
+        isReaderOpen = true
+    }
+
+    /** The shelf is on screen again: an import's notice waits for this (2.5.0). */
+    fun shelfResumed() {
+        if (!isReaderOpen) return
+        isReaderOpen = false
+        val notice = noticeAfterReader ?: return
+        noticeAfterReader = null
+        operation.value = operation.value.copy(message = notice)
+    }
 
     fun importEpub(source: Uri) = importPublication(source)
 
+    /** "+" opened the file picker for [request] (2.5.0): kept until the pick comes back, through a turn of the phone or the app being ended. */
+    fun beginPendingImport(request: LibraryImportRequest) {
+        savedState[KEY_PENDING_SHELF] = request.shelf.storageValue
+        savedState[KEY_PENDING_CHOICE] = request.choice.id
+    }
+
+    /** The section and format the pick that came back was started for, once; null when none was kept. */
+    fun takePendingImport(): LibraryImportRequest? {
+        val shelfValue = savedState.remove<String>(KEY_PENDING_SHELF)
+        val choiceId = savedState.remove<String>(KEY_PENDING_CHOICE)
+        val shelfKind = LibraryShelfKind.entries.firstOrNull { it.storageValue == shelfValue } ?: return null
+        val choice = choiceId?.let(LibraryImportChoice::fromId) ?: return null
+        return LibraryImportRequest(shelfKind, choice)
+    }
+
     /**
-     * @param asComic 漫画 was chosen in the import sheet (2.2.0).
-     * @param keepsOriginalLayout 用原版打开 (2.2.2): the EPUB as it is.
+     * A file picked after "+" (2.5.0). Its name must fit the format chosen in
+     * the import sheet: the picker can only let AZW3 and MOBI through as any
+     * binary data. On 漫画 an EPUB or PDF is read as a comic.
      */
-    fun importPublication(source: Uri, asComic: Boolean = false, keepsOriginalLayout: Boolean = false) {
+    fun importPicked(source: Uri, request: LibraryImportRequest) {
+        if (operation.value.isImporting) return
+        viewModelScope.launch {
+            val name = runCatching { importService.displayName(source) }.getOrNull()
+            if (name != null && !LibraryShelfPolicy.accepts(request.choice, request.shelf, name)) {
+                operation.value = LibraryOperationState(
+                    message = LibraryShelfPolicy.wrongFileMessage(request.choice, request.shelf)
+                )
+                return@launch
+            }
+            importPublication(source, asComic = request.asComic, shelfAtImport = request.shelf)
+        }
+    }
+
+    /**
+     * @param asComic 漫画 was chosen in the import sheet (2.2.0); 2.5.0: "+"
+     *   was pressed on 漫画.
+     * @param keepsOriginalLayout 用原版打开 (2.2.2): the EPUB as it is.
+     * @param shelfAtImport the section "+" was pressed on, or the one on show
+     *   for a file handed over by another app (2.5.0).
+     */
+    fun importPublication(
+        source: Uri,
+        asComic: Boolean = false,
+        keepsOriginalLayout: Boolean = false,
+        shelfAtImport: LibraryShelfKind = shelf.value.kind
+    ) {
         if (operation.value.isImporting) return
         viewModelScope.launch {
             operation.value = LibraryOperationState(isImporting = true)
             runCatching { importService.importPublication(source, asComic, keepsOriginalLayout) }
                 .onSuccess { outcome ->
+                    // The shelf follows the book to its section (2.5.0); an
+                    // EPUB imported on 书籍 that turned out to be pictures
+                    // says so once the reader it opens closes.
+                    landOn(LibraryShelfKind.of(outcome.book.sourceFormat))
+                    noticeAfterReader = (outcome as? LibraryImportOutcome.Imported)?.let { imported ->
+                        val sourceName = runCatching { importService.displayName(source) }.getOrDefault("")
+                        LibraryShelfPolicy.importNotice(
+                            shelfAtImport = shelfAtImport,
+                            chosenAsComic = asComic && !keepsOriginalLayout,
+                            sourceFileName = sourceName,
+                            importedSourceFormat = imported.book.sourceFormat
+                        )
+                    }
                     operation.value = LibraryOperationState(
                         message = when (outcome) {
                             is LibraryImportOutcome.Imported -> "《${outcome.book.title}》已导入。"
@@ -147,6 +290,11 @@ class LibraryViewModel(
             operation.value = LibraryOperationState(isImporting = true)
             runCatching { service.apply(prompt.plan) }
                 .onSuccess { result ->
+                    // The new copy's pages are other pictures: what 整页翻译
+                    // kept for the old ones is only stale space (2.5.0).
+                    comicPageTranslations?.let { store ->
+                        withContext(Dispatchers.IO) { runCatching { store.removeBook(prompt.plan.bookId) } }
+                    }
                     operation.value = LibraryOperationState()
                     promptState.value = LibraryPrompt.Notice("已重新生成", result.message)
                 }
@@ -210,7 +358,7 @@ class LibraryViewModel(
         series: String,
         tags: List<String>
     ) {
-        viewModelScope.launch {
+        bookUpdateJob = viewModelScope.launch {
             runCatching {
                 repository.updateOrganization(
                     id = bookId,
@@ -231,9 +379,21 @@ class LibraryViewModel(
         }
     }
 
+    /**
+     * 按漫画阅读 for a PDF. Only the record changes; the file stays as it is.
+     * Moving the book to the other section says so, after 书籍信息已更新 from
+     * the same save (2.5.0).
+     */
     fun updateSourceFormat(bookId: String, sourceFormat: String) {
+        val bookUpdate = bookUpdateJob
         viewModelScope.launch {
+            bookUpdate?.join()
+            val before = runCatching { repository.book(bookId)?.sourceFormat }.getOrNull()
             runCatching { repository.updateSourceFormat(bookId, sourceFormat) }
+                .onSuccess {
+                    val notice = before?.let { LibraryShelfPolicy.moveNotice(it, sourceFormat) }
+                    if (notice != null) operation.value = LibraryOperationState(message = notice)
+                }
         }
     }
 
@@ -295,15 +455,36 @@ class LibraryViewModel(
     }
 
     companion object {
+        private const val KEY_LANDING_COUNT = "library.landingCount"
+        private const val KEY_PENDING_SHELF = "library.pendingImport.shelf"
+        private const val KEY_PENDING_CHOICE = "library.pendingImport.choice"
+
         fun factory(
             repository: LibraryRepository,
             importService: LibraryImportService,
             bookService: LibraryBookService,
-            comicRepair: ComicRepairService? = null
+            comicRepair: ComicRepairService? = null,
+            shelfStorage: LibraryShelfKindStorage = LibraryShelfKindStorage.InMemory(),
+            comicPageTranslations: ComicPageTranslationStore? = null
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                LibraryViewModel(repository, importService, bookService, comicRepair) as T
+                LibraryViewModel(repository, importService, bookService, comicRepair, shelfStorage, comicPageTranslations) as T
+
+            /** With the activity's saved state, so a pick in progress survives the app being ended. */
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T {
+                val savedState = runCatching { extras.createSavedStateHandle() }.getOrElse { SavedStateHandle() }
+                return LibraryViewModel(
+                    repository,
+                    importService,
+                    bookService,
+                    comicRepair,
+                    shelfStorage,
+                    comicPageTranslations,
+                    savedState
+                ) as T
+            }
         }
     }
 }

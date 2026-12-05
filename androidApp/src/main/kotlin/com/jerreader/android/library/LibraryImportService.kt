@@ -31,6 +31,15 @@ class LibraryImportService(
     suspend fun importEpub(source: Uri): LibraryImportOutcome = importPublication(source)
 
     /**
+     * The picked file's name as the import will read it (2.5.0): the shelf
+     * checks it against the format chosen in the import sheet before
+     * anything is copied. Only asks the provider; the file is not opened.
+     */
+    suspend fun displayName(source: Uri): String = withContext(Dispatchers.IO) {
+        store.resolvedDisplayName(source)
+    }
+
+    /**
      * @param asComic 漫画 was chosen in the import sheet: a PDF is read as a
      *   comic, an EPUB becomes one page per picture when its layout allows it
      *   and is otherwise refused with [LibraryImportException.ComicLayoutUnsupported].
@@ -222,7 +231,7 @@ sealed class LibraryImportException(message: String) : Exception(message) {
     data object RestrictedPublication : LibraryImportException("该出版物受保护，Jerreader 不会尝试绕过 DRM。")
     data object UnsupportedFormat : LibraryImportException("仅支持 EPUB、PDF、DOCX、TXT，以及 AZW3、MOBI、CBZ 漫画。")
     // 2.2.0 comics, in iOS `BookImportError`'s words.
-    data object NotImageComic : LibraryImportException("这本 EPUB 不是一页一张图的漫画。文字书请选“EPUB”导入。")
+    data object NotImageComic : LibraryImportException("这本 EPUB 的页面是文字，不是一页一张图的漫画。文字书请切到“书籍”再导入。")
     data object TextMobiUnsupported : LibraryImportException("这本 AZW3/MOBI 是文字书。Jerreader 目前只把 AZW3/MOBI 当漫画导入；文字书请先转换成 EPUB。")
     data object InvalidComic : LibraryImportException("这本漫画无法读取，文件可能已经损坏或里面没有图片。")
     data object FileTooLarge : LibraryImportException("文件过大。当前上限为 TXT 20 MB、DOCX 100 MB、EPUB/PDF 300 MB、漫画 600 MB。")
