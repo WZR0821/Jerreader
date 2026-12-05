@@ -63,7 +63,12 @@ val LibraryImportChoice.icon: JerreaderIcon
         LibraryImportChoice.TXT -> JerreaderIcon.DOC_PLAIN
         LibraryImportChoice.AZW3, LibraryImportChoice.MOBI -> JerreaderIcon.BOOK_CLOSED
         LibraryImportChoice.CBZ -> JerreaderIcon.PHOTO_FILLED
+        LibraryImportChoice.SCREENSHOTS -> JerreaderIcon.PHOTO
     }
+
+/** The note under the transfer methods for 截图／图片 (2.6.0); iOS shows the same. */
+const val SCREENSHOT_IMPORT_FOOTNOTE =
+    "截图会按截图时间排好，自动裁掉状态栏、工具栏和黑边，跳过完全相同的图，黑屏的图（可能是禁止截图的 App）默认不收。确认后才生成漫画，之后还可以继续加到同一本。"
 
 /**
  * The MIME types handed to the system document picker for [this] format on
@@ -75,7 +80,7 @@ val LibraryImportChoice.icon: JerreaderIcon
  */
 fun LibraryImportChoice.mimeTypes(shelf: LibraryShelfKind): List<String> = when (this) {
     LibraryImportChoice.ALL -> LibraryShelfPolicy.importChoices(shelf)
-        .filter { it != LibraryImportChoice.ALL }
+        .filter { it.isInAll }
         .flatMap { it.mimeTypes(shelf) }
         .distinct()
     LibraryImportChoice.EPUB -> listOf("application/epub+zip")
@@ -85,6 +90,7 @@ fun LibraryImportChoice.mimeTypes(shelf: LibraryShelfKind): List<String> = when 
     LibraryImportChoice.AZW3 -> listOf("application/vnd.amazon.mobi8-ebook", "application/octet-stream")
     LibraryImportChoice.MOBI -> listOf("application/x-mobipocket-ebook", "application/octet-stream")
     LibraryImportChoice.CBZ -> listOf("application/vnd.comicbook+zip", "application/x-cbz", "application/zip")
+    LibraryImportChoice.SCREENSHOTS -> listOf("image/*")
 }
 
 private fun LibraryImportChoice.filePickerTitle(shelf: LibraryShelfKind): String = when (this) {
@@ -101,6 +107,7 @@ private fun LibraryImportChoice.filePickerDescription(shelf: LibraryShelfKind): 
 }
 
 private fun LibraryImportChoice.accessibilityTitle(shelf: LibraryShelfKind): String = when {
+    this == LibraryImportChoice.SCREENSHOTS -> "截图或图片"
     this != LibraryImportChoice.ALL -> "$title 文件"
     shelf == LibraryShelfKind.BOOKS -> "支持的全部格式"
     else -> "支持的全部漫画格式"
@@ -119,7 +126,12 @@ fun BookImportOptionsSheet(
     isImporting: Boolean,
     onDismiss: () -> Unit,
     /** The picker's types and what was asked for: the section and the format. */
-    onChooseFile: (mimeTypes: List<String>, request: LibraryImportRequest) -> Unit
+    onChooseFile: (mimeTypes: List<String>, request: LibraryImportRequest) -> Unit,
+    /**
+     * 截图／图片 (2.6.0): the system photo picker, several pictures at once.
+     * Null hides that card (Files is still offered).
+     */
+    onChoosePhotos: ((LibraryImportRequest) -> Unit)? = null
 ) {
     val colors = LocalJerreaderColors.current
     val choices = LibraryShelfPolicy.importChoices(shelf)
@@ -187,28 +199,50 @@ fun BookImportOptionsSheet(
                     }
                 }
 
-                TransferMethodCard(
-                    title = "选择${selected.filePickerTitle(shelf)}",
-                    description = "从系统“文件”、下载目录、云盘或外接存储中选择。Jerreader只读取并复制一份到本地，不会改动或写回原文件；当前只能选${selected.filePickerDescription(shelf)}，其他格式会变灰。",
-                    icon = JerreaderIcon.FOLDER,
-                    showsDisclosure = true,
-                    enabled = !isImporting,
-                    onClick = { onChooseFile(selected.mimeTypes(shelf), LibraryImportRequest(shelf, selected)) }
-                )
-                TransferMethodCard(
-                    title = "其他 App 与分享",
-                    description = "在微信、浏览器、邮件或文件管理器收到支持的文档后，选择“用其他应用打开”或“分享”，再选Jerreader即可导入。",
-                    icon = JerreaderIcon.DOWNLOAD
-                )
-                TransferMethodCard(
-                    title = "电脑文件共享",
-                    description = "用 USB 数据线连接电脑并选择“文件传输”，把文档复制到手机存储，然后在上方从系统“文件”里选择它。",
-                    icon = JerreaderIcon.EXTERNAL_DRIVE
-                )
+                if (selected == LibraryImportChoice.SCREENSHOTS) {
+                    // 截图成册 (2.6.0): several pictures, from the photos or Files.
+                    if (onChoosePhotos != null) {
+                        TransferMethodCard(
+                            title = "从相册选择截图",
+                            description = "用系统照片选择器一次选多张，不需要相册权限。Jerreader只读取所选图片，不会改动原图。",
+                            icon = JerreaderIcon.PHOTO_FILLED,
+                            showsDisclosure = true,
+                            enabled = !isImporting,
+                            onClick = { onChoosePhotos(LibraryImportRequest(shelf, selected)) }
+                        )
+                    }
+                    TransferMethodCard(
+                        title = "从文件选择图片",
+                        description = "从系统“文件”、下载目录或云盘里一次选多张 PNG、JPEG 等图片。",
+                        icon = JerreaderIcon.FOLDER,
+                        showsDisclosure = true,
+                        enabled = !isImporting,
+                        onClick = { onChooseFile(selected.mimeTypes(shelf), LibraryImportRequest(shelf, selected)) }
+                    )
+                } else {
+                    TransferMethodCard(
+                        title = "选择${selected.filePickerTitle(shelf)}",
+                        description = "从系统“文件”、下载目录、云盘或外接存储中选择。Jerreader只读取并复制一份到本地，不会改动或写回原文件；当前只能选${selected.filePickerDescription(shelf)}，其他格式会变灰。",
+                        icon = JerreaderIcon.FOLDER,
+                        showsDisclosure = true,
+                        enabled = !isImporting,
+                        onClick = { onChooseFile(selected.mimeTypes(shelf), LibraryImportRequest(shelf, selected)) }
+                    )
+                    TransferMethodCard(
+                        title = "其他 App 与分享",
+                        description = "在微信、浏览器、邮件或文件管理器收到支持的文档后，选择“用其他应用打开”或“分享”，再选Jerreader即可导入。",
+                        icon = JerreaderIcon.DOWNLOAD
+                    )
+                    TransferMethodCard(
+                        title = "电脑文件共享",
+                        description = "用 USB 数据线连接电脑并选择“文件传输”，把文档复制到手机存储，然后在上方从系统“文件”里选择它。",
+                        icon = JerreaderIcon.EXTERNAL_DRIVE
+                    )
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     JerreaderGlyph(JerreaderIcon.INFO, colors.secondaryText, Modifier.padding(top = 1.dp).size(13.dp))
                     Text(
-                        libraryImportFootnote(shelf),
+                        if (selected == LibraryImportChoice.SCREENSHOTS) SCREENSHOT_IMPORT_FOOTNOTE else libraryImportFootnote(shelf),
                         style = MaterialTheme.typography.labelMedium,
                         color = colors.secondaryText
                     )

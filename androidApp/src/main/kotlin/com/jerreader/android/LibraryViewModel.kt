@@ -13,6 +13,7 @@ import com.jerreader.android.library.ComicRepairService
 import com.jerreader.android.library.LibraryBookService
 import com.jerreader.android.library.LibraryImportException
 import com.jerreader.android.library.LibraryImportService
+import com.jerreader.android.library.ScreenshotImportFinish
 import com.jerreader.android.data.RoomLibraryRepository
 import com.jerreader.shared.library.LibraryBook
 import com.jerreader.shared.library.LibraryImportChoice
@@ -253,6 +254,25 @@ class LibraryViewModel(
                         )
                     }
                 }
+        }
+    }
+
+    /**
+     * 截图成册 finished (2.6.0): a new comic lands on 漫画 and opens, as an
+     * import does; pictures added to a comic are said on the shelf.
+     */
+    fun screenshotComicFinished(finish: ScreenshotImportFinish) {
+        viewModelScope.launch {
+            landOn(LibraryShelfKind.COMICS)
+            when (finish) {
+                is ScreenshotImportFinish.Created -> {
+                    operation.value = LibraryOperationState(message = "《${finish.book.title}》已生成。")
+                    eventChannel.send(LibraryEvent.OpenBook(finish.book.id))
+                }
+                is ScreenshotImportFinish.Appended -> {
+                    operation.value = LibraryOperationState(message = finish.result.message)
+                }
+            }
         }
     }
 

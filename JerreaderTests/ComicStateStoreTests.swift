@@ -5,7 +5,7 @@ import SwiftData
 import XCTest
 @testable import Jerreader
 
-/// 2.2.2: a comic's 改字, 这不是字 and direction count only once they are on
+/// 2.2.2: a comic's 原文修订 (改字 before 2.6.0), 这不是字 and direction count only once they are on
 /// disk, survive failed saves and unreadable files, and travel in backups.
 @MainActor
 final class ComicStateStoreTests: XCTestCase {
@@ -40,7 +40,7 @@ final class ComicStateStoreTests: XCTestCase {
         let retried = editor.retry()
         XCTAssertTrue(retried.isSaved)
         XCTAssertEqual(retried.applied, [.correct(page: 2, bounds: ComicUnitRect(balloon), text: "こんにちは")])
-        XCTAssertEqual(retried.notice, .correctionSaved)
+        XCTAssertEqual(retried.notice, .correctionSaved(undoable: true))
         let again = editor.retry()
         XCTAssertTrue(again.isSaved)
         XCTAssertTrue(again.applied.isEmpty)
@@ -88,7 +88,7 @@ final class ComicStateStoreTests: XCTestCase {
         defer { remove(root) }
         let bookID = UUID()
         let editor = ComicStateEditor(bookID: bookID, store: ComicBookStateStore(rootDirectoryURL: root))
-        XCTAssertEqual(editor.correct(page: 0, bounds: balloon, recognized: "ねこ", text: "猫").notice, .correctionSaved)
+        XCTAssertEqual(editor.correct(page: 0, bounds: balloon, recognized: "ねこ", text: "猫").notice, .correctionSaved(undoable: true))
         let jittered = CGRect(x: 0.205, y: 0.305, width: 0.148, height: 0.198)
         XCTAssertTrue(editor.correct(page: 0, bounds: jittered, recognized: "猫", text: "ネコ").isSaved)
 
@@ -153,6 +153,102 @@ final class ComicStateStoreTests: XCTestCase {
         XCTAssertTrue(repeated.isSaved)
         XCTAssertNil(repeated.notice?.action)
         XCTAssertEqual(store.state(for: bookID).notText["6"]?.count, 1)
+    }
+
+    // MARK: 撤销 of a 原文修订 (2.6.0)
+
+    func testUndoTakesAFirstRevisionBackToTheReadingOffThePage() throws {
+        let root = try makeRoot()
+        defer { remove(root) }
+        let bookID = UUID()
+        let store = ComicBookStateStore(rootDirectoryURL: root)
+        let editor = ComicStateEditor(bookID: bookID, store: store)
+        let made = editor.correct(page: 2, bounds: balloon, recognized: "こんにちわ", text: "こんにちは")
+        XCTAssertEqual(made.notice, .correctionSaved(undoable: true))
+        XCTAssertEqual(made.notice?.message, "已记住原文修订")
+        XCTAssertEqual(made.notice?.action?.title, "撤销")
+        XCTAssertEqual(editor.undoableCorrection?.restoredText, "こんにちわ")
+
+        let undone = try XCTUnwrap(editor.undoLastEdit())
+        XCTAssertTrue(undone.isSaved)
+        XCTAssertEqual(undone.notice, .correctionUndone)
+        // The page reads and translates what was read off it again.
+        XCTAssertEqual(undone.applied, [.correct(page: 2, bounds: ComicUnitRect(balloon), text: "こんにちわ")])
+        XCTAssertNil(editor.undoableCorrection)
+        XCTAssertNil(editor.undoLastEdit(), "Only one step back")
+
+        let state = reopened(root, bookID)
+        XCTAssertNil(state.correction(page: 2, bounds: balloon))
+        XCTAssertNil(state.corrections["2"], "Nothing of the revision is left")
+        XCTAssertFalse(state.hasLearnedChanges)
+    }
+
+    func testUndoOfARevisionOfARevisedBlockPutsTheEarlierRevisionBack() throws {
+        let root = try makeRoot()
+        defer { remove(root) }
+        let bookID = UUID()
+        let store = ComicBookStateStore(rootDirectoryURL: root)
+        let editor = ComicStateEditor(bookID: bookID, store: store)
+        XCTAssertTrue(editor.correct(page: 0, bounds: balloon, recognized: "ねこ", text: "猫").isSaved)
+        let earlier = try XCTUnwrap(store.state(for: bookID).corrections["0"]?.first)
+        let jittered = CGRect(x: 0.205, y: 0.305, width: 0.148, height: 0.198)
+        XCTAssertTrue(editor.correct(page: 0, bounds: jittered, recognized: "猫", text: "ネコ").isSaved)
+        XCTAssertEqual(editor.undoableCorrection?.restoredText, "猫")
+
+        let undone = try XCTUnwrap(editor.undoLastNotText(), "撤销 on the notice goes through the 2.2.2 name too")
+        XCTAssertEqual(undone.notice, .correctionUndone)
+        XCTAssertEqual(undone.applied, [.correct(page: 0, bounds: ComicUnitRect(jittered), text: "猫")])
+        let state = reopened(root, bookID)
+        XCTAssertEqual(state.corrections["0"], [earlier], "The earlier revision is back as it was kept")
+        XCTAssertEqual(state.correction(page: 0, bounds: balloon), "猫")
+    }
+
+    func testOnlyTheLastEditIsUndoableAndAFailedUndoWaitsForRetry() throws {
+        let root = try makeRoot()
+        defer { remove(root) }
+        let files = FaultyComicStateFileSystem()
+        let store = ComicBookStateStore(rootDirectoryURL: root, fileSystem: files)
+        let bookID = UUID()
+        let editor = ComicStateEditor(bookID: bookID, store: store)
+
+        XCTAssertTrue(editor.correct(page: 1, bounds: balloon, recognized: "a", text: "甲").isSaved)
+        let marked = editor.markNotText(page: 1, bounds: caption)
+        XCTAssertEqual(marked.notice, .notTextSaved(undoable: true))
+        XCTAssertNil(editor.undoableCorrection, "A later mark is what 撤销 takes back")
+        XCTAssertTrue(editor.correct(page: 3, bounds: balloon, recognized: "b", text: "乙").isSaved)
+        XCTAssertNil(editor.undoableMark, "A later revision is what 撤销 takes back")
+
+        files.failReplacements = 1
+        let failedUndo = try XCTUnwrap(editor.undoLastEdit())
+        XCTAssertEqual(failedUndo.notice, .undoFailed)
+        XCTAssertTrue(failedUndo.applied.isEmpty)
+        XCTAssertEqual(store.state(for: bookID).correction(page: 3, bounds: balloon), "乙")
+
+        let retried = editor.retry()
+        XCTAssertEqual(retried.notice, .correctionUndone)
+        XCTAssertEqual(retried.applied, [.correct(page: 3, bounds: ComicUnitRect(balloon), text: "b")])
+        XCTAssertTrue(editor.retry().applied.isEmpty, "Retrying again changes nothing more")
+
+        let state = reopened(root, bookID)
+        XCTAssertNil(state.correction(page: 3, bounds: balloon))
+        XCTAssertEqual(state.correction(page: 1, bounds: balloon), "甲", "Earlier revisions stay")
+        XCTAssertTrue(state.isNotText(page: 1, bounds: caption))
+    }
+
+    func testRevertingTwiceIsTheSameAsOnce() {
+        let made = ComicBookState.Correction(
+            bounds: ComicUnitRect(balloon), text: "猫", recognized: "ねこ", updatedAtMillis: 2
+        )
+        let earlier = ComicBookState.Correction(
+            bounds: ComicUnitRect(balloon), text: "ネコ", recognized: "ねこ", updatedAtMillis: 1
+        )
+        let state = ComicBookState(corrections: ["0": [made]])
+        let edit = ComicStateEdit.revertCorrection(page: 0, made: made, restoring: [earlier])
+        let once = state.applying(edit)
+        XCTAssertEqual(once.corrections["0"], [earlier])
+        XCTAssertEqual(once.applying(edit), once)
+        XCTAssertFalse(once.keeps(made, page: 0))
+        XCTAssertTrue(once.keeps(earlier, page: 0))
     }
 
     // MARK: Unreadable files
@@ -273,7 +369,7 @@ final class ComicStateStoreTests: XCTestCase {
         XCTAssertTrue(store.recoveryCopies(for: bookID).isEmpty)
         let state = reopened(root, bookID)
         XCTAssertFalse(state.hasLearnedChanges)
-        XCTAssertEqual(state.directionOverride, .leftToRight, "Reset clears 改字 and 误标, not the direction")
+        XCTAssertEqual(state.directionOverride, .leftToRight, "Reset clears 原文修订 and 误标, not the direction")
     }
 
     // MARK: Geometry that moved

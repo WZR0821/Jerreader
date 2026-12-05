@@ -163,7 +163,10 @@
         }
       ],
       "enclosedCount": 1,
-      "restackedWidthAtLeast": 100
+      "restackedWidthAtLeast": 100,
+      "pageBlocks": [
+        "enclosed"
+      ]
     },
     {
       "name": "a face is background, not a balloon",
@@ -206,7 +209,8 @@
           }
         }
       ],
-      "enclosedCount": 0
+      "enclosedCount": 0,
+      "pageBlocks": []
     },
     {
       "name": "free lettering grows from the glyph under the finger; screentone stays out",
@@ -277,7 +281,10 @@
           }
         }
       ],
-      "enclosedCount": 0
+      "enclosedCount": 0,
+      "pageBlocks": [
+        "freeText"
+      ]
     },
     {
       "name": "white lettering on black is read on the inverted page",
@@ -340,7 +347,8 @@
           }
         }
       ],
-      "enclosedCount": 0
+      "enclosedCount": 0,
+      "pageBlocks": []
     },
     {
       "name": "horizontal caption box with a reading above the row",
@@ -438,7 +446,10 @@
           }
         }
       ],
-      "enclosedCount": 1
+      "enclosedCount": 1,
+      "pageBlocks": [
+        "enclosed"
+      ]
     },
     {
       "name": "english vertical oval balloon stays horizontal",
@@ -543,7 +554,10 @@
           }
         }
       ],
-      "enclosedCount": 1
+      "enclosedCount": 1,
+      "pageBlocks": [
+        "enclosed"
+      ]
     },
     {
       "name": "large close-up balloon over 10 percent of the page",
@@ -652,7 +666,10 @@
           }
         }
       ],
-      "enclosedCount": 1
+      "enclosedCount": 1,
+      "pageBlocks": [
+        "enclosed"
+      ]
     },
     {
       "name": "slightly open balloon closes on tap",
@@ -769,7 +786,10 @@
           }
         }
       ],
-      "enclosedCount": 0
+      "enclosedCount": 0,
+      "pageBlocks": [
+        "freeText"
+      ]
     },
     {
       "name": "concave background cavity and tiny-dot cavity are rejected",
@@ -911,7 +931,10 @@
           }
         }
       ],
-      "enclosedCount": 0
+      "enclosedCount": 0,
+      "pageBlocks": [
+        "freeText"
+      ]
     },
     {
       "name": "bold black lettering on white does not invert on stroke tap",
@@ -966,7 +989,8 @@
           }
         }
       ],
-      "enclosedCount": 0
+      "enclosedCount": 0,
+      "pageBlocks": []
     },
     {
       "name": "free text joins across a full-width space but stops at a panel border",
@@ -1038,7 +1062,10 @@
           }
         }
       ],
-      "enclosedCount": 0
+      "enclosedCount": 0,
+      "pageBlocks": [
+        "freeText"
+      ]
     },
     {
       "name": "restacked vertical aligns small kana low, keeps digit 1 upright, and preserves tall glyphs",
@@ -1200,6 +1227,9 @@
       ],
       "cellsRotated": [
         3
+      ],
+      "pageBlocks": [
+        "enclosed"
       ]
     },
     {
@@ -1448,7 +1478,10 @@
           }
         }
       ],
-      "enclosedCount": 1
+      "enclosedCount": 1,
+      "pageBlocks": [
+        "enclosed"
+      ]
     },
     {
       "name": "low-contrast vintage gray scan finds balloon and dark ink",
@@ -1552,7 +1585,10 @@
           }
         }
       ],
-      "enclosedCount": 1
+      "enclosedCount": 1,
+      "pageBlocks": [
+        "enclosed"
+      ]
     },
     {
       "name": "coloured narration box stretches locally on tap",
@@ -1700,7 +1736,8 @@
           }
         }
       ],
-      "enclosedCount": 0
+      "enclosedCount": 0,
+      "pageBlocks": []
     },
     {
       "name": "free text stops at thin balloon outline instead of leaking across",
@@ -1785,7 +1822,11 @@
           }
         }
       ],
-      "enclosedCount": 0
+      "enclosedCount": 0,
+      "pageBlocks": [
+        "freeText",
+        "freeText"
+      ]
     },
     {
       "name": "free text on paper stops at a band of coloured background between two white patches (2.2.3)",
@@ -1951,7 +1992,10 @@
           }
         }
       ],
-      "enclosedCount": 0
+      "enclosedCount": 0,
+      "pageBlocks": [
+        "freeText"
+      ]
     },
     {
       "name": "english lettering is measured by its height, so two words a line and more apart stay apart (2.2.3)",
@@ -1996,7 +2040,8 @@
           }
         }
       ],
-      "enclosedCount": 0
+      "enclosedCount": 0,
+      "pageBlocks": []
     },
     {
       "name": "one outlined area holding two texts far apart splits into two balloons (2.2.3)",
@@ -2193,7 +2238,11 @@
           }
         }
       ],
-      "enclosedCount": 2
+      "enclosedCount": 2,
+      "pageBlocks": [
+        "enclosed",
+        "enclosed"
+      ]
     },
     {
       "name": "a dragged box over a coloured caption stretches it locally and finds its lettering (2.2.3)",
@@ -2378,7 +2427,8 @@
           }
         }
       ],
-      "enclosedCount": 0
+      "enclosedCount": 0,
+      "pageBlocks": []
     },
     {
       "name": "english balloon lines split into words for selection; columns stay whole (2.2.3)",
@@ -2512,7 +2562,10 @@
           }
         }
       ],
-      "enclosedCount": 1
+      "enclosedCount": 1,
+      "pageBlocks": [
+        "enclosed"
+      ]
     },
     {
       "name": "vertical marks keep their own cells: an ellipsis whole, a long vowel, a turned colon, a middle dot, a wave dash and a two-em dash turned, the stroke of ！ not (2.5.0)",
@@ -2784,6 +2837,9 @@
         5,
         11,
         13
+      ],
+      "pageBlocks": [
+        "enclosed"
       ]
     },
     {
@@ -2902,7 +2958,10 @@
         "glyph",
         "glyph"
       ],
-      "cellsRotated": []
+      "cellsRotated": [],
+      "pageBlocks": [
+        "enclosed"
+      ]
     },
     {
       "name": "two hairline bars end to end are one two-em dash; two thicker long-vowel bars stay two (2.5.0)",
@@ -3016,6 +3075,9 @@
         2,
         4,
         5
+      ],
+      "pageBlocks": [
+        "enclosed"
       ]
     },
     {
@@ -3137,7 +3199,10 @@
           }
         }
       ],
-      "enclosedCount": 1
+      "enclosedCount": 1,
+      "pageBlocks": [
+        "enclosed"
+      ]
     },
     {
       "name": "？？ set side by side is one character: its dots under the hooks are not a turned colon (2.5.0 review)",
@@ -3257,7 +3322,10 @@
         "glyph",
         "glyph"
       ],
-      "cellsRotated": []
+      "cellsRotated": [],
+      "pageBlocks": [
+        "enclosed"
+      ]
     },
     {
       "name": "a speck more than two glyphs off a column, or beside it past its ends, joins no line and does not stretch it (2.5.0 review)",
@@ -3394,7 +3462,328 @@
           }
         }
       ],
-      "enclosedCount": 1
+      "enclosedCount": 1,
+      "pageBlocks": [
+        "enclosed"
+      ]
+    },
+    {
+      "name": "2.6.0 page detection: two columns of free narration set wider apart than a tap joins are one block",
+      "width": 400,
+      "height": 400,
+      "background": 255,
+      "shapes": [
+        {
+          "kind": "frame",
+          "x": 250,
+          "y": 60,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 250,
+          "y": 78,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 250,
+          "y": 96,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 250,
+          "y": 114,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 250,
+          "y": 132,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 224,
+          "y": 60,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 224,
+          "y": 78,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 224,
+          "y": 96,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 224,
+          "y": 114,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        }
+      ],
+      "taps": [],
+      "enclosedCount": 0,
+      "pageBlocks": [
+        "freeText"
+      ],
+      "pageBlockBounds": [
+        [
+          224,
+          60,
+          263,
+          145
+        ]
+      ]
+    },
+    {
+      "name": "2.6.0 page detection: long strokes, specks and an empty ring on paper are no block",
+      "width": 400,
+      "height": 400,
+      "background": 255,
+      "shapes": [
+        {
+          "kind": "rect",
+          "x": 40,
+          "y": 40,
+          "w": 200,
+          "h": 3,
+          "value": 0
+        },
+        {
+          "kind": "rect",
+          "x": 60,
+          "y": 100,
+          "w": 3,
+          "h": 150,
+          "value": 0
+        },
+        {
+          "kind": "rect",
+          "x": 200,
+          "y": 200,
+          "w": 3,
+          "h": 3,
+          "value": 0
+        },
+        {
+          "kind": "rect",
+          "x": 220,
+          "y": 210,
+          "w": 4,
+          "h": 4,
+          "value": 0
+        },
+        {
+          "kind": "ellipseRing",
+          "cx": 300,
+          "cy": 300,
+          "rx": 40,
+          "ry": 30,
+          "thickness": 3,
+          "value": 0
+        }
+      ],
+      "taps": [],
+      "enclosedCount": 0,
+      "pageBlocks": []
+    },
+    {
+      "name": "2.6.0 margin: a small note column outside the panels and near the page edge is furniture; the body columns inside are not",
+      "width": 400,
+      "height": 400,
+      "background": 255,
+      "shapes": [
+        {
+          "kind": "frame",
+          "x": 60,
+          "y": 60,
+          "w": 280,
+          "h": 280,
+          "thickness": 3,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 250,
+          "y": 90,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 250,
+          "y": 108,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 250,
+          "y": 126,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 250,
+          "y": 144,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 250,
+          "y": 162,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 150,
+          "y": 90,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 150,
+          "y": 108,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 150,
+          "y": 126,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 150,
+          "y": 144,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 150,
+          "y": 162,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 20,
+          "y": 120,
+          "w": 8,
+          "h": 8,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 20,
+          "y": 131,
+          "w": 8,
+          "h": 8,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 20,
+          "y": 142,
+          "w": 8,
+          "h": 8,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 20,
+          "y": 153,
+          "w": 8,
+          "h": 8,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 20,
+          "y": 164,
+          "w": 8,
+          "h": 8,
+          "thickness": 2,
+          "value": 0
+        }
+      ],
+      "taps": [],
+      "enclosedCount": 0,
+      "pageBlocks": [
+        "freeText",
+        "freeText",
+        "freeText"
+      ],
+      "pageMargin": [
+        false,
+        false,
+        true
+      ]
     }
   ],
   "tidy": [
@@ -3753,6 +4142,90 @@
         2080,
         775,
         2120
+      ],
+      "width": 1500,
+      "height": 2150,
+      "expected": false
+    },
+    {
+      "text": "—48—",
+      "bounds": [
+        700,
+        2080,
+        800,
+        2120
+      ],
+      "width": 1500,
+      "height": 2150,
+      "expected": true
+    },
+    {
+      "text": "ー13ー",
+      "bounds": [
+        20,
+        1000,
+        60,
+        1040
+      ],
+      "width": 1500,
+      "height": 2150,
+      "expected": true
+    },
+    {
+      "text": "—48—",
+      "bounds": [
+        700,
+        1000,
+        800,
+        1040
+      ],
+      "width": 1500,
+      "height": 2150,
+      "expected": false
+    },
+    {
+      "text": "※CABG=冠動脈バイパス手術。",
+      "bounds": [
+        160,
+        1500,
+        190,
+        1870
+      ],
+      "width": 1500,
+      "height": 2150,
+      "expected": true
+    },
+    {
+      "text": "※CABG=冠動脈バイパス手術。",
+      "bounds": [
+        700,
+        1000,
+        730,
+        1370
+      ],
+      "width": 1500,
+      "height": 2150,
+      "expected": false
+    },
+    {
+      "text": "^CABG冠動脈バイパス手術。",
+      "bounds": [
+        160,
+        1500,
+        183,
+        1870
+      ],
+      "width": 1500,
+      "height": 2150,
+      "expected": true
+    },
+    {
+      "text": "*1.よう",
+      "bounds": [
+        700,
+        900,
+        760,
+        1100
       ],
       "width": 1500,
       "height": 2150,
@@ -5892,6 +6365,98 @@
     {
       "text": "OK",
       "language": null,
+      "expected": false
+    }
+  ],
+  "analysisSize": [
+    {
+      "width": 1697,
+      "height": 2400,
+      "expected": [
+        1556,
+        2200
+      ]
+    },
+    {
+      "width": 800,
+      "height": 12000,
+      "expected": [
+        800,
+        12000
+      ]
+    },
+    {
+      "width": 1200,
+      "height": 20000,
+      "expected": [
+        849,
+        14142
+      ]
+    },
+    {
+      "width": 3000,
+      "height": 2000,
+      "expected": [
+        2200,
+        1467
+      ]
+    },
+    {
+      "width": 1000,
+      "height": 1000,
+      "expected": [
+        1000,
+        1000
+      ]
+    },
+    {
+      "width": 720,
+      "height": 1560,
+      "expected": [
+        720,
+        1560
+      ]
+    }
+  ],
+  "chapterHeading": [
+    {
+      "text": "第7話 一流のワナ",
+      "expected": true
+    },
+    {
+      "text": "第１話♪研修医の夜",
+      "expected": true
+    },
+    {
+      "text": "エピソード6：魔法薬コンテスト",
+      "expected": true
+    },
+    {
+      "text": "第一外科の医局",
+      "expected": false
+    },
+    {
+      "text": "第2の問題だ",
+      "expected": false
+    },
+    {
+      "text": "第2回の会議は明日だ",
+      "expected": false
+    },
+    {
+      "text": "第三章",
+      "expected": true
+    },
+    {
+      "text": "第5話\n外科と内科と医局と斉藤",
+      "expected": true
+    },
+    {
+      "text": "エピンド6：魔法薬コンテスト",
+      "expected": true
+    },
+    {
+      "text": "エピローグだよ",
       "expected": false
     }
   ]

@@ -70,7 +70,17 @@ enum class LibraryImportChoice(val id: String, val title: String) {
     TXT("txt", "TXT"),
     AZW3("azw3", "AZW3"),
     MOBI("mobi", "MOBI"),
-    CBZ("cbz", "CBZ");
+    CBZ("cbz", "CBZ"),
+    /**
+     * 截图成册 (2.6.0): pictures (several at a time, from the photos or
+     * Files) made into a comic or added to one. Not a file format, so 全部
+     * leaves it out.
+     */
+    SCREENSHOTS("screenshots", "截图／图片");
+
+    /** Whether 全部 takes this format's files. */
+    val isInAll: Boolean
+        get() = this != ALL && this != SCREENSHOTS
 
     companion object {
         fun fromId(id: String): LibraryImportChoice? = entries.firstOrNull { it.id == id }
@@ -115,14 +125,15 @@ object LibraryShelfPolicy {
             LibraryImportChoice.PDF,
             LibraryImportChoice.AZW3,
             LibraryImportChoice.MOBI,
-            LibraryImportChoice.CBZ
+            LibraryImportChoice.CBZ,
+            LibraryImportChoice.SCREENSHOTS
         )
     }
 
     /** The file name extensions [choice] takes on [shelf], lower case. */
     fun acceptedExtensions(choice: LibraryImportChoice, shelf: LibraryShelfKind): List<String> = when (choice) {
         LibraryImportChoice.ALL -> importChoices(shelf)
-            .filter { it != LibraryImportChoice.ALL }
+            .filter { it.isInAll }
             .flatMap { acceptedExtensions(it, shelf) }
         LibraryImportChoice.EPUB -> listOf("epub")
         LibraryImportChoice.PDF -> listOf("pdf")
@@ -131,6 +142,7 @@ object LibraryShelfPolicy {
         LibraryImportChoice.AZW3 -> listOf("azw3")
         LibraryImportChoice.MOBI -> listOf("mobi")
         LibraryImportChoice.CBZ -> listOf("cbz")
+        LibraryImportChoice.SCREENSHOTS -> listOf("png", "jpg", "jpeg", "webp", "heic", "heif", "gif", "bmp")
     }
 
     /**
@@ -145,8 +157,9 @@ object LibraryShelfPolicy {
 
     /** "这不是 AZW3 文件，请重新选择。" */
     fun wrongFileMessage(choice: LibraryImportChoice, shelf: LibraryShelfKind): String {
+        if (choice == LibraryImportChoice.SCREENSHOTS) return "这不是图片文件，请重新选择。"
         val names = if (choice == LibraryImportChoice.ALL) {
-            val titles = importChoices(shelf).filter { it != LibraryImportChoice.ALL }.map { it.title }
+            val titles = importChoices(shelf).filter { it.isInAll }.map { it.title }
             titles.dropLast(1).joinToString("、") + " 或 " + titles.last()
         } else {
             choice.title

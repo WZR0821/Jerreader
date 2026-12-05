@@ -81,9 +81,21 @@ final class EPUBReaderViewModel {
     /// 取消, 框选 and 手输 shows (2.2.3 §4).
     private(set) var isComicReading = false
     /// The 手输 dialog: the reader types the text a read could not give.
+    /// Since 2.6.0 only a fallback: 手输 opens the card's 输入原文 instead.
     var isComicTypedEntryPresented = false
     /// Whether the text 手输 takes is remembered for the block the tap found.
     private(set) var comicTypedEntryRemembers = false
+    /// 原文 on a comic card (2.6.0): the reading shows in a section under
+    /// the translation. Closed again when the card closes.
+    private(set) var isComicSourceExpanded = false
+    /// 注音 in that section: kana over the reading, for this reading session.
+    private(set) var comicSourceShowsFurigana = false
+    /// 修订 in the 原文 section (原文修订, or 输入原文 for 手输, 2.6.0): the
+    /// reading is being typed in; nil while it is shown as read.
+    private(set) var comicSourceRevision: ReaderComicSourceRevision?
+    /// What was typed in 原文修订, by page and block, for this reading: a
+    /// draft left by tapping another balloon is there again next time.
+    @ObservationIgnored fileprivate var comicSourceDrafts: [String: String] = [:]
     @ObservationIgnored private var comicStateNoticeTask: Task<Void, Never>?
     /// 整页翻译 on a comic (2.5.0): what shows for the page on screen.
     private(set) var comicPageTranslation = ComicPageTranslationStatus()
@@ -680,15 +692,32 @@ final class EPUBReaderViewModel {
                     guard let fileURL = publicationService.openedBookFileURL else {
                         throw ReaderError.missingBookFile
                     }
+                    // 竖向条漫 (2.6.0): a comic made as one (截图成册) says so;
+                    // another opens as one when most of its pages are tall
+                    // strips. The pages are only read, never changed.
+                    var detectedComicDirection = ComicReadingDirection(
+                        rawValue: book.readerDetectedPublicationLayout
+                    )
+                    if detectedComicDirection != .webtoon,
+                       await ComicReaderViewController.opensAsWebtoon(
+                           publication: publication,
+                           bookFileURL: fileURL,
+                           bookID: book.id,
+                           localFileName: book.localFileName
+                       )
+                    {
+                        detectedComicDirection = .webtoon
+                    }
+                    guard !isClosed, loadAttemptID == attemptID else {
+                        throw CancellationError()
+                    }
                     controller = try ComicReaderViewController(
                         publication: publication,
                         bookFileURL: fileURL,
                         initialLocation: initialLocation,
                         bookID: book.id,
                         bookLanguage: book.language,
-                        detectedDirection: ComicReadingDirection(
-                            rawValue: book.readerDetectedPublicationLayout
-                        ),
+                        detectedDirection: detectedComicDirection,
                         theme: theme,
                         customBackgroundHex: customBackgroundHex,
                         customSelectionColorHex: customSelectionColorHex
@@ -773,6 +802,16 @@ final class EPUBReaderViewModel {
             comicReadingDirection = (controller as? ComicReaderViewController)?.direction
             (controller as? ComicReaderViewController)?.onComicReadActivityChange = { [weak self] reading in
                 self?.isComicReading = reading
+            }
+            // 这里没认出字 with 手输 (2.6.0).
+            (controller as? ComicReaderViewController)?.onUnreadableTap = { [weak self] message in
+                self?.showComicStateNotice(.nothingRead(message))
+            }
+            // 竖向条漫 (2.6.0): dragging the strip closes the card, which
+            // would otherwise stay where the block was.
+            (controller as? ComicReaderViewController)?.onCardDismissRequest = { [weak self] in
+                guard let self, self.translationState.request != nil else { return }
+                self.dismissTranslation()
             }
             if let comic = controller as? ComicReaderViewController {
                 connectComicPageTranslation(comic)
@@ -2210,6 +2249,8 @@ final class EPUBReaderViewModel {
         }
 #endif
         dismissContextExplanation()
+        // The next card opens with its 原文 closed (2.6.0).
+        isComicSourceExpanded = false
         comicVisionTask?.cancel()
         comicVisionTask = nil
         comicVision = nil
@@ -3211,6 +3252,8 @@ final class EPUBReaderViewModel {
     /// any partial text belonged to the card before (2.1.0).
     private func beginNewTranslationCard() {
         translationCardID = UUID()
+        // Another card, or none: 原文修订 ends; its draft stays (2.6.0).
+        comicSourceRevision = nil
         currentLookupHint = nil
         currentLookupCount = 0
         cardAI.reset()
@@ -4277,6 +4320,84 @@ struct ReaderComicVisionState: Equatable {
     var phase: Phase
 }
 
+/// 原文修订 or 输入原文 on a comic card (2.6.0, docs/DESIGN_2.0.md §9.8):
+/// 修订 in the card's 原文 section; the section shows the editor in place
+/// of the reading until 重新翻译 or 取消.
+struct ReaderComicSourceRevision: Equatable, Identifiable {
+    enum Kind: Equatable {
+        /// The card's reading, corrected (原文修订).
+        case revise
+        /// 手输: text typed where nothing was read (输入原文).
+        case typedEntry
+    }
+
+    let id = UUID()
+    let kind: Kind
+    /// The page and block the draft is kept under for this reading.
+    let draftKey: String
+    /// What the card showed; "" for 输入原文.
+    let original: String
+    /// Saved for this book's block, so the next tap there uses it.
+    let remembers: Bool
+    /// The block was read only in part: the note asks for the missing text.
+    let isPartial: Bool
+    /// A vertical block: its picture strip is taller (80 rather than 56).
+    let isVertical: Bool
+    /// The block's picture can be shown above the field.
+    let hasPicture: Bool
+
+    /// 重新翻译 is offered for text that is there and differs from the reading.
+    static func canCommit(_ text: String, original: String) -> Bool {
+        let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !typed.isEmpty && typed != original.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// The line under the field (the words of the 2.2.3 dialogs).
+    var note: String {
+        switch (kind, remembers) {
+        case (.typedEntry, true):
+            return "这里没认出字。输入的原文会记在这本书里，下次点到这里直接用。"
+        case (_, false):
+            return "只翻译这次输入的文字，不会记在这本书里。"
+        case (.revise, true):
+            return isPartial
+                ? "只读到部分，把缺的字补上。改好的原文会记在这本书里。"
+                : "改好的原文会记在这本书里，下次点到这里直接用。"
+        }
+    }
+
+    var title: String {
+        kind == .typedEntry ? "输入原文" : "原文修订"
+    }
+
+    var commitTitle: String {
+        kind == .typedEntry ? "翻译" : "重新翻译"
+    }
+}
+
+extension ComicReaderViewController.StateEditResult {
+    /// The same result, its translation carrying `context` when it came
+    /// without one (撤销 of a 原文修订 translates with the card's context).
+    func withContext(_ context: String?) -> Self {
+        guard let payload, payload.contextText == nil, let context else { return self }
+        return Self(
+            notice: notice,
+            payload: ReaderSelectionPayload(
+                text: payload.text,
+                contextText: context,
+                locatorJSON: payload.locatorJSON,
+                annotationLocatorJSON: payload.annotationLocatorJSON,
+                annotationAnchorJSON: payload.annotationAnchorJSON,
+                allowsAnnotation: payload.annotationLocatorJSON != nil,
+                frame: payload.frame,
+                focusFrame: payload.focusFrame,
+                trigger: payload.trigger
+            ),
+            closesCard: closesCard
+        )
+    }
+}
+
 /// Dictionary entry shown inline on a comic sound-effect card.
 struct ReaderComicSoundLookup: Equatable {
     /// The source badge of a hit (2.2.2 §6.5), as Android `ComicSoundLookupFlow.SOURCE_BADGE`;
@@ -4459,8 +4580,8 @@ extension EPUBReaderViewModel {
         handleComicStateEdit(result)
     }
 
-    /// 改字: the corrected reading is remembered for this book and translated,
-    /// once it is saved (2.2.2).
+    /// 原文修订 (改字 before 2.6.0): the corrected reading is remembered for
+    /// this book and translated, once it is saved (2.2.2).
     func correctComicReading(_ text: String) {
         guard let comicController else { return }
         let context = translationState.request?.contextText
@@ -4469,18 +4590,35 @@ extension EPUBReaderViewModel {
         handleComicStateEdit(result)
     }
 
-    /// 撤销 or 重试 on the comic notice.
-    func performComicStateNoticeAction() {
+    /// 撤销, 重试 or 手输 on the comic notice. 手输 opens 输入原文 on the
+    /// card (`inCard`), or the dialog with accessibility text sizes.
+    func performComicStateNoticeAction(inCard: Bool = true) {
         guard let action = comicStateNotice?.action, let comicController else { return }
         switch action {
         case .undo:
+            // 2.6.0: 撤销 takes back a 原文修订 too; the block's earlier text
+            // is translated again, with the card's context.
+            let context = translationState.request?.contextText
+            if let undo = comicController.stateEditor.undoableCorrection,
+               undo.restoredText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               let presented = comicController.presented,
+               presented.page == undo.page,
+               undo.made.bounds.matches(presented.block.bounds)
+            {
+                // Text typed where nothing was read: once it is taken back
+                // there is nothing to show, so the card goes.
+                dismissTranslation()
+            }
             let result = comicController.undoLastNotText()
             comicLearnedRevision += 1
-            showComicStateNotice(result.notice)
+            handleComicStateEdit(result.withContext(context))
         case .retry:
             let result = comicController.retryStateEdits(context: translationState.request?.contextText)
             comicLearnedRevision += 1
             handleComicStateEdit(result)
+        case .typeIn:
+            dismissComicStateNotice()
+            beginComicTypedEntry(inCard: inCard)
         }
     }
 
@@ -4503,11 +4641,186 @@ extension EPUBReaderViewModel {
         comicController?.armBoxSelection()
     }
 
-    /// 手输 on 正在识字…: the read stops and the reader types the text.
-    func beginComicTypedEntry() {
+    /// 手输 on 正在识字… or on 这里没认出字: the read stops and the reader
+    /// types the text. 2.6.0: on a card of its own whose 原文 section is in
+    /// 修订 (输入原文), the same place as 原文修订; the dialog is left for
+    /// accessibility text sizes (`inCard` false) and for screens with no
+    /// room above the keyboard.
+    func beginComicTypedEntry(inCard: Bool = true) {
         comicController?.beginTypedEntry()
-        comicTypedEntryRemembers = comicController?.typedEntryRemembers ?? false
-        isComicTypedEntryPresented = true
+        let remembers = comicController?.typedEntryRemembers ?? false
+        comicTypedEntryRemembers = remembers
+        guard inCard, isComicBook else {
+            comicSourceRevision = nil
+            isComicTypedEntryPresented = true
+            return
+        }
+        // A card still open is about another balloon: it goes first. The
+        // block the read located stays for what is typed.
+        if translationState.request != nil {
+            dismissTranslation()
+        }
+        let page = comicController?.currentIndex ?? 0
+        isComicSourceExpanded = true
+        comicSourceRevision = ReaderComicSourceRevision(
+            kind: .typedEntry,
+            draftKey: "typed|\(page)",
+            original: "",
+            remembers: remembers,
+            isPartial: false,
+            isVertical: false,
+            hasPicture: false
+        )
+    }
+
+    /// 原文修订 (2.6.0): 修订 in the card's 原文 section, which opens if it
+    /// was closed. Also from 更多 › 原文修订, or by 填入原文修订 with what
+    /// 让 AI 看图 read (`prefill`, kept only once confirmed).
+    func beginComicSourceRevision(prefill: String? = nil) {
+        guard isComicBook, let source = comicCardSourceText else { return }
+        isComicSourceExpanded = true
+        let presented = comicController?.presented
+        let key = presented.map { Self.comicDraftKey(page: $0.page, bounds: $0.block.bounds) }
+            ?? "card|\(TranslationCacheStore.normalizedText(source))"
+        if let prefill {
+            comicSourceDrafts[key] = prefill
+        }
+        comicSourceRevision = ReaderComicSourceRevision(
+            kind: .revise,
+            draftKey: key,
+            original: TranslationCacheStore.normalizedText(source),
+            remembers: presented != nil,
+            isPartial: comicCardIsPartial,
+            isVertical: presented?.block.isVertical ?? false,
+            hasPicture: presented != nil
+        )
+    }
+
+    /// 取消 in 修订: the reading shows as it was; what was typed is
+    /// dropped. 输入原文 has nothing to go back to, so its card closes.
+    func cancelComicSourceRevision() {
+        guard let revision = comicSourceRevision else { return }
+        comicSourceDrafts[revision.draftKey] = nil
+        comicSourceRevision = nil
+        if revision.kind == .typedEntry, translationState.request == nil {
+            isComicSourceExpanded = false
+        }
+    }
+
+    /// 原文 on the card's header (2.6.0): opens or closes the 原文 section.
+    /// Closing it in 修订 keeps what was typed, for the next 修订 there.
+    func toggleComicSourceExpanded() {
+        if isComicSourceExpanded {
+            comicSourceRevision = nil
+            isComicSourceExpanded = false
+        } else {
+            isComicSourceExpanded = true
+        }
+    }
+
+    /// 注音 in the 原文 section: kana over the reading, kept for this
+    /// reading session.
+    func toggleComicSourceFurigana() {
+        comicSourceShowsFurigana.toggle()
+    }
+
+    /// 原文修订 moves to the system dialog (accessibility text sizes, or no
+    /// room above the keyboard); the draft stays for it. 输入原文 opens the
+    /// reader's 手输 dialog instead, as the card has no translation to keep.
+    func moveComicSourceRevisionToDialog() {
+        guard let revision = comicSourceRevision else { return }
+        comicSourceRevision = nil
+        if revision.kind == .typedEntry {
+            if translationState.request == nil {
+                isComicSourceExpanded = false
+            }
+            isComicTypedEntryPresented = true
+        }
+    }
+
+    /// The text 原文修订 starts with: the draft left for this block (or
+    /// what `prefill` brought), else the reading on the card.
+    func comicSourceStartingText(for revision: ReaderComicSourceRevision) -> String {
+        comicSourceDrafts[revision.draftKey] ?? revision.original
+    }
+
+    /// 重新翻译 in the 原文修订 dialog: the draft it started from is done with.
+    func forgetComicSourceDraft(_ key: String) {
+        comicSourceDrafts[key] = nil
+    }
+
+    /// Keeps what is typed in 原文修订 for this reading.
+    func updateComicSourceDraft(_ text: String) {
+        guard let revision = comicSourceRevision else { return }
+        comicSourceDrafts[revision.draftKey] = text
+    }
+
+    /// 重新翻译 (翻译 for 输入原文) in 原文修订: the card leaves the editor at
+    /// once and translates the text; it is remembered for the block once
+    /// saved, with 撤销 on the notice. A save that failed keeps the text as
+    /// the draft beside 重试.
+    func commitComicSourceRevision(_ text: String) {
+        guard let revision = comicSourceRevision,
+              ReaderComicSourceRevision.canCommit(text, original: revision.original)
+        else { return }
+        let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        comicSourceRevision = nil
+        comicSourceDrafts[revision.draftKey] = nil
+        switch revision.kind {
+        case .typedEntry:
+            translateComicTypedText(typed)
+        case .revise:
+            reviseComicSource(typed)
+        }
+        if comicStateNotice?.action == .retry {
+            comicSourceDrafts[revision.draftKey] = typed
+        }
+    }
+
+    /// The card's reading corrected: remembered for its block, or for typed
+    /// text with no block only translated.
+    func reviseComicSource(_ text: String) {
+        if comicCardHasBlock {
+            correctComicReading(text)
+        } else {
+            translateComicTypedText(text)
+        }
+    }
+
+    var isRevisingComicSource: Bool {
+        comicSourceRevision != nil
+    }
+
+    /// The card's reading is a 原文修订 the book keeps (2.6.0: 已修订).
+    var comicCardIsRevised: Bool {
+        _ = comicLearnedRevision
+        guard isComicBook, translationState.request != nil,
+              let comicController, let presented = comicController.presented
+        else { return false }
+        return comicController.stateEditor.state.correction(
+            page: presented.page,
+            bounds: presented.block.bounds
+        ) == presented.block.text
+    }
+
+    /// The language the card's reading is set in (2.6.0), so kanji take
+    /// their Japanese forms: the translation's source, else the book's.
+    var comicSourceLanguage: LanguageCode? {
+        if let language = translationState.request?.sourceLanguage {
+            return language
+        }
+        guard isComicBook else { return nil }
+        let tag = book.language?.lowercased() ?? "ja"
+        if tag.hasPrefix("en") { return .english }
+        if tag.hasPrefix("zh") { return .simplifiedChinese }
+        return .japanese
+    }
+
+    fileprivate static func comicDraftKey(page: Int, bounds: CGRect) -> String {
+        let rounded = [bounds.minX, bounds.minY, bounds.width, bounds.height]
+            .map { String(format: "%.3f", Double($0)) }
+            .joined(separator: ",")
+        return "block|\(page)|\(rounded)"
     }
 
     /// The text typed for 手输: translated, and remembered for the block the
@@ -4560,7 +4873,7 @@ extension EPUBReaderViewModel {
         let seconds: Double
         switch notice.action {
         case .retry?: seconds = 8
-        case .undo?: seconds = 5
+        case .undo?, .typeIn?: seconds = 5
         case nil: seconds = 2.5
         }
         comicStateNoticeTask = Task { [weak self] in

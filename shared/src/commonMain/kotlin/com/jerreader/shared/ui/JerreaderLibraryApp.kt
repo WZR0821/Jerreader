@@ -194,7 +194,12 @@ fun JerreaderLibraryApp(
      * [canRegenerateComic] accepts; null hides it everywhere.
      */
     onRegenerateComic: ((String) -> Unit)? = null,
-    canRegenerateComic: (LibraryBook) -> Boolean = { false }
+    canRegenerateComic: (LibraryBook) -> Boolean = { false },
+    /**
+     * 截图／图片 (2.6.0): the system photo picker for several pictures, with
+     * the section and format; null leaves only Files.
+     */
+    onImportPhotos: ((LibraryImportRequest) -> Unit)? = null
 ) {
     var pendingDeletion by remember { mutableStateOf<LibraryBook?>(null) }
     var editingBook by remember { mutableStateOf<LibraryBook?>(null) }
@@ -771,6 +776,12 @@ fun JerreaderLibraryApp(
                 // sheet once its picker returns, picked or cancelled.
                 isShowingImportOptions = false
                 onImport(mimeTypes, request)
+            },
+            onChoosePhotos = onImportPhotos?.let { choose ->
+                { request: LibraryImportRequest ->
+                    isShowingImportOptions = false
+                    choose(request)
+                }
             }
         )
     }

@@ -14,9 +14,10 @@ import org.junit.Before
 import org.junit.Test
 
 /**
- * 2.2.2: a comic's 改字, 这不是字 and direction count only once they are on
- * disk, survive failed saves and unreadable files, and are cleared with the
- * book. The same cases as iOS `ComicStateStoreTests`.
+ * 2.2.2: a comic's 改字 (原文修订 since 2.6.0), 这不是字 and direction count
+ * only once they are on disk, survive failed saves and unreadable files, and
+ * are cleared with the book. The same cases as iOS `ComicStateStoreTests`;
+ * 2.6.0 adds 撤销 of the last 原文修订.
  */
 class ComicStateStoreTest {
     private lateinit var root: File
@@ -104,7 +105,11 @@ class ComicStateStoreTest {
     @Test
     fun correctingTheSameBlockTwiceKeepsOnlyTheLatestAfterReopening() {
         val editor = ComicStateEditor(bookId, ComicBookStateStore(root))
-        assertEquals(ComicStateNotice.CORRECTION_SAVED, editor.correct(0, balloon, recognized = "ねこ", text = "猫").notice)
+        // 2.6.0: a 原文修订 saved on its own offers 撤销.
+        assertEquals(
+            ComicStateNotice.correctionSaved(undoable = true),
+            editor.correct(0, balloon, recognized = "ねこ", text = "猫").notice
+        )
         val jittered = ComicUnitRect(0.205, 0.305, 0.148, 0.198)
         assertTrue(editor.correct(0, jittered, recognized = "猫", text = "ネコ").isSaved)
 
@@ -164,6 +169,131 @@ class ComicStateStoreTest {
         assertTrue(repeated.isSaved)
         assertNull(repeated.notice?.action)
         assertEquals(1, store.state(bookId).notText[6]?.size)
+    }
+
+    // MARK: 撤销 of a 原文修订 (2.6.0)
+
+    @Test
+    fun undoTakesTheLastRevisionBackToTheEarlierOneOnce() {
+        val store = ComicBookStateStore(root)
+        val editor = ComicStateEditor(bookId, store)
+        val first = editor.correct(0, balloon, recognized = "ねこ", text = "猫")
+        assertEquals(ComicStateNotice.correctionSaved(undoable = true), first.notice)
+        assertEquals("撤销", first.notice?.action?.title)
+        assertEquals("已记住原文修订", first.notice?.message)
+        val jittered = ComicUnitRect(0.205, 0.305, 0.148, 0.198)
+        assertEquals(
+            ComicStateNotice.correctionSaved(undoable = true),
+            editor.correct(0, jittered, recognized = "ねこ", text = "ネコ").notice
+        )
+
+        val undone = editor.undoLast()!!
+        assertEquals(ComicStateNotice.CORRECTION_UNDO_SAVED, undone.notice)
+        assertEquals(
+            listOf(ComicStateEditor.Action.UndoCorrection(0, jittered, restoredText = "猫", restoresRevision = true)),
+            undone.applied
+        )
+        val state = reopened()
+        assertEquals("The earlier 原文修订 is back", "猫", state.correction(0, balloon))
+        assertEquals(1, state.corrections[0]?.size)
+        assertNull("Only one step back", editor.undoLast())
+        assertNull(editor.undoableCorrection)
+    }
+
+    @Test
+    fun undoOfTheFirstRevisionGoesBackToWhatWasReadOffThePage() {
+        val store = ComicBookStateStore(root)
+        val editor = ComicStateEditor(bookId, store)
+        assertTrue(editor.correct(5, caption, recognized = "こんにちわ", text = "こんにちは").isSaved)
+        assertTrue(editor.correct(5, balloon, recognized = "いぬ", text = "犬").isSaved)
+
+        val undone = editor.undoLast()!!
+        assertEquals(
+            listOf(ComicStateEditor.Action.UndoCorrection(5, balloon, restoredText = "いぬ", restoresRevision = false)),
+            undone.applied
+        )
+        val state = reopened()
+        assertNull(state.correction(5, balloon))
+        assertEquals("The page's other 原文修订 stays", "こんにちは", state.correction(5, caption))
+
+        // A 手输 where nothing was read has nothing to go back to but no text.
+        assertTrue(editor.correct(7, balloon, recognized = null, text = "ドン").isSaved)
+        assertEquals(
+            listOf(ComicStateEditor.Action.UndoCorrection(7, balloon, restoredText = null, restoresRevision = false)),
+            editor.undoLast()!!.applied
+        )
+        assertNull(reopened().corrections[7])
+    }
+
+    @Test
+    fun failedUndoOfARevisionKeepsItUntilRetried() {
+        val files = FaultyFiles()
+        val store = ComicBookStateStore(root, files)
+        val editor = ComicStateEditor(bookId, store)
+        assertTrue(editor.correct(1, balloon, recognized = "a", text = "b").isSaved)
+
+        files.failReplacements = 1
+        val failed = editor.undoLast()!!
+        assertEquals(ComicStateNotice.UNDO_FAILED, failed.notice)
+        assertTrue(failed.applied.isEmpty())
+        assertEquals("b", store.state(bookId).correction(1, balloon))
+        assertNull("撤销 is not offered twice", editor.undoLast())
+
+        val retried = editor.retry()
+        assertEquals(ComicStateNotice.CORRECTION_UNDO_SAVED, retried.notice)
+        assertEquals(1, retried.applied.size)
+        assertNull(reopened().correction(1, balloon))
+        assertTrue(editor.retry().applied.isEmpty())
+    }
+
+    @Test
+    fun onlyARevisionSavedOnItsOwnAndStillTheLastEditOffersUndo() {
+        val files = FaultyFiles()
+        val store = ComicBookStateStore(root, files)
+        val editor = ComicStateEditor(bookId, store)
+
+        // Saved with a 这不是字 that was waiting: 撤销 could not say what it takes back.
+        files.failTemporaryWrites = 1
+        assertFalse(editor.markNotText(3, caption).isSaved)
+        val together = editor.correct(0, balloon, recognized = "x", text = "甲")
+        assertEquals(
+            listOf(ComicStateEditor.Action.MarkNotText(3, caption), ComicStateEditor.Action.Correct(0, balloon, "甲")),
+            together.applied
+        )
+        assertEquals(ComicStateNotice.CORRECTION_SAVED, together.notice)
+        assertNull(together.notice?.action)
+        assertNull(editor.undoLast())
+
+        // A 这不是字 after a 原文修订: 撤销 takes back the mark, not the revision.
+        assertEquals(ComicStateNotice.correctionSaved(undoable = true), editor.correct(2, balloon, recognized = "y", text = "乙").notice)
+        assertEquals(ComicStateNotice.notTextSaved(undoable = true), editor.markNotText(2, caption).notice)
+        assertEquals(listOf(ComicStateEditor.Action.UndoNotText(2, caption)), editor.undoLast()!!.applied)
+        assertEquals("乙", reopened().correction(2, balloon))
+        assertNull(editor.undoLast())
+
+        // Reset leaves nothing to take back.
+        assertTrue(editor.correct(4, balloon, recognized = "z", text = "丙").isSaved)
+        assertNotNull(editor.undoableCorrection)
+        assertTrue(editor.resetLearned().isSaved)
+        assertNull(editor.undoableCorrection)
+        assertNull(editor.undoLast())
+    }
+
+    @Test
+    fun revertingARevisionTwiceChangesNothingMore() {
+        val earlier = ComicCorrection(balloon, "ねこ!", recognized = "ねこ", updatedAtMillis = 1)
+        val made = ComicCorrection(balloon, "猫", recognized = "ねこ", updatedAtMillis = 2)
+        val other = ComicCorrection(caption, "犬", recognized = "いぬ", updatedAtMillis = 3)
+        val state = ComicBookState(corrections = mapOf(0 to listOf(other, made)))
+        val revert = ComicStateEdit.RevertCorrection(0, added = listOf(made), removed = listOf(earlier))
+
+        val once = state.applying(revert)
+        assertEquals(listOf(other, earlier), once.corrections[0])
+        assertEquals(once, once.applying(revert))
+
+        val onlyMade = ComicBookState(corrections = mapOf(0 to listOf(made)))
+        val emptied = onlyMade.applying(ComicStateEdit.RevertCorrection(0, added = listOf(made), removed = emptyList()))
+        assertNull("A page left with none drops out", emptied.corrections[0])
     }
 
     // MARK: Unreadable files

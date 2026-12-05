@@ -5,6 +5,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.Image
@@ -30,6 +31,10 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -44,7 +49,10 @@ import com.jerreader.android.ui.translationSettingsActions
 import com.jerreader.android.settings.AppThemeChoice
 import com.jerreader.android.reader.encodeStoredReaderPreferences
 import com.jerreader.shared.library.LibraryBook
+import com.jerreader.shared.library.LibraryImportChoice
 import com.jerreader.shared.library.LibraryShelfKind
+import com.jerreader.android.library.ScreenshotComicImportScreen
+import com.jerreader.android.library.ScreenshotComicImportViewModel
 import com.jerreader.shared.ui.JerreaderLibraryApp
 import com.jerreader.shared.ui.JerreaderTheme
 import android.net.Uri
@@ -74,6 +82,23 @@ class MainActivity : ComponentActivity() {
             comicPageTranslations = graph.comicPageTranslations
         )
     }
+
+    /** 截图成册 (2.6.0): from the pick to the confirmation page and the shelf. */
+    private val screenshotImport by viewModels<ScreenshotComicImportViewModel> {
+        ScreenshotComicImportViewModel.factory(graph.screenshotComics)
+    }
+
+    /** 从相册选择截图: the system photo picker, several pictures, no media permission. */
+    private val chooseScreenshotPhotos =
+        registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris ->
+            screenshotImport.begin(uris)
+        }
+
+    /** 从文件选择图片: several pictures from Files. */
+    private val chooseScreenshotFiles =
+        registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+            screenshotImport.begin(uris)
+        }
 
     // The section and format the pick in progress was started for (2.5.0)
     // live in the view model's saved state: turning the phone or the system
@@ -123,6 +148,8 @@ class MainActivity : ComponentActivity() {
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
+                // 截图成册 done: the shelf says so, and a new comic opens.
+                launch { screenshotImport.finished.collect { viewModel.screenshotComicFinished(it) } }
                 viewModel.events.collect { event ->
                     when (event) {
                         is LibraryEvent.OpenBook -> openBook(event.bookId)
@@ -136,6 +163,8 @@ class MainActivity : ComponentActivity() {
             val libraryPrompt by viewModel.prompt.collectAsStateWithLifecycle()
             val translationPreferences by graph.translationSettings.preferences.collectAsStateWithLifecycle()
             val appPreferences by graph.appSettings.preferences.collectAsStateWithLifecycle()
+            // 截图漫画 on the shelf (2.6.0): marked on the cover, never 从原 EPUB 重新生成.
+            val screenshotComicIds by graph.screenshotComicRecords.ids.collectAsStateWithLifecycle()
             val opensTranslationSettings = intent.getBooleanExtra(EXTRA_OPEN_SETTINGS, false)
             var selectedTab by rememberSaveable {
                 mutableStateOf(
@@ -203,8 +232,22 @@ class MainActivity : ComponentActivity() {
                     AndroidAppTab.LIBRARY -> JerreaderLibraryApp(
                         state = state,
                         onImport = { mimeTypes, request ->
-                            viewModel.beginPendingImport(request)
-                            choosePublication.launch(mimeTypes.toTypedArray())
+                            if (request.choice == LibraryImportChoice.SCREENSHOTS) {
+                                // 截图成册 (2.6.0): several pictures from Files.
+                                runCatching { chooseScreenshotFiles.launch(arrayOf("image/*")) }
+                            } else {
+                                viewModel.beginPendingImport(request)
+                                choosePublication.launch(mimeTypes.toTypedArray())
+                            }
+                        },
+                        onImportPhotos = {
+                            runCatching {
+                                chooseScreenshotPhotos.launch(
+                                    PickVisualMediaRequest.Builder()
+                                        .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        .build()
+                                )
+                            }
                         },
                         onSelectShelf = viewModel::selectShelf,
                         onOpenBook = { openBook(it) },
@@ -249,14 +292,19 @@ class MainActivity : ComponentActivity() {
                                 tags = tags
                             )
                         },
-                        coverContent = { book -> AndroidBookCover(book) },
+                        coverContent = { book ->
+                            AndroidBookCover(book, isScreenshotComic = book.id.lowercase() in screenshotComicIds)
+                        },
                         bottomBar = bottomBar,
                         // 从原 EPUB 重新生成 (2.2.2): only a comic made from an EPUB.
                         onRegenerateComic = { bookId ->
                             pendingComicRepairBookId = bookId
                             chooseComicRepairSource.launch(arrayOf("application/epub+zip"))
                         },
-                        canRegenerateComic = { book -> com.jerreader.android.library.ComicRepairService.canRegenerate(book) },
+                        canRegenerateComic = { book ->
+                            com.jerreader.android.library.ComicRepairService.canRegenerate(book) &&
+                                book.id.lowercase() !in screenshotComicIds
+                        },
                         // 本章还剩约 N 分钟 (2.1.0 §9): EPUB only, from where the
                         // reader last saw this chapter end.
                         chapterEstimate = { book ->
@@ -329,6 +377,8 @@ class MainActivity : ComponentActivity() {
                     )
                 } }
                 libraryPrompt?.let { prompt -> LibraryPromptDialog(prompt) }
+                // 截图成册 (2.6.0) over everything while it runs.
+                ScreenshotComicImportScreen(screenshotImport)
             }
         }
         handleIncomingPublication(intent)
@@ -442,7 +492,7 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun AndroidBookCover(book: LibraryBook) {
+    private fun AndroidBookCover(book: LibraryBook, isScreenshotComic: Boolean = false) {
         val fileName = book.coverFileName
         val cover by produceState<Pair<String?, android.graphics.Bitmap?>?>(null, fileName) {
             val bitmap = fileName?.let { com.jerreader.android.library.BookCoverCache.load(graph.publicationStore.resolveCover(it)) }
@@ -450,15 +500,31 @@ class MainActivity : ComponentActivity() {
         }
 
         val bitmap = cover?.takeIf { it.first == fileName }?.second
-        if (bitmap != null) {
-            Image(
-                bitmap = bitmap.asImageBitmap(),
-                contentDescription = "${book.title}封面",
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop
-            )
-        } else {
-            com.jerreader.shared.ui.JerreaderBookPlaceholder(book)
+        Box(Modifier.fillMaxSize()) {
+            if (bitmap != null) {
+                Image(
+                    bitmap = bitmap.asImageBitmap(),
+                    contentDescription = "${book.title}封面",
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop
+                )
+            } else {
+                com.jerreader.shared.ui.JerreaderBookPlaceholder(book)
+            }
+            if (isScreenshotComic) {
+                // 截图漫画 (2.6.0): a small mark on the cover's corner.
+                Text(
+                    "截图",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(5.dp)
+                        .background(Color.Black.copy(alpha = 0.58f), androidx.compose.foundation.shape.RoundedCornerShape(5.dp))
+                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                        .semantics { contentDescription = "截图漫画" }
+                )
+            }
         }
     }
 

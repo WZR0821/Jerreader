@@ -86,15 +86,26 @@ data class ComicFullTextModalData(
     val text: String
 )
 
-/** 改字 in progress: the card it belongs to and what has been typed so far. */
+/**
+ * 原文修订 in progress (2.6.0; 改字 before): the card it belongs to and what
+ * has been typed so far. The card edits it in place since 2.6.0.
+ */
 data class ComicCorrectionDraft(
     val cardId: Long,
     val text: String,
     /** 手输 (2.2.3 §4.4): the text was not read, the reader types it; 输入原文 / 翻译. */
     val isManualEntry: Boolean = false,
-    /** Whether what is typed is kept as this block's 改字 (a block was located there). */
-    val remembers: Boolean = true
+    /** Whether what is typed is kept as this block's 原文修订 (a block was located there). */
+    val remembers: Boolean = true,
+    /** What the card read when the edit began: 重新翻译 waits for something else (empty for 手输). */
+    val original: String = ""
 )
+
+/**
+ * Where a tap found something text-shaped it could not read (2.6.0): the
+ * notice 这里没认出字 offers 手输 for it, and what is typed is kept for it.
+ */
+data class ComicMissedBlock(val page: Int, val bounds: ComicUnitRect)
 
 /**
  * The formal highlight of the card's block: its lines (2.2.3 §4.4), drawn as
@@ -137,7 +148,14 @@ data class ComicCardState(
      */
     val hasLocation: Boolean = true,
     /** The text was typed by the reader (手输), not read off the page. */
-    val isManualEntry: Boolean = false
+    val isManualEntry: Boolean = false,
+    /** [block]'s text is the reader's 原文修订 kept for this book (2.6.0): the card says 已修订. */
+    val isRevised: Boolean = false,
+    /**
+     * The block as it was read off the page, before any 原文修订 (2.6.0):
+     * what 撤销 brings back. Null for a 手输 where nothing was read.
+     */
+    val recognizedBlock: MangaReadBlock? = null
 )
 
 /** The comic reader's state and actions; the activity renders the paper shell and floating card. */
@@ -158,6 +176,26 @@ class ComicReaderSession(
         private set
     var direction by mutableStateOf(ComicReadingDirection.RIGHT_TO_LEFT)
         private set
+
+    /**
+     * 竖向条漫 (2.6.0): every page's stored size (null where it could not be
+     * read), so the pages hang at the screen's width before they load; null
+     * until measured, which happens only for a book read as a vertical comic
+     * or with no way chosen.
+     */
+    var pageSizes by mutableStateOf<List<Pair<Int, Int>?>?>(null)
+        private set
+
+    /**
+     * The way the book reads when the reader has chosen none: what its file
+     * declares, else its language's, and 竖向条漫 for a comic whose pages
+     * are mostly long strips (`ComicWebtoonDetection`: up to 30 pages sampled).
+     */
+    private var defaultDirection = ComicReadingDirection.RIGHT_TO_LEFT
+
+    /** Whether a page's blocks run right to left (a Japanese vertical comic's do). */
+    private val readsRightToLeft: Boolean
+        get() = direction.readsRightToLeft(language)
     var appearance by mutableStateOf(graph.appSettings.preferences.value.defaultReaderAppearance)
         private set
     var chromeVisible by mutableStateOf(
@@ -266,10 +304,35 @@ class ComicReaderSession(
     var aiSetupOnReady by mutableStateOf<(() -> Unit)?>(null)
 
     /**
-     * The 改字 dialog of the current card, kept here so the translation
+     * The 原文修订 of the current card, kept here so the translation
      * arriving (which redraws the card) neither closes it nor loses the text.
      */
     var correctionDraft by mutableStateOf<ComicCorrectionDraft?>(null)
+        private set
+
+    /**
+     * What was typed for a block and left unsent when another card took its
+     * place (2.6.0), by page and place, for this reading only: going back to
+     * the same balloon's 原文修订 brings it back. Only 取消 drops it.
+     */
+    private val draftsByBlock = mutableMapOf<Pair<Int, ComicUnitRect>, String>()
+
+    /** The block the last 原文修订 was made on, for its 撤销 (2.6.0). */
+    private var lastRevisedBlock: Pair<Int, MangaReadBlock>? = null
+
+    /** What 这里没认出字's 手输 is for (2.6.0); null while the notice offers none. */
+    var noticeTypingTarget by mutableStateOf<ComicMissedBlock?>(null)
+        private set
+
+    /**
+     * 原文 on the card (2.6.0): the reading shows in a section under the
+     * translation. 修订 opens it too; it is closed again with the card.
+     */
+    var sourceExpanded by mutableStateOf(false)
+        private set
+
+    /** 注音 in that section: kana over the reading, for this reading session. */
+    var sourceFurigana by mutableStateOf(false)
         private set
 
     /**
@@ -323,7 +386,11 @@ class ComicReaderSession(
     private var openedSnapshot: PublicationSnapshot? = null
     private var language: String? = null
     private var textReader: MangaPageTextReader? = null
-    private val bitmaps = LruCache<Int, Bitmap>(3)
+    // About three display pages' worth (2.6.0: by size, as a long strip of a
+    // vertical comic weighs as much as several pages), and at least two pages.
+    private val bitmaps = object : LruCache<Int, Bitmap>(BITMAP_CACHE_BYTES) {
+        override fun sizeOf(key: Int, value: Bitmap): Int = value.allocationByteCount.coerceAtMost(BITMAP_CACHE_BYTES / 2)
+    }
     private val bitmapLock = Mutex()
     private var readJob: Job? = null
     /** Every tap, box and 手输 is a request; only the latest, on its page, shows anything (2.2.3 §4.3). */
@@ -412,7 +479,7 @@ class ComicReaderSession(
             override val bookId: String get() = this@ComicReaderSession.bookId
             override val bookTitle: String? get() = title.ifEmpty { null }
             override val currentPage: Int get() = this@ComicReaderSession.currentPage
-            override val rightToLeft: Boolean get() = direction == ComicReadingDirection.RIGHT_TO_LEFT
+            override val rightToLeft: Boolean get() = readsRightToLeft
             override val store: ComicPageTranslationStore get() = graph.comicPageTranslations
             // Saving outlives the reader: closing the comic must not cut a save short.
             override val persistScope: CoroutineScope get() = graph.applicationScope
@@ -540,7 +607,24 @@ class ComicReaderSession(
                     ?: bookState.copy(detectedDirection = detected)
             }
         }
-        direction = bookState.direction(book.language)
+        // 2.6.0: with no way chosen, a comic of long strips opens as 竖向条漫;
+        // its pages are measured (headers only) only when that can matter.
+        defaultDirection = bookState.detectedDirection ?: ComicReadingDirection.fallback(book.language)
+        val chosen = bookState.directionOverride
+        if (chosen == null) {
+            // As iOS: up to 30 pages spread over the book decide, so a long book is not read through.
+            val samples = ComicWebtoonDetection.sampleIndices(opened.pageCount)
+            val sampled = withContext(Dispatchers.IO) {
+                samples.map { index -> runCatching { opened.pageSize(index) }.getOrNull() }
+            }
+            if (ComicWebtoonDetection.isWebtoon(sampled)) {
+                defaultDirection = ComicReadingDirection.WEBTOON
+                pageSizes = measurePageSizes(opened)
+            }
+        } else if (chosen.isWebtoon) {
+            pageSizes = measurePageSizes(opened)
+        }
+        direction = chosen ?: defaultDirection
         hasLearnedChanges = bookState.hasLearnedChanges
         stateEditor.openingNotice?.let { showStateNotice(it) }
         val startingLocator = initialLocatorJson ?: book.locatorJson
@@ -553,6 +637,11 @@ class ComicReaderSession(
         if (initialLocatorJson == null) {
             saveProgress(immediate = true)
         }
+    }
+
+    /** Every page's stored size, read from the page headers. */
+    private suspend fun measurePageSizes(pages: ComicPageSource): List<Pair<Int, Int>?> = withContext(Dispatchers.IO) {
+        List(pages.pageCount) { index -> runCatching { pages.pageSize(index) }.getOrNull() }
     }
 
     suspend fun bitmap(page: Int): Bitmap? = bitmapLock.withLock {
@@ -641,6 +730,18 @@ class ComicReaderSession(
         prescan.pageSettled(page)
         // 整页翻译 (2.5.0): another page's translation stops; 一直开着 starts this one.
         pageTranslation.pageSettled(page)
+    }
+
+    /**
+     * 竖向条漫 (2.6.0): a touch on [page], which may be above or below the
+     * one in the middle of the screen, makes it the page read (taps, boxes
+     * and long presses act on the page shown). 框选模式 stays on for it.
+     */
+    fun focusPage(page: Int) {
+        if (page == currentPage) return
+        val keepsBoxMode = boxSelectionMode
+        pageSettled(page)
+        boxSelectionMode = keepsBoxMode
     }
 
     /** Markers for [page] from what is known there; none while 预扫 is off. */
@@ -1041,9 +1142,10 @@ class ComicReaderSession(
     }
 
     /**
-     * 手输 (2.2.3 §4.4): the reading stops and a card opens with no text and
-     * the 输入原文 dialog. What is typed is translated; where a block was
-     * located, it is also kept as that block's 改字 once that is saved.
+     * 手输 (2.2.3 §4.4): the reading stops and a card opens with no text,
+     * editing 输入原文 in place (2.6.0; a dialog before). What is typed is
+     * translated; where a block was located, it is also kept as that block's
+     * 原文修订 once that is saved.
      */
     fun enterTextManually() {
         val reading = requests.current
@@ -1053,6 +1155,43 @@ class ComicReaderSession(
             cancelReading()
             return
         }
+        openManualEntry(page, located?.copy(text = "", isPartial = false))
+    }
+
+    /**
+     * 手输 on 这里没认出字 (2.6.0): the same blank 输入原文 as 手输, for the
+     * block the tap found and could not read, so what is typed is kept for it.
+     */
+    fun enterTextForMissedBlock() {
+        val target = noticeTypingTarget ?: return
+        dismissNotice()
+        if (target.page != currentPage) return
+        val bounds = target.bounds
+        openManualEntry(
+            target.page,
+            MangaReadBlock(
+                text = "",
+                isEnclosed = false,
+                isManual = true,
+                isSoundEffect = false,
+                bounds = bounds,
+                textBounds = bounds,
+                isVertical = bounds.height > bounds.width,
+                language = textReader?.languageOf("") ?: MangaTextLanguage.resolved(language, "")
+            )
+        )
+    }
+
+    /** The notice above the page goes, with its 手输. */
+    private fun dismissNotice() {
+        noticeJob?.cancel()
+        notice = null
+        noticeTypingTarget = null
+    }
+
+    /** A card with no text yet, editing 输入原文; [located] is the block it is for, null for none. */
+    private fun openManualEntry(page: Int, located: MangaReadBlock?) {
+        stashDraft()
         clearSelection()
         // A request of its own, which drops the reading under way.
         requests.begin(page, ComicReadRequests.Kind.MANUAL)
@@ -1067,7 +1206,7 @@ class ComicReaderSession(
         isCurrentCardFavorited = false
         aiActions.reset()
         cardTrace = null
-        val block = located?.copy(text = "", isPartial = false) ?: MangaReadBlock(
+        val block = located ?: MangaReadBlock(
             text = "",
             isEnclosed = false,
             isManual = true,
@@ -1077,8 +1216,8 @@ class ComicReaderSession(
             isVertical = false,
             language = textReader?.languageOf("") ?: MangaTextLanguage.resolved(language, "")
         )
-        // iOS opens only 输入原文: no card and no highlight until the text is
-        // typed; the located block is highlighted then ([submitManualText]).
+        // No highlight until the text is typed, as iOS; the located block is
+        // highlighted then ([submitManualText]).
         highlight = null
         selectionViewportBounds = null
         chromeVisible = false
@@ -1093,15 +1232,17 @@ class ComicReaderSession(
             isManualEntry = true
         )
         card = next
+        // 输入原文 is 修订 in the card's 原文 section (2.6.0).
+        sourceExpanded = true
         correctionDraft = ComicCorrectionDraft(
             cardId = next.id,
-            text = "",
+            text = located?.let { stashedDraft(page, it.bounds) }.orEmpty(),
             isManualEntry = true,
             remembers = located != null
         )
     }
 
-    /** What 输入原文's 翻译 does: translate, and keep it as the block's 改字 where there is one. */
+    /** What 输入原文's 翻译 does: translate, and keep it as the block's 原文修订 where there is one. */
     private fun submitManualText(current: ComicCardState, text: String) {
         val typed = text.trim()
         requests.current?.takeIf { it.kind == ComicReadRequests.Kind.MANUAL }?.let { requests.finish(it) }
@@ -1121,6 +1262,7 @@ class ComicReaderSession(
         showCorrected(current, typed)
         if (!current.hasLocation) return
         val bounds = current.block.bounds
+        forgetDraft(current.page, bounds)
         correctionBlocks[ComicStateEditor.Action.Correct(current.page, bounds, typed)] = current.block
         applyStateEdits(stateEditor.correct(current.page, bounds, recognized = null, text = typed))
     }
@@ -1160,12 +1302,13 @@ class ComicReaderSession(
                     turnOrToggle(zone)
                     return
                 }
-                val block = state.correction(page, outcome.block.bounds, recognized = outcome.block.text)
-                    ?.let { corrected ->
+                val corrected = state.correction(page, outcome.block.bounds, recognized = outcome.block.text)
+                val block = corrected
+                    ?.let { text ->
                         outcome.block.copy(
-                            text = corrected,
+                            text = text,
                             isSoundEffect = false,
-                            language = textReader?.languageOf(corrected) ?: outcome.block.language,
+                            language = textReader?.languageOf(text) ?: outcome.block.language,
                             isPartial = false
                         )
                     } ?: outcome.block
@@ -1176,11 +1319,37 @@ class ComicReaderSession(
                 } else {
                     null
                 }
-                present(block, page, trace, contextOverride = selectionContext)
+                present(
+                    block,
+                    page,
+                    trace,
+                    contextOverride = selectionContext,
+                    isRevised = corrected != null,
+                    recognizedBlock = outcome.block
+                )
             }
             is MangaReadOutcome.Unreadable -> {
                 if (!manual && state.isNotText(page, outcome.bounds)) {
                     turnOrToggle(zone)
+                    return
+                }
+                // What the reader typed here with 手输 (2.6.0) is this block's text.
+                state.correction(page, outcome.bounds)?.let { typed ->
+                    present(
+                        MangaReadBlock(
+                            text = typed,
+                            isEnclosed = false,
+                            isManual = true,
+                            isSoundEffect = false,
+                            bounds = outcome.bounds,
+                            textBounds = outcome.bounds,
+                            isVertical = outcome.bounds.height > outcome.bounds.width,
+                            language = textReader?.languageOf(typed) ?: MangaTextLanguage.resolved(language, typed)
+                        ),
+                        page,
+                        trace,
+                        isRevised = true
+                    )
                     return
                 }
                 flashJob?.cancel()
@@ -1191,8 +1360,11 @@ class ComicReaderSession(
                 }
                 showNotice(
                     if (manual) missedNotice
-                    else "这里没认出字。可以长按后拖出一个框，只框住字再试。"
+                    else "这里没认出字。可以长按后拖出一个框，只框住字再试。",
+                    // 2.6.0: 手输 on the notice, kept for this block; a while longer to reach it.
+                    forMillis = MISSED_NOTICE_MILLIS
                 )
+                noticeTypingTarget = ComicMissedBlock(page, outcome.bounds)
             }
             MangaReadOutcome.PageFurniture, MangaReadOutcome.Nothing -> {
                 if (manual) showNotice(missedNotice) else turnOrToggle(zone)
@@ -1212,10 +1384,15 @@ class ComicReaderSession(
     internal fun showNotice(message: String, forMillis: Long? = 2_400) {
         noticeJob?.cancel()
         notice = message
+        // A notice of its own offers 手输 only when the caller says so again.
+        noticeTypingTarget = null
         if (forMillis != null) {
             noticeJob = scope.launch {
                 delay(forMillis)
-                if (notice == message) notice = null
+                if (notice == message) {
+                    notice = null
+                    noticeTypingTarget = null
+                }
             }
         }
     }
@@ -1226,7 +1403,11 @@ class ComicReaderSession(
         block: MangaReadBlock,
         page: Int,
         trace: ComicTapTrace? = null,
-        contextOverride: String? = null
+        contextOverride: String? = null,
+        /** [block]'s text is a 原文修订 kept for this book (2.6.0). */
+        isRevised: Boolean = false,
+        /** The block as read off the page, for 撤销 of a 原文修订 (2.6.0). */
+        recognizedBlock: MangaReadBlock? = null
     ) {
         val reader = textReader ?: return
         graph.speechService.stop()
@@ -1234,6 +1415,7 @@ class ComicReaderSession(
         visionJob = null
         isCurrentCardFavorited = false
         aiActions.reset()
+        stashDraft()
         correctionDraft = null
         // The text's own lines, not the whole balloon (2.2.3 §4.4), as one outline (2.5.0).
         // The card keeps clear of the readings too: the outline takes them in.
@@ -1248,7 +1430,7 @@ class ComicReaderSession(
         val context = contextOverride?.takeIf { it.isNotBlank() && it != block.text } ?: reader.context(
             page = page,
             block = block,
-            rightToLeft = direction == ComicReadingDirection.RIGHT_TO_LEFT
+            rightToLeft = readsRightToLeft
         ) { bounds -> state.isNotText(page, bounds) }
         val detectedSource = cardSourceLanguage(block.text, block.language)
         val policyLanguage = when (detectedSource) {
@@ -1266,7 +1448,9 @@ class ComicReaderSession(
             sourceLanguage = detectedSource,
             translationState = TranslationCardState.Loading(block.text),
             soundLookup = null,
-            prefersSoundLookup = trySoundLookup
+            prefersSoundLookup = trySoundLookup,
+            isRevised = isRevised,
+            recognizedBlock = recognizedBlock
         )
         card = next
         cardTrace = trace?.let { timings ->
@@ -1501,7 +1685,10 @@ class ComicReaderSession(
         visionJob?.cancel()
         aiActions.reset()
         readingLens.dismiss()
+        stashDraft()
         correctionDraft = null
+        // The next card opens with its 原文 closed (2.6.0).
+        sourceExpanded = false
         card = null
         cardTrace = null
         isCurrentCardFavorited = false
@@ -1767,15 +1954,27 @@ class ComicReaderSession(
         applyStateEdits(stateEditor.markNotText(current.page, current.block.bounds))
     }
 
-    fun beginCorrection() {
+    /**
+     * 原文修订 (2.6.0; 改字 before), from 修订 in the card's 原文 section, 更多
+     * or 让 AI 看图's 填入原文修订 ([prefill], saved only once the reader
+     * sends it): the 原文 section opens, if it was closed, and edits the
+     * reading. What was typed for this block earlier in this reading and not
+     * sent comes back.
+     */
+    fun beginCorrection(prefill: String? = null) {
         val current = card ?: return
         // A reading still under way must not replace this card and the
         // text being typed when it comes back (2.2.3 §4.3).
         cancelReading()
+        val original = current.block.text
+        val kept = current.takeIf { it.hasLocation }?.let { stashedDraft(it.page, it.block.bounds) }
+        sourceExpanded = true
         correctionDraft = ComicCorrectionDraft(
             cardId = current.id,
-            text = current.block.text,
-            remembers = current.hasLocation
+            text = prefill ?: kept ?: original,
+            isManualEntry = current.isManualEntry && original.isEmpty(),
+            remembers = current.hasLocation,
+            original = original
         )
     }
 
@@ -1783,11 +1982,37 @@ class ComicReaderSession(
         correctionDraft = correctionDraft?.copy(text = text)
     }
 
+    /**
+     * 原文 on the card's header (2.6.0): opens or closes the 原文 section.
+     * Closing it in 修订 keeps what was typed, for the next 修订 there.
+     */
+    fun toggleSourceExpanded() {
+        if (sourceExpanded) {
+            val draft = correctionDraft
+            if (draft != null && draft.cardId == card?.id) {
+                stashDraft()
+                correctionDraft = null
+            }
+            sourceExpanded = false
+        } else {
+            sourceExpanded = true
+        }
+    }
+
+    /** 注音 in the 原文 section: kana over the reading, kept for this reading session. */
+    fun toggleSourceFurigana() {
+        sourceFurigana = !sourceFurigana
+    }
+
+    /** 取消 in 修订 (2.6.0): back to the reading; what was typed is dropped, as only 取消 may. */
     fun cancelCorrection() {
         val draft = correctionDraft
         correctionDraft = null
-        // 手输 given up before anything was typed: the empty card goes too.
         val current = card
+        if (draft != null && current?.id == draft.cardId && current.hasLocation) {
+            forgetDraft(current.page, current.block.bounds)
+        }
+        // 手输 given up before anything was typed: the empty card goes too.
         if (draft != null && draft.isManualEntry && current?.id == draft.cardId && current.block.text.isEmpty()) {
             dismissCard()
         }
@@ -1801,43 +2026,116 @@ class ComicReaderSession(
     }
 
     /**
-     * 改字: remembered for this book and translated beside the same balloons,
-     * once it is saved (2.2.2); until then the card stays as it was and the
-     * notice offers 重试.
+     * 原文修订: remembered for this book and translated beside the same
+     * balloons (2.2.2). 2.6.0: the card leaves the edit at once and shows the
+     * new reading, marked 已修订, while it translates; the save follows, and
+     * the notice says 已记住原文修订 with 撤销, or offers 重试.
      */
     fun correct(text: String) {
         val corrected = text.trim()
         val current = card ?: return
         if (corrected.isEmpty()) return
+        correctionDraft = null
         if (!current.hasLocation) {
             // A 手输 card where nothing was located: translated, not remembered.
-            correctionDraft = null
             showCorrected(current, corrected)
             return
         }
         val old = current.block
-        correctionDraft = null
+        forgetDraft(current.page, old.bounds)
+        if (corrected == old.text) return
+        showCorrected(current, corrected)
         correctionBlocks[ComicStateEditor.Action.Correct(current.page, old.bounds, corrected)] = old
-        applyStateEdits(stateEditor.correct(current.page, old.bounds, recognized = old.text, text = corrected))
+        applyStateEdits(
+            stateEditor.correct(
+                current.page,
+                old.bounds,
+                recognized = current.recognizedBlock?.text ?: old.text,
+                text = corrected
+            )
+        )
     }
 
-    /** The card shows its block corrected and translates it again. */
-    private fun showCorrected(current: ComicCardState, corrected: String) {
+    /** The card shows its block corrected and translates it again; [isRevised]: it is a kept 原文修订. */
+    private fun showCorrected(current: ComicCardState, corrected: String, isRevised: Boolean = current.hasLocation) {
         val old = current.block
-        aiActions.reset()
         val correctedLanguage = textReader?.languageOf(corrected) ?: old.language
-        val newSourceLanguage = cardSourceLanguage(corrected, correctedLanguage)
+        showBlock(
+            current,
+            old.copy(text = corrected, isSoundEffect = false, language = correctedLanguage, isPartial = false),
+            isRevised = isRevised,
+            prefersSoundLookup = false
+        )
+    }
+
+    /**
+     * 撤销 of a 原文修订 (2.6.0): the card reads what it did before it, an
+     * earlier 原文修订 or the block as it was read off the page (its 只读到部分
+     * and 拟声词 too), and translates that again.
+     */
+    private fun restoreReading(current: ComicCardState, action: ComicStateEditor.Action.UndoCorrection) {
+        val restored = action.restoredText
+        if (restored.isNullOrEmpty() || restored == current.block.text) {
+            card = current.copy(isRevised = action.restoresRevision && !restored.isNullOrEmpty())
+            return
+        }
+        val recognized = current.recognizedBlock
+        if (!action.restoresRevision && recognized != null && recognized.text == restored) {
+            val source = cardSourceLanguage(recognized.text, recognized.language)
+            val policyLanguage = when (source) {
+                LanguageCode.JAPANESE -> MangaTextLanguage.JAPANESE
+                LanguageCode.CHINESE_SIMPLIFIED -> MangaTextLanguage.CHINESE
+                LanguageCode.ENGLISH -> MangaTextLanguage.ENGLISH
+            }
+            showBlock(
+                current,
+                recognized,
+                isRevised = false,
+                prefersSoundLookup = source == LanguageCode.JAPANESE &&
+                    MangaTextPolicy.prefersDictionaryLookup(recognized.text, recognized.isSoundEffect, policyLanguage)
+            )
+        } else {
+            showCorrected(current, restored, isRevised = action.restoresRevision)
+        }
+    }
+
+    /** The card shows [block] and translates it. */
+    private fun showBlock(current: ComicCardState, block: MangaReadBlock, isRevised: Boolean, prefersSoundLookup: Boolean) {
+        aiActions.reset()
         val next = current.copy(
             id = ++cardCounter,
-            block = old.copy(text = corrected, isSoundEffect = false, language = correctedLanguage, isPartial = false),
-            sourceLanguage = newSourceLanguage,
-            translationState = TranslationCardState.Loading(corrected),
+            block = block,
+            sourceLanguage = cardSourceLanguage(block.text, block.language),
+            translationState = TranslationCardState.Loading(block.text),
             soundLookup = null,
-            prefersSoundLookup = false,
-            vision = null
+            prefersSoundLookup = prefersSoundLookup,
+            vision = null,
+            isRevised = isRevised
         )
         card = next
         startCardWork(next)
+    }
+
+    /**
+     * Keeps what was typed for the card's block and not sent (2.6.0), when
+     * another card or none takes its place; nothing for a 手输 with no place.
+     */
+    private fun stashDraft() {
+        val draft = correctionDraft ?: return
+        val current = card?.takeIf { it.id == draft.cardId && it.hasLocation } ?: return
+        forgetDraft(current.page, current.block.bounds)
+        val typed = draft.text
+        if (typed.isNotBlank() && typed.trim() != draft.original.trim()) {
+            draftsByBlock[current.page to current.block.bounds] = typed
+        }
+    }
+
+    /** What was typed and not sent for the block at [bounds] of [page] earlier in this reading. */
+    private fun stashedDraft(page: Int, bounds: ComicUnitRect): String? =
+        draftsByBlock.entries.lastOrNull { (key, _) -> key.first == page && key.second.matches(bounds) }?.value
+
+    private fun forgetDraft(page: Int, bounds: ComicUnitRect) {
+        draftsByBlock.keys.removeAll { it.first == page && it.second.matches(bounds) }
     }
 
     /** 让 AI 看图: the block's picture goes to the AI model set up, this once. */
@@ -1926,12 +2224,19 @@ class ComicReaderSession(
     fun chooseDirection(newDirection: ComicReadingDirection) {
         if (newDirection == direction) return
         dismissCard()
+        boxSelectionMode = false
         direction = newDirection
         // The blocks of a translated page in the new reading order (2.5.0).
         pageTranslation.directionChanged()
-        val detected = graph.comicStates.state(bookId).detectedDirection
-        val outcome = stateEditor.setDirectionOverride(if (newDirection == detected) null else newDirection)
+        // 2.6.0: the way the book reads without a choice (竖向条漫 for a comic
+        // of long strips) needs none kept; any other way is this book's choice.
+        val outcome = stateEditor.setDirectionOverride(if (newDirection == defaultDirection) null else newDirection)
         if (!outcome.isSaved) showStateNotice(outcome.notice)
+        // 竖向条漫 lays pages out by their sizes.
+        if (newDirection.isWebtoon && pageSizes == null) {
+            val pages = source ?: return
+            scope.launch { pageSizes = measurePageSizes(pages) }
+        }
     }
 
     fun changePrescans(value: Boolean) {
@@ -1955,7 +2260,8 @@ class ComicReaderSession(
     /** 撤销 or 重试 on the notice above the page. */
     fun performStateNoticeAction() {
         when (stateNotice?.notice?.action ?: return) {
-            ComicStateNotice.Action.UNDO -> stateEditor.undoLastNotText()?.let { applyStateEdits(it) }
+            // The last 这不是字 or, since 2.6.0, the last 原文修订.
+            ComicStateNotice.Action.UNDO -> stateEditor.undoLast()?.let { applyStateEdits(it) }
             ComicStateNotice.Action.RETRY -> applyStateEdits(stateEditor.retry())
         }
     }
@@ -1978,7 +2284,10 @@ class ComicReaderSession(
                     }
                 }
                 is ComicStateEditor.Action.Correct -> {
-                    correctionBlocks.remove(action)?.let { old -> textReader?.correct(action.page, old, action.text) }
+                    correctionBlocks.remove(action)?.let { old ->
+                        textReader?.correct(action.page, old, action.text)
+                        lastRevisedBlock = action.page to old
+                    }
                     val current = card
                     // A 手输 card already shows and translates what was typed.
                     if (current != null && current.page == action.page &&
@@ -1988,8 +2297,22 @@ class ComicReaderSession(
                     }
                 }
                 is ComicStateEditor.Action.UndoNotText -> refreshMarkers(action.page)
+                is ComicStateEditor.Action.UndoCorrection -> {
+                    // The page's reading goes back to what it was before (2.6.0).
+                    val restored = action.restoredText
+                    val revised = lastRevisedBlock
+                        ?.takeIf { (page, block) -> page == action.page && block.bounds.matches(action.bounds) }
+                        ?.second
+                    if (!restored.isNullOrEmpty() && revised != null) textReader?.correct(action.page, revised, restored)
+                    lastRevisedBlock = null
+                    val current = card
+                    if (current != null && current.page == action.page && current.block.bounds.matches(action.bounds)) {
+                        restoreReading(current, action)
+                    }
+                }
                 ComicStateEditor.Action.Reset -> {
                     correctionBlocks.clear()
+                    lastRevisedBlock = null
                     dismissCard()
                     textReader?.clearCache()
                     markers = emptyMap()
@@ -2006,6 +2329,7 @@ class ComicReaderSession(
             when (action) {
                 is ComicStateEditor.Action.MarkNotText -> pageTranslation.markedNotText(action.page)
                 is ComicStateEditor.Action.Correct -> pageTranslation.corrected(action.page)
+                is ComicStateEditor.Action.UndoCorrection -> pageTranslation.corrected(action.page)
                 is ComicStateEditor.Action.UndoNotText -> pageTranslation.undidNotText(action.page, action.bounds)
                 ComicStateEditor.Action.Reset -> pageTranslation.reset()
                 is ComicStateEditor.Action.Direction -> Unit
@@ -2023,6 +2347,7 @@ class ComicReaderSession(
         }
         noticeJob?.cancel()
         this.notice = null
+        noticeTypingTarget = null
         val serial = ++stateNoticeSerial
         stateNotice = ComicStateNoticeState(serial, notice)
         val millis = when (notice.action) {
@@ -2048,6 +2373,9 @@ class ComicReaderSession(
 
         /** iOS `manualRetryCooldown`. */
         private const val RETRY_COOLDOWN_MILLIS = 5_000L
+
+        /** 这里没认出字 with its 手输 (2.6.0): long enough to reach the button. */
+        private const val MISSED_NOTICE_MILLIS = 5_000L
         private const val TOAST_MILLIS = 2_000L
         private const val VOCABULARY_FAILED = "暂时无法加入生词本，请稍后重试。"
 
@@ -2179,3 +2507,6 @@ class ComicReaderSession(
 
 /** The log tag ReaderActivity uses for the same check. */
 private const val COMIC_INTEGRITY_TAG = "JerreaderIntegrity"
+
+/** The decoded pages kept: three display pages (2,400 px on the long side) of ARGB pixels. */
+private const val BITMAP_CACHE_BYTES = 3 * ComicPageSource.DISPLAY_SIDE * ComicPageSource.DISPLAY_SIDE * 4

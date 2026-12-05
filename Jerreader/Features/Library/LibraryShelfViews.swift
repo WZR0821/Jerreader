@@ -685,8 +685,9 @@ struct LibraryBookTile: View {
             .foregroundStyle(.secondary)
     }
 
+    /// 截图漫画 (2.6.0) for a comic made from screenshots.
     private var formatChip: some View {
-        Text(book.format.displayName)
+        Text(book.isScreenshotComic ? ScreenshotComicMarker.badgeTitle : book.format.displayName)
             .font(.caption2.weight(.semibold))
             .foregroundStyle(JerreaderTheme.accent)
             .padding(.horizontal, 7)

@@ -43,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -131,6 +132,14 @@ object JerreaderMotion {
 val jerreaderPalette: JerreaderColors
     @Composable get() = LocalJerreaderColors.current
 
+/**
+ * 减弱动态效果 (2.6.0), the Compose half of iOS `accessibilityReduceMotion`:
+ * the activities provide it from the system's animator duration scale (0 =
+ * animations off). Where it is on, movement becomes a short cross-fade
+ * ([JerreaderMotion.reduced]), nothing shimmers or pulses, and colour changes stay.
+ */
+val LocalJerreaderReduceMotion = staticCompositionLocalOf { false }
+
 // endregion
 
 // region Modifiers
@@ -197,21 +206,26 @@ fun Modifier.jerreaderPressScale(
 /**
  * The staggered first appearance: fade in, rise 12dp and grow from 98%.
  * Runs once per composition of the item; the system's animator scale turns it
- * off along with every other animation.
+ * off along with every other animation. A negative [rise] (2.6.0) comes down
+ * from above instead: a card under what it is about falls towards it. With
+ * [LocalJerreaderReduceMotion] it only fades in, in 0.18 s.
  */
 fun Modifier.jerreaderReveal(order: Int = 0, rise: Dp = 12.dp): Modifier = this.composed {
+    val reduceMotion = LocalJerreaderReduceMotion.current
     val progress = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
         kotlinx.coroutines.delay(JerreaderMotion.revealDelayMillis(order))
-        progress.animateTo(1f, JerreaderMotion.reveal())
+        progress.animateTo(1f, if (reduceMotion) JerreaderMotion.reduced() else JerreaderMotion.reveal())
     }
     Modifier.graphicsLayer {
         val value = progress.value
         alpha = value.coerceIn(0f, 1f)
-        translationY = (1f - value) * rise.toPx()
-        val scale = 0.98f + 0.02f * value
-        scaleX = scale
-        scaleY = scale
+        if (!reduceMotion) {
+            translationY = (1f - value) * rise.toPx()
+            val scale = 0.98f + 0.02f * value
+            scaleX = scale
+            scaleY = scale
+        }
     }
 }
 

@@ -10,20 +10,61 @@ import UIKit
 
 // MARK: - Page images
 
-/// Decodes page images at most `maxPixelSide` on their long side.
+/// Decodes page images at most `maxPixelSide` on their long side; a long
+/// strip (2.6.0: one side more than twice the other, such as an 800 × 12000
+/// page of a vertical comic) by its short side instead, at most
+/// `stripShortSide` across and `stripLongSide` long, so it stays as wide as
+/// the screen shows it.
 enum ComicImageDecoding {
     static let displayPixelSide = 2_400
+    static let stripShortSide = 1_600
+    static let stripLongSide = 16_384
 
     static func decode(_ data: Data, maxPixelSide: Int = displayPixelSide) -> CGImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else {
             return nil
         }
+        var side = maxPixelSide
+        if let size = pixelSize(of: source) {
+            side = decodedLongSide(width: Int(size.width), height: Int(size.height), maxPixelSide: maxPixelSide)
+        }
         return CGImageSourceCreateThumbnailAtIndex(source, 0, [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxPixelSide,
+            kCGImageSourceThumbnailMaxPixelSize: side,
             kCGImageSourceShouldCacheImmediately: true,
         ] as CFDictionary)
+    }
+
+    /// The long side to decode a `width` × `height` picture at: `maxPixelSide`,
+    /// unless the picture is a strip, which keeps its short side (up to
+    /// `stripShortSide`). Never more than the picture itself.
+    static func decodedLongSide(width: Int, height: Int, maxPixelSide: Int = displayPixelSide) -> Int {
+        let long = max(width, height)
+        let short = min(width, height)
+        guard short > 0, long > short * 2 else { return maxPixelSide }
+        let across = min(short, stripShortSide)
+        let scaledLong = Int((Double(long) * Double(across) / Double(short)).rounded(.up))
+        return min(max(maxPixelSide, scaledLong), stripLongSide)
+    }
+
+    /// A picture's size as it is shown (its orientation applied), from its
+    /// header; `data` may be only the first part of the file.
+    static func pixelSize(of data: Data, isComplete: Bool) -> CGSize? {
+        let source = CGImageSourceCreateIncremental([kCGImageSourceShouldCache: false] as CFDictionary)
+        CGImageSourceUpdateData(source, data as CFData, isComplete)
+        return pixelSize(of: source)
+    }
+
+    private static func pixelSize(of source: CGImageSource) -> CGSize? {
+        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue,
+              let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue,
+              width > 0, height > 0
+        else { return nil }
+        // EXIF orientations 5–8 turn the picture a quarter.
+        let orientation = (properties[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
+        return orientation >= 5 ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
     }
 }
 
@@ -32,6 +73,9 @@ enum ComicImageDecoding {
 protocol ComicPageSource: AnyObject, Sendable {
     var pageCount: Int { get }
     func image(at index: Int) async -> CGImage?
+    /// A page's size in pixels as shown, without decoding it (2.6.0: the
+    /// vertical strip lays pages out before their pictures arrive).
+    func pixelSize(at index: Int) async -> CGSize?
 }
 
 /// A CBZ (or any image publication): one reading-order resource a page.
@@ -54,6 +98,19 @@ final class ComicPublicationImageSource: ComicPageSource, @unchecked Sendable {
         else { return nil }
         return ComicImageDecoding.decode(data)
     }
+
+    /// The header first (the first 128 KB hold it in nearly every picture),
+    /// the whole picture only when they do not.
+    func pixelSize(at index: Int) async -> CGSize? {
+        guard links.indices.contains(index), let resource = publication.get(links[index]) else { return nil }
+        if let head = try? await resource.read(range: 0 ..< 131_072).get(),
+           let size = ComicImageDecoding.pixelSize(of: head, isComplete: false)
+        {
+            return size
+        }
+        guard let data = try? await resource.read().get() else { return nil }
+        return ComicImageDecoding.pixelSize(of: data, isComplete: true)
+    }
 }
 
 /// A PDF read as a comic: each page drawn as a picture, off the main thread.
@@ -67,6 +124,16 @@ actor ComicPDFRenderer {
 
     func pageCount() -> Int {
         open()?.numberOfPages ?? 0
+    }
+
+    /// A page's size in points, its rotation applied.
+    func pageSize(index: Int) -> CGSize? {
+        guard let page = open()?.page(at: index + 1) else { return nil }
+        let box = page.getBoxRect(.cropBox)
+        let rotation = ((page.rotationAngle % 360) + 360) % 360
+        let natural = rotation % 180 == 0 ? box.size : CGSize(width: box.height, height: box.width)
+        guard natural.width > 0, natural.height > 0 else { return nil }
+        return natural
     }
 
     func render(index: Int, maxPixelSide: Int) -> CGImage? {
@@ -121,7 +188,21 @@ final class ComicPDFPageSource: ComicPageSource {
     }
 
     func image(at index: Int) async -> CGImage? {
-        await renderer.render(index: index, maxPixelSide: ComicImageDecoding.displayPixelSide)
+        // A strip-shaped page is drawn `stripShortSide` across (2.6.0).
+        var side = ComicImageDecoding.displayPixelSide
+        if let size = await renderer.pageSize(index: index) {
+            let long = max(size.width, size.height)
+            let short = min(size.width, size.height)
+            if short > 0, long > short * 2 {
+                let scaled = Int((long * CGFloat(ComicImageDecoding.stripShortSide) / short).rounded(.up))
+                side = min(max(side, scaled), ComicImageDecoding.stripLongSide)
+            }
+        }
+        return await renderer.render(index: index, maxPixelSide: side)
+    }
+
+    func pixelSize(at index: Int) async -> CGSize? {
+        await renderer.pageSize(index: index)
     }
 }
 
@@ -530,7 +611,27 @@ final class ComicPageView: UIScrollView, UIScrollViewDelegate {
     /// The text selection's range changed while a finger moves (highlight only).
     var onTextSelectionChanged: (() -> Void)?
 
+    /// A page of the vertical strip (2.6.0 竖向条漫): it fills its frame and
+    /// neither scrolls nor zooms by itself; the strip does both.
+    var isInStrip = false {
+        didSet {
+            guard isInStrip != oldValue else { return }
+            maximumZoomScale = isInStrip ? 1 : 4
+            setZoomScale(1, animated: false)
+            isScrollEnabled = !isInStrip
+            pinchGestureRecognizer?.isEnabled = !isInStrip
+            // The strip does not zoom: a tap need not wait for a second one.
+            doubleTapRecognizer?.isEnabled = !isInStrip
+            restorePan()
+            fittedForSize = .zero
+            setNeedsLayout()
+        }
+    }
+    /// A double tap on a page of the strip, which zooms the whole strip.
+    var onStripDoubleTap: ((UITapGestureRecognizer) -> Void)?
+
     private var fittedForSize: CGSize = .zero
+    private var doubleTapRecognizer: UITapGestureRecognizer?
     private var dragStart: CGPoint?
     private let tapArbiter = ComicTapArbiter()
     /// 框选 (2.2.3 §4): the next drag on the page draws a box, without a long press.
@@ -538,8 +639,13 @@ final class ComicPageView: UIScrollView, UIScrollViewDelegate {
     var isBoxModeArmed = false {
         didSet {
             boxPan.isEnabled = isBoxModeArmed
-            panGestureRecognizer.isEnabled = !isBoxModeArmed
+            restorePan()
         }
+    }
+
+    /// The page's own panning: off while 框选 is armed, and always in a strip.
+    private func restorePan() {
+        panGestureRecognizer.isEnabled = !isBoxModeArmed && !isInStrip
     }
 
     /// The words or lines a long press selected, the press's unit point,
@@ -585,6 +691,8 @@ final class ComicPageView: UIScrollView, UIScrollViewDelegate {
         doubleTap.numberOfTapsRequired = 2
         tapArbiter.pageView = self
         doubleTap.delegate = tapArbiter
+        doubleTap.isEnabled = !isInStrip
+        doubleTapRecognizer = doubleTap
         addGestureRecognizer(doubleTap)
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
         tap.require(toFail: doubleTap)
@@ -653,6 +761,16 @@ final class ComicPageView: UIScrollView, UIScrollViewDelegate {
     private func fitImage() {
         fittedForSize = bounds.size
         setZoomScale(1, animated: false)
+        if isInStrip {
+            // The strip sizes the page to its picture: filled edge to edge,
+            // so pages meet without a hairline between them.
+            imageView.frame = CGRect(origin: .zero, size: bounds.size)
+            translationLayer.frame = imageView.bounds
+            overlay.frame = imageView.bounds
+            contentSize = bounds.size
+            centerContent()
+            return
+        }
         guard let size = imageView.image?.size, size.width > 0, size.height > 0,
               bounds.width > 0, bounds.height > 0
         else {
@@ -874,6 +992,10 @@ final class ComicPageView: UIScrollView, UIScrollViewDelegate {
     }
 
     @objc private func handleDoubleTap(_ gesture: UITapGestureRecognizer) {
+        if isInStrip {
+            onStripDoubleTap?(gesture)
+            return
+        }
         if isZoomedIn {
             setZoomScale(1, animated: true)
             return
@@ -894,7 +1016,7 @@ final class ComicPageView: UIScrollView, UIScrollViewDelegate {
                 return
             case .ended, .cancelled, .failed:
                 dragStart = nil
-                panGestureRecognizer.isEnabled = !isBoxModeArmed
+                restorePan()
                 finishExtending()
                 return
             default:
@@ -935,7 +1057,7 @@ final class ComicPageView: UIScrollView, UIScrollViewDelegate {
                 width: abs(end.x - start.x), height: abs(end.y - start.y)
             )
         case .ended:
-            panGestureRecognizer.isEnabled = true
+            restorePan()
             onBoxDragActive?(false)
             defer { dragStart = nil }
             guard let box = overlay.selection, box.width * size.width >= 12, box.height * size.height >= 12 else {
@@ -944,7 +1066,7 @@ final class ComicPageView: UIScrollView, UIScrollViewDelegate {
             }
             onBoxSelected?(box)
         default:
-            panGestureRecognizer.isEnabled = true
+            restorePan()
             onBoxDragActive?(false)
             dragStart = nil
             overlay.selection = nil
@@ -1074,6 +1196,14 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
     /// page's reading is corrected once it is.
     private var correctionBlocks: [ComicStateEditor.Action: MangaReadBlock] = [:]
     private let pageController: UIPageViewController
+    /// 竖向条漫 (2.6.0): the pages as one strip scrolled up and down, in
+    /// place of the page controller.
+    private var strip: ComicWebtoonStripView?
+    /// Reads the strip's page sizes, the pages round the one on screen first.
+    private var stripSizeTask: Task<Void, Never>?
+    /// The card should close (2.6.0): the strip was dragged, or scrolled a
+    /// screen on, so its block would leave the place the card avoids.
+    var onCardDismissRequest: (() -> Void)?
     private(set) var direction: ComicReadingDirection
     private(set) var currentIndex: Int
     private var palette: ReaderSelectionVisualPalette
@@ -1259,14 +1389,32 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         flashTask?.cancel()
         pageTranslationJob?.cancel()
         pageDrawTask?.cancel()
+        stripSizeTask?.cancel()
     }
 
     var pageCount: Int { source.pageCount }
+
+    /// Whether the comic reads as one vertical strip (2.6.0).
+    var isWebtoon: Bool { direction == .webtoon }
+
+    /// The order blocks are read in on a page (整页翻译, a card's context).
+    private var readsBlocksRightToLeft: Bool {
+        direction.readsBlocksRightToLeft(language: bookLanguageTag)
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .clear
         view.clipsToBounds = true
+        if isWebtoon {
+            installStrip()
+        } else {
+            installPageController()
+        }
+        view.accessibilityLabel = "漫画页面"
+    }
+
+    private func installPageController() {
         pageController.dataSource = self
         pageController.delegate = self
         pageController.view.semanticContentAttribute = .forceLeftToRight
@@ -1277,7 +1425,143 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         view.addSubview(pageController.view)
         pageController.didMove(toParent: self)
         pageController.setViewControllers([makePage(currentIndex)], direction: .forward, animated: false)
-        view.accessibilityLabel = "漫画页面"
+    }
+
+    private func removePageController() {
+        guard pageController.parent != nil else { return }
+        queuedTurn = nil
+        turnAnimationDeadline = nil
+        pageController.willMove(toParent: nil)
+        pageController.view.removeFromSuperview()
+        pageController.removeFromParent()
+    }
+
+    // MARK: 竖向条漫 (2.6.0)
+
+    private func installStrip() {
+        let strip = ComicWebtoonStripView(pageCount: pageCount, initialPage: currentIndex)
+        strip.frame = view.bounds
+        strip.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        strip.configurePage = { [weak self] pageView, index in
+            self?.configure(pageView, index: index)
+        }
+        strip.loadImage = { [weak self] index in
+            await self?.pageImage(index)
+        }
+        strip.onCurrentPageChange = { [weak self] index in
+            self?.stripPageChanged(to: index)
+        }
+        strip.onUserScrollBegan = { [weak self] in
+            self?.closeCardForStripScroll()
+        }
+        strip.onGeometryChange = { [weak self] in
+            self?.reportPresentedFrame()
+        }
+        view.addSubview(strip)
+        self.strip = strip
+        loadStripPageSizes(strip)
+    }
+
+    private func removeStrip() {
+        stripSizeTask?.cancel()
+        stripSizeTask = nil
+        strip?.removeFromSuperview()
+        strip = nil
+    }
+
+    /// The pages' sizes, read from their headers: the strip lays out every
+    /// page at its real height, keeping the place on screen as they arrive.
+    private func loadStripPageSizes(_ strip: ComicWebtoonStripView) {
+        stripSizeTask?.cancel()
+        let source = self.source
+        let order = ComicWebtoonLayout.loadingOrder(pageCount: pageCount, from: currentIndex)
+        stripSizeTask = Task { [weak self, weak strip] in
+            var batch: [Int: CGSize] = [:]
+            for index in order {
+                if Task.isCancelled { return }
+                if let size = await source.pixelSize(at: index) {
+                    batch[index] = size
+                }
+                if batch.count >= 12 {
+                    guard let strip, self?.strip === strip else { return }
+                    strip.setPageSizes(batch)
+                    batch = [:]
+                }
+            }
+            guard !Task.isCancelled, !batch.isEmpty, let strip, self?.strip === strip else { return }
+            strip.setPageSizes(batch)
+        }
+    }
+
+    /// The page at the middle of the screen changed: it is the page read,
+    /// bookmarked and translated now.
+    private func stripPageChanged(to index: Int) {
+        guard (0 ..< pageCount).contains(index), index != currentIndex else { return }
+        currentIndex = index
+        pageDidChange()
+    }
+
+    /// A drag on the strip: the block on the card is about to move, so the
+    /// card closes rather than float over the wrong place.
+    private func closeCardForStripScroll() {
+        guard presented != nil || currentRead != nil || locatedForRead != nil else { return }
+        clearSelection()
+        onCardDismissRequest?()
+    }
+
+    /// Every page view now on screen (or kept just off it, in the strip).
+    private var livePageViews: [ComicPageView] {
+        if let strip { return strip.livePageViews }
+        return currentPage.map { [$0.pageView] } ?? []
+    }
+
+    /// Whether `page` is the page read now, or one of the strip's pages on screen.
+    private func isOnScreen(_ page: Int) -> Bool {
+        page == currentIndex || strip?.isPageVisible(page) == true
+    }
+
+    /// 框选 ended on one page of the strip: the others are put away too.
+    private func disarmStripBoxMode() {
+        guard let strip else { return }
+        for pageView in strip.livePageViews where pageView.isBoxModeArmed {
+            pageView.isBoxModeArmed = false
+        }
+    }
+
+    /// Whether a comic not made from screenshots opens as a vertical strip
+    /// (2.6.0): most of its pages are more than 2.5 times as tall as they are
+    /// wide (`ScreenshotComicRules.defaultToWebtoon`), judged from up to
+    /// `ComicWebtoonDetection.sampleLimit` pages spread over the book. The
+    /// answer is kept per library copy, so it is worked out once.
+    static func opensAsWebtoon(
+        publication: Publication,
+        bookFileURL: URL,
+        bookID: UUID,
+        localFileName: String,
+        defaults: UserDefaults = .standard
+    ) async -> Bool {
+        if let kept = ComicWebtoonDetection.cached(bookID: bookID, localFileName: localFileName, defaults: defaults) {
+            return kept
+        }
+        let isPDF = publication.readingOrder.count == 1
+            && publication.readingOrder[0].mediaType?.matches(.pdf) == true
+        let source: any ComicPageSource
+        if isPDF {
+            guard let document = CGPDFDocument(bookFileURL as CFURL), document.numberOfPages > 0 else { return false }
+            source = ComicPDFPageSource(url: bookFileURL, pageCount: document.numberOfPages)
+        } else {
+            guard !publication.readingOrder.isEmpty else { return false }
+            source = ComicPublicationImageSource(publication: publication)
+        }
+        var sizes: [CGSize] = []
+        for index in ComicWebtoonDetection.sampleIndices(pageCount: source.pageCount) {
+            if let size = await source.pixelSize(at: index) {
+                sizes.append(size)
+            }
+        }
+        let webtoon = ComicWebtoonDetection.isWebtoon(sizes)
+        ComicWebtoonDetection.remember(webtoon, bookID: bookID, localFileName: localFileName, defaults: defaults)
+        return webtoon
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -1306,38 +1590,44 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         let page = ComicPageViewController(index: index) { [weak self] index in
             await self?.pageImage(index)
         }
-        page.pageView.overlay.palette = palette
-        page.pageView.showTranslation(pageTiles[index] ?? [], visible: !originalPages.contains(index))
-        page.pageView.onTap = { [weak self, weak page] unit, point in
-            guard let self, let page else { return }
-            self.handleTap(page: page.index, unitPoint: unit, pointInPage: point)
+        configure(page.pageView, index: index)
+        return page
+    }
+
+    /// Hooks a page view (of the page controller or of the strip) up to the reader.
+    private func configure(_ pageView: ComicPageView, index: Int) {
+        pageView.overlay.palette = palette
+        pageView.showTranslation(pageTiles[index] ?? [], visible: !originalPages.contains(index))
+        pageView.onTap = { [weak self] unit, point in
+            self?.handleTap(page: index, unitPoint: unit, pointInPage: point)
         }
-        page.pageView.onBoxSelected = { [weak self, weak page] box in
-            guard let self, let page else { return }
-            self.handleBox(page: page.index, unitRect: box)
+        pageView.onBoxSelected = { [weak self] box in
+            self?.handleBox(page: index, unitRect: box)
         }
-        page.pageView.onGeometryChange = { [weak self, weak page] in
-            guard let self, let page, self.presented?.page == page.index else { return }
+        pageView.onGeometryChange = { [weak self] in
+            guard let self, self.presented?.page == index else { return }
             self.reportPresentedFrame()
         }
-        page.pageView.onBoxDragActive = { [weak self, weak page] active in
-            if active { self?.flashTask?.cancel() }
+        pageView.onBoxDragActive = { [weak self, weak pageView] active in
+            guard let self else { return }
+            if active {
+                self.flashTask?.cancel()
+            } else {
+                self.disarmStripBoxMode()
+            }
             // A text selection keeps the pages still until it is put away.
-            self?.setPageTurning(enabled: !active && page?.pageView.textSelection == nil)
+            self.setPageTurning(enabled: !active && pageView?.textSelection == nil)
         }
-        page.pageView.onLongPressBegan = { [weak self, weak page] unit in
-            guard let self, let page else { return }
-            self.offerTextSelection(page: page.index, at: unit)
+        pageView.onLongPressBegan = { [weak self] unit in
+            self?.offerTextSelection(page: index, at: unit)
         }
-        page.pageView.onTextSelectionEnded = { [weak self, weak page] target, anchor, range in
-            guard let self, let page else { return }
-            self.readSelection(page: page.index, target: target, anchor: anchor, range: range)
+        pageView.onTextSelectionEnded = { [weak self] target, anchor, range in
+            self?.readSelection(page: index, target: target, anchor: anchor, range: range)
         }
-        page.pageView.isPageTurnZone = { [weak self] point in
+        pageView.isPageTurnZone = { [weak self] point in
             guard let self else { return false }
             return self.tapZone(at: point) != .middle
         }
-        return page
     }
 
     private func pageImage(_ index: Int) async -> UIImage? {
@@ -1370,12 +1660,19 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         pageController.viewControllers?.first as? ComicPageViewController
     }
 
+    /// The view drawing page `index`: the page on screen, or in the strip any
+    /// page it holds (on screen or just off it); nil otherwise.
     private func pageView(for index: Int) -> ComicPageView? {
+        if let strip { return strip.pageView(at: index) }
         guard let page = currentPage, page.index == index else { return nil }
         return page.pageView
     }
 
     private func setPageTurning(enabled: Bool) {
+        if let strip {
+            strip.isScrollEnabled = enabled
+            return
+        }
         for case let scrollView as UIScrollView in pageController.view.subviews {
             scrollView.isScrollEnabled = enabled
         }
@@ -1415,6 +1712,13 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
     }
 
     private func show(_ index: Int, animated: Bool) {
+        if let strip {
+            // The strip reports the page it lands on (`stripPageChanged`).
+            // A neighbouring page scrolls into view; a far one is jumped to.
+            guard (0 ..< pageCount).contains(index) else { return }
+            strip.scroll(toPage: index, animated: animated && abs(index - currentIndex) <= 1)
+            return
+        }
         guard (0 ..< pageCount).contains(index), index != currentIndex || currentPage == nil else { return }
         let forward = index > currentIndex
         let navigation: UIPageViewController.NavigationDirection
@@ -1447,6 +1751,18 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
     /// made while a turn is still animating add up instead of being lost.
     private func turn(by delta: Int) {
         guard pageCount > 0 else { return }
+        if let strip {
+            // 上一页／下一页 on a strip: the neighbouring page scrolls into
+            // view (as on Android); the card closes first.
+            if presented != nil {
+                clearSelection()
+                onCardDismissRequest?()
+            }
+            let target = min(max(currentIndex + delta, 0), pageCount - 1)
+            guard target != currentIndex else { return }
+            strip.scroll(toPage: target, animated: true)
+            return
+        }
         let target = min(max((queuedTurn ?? currentIndex) + delta, 0), pageCount - 1)
         if isTurnAnimating {
             queuedTurn = target == currentIndex ? nil : target
@@ -1549,7 +1865,9 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
     private enum TapZone { case left, middle, right }
 
     /// The edges turn the page; `pointInPage` is in the page's own view.
+    /// A strip has no edges that turn (2.6.0): it scrolls.
     private func tapZone(at pointInPage: CGPoint) -> TapZone {
+        if strip != nil { return .middle }
         let width = max(view.bounds.width, 1)
         let edge = max(44, width * 0.12)
         return pointInPage.x <= edge ? .left : pointInPage.x >= width - edge ? .right : .middle
@@ -1731,7 +2049,7 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
     }
 
     private func isCurrent(_ request: ReadRequest) -> Bool {
-        currentRead == request && request.page == currentIndex
+        currentRead == request && isOnScreen(request.page)
     }
 
     private func finishRead(_ request: ReadRequest) {
@@ -1784,9 +2102,13 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         cancelRead()
         clearPresented()
         onSelectionFrameChange?(nil)
-        guard let pageView = pageView(for: currentIndex) else { return }
-        pageView.clearTextSelection()
-        pageView.isBoxModeArmed = true
+        // On a strip every page on screen takes the box (2.6.0).
+        let pageViews = strip?.visiblePageViews ?? pageView(for: currentIndex).map { [$0] } ?? []
+        guard !pageViews.isEmpty else { return }
+        for pageView in pageViews {
+            pageView.clearTextSelection()
+            pageView.isBoxModeArmed = true
+        }
         setPageTurning(enabled: false)
         showNotice("拖出一个框，只框住要翻的字。", forMilliseconds: 6_000)
     }
@@ -1800,7 +2122,7 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
     /// Whether what 手输 takes will be remembered for a located block.
     var typedEntryRemembers: Bool {
         guard let located = locatedForRead else { return false }
-        return located.page == currentIndex
+        return isOnScreen(located.page)
     }
 
     /// The text the reader typed for 手输: translated, and saved as the
@@ -1809,7 +2131,7 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
     func translateTypedText(_ text: String) -> StateEditResult {
         let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !typed.isEmpty else { return .none }
-        if let located = locatedForRead, located.page == currentIndex {
+        if let located = locatedForRead, isOnScreen(located.page) {
             presented = (located.page, located.block)
             pageView(for: located.page)?.overlay.highlight = highlightShape(for: located.block, page: located.page)
             onSelectionFrameChange?(frameInWindow(for: located.block, page: located.page))
@@ -1825,6 +2147,10 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         )
         return StateEditResult(notice: nil, payload: payload, closesCard: false)
     }
+
+    /// 这里没认出字 (2.6.0): the reader's model shows it with 手输, which
+    /// types the text for the block (see `handle`). Unset, it is a plain notice.
+    var onUnreadableTap: ((String) -> Void)?
 
     private func handle(_ outcome: MangaReadOutcome, page: Int, zone: TapZone, manual: Bool) {
         let state = stateStore.state(for: bookID)
@@ -1852,15 +2178,59 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
                 )
             }
             present(block, page: page)
-        case let .unreadable(bounds, _):
+        case let .unreadable(bounds, source):
             if !manual, state.isNotText(page: page, bounds: bounds) {
                 turnOrToggle(zone, page: page)
                 return
             }
+            // 2.6.0: the block 手输 is typed for. The one the read located
+            // keeps its lines; otherwise the box found stands for it.
+            let located = locatedForRead.flatMap { located in
+                located.page == page && ComicUnitRect(bounds).matches(located.block.bounds) ? located.block : nil
+            }
+            let block = located ?? MangaReadBlock(
+                text: "",
+                source: source,
+                isSoundEffect: false,
+                bounds: bounds,
+                textBounds: bounds,
+                isVertical: false,
+                language: language
+            )
+            // Text typed here before (手输, remembered for the block) is
+            // used again, as a 原文修订 is for a block that was read.
+            if let typed = state.correction(page: page, bounds: bounds),
+               !typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            {
+                present(
+                    MangaReadBlock(
+                        text: typed,
+                        source: block.source,
+                        isSoundEffect: false,
+                        bounds: block.bounds,
+                        textBounds: block.textBounds,
+                        isVertical: block.isVertical,
+                        language: readingLanguage(for: typed),
+                        lines: block.lines,
+                        furigana: block.furigana
+                    ),
+                    page: page
+                )
+                return
+            }
+            locatedForRead = (page, block)
             flash(bounds, page: page)
-            showNotice(manual
+            let message = manual
                 ? "框里没认出字。框得紧一点、只框住字再试一次。"
-                : "这里没认出字。可以长按后拖出一个框，只框住字再试。")
+                : "这里没认出字。可以长按后拖出一个框，只框住字再试。"
+            if let onUnreadableTap {
+                // An earlier notice (拖出一个框…) gives way, as showNotice's would.
+                noticeTask?.cancel()
+                if let activeNotice { hideActivity(activeNotice) }
+                onUnreadableTap(message)
+            } else {
+                showNotice(message)
+            }
         case .pageFurniture, .nothing:
             if manual {
                 showNotice("框里没认出字。框得紧一点、只框住字再试一次。")
@@ -1932,7 +2302,7 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         }
         let frame = frameInWindow(for: block, page: page)
         onSelectionFrameChange?(frame)
-        let rightToLeft = direction == .rightToLeft
+        let rightToLeft = readsBlocksRightToLeft
         let bookState = stateStore.state(for: bookID)
         Task { [weak self] in
             guard let self else { return }
@@ -2204,14 +2574,26 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
     func setDirection(_ newDirection: ComicReadingDirection) -> ComicStateNotice? {
         guard newDirection != direction else { return nil }
         clearSelection()
+        let wasWebtoon = isWebtoon
         direction = newDirection
         // 整页翻译 (2.5.0): the blocks' reading order, and so their numbers, change.
         pageTranslationEditsChanged(pages: Set(pageRecords.keys))
         let outcome = stateEditor.setDirectionOverride(newDirection == detectedDirection ? nil : newDirection)
-        // The neighbours the page controller holds were made for the old direction.
-        pageController.dataSource = nil
-        pageController.dataSource = self
-        pageController.setViewControllers([makePage(currentIndex)], direction: .forward, animated: false)
+        if wasWebtoon != isWebtoon {
+            // 竖向条漫 (2.6.0) and the turned pages swap places, on the same page.
+            if isWebtoon {
+                removePageController()
+                installStrip()
+            } else {
+                removeStrip()
+                installPageController()
+            }
+        } else if !isWebtoon {
+            // The neighbours the page controller holds were made for the old direction.
+            pageController.dataSource = nil
+            pageController.dataSource = self
+            pageController.setViewControllers([makePage(currentIndex)], direction: .forward, animated: false)
+        }
         pageDidSettle()
         return outcome.isSaved ? nil : outcome.notice
     }
@@ -2257,7 +2639,7 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
     func clearSelection() {
         cancelRead()
         clearPresented()
-        if let pageView = pageView(for: currentIndex) {
+        for pageView in livePageViews {
             pageView.overlay.preview = nil
             if pageView.textSelection != nil {
                 pageView.clearTextSelection()
@@ -2299,6 +2681,9 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         palette = updated
         for case let page as ComicPageViewController in pageController.viewControllers ?? [] {
             page.pageView.overlay.palette = updated
+        }
+        for pageView in strip?.livePageViews ?? [] {
+            pageView.overlay.palette = updated
         }
     }
 
@@ -2721,7 +3106,7 @@ extension ComicReaderViewController {
         let state = stateStore.state(for: bookID)
         return ComicPageTranslationPolicy.items(
             blocks,
-            rightToLeft: direction == .rightToLeft,
+            rightToLeft: readsBlocksRightToLeft,
             isNotText: { state.isNotText(page: page, bounds: $0) },
             correction: { state.correction(page: page, bounds: $0, recognized: $1) }
         )
@@ -3151,11 +3536,10 @@ extension ComicReaderViewController {
     }
 
     fileprivate func applyPageTiles(_ page: Int) {
-        guard let currentPage, currentPage.index == page else { return }
-        currentPage.pageView.showTranslation(pageTiles[page] ?? [], visible: !originalPages.contains(page))
+        guard let pageView = pageView(for: page) else { return }
+        pageView.showTranslation(pageTiles[page] ?? [], visible: !originalPages.contains(page))
         // 原图／译文 or a redrawn tile changes how the block on the card is
         // outlined; a long-press selection keeps its own.
-        let pageView = currentPage.pageView
         if let presented, presented.page == page, pageView.textSelection == nil, pageView.overlay.highlight != nil {
             pageView.overlay.highlight = highlightShape(for: presented.block, page: page)
         }

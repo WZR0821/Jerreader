@@ -7,6 +7,8 @@ struct EPUBReaderScreen: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    /// With accessibility text sizes 手输 keeps its dialog (2.6.0).
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     // `@State` owns the observable model for the life of the screen.
     @State private var model: EPUBReaderViewModel
@@ -95,7 +97,8 @@ struct EPUBReaderScreen: View {
                     .zIndex(1)
             }
 
-            if model.presentedTranslationRequest != nil {
+            // 输入原文 (手输, 2.6.0) is a card before anything is translated.
+            if model.presentedTranslationRequest != nil || model.isRevisingComicSource {
                 ReaderTranslationLayer(
                     model: model,
                     topChromeHeight: topChromeHeight,
@@ -155,6 +158,10 @@ struct EPUBReaderScreen: View {
         .animation(
             reduceMotion ? nil : JerreaderMotion.stateChange,
             value: model.presentedTranslationRequest?.id
+        )
+        .animation(
+            reduceMotion ? nil : JerreaderMotion.stateChange,
+            value: model.isRevisingComicSource
         )
         .animation(
             reduceMotion ? nil : JerreaderMotion.stateChange,
@@ -871,7 +878,9 @@ struct EPUBReaderScreen: View {
                     .fixedSize(horizontal: false, vertical: true)
                 if let action = notice.action {
                     Button(action.title) {
-                        model.performComicStateNoticeAction()
+                        model.performComicStateNoticeAction(
+                            inCard: !dynamicTypeSize.isAccessibilitySize
+                        )
                     }
                     .font(.caption.weight(.bold))
                     .foregroundStyle(JerreaderTheme.accent)
@@ -915,7 +924,7 @@ struct EPUBReaderScreen: View {
                     model.armComicBoxSelection()
                 }
                 comicReadingButton("手输", identifier: "comic-reading-type") {
-                    model.beginComicTypedEntry()
+                    model.beginComicTypedEntry(inCard: !dynamicTypeSize.isAccessibilitySize)
                 }
             }
             .padding(.horizontal, 16)
@@ -1175,6 +1184,23 @@ private struct ReaderTranslationLayer: View {
                 cardHeight: positioningCardHeight,
                 keyboardTop: keyboardTop
             )
+            ZStack {
+            // 原文修订 with the keyboard up (2.6.0): a tap on the page only
+            // puts the keyboard away; the card keeps what was typed (HIG,
+            // popovers). Once it is down, taps reach the page again.
+            if model.isRevisingComicSource, keyboardTop != nil {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        UIApplication.shared.sendAction(
+                            #selector(UIResponder.resignFirstResponder),
+                            to: nil,
+                            from: nil,
+                            for: nil
+                        )
+                    }
+                    .accessibilityHidden(true)
+            }
             ReaderTranslationOverlay(
                 model: model,
                 maximumCardHeight: maximumCardHeight,
@@ -1186,7 +1212,12 @@ private struct ReaderTranslationLayer: View {
                     in: geometry,
                     cardWidth: cardWidth,
                     cardHeight: positioningCardHeight
-                )
+                ),
+                // 2.6.0: the card comes from the text it is about — rising
+                // when it sits above it, dropping when it sits below.
+                revealOffset: localSelectionFrame(in: geometry).map {
+                    targetPosition.y < $0.midY ? 12 : -12
+                } ?? 12
             )
             .frame(width: cardWidth)
             // `position` otherwise proposes the whole viewport height to the
@@ -1227,6 +1258,7 @@ private struct ReaderTranslationLayer: View {
                     transaction.disablesAnimations = true
                     transaction.animation = nil
                 }
+            }
             }
         }
         .onPreferenceChange(TranslationCardHeightKey.self) { height in
@@ -1278,16 +1310,21 @@ private struct ReaderTranslationLayer: View {
             // Back from typing, the card keeps clear of the selection again.
             if !isComposing { manualPosition = nil }
         }
+        .onChange(of: model.isRevisingComicSource) { _, isRevising in
+            // The same after 原文修订 (2.6.0).
+            if !isRevising { manualPosition = nil }
+        }
         .onDisappear {
             selectionSettleTask?.cancel()
             selectionSettleTask = nil
         }
     }
 
-    /// The keyboard's top edge in this layer while a follow-up is being
-    /// typed; nil while the field is not in use or the keyboard is away.
+    /// The keyboard's top edge in this layer while a follow-up or a comic's
+    /// 原文修订 (2.6.0) is being typed; nil while neither is, or the
+    /// keyboard is away.
     private func composingKeyboardTop(in geometry: GeometryProxy) -> CGFloat? {
-        guard model.cardAI.isComposing,
+        guard model.cardAI.isComposing || model.isRevisingComicSource,
               let keyboardFrame,
               !keyboardFrame.isNull,
               !keyboardFrame.isEmpty
@@ -1415,7 +1452,11 @@ private struct ReaderTranslationLayer: View {
         // height outside the safe areas; the placement still keeps the card
         // off the selection and shrinks it to the larger side when half does
         // not fit. (AI answers no longer open on the card since 2.5.0.)
-        guard model.isComicBook && model.currentComicVision != nil else {
+        // 修订 in the 原文 section the same (2.6.0): the picture strip, the
+        // field and 重新翻译 above the keyboard.
+        guard model.isComicBook,
+              model.currentComicVision != nil || model.isRevisingComicSource
+        else {
             return standardMaximumCardHeight(in: geometry)
         }
         let available = geometry.size.height
@@ -1577,22 +1618,68 @@ private struct TranslationTextHeightKey: PreferenceKey {
     }
 }
 
+/// The card's translation, 17pt with 5pt between lines (2.6.0: unchanged).
+/// While a model streams it a 6pt accent dot follows the last character,
+/// its opacity going 0.35 ↔ 1 every 0.9s (steady with Reduce Motion); the
+/// finished translation is the plain text, so it lays out exactly as it
+/// did in 2.5.0. One view either way, so the text never cross-fades with
+/// itself when the stream completes.
+private struct ReaderCardTranslationText: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let text: String
+    let isStreaming: Bool
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !isStreaming || reduceMotion)) { context in
+            line(dotOpacity: reduceMotion ? 1 : Self.dotOpacity(at: context.date))
+                .font(.body)
+                .lineSpacing(5)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func line(dotOpacity: Double) -> Text {
+        guard isStreaming else { return Text(text) }
+        return Text(text)
+            + Text(verbatim: "\u{2009}")
+            + Text(Image(systemName: "circle.fill"))
+                .font(.system(size: 6))
+                .foregroundStyle(JerreaderTheme.accent.opacity(dotOpacity))
+    }
+
+    /// 0.35 → 1 → 0.35, 0.9s each way, eased in and out.
+    private static func dotOpacity(at date: Date) -> Double {
+        let cycle = date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.8) / 0.9
+        let progress = cycle <= 1 ? cycle : 2 - cycle
+        let eased = progress * progress * (3 - 2 * progress)
+        return 0.35 + 0.65 * eased
+    }
+}
+
 private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
     @AppStorage(ReaderInterfaceDefaults.japaneseFuriganaKey)
     private var japaneseFuriganaEnabled = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let model: EPUBReaderViewModel
     let maximumCardHeight: CGFloat
     let usesCompactHeader: Bool
     let isDragging: Bool
     let onOpenSettings: () -> Void
     let handleGesture: HandleGesture
+    /// Where the card rises from as it appears: +12 below it when it sits
+    /// above the text, −12 when below (2.6.0).
+    let revealOffset: CGFloat
     @State private var translatedContentHeight: CGFloat = 54
-    /// 改字 of a comic card, from its 更多 menu: the dialog and its draft
-    /// live on the card, so a translation arriving does not close them.
-    @State private var isCorrectingComic = false
-    @State private var comicDraft = ""
+    /// 原文修订 in the system dialog (2.6.0 §5.3: accessibility text sizes,
+    /// or no room above the keyboard). The dialog and its draft live on the
+    /// card, so a translation arriving does not close them.
+    @State private var isShowingSourceDialog = false
+    @State private var sourceDialogDraft = ""
+    @State private var sourceDialogNote = ""
+    @State private var sourceDialogDraftKey: String?
     @State private var enlargedComicImage: ReaderComicBlockImage?
 
     /// The header (更多, the caption, 关闭), reserved above the scrolling text.
@@ -1604,19 +1691,30 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
     // moves the grabber to the top of the header and cuts 更多 down to the
     // actions; AI answers open in the explanation page, not on the card.
     // Android's card is the same (shared/.../ui/TranslationCard.kt).
+    //
+    // 2.6.0 (DESIGN_2.0 §9.8): the same size, in two layers — the header is
+    // a 签条 washed with the theme's accent (vermilion after a failure),
+    // over paper that is raisedPaper in dark mode. A comic card adds 原文
+    // beside 关闭: it opens the reading under the translation, with 注音
+    // and 修订 (原文修订 in the card).
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: JerreaderRadius.card, style: .continuous)
+        let dark = colorScheme == .dark
         VStack(spacing: 0) {
             overlayHeader
 
             translationBody
         }
         .frame(minHeight: 88, alignment: .top)
-        .background(JerreaderTheme.paper, in: shape)
+        .background(cardPaper, in: shape)
         .clipShape(shape)
         .overlay {
+            // Dark: a white 8% edge instead of the shadow (§4).
             shape
-                .strokeBorder(JerreaderTheme.line, lineWidth: 0.75)
+                .strokeBorder(
+                    dark ? Color.white.opacity(0.08) : JerreaderTheme.line,
+                    lineWidth: dark ? 1 : 0.75
+                )
                 .allowsHitTesting(false)
         }
         // e3 on light paper; none on dark paper or while the card moves.
@@ -1630,6 +1728,12 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
         .animation(
             reduceMotion || isDragging ? nil : JerreaderMotion.stateChange,
             value: translationPhaseIdentity
+        )
+        // Into and out of 原文修订: the old content goes in 0.12s, the new
+        // comes in 0.2s, without a bounce.
+        .animation(
+            reduceMotion ? JerreaderMotion.reduced : .easeOut(duration: 0.2),
+            value: shownRevision?.id
         )
         .sensoryFeedback(
             .success,
@@ -1651,26 +1755,173 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
         .onChange(of: translationPhaseIdentity, initial: true) {
             model.noteTranslationPhase()
         }
-        .alert("改正原文", isPresented: $isCorrectingComic) {
-            TextField("原文", text: $comicDraft)
+        // 原文修订 that cannot be typed in the card goes to the dialog.
+        .onChange(of: needsSourceDialog, initial: true) { _, needs in
+            if needs { moveSourceRevisionToDialog() }
+        }
+        .alert("原文修订", isPresented: $isShowingSourceDialog) {
+            TextField("原文", text: $sourceDialogDraft)
             Button("取消", role: .cancel) {}
             Button("重新翻译") {
-                model.correctComicReading(comicDraft)
+                let source = model.comicCardSourceText ?? ""
+                guard ReaderComicSourceRevision.canCommit(sourceDialogDraft, original: source) else { return }
+                if let key = sourceDialogDraftKey {
+                    model.forgetComicSourceDraft(key)
+                }
+                model.reviseComicSource(sourceDialogDraft.trimmingCharacters(in: .whitespacesAndNewlines))
             }
         } message: {
-            Text("改好的原文会记在这本书里，下次点到这里直接用。")
+            Text(sourceDialogNote)
         }
         .sheet(item: $enlargedComicImage) { item in
             ReaderComicBlockImageSheet(item: item) {
                 enlargedComicImage = nil
             }
         }
-        .jerreaderReveal(order: 0)
+        .jerreaderReveal(order: 0, offset: revealOffset)
         .accessibilityElement(children: .contain)
     }
 
     private var showsShadow: Bool {
         colorScheme != .dark && !isDragging
+    }
+
+    /// Paper in light mode; in dark mode the raised paper of floating
+    /// things (DESIGN_2.0 §2), so the card stands off a dark page.
+    private var cardPaper: Color {
+        colorScheme == .dark ? JerreaderTheme.raisedPaper : JerreaderTheme.paper
+    }
+
+    // MARK: 原文修订 (2.6.0)
+
+    /// 原文修订 on screen: none while it is on its way to the dialog.
+    private var shownRevision: ReaderComicSourceRevision? {
+        needsSourceDialog ? nil : model.comicSourceRevision
+    }
+
+    /// Accessibility text sizes type in the dialog (the 44pt header does
+    /// not grow with them), and so does a card with less than a one-line
+    /// field's room above the keyboard (§5.3).
+    private var needsSourceDialog: Bool {
+        guard model.comicSourceRevision != nil else { return false }
+        return dynamicTypeSize.isAccessibilitySize
+            || maximumCardHeight < ReaderComicSourceEditorPlan.oneLine
+    }
+
+    private func moveSourceRevisionToDialog() {
+        guard let revision = model.comicSourceRevision else { return }
+        if revision.kind == .revise {
+            sourceDialogDraft = model.comicSourceStartingText(for: revision)
+            sourceDialogNote = revision.note
+            sourceDialogDraftKey = revision.draftKey
+            isShowingSourceDialog = true
+        }
+        // 输入原文 goes to the reader's 手输 dialog.
+        model.moveComicSourceRevisionToDialog()
+    }
+
+    /// 修订 in the 原文 section, 更多 › 原文修订, or 填入原文修订: the section
+    /// opens in 修订.
+    private func beginSourceRevision(prefill: String? = nil) {
+        model.beginComicSourceRevision(prefill: prefill)
+    }
+
+    private func sourceEditor(_ revision: ReaderComicSourceRevision) -> some View {
+        ReaderComicSourceEditor(
+            revision: revision,
+            startingText: model.comicSourceStartingText(for: revision),
+            language: model.comicSourceLanguage,
+            maximumCardHeight: maximumCardHeight,
+            picture: revision.hasPicture ? model.comicCardBlockImage() : nil,
+            onDraftChange: { model.updateComicSourceDraft($0) },
+            onCommit: { model.commitComicSourceRevision($0) },
+            onShowPicture: {
+                if let image = model.comicCardBlockImage() {
+                    enlargedComicImage = ReaderComicBlockImage(image: image)
+                }
+            }
+        )
+        .id(revision.id)
+        .transition(
+            .asymmetric(
+                insertion: .opacity.combined(with: .offset(y: reduceMotion ? 0 : 6)),
+                removal: .opacity
+            )
+        )
+    }
+
+    /// Whether the card has a 原文 section to open: a comic's card with a
+    /// reading, or 输入原文 (手输) on a card of its own.
+    private var offersSourceSection: Bool {
+        model.isComicBook && (model.comicCardSourceText != nil || shownRevision != nil)
+    }
+
+    /// The 原文 section under a comic's translation (2.6.0), while 原文 is
+    /// open or in 修订.
+    @ViewBuilder
+    private var comicSourceSection: some View {
+        let revision = shownRevision
+        if offersSourceSection, model.isComicSourceExpanded || revision != nil {
+            let source = model.comicCardSourceText.map { TranslationCacheStore.normalizedText($0) } ?? ""
+            ReaderComicSourceSection(
+                source: source,
+                language: model.comicSourceLanguage,
+                isPartial: revision == nil && model.comicCardIsPartial,
+                isRevised: revision == nil && model.comicCardIsRevised,
+                isSoundEffect: revision == nil && model.isComicSoundCard,
+                offersFurigana: model.comicSourceLanguage == .japanese && !source.isEmpty,
+                showsFurigana: model.comicSourceShowsFurigana,
+                isRevising: revision != nil,
+                onToggleFurigana: { model.toggleComicSourceFurigana() },
+                onRevise: { beginSourceRevision() },
+                onCancelRevision: { model.cancelComicSourceRevision() }
+            ) {
+                if let revision {
+                    sourceEditor(revision)
+                }
+            }
+            .id(Self.sourceSectionID)
+            .transition(.opacity)
+        }
+    }
+
+    /// The scroll position of the 原文 section.
+    private static var sourceSectionID: String { "comic-source-section" }
+
+    /// 原文 beside 关闭 on a comic's card (2.6.0): opens and closes the 原文
+    /// section; ⌄ while closed, ⌃ while open. A 28pt capsule in a 44pt
+    /// hit area, as the icon buttons; it never makes the card taller.
+    @ViewBuilder
+    private var sourceToggle: some View {
+        if offersSourceSection, model.comicCardSourceText != nil {
+            let isOpen = model.isComicSourceExpanded
+            Button {
+                model.toggleComicSourceExpanded()
+            } label: {
+                HStack(spacing: 2) {
+                    Text("原文")
+                        .font(.caption.weight(.semibold))
+                    Image(systemName: isOpen ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 9, weight: .bold))
+                }
+                .foregroundStyle(isOpen ? JerreaderTheme.accent : Color.secondary)
+                .padding(.horizontal, 9)
+                .frame(height: 28)
+                .background(
+                    isOpen ? JerreaderTheme.accentFill : Color.primary.opacity(0.06),
+                    in: Capsule()
+                )
+                .frame(minWidth: ReaderChromeMetrics.hitSize, minHeight: ReaderChromeMetrics.hitSize)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(JerreaderPressButtonStyle(pressedScale: 0.92))
+            .fixedSize()
+            .sensoryFeedback(.selection, trigger: isOpen)
+            .accessibilityLabel("原文")
+            .accessibilityValue(isOpen ? "已展开" : "已收起")
+            .accessibilityHint("展开或收起识别出的原文，可加注音、修订")
+            .accessibilityIdentifier("translation-card-source-toggle")
+        }
     }
 
     /// A streamed translation's text so far, while it is still the request
@@ -1688,8 +1939,18 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
     /// drag zone and the caption lets touches through to it, so the hit
     /// targets cannot overlap whatever the card's width (the side card can be
     /// 144pt wide). The header keeps its 44pt: the caption is one line.
+    ///
+    /// 2.6.0 (DESIGN_2.0 §9.8): the header is the card's 签条, washed with
+    /// `bandTone` over the paper; its words stop growing at xLarge so they
+    /// stay clear of the grabber. A comic card's caption says the same as a
+    /// book card's (no reading); 原文 sits before 关闭.
     private var overlayHeader: some View {
-        ZStack {
+        let tone = bandTone
+        return ZStack {
+            tone.color(dark: colorScheme == .dark)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+
             dragHandle
 
             HStack(spacing: 0) {
@@ -1700,11 +1961,17 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
                     // A caption that cannot shrink any further is cut at
                     // the buttons, never drawn under them.
                     .clipped()
+                sourceToggle
                 closeButton
             }
             .padding(.horizontal, 2)
         }
         .frame(height: Self.headerHeight)
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+        .animation(
+            reduceMotion ? JerreaderMotion.reduced : JerreaderMotion.stateChange,
+            value: tone
+        )
         .overlay(alignment: .top) {
             Capsule(style: .continuous)
                 .fill(Color.primary.opacity(colorScheme == .dark ? 0.4 : 0.2))
@@ -1715,13 +1982,29 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
         }
     }
 
+    /// The 签条's wash: the accent, vermilion after a failure, a stronger
+    /// accent while the reading is typed in (修订).
+    private var bandTone: ReaderCardBandTone {
+        if shownRevision != nil { return .editing }
+        return isFailure ? .failure : .standard
+    }
+
     /// One part of the caption; a lower `priority` is cut first.
     private struct CaptionPart {
+        /// The direction in the accent (DESIGN_2.0 §9.8), 翻译未完成 after
+        /// a failure, the rest in the secondary colour.
+        enum Style {
+            case direction
+            case failure
+            case secondary
+        }
+
         let text: String
         /// 日→中: shown instead of `text` when the card is too narrow for it.
         var shortText: String? = nil
         let spoken: String
         let priority: Double
+        var style: Style = .secondary
     }
 
     /// The caption's line, as Android's `TranslationCardCaption`: the most
@@ -1734,7 +2017,7 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
     private struct CardCaptionLayout: Layout {
         let priorities: [Double]
         let shortened: [Int]
-        /// Room for " · " and about two characters of caption2.
+        /// Room for the separator rule and about two characters of the 12pt caption.
         /// (Computed: the card view is generic, which allows no stored
         /// static properties in the types nested in it.)
         static var leastWidth: CGFloat { 36 }
@@ -1809,28 +2092,39 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
 
     /// What the card is about, in one caption line between 更多 and 关闭
     /// (2.5.0; the first lines of 更多 before): the direction (翻译未完成
-    /// after a failure, 拟声词 · 词典 on a sound effect), a comic's reading,
+    /// after a failure, 拟声词｜词典 on a sound effect, 输入原文 for 手输),
     /// who translated, and a word's 第 N 次查. It never wraps and never makes
     /// the card taller: a narrow card cuts who translated first, then the
-    /// reading, then the count. Android's caption is the same
+    /// count. Android's caption is the same
     /// (shared/.../ui/TranslationCard.kt).
     private var captionParts: [CaptionPart] {
         var parts: [CaptionPart] = []
+        // 手输 before anything is translated: the card is only the editor.
+        if model.translationState == .idle,
+           model.comicSourceRevision?.kind == .typedEntry
+        {
+            return [CaptionPart(text: "输入原文", spoken: "输入原文", priority: 3, style: .direction)]
+        }
+        if model.isComicSoundCard {
+            // The 拟声词 tag is in the 原文 section; the caption says what the card is.
+            return [
+                CaptionPart(text: "拟声词", spoken: "拟声词", priority: 3, style: .direction),
+                CaptionPart(text: "词典", spoken: "词典", priority: 1),
+            ]
+        }
         if let direction = eyebrowText {
             parts.append(
                 CaptionPart(
                     text: direction,
                     shortText: shortEyebrowText,
                     spoken: spokenEyebrowText ?? direction,
-                    priority: 3
+                    priority: 3,
+                    style: isFailure ? .failure : .direction
                 )
             )
         }
-        if let reading = model.comicCardSourceText.map({ TranslationCacheStore.normalizedText($0) }),
-           !reading.isEmpty
-        {
-            parts.append(CaptionPart(text: "原文：\(reading)", spoken: "原文：\(reading)", priority: 1))
-        }
+        // A comic's reading is not in the caption since 2.6.0: 原文 beside
+        // 关闭 opens it under the translation.
         if !model.isComicSoundCard,
            let name = model.translationAnswerSource?.modelName
                .trimmingCharacters(in: .whitespacesAndNewlines),
@@ -1865,19 +2159,13 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
                 shortened: shortened
             ) {
                 ForEach(Array(parts.enumerated()), id: \.offset) { index, part in
-                    Text((index == 0 ? "" : " · ") + part.text)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                    captionPartView(part.text, style: part.style, separated: index > 0)
                 }
                 ForEach(shortened, id: \.self) { index in
-                    Text((index == 0 ? "" : " · ") + (parts[index].shortText ?? ""))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                    captionPartView(parts[index].shortText ?? "", style: parts[index].style, separated: index > 0)
                 }
             }
             .clipped()
-            .font(.caption2)
-            .foregroundStyle(.secondary)
             .allowsHitTesting(false)
             // The parts left out are parked out of sight, and an element
             // made of the texts would span them too: VoiceOver gets one
@@ -1891,6 +2179,42 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
                     .accessibilityIdentifier("translation-card-caption")
             }
         }
+    }
+
+    /// One part of the caption (2.6.0): 12pt, the direction semibold in the
+    /// accent (翻译未完成 in the primary colour behind a vermilion mark), the
+    /// rest regular in the secondary colour; after the first, a 0.5×10
+    /// rule with 6pt either side stands for the old " · ".
+    private func captionPartView(_ text: String, style: CaptionPart.Style, separated: Bool) -> some View {
+        HStack(spacing: 0) {
+            if separated {
+                Rectangle()
+                    .fill(Color.primary.opacity(0.15))
+                    .frame(width: 0.5, height: 10)
+                    .padding(.horizontal, 6)
+            }
+            switch style {
+            case .direction:
+                Text(text)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(JerreaderTheme.accent)
+            case .failure:
+                HStack(spacing: 3) {
+                    Image(systemName: "exclamationmark.circle.fill")
+                        .font(.caption)
+                        .foregroundStyle(JerreaderTheme.vermilion)
+                    Text(text)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.primary)
+                }
+            case .secondary:
+                Text(text)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .lineLimit(1)
+        .truncationMode(.tail)
     }
 
     private var dragHandle: some View {
@@ -2093,18 +2417,19 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
     }
 
     /// What can be done about a comic card's reading (2.2.0, 2.2.3 §5.1,
-    /// §6.6): 改字, 只读到部分 with the block's picture and 调整范围,
-    /// 让 AI 看图 and 这不是字. The reading itself is in the caption (2.5.0).
+    /// §6.6): 原文修订 (改字 before 2.6.0; the same as 修订 in the open
+    /// 原文 section), 只读到部分 with the block's picture and 调整范围,
+    /// 让 AI 看图 and 这不是字.
     @ViewBuilder
     private func comicMenuSection(source: String) -> some View {
         Section {
             Button {
-                comicDraft = source
-                isCorrectingComic = true
+                beginSourceRevision()
             } label: {
-                Label("改字", systemImage: "pencil")
+                Label("原文修订", systemImage: "pencil")
             }
             .accessibilityHint("改正识别错的字，改好后重新翻译")
+            .accessibilityIdentifier("translation-menu-source-revision")
 
             if model.comicCardIsPartial {
                 Text("只读到部分")
@@ -2307,23 +2632,59 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
 
     /// A comic's body (2.2.0): the phase in one scroll view measured whole,
     /// and under it what 让 AI 看图 brought back, once asked for from 更多.
+    ///
+    /// 2.6.0: between them, while 原文 is open, the 原文 section with 注音
+    /// and 修订 (`comicSourceSection`); 输入原文 (手输) has no translation
+    /// yet and shows the section alone. Opening it, or 修订 in it, scrolls
+    /// it into view.
     private var comicTranslationBody: some View {
-        measuredScrollView(identifier: comicScrollIdentifier) {
-            VStack(alignment: .leading, spacing: 0) {
-                // Old and new phase overlap while they cross-fade instead of
-                // stacking, so the card does not grow for the moment.
-                ZStack(alignment: .topLeading) {
-                    comicPhaseContent
-                        .id(translationBodyIdentity)
-                        .transition(
-                            .opacity.combined(with: .scale(scale: 0.985, anchor: .top))
-                        )
+        ScrollViewReader { proxy in
+            measuredScrollView(identifier: comicScrollIdentifier) {
+                VStack(alignment: .leading, spacing: 0) {
+                    if model.translationState.request != nil {
+                        // Old and new phase overlap while they cross-fade instead of
+                        // stacking, so the card does not grow for the moment.
+                        ZStack(alignment: .topLeading) {
+                            comicPhaseContent
+                                .id(translationBodyIdentity)
+                                .transition(
+                                    .opacity.combined(with: .scale(scale: 0.985, anchor: .top))
+                                )
+                        }
+                    }
+                    comicSourceSection
+                    if model.currentComicVision != nil {
+                        ReaderComicVisionAnswer(model: model) { reading in
+                            beginSourceRevision(prefill: reading)
+                        }
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, 14)
+                    }
                 }
-                if model.currentComicVision != nil {
-                    ReaderComicVisionAnswer(model: model)
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 14)
-                }
+            }
+            .onChange(of: model.isComicSourceExpanded) { _, isOpen in
+                guard isOpen else { return }
+                scrollToSourceSection(proxy, anchor: .top)
+            }
+            .onChange(of: shownRevision?.id) { _, id in
+                guard id != nil else { return }
+                scrollToSourceSection(proxy, anchor: .bottom)
+            }
+            // The keyboard rising shrinks the card: the field and 重新翻译
+            // stay in view.
+            .onChange(of: maximumCardHeight) {
+                guard shownRevision != nil else { return }
+                scrollToSourceSection(proxy, anchor: .bottom)
+            }
+        }
+    }
+
+    /// Scrolls the card to the 原文 section once it has been laid out.
+    private func scrollToSourceSection(_ proxy: ScrollViewProxy, anchor: UnitPoint) {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(60))
+            withAnimation(reduceMotion ? nil : JerreaderMotion.stateChange) {
+                proxy.scrollTo(Self.sourceSectionID, anchor: anchor)
             }
         }
     }
@@ -2394,14 +2755,14 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
     /// The translation. AI answers open in the explanation page since 2.5.0
     /// (更多 › AI 解读), not under it.
     private func translationTextContent(_ text: String, isStreaming: Bool) -> some View {
-        translatedText(text)
+        translatedText(text, isStreaming: isStreaming)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16)
             .padding(.top, 2)
             .padding(.bottom, 14)
     }
 
-    private func translatedText(_ text: String) -> some View {
+    private func translatedText(_ text: String, isStreaming: Bool) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             if let lookup = model.currentComicSoundLookup {
                 ReaderComicSoundLookupView(lookup: lookup)
@@ -2410,16 +2771,21 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
                    model.translationState.request?.targetLanguage == .japanese {
                     JapaneseFuriganaText(text: text)
                 } else {
-                    Text(text).font(.body).lineSpacing(5).textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
+                    // 2.6.0: while a model streams it, an accent dot pulses
+                    // after the last character; it goes with the stream.
+                    ReaderCardTranslationText(text: text, isStreaming: isStreaming)
                 }
                 // 日语注音 from 更多: the original with its readings, under
                 // the translation (2.2.3: the translation comes first).
+                // A comic's open 原文 section has its own 注音; not twice.
                 if japaneseFuriganaEnabled,
                    let request = model.translationState.request,
-                   request.sourceLanguage == .japanese {
+                   request.sourceLanguage == .japanese,
+                   !(offersSourceSection && (model.isComicSourceExpanded || shownRevision != nil)) {
                     Divider()
-                    Text("原文注音").font(.caption).foregroundStyle(.secondary)
+                    Text("原文注音")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
                     JapaneseFuriganaText(text: request.sourceText)
                         .accessibilityIdentifier("japanese-source-furigana")
                 }
@@ -2429,22 +2795,19 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
         .accessibilityLabel("译文：\(text)")
     }
 
+    /// An empty translation, with ↻ 重新翻译 where the old hint pointed to
+    /// 更多 (2.6.0).
     private var invalidTranslationContent: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("译文内容为空。")
                 .font(.subheadline)
-            Text(Self.moreMenuHint)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            retryButton
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16)
         .padding(.top, 2)
         .padding(.bottom, 14)
     }
-
-    /// Under an error or an empty translation: where 重新翻译 went.
-    private static var moreMenuHint: String { "可在左上角“更多”里重新翻译。" }
 
     private var statusContent: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -2457,28 +2820,18 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
+    /// 2.6.0 (DESIGN_2.0 §9.8): 翻译中 is two bars shaped like the coming
+    /// lines (`ReaderCardSkeleton`, 44pt, about 6pt more than 2.5.0's
+    /// spinner); a failure says what went wrong at 15pt with ↻ 重新翻译 (or
+    /// 翻译设置 when retrying cannot help) right under it, instead of
+    /// sending the reader to 更多.
     @ViewBuilder
     private var translationContent: some View {
         switch model.translationState {
         case .idle:
             EmptyView()
         case .loading:
-            HStack(spacing: 12) {
-                JerreaderLoadingGlyph(
-                    systemImage: "character.bubble.fill",
-                    size: 38
-                )
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(loadingTitle)
-                        .font(.subheadline.weight(.semibold))
-                    Text(loadingDetail)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .accessibilityLabel("正在翻译")
+            ReaderCardSkeleton(title: loadingTitle, detail: loadingDetail, paper: cardPaper)
         case .success:
             EmptyView()
         case let .failure(_, error):
@@ -2487,12 +2840,33 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
                     .font(.subheadline)
                     .fixedSize(horizontal: false, vertical: true)
                 if error.canRetry {
-                    Text(Self.moreMenuHint)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    retryButton
+                } else {
+                    Button {
+                        onOpenSettings()
+                    } label: {
+                        Text("翻译设置")
+                    }
+                    .buttonStyle(ReaderCardTextButtonStyle())
+                    .accessibilityIdentifier("translation-card-settings")
                 }
             }
         }
+    }
+
+    /// ↻ 重新翻译 on the card (2.6.0); greyed out while a retry cools down.
+    private var retryButton: some View {
+        Button {
+            model.retryTranslation()
+        } label: {
+            HStack(spacing: 4) {
+                JerreaderSymbol(name: "arrow.clockwise", size: 13)
+                Text("重新翻译")
+            }
+        }
+        .buttonStyle(ReaderCardTextButtonStyle())
+        .disabled(!model.canRetryTranslation)
+        .accessibilityIdentifier("translation-card-retry")
     }
 
     private var loadingDetail: String {

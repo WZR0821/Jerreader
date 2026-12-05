@@ -354,34 +354,15 @@ class ComicImporter(
         language: String?,
         direction: ComicReadingDirection,
         pageCount: Int,
+        /** ComicInfo.xml's `<Notes>` (2.6.0: what a screenshot comic is). */
+        notes: String? = null,
         page: suspend (Int) -> Pair<ByteArray, String>
     ): GeneratedArchive {
         if (pageCount == 0) throw LibraryImportException.InvalidComic
         val fingerprints = ArrayList<String>(pageCount)
         val staged = store.stageGeneratedFileAsync(displayName, "cbz") { file ->
-            FileOutputStream(file).use { output ->
-                ZipOutputStream(output).use { zip ->
-                    for (index in 0 until pageCount) {
-                        currentCoroutineContext().ensureActive()
-                        val (bytes, extension) = page(index)
-                        if (bytes.isEmpty()) throw LibraryImportException.InvalidComic
-                        fingerprints += sha256Hex(bytes)
-                        val entry = ZipEntry("%04d.%s".format(index + 1, extension))
-                        entry.method = ZipEntry.STORED
-                        entry.size = bytes.size.toLong()
-                        entry.compressedSize = bytes.size.toLong()
-                        entry.crc = CRC32().apply { update(bytes) }.value
-                        zip.putNextEntry(entry)
-                        zip.write(bytes)
-                        zip.closeEntry()
-                    }
-                    zip.putNextEntry(ZipEntry("ComicInfo.xml").apply { method = ZipEntry.DEFLATED })
-                    zip.write(ComicArchive.infoXml(title, author, language, direction, pageCount).toByteArray())
-                    zip.closeEntry()
-                    zip.finish()
-                    output.fd.sync()
-                }
-            }
+            val info = ComicArchive.infoXml(title, author, language, direction, pageCount, notes)
+            fingerprints += writePages(file, pageCount, info, page)
             currentCoroutineContext().ensureActive()
             verifyArchive(file, fingerprints)
         }
@@ -392,7 +373,7 @@ class ComicImporter(
         ComicArchive.open(cbz).use { zip ->
             val first = ComicArchive.pageEntries(zip).firstOrNull() ?: return null
             val bytes = zip.getInputStream(zip.getEntry(first)).use { it.readBytes() }
-            ComicArchive.decode(bytes, COVER_SIDE)?.toJpeg()
+            ComicArchive.decode(bytes, COVER_SIDE, stripsByWidth = false)?.toJpeg()
         }
     }.getOrNull()
 
@@ -423,6 +404,46 @@ class ComicImporter(
 
     companion object {
         private const val COVER_SIDE = 1_080
+
+        /**
+         * The CBZ itself (2.6.0, taken out of [writeArchive] so it can be
+         * tested without a device): [pageCount] pages as `0001.ext`, stored
+         * without compression, one at a time, then [infoXml] as
+         * ComicInfo.xml, flushed to storage. Returns each page's SHA-256 in
+         * order. Throws on an empty page or when cancelled.
+         */
+        internal suspend fun writePages(
+            file: File,
+            pageCount: Int,
+            infoXml: String,
+            page: suspend (Int) -> Pair<ByteArray, String>
+        ): List<String> {
+            val fingerprints = ArrayList<String>(pageCount)
+            FileOutputStream(file).use { output ->
+                ZipOutputStream(output).use { zip ->
+                    for (index in 0 until pageCount) {
+                        currentCoroutineContext().ensureActive()
+                        val (bytes, extension) = page(index)
+                        if (bytes.isEmpty()) throw LibraryImportException.InvalidComic
+                        fingerprints += sha256Hex(bytes)
+                        val entry = ZipEntry("%04d.%s".format(index + 1, extension))
+                        entry.method = ZipEntry.STORED
+                        entry.size = bytes.size.toLong()
+                        entry.compressedSize = bytes.size.toLong()
+                        entry.crc = CRC32().apply { update(bytes) }.value
+                        zip.putNextEntry(entry)
+                        zip.write(bytes)
+                        zip.closeEntry()
+                    }
+                    zip.putNextEntry(ZipEntry("ComicInfo.xml").apply { method = ZipEntry.DEFLATED })
+                    zip.write(infoXml.toByteArray())
+                    zip.closeEntry()
+                    zip.finish()
+                    output.fd.sync()
+                }
+            }
+            return fingerprints
+        }
 
         /**
          * Reads a written archive as `ComicPageSource` does and throws

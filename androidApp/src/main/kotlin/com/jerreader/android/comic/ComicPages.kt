@@ -21,6 +21,13 @@ interface ComicPageSource : Closeable {
     val pageCount: Int
     suspend fun bitmap(index: Int, maxSide: Int = DISPLAY_SIDE): Bitmap?
 
+    /**
+     * The page's size in pixels as stored, read without decoding the picture
+     * (2.6.0: 竖向条漫 lays pages out at the screen's width before they load,
+     * and a comic of long strips opens as one). Null when it cannot be read.
+     */
+    suspend fun pageSize(index: Int): Pair<Int, Int>? = null
+
     /** The direction the file itself declares (a CBZ's `<Manga>`); null when it says nothing. */
     val declaredRightToLeft: Boolean? get() = null
 
@@ -120,14 +127,27 @@ object ComicArchive {
         )
     }
 
-    /** The ComicInfo.xml iOS writes (`ComicInfoXML.make`). */
-    fun infoXml(title: String, author: String?, language: String?, direction: ComicReadingDirection, pageCount: Int): String {
+    /**
+     * The ComicInfo.xml iOS writes (`ComicInfoXML.make`). [notes] (2.6.0)
+     * goes into `<Notes>`: a screenshot comic says what it is there, with an
+     * ID of its own so two made from the same pictures are not one file.
+     * A vertical comic (竖向条漫) is `<Manga>No</Manga>`.
+     */
+    fun infoXml(
+        title: String,
+        author: String?,
+        language: String?,
+        direction: ComicReadingDirection,
+        pageCount: Int,
+        notes: String? = null
+    ): String {
         val lines = mutableListOf(
             """<?xml version="1.0" encoding="utf-8"?>""",
             """<ComicInfo xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">""",
             "  <Title>${escape(title)}</Title>"
         )
         if (!author.isNullOrEmpty()) lines += "  <Writer>${escape(author)}</Writer>"
+        if (!notes.isNullOrEmpty()) lines += "  <Notes>${escape(notes)}</Notes>"
         if (!language.isNullOrEmpty()) lines += "  <LanguageISO>${escape(language)}</LanguageISO>"
         lines += "  <PageCount>$pageCount</PageCount>"
         lines += "  <Manga>${if (direction == ComicReadingDirection.RIGHT_TO_LEFT) "YesAndRightToLeft" else "No"}</Manga>"
@@ -141,12 +161,39 @@ object ComicArchive {
     private fun unescape(value: String) = value.replace("&lt;", "<").replace("&gt;", ">")
         .replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
 
-    /** Decodes at most [maxSide] pixels on the long side, never more than twice too large. */
-    fun decode(bytes: ByteArray, maxSide: Int): Bitmap? {
+    /**
+     * Decodes at most [maxSide] pixels on the long side, never more than twice
+     * too large. 2.6.0: a long strip (a page of a vertical comic, 2.5 times as
+     * tall as wide or more) is sized by its width instead ([decodedSize]), so
+     * an 800 × 12000 page is not shrunk to 160 pixels across. A cover
+     * ([stripsByWidth] false) keeps the long-side rule.
+     */
+    fun decode(bytes: ByteArray, maxSide: Int, stripsByWidth: Boolean = true): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
         val longSide = maxOf(bounds.outWidth, bounds.outHeight)
-        if (longSide <= 0) return null
+        if (!stripsByWidth || longSide.toDouble() < minOf(bounds.outWidth, bounds.outHeight) * STRIP_ASPECT) {
+            return decodeByLongSide(bytes, longSide, maxSide)
+        }
+        val (targetWidth, targetHeight) = decodedSize(bounds.outWidth, bounds.outHeight, maxSide)
+        var sample = 1
+        while (bounds.outWidth / (sample * 2) >= targetWidth && bounds.outHeight / (sample * 2) >= targetHeight) sample *= 2
+        val decoded = BitmapFactory.decodeByteArray(
+            bytes, 0, bytes.size,
+            BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+        ) ?: return null
+        if (decoded.width <= targetWidth && decoded.height <= targetHeight) return decoded
+        val scaled = Bitmap.createScaledBitmap(decoded, targetWidth, targetHeight, true)
+        if (scaled !== decoded) decoded.recycle()
+        return scaled
+    }
+
+    /** A page that is not a strip, exactly as before 2.6.0 (its size is what kept translations go by). */
+    private fun decodeByLongSide(bytes: ByteArray, longSide: Int, maxSide: Int): Bitmap? {
         var sample = 1
         while (longSide / (sample * 2) >= maxSide) sample *= 2
         val decoded = BitmapFactory.decodeByteArray(
@@ -168,6 +215,67 @@ object ComicArchive {
         if (scaled !== decoded) decoded.recycle()
         return scaled
     }
+
+    /** A page this many times as tall (or wide) as it is across is a strip (2.6.0). */
+    const val STRIP_ASPECT = 2.5
+
+    /** The most pixels a strip is decoded with: two display pages' worth, about 46 MB. */
+    const val STRIP_PIXEL_BUDGET = 2L * ComicPageSource.DISPLAY_SIDE * ComicPageSource.DISPLAY_SIDE
+
+    /** Longer than this a strip is scaled down, so the GPU can still draw it in one texture. */
+    const val STRIP_MAX_SIDE = 15_000
+
+    /**
+     * The size a page of [width] × [height] pixels is shown and read at: at
+     * most [maxSide] on the long side; a strip at most [maxSide] across,
+     * within [STRIP_PIXEL_BUDGET] and [STRIP_MAX_SIDE]. Never larger than
+     * stored, at least 1 × 1, the shape kept.
+     */
+    fun decodedSize(width: Int, height: Int, maxSide: Int): Pair<Int, Int> {
+        if (width <= 0 || height <= 0) return 1 to 1
+        val long = maxOf(width, height)
+        val short = minOf(width, height)
+        var scale = if (long.toDouble() >= short * STRIP_ASPECT) {
+            var strip = minOf(1.0, maxSide.toDouble() / short)
+            val pixels = width.toDouble() * height * strip * strip
+            if (pixels > STRIP_PIXEL_BUDGET) strip *= kotlin.math.sqrt(STRIP_PIXEL_BUDGET / pixels)
+            minOf(strip, STRIP_MAX_SIDE.toDouble() / long)
+        } else {
+            minOf(1.0, maxSide.toDouble() / long)
+        }
+        if (scale >= 1.0) return width to height
+        scale = maxOf(scale, 0.0)
+        return maxOf((width * scale).toInt(), 1) to maxOf((height * scale).toInt(), 1)
+    }
+
+    /**
+     * The pixel size a PDF page of [width] × [height] points is drawn at: the
+     * long side at [maxSide] (a page is vector, so it may grow), a strip its
+     * short side at [maxSide] within the strip limits (2.6.0).
+     */
+    fun renderSize(width: Int, height: Int, maxSide: Int): Pair<Int, Int> {
+        if (width <= 0 || height <= 0) return 1 to 1
+        val long = maxOf(width, height)
+        val short = minOf(width, height)
+        if (long.toDouble() < short * STRIP_ASPECT) {
+            // In Float as before 2.6.0, so a page keeps its very size (and the
+            // fingerprint its kept translations go by).
+            val scale = maxSide.toFloat() / long
+            return maxOf((width * scale).toInt(), 1) to maxOf((height * scale).toInt(), 1)
+        }
+        var strip = maxSide.toDouble() / short
+        val pixels = width.toDouble() * height * strip * strip
+        if (pixels > STRIP_PIXEL_BUDGET) strip *= kotlin.math.sqrt(STRIP_PIXEL_BUDGET / pixels)
+        strip = minOf(strip, STRIP_MAX_SIDE.toDouble() / long)
+        return maxOf((width * strip).toInt(), 1) to maxOf((height * strip).toInt(), 1)
+    }
+
+    /** The stored size of an image, read from its header only; null when it is not one. */
+    fun imageSize(stream: java.io.InputStream): Pair<Int, Int>? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeStream(stream, null, bounds)
+        return if (bounds.outWidth > 0 && bounds.outHeight > 0) bounds.outWidth to bounds.outHeight else null
+    }
 }
 
 class CbzComicPageSource(file: File) : ComicPageSource {
@@ -188,6 +296,15 @@ class CbzComicPageSource(file: File) : ComicPageSource {
         ComicArchive.decode(bytes, maxSide)
     }
 
+    override suspend fun pageSize(index: Int): Pair<Int, Int>? = withContext(Dispatchers.IO) {
+        val name = entries.getOrNull(index) ?: return@withContext null
+        lock.withLock {
+            runCatching {
+                zip.getInputStream(zip.getEntry(name)).use { ComicArchive.imageSize(it.buffered()) }
+            }.getOrNull()
+        }
+    }
+
     override fun close() = zip.close()
 }
 
@@ -205,18 +322,21 @@ class PdfComicPageSource(file: File) : ComicPageSource {
         lock.withLock {
             runCatching {
                 renderer.openPage(index).use { page ->
-                    val side = maxOf(page.width, page.height).coerceAtLeast(1)
-                    val scale = maxSide.toFloat() / side
-                    val bitmap = Bitmap.createBitmap(
-                        maxOf((page.width * scale).toInt(), 1),
-                        maxOf((page.height * scale).toInt(), 1),
-                        Bitmap.Config.ARGB_8888
-                    )
+                    // The long side at maxSide; a long strip by its width (2.6.0).
+                    val (renderWidth, renderHeight) = ComicArchive.renderSize(page.width, page.height, maxSide)
+                    val bitmap = Bitmap.createBitmap(renderWidth, renderHeight, Bitmap.Config.ARGB_8888)
                     bitmap.eraseColor(Color.WHITE)
                     page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                     bitmap
                 }
             }.getOrNull()
+        }
+    }
+
+    override suspend fun pageSize(index: Int): Pair<Int, Int>? = withContext(Dispatchers.IO) {
+        if (index !in 0 until pageCount) return@withContext null
+        lock.withLock {
+            runCatching { renderer.openPage(index).use { page -> page.width to page.height } }.getOrNull()
         }
     }
 

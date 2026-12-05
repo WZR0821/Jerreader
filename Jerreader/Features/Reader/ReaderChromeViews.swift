@@ -325,6 +325,167 @@ struct ReaderCardIconButtonStyle: ButtonStyle {
     }
 }
 
+/// The wash of the card's 44pt header, its 签条 (2.6.0, DESIGN_2.0 §9.8):
+/// the accent over the paper, vermilion after a failure, a stronger accent
+/// while the reading is typed in. The one place a card shows the theme's
+/// colour as a surface.
+enum ReaderCardBandTone: Equatable {
+    case standard
+    case failure
+    case editing
+
+    func color(dark: Bool) -> Color {
+        switch self {
+        case .standard:
+            return JerreaderTheme.accent.opacity(dark ? 0.10 : 0.06)
+        case .failure:
+            return JerreaderTheme.vermilion.opacity(dark ? 0.12 : 0.08)
+        case .editing:
+            return JerreaderTheme.accent.opacity(dark ? 0.14 : 0.10)
+        }
+    }
+}
+
+/// A text action on the card (2.6.0): 15pt semibold accent, its glyph
+/// before it; the hit area reaches 12pt above and below the label
+/// without making the card taller. 40% while disabled. A switch that is
+/// on (注音) sits on an accent-tint capsule drawn just outside the label,
+/// so turning it on moves nothing.
+struct ReaderCardTextButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isEnabled) private var isEnabled
+    var isOn = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(JerreaderTheme.accent)
+            .opacity(isEnabled ? (configuration.isPressed ? 0.55 : 1) : 0.4)
+            .background {
+                Capsule()
+                    .fill(JerreaderTheme.accentFill)
+                    .padding(.horizontal, -8)
+                    .padding(.vertical, -3)
+                    .opacity(isOn ? 1 : 0)
+            }
+            .contentShape(Rectangle().inset(by: -12))
+            .animation(reduceMotion ? nil : JerreaderMotion.stateChange, value: isOn)
+            .animation(
+                reduceMotion ? nil : (configuration.isPressed ? JerreaderMotion.press : JerreaderMotion.release),
+                value: configuration.isPressed
+            )
+    }
+}
+
+/// The one filled button on the card (2.6.0), only in 原文修订: a 32pt
+/// accent capsule, 14pt sides, `onPrimaryAction` 15pt semibold text,
+/// pressed to 0.97; 40% while disabled.
+struct ReaderCardProminentButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(JerreaderTheme.onPrimaryAction)
+            .lineLimit(1)
+            .padding(.horizontal, 14)
+            .frame(minHeight: 32)
+            .background(JerreaderTheme.accent, in: Capsule())
+            .opacity(isEnabled ? 1 : 0.4)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
+            .contentShape(Capsule())
+            .animation(
+                reduceMotion ? nil : (configuration.isPressed ? JerreaderMotion.press : JerreaderMotion.release),
+                value: configuration.isPressed
+            )
+    }
+}
+
+/// 翻译中 on the card (2.6.0, DESIGN_2.0 §9.8): two bars where the
+/// translation's first two lines will be (12 high, a line of 25.5 apart,
+/// the full width and 62% of it). Nothing moves for 0.5s, then a sweep
+/// crosses them every 1.2s; after 2s `detail` takes their place in the
+/// same 44pt, so a slow translation explains itself without the card
+/// growing. With Reduce Motion the bars stay still.
+struct ReaderCardSkeleton: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+    /// What VoiceOver says (正在翻译…, 正在查询词典…).
+    let title: String
+    let detail: String
+    /// The card's paper, which the sweep lightens the bars towards.
+    let paper: Color
+    @State private var sweeps = false
+    @State private var sweepPhase: CGFloat = 0
+    @State private var showsDetail = false
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            GeometryReader { proxy in
+                bars(width: proxy.size.width)
+            }
+            .frame(height: 44)
+            .opacity(showsDetail ? 0 : 1)
+
+            if showsDetail {
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .transition(.opacity)
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .task {
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled else { return }
+            if !reduceMotion {
+                sweeps = true
+                withAnimation(.linear(duration: 1.2).repeatForever(autoreverses: false)) {
+                    sweepPhase = 1
+                }
+            }
+            try? await Task.sleep(for: .milliseconds(1_500))
+            guard !Task.isCancelled else { return }
+            withAnimation(JerreaderMotion.choose(.easeOut(duration: 0.2), reduceMotion: reduceMotion)) {
+                showsDetail = true
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(showsDetail ? "\(title)\(detail)" : title)
+        .accessibilityAddTraits(.updatesFrequently)
+    }
+
+    private func bars(width: CGFloat) -> some View {
+        let barFill = Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.07)
+        let band = max(width * 0.45, 1)
+        return ZStack(alignment: .topLeading) {
+            Rectangle().fill(barFill)
+            if sweeps {
+                LinearGradient(
+                    colors: [paper.opacity(0), paper.opacity(0.55), paper.opacity(0)],
+                    startPoint: UnitPoint(x: 0, y: 0.3),
+                    endPoint: UnitPoint(x: 1, y: 0.7)
+                )
+                .frame(width: band)
+                .offset(x: -band + sweepPhase * (width + band))
+            }
+        }
+        .frame(width: width, height: 44, alignment: .topLeading)
+        .mask(alignment: .topLeading) {
+            VStack(alignment: .leading, spacing: 13.5) {
+                Capsule().frame(width: width, height: 12)
+                Capsule().frame(width: width * 0.62, height: 12)
+            }
+            .padding(.top, 6)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
 /// The look of a card icon that is not a Button (the 更多翻译操作 menu's
 /// label), matching `ReaderCardIconButtonStyle` at rest.
 struct ReaderCardIconLabel: View {

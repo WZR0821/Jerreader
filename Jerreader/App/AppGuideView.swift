@@ -400,7 +400,7 @@ private extension View {
 /// one text, so they do not drift apart. Android's guide uses the same words.
 enum JerreaderFormatCopy {
     static let comicFormats = "AZW3、MOBI、CBZ，以及一页一张图的 EPUB 和扫描版 PDF"
-    static let comicGuide = "漫画：支持 \(comicFormats)（在书架上切到“漫画”，再点 ＋ 导入）。点对白、旁白或拟声词，就在本机识字并翻译；长按文字选一个词或一行，拖动两端调整范围；长按空白处可以拖出一个框。识别出的原文显示在译文浮窗顶部的小字里，改字、这不是字和让 AI 看图在左上角“更多”里。"
+    static let comicGuide = "漫画：支持 \(comicFormats)（在书架上切到“漫画”，再点 ＋ 导入）。点对白、旁白或拟声词，就在本机识字并翻译；长按文字选一个词或一行，拖动两端调整范围；长按空白处可以拖出一个框。点译文浮窗右上角的“原文”可以展开识别出的原文，在里面加注音或修订；这里没认出字时可以手输。这不是字和让 AI 看图在左上角“更多”里。"
 
     /// Quick start step 1 (2.5.0): imports go by the shelf's section.
     static let importStep = "先在书架上方选“书籍”或“漫画”，再点右上角“＋”、选格式和文件；书籍支持 EPUB、PDF、DOCX、TXT，漫画支持 \(comicFormats)。导入完成后会直接打开。"

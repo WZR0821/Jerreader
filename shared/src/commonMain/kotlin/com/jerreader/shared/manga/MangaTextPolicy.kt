@@ -958,7 +958,20 @@ object MangaTextPolicy {
         ) {
             return true
         }
-        val digits = MangaUnicode.characters(text).filter { !MangaUnicode.isWhitespace(it) && it != "-" && it != "－" }
+        // 2.6.0: an editor's note set in the margin (※CABG=…) beside the panels,
+        // within 15% of an edge. Live Text reads the mark as ※, ^, ＾, * or ＊.
+        val mark = MangaUnicode.characters(MangaUnicode.trimmed(text)).firstOrNull()
+        if (mark != null && mark in NOTE_MARKS) {
+            val noteBandY = pageHeight.toDouble() * 0.15
+            val noteBandX = pageWidth.toDouble() * 0.15
+            if (bounds.maxY.toDouble() >= pageHeight.toDouble() - noteBandY || bounds.minY.toDouble() <= noteBandY ||
+                bounds.minX.toDouble() <= noteBandX || bounds.maxX.toDouble() >= pageWidth.toDouble() - noteBandX
+            ) {
+                return true
+            }
+        }
+        // 2.6.0: a page number set between dashes or in brackets (—48—, ー13ー, (12)) is a number too.
+        val digits = MangaUnicode.characters(text).filter { !MangaUnicode.isWhitespace(it) && it !in PAGE_NUMBER_DRESSING }
         val isNumber = digits.isNotEmpty() && digits.size <= 4 &&
             digits.all { MangaUnicode.isNumber(it) || (it.length == 1 && "０１２３４５６７８９".contains(it)) }
         if (!isNumber) return false
@@ -968,6 +981,38 @@ object MangaTextPolicy {
             bounds.minY.toDouble() <= band ||
             bounds.minX.toDouble() <= sideBand ||
             bounds.maxX.toDouble() >= pageWidth.toDouble() - sideBand
+    }
+
+    private val NOTE_MARKS = setOf("※", "^", "＾", "*", "＊")
+
+    private val PAGE_NUMBER_DRESSING = setOf(
+        "-", "－", "—", "―", "‐", "−", "–", "ー", "一", "(", ")", "（", "）", "・", ".", "．", "·", "~", "～"
+    )
+
+    private val CHAPTER_NUMERALS = "0123456789０１２３４５６７８９一二三四五六七八九十百〇".map { it.toString() }.toSet()
+
+    /**
+     * Whether a reading opens with a chapter number (2.6.0), so a page
+     * translation leaves the chapter title out (a tap still reads it): 第 and a
+     * number (Arabic, full-width or kanji) and 話, 回 or 章, not followed by
+     * hiragana (第2回の会議 is speech); or エピ and a number within the next four
+     * characters (エピソード6). Spaces are ignored.
+     */
+    fun isChapterHeading(text: String): Boolean {
+        val compact = MangaUnicode.characters(text).filter { !MangaUnicode.isWhitespace(it) }
+        if (compact.isNotEmpty() && compact[0] == "第") {
+            var position = 1
+            while (position < compact.size && compact[position] in CHAPTER_NUMERALS) position += 1
+            if (position == 1) return false
+            if (position >= compact.size || compact[position] !in setOf("話", "回", "章")) return false
+            if (position + 1 >= compact.size) return true
+            val next = compact[position + 1]
+            return !MangaUnicode.codePoints(next).all { it in 0x3041..0x309F }
+        }
+        if (compact.size >= 2 && compact[0] == "エ" && compact[1] == "ピ") {
+            return compact.drop(2).take(4).any { it in CHAPTER_NUMERALS }
+        }
+        return false
     }
 
     private class Band(var minY: Int, var maxY: Int, val members: MutableList<Int>)

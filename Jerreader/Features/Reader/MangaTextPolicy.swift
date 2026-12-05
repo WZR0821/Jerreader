@@ -833,7 +833,25 @@ enum MangaTextPolicy {
         {
             return true
         }
-        let digits = text.filter { !$0.isWhitespace && $0 != "-" && $0 != "－" }
+        // 2.6.0: an editor's note set in the margin (※CABG=…) beside the
+        // panels, within 15% of an edge. Live Text reads the mark as ※, ^,
+        // ＾, * or ＊.
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let mark = trimmed.first, "※^＾*＊".contains(mark) {
+            let noteBandY = Double(pageHeight) * 0.15
+            let noteBandX = Double(pageWidth) * 0.15
+            if Double(bounds.maxY) >= Double(pageHeight) - noteBandY || Double(bounds.minY) <= noteBandY
+                || Double(bounds.minX) <= noteBandX || Double(bounds.maxX) >= Double(pageWidth) - noteBandX
+            {
+                return true
+            }
+        }
+        // 2.6.0: a page number set between dashes or in brackets (—48—,
+        // ー13ー, (12)) is a number too.
+        let dressing: Set<Character> = [
+            "-", "－", "—", "―", "‐", "−", "–", "ー", "一", "(", ")", "（", "）", "・", ".", "．", "·", "~", "～",
+        ]
+        let digits = text.filter { !$0.isWhitespace && !dressing.contains($0) }
         let isNumber = !digits.isEmpty && digits.count <= 4
             && digits.allSatisfy { $0.isNumber || "０１２３４５６７８９".contains($0) }
         guard isNumber else { return false }
@@ -843,6 +861,30 @@ enum MangaTextPolicy {
             || Double(bounds.minY) <= band
             || Double(bounds.minX) <= sideBand
             || Double(bounds.maxX) >= Double(pageWidth) - sideBand
+    }
+
+    /// Whether a reading opens with a chapter number (2.6.0), so a page
+    /// translation leaves the chapter title out (a tap still reads it): 第
+    /// and a number (Arabic, full-width or kanji) and 話, 回 or 章, not
+    /// followed by hiragana (第2回の会議 is speech); or エピ and a number
+    /// within the next four characters (エピソード6). Spaces are ignored.
+    static func isChapterHeading(_ text: String) -> Bool {
+        let compact = text.filter { !$0.isWhitespace }
+        let numerals = "0123456789０１２３４５６７８９一二三四五六七八九十百〇"
+        if compact.hasPrefix("第") {
+            let rest = compact.dropFirst()
+            let number = rest.prefix { numerals.contains($0) }
+            let after = rest.dropFirst(number.count)
+            guard !number.isEmpty, let mark = after.first, "話回章".contains(mark) else { return false }
+            guard let next = after.dropFirst().first else { return true }
+            return !next.unicodeScalars.allSatisfy { (0x3041...0x309F).contains($0.value) }
+        }
+        // エピソード6, also as Live Text misreads it (エピンド6): エピ and a
+        // number within the next four characters.
+        if compact.hasPrefix("エピ") {
+            return compact.dropFirst(2).prefix(4).contains { numerals.contains($0) }
+        }
+        return false
     }
 
     /// The order the blocks of a page are read in: bands from top to bottom

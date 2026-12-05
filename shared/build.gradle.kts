@@ -50,4 +50,13 @@ tasks.withType<Test>().configureEach {
     inputs.dir(layout.projectDirectory.dir("parity"))
         .withPropertyName("parityFixtures")
         .withPathSensitivity(PathSensitivity.RELATIVE)
+    // MangaTextRealPageParityTest (2.6.0) runs only when this variable names a
+    // directory of exported pages; the worker inherits it from the build
+    // process. The pages are not tracked inputs, so a run with it set is
+    // never up to date or cached, and it gets more heap for the page analyses.
+    if (System.getenv("JERREADER_MANGA_REAL_PAGES").orEmpty().isNotBlank()) {
+        outputs.upToDateWhen { false }
+        outputs.cacheIf { false }
+        maxHeapSize = "1536m"
+    }
 }

@@ -75,6 +75,12 @@ struct ComicBookState: Codable, Equatable, Sendable {
         /// When the reader made it, in milliseconds since 1970 (2.2.2); nil
         /// in records written before. A restore keeps the newer of two.
         var updatedAtMillis: Int64? = nil
+
+        /// The same correction as made, whatever fingerprint it was kept
+        /// with (a correction of a corrected block keeps the first one).
+        func isSameEdit(as other: Correction) -> Bool {
+            bounds == other.bounds && text == other.text && updatedAtMillis == other.updatedAtMillis
+        }
     }
 
     var directionOverride: ComicReadingDirection?
@@ -178,6 +184,30 @@ extension ComicBookState {
         }
     }
 
+    /// The kept corrections of `page` that `correction` takes the place of:
+    /// those on the same box, or else the one the same reading finds.
+    func replacedCorrectionIndices(page: Int, by correction: Correction) -> [Int] {
+        let items = corrections[String(page)] ?? []
+        let replaced = items.indices.filter {
+            items[$0].bounds.overlapRatio(with: correction.bounds) >= Self.strongOverlap
+        }
+        guard replaced.isEmpty else { return replaced }
+        if case let .unique(index) = correctionMatch(
+            page: page,
+            bounds: correction.bounds,
+            recognized: correction.recognized
+        ) {
+            return [index]
+        }
+        return []
+    }
+
+    /// Whether `page` keeps `correction` as it was saved (2.6.0: what 撤销
+    /// can still take back).
+    func keeps(_ correction: Correction, page: Int) -> Bool {
+        corrections[String(page)]?.contains { $0.isSameEdit(as: correction) } ?? false
+    }
+
     /// The state with `edit` applied. Applying the same edit twice gives the
     /// same state as once, so a retried save never doubles a record.
     func applying(_ edit: ComicStateEdit) -> ComicBookState {
@@ -198,18 +228,7 @@ extension ComicBookState {
         case let .setCorrection(page, correction):
             let key = String(page)
             var items = next.corrections[key] ?? []
-            var replaced = items.indices.filter {
-                items[$0].bounds.overlapRatio(with: correction.bounds) >= Self.strongOverlap
-            }
-            if replaced.isEmpty,
-               case let .unique(index) = next.correctionMatch(
-                   page: page,
-                   bounds: correction.bounds,
-                   recognized: correction.recognized
-               )
-            {
-                replaced = [index]
-            }
+            let replaced = next.replacedCorrectionIndices(page: page, by: correction)
             // The first reading off the page stays the fingerprint, however
             // often the block is corrected again.
             let firstReading = replaced.compactMap { items[$0].recognized }.last ?? correction.recognized
@@ -220,6 +239,14 @@ extension ComicBookState {
             kept.recognized = firstReading
             items.append(kept)
             next.corrections[key] = items
+        case let .revertCorrection(page, made, restoring):
+            let key = String(page)
+            var items = next.corrections[key] ?? []
+            items.removeAll { $0.isSameEdit(as: made) }
+            for item in restoring where !items.contains(item) {
+                items.append(item)
+            }
+            next.corrections[key] = items.isEmpty ? nil : items
         case let .setDirectionOverride(direction):
             next.directionOverride = direction
         case .resetLearned:
@@ -279,7 +306,7 @@ extension ComicBookState {
             for item in items {
                 guard item.bounds.isPlausibleOnPage else { return "位置无效" }
                 let text = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !text.isEmpty, item.text.count <= 4_000 else { return "改字内容无效" }
+                guard !text.isEmpty, item.text.count <= 4_000 else { return "原文修订内容无效" }
             }
             count += items.count
         }
@@ -360,6 +387,9 @@ enum ComicStateEdit: Equatable, Sendable {
     /// Takes a 这不是字 back: the very box marked.
     case unmarkNotText(page: Int, bounds: ComicUnitRect)
     case setCorrection(page: Int, correction: ComicBookState.Correction)
+    /// Takes a 原文修订 back (2.6.0): drops `made` and puts back the
+    /// corrections it had replaced (none when the block had none).
+    case revertCorrection(page: Int, made: ComicBookState.Correction, restoring: [ComicBookState.Correction])
     case setDirectionOverride(ComicReadingDirection?)
     case resetLearned
     case replace(ComicBookState)
@@ -822,11 +852,14 @@ struct ComicStateNotice: Equatable, Sendable {
     enum Action: String, Equatable, Sendable {
         case undo
         case retry
+        /// 手输 on 这里没认出字 (2.6.0): the card opens to type the text.
+        case typeIn
 
         var title: String {
             switch self {
             case .undo: return "撤销"
             case .retry: return "重试"
+            case .typeIn: return "手输"
             }
         }
     }
@@ -838,11 +871,21 @@ struct ComicStateNotice: Equatable, Sendable {
         ComicStateNotice(message: "已记住：这里不是字", action: undoable ? .undo : nil)
     }
 
-    static let correctionSaved = ComicStateNotice(message: "已记住改字", action: nil)
+    /// 2.6.0: a saved 原文修订 can be taken back, as a 这不是字 can.
+    static func correctionSaved(undoable: Bool) -> ComicStateNotice {
+        ComicStateNotice(message: "已记住原文修订", action: undoable ? .undo : nil)
+    }
+
+    /// A tap found text-shaped ink it could not read (2.6.0: with 手输).
+    static func nothingRead(_ message: String) -> ComicStateNotice {
+        ComicStateNotice(message: message, action: .typeIn)
+    }
+
     static let undoSaved = ComicStateNotice(message: "已撤销上一次误标", action: nil)
-    static let resetSaved = ComicStateNotice(message: "已重置本书的改字与误标记录", action: nil)
+    static let correctionUndone = ComicStateNotice(message: "已撤销原文修订", action: nil)
+    static let resetSaved = ComicStateNotice(message: "已重置本书的原文修订与误标记录", action: nil)
     static let notTextFailed = ComicStateNotice(message: "“这不是字”没有保存成功", action: .retry)
-    static let correctionFailed = ComicStateNotice(message: "改字没有保存成功", action: .retry)
+    static let correctionFailed = ComicStateNotice(message: "原文修订没有保存成功", action: .retry)
     static let undoFailed = ComicStateNotice(message: "撤销没有保存成功", action: .retry)
     static let resetFailed = ComicStateNotice(message: "重置没有保存成功", action: .retry)
     static let directionFailed = ComicStateNotice(message: "阅读方向没有保存成功", action: .retry)
@@ -881,13 +924,35 @@ final class ComicStateEditor {
         let bounds: ComicUnitRect
     }
 
+    /// A 原文修订 that 撤销 can take back (2.6.0), with what it replaced.
+    struct UndoableCorrection: Equatable, Sendable {
+        let page: Int
+        /// The correction as saved.
+        let made: ComicBookState.Correction
+        /// The kept corrections it took the place of; empty when the block
+        /// had none and showed what was read off the page.
+        let replaced: [ComicBookState.Correction]
+        /// What the block showed before: the last correction it replaced,
+        /// else what was read there ("" for text typed where nothing was read).
+        let restoredText: String
+    }
+
     let bookID: UUID
     private let store: ComicBookStateStore
     private let now: () -> Date
     /// Edits whose save failed, in the order made.
     private(set) var pending: [Action] = []
-    /// The 这不是字 that 撤销 takes back; one only.
+    /// The 这不是字 that 撤销 takes back; one only, and only while it is the
+    /// last edit (2.6.0).
     private(set) var undoableMark: UndoableMark?
+    /// The 原文修订 that 撤销 takes back (2.6.0); one only, and only while it
+    /// is the last edit. A mark and a correction are never both undoable.
+    private(set) var undoableCorrection: UndoableCorrection?
+    /// What taking back each 原文修订 not yet saved would restore.
+    private var correctionUndos: [Action: UndoableCorrection] = [:]
+    /// The `.correct` actions that take a 原文修订 back rather than make one:
+    /// the page shows `text` again, and the notices are 撤销's.
+    private var correctionReverts: Set<Action> = []
     /// The notice for the last edit or retry.
     private(set) var notice: ComicStateNotice?
 
@@ -920,14 +985,40 @@ final class ComicStateEditor {
             recognized: recognized,
             updatedAtMillis: Int64((now().timeIntervalSince1970 * 1_000).rounded())
         )
-        return run(
-            .correct(page: page, bounds: rect, text: text),
-            edit: .setCorrection(page: page, correction: correction)
+        let action = Action.correct(page: page, bounds: rect, text: text)
+        // What 撤销 would put back: the corrections this one replaces in the
+        // state it will be saved on (2.6.0).
+        let projected = store.projectedState(for: bookID)
+        let items = projected.corrections[String(page)] ?? []
+        let replaced = projected.replacedCorrectionIndices(page: page, by: correction)
+            .sorted()
+            .map { items[$0] }
+        correctionReverts.remove(action)
+        correctionUndos[action] = UndoableCorrection(
+            page: page,
+            made: correction,
+            replaced: replaced,
+            restoredText: replaced.last?.text ?? recognized ?? ""
         )
+        return run(action, edit: .setCorrection(page: page, correction: correction))
+    }
+
+    /// 撤销 on the last edit's notice (2.6.0): takes back the last 这不是字
+    /// or the last 原文修订, whichever was the last edit; nil when there is
+    /// none to take back.
+    func undoLastEdit() -> Outcome? {
+        undoableCorrection != nil ? undoLastCorrection() : undoLastMark()
+    }
+
+    /// 2.2.2's name for 撤销, kept for the reader's existing caller: since
+    /// 2.6.0 it takes back the last edit, a 这不是字 or a 原文修订
+    /// (`undoLastEdit`).
+    func undoLastNotText() -> Outcome? {
+        undoLastEdit()
     }
 
     /// Takes back the last 这不是字; nil when there is none to take back.
-    func undoLastNotText() -> Outcome? {
+    private func undoLastMark() -> Outcome? {
         guard let mark = undoableMark else { return nil }
         undoableMark = nil
         return run(
@@ -936,8 +1027,25 @@ final class ComicStateEditor {
         )
     }
 
+    /// Takes back the last 原文修订 (2.6.0): the block shows what it showed
+    /// before (`UndoableCorrection.restoredText`). Its applied action is a
+    /// `.correct` to that text, so the page reads and translates it again
+    /// as after any 原文修订. Nil when there is none to take back.
+    func undoLastCorrection() -> Outcome? {
+        guard let undo = undoableCorrection else { return nil }
+        undoableCorrection = nil
+        let action = Action.correct(page: undo.page, bounds: undo.made.bounds, text: undo.restoredText)
+        correctionUndos[action] = nil
+        correctionReverts.insert(action)
+        return run(
+            action,
+            edit: .revertCorrection(page: undo.page, made: undo.made, restoring: undo.replaced)
+        )
+    }
+
     func resetLearned() -> Outcome {
         undoableMark = nil
+        undoableCorrection = nil
         return run(.reset, edit: .resetLearned)
     }
 
@@ -963,21 +1071,44 @@ final class ComicStateEditor {
         case let .saved(state):
             let applied = pending + (attempted.map { [$0] } ?? [])
             pending = []
+            // The notice is the last edit's; 撤销 is offered for that edit
+            // only (2.6.0: a 原文修订 as well as a 这不是字).
+            var lastNotice: ComicStateNotice?
             for action in applied {
                 switch action {
                 case let .markNotText(page, bounds):
                     let marked = state.notText[String(page)]?.contains(bounds) == true
                     undoableMark = marked ? UndoableMark(page: page, bounds: bounds) : nil
-                case .undoNotText, .reset:
+                    undoableCorrection = nil
+                    lastNotice = .notTextSaved(undoable: undoableMark != nil)
+                case .undoNotText:
                     undoableMark = nil
-                case .correct, .direction:
-                    break
+                    undoableCorrection = nil
+                    lastNotice = .undoSaved
+                case .reset:
+                    undoableMark = nil
+                    undoableCorrection = nil
+                    correctionUndos = [:]
+                    correctionReverts = []
+                    lastNotice = .resetSaved
+                case .correct:
+                    undoableMark = nil
+                    if correctionReverts.remove(action) != nil {
+                        undoableCorrection = nil
+                        lastNotice = .correctionUndone
+                    } else {
+                        let undo = correctionUndos.removeValue(forKey: action)
+                        undoableCorrection = undo.flatMap { state.keeps($0.made, page: $0.page) ? $0 : nil }
+                        lastNotice = .correctionSaved(undoable: undoableCorrection != nil)
+                    }
+                case .direction:
+                    lastNotice = nil
                 }
             }
             if applied.contains(.reset) {
                 store.discardRecoveryCopies(for: bookID)
             }
-            notice = applied.last.flatMap { savedNotice($0) }
+            notice = lastNotice
             return Outcome(result: result, applied: applied, notice: notice)
         case .retryableFailure, .corrupt:
             if let attempted, !pending.contains(attempted) {
@@ -986,26 +1117,16 @@ final class ComicStateEditor {
             if case .corrupt = result {
                 notice = .unreadable
             } else {
-                notice = (attempted ?? pending.last).map { Self.failedNotice($0) }
+                notice = (attempted ?? pending.last).map { failedNotice($0) }
             }
             return Outcome(result: result, applied: [], notice: notice)
         }
     }
 
-    private func savedNotice(_ action: Action) -> ComicStateNotice? {
-        switch action {
-        case .markNotText: return .notTextSaved(undoable: undoableMark != nil)
-        case .correct: return .correctionSaved
-        case .undoNotText: return .undoSaved
-        case .reset: return .resetSaved
-        case .direction: return nil
-        }
-    }
-
-    private static func failedNotice(_ action: Action) -> ComicStateNotice {
+    private func failedNotice(_ action: Action) -> ComicStateNotice {
         switch action {
         case .markNotText: return .notTextFailed
-        case .correct: return .correctionFailed
+        case .correct: return correctionReverts.contains(action) ? .undoFailed : .correctionFailed
         case .undoNotText: return .undoFailed
         case .reset: return .resetFailed
         case .direction: return .directionFailed
@@ -1042,7 +1163,7 @@ struct ComicStateRestoreReport: Equatable, Sendable {
     /// A sentence for the restore message; nil when there is nothing to say.
     var summary: String? {
         var parts: [String] = []
-        if restoredBooks > 0 { parts.append("恢复了 \(restoredBooks) 本漫画的改字与误标记录") }
+        if restoredBooks > 0 { parts.append("恢复了 \(restoredBooks) 本漫画的原文修订与误标记录") }
         if keptLocal > 0 { parts.append("\(keptLocal) 处与本机不同，保留了本机的") }
         if tookBackup > 0 { parts.append("\(tookBackup) 处用了备份里较新的") }
         if keptBoth > 0 { parts.append("\(keptBoth) 处无法判断是否同一块，两边都保留") }

@@ -372,6 +372,11 @@ def options(argv, env):
     if (android_variant not in ("debug", "release") or
         ("JERREADER_ANDROID_PACKAGE_VARIANT" in env and mode != "android")):
         raise SafetyError("Android package variant must be debug/release and only applies to Android builds")
+    # Opt-in (2.6.0): keep compiling the app after a failing shared test, so one run shows every problem.
+    # The build still fails and is still run once; this only adds Gradle's --continue.
+    gradle_continue = env.get("JERREADER_GRADLE_CONTINUE", "0")
+    if gradle_continue not in ("0", "1") or ("JERREADER_GRADLE_CONTINUE" in env and mode != "android"):
+        raise SafetyError("JERREADER_GRADLE_CONTINUE must be 0/1 and only applies to Android builds")
     release_smoke = env.get("JERREADER_ANDROID_RELEASE_SMOKE", "0")
     if release_smoke not in ("0", "1") or ("JERREADER_ANDROID_RELEASE_SMOKE" in env and mode != "android-test"):
         raise SafetyError("Release smoke check must be 0/1 and only applies to Android device tests")
@@ -399,7 +404,7 @@ def options(argv, env):
         raise SafetyError("test filters only apply to test/ui-test")
     return dict(mode=mode, config=config, jobs=jobs, filters=filters,
                 udid=udid, destination=destination, dry=env.get("JERREADER_DRY_RUN") == "1",
-                queue_timeout=int(queue_timeout), android_scope=android_scope, android_variant=android_variant, android_release_smoke=release_smoke == "1",
+                queue_timeout=int(queue_timeout), android_scope=android_scope, android_variant=android_variant, gradle_continue=gradle_continue == "1", android_release_smoke=release_smoke == "1",
                 allow_high_load=load_exception == "1",
                 allow_external_activity=external_exception == "1")
 
@@ -644,7 +649,8 @@ class Supervisor:
         elif mode == "android":
             self.run("android", [str(ROOT / "gradlew"), "--no-daemon", "--no-parallel", "--max-workers=1",
                 "-Dorg.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8 -XX:ActiveProcessorCount=1 -XX:ParallelGCThreads=1 -XX:ConcGCThreads=1",
-                "-Pkotlin.compiler.execution.strategy=in-process",
+                "-Pkotlin.compiler.execution.strategy=in-process"] +
+                (["--continue"] if self.opts["gradle_continue"] else []) + [
                 ":shared:testAndroidHostTest", ":androidApp:testDebugUnitTest",
                 ":androidApp:lintDebug", ":androidApp:assembleDebug", ":androidApp:assembleDebugAndroidTest"] +
                 ([":androidApp:lintRelease", ":androidApp:assembleRelease"] if self.opts["android_variant"] == "release" else []))
@@ -741,6 +747,11 @@ class Supervisor:
         suites.append(("manga-page-render", ["Jerreader/Features/Reader/MangaPageEraser.swift",
                                              "Jerreader/Features/Reader/MangaPageTypesetter.swift"],
                        "test_manga_page_render"))
+        # Screenshot comics (2.6.0): sorting, crops, duplicates, blank pictures, overlaps
+        # and vertical-strip pages against shared/parity/screenshot_comic.json, the same
+        # cases as Android's ScreenshotComicParityTest.
+        suites.append(("screenshot-comic", ["Jerreader/Data/Services/ScreenshotComicRules.swift"],
+                       "test_screenshot_comic"))
         sdk = read(["/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-path"], self.env)
         out = ROOT / ".build/SafeHostTests"
         out.mkdir(parents=True, exist_ok=True)

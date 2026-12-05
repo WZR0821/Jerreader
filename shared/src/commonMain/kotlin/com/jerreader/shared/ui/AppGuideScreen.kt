@@ -182,7 +182,7 @@ private fun ReadingSection(modifier: Modifier = Modifier) {
         // 2.2.3 §6.6: the same wording as iOS AppGuideView.
         GuideItem(
             "漫画",
-            "支持 $JERREADER_COMIC_FORMATS（在书架上切到“漫画”，再点 ＋ 导入）。点对白、旁白或拟声词，就在本机识字并翻译；长按文字选一个词或一行，拖动两端调整范围；长按空白处可以拖出一个框。识别出的原文显示在译文浮窗顶部的小字里，改字、这不是字和让 AI 看图在左上角“更多”里。",
+            "支持 $JERREADER_COMIC_FORMATS（在书架上切到“漫画”，再点 ＋ 导入）。点对白、旁白或拟声词，就在本机识字并翻译；长按文字选一个词或一行，拖动两端调整范围；长按空白处可以拖出一个框。点译文浮窗右上角的“原文”可以展开识别出的原文，在里面加注音或修订；这里没认出字时可以手输。这不是字和让 AI 看图在左上角“更多”里。",
             JerreaderIcon.PHOTO, GuideTint.reading
         )
         // 2.5.0: the same words as iOS `JerreaderFormatCopy.comicPageTranslationGuide`.

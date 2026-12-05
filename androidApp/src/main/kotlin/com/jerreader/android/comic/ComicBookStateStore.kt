@@ -9,10 +9,31 @@ import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Which way a comic's pages turn (2.2.0), as iOS `ComicReadingDirection`. */
-enum class ComicReadingDirection(val storageValue: String, val title: String) {
-    RIGHT_TO_LEFT("comic-rtl", "从右往左（日漫）"),
-    LEFT_TO_RIGHT("comic-ltr", "从左往右");
+/**
+ * Which way a comic's pages turn (2.2.0), as iOS `ComicReadingDirection`.
+ * 2.6.0: a third way, 竖向条漫, where the pages hang one under another and
+ * scroll; kept per book like the other two (`comic-webtoon`). An older build
+ * reads that value as no choice at all.
+ */
+enum class ComicReadingDirection(val storageValue: String, val title: String, val shortTitle: String) {
+    RIGHT_TO_LEFT("comic-rtl", "从右往左（日漫）", "从右往左"),
+    LEFT_TO_RIGHT("comic-ltr", "从左往右", "从左往右"),
+    WEBTOON("comic-webtoon", "竖向条漫", "竖向条漫");
+
+    /** Pages scroll top to bottom instead of turning (2.6.0). */
+    val isWebtoon: Boolean
+        get() = this == WEBTOON
+
+    /**
+     * Whether the blocks of a page are read right to left: a right-to-left
+     * comic, or a vertical comic in Japanese (or of unknown language), whose
+     * balloons still run right to left across a row.
+     */
+    fun readsRightToLeft(language: String?): Boolean = when (this) {
+        RIGHT_TO_LEFT -> true
+        LEFT_TO_RIGHT -> false
+        WEBTOON -> fallback(language) == RIGHT_TO_LEFT
+    }
 
     companion object {
         fun fromStorage(value: String?): ComicReadingDirection? = entries.firstOrNull { it.storageValue == value }
@@ -198,6 +219,11 @@ data class ComicBookState(
                 edit.correction.copy(recognized = firstReading)
             copy(corrections = corrections + (edit.page to kept))
         }
+        is ComicStateEdit.RevertCorrection -> {
+            val items = corrections[edit.page].orEmpty()
+            val kept = items.filterNot { it in edit.added } + edit.removed.filterNot { it in items }
+            copy(corrections = if (kept.isEmpty()) corrections - edit.page else corrections + (edit.page to kept))
+        }
         is ComicStateEdit.SetDirectionOverride -> copy(directionOverride = edit.direction)
         is ComicStateEdit.SetDetectedDirection -> copy(detectedDirection = edit.direction)
         ComicStateEdit.ResetLearned -> copy(notText = emptyMap(), corrections = emptyMap())
@@ -240,7 +266,7 @@ data class ComicBookState(
                 if (page !in 0..100_000) return "页码无效"
                 for (item in items) {
                     if (!item.bounds.isPlausibleOnPage) return "位置无效"
-                    if (item.text.isBlank() || item.text.length > 4_000) return "改字内容无效"
+                    if (item.text.isBlank() || item.text.length > 4_000) return "原文修订内容无效"
                 }
                 count += items.size
             }
@@ -413,6 +439,15 @@ sealed interface ComicStateEdit {
     /** Takes a 这不是字 back: the very box marked. */
     data class UnmarkNotText(val page: Int, val bounds: ComicUnitRect) : ComicStateEdit
     data class SetCorrection(val page: Int, val correction: ComicCorrection) : ComicStateEdit
+    /**
+     * 撤销 of a 原文修订 (2.6.0): takes out the corrections of [page] it put
+     * in ([added], the very records) and puts back those it replaced ([removed]).
+     */
+    data class RevertCorrection(
+        val page: Int,
+        val added: List<ComicCorrection>,
+        val removed: List<ComicCorrection>
+    ) : ComicStateEdit
     data class SetDirectionOverride(val direction: ComicReadingDirection?) : ComicStateEdit
     /** The direction the file declares; recorded by the app, not the reader. */
     data class SetDetectedDirection(val direction: ComicReadingDirection?) : ComicStateEdit

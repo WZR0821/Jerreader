@@ -46,6 +46,11 @@ REGRESSION_CLASSES = [
     # pages and reading, and a PDF switched to 按漫画阅读 and back leave the
     # picked file and the library copy unchanged; a changed copy is refused.
     "comic.ComicPublicationIntegrityTest",
+    # 2026-12-05, 2.6.0 截图成册: drawn screenshots picked as files become a
+    # comic (order, black one left out, pages at their own size, 竖向条漫 as
+    # planned), and pictures added after the page read keep position,
+    # bookmarks, 原文修订 and 这不是字 on their pages; picked files unchanged.
+    "library.ScreenshotComicImportTest",
     # 2026-11-21: 2.0.1's PDF fixes on a generated text PDF (last: it closes
     # the reader mid-OCR, and a crash there would end the run).
     "reader.ReaderPdfTapTranslationTest",

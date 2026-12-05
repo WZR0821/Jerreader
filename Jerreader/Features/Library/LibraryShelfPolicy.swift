@@ -70,8 +70,15 @@ enum LibraryImportChoice: String, CaseIterable, Identifiable, Sendable {
     case azw3
     case mobi
     case cbz
+    /// 截图成册 (2.6.0): pictures (several at a time, from the photos or
+    /// Files) made into a comic or added to one. Not a file format, so 全部
+    /// leaves it out.
+    case screenshots
 
     var id: Self { self }
+
+    /// Whether 全部 takes this format's files.
+    var isInAll: Bool { self != .all && self != .screenshots }
 
     var title: String {
         switch self {
@@ -83,6 +90,7 @@ enum LibraryImportChoice: String, CaseIterable, Identifiable, Sendable {
         case .azw3: return "AZW3"
         case .mobi: return "MOBI"
         case .cbz: return "CBZ"
+        case .screenshots: return "截图／图片"
         }
     }
 }
@@ -101,7 +109,7 @@ enum LibraryShelfPolicy {
     static func importChoices(for shelf: LibraryShelfKind) -> [LibraryImportChoice] {
         switch shelf {
         case .books: return [.all, .epub, .pdf, .docx, .txt]
-        case .comics: return [.all, .epub, .pdf, .azw3, .mobi, .cbz]
+        case .comics: return [.all, .epub, .pdf, .azw3, .mobi, .cbz, .screenshots]
         }
     }
 
@@ -110,7 +118,7 @@ enum LibraryShelfPolicy {
         switch choice {
         case .all:
             return importChoices(for: shelf)
-                .filter { $0 != .all }
+                .filter(\.isInAll)
                 .flatMap { acceptedExtensions($0, on: shelf) }
         case .epub: return ["epub"]
         case .pdf: return ["pdf"]
@@ -119,6 +127,7 @@ enum LibraryShelfPolicy {
         case .azw3: return ["azw3"]
         case .mobi: return ["mobi"]
         case .cbz: return ["cbz"]
+        case .screenshots: return ["png", "jpg", "jpeg", "webp", "heic", "heif", "gif", "bmp"]
         }
     }
 
@@ -132,9 +141,10 @@ enum LibraryShelfPolicy {
 
     /// "这不是 AZW3 文件，请重新选择。"
     static func wrongFileMessage(_ choice: LibraryImportChoice, on shelf: LibraryShelfKind) -> String {
+        if choice == .screenshots { return "这不是图片文件，请重新选择。" }
         let names: String
         if choice == .all {
-            let titles = importChoices(for: shelf).filter { $0 != .all }.map(\.title)
+            let titles = importChoices(for: shelf).filter(\.isInAll).map(\.title)
             names = titles.dropLast().joined(separator: "、") + " 或 " + (titles.last ?? "")
         } else {
             names = choice.title

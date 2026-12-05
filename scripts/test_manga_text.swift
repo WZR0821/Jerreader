@@ -58,12 +58,19 @@ private struct MangaFixture: Decodable {
         /// indices of the cells turned in the restacked line.
         let cells: [String]?
         let cellsRotated: [Int]?
+        /// 2.6.0: the sources of `MangaTextLocator.pageTextBlocks`, in order.
+        let pageBlocks: [String]?
+        /// 2.6.0: the glyph boxes of those blocks ([minX, minY, maxX, maxY]).
+        let pageBlockBounds: [[Int]]?
+        /// 2.6.0: `MangaTextLocator.marginFurniture` of those blocks.
+        let pageMargin: [Bool]?
     }
     struct TidyCase: Decodable { let language: String; let input: String; let output: String }
     struct PlausibleCase: Decodable { let language: String; let freeText: Bool; let text: String; let expected: Bool }
     struct SoundCase: Decodable { let text: String; let source: String; let expected: Bool }
     struct FormCase: Decodable { let text: String; let expected: String }
     struct FurnitureCase: Decodable { let text: String; let bounds: [Int]; let width: Int; let height: Int; let expected: Bool }
+    struct ChapterCase: Decodable { let text: String; let expected: Bool }
     struct OrderCase: Decodable { let rects: [[Int]]; let rightToLeft: Bool; let expected: [Int] }
     struct ContextCase: Decodable { let texts: [String]; let index: Int; let expected: String? }
     struct ResolvedCase: Decodable { let bookLanguage: String?; let recognized: String; let expected: String }
@@ -74,6 +81,8 @@ private struct MangaFixture: Decodable {
     }
     struct PageTextCase: Decodable { let text: String; let language: String?; let expected: Bool }
     struct ContextRepairCase: Decodable { let language: String; let vertical: Bool; let text: String; let expected: String }
+    /// 2.6.0: the size a page is analysed at (`MangaTextRules.analysisSize`, long side 2200).
+    struct AnalysisSizeCase: Decodable { let width: Int; let height: Int; let expected: [Int] }
     let pages: [Page]
     let tidy: [TidyCase]
     let plausible: [PlausibleCase]
@@ -89,6 +98,8 @@ private struct MangaFixture: Decodable {
     let contextRepair: [ContextRepairCase]?
     let repair: [RepairCase]?
     let plausiblePage: [PageTextCase]?
+    let analysisSize: [AnalysisSizeCase]?
+    let chapterHeading: [ChapterCase]?
 }
 
 private struct MobiFixture: Decodable {
@@ -330,6 +341,23 @@ private func runManga(_ fixture: MangaFixture) {
             allowsVertical: lang.supportsVerticalText
         )
         expect(enclosed.count == page.enclosedCount, "\(page.name): \(enclosed.count) enclosed regions, expected \(page.enclosedCount)")
+        if let sources = page.pageBlocks {
+            let blocks = MangaTextLocator.pageTextBlocks(
+                in: analysis,
+                detectsFurigana: lang.detectsFurigana,
+                allowsVertical: lang.supportsVerticalText
+            )
+            let found = blocks.map(\.source.rawValue)
+            expect(found == sources, "\(page.name): page blocks \(found), expected \(sources)")
+            if let margin = page.pageMargin {
+                let found = MangaTextLocator.marginFurniture(analysis, blocks: blocks)
+                expect(found == margin, "\(page.name): margin furniture \(found), expected \(margin)")
+            }
+            if let bounds = page.pageBlockBounds {
+                let boxes = blocks.map { [$0.textBounds.minX, $0.textBounds.minY, $0.textBounds.maxX, $0.textBounds.maxY] }
+                expect(boxes == bounds, "\(page.name): page block boxes \(boxes), expected \(bounds)")
+            }
+        }
         if let minimum = page.restackedWidthAtLeast, let first = enclosed.first {
             let restacked = MangaTextCrops.restackedVertical(analysis, location: first)
             expect((restacked?.width ?? 0) >= minimum, "\(page.name): restacked width \(restacked?.width ?? 0)")
@@ -401,6 +429,10 @@ private func runManga(_ fixture: MangaFixture) {
         let verdict = MangaTextPolicy.isPageFurniture(item.text, bounds: rect, pageWidth: item.width, pageHeight: item.height)
         expect(verdict == item.expected, "furniture \(item.text) \(item.bounds) → \(verdict)")
     }
+    for item in fixture.chapterHeading ?? [] {
+        let verdict = MangaTextPolicy.isChapterHeading(item.text)
+        expect(verdict == item.expected, "chapter heading \(item.text) → \(verdict)")
+    }
     for item in fixture.readingOrder {
         let rects = item.rects.map { MangaPixelRect(minX: $0[0], minY: $0[1], maxX: $0[2], maxY: $0[3]) }
         let order = MangaTextPolicy.readingOrder(rects, rightToLeft: item.rightToLeft)
@@ -429,6 +461,11 @@ private func runManga(_ fixture: MangaFixture) {
             output == item.expected,
             "repair \(item.text.debugDescription) \(item.shapes) (\(item.language), vertical \(item.vertical)) → \(output.debugDescription), expected \(item.expected.debugDescription)"
         )
+    }
+    for item in fixture.analysisSize ?? [] {
+        let size = MangaTextRules.analysisSize(width: item.width, height: item.height, maximumSide: 2_200)
+        expect([size.width, size.height] == item.expected,
+               "analysis size \(item.width)x\(item.height) → \(size.width)x\(size.height), expected \(item.expected)")
     }
     for item in fixture.plausiblePage ?? [] {
         let verdict = MangaTextPolicy.isPlausiblePageText(item.text, languageTag: item.language)

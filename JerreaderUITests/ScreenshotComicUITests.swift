@@ -1,0 +1,86 @@
+import XCTest
+
+/// 2.6.0 截图成册 → 竖向条漫: four phone screenshots the app draws for the
+/// test (`--jerreader-screenshot-comic-ui-test`) are made into a vertical
+/// comic through the same writer the import sheet uses, and opened. Every
+/// balloon reads as テストです (`--jerreader-comic-ui-test`) and the Mock
+/// translates it, so the run needs neither Live Text nor a network.
+@MainActor
+final class JerreaderScreenshotComicUITests: XCTestCase {
+    private var app: XCUIApplication!
+
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    func testScreenshotsOpenAsAStripThatScrollsAndAnswersTaps() {
+        executionTimeAllowance = 240
+        app = XCUIApplication()
+        app.launchArguments = [
+            "--jerreader-screenshot-comic-ui-test", "--jerreader-comic-ui-test",
+            "--jerreader-mock-translation-ui-test",
+            "-reader.layoutMode", "standard",
+            "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
+            "-ApplePersistenceIgnoreState", "YES",
+        ]
+        app.launch()
+
+        // The new comic opens as a strip, on its first page.
+        let strip = app.descendants(matching: .any).matching(identifier: "comic-webtoon-strip").firstMatch
+        XCTAssertTrue(strip.waitForExistence(timeout: 90), "the screenshots open as 竖向条漫")
+        let firstValue = strip.value as? String ?? ""
+        XCTAssertTrue(firstValue.hasPrefix("第 1 / "), "the strip starts on its first page, read \(firstValue)")
+        attach("screenshot-comic-strip")
+
+        // A tap on the balloon of the first screenshot reads it and opens the card.
+        let page = strip.descendants(matching: .any).matching(identifier: "comic-page").firstMatch
+        XCTAssertTrue(page.waitForExistence(timeout: 20), "the strip's pages are comic pages")
+        page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let translation = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Mock 翻译结果")).firstMatch
+        XCTAssertTrue(translation.waitForExistence(timeout: 30), "a tap on a balloon opens the card")
+        // 2.6.0: the original is folded under 原文 in the card's header.
+        let toggle = app.descendants(matching: .any).matching(identifier: "translation-card-source-toggle").firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10), "the card offers 原文")
+        toggle.tap()
+        let source = app.descendants(matching: .any).matching(identifier: "translation-card-source-section").firstMatch
+        XCTAssertTrue(source.waitForExistence(timeout: 10), "原文 opens the original")
+        let reading = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "テストです")).firstMatch
+        XCTAssertTrue(reading.waitForExistence(timeout: 10), "the card shows what the balloon reads")
+        attach("screenshot-comic-card")
+
+        // Scrolling the strip closes the card rather than leaving it over
+        // another balloon, and the page being read follows the screen. The
+        // drag starts below the card, on the strip, as a finger would. (A
+        // slow XCUITest swipe begins like a long press, which selects text,
+        // and a selection holds the strip still, as it holds a page.)
+        drag(strip, from: 0.93, to: 0.2)
+        XCTAssertTrue(waitGone(source, timeout: 10), "the card closes once the strip scrolls")
+        attach("screenshot-comic-after-first-drag")
+        drag(strip, from: 0.9, to: 0.1)
+        drag(strip, from: 0.9, to: 0.1)
+        let moved = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value != %@", firstValue), object: strip)
+        XCTAssertEqual(XCTWaiter.wait(for: [moved], timeout: 10), .completed, "the page read follows the scroll")
+        attach("screenshot-comic-strip-scrolled")
+        app.terminate()
+    }
+
+    /// A quick finger drag up the strip, from and to fractions of its height.
+    private func drag(_ strip: XCUIElement, from start: CGFloat, to end: CGFloat) {
+        let from = strip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: start))
+        let to = strip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: end))
+        from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .fast, thenHoldForDuration: 0.05)
+    }
+
+    private func waitGone(_ element: XCUIElement, timeout: TimeInterval) -> Bool {
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element)
+        return XCTWaiter.wait(for: [gone], timeout: timeout) == .completed
+    }
+
+    private func attach(_ name: String) {
+        Thread.sleep(forTimeInterval: 0.6)
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}

@@ -66,7 +66,7 @@ class ComicRepairPlan internal constructor(
     companion object {
         fun message(oldPageCount: Int, newPageCount: Int, mappedRecords: Int, unmappedRecords: Int): String =
             "页数 $oldPageCount→$newPageCount，可映射 $mappedRecords 条，无法映射 $unmappedRecords 条。" +
-                "无法映射的阅读位置回到第一页、书签移除，改字与误标保留原页号。旧副本在切换成功后删除。"
+                "无法映射的阅读位置回到第一页、书签移除，原文修订与误标保留原页号。旧副本在切换成功后删除。"
     }
 }
 
@@ -83,7 +83,7 @@ data class ComicRepairResult(
     val message: String
         get() = buildString {
             append("《$bookTitle》现在共 $newPageCount 页。")
-            if (!stateSaved) append("改字与误标记录暂时没有保存，下次打开这本书时会重试。")
+            if (!stateSaved) append("原文修订与误标记录暂时没有保存，下次打开这本书时会重试。")
         }
 }
 

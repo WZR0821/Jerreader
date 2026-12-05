@@ -45,7 +45,7 @@
   },
   "importChoices": {
     "books": ["all", "epub", "pdf", "docx", "txt"],
-    "comics": ["all", "epub", "pdf", "azw3", "mobi", "cbz"]
+    "comics": ["all", "epub", "pdf", "azw3", "mobi", "cbz", "screenshots"]
   },
   "importsAsComic": [
     { "shelf": "books", "asComic": false },
@@ -66,6 +66,10 @@
     { "shelf": "comics", "choice": "all", "fileName": "a.epub", "accepted": true },
     { "shelf": "comics", "choice": "all", "fileName": "a.mobi", "accepted": true },
     { "shelf": "comics", "choice": "all", "fileName": "a.cbz", "accepted": true },
+    { "shelf": "comics", "choice": "screenshots", "fileName": "Screenshot_20261205-101010.png", "accepted": true },
+    { "shelf": "comics", "choice": "screenshots", "fileName": "IMG_1234.JPG", "accepted": true },
+    { "shelf": "comics", "choice": "screenshots", "fileName": "pages.cbz", "accepted": false, "message": "这不是图片文件，请重新选择。" },
+    { "shelf": "comics", "choice": "all", "fileName": "Screenshot_20261205-101010.png", "accepted": false, "message": "这不是 EPUB、PDF、AZW3、MOBI 或 CBZ 文件，请重新选择。" },
     { "shelf": "comics", "choice": "all", "fileName": "a.docx", "accepted": false, "message": "这不是 EPUB、PDF、AZW3、MOBI 或 CBZ 文件，请重新选择。" },
     { "shelf": "comics", "choice": "all", "fileName": "no-extension", "accepted": false, "message": "这不是 EPUB、PDF、AZW3、MOBI 或 CBZ 文件，请重新选择。" },
     { "shelf": "comics", "choice": "all", "fileName": "trailing.", "accepted": false, "message": "这不是 EPUB、PDF、AZW3、MOBI 或 CBZ 文件，请重新选择。" },

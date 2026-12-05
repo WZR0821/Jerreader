@@ -601,6 +601,7 @@ final class JerreaderSelectionUITests: XCTestCase {
         XCTAssertTrue(app.buttons["只选 DOCX 文件"].exists)
         XCTAssertFalse(app.buttons["只选 AZW3 文件"].exists)
         XCTAssertFalse(app.buttons["只选 CBZ 文件"].exists)
+        XCTAssertFalse(app.buttons["只选 截图或图片"].exists)
         app.navigationBars["导入书籍"].buttons["取消"].tap()
         XCTAssertTrue(
             app.staticTexts["先选择文件格式"].waitForNonExistence(timeout: 5),
@@ -627,6 +628,17 @@ final class JerreaderSelectionUITests: XCTestCase {
         }
         XCTAssertFalse(app.buttons["只选 DOCX 文件"].exists)
         XCTAssertFalse(app.buttons["只选 TXT 文件"].exists)
+        // 截图／图片 (2.6.0): only on 漫画; the photo picker, pictures from
+        // “文件” or a whole folder take the place of the file picker.
+        app.buttons["只选 截图或图片"].tap()
+        XCTAssertTrue(app.buttons["screenshot-source-photos"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["screenshot-source-files"].exists)
+        XCTAssertTrue(app.buttons["screenshot-source-folder"].exists)
+        Thread.sleep(forTimeInterval: 0.4)
+        let screenshotImportAttachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        screenshotImportAttachment.name = "ios-import-options-screenshots"
+        screenshotImportAttachment.lifetime = .keepAlways
+        add(screenshotImportAttachment)
         app.buttons["只选 CBZ 文件"].tap()
         XCTAssertTrue(
             app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "选择 CBZ 文件"))
@@ -955,7 +967,10 @@ final class JerreaderSelectionUITests: XCTestCase {
         let initialImmersionValue = try XCTUnwrap(immersion.value as? String)
         tapReaderSwitch(immersion, in: app)
         let immersionChanged = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value != %@", initialImmersionValue), object: immersion)
-        XCTAssertEqual(XCTWaiter.wait(for: [immersionChanged], timeout: 5), .completed)
+        // 2.6.0: 15 s, not 5. On the real book each query takes about 2.5 s,
+        // so 5 s allowed one or two looks; the switch had turned within a
+        // second in the recording of the run that failed.
+        XCTAssertEqual(XCTWaiter.wait(for: [immersionChanged], timeout: 15), .completed)
         XCTAssertTrue(app.switches["日语注音"].exists)
         let controlsAttachment = XCTAttachment(screenshot: app.screenshot())
         controlsAttachment.name = "reader-interface-controls"
@@ -1139,7 +1154,8 @@ final class JerreaderSelectionUITests: XCTestCase {
             XCTAssertTrue(card.waitForExistence(timeout: 8)); XCTAssertTrue(original.exists)
             Thread.sleep(forTimeInterval: 0.5)
             XCTAssertTrue(original.frame.contains(CGPoint(x: tappedTextFrame.midX, y: tappedTextFrame.midY)),
-                          "The real request rectangle must contain the actual tapped DOM glyph")
+                          "The real request rectangle must contain the actual tapped DOM glyph "
+                          + "(request \(original.frame), glyph \(tappedTextFrame), now \(text.frame))")
             XCTAssertFalse(card.frame.intersects(original.frame), "Actual \(orientation) result covers the selected original")
             XCTAssertFalse(card.frame.intersects(tappedTextFrame), "The real DOM glyph must remain visible")
             let plain = XCTAttachment(screenshot: app.screenshot()); plain.name = "translation-actual-\(orientation)-plain"; plain.lifetime = .keepAlways; add(plain)

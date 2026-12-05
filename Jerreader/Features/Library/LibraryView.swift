@@ -45,6 +45,11 @@ struct LibraryView: View {
     /// True only for the shelf's first second on screen: the one time the
     /// dashboard and the grid rise in one after another.
     @State private var isShelfRevealOpen = true
+    /// 截图成册 (2.6.0): pictures picked in the import sheet, shown once that
+    /// sheet has gone; the flow itself; and what it did, told once it closes.
+    @State private var pendingScreenshotImport: ScreenshotImportRequest?
+    @State private var screenshotImport: ScreenshotImportRequest?
+    @State private var screenshotOutcome: ScreenshotImportOutcome?
 #if DEBUG
     @State private var didStartSelectionUITestImport = false
 #endif
@@ -314,16 +319,34 @@ struct LibraryView: View {
             }
         }
         .tint(JerreaderTheme.accent)
-        .sheet(isPresented: $isShowingImportOptions) {
+        .sheet(isPresented: $isShowingImportOptions, onDismiss: {
+            // 截图成册 opens only once the import sheet has gone.
+            guard let pending = pendingScreenshotImport else { return }
+            pendingScreenshotImport = nil
+            screenshotImport = pending
+        }) {
             BookImportOptionsView(
                 shelf: shelfKind,
                 isImporting: isImporting,
                 onImporterResult: { result, choice, shelf in
                     handleImporterResult(result, choice: choice, shelf: shelf)
+                },
+                onScreenshots: { source in
+                    pendingScreenshotImport = ScreenshotImportRequest(source: source)
+                    isShowingImportOptions = false
                 }
             )
             // Full height from the start: the format grid comes first, and at
             // the medium detent it pushed the "选择文档" button below the fold.
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+        }
+        .sheet(item: $screenshotImport, onDismiss: { showScreenshotOutcome() }) { request in
+            ScreenshotComicImportView(
+                request: request,
+                screenshotBooks: books.filter(\.isScreenshotComic),
+                onFinish: { outcome in screenshotOutcome = outcome }
+            )
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
         }
@@ -407,6 +430,7 @@ struct LibraryView: View {
 #if DEBUG
             startSelectionUITestImportIfNeeded()
             startSampleBookUITestImportIfNeeded()
+            startScreenshotComicUITestIfNeeded()
 #endif
         }
         .onChange(of: incomingBookURL) {
@@ -750,6 +774,54 @@ struct LibraryView: View {
     private func showToast(_ text: String) {
         shelfToast = LibraryShelfToast(text: text)
     }
+
+    /// What 截图成册 did, once its sheet has gone (2.6.0): a new comic opens;
+    /// pages added to one are counted in a notice.
+    private func showScreenshotOutcome() {
+        guard let outcome = screenshotOutcome else { return }
+        screenshotOutcome = nil
+        switch outcome {
+        case let .created(book):
+            showSection(of: book)
+            // Said again on the shelf once the reader closes.
+            noticeAfterReader = "《\(book.title)》已生成。"
+            open(book)
+        case let .appended(book, addedPages, totalPages, stateSaved):
+            showSection(of: book)
+            let notice = "《\(book.title)》加入了 \(addedPages) 页，现在共 \(totalPages) 页。"
+            if stateSaved {
+                showToast(notice)
+            } else {
+                alert = LibraryAlert(
+                    title: "已加入新页",
+                    message: notice + "原文修订与误标记录暂时没有保存，下次打开这本书时会重试。"
+                )
+            }
+        }
+    }
+
+#if DEBUG
+    /// 截图成册 UI test (2.6.0): the drawn screenshots are made into a fresh
+    /// vertical comic (the one a run before left is deleted first) and opened.
+    @MainActor
+    private func startScreenshotComicUITestIfNeeded() {
+        guard ScreenshotComicUITest.isActive, !didStartSelectionUITestImport else { return }
+        didStartSelectionUITestImport = true
+        let leftOver = books.filter { $0.isScreenshotComic && $0.title == ScreenshotComicUITest.title }
+        Task { @MainActor in
+            for book in leftOver {
+                await delete(book)
+            }
+            do {
+                let book = try await ScreenshotComicUITest.importFixture(importer: importer, context: modelContext)
+                showSection(of: book)
+                open(book)
+            } catch {
+                alert = LibraryAlert(title: "无法生成截图漫画", message: ScreenshotComicLibrary.message(for: error))
+            }
+        }
+    }
+#endif
 
     /// Moves the shelf to the section `book` is in, with that section's
     /// folder and format filters cleared so the book shows (2.5.0).
@@ -1238,7 +1310,7 @@ struct LibraryView: View {
         }
         var message = "《\(book.title)》现在共 \(pending.plan.newPageCount) 页。"
         if !stateResult.isSaved {
-            message += "改字与误标记录暂时没有保存，下次打开这本书时会重试。"
+            message += "原文修订与误标记录暂时没有保存，下次打开这本书时会重试。"
         }
         alert = LibraryAlert(title: "已重新生成", message: message)
     }
@@ -1260,6 +1332,9 @@ struct LibraryView: View {
             ComicBookStateStore.shared.remove(bookID)
             // Its pages' 整页翻译 (2.5.0), a cache.
             ComicPageTranslationStore.shared.removeBook(bookID)
+            // 截图成册's notes on its pictures and the strip check (2.6.0).
+            ScreenshotComicStore.shared.remove(bookID)
+            ComicWebtoonDetection.forget(bookID: bookID)
         } catch {
             modelContext.rollback()
             alert = LibraryAlert(
@@ -1344,7 +1419,7 @@ struct ComicRegenerationPreview: Equatable {
     /// The confirmation text; Android shows the same.
     var message: String {
         "页数 \(oldPageCount)→\(newPageCount)，可映射 \(mappedRecords) 条，无法映射 \(unmappedRecords) 条。"
-            + "无法映射的阅读位置回到第一页、书签移除，改字与误标保留原页号。旧副本在切换成功后删除。"
+            + "无法映射的阅读位置回到第一页、书签移除，原文修订与误标保留原页号。旧副本在切换成功后删除。"
     }
 }
 
@@ -1355,8 +1430,9 @@ struct ComicRegenerationPreview: Equatable {
 enum ComicRegenerationApplier {
     /// A comic whose library copy is a CBZ: one Jerreader may have made
     /// from an EPUB. Whether it was is checked against the picked file.
+    /// Not for a comic made from screenshots (2.6.0): it has no original EPUB.
     static func canRegenerate(_ book: BookRecord) -> Bool {
-        book.format == .comic && book.localFileName.lowercased().hasSuffix(".cbz")
+        book.format == .comic && book.localFileName.lowercased().hasSuffix(".cbz") && !book.isScreenshotComic
     }
 
     static func preview(
@@ -2028,9 +2104,14 @@ private struct BookImportOptionsView: View {
     let isImporting: Bool
     /// The picker's result, with the format and section it was picked for.
     let onImporterResult: (Result<[URL], Error>, LibraryImportChoice, LibraryShelfKind) -> Void
+    /// 截图／图片 (2.6.0): the pictures (or folder) picked; the shelf opens
+    /// 截图成册 with them once this sheet has gone.
+    let onScreenshots: (ScreenshotImportSource) -> Void
 
     @State private var isShowingFileImporter = false
     @State private var selectedFormat: LibraryImportChoice = .all
+    @State private var photoItems: [PhotosPickerItem] = []
+    @State private var screenshotPickerMode: ScreenshotPickerMode?
 
     var body: some View {
         NavigationStack {
@@ -2095,32 +2176,19 @@ private struct BookImportOptionsView: View {
                     }
                     .jerreaderPaperCard(padding: 16)
 
-                    Button {
-                        isShowingFileImporter = true
-                    } label: {
-                        TransferMethodCard(
-                            title: "选择\(selectedFormat.filePickerTitle(on: shelf))",
-                            description: "从“文件”、iCloud Drive、下载目录或外接存储中选择。系统会交给Jerreader一个只读副本，不会直接打开或写回原文件；当前只能选\(selectedFormat.filePickerDescription(on: shelf))，其他格式会变灰。",
-                            icon: "FOLDER",
-                            showsDisclosure: true
-                        )
+                    if selectedFormat == .screenshots {
+                        screenshotMethods
+                    } else {
+                        fileMethods
                     }
-                    .buttonStyle(JerreaderPressButtonStyle(pressedScale: 0.985))
-                    .disabled(isImporting)
 
-                    TransferMethodCard(
-                        title: "其他 App 与隔空投送",
-                        description: "在微信、Safari、邮件或 AirDrop 收到支持的文档后，选择“用Jerreader打开”即可导入。",
-                        icon: "DOWNLOAD"
+                    JerreaderLabel(
+                        title: selectedFormat == .screenshots
+                            ? ScreenshotComicMarker.importFootnote
+                            : JerreaderFormatCopy.importFootnote(for: shelf),
+                        icon: "INFO",
+                        size: 13
                     )
-
-                    TransferMethodCard(
-                        title: "电脑文件共享",
-                        description: "用 Mac 的 Finder 或 Windows Apple Devices 将文档复制到Jerreader，然后在上方从“文件”里选择它。",
-                        icon: "EXTERNAL_DRIVE"
-                    )
-
-                    JerreaderLabel(title: JerreaderFormatCopy.importFootnote(for: shelf), icon: "INFO", size: 13)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -2153,6 +2221,118 @@ private struct BookImportOptionsView: View {
             }
             .ignoresSafeArea()
         }
+        // 截图／图片 from “文件”: pictures (copied by the system) or a folder.
+        .sheet(item: $screenshotPickerMode) { mode in
+            ScreenshotDocumentPicker(mode: mode.pickerMode) { urls in
+                screenshotPickerMode = nil
+                guard !urls.isEmpty else { return }
+                switch mode {
+                case .pictures:
+                    onScreenshots(.files(urls))
+                case .folder:
+                    if let folder = urls.first {
+                        onScreenshots(.folder(folder))
+                    }
+                }
+            }
+            .ignoresSafeArea()
+        }
+        .onChange(of: photoItems) { _, items in
+            guard !items.isEmpty else { return }
+            photoItems = []
+            onScreenshots(.photos(items))
+        }
+    }
+
+    /// 截图／图片 (2.6.0): the photo picker (no photo library permission),
+    /// pictures from “文件”, or a whole folder.
+    @ViewBuilder
+    private var screenshotMethods: some View {
+        PhotosPicker(
+            selection: $photoItems,
+            maxSelectionCount: ScreenshotComicImportModel.maximumPictures,
+            selectionBehavior: .ordered,
+            matching: .images,
+            preferredItemEncoding: .current
+        ) {
+            TransferMethodCard(
+                title: "从相册选择截图",
+                description: "用系统照片选择器一次选多张，不需要相册权限。Jerreader只读取所选图片，不会改动原图。",
+                icon: "PHOTO_FILLED",
+                showsDisclosure: true
+            )
+        }
+        .buttonStyle(JerreaderPressButtonStyle(pressedScale: 0.985))
+        .disabled(isImporting)
+        .accessibilityIdentifier("screenshot-source-photos")
+
+        Button {
+            screenshotPickerMode = .pictures
+        } label: {
+            TransferMethodCard(
+                title: "从文件选择图片",
+                description: "从“文件”、iCloud Drive、下载目录或云盘里一次选多张 PNG、JPEG 等图片。",
+                icon: "FOLDER",
+                showsDisclosure: true
+            )
+        }
+        .buttonStyle(JerreaderPressButtonStyle(pressedScale: 0.985))
+        .disabled(isImporting)
+        .accessibilityIdentifier("screenshot-source-files")
+
+        Button {
+            screenshotPickerMode = .folder
+        } label: {
+            TransferMethodCard(
+                title: "选择整个文件夹",
+                description: "收下文件夹里的全部图片，按文件名排好。只读取，不会改动文件夹里的文件。",
+                icon: "FOLDER",
+                showsDisclosure: true
+            )
+        }
+        .buttonStyle(JerreaderPressButtonStyle(pressedScale: 0.985))
+        .disabled(isImporting)
+        .accessibilityIdentifier("screenshot-source-folder")
+    }
+
+    @ViewBuilder
+    private var fileMethods: some View {
+        Button {
+            isShowingFileImporter = true
+        } label: {
+            TransferMethodCard(
+                title: "选择\(selectedFormat.filePickerTitle(on: shelf))",
+                description: "从“文件”、iCloud Drive、下载目录或外接存储中选择。系统会交给Jerreader一个只读副本，不会直接打开或写回原文件；当前只能选\(selectedFormat.filePickerDescription(on: shelf))，其他格式会变灰。",
+                icon: "FOLDER",
+                showsDisclosure: true
+            )
+        }
+        .buttonStyle(JerreaderPressButtonStyle(pressedScale: 0.985))
+        .disabled(isImporting)
+
+        TransferMethodCard(
+            title: "其他 App 与隔空投送",
+            description: "在微信、Safari、邮件或 AirDrop 收到支持的文档后，选择“用Jerreader打开”即可导入。",
+            icon: "DOWNLOAD"
+        )
+
+        TransferMethodCard(
+            title: "电脑文件共享",
+            description: "用 Mac 的 Finder 或 Windows Apple Devices 将文档复制到Jerreader，然后在上方从“文件”里选择它。",
+            icon: "EXTERNAL_DRIVE"
+        )
+    }
+}
+
+/// Which “文件” picker 截图／图片 shows (2.6.0).
+private enum ScreenshotPickerMode: String, Identifiable {
+    case pictures
+    case folder
+
+    var id: Self { self }
+
+    var pickerMode: ScreenshotDocumentPicker.Mode {
+        self == .pictures ? .pictures : .folder
     }
 }
 
@@ -2286,6 +2466,7 @@ private extension LibraryImportChoice {
         case .txt: return "DOC_PLAIN"
         case .azw3, .mobi: return "BOOK_CLOSED"
         case .cbz: return "PHOTO_FILLED"
+        case .screenshots: return "PHOTO"
         }
     }
 
@@ -2295,7 +2476,7 @@ private extension LibraryImportChoice {
         switch self {
         case .all:
             return LibraryShelfPolicy.importChoices(for: shelf)
-                .filter { $0 != .all }
+                .filter(\.isInAll)
                 .flatMap { $0.allowedContentTypes(on: shelf) }
         case .epub:
             return [UTType(filenameExtension: "epub") ?? .data]
@@ -2307,6 +2488,8 @@ private extension LibraryImportChoice {
             return [.plainText]
         case .azw3, .mobi, .cbz:
             return [UTType(filenameExtension: rawValue, conformingTo: .data)].compactMap { $0 }
+        case .screenshots:
+            return [.image]
         }
     }
 
@@ -2331,6 +2514,7 @@ private extension LibraryImportChoice {
     }
 
     func accessibilityTitle(on shelf: LibraryShelfKind) -> String {
+        if self == .screenshots { return "截图或图片" }
         guard self == .all else { return "\(title) 文件" }
         return shelf == .books ? "支持的全部格式" : "支持的全部漫画格式"
     }

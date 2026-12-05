@@ -222,6 +222,59 @@ object MangaTextRules {
     const val SUB_BALLOON_GAP = 1.5
     /** 2.2.3 selection: Latin letters of one line farther apart than this share of the median letter height are separate words. */
     const val SELECTION_WORD_GAP = 0.35
+
+    // 2.6.0 whole-page text detection (Swift `MangaTextRules` extension).
+    /** A free-text seed is a glyph-like blob at least this share of the page width on its long side, and at most [PAGE_SEED_MAX_SHARE]. */
+    const val PAGE_SEED_MIN_SHARE = 0.009
+    const val PAGE_SEED_MAX_SHARE = 0.07
+    /** A free-text block's glyph size is at least this share of the page width. */
+    const val PAGE_MIN_GLYPH_SHARE = 0.0095
+    /** A free-text block covers at most this share of the page. */
+    const val PAGE_MAX_BLOCK_AREA_SHARE = 0.12
+    const val PAGE_BALLOON_MINIMUM_CELLS = 1
+    /** In `textLikeness`, foreign ink counts only when its blob is drawing: longer than this many glyphs, or not glyph-like. */
+    const val LIKENESS_DRAWING_SIZE = 2.0
+    const val TRIM_FOREIGN_INK = 0.5
+    /** A cell wider across its line than this many glyphs is drawing to `trimmedLines`. */
+    const val TRIM_LARGE_CELL_ACROSS = 1.3
+    const val PAGE_BALLOON_TEXT_INK_SHARE = 0.5
+    const val PAGE_PANEL_AREA_RATIO = 4.0
+    const val PAGE_PANEL_DRAWING_SIZE = 2.5
+    const val PAGE_LINE_MERGE_SIZE_RATIO = 1.35
+    const val PAGE_LINE_MERGE_OVERLAP = 0.5
+    const val PAGE_LINE_MERGE_GAP = 1.25
+    const val PAGE_LINE_MERGE_ALONG_GAP = 1.6
+    const val PAGE_DARK_BOX_MINIMUM_CELLS = 2
+    const val PAGE_FREE_TEXT_MINIMUM_CELLS = 3
+    const val PAGE_FREE_TEXT_MAXIMUM_FOREIGN_INK = 0.2
+    const val PAGE_FREE_TEXT_MINIMUM_PAPER = 0.7
+    /** Blobs this share of the page width long or longer outline the live area. */
+    const val LIVE_AREA_BLOB_SHARE = 0.3
+    /** Margin furniture is set smaller than this share of the body's glyphs. */
+    const val MARGIN_GLYPH_RATIO = 0.9
+    /** …and lies wholly within this share of the page from one of its edges. */
+    const val MARGIN_BAND_SHARE = 0.12
+    const val MINIMUM_ANALYSIS_WIDTH = 1_000
+    const val MAXIMUM_ANALYSIS_PIXELS = 12_000_000
+
+    /**
+     * The size a page of `width`×`height` is analysed at (2.6.0): scaled by
+     * min(1, maximumSide / long side); raised so the width is at least
+     * min(width, [MINIMUM_ANALYSIS_WIDTH]); lowered so width×height stays within
+     * [MAXIMUM_ANALYSIS_PIXELS]; never enlarged. Each side rounded, at least 1.
+     */
+    fun analysisSize(width: Int, height: Int, maximumSide: Int): Pair<Int, Int> {
+        val w = max(width, 1).toDouble()
+        val h = max(height, 1).toDouble()
+        var factor = min(1.0, maximumSide.toDouble() / max(w, h))
+        val narrowest = min(w, MINIMUM_ANALYSIS_WIDTH.toDouble())
+        if (w * factor < narrowest) factor = narrowest / w
+        if (w * h * factor * factor > MAXIMUM_ANALYSIS_PIXELS.toDouble()) {
+            factor = sqrt(MAXIMUM_ANALYSIS_PIXELS.toDouble() / (w * h))
+        }
+        factor = min(factor, 1.0)
+        return Pair(max(swiftRounded(w * factor).toInt(), 1), max(swiftRounded(h * factor).toInt(), 1))
+    }
 }
 
 object MangaComponentLabeling {
@@ -461,7 +514,13 @@ data class MangaTextLocation(
     val inkIDs: List<Int>,
     val region: MangaEnclosedRegion?,
     /** Located on the inverted page (white lettering on black). */
-    val isInverted: Boolean
+    val isInverted: Boolean,
+    /**
+     * Free text the page's detection found on paper (2.6.0, `pageTextBlocks`):
+     * an open balloon or a caption more than lettering, so it is judged like a
+     * balloon's text (never a sound effect).
+     */
+    val foundOnPage: Boolean = false
 ) {
     /** The ink that is text, furigana left out. */
     val glyphIDs: List<Int>
@@ -1981,6 +2040,737 @@ object MangaTextLocator {
         }
         return cluster.map { it.first }.sorted()
     }
+
+    // MARK: - Whole-page text detection (2.6.0), Swift `MangaTextLocator` extension
+
+    /**
+     * Every block of text on a white page by geometry alone (2.6.0): the
+     * balloons and caption boxes ([enclosedRegions]), then the text with no
+     * closed box round it that sits on paper ([pageFreeTextClusters]).
+     */
+    fun pageTextBlocks(
+        analysis: MangaPageAnalysis,
+        detectsFurigana: Boolean = true,
+        allowsVertical: Boolean = true
+    ): List<MangaTextLocation> {
+        val blocks = ArrayList<MangaTextLocation>()
+        val balloons = enclosedRegions(analysis, detectsFurigana, allowsVertical)
+        // A balloon's ink is never free text outside it, even when the balloon is not kept.
+        val claimed = HashSet<Int>()
+        for (balloon in balloons) claimed.addAll(balloon.inkIDs)
+        fun textLike(location: MangaTextLocation): Boolean {
+            val likeness = textLikeness(analysis, location.glyphIDs, location.layout)
+            return likeness.goodCells >= MangaTextRules.PAGE_FREE_TEXT_MINIMUM_CELLS &&
+                likeness.foreignInk <= MangaTextRules.PAGE_FREE_TEXT_MAXIMUM_FOREIGN_INK &&
+                likeness.paper >= MangaTextRules.PAGE_FREE_TEXT_MINIMUM_PAPER
+        }
+        // A cluster that is not text-like may be a caption grown into a drawing
+        // beside it: its text lines alone may be.
+        fun kept(cluster: List<Int>): MangaTextLocation? {
+            val location = freeTextLocation(analysis, cluster, detectsFurigana, allowsVertical)
+            if (textLike(location)) return location
+            val trimmed = trimmedLines(analysis, location, detectsFurigana, allowsVertical) ?: return null
+            if (!textLike(trimmed)) return null
+            return trimmed
+        }
+        val inside = pageFreeTextClusters(analysis, emptySet(), allowsVertical, restrictedTo = claimed)
+            .mapNotNull { kept(it) }
+        val usedInside = HashSet<Int>()
+        val free = ArrayList<MangaTextLocation>()
+        for (balloon in balloons) {
+            val own = balloon.inkIDs.toHashSet()
+            val held = inside.indices.filter { index ->
+                index !in usedInside &&
+                    inside[index].inkIDs.count { it in own } * 2 >= inside[index].inkIDs.size
+            }
+            var balloonInk = 0
+            for (id in balloon.glyphIDs) balloonInk += analysis.inkBlobs[id].area
+            var textInk = 0
+            for (index in held) {
+                for (id in inside[index].glyphIDs) if (id in own) textInk += analysis.inkBlobs[id].area
+            }
+            var heldArea = 0
+            val heldIDs = HashSet<Int>()
+            var heldGlyph = 0.0
+            for (index in held) {
+                heldArea += inside[index].textBounds.area
+                heldIDs.addAll(inside[index].inkIDs)
+                heldGlyph = max(heldGlyph, inside[index].layout.glyphSize)
+            }
+            // Drawing beside the text: a stroke of the balloon's own longer than
+            // `pagePanelDrawingSize` glyphs that no cluster took.
+            val drawn = balloon.glyphIDs.any { id ->
+                id !in heldIDs &&
+                    analysis.inkBlobs[id].dimension > MangaTextRules.PAGE_PANEL_DRAWING_SIZE * heldGlyph
+            }
+            if (held.isNotEmpty() && drawn &&
+                textInk.toDouble() < MangaTextRules.PAGE_BALLOON_TEXT_INK_SHARE * balloonInk.toDouble() &&
+                balloon.bounds.area.toDouble() >= MangaTextRules.PAGE_PANEL_AREA_RATIO * heldArea.toDouble()
+            ) {
+                // Mostly drawing: its captions, not the whole area.
+                for (index in held) free.add(inside[index])
+                usedInside.addAll(held)
+            } else if (textLikeness(analysis, balloon.glyphIDs, balloon.layout).goodCells >=
+                MangaTextRules.PAGE_BALLOON_MINIMUM_CELLS
+            ) {
+                blocks.add(balloon)
+                usedInside.addAll(held)
+            } else if (held.isNotEmpty()) {
+                for (index in held) free.add(inside[index])
+                usedInside.addAll(held)
+            }
+        }
+        for (cluster in pageFreeTextClusters(analysis, claimed, allowsVertical)) {
+            val location = kept(cluster)
+            if (location != null) free.add(location)
+        }
+        return blocks + mergedLines(analysis, free, detectsFurigana, allowsVertical)
+    }
+
+    /**
+     * A free-text cluster without its lines that are not text (2.6.0): a
+     * cluster grown from a caption can take in a run of drawing beside it.
+     * A line ([textLines]) stays when, measured alone with the cluster's
+     * layout ([textLikeness]), at least one of its cells is about a glyph
+     * square, those cells are at least twice the cells wider than
+     * `trimLargeCellAcross` glyphs, and at most `trimForeignInk` of the ink in
+     * its box is drawing. [pageTextBlocks] trims only a cluster that is not
+     * text-like as it is. Null when no line stays; a cluster of one line, or
+     * whose lines all stay, comes back as it was.
+     */
+    fun trimmedLines(
+        analysis: MangaPageAnalysis,
+        location: MangaTextLocation,
+        detectsFurigana: Boolean,
+        allowsVertical: Boolean
+    ): MangaTextLocation? {
+        val lines = textLines(analysis, location)
+        if (lines.size < 2) return location
+        val kept = lines.filter { line ->
+            val likeness = textLikeness(analysis, line.glyphIDs, location.layout)
+            likeness.goodCells >= 1 && likeness.largeCells * 2 <= likeness.goodCells &&
+                likeness.foreignInk <= MangaTextRules.TRIM_FOREIGN_INK
+        }
+        if (kept.size >= lines.size) return location
+        if (kept.isEmpty()) return null
+        val glyphs = kept.flatMap { it.glyphIDs }
+        val box = analysis.bounds(glyphs) ?: return null
+        val reach = box.expanded(swiftRounded(location.layout.glyphSize).toInt())
+        val furigana = location.layout.furiganaIDs.filter { id ->
+            val blob = analysis.inkBlobs[id]
+            reach.contains(blob.centerX.toInt(), blob.centerY.toInt())
+        }
+        // Small marks of the kept lines left out of `textLines` (specks under area 2).
+        val ids = glyphs.toHashSet().apply { addAll(furigana) }.sorted()
+        return freeTextLocation(analysis, ids, detectsFurigana, allowsVertical)
+    }
+
+    /**
+     * Free-text blocks that are lines of one caption, joined (2.6.0). Two
+     * blocks are joined, repeatedly and in order, when both run the same way,
+     * their glyph sizes are within `pageLineMergeSizeRatio` of each other, they
+     * overlap along their lines by at least `pageLineMergeOverlap` of the
+     * shorter one (side by side, gap at most `pageLineMergeGap` of the larger
+     * glyph size) or sit end to end on one line (`pageLineMergeAlongGap`), and
+     * nothing drawn larger than two glyphs crosses the gap.
+     */
+    fun mergedLines(
+        analysis: MangaPageAnalysis,
+        blocks: List<MangaTextLocation>,
+        detectsFurigana: Boolean,
+        allowsVertical: Boolean
+    ): List<MangaTextLocation> {
+        val groups = ArrayList<List<Int>>(blocks.map { it.inkIDs })
+        val layouts = ArrayList<MangaGlyphLayout>(blocks.map { it.layout })
+        val boxes = ArrayList<MangaPixelRect>(blocks.map { it.textBounds })
+        fun barrier(gap: MangaPixelRect, members: Set<Int>, size: Double): Boolean {
+            val clipped = gap.clipped(analysis.width, analysis.height) ?: return false
+            for (y in clipped.minY..clipped.maxY) {
+                val row = y * analysis.width
+                for (x in clipped.minX..clipped.maxX) {
+                    val id = analysis.inkLabels[row + x]
+                    if (id != 0 && id !in members && analysis.inkBlobs[id].dimension > 2 * size) return true
+                }
+            }
+            return false
+        }
+        var merged = true
+        while (merged) {
+            merged = false
+            outer@ for (i in groups.indices) {
+                for (j in groups.indices) {
+                    if (j <= i) continue
+                    val a = layouts[i]
+                    val b = layouts[j]
+                    if (a.isVertical != b.isVertical || !(a.glyphSize >= 1) || !(b.glyphSize >= 1) ||
+                        !(max(a.glyphSize, b.glyphSize) <= MangaTextRules.PAGE_LINE_MERGE_SIZE_RATIO * min(a.glyphSize, b.glyphSize))
+                    ) continue
+                    val size = max(a.glyphSize, b.glyphSize)
+                    val ra = boxes[i]
+                    val rb = boxes[j]
+                    val vertical = a.isVertical
+                    // Along the lines (y for columns) and across them.
+                    val alongLow = if (vertical) max(ra.minY, rb.minY) else max(ra.minX, rb.minX)
+                    val alongHigh = if (vertical) min(ra.maxY, rb.maxY) else min(ra.maxX, rb.maxX)
+                    val shorter = if (vertical) min(ra.height, rb.height) else min(ra.width, rb.width)
+                    val acrossLow = if (vertical) max(ra.minX, rb.minX) else max(ra.minY, rb.minY)
+                    val acrossHigh = if (vertical) min(ra.maxX, rb.maxX) else min(ra.maxY, rb.maxY)
+                    val narrower = if (vertical) min(ra.width, rb.width) else min(ra.height, rb.height)
+                    val between: MangaPixelRect
+                    val gap: Int
+                    if ((alongHigh - alongLow + 1).toDouble() >= MangaTextRules.PAGE_LINE_MERGE_OVERLAP * shorter.toDouble()) {
+                        // Side by side: neighbouring lines (or boxes that overlap, gap < 0).
+                        gap = acrossLow - acrossHigh - 1
+                        if (!(gap.toDouble() <= MangaTextRules.PAGE_LINE_MERGE_GAP * size)) continue
+                        between = if (vertical) {
+                            MangaPixelRect(minX = acrossHigh + 1, minY = alongLow, maxX = acrossLow - 1, maxY = alongHigh)
+                        } else {
+                            MangaPixelRect(minX = alongLow, minY = acrossHigh + 1, maxX = alongHigh, maxY = acrossLow - 1)
+                        }
+                    } else if ((acrossHigh - acrossLow + 1).toDouble() >= MangaTextRules.PAGE_LINE_MERGE_OVERLAP * narrower.toDouble()) {
+                        // End to end: one line broken by a wider space.
+                        gap = alongLow - alongHigh - 1
+                        if (!(gap.toDouble() <= MangaTextRules.PAGE_LINE_MERGE_ALONG_GAP * size)) continue
+                        between = if (vertical) {
+                            MangaPixelRect(minX = acrossLow, minY = alongHigh + 1, maxX = acrossHigh, maxY = alongLow - 1)
+                        } else {
+                            MangaPixelRect(minX = alongHigh + 1, minY = acrossLow, maxX = alongLow - 1, maxY = acrossHigh)
+                        }
+                    } else {
+                        continue
+                    }
+                    val members = HashSet<Int>(groups[i]).apply { addAll(groups[j]) }
+                    if (gap > 0 && barrier(between, members, size)) continue
+                    val ids = members.sorted()
+                    val location = freeTextLocation(analysis, ids, detectsFurigana, allowsVertical)
+                    groups[i] = ids
+                    layouts[i] = location.layout
+                    boxes[i] = location.textBounds
+                    groups.removeAt(j)
+                    layouts.removeAt(j)
+                    boxes.removeAt(j)
+                    merged = true
+                    break@outer
+                }
+            }
+        }
+        return groups.map { freeTextLocation(analysis, it, detectsFurigana, allowsVertical) }
+    }
+
+    /**
+     * The black caption boxes of a page (2.6.0): the balloons of its inverted
+     * analysis whose text has at least `pageDarkBoxMinimumCells` cells about a
+     * glyph square ([textLikeness]).
+     */
+    fun pageDarkBlocks(
+        inverted: MangaPageAnalysis,
+        detectsFurigana: Boolean = true,
+        allowsVertical: Boolean = true
+    ): List<MangaTextLocation> =
+        enclosedRegions(inverted, detectsFurigana, allowsVertical).filter {
+            textLikeness(inverted, it.glyphIDs, it.layout).goodCells >= MangaTextRules.PAGE_DARK_BOX_MINIMUM_CELLS
+        }
+
+    /**
+     * A located free-text block (2.6.0). Unlike a tap's free text it keeps its
+     * furigana apart, and carries a box round its ink as its region (label -1,
+     * all of it inside) so the page can wipe it.
+     */
+    fun freeTextLocation(
+        analysis: MangaPageAnalysis,
+        ids: List<Int>,
+        detectsFurigana: Boolean,
+        allowsVertical: Boolean,
+        isInverted: Boolean = false
+    ): MangaTextLocation {
+        val layout = analyzeGlyphs(analysis, ids, detectsFurigana, allowsVertical)
+        val all = analysis.bounds(ids) ?: MangaPixelRect.of(0, 0, 1, 1)
+        val glyphs = ids.filter { it !in layout.furiganaIDs }
+        val margin = max(2, swiftRounded(0.25 * layout.glyphSize).toInt())
+        val box = all.expanded(margin).clipped(analysis.width, analysis.height) ?: all
+        var inkArea = 0
+        for (id in ids) inkArea += analysis.inkBlobs[id].area
+        val region = MangaEnclosedRegion(
+            label = -1,
+            bounds = box,
+            enclosed = BooleanArray(box.width * box.height) { true },
+            whiteArea = box.area,
+            enclosedArea = 0,
+            nestedWhite = 0,
+            inkArea = inkArea,
+            inkIDs = ids
+        )
+        return MangaTextLocation(
+            source = MangaTextSource.FREE_TEXT,
+            bounds = all,
+            textBounds = analysis.bounds(glyphs) ?: all,
+            layout = layout,
+            inkIDs = ids,
+            region = region,
+            isInverted = isInverted,
+            foundOnPage = true
+        )
+    }
+
+    /**
+     * Text with no closed box round it, found page-wide (2.6.0): each
+     * glyph-like blob on paper not yet taken is grown as a tap there would grow
+     * it (`freeTextCluster`'s two passes, the same joins and barriers), and the
+     * cluster kept when it looks like lines of glyphs ([isPageTextCluster]).
+     * Blobs in [claimed] (balloons) are left out; with [restrictedTo] only
+     * those blobs are candidates. Clusters as sorted ids, in the order their
+     * seeds come (label order).
+     */
+    fun pageFreeTextClusters(
+        analysis: MangaPageAnalysis,
+        claimed: Set<Int>,
+        allowsVertical: Boolean,
+        restrictedTo: Set<Int>? = null
+    ): List<List<Int>> {
+        val pageWidth = analysis.pageWidth.toDouble()
+        val pageHeight = analysis.pageHeight.toDouble()
+        val blobs = analysis.inkBlobs
+        val count = blobs.size
+        if (count <= 1) return emptyList()
+        val maxClusterWidth = swiftRounded(MangaTextRules.FREE_TEXT_MAX_WIDTH_SHARE * pageWidth).toInt()
+        val maxClusterHeight = swiftRounded(MangaTextRules.FREE_TEXT_MAX_HEIGHT_SHARE * pageHeight).toInt()
+        val maxClusterArea = MangaTextRules.FREE_TEXT_MAX_AREA_SHARE * pageWidth * pageHeight
+        // Candidates: what a tap's `near` takes (area >= 4, at most 0.2 page
+        // wide), not in a balloon.
+        val candidate = BooleanArray(count)
+        for (index in 1 until count) {
+            val blob = blobs[index]
+            if (blob.area < 4 || blob.dimension > 0.2 * pageWidth || index in claimed) continue
+            if (restrictedTo != null && index !in restrictedTo) continue
+            candidate[index] = true
+        }
+        // A grid of candidate ids by the cells their boxes cover.
+        val cell = max(16, (0.03 * pageWidth).toInt())
+        val gridWidth = (analysis.width + cell - 1) / cell
+        val gridHeight = (analysis.height + cell - 1) / cell
+        val grid = Array(gridWidth * gridHeight) { ArrayList<Int>() }
+        for (index in 1 until count) {
+            if (!candidate[index]) continue
+            val blob = blobs[index]
+            for (gy in (blob.minY / cell)..min(blob.maxY / cell, gridHeight - 1)) {
+                for (gx in (blob.minX / cell)..min(blob.maxX / cell, gridWidth - 1)) {
+                    grid[gy * gridWidth + gx].add(index)
+                }
+            }
+        }
+        val stamp = IntArray(count)
+        var stampValue = 0
+        /** Candidate ids whose boxes meet `rect`, ascending. */
+        fun query(rect: MangaPixelRect): List<Int> {
+            stampValue += 1
+            val found = ArrayList<Int>()
+            val gx0 = max(rect.minX / cell, 0)
+            val gx1 = min(max(rect.maxX, 0) / cell, gridWidth - 1)
+            val gy0 = max(rect.minY / cell, 0)
+            val gy1 = min(max(rect.maxY, 0) / cell, gridHeight - 1)
+            if (gx0 > gx1 || gy0 > gy1) return emptyList()
+            for (gy in gy0..gy1) {
+                for (gx in gx0..gx1) {
+                    for (id in grid[gy * gridWidth + gx]) {
+                        if (stamp[id] == stampValue) continue
+                        stamp[id] = stampValue
+                        if (blobs[id].rect.intersects(rect)) found.add(id)
+                    }
+                }
+            }
+            found.sort()
+            return found
+        }
+        fun glyphLike(blob: MangaBlob): Boolean =
+            blob.fill >= 0.1 && blob.aspect <= 6 &&
+                !(blob.fill >= 0.88 && blob.aspect <= 2.5 &&
+                    min(blob.width, blob.height).toDouble() >= 0.007 * pageWidth)
+        fun extent(blob: MangaBlob): Double = if (allowsVertical) blob.dimension else blob.height.toDouble()
+        // The share of paper round a blob within `r` of its box (as a tap's
+        // `paperAround`), cached by blob and radius.
+        val paperCache = HashMap<Long, Double>()
+        fun paperAround(id: Int, r: Int): Double {
+            val key = (id.toLong() shl 12) or min(r, 4095).toLong()
+            paperCache[key]?.let { return it }
+            val blob = blobs[id]
+            val x0 = max(blob.minX - r, 0)
+            val x1 = min(blob.maxX + r, analysis.width - 1)
+            val y0 = max(blob.minY - r, 0)
+            val y1 = min(blob.maxY + r, analysis.height - 1)
+            var paper = 0
+            var total = 0
+            for (y in y0..y1) {
+                val row = y * analysis.width
+                for (x in x0..x1) {
+                    if (x >= blob.minX && x <= blob.maxX && y >= blob.minY && y <= blob.maxY) continue
+                    val value = analysis.image[row + x]
+                    if (value < analysis.inkThreshold) continue
+                    total += 1
+                    if (value >= analysis.whiteThreshold) paper += 1
+                }
+            }
+            val share = if (total == 0) 1.0 else paper.toDouble() / total.toDouble()
+            paperCache[key] = share
+            return share
+        }
+        val assigned = BooleanArray(count)
+        val clusters = ArrayList<List<Int>>()
+        val seedMin = MangaTextRules.PAGE_SEED_MIN_SHARE * pageWidth
+        val seedMax = MangaTextRules.PAGE_SEED_MAX_SHARE * pageWidth
+        val seedReach = max((0.012 * pageWidth).toInt(), 6)
+        // 2.6.0 r5: two passes. In the first a cluster that is not text spends
+        // all its members (as a tap would leave them). The second seeds again
+        // only from those members, for lettering a drawing grew into; there a
+        // cluster that is not text spends only its seeds.
+        val spent = BooleanArray(count)
+        for (pass in 0 until 2) {
+            if (pass == 1) {
+                for (index in 1 until count) if (spent[index]) assigned[index] = false
+            }
+            for (seedIndex in 1 until count) {
+                if (!(candidate[seedIndex] && !assigned[seedIndex] && (pass == 0 || spent[seedIndex]))) continue
+                val seedBlob = blobs[seedIndex]
+                val seedExtent = extent(seedBlob)
+                if (!(seedExtent >= seedMin) || !(seedExtent <= seedMax) || !glyphLike(seedBlob) ||
+                    !(paperAround(seedIndex, max(2, (0.2 * seedExtent).toInt())) >= MangaTextRules.FREE_TEXT_PAPER_SEED_SHARE)
+                ) continue
+                // As a tap at the seed's centre: the glyph-like blobs within 1.2% of the page width of it.
+                val tapX = seedBlob.centerX.toInt()
+                val tapY = seedBlob.centerY.toInt()
+                fun distance(blob: MangaBlob): Int =
+                    max(0, max(max(blob.minX - tapX, tapX - blob.maxX), max(blob.minY - tapY, tapY - blob.maxY)))
+                val seeds = query(MangaPixelRect(tapX - seedReach, tapY - seedReach, tapX + seedReach, tapY + seedReach))
+                    .filter { !assigned[it] && glyphLike(blobs[it]) && distance(blobs[it]) <= seedReach }
+                val size = seeds.maxOfOrNull { extent(blobs[it]) } ?: continue
+                if (!(size >= 6)) continue
+                val radius = max(2, (0.2 * size).toInt())
+                val onPaper = (seeds.maxOfOrNull { paperAround(it, radius) } ?: 0.0) >=
+                    MangaTextRules.FREE_TEXT_PAPER_SEED_SHARE
+                fun eligible(id: Int): Boolean {
+                    val blob = blobs[id]
+                    return !assigned[id] && glyphLike(blob) && extent(blob) >= 0.2 * size && extent(blob) <= 1.7 * size &&
+                        (!onPaper || paperAround(id, radius) >= MangaTextRules.FREE_TEXT_PAPER_NEIGHBOUR_SHARE)
+                }
+                fun hasBarrierBetween(aID: Int, a: MangaBlob, bID: Int, b: MangaBlob): Boolean {
+                    val x0 = a.centerX
+                    val y0 = a.centerY
+                    val x1 = b.centerX
+                    val y1 = b.centerY
+                    val steps = max(swiftRounded(abs(x1 - x0)).toInt(), swiftRounded(abs(y1 - y0)).toInt())
+                    if (steps <= 1) return false
+                    val maxX = analysis.width - 1
+                    val maxY = analysis.height - 1
+                    val lineBarrierDim = max(2.2 * size, 0.08 * pageWidth)
+                    val backgroundRunLimit = max(3, (MangaTextRules.FREE_TEXT_BACKGROUND_RUN * size).toInt())
+                    var run = 0
+                    for (step in 1 until steps) {
+                        val t = step.toDouble() / steps.toDouble()
+                        val sx = min(max(swiftRounded(x0 + (x1 - x0) * t).toInt(), 0), maxX)
+                        val sy = min(max(swiftRounded(y0 + (y1 - y0) * t).toInt(), 0), maxY)
+                        val index = sy * analysis.width + sx
+                        val id = analysis.inkLabels[index]
+                        if (id == aID || id == bID) {
+                            run = 0
+                            continue
+                        }
+                        if (id != 0) {
+                            val obstacle = blobs[id]
+                            if (obstacle.dimension > 0.2 * pageWidth) return true
+                            if (obstacle.dimension > lineBarrierDim && !glyphLike(obstacle)) return true
+                        }
+                        if (!onPaper) continue
+                        if (analysis.image[index] >= analysis.whiteThreshold) {
+                            run = 0
+                            continue
+                        }
+                        if (id != 0) {
+                            val obstacle = blobs[id]
+                            if (glyphLike(obstacle) && extent(obstacle) <= 1.7 * size) {
+                                run = 0
+                                continue
+                            }
+                        }
+                        run += 1
+                        if (run >= backgroundRunLimit) return true
+                    }
+                    return false
+                }
+                fun joins(aID: Int, bID: Int, wide: WideAxis): Boolean {
+                    val a = blobs[aID]
+                    val b = blobs[bID]
+                    val (dx, dy) = a.gaps(b)
+                    if (max(dx, dy).toDouble() <= 0.35 * size) return true
+                    if (max(dx, dy).toDouble() <= 0.5 * size) return !hasBarrierBetween(aID, a, bID, b)
+                    val smallest = MangaTextRules.FREE_TEXT_SMALLEST_BRIDGE * size
+                    if (extent(a) < smallest || extent(b) < smallest) return false
+                    val close = MangaTextRules.FREE_TEXT_LINE_GAP
+                    val along = MangaTextRules.FREE_TEXT_WORD_GAP
+                    if (abs(a.centerX - b.centerX) <= 0.55 * size) {
+                        val limit = if (wide == WideAxis.VERTICAL || wide == WideAxis.BOTH) along else close
+                        if (dy.toDouble() <= limit * size && !hasBarrierBetween(aID, a, bID, b)) return true
+                    }
+                    if (abs(a.centerY - b.centerY) <= 0.55 * size) {
+                        val limit = if (wide == WideAxis.HORIZONTAL || wide == WideAxis.BOTH) along else close
+                        if (dx.toDouble() <= limit * size && !hasBarrierBetween(aID, a, bID, b)) return true
+                    }
+                    return false
+                }
+                val cluster = ArrayList(seeds.filter { extent(blobs[it]) >= 0.2 * size })
+                if (cluster.isEmpty()) continue
+                val members = HashSet<Int>(cluster)
+                var box = analysis.bounds(cluster)!!
+                val reach = swiftRounded(1.6 * size).toInt() + 1
+                fun grow(wide: WideAxis) {
+                    val queue = ArrayList(cluster)
+                    var head = 0
+                    while (head < queue.size) {
+                        val member = queue[head]
+                        head += 1
+                        for (id in query(blobs[member].rect.expanded(reach))) {
+                            if (id in members || !eligible(id)) continue
+                            val grown = box.union(blobs[id].rect)
+                            if (!(grown.width <= maxClusterWidth && grown.height <= maxClusterHeight &&
+                                    grown.area.toDouble() <= maxClusterArea && joins(member, id, wide))
+                            ) continue
+                            members.add(id)
+                            cluster.add(id)
+                            queue.add(id)
+                            box = grown
+                        }
+                    }
+                }
+                grow(WideAxis.NONE)
+                val large = cluster.filter { extent(blobs[it]) >= 0.7 * size }
+                val wide = when {
+                    !allowsVertical -> WideAxis.HORIZONTAL
+                    large.size >= 2 ->
+                        if (analyzeGlyphs(analysis, cluster, detectsFurigana = false, allowsVertical = true).isVertical) {
+                            WideAxis.VERTICAL
+                        } else {
+                            WideAxis.HORIZONTAL
+                        }
+                    else -> WideAxis.BOTH
+                }
+                grow(wide)
+                // Punctuation, bars and dots inside the block next to a member.
+                val margin = (0.15 * size).toInt()
+                val inside = box.expanded(margin)
+                val pending = ArrayList(query(inside).filter { id ->
+                    val blob = blobs[id]
+                    id !in members && !assigned[id] &&
+                        inside.contains(blob.centerX.toInt(), blob.centerY.toInt()) && extent(blob) <= 1.0 * size
+                })
+                val extras = ArrayList<Int>()
+                var added = true
+                while (added) {
+                    added = false
+                    var index = 0
+                    while (index < pending.size) {
+                        val blob = blobs[pending[index]]
+                        val adjacent = (cluster + extras).any { member ->
+                            val (dx, dy) = blobs[member].gaps(blob)
+                            max(dx, dy).toDouble() <= 0.5 * size
+                        }
+                        if (adjacent) {
+                            extras.add(pending.removeAt(index))
+                            added = true
+                        } else {
+                            index += 1
+                        }
+                    }
+                }
+                if (extras.size <= cluster.size * 4) cluster.addAll(extras)
+                if (onPaper && isPageTextCluster(analysis, cluster, size, allowsVertical)) {
+                    for (id in cluster) assigned[id] = true
+                    clusters.add(cluster.sorted())
+                } else if (pass == 0) {
+                    for (id in cluster) {
+                        assigned[id] = true
+                        spent[id] = true
+                    }
+                } else {
+                    // Not text again: only its seeds are spent.
+                    for (id in seeds) assigned[id] = true
+                }
+            }
+        }
+        return clusters
+    }
+
+    /**
+     * Whether a page-wide free-text cluster looks like a block of text (2.6.0):
+     * glyphs at least `pageMinGlyphShare` of the page wide, two of them
+     * glyph-sized or more, at least one and a half glyphs along its lines, at
+     * most `pageMaxBlockAreaShare` of the page.
+     */
+    fun isPageTextCluster(
+        analysis: MangaPageAnalysis,
+        ids: List<Int>,
+        size: Double,
+        allowsVertical: Boolean
+    ): Boolean {
+        val pageWidth = analysis.pageWidth.toDouble()
+        if (!(size >= MangaTextRules.PAGE_MIN_GLYPH_SHARE * pageWidth)) return false
+        val box = analysis.bounds(ids) ?: return false
+        if (!(box.area.toDouble() <= MangaTextRules.PAGE_MAX_BLOCK_AREA_SHARE * pageWidth * analysis.pageHeight.toDouble())) {
+            return false
+        }
+        val blobs = ids.map { analysis.inkBlobs[it] }
+        val extent = { blob: MangaBlob -> if (allowsVertical) blob.dimension else blob.height.toDouble() }
+        val large = blobs.filter { extent(it) >= 0.7 * size }
+        if (large.size < 2) return false
+        val layout = analyzeGlyphs(analysis, ids, detectsFurigana = false, allowsVertical = allowsVertical)
+        val along = if (layout.isVertical) box.height.toDouble() else box.width.toDouble()
+        return along >= 1.5 * size
+    }
+
+    /**
+     * The likeness measures of a cluster ([MangaTextLikeness]), its glyph size
+     * and lines taken from [layout].
+     */
+    fun textLikeness(analysis: MangaPageAnalysis, ids: List<Int>, layout: MangaGlyphLayout): MangaTextLikeness {
+        val result = MangaTextLikeness()
+        val box = analysis.bounds(ids) ?: return result
+        val members = ids.toHashSet()
+        val drawingCache = HashMap<Int, Boolean>()
+        /** A blob more than `likenessDrawingSize` glyphs long, or not glyph-like. */
+        fun drawing(id: Int): Boolean {
+            drawingCache[id]?.let { return it }
+            val blob = analysis.inkBlobs[id]
+            val verdict = blob.dimension > MangaTextRules.LIKENESS_DRAWING_SIZE * max(layout.glyphSize, 1.0) ||
+                blob.fill < 0.1 || blob.aspect > 6
+            drawingCache[id] = verdict
+            return verdict
+        }
+        var ink = 0
+        var foreign = 0
+        var other = 0
+        var paper = 0
+        for (y in box.minY..box.maxY) {
+            val row = y * analysis.width
+            for (x in box.minX..box.maxX) {
+                val label = analysis.inkLabels[row + x]
+                if (label != 0) {
+                    ink += 1
+                    if (label !in members) {
+                        other += 1
+                        // Drawing, not lettering of another size.
+                        if (drawing(label)) foreign += 1
+                    }
+                } else {
+                    other += 1
+                    if (analysis.image[row + x] >= analysis.whiteThreshold) paper += 1
+                }
+            }
+        }
+        result.foreignInk = if (ink == 0) 1.0 else foreign.toDouble() / ink.toDouble()
+        result.paper = if (other == 0) 1.0 else paper.toDouble() / other.toDouble()
+        val size = layout.glyphSize
+        if (!(size >= 1)) return result
+        val location = MangaTextLocation(
+            source = MangaTextSource.FREE_TEXT, bounds = box, textBounds = box, layout = layout,
+            inkIDs = ids, region = null, isInverted = false
+        )
+        for (line in textLines(analysis, location)) {
+            // (low, high, crossLow, crossHigh) along and across the line.
+            val spans = line.glyphIDs.map { id ->
+                val blob = analysis.inkBlobs[id]
+                if (layout.isVertical) intArrayOf(blob.minY, blob.maxY, blob.minX, blob.maxX)
+                else intArrayOf(blob.minX, blob.maxX, blob.minY, blob.maxY)
+            }.sortedWith(Comparator { p, q -> if (p[0] != q[0]) p[0].compareTo(q[0]) else p[1].compareTo(q[1]) })
+            var cell: IntArray? = null
+            fun close() {
+                val done = cell ?: return
+                result.cells += 1
+                val along = (done[1] - done[0] + 1).toDouble()
+                val across = (done[3] - done[2] + 1).toDouble()
+                if (along >= 0.5 * size && along <= 1.3 * size && across >= 0.4 * size && across <= 1.3 * size) {
+                    result.goodCells += 1
+                }
+                if (across > MangaTextRules.TRIM_LARGE_CELL_ACROSS * size) {
+                    result.largeCells += 1
+                }
+            }
+            for (span in spans) {
+                val current = cell
+                if (current != null && span[0] <= current[1]) {
+                    current[1] = max(current[1], span[1])
+                    current[2] = min(current[2], span[2])
+                    current[3] = max(current[3], span[3])
+                } else {
+                    close()
+                    cell = span.copyOf()
+                }
+            }
+            close()
+        }
+        return result
+    }
+
+    // MARK: - Page margins (2.6.0)
+
+    /**
+     * The part of the page the drawing takes (2.6.0): the box round every ink
+     * blob at least `liveAreaBlobShare` of the page width long that does not
+     * touch the page's edge. The whole page when there is none.
+     */
+    fun liveArea(analysis: MangaPageAnalysis): MangaPixelRect {
+        val floor = MangaTextRules.LIVE_AREA_BLOB_SHARE * analysis.pageWidth.toDouble()
+        var box: MangaPixelRect? = null
+        for (index in 1 until analysis.inkBlobs.size) {
+            val blob = analysis.inkBlobs[index]
+            if (blob.dimension >= floor && !blob.touchesBorder) {
+                box = box?.union(blob.rect) ?: blob.rect
+            }
+        }
+        return box ?: MangaPixelRect.of(0, 0, analysis.width, analysis.height)
+    }
+
+    /**
+     * The page blocks that are margin furniture (2.6.0): a note, a running head
+     * or a page number set in the margin. A block is one when its glyph box lies
+     * wholly outside the live area ([liveArea]) and wholly within
+     * `marginBandShare` of an edge of the page, and its glyphs are smaller than
+     * `marginGlyphRatio` of the page's body text (the median glyph size of its
+     * blocks with at least `pageFreeTextMinimumCells` cells about a glyph
+     * square; two such blocks at least, else nothing is furniture).
+     */
+    fun marginFurniture(analysis: MangaPageAnalysis, blocks: List<MangaTextLocation>): List<Boolean> {
+        val live = liveArea(analysis)
+        val sizes = ArrayList<Double>()
+        for (block in blocks) {
+            if (textLikeness(analysis, block.glyphIDs, block.layout).goodCells >= MangaTextRules.PAGE_FREE_TEXT_MINIMUM_CELLS) {
+                sizes.add(block.layout.glyphSize)
+            }
+        }
+        if (sizes.size < 2) return blocks.map { false }
+        sizes.sort()
+        val typical = if (sizes.size % 2 == 1) sizes[sizes.size / 2] else (sizes[sizes.size / 2 - 1] + sizes[sizes.size / 2]) / 2
+        return blocks.map { block ->
+            val text = block.textBounds
+            val outside = text.maxX < live.minX || text.minX > live.maxX || text.maxY < live.minY || text.minY > live.maxY
+            // Within the band along an edge of the page.
+            val bandX = MangaTextRules.MARGIN_BAND_SHARE * analysis.width.toDouble()
+            val bandY = MangaTextRules.MARGIN_BAND_SHARE * analysis.height.toDouble()
+            val inBand = text.maxX.toDouble() <= bandX || text.minX.toDouble() >= analysis.width.toDouble() - bandX ||
+                text.maxY.toDouble() <= bandY || text.minY.toDouble() >= analysis.height.toDouble() - bandY
+            outside && inBand && block.layout.glyphSize < MangaTextRules.MARGIN_GLYPH_RATIO * typical
+        }
+    }
+}
+
+/** How much a page-wide free-text cluster looks like lines of glyphs (2.6.0). */
+class MangaTextLikeness {
+    /** Of the ink inside the glyph box, the share that belongs to blobs not in the cluster that are drawing. */
+    var foreignInk = 0.0
+    /** Of the box's pixels that are not the cluster's ink, the share at paper white. */
+    var paper = 0.0
+    /** Character cells along the lines (blobs overlapping along a line). */
+    var cells = 0
+    /** Cells about a glyph long and a glyph wide. */
+    var goodCells = 0
+    /** Cells wider across their line than `trimLargeCellAcross` glyphs (2.6.0 r5). */
+    var largeCells = 0
 }
 
 /** The pictures handed to the recogniser: the block on a clean white card. */

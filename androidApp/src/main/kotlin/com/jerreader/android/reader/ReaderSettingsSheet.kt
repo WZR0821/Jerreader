@@ -1484,18 +1484,23 @@ private fun ReaderColorPickerDialog(hex: String, onHexChange: (String) -> Unit, 
 @Composable
 private fun ComicBookSection(comic: ComicSheetSettings) {
     val palette = jerreaderPalette
+    // 2.6.0: three ways, 竖向条漫 the third; short names so all three fit.
     val directionOptions = remember {
         ComicReadingDirection.entries.map { dir ->
-            JerreaderPillOption(value = dir, title = dir.title)
+            JerreaderPillOption(value = dir, title = dir.shortTitle, testTag = "comic-direction-${dir.storageValue}")
         }
     }
     ReaderSheetCard(title = "漫画阅读") {
         ReaderSheetPillRow(
-            title = "翻页方向",
+            title = "阅读方式",
             options = directionOptions,
             selected = comic.direction,
             onSelect = comic.onDirectionChange,
-            detail = "只对这本漫画生效。点屏幕左右边缘也能翻页；点对白、旁白或拟声词就在本机识字并翻译，长按后拖出一个框可以只框住要翻的字。"
+            detail = if (comic.direction.isWebtoon) {
+                "只对这本漫画生效。页面上下相接，滑动连续阅读；点对白、旁白或拟声词就在本机识字并翻译，点空白处显示或隐藏工具栏，长按后拖出一个框可以只框住要翻的字。"
+            } else {
+                "只对这本漫画生效。点屏幕左右边缘也能翻页；点对白、旁白或拟声词就在本机识字并翻译，长按后拖出一个框可以只框住要翻的字。"
+            }
         )
         ReaderSheetRows(visible = comic.hasLearnedChanges) {
             ReaderSheetDivider()
@@ -1507,7 +1512,7 @@ private fun ComicBookSection(comic: ComicSheetSettings) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    "重置本书改字与误标记录",
+                    "重置本书原文修订与误标记录",
                     modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.bodyLarge,
                     color = palette.vermilion

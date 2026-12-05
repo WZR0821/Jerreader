@@ -137,7 +137,7 @@ class ComicEpubLayoutTest {
             LibraryImportException.ComicLayoutUnsupported(1, "page-1.xhtml", Issue.SVG_LAYOUT).reason
         )
         assertEquals(
-            "页数 3→4，可映射 4 条，无法映射 0 条。无法映射的阅读位置回到第一页、书签移除，改字与误标保留原页号。旧副本在切换成功后删除。",
+            "页数 3→4，可映射 4 条，无法映射 0 条。无法映射的阅读位置回到第一页、书签移除，原文修订与误标保留原页号。旧副本在切换成功后删除。",
             ComicRepairPlan.message(3, 4, 4, 0)
         )
         assertEquals("这本书的页数没有变化（共 4 页），无需修复。", ComicRepairException.UpToDate(4).message)

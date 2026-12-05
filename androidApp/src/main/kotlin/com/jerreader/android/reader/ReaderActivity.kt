@@ -2698,10 +2698,10 @@ class ReaderActivity : AppCompatActivity() {
                         translationContent = { success ->
                             if (interfacePreferences.japaneseFuriganaEnabled && success.result.targetLanguage == LanguageCode.JAPANESE)
                                 com.jerreader.android.ui.JapaneseFuriganaText(success.result.translatedText, graph.offlineDictionary, Modifier.fillMaxWidth())
-                            else Text(
-                                success.result.translatedText,
-                                modifier = Modifier.semantics { contentDescription = "译文：${success.result.translatedText}" },
-                                style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.5.sp)
+                            // 2.6.0: the same ink dot while the text streams in as the comic card (it reads 译文：…).
+                            else com.jerreader.shared.ui.TranslationCardText(
+                                text = success.result.translatedText,
+                                isStreaming = success.isStreaming
                             )
                             if (interfacePreferences.japaneseFuriganaEnabled && success.result.sourceLanguage == LanguageCode.JAPANESE) {
                                 com.jerreader.shared.ui.JerreaderDivider(color = jerreaderPalette.line)
@@ -2868,7 +2868,9 @@ class ReaderActivity : AppCompatActivity() {
      * radius 20, a 0.75dp `line` hairline, an e3 shadow on light paper only and
      * none while the card is dragged, and a single reveal when it appears. The
      * reveal and the shadow sit after [modifier], so the frame that places the
-     * card (and that the tests read) never moves with them.
+     * card (and that the tests read) never moves with them. 2.6.0: the frame
+     * both readers share ([TranslationCardSurface]): on dark, the raised
+     * paper with a white 8% edge.
      */
     @androidx.compose.runtime.Composable
     private fun FloatingSurface(
@@ -2876,22 +2878,16 @@ class ReaderActivity : AppCompatActivity() {
         dragging: Boolean = false,
         content: @androidx.compose.runtime.Composable () -> Unit
     ) {
-        val palette = jerreaderPalette
-        val shape = RoundedCornerShape(JerreaderRadius.card)
-        Surface(
-            modifier = modifier
-                .jerreaderReveal(order = 0)
-                .then(
-                    if (palette.isDark || dragging) Modifier
-                    else Modifier.jerreaderElevation(JerreaderElevation.FLOATING, shape)
-                ),
-            shape = shape,
-            color = palette.paper,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-            border = BorderStroke(0.75.dp, palette.line),
-            content = { content() }
-        )
+        com.jerreader.shared.ui.TranslationCardSurface(modifier = modifier, dragging = dragging, content = content)
     }
+
+    /** 减弱动态效果 (2.6.0): the system's animations are off, as the comic reader reads it. */
+    private fun systemReducesMotion(): Boolean =
+        android.provider.Settings.Global.getFloat(
+            contentResolver,
+            android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f
+        ) == 0f
 
     /** Anchors the floating card to the current selection, or to the tap point. */
     private fun updateFloatingAnchor() {
@@ -4218,12 +4214,17 @@ class ReaderActivity : AppCompatActivity() {
     @androidx.compose.runtime.Composable
     private fun ReaderTheme(content: @androidx.compose.runtime.Composable () -> Unit) {
         val preferences by graph.appSettings.preferences.collectAsState()
+        val reduceMotion = androidx.compose.runtime.remember { systemReducesMotion() }
         JerreaderTheme(
             accent = preferences.theme,
             dark = preferences.appearanceMode.isDark(androidx.compose.foundation.isSystemInDarkTheme()),
-            backdropGlow = preferences.backdropGlow,
-            content = content
-        )
+            backdropGlow = preferences.backdropGlow
+        ) {
+            androidx.compose.runtime.CompositionLocalProvider(
+                com.jerreader.shared.ui.LocalJerreaderReduceMotion provides reduceMotion,
+                content = content
+            )
+        }
     }
 
     /**
@@ -4234,12 +4235,17 @@ class ReaderActivity : AppCompatActivity() {
     @androidx.compose.runtime.Composable
     private fun ReaderPageTheme(content: @androidx.compose.runtime.Composable () -> Unit) {
         val preferences by graph.appSettings.preferences.collectAsState()
+        val reduceMotion = androidx.compose.runtime.remember { systemReducesMotion() }
         JerreaderTheme(
             accent = preferences.theme,
             dark = ReaderInterfaceDefaults.prefersDarkChrome(currentAppearance),
-            backdropGlow = preferences.backdropGlow,
-            content = content
-        )
+            backdropGlow = preferences.backdropGlow
+        ) {
+            androidx.compose.runtime.CompositionLocalProvider(
+                com.jerreader.shared.ui.LocalJerreaderReduceMotion provides reduceMotion,
+                content = content
+            )
+        }
     }
 
     private fun dialogComposeView(

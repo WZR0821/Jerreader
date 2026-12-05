@@ -7,6 +7,12 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		F25B00000000000000000010 /* ScreenshotComicUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F25A0000000000000000000F /* ScreenshotComicUITests.swift */; };
+		F25B0000000000000000000F /* ScreenshotComicTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F25A0000000000000000000E /* ScreenshotComicTests.swift */; };
+		F25B0000000000000000000E /* ScreenshotComicImportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F25A0000000000000000000D /* ScreenshotComicImportView.swift */; };
+		F25B0000000000000000000D /* ScreenshotComicImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = F25A0000000000000000000C /* ScreenshotComicImport.swift */; };
+		F25B0000000000000000000C /* ComicWebtoonStrip.swift in Sources */ = {isa = PBXBuildFile; fileRef = F25A0000000000000000000B /* ComicWebtoonStrip.swift */; };
+		F25B0000000000000000000B /* ScreenshotComicRules.swift in Sources */ = {isa = PBXBuildFile; fileRef = F25A0000000000000000000A /* ScreenshotComicRules.swift */; };
 		F25B0000000000000000000A /* ComicPageTranslationFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F25A00000000000000000009 /* ComicPageTranslationFlowTests.swift */; };
 		F25B00000000000000000008 /* ComicPageTranslation.swift in Sources */ = {isa = PBXBuildFile; fileRef = F25A00000000000000000007 /* ComicPageTranslation.swift */; };
 		F25B00000000000000000009 /* MangaPageTypesetter.swift in Sources */ = {isa = PBXBuildFile; fileRef = F25A00000000000000000008 /* MangaPageTypesetter.swift */; };
@@ -177,6 +183,12 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		F25A0000000000000000000F /* ScreenshotComicUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenshotComicUITests.swift; sourceTree = "<group>"; };
+		F25A0000000000000000000E /* ScreenshotComicTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenshotComicTests.swift; sourceTree = "<group>"; };
+		F25A0000000000000000000D /* ScreenshotComicImportView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenshotComicImportView.swift; sourceTree = "<group>"; };
+		F25A0000000000000000000C /* ScreenshotComicImport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenshotComicImport.swift; sourceTree = "<group>"; };
+		F25A0000000000000000000B /* ComicWebtoonStrip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComicWebtoonStrip.swift; sourceTree = "<group>"; };
+		F25A0000000000000000000A /* ScreenshotComicRules.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenshotComicRules.swift; sourceTree = "<group>"; };
 		F25A00000000000000000009 /* ComicPageTranslationFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComicPageTranslationFlowTests.swift; sourceTree = "<group>"; };
 		F25A00000000000000000007 /* ComicPageTranslation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComicPageTranslation.swift; sourceTree = "<group>"; };
 		F25A00000000000000000008 /* MangaPageTypesetter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MangaPageTypesetter.swift; sourceTree = "<group>"; };
@@ -458,6 +470,8 @@
 		E0000000000000000000001A /* Services */ = {
 			isa = PBXGroup;
 			children = (
+				F25A0000000000000000000C /* ScreenshotComicImport.swift */,
+				F25A0000000000000000000A /* ScreenshotComicRules.swift */,
 				F25A00000000000000000004 /* ComicPageTranslationStore.swift */,
 				B00000000000000000000013 /* EPUBImportService.swift */,
 				ED2100000000000000000003 /* AIStreaming.swift */,
@@ -504,6 +518,7 @@
 		E0000000000000000000001C /* Library */ = {
 			isa = PBXGroup;
 			children = (
+				F25A0000000000000000000D /* ScreenshotComicImportView.swift */,
 				F25A00000000000000000002 /* LibraryShelfPolicy.swift */,
 				B00000000000000000000014 /* LibraryView.swift */,
 				EB2000000000000000000006 /* LibraryShelfViews.swift */,
@@ -546,6 +561,7 @@
 		E0000000000000000000001E /* Reader */ = {
 			isa = PBXGroup;
 			children = (
+				F25A0000000000000000000B /* ComicWebtoonStrip.swift */,
 				F25A00000000000000000007 /* ComicPageTranslation.swift */,
 				F25A00000000000000000008 /* MangaPageTypesetter.swift */,
 				F25A00000000000000000006 /* MangaPageEraser.swift */,
@@ -598,6 +614,7 @@
 		E00000000000000000000018 /* JerreaderTests */ = {
 			isa = PBXGroup;
 			children = (
+				F25A0000000000000000000E /* ScreenshotComicTests.swift */,
 				F25A00000000000000000009 /* ComicPageTranslationFlowTests.swift */,
 				F25A00000000000000000005 /* ComicPageTranslationTests.swift */,
 				B0000000000000000000000E /* MockServicesTests.swift */,
@@ -618,6 +635,7 @@
 		E00000000000000000000022 /* JerreaderUITests */ = {
 			isa = PBXGroup;
 			children = (
+				F25A0000000000000000000F /* ScreenshotComicUITests.swift */,
 				B00000000000000000000040 /* JerreaderSelectionUITests.swift */,
 			);
 			path = JerreaderUITests;
@@ -781,6 +799,10 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				F25B0000000000000000000E /* ScreenshotComicImportView.swift in Sources */,
+				F25B0000000000000000000D /* ScreenshotComicImport.swift in Sources */,
+				F25B0000000000000000000C /* ComicWebtoonStrip.swift in Sources */,
+				F25B0000000000000000000B /* ScreenshotComicRules.swift in Sources */,
 				F25B00000000000000000008 /* ComicPageTranslation.swift in Sources */,
 				F25B00000000000000000009 /* MangaPageTypesetter.swift in Sources */,
 				F25B00000000000000000007 /* MangaPageEraser.swift in Sources */,
@@ -911,6 +933,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				F25B0000000000000000000F /* ScreenshotComicTests.swift in Sources */,
 				F25B0000000000000000000A /* ComicPageTranslationFlowTests.swift in Sources */,
 				F25B00000000000000000006 /* ComicPageTranslationTests.swift in Sources */,
 				A00000000000000000000011 /* MockServicesTests.swift in Sources */,
@@ -931,6 +954,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				F25B00000000000000000010 /* ScreenshotComicUITests.swift in Sources */,
 				A00000000000000000000042 /* JerreaderSelectionUITests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -1032,7 +1056,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 81;
+				CURRENT_PROJECT_VERSION = 82;
 				DEVELOPMENT_ASSET_PATHS = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -1040,7 +1064,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = "Jerreader";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.education";
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
-				MARKETING_VERSION = 2.5.0;
+				MARKETING_VERSION = 2.6.0;
 				OTHER_SWIFT_FLAGS = "$(inherited) -file-prefix-map \"$(SRCROOT)=.\" -debug-prefix-map \"$(SRCROOT)=.\"";
 				PRODUCT_BUNDLE_IDENTIFIER = com.raydon.Jerreader;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -1059,7 +1083,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 81;
+				CURRENT_PROJECT_VERSION = 82;
 				DEVELOPMENT_ASSET_PATHS = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -1067,7 +1091,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = "Jerreader";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.education";
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
-				MARKETING_VERSION = 2.5.0;
+				MARKETING_VERSION = 2.6.0;
 				OTHER_SWIFT_FLAGS = "$(inherited) -file-prefix-map \"$(SRCROOT)=.\" -debug-prefix-map \"$(SRCROOT)=.\"";
 				PRODUCT_BUNDLE_IDENTIFIER = com.raydon.Jerreader;
 				PRODUCT_NAME = "$(TARGET_NAME)";

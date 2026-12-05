@@ -11,6 +11,7 @@ import com.jerreader.shared.manga.MangaTextLanguage
 import com.jerreader.shared.manga.MangaTextLocation
 import com.jerreader.shared.manga.MangaTextLocator
 import com.jerreader.shared.manga.MangaTextPolicy
+import com.jerreader.shared.manga.MangaTextRules
 import com.jerreader.shared.manga.MangaTextSource
 import com.jerreader.shared.manga.MobiByteRange
 import com.jerreader.shared.manga.MobiComicExtractor
@@ -129,6 +130,28 @@ class MangaTextParityTest {
             val enclosedCount = page.getInt("enclosedCount")
             checks.expect(enclosed.size == enclosedCount) {
                 "$name: ${enclosed.size} enclosed regions, expected $enclosedCount"
+            }
+            // 2.6.0: the sources of `pageTextBlocks`, in order; optionally their glyph boxes and margin flags.
+            val pageSources = page.optJSONArray("pageBlocks")?.strings()
+            if (pageSources != null) {
+                val blocks = MangaTextLocator.pageTextBlocks(
+                    analysis,
+                    detectsFurigana = lang.detectsFurigana,
+                    allowsVertical = lang.supportsVerticalText
+                )
+                val found = blocks.map { it.source.rawValue }
+                checks.expect(found == pageSources) { "$name: page blocks $found, expected $pageSources" }
+                val margin = page.optJSONArray("pageMargin")?.booleans()
+                if (margin != null) {
+                    val foundMargin = MangaTextLocator.marginFurniture(analysis, blocks)
+                    checks.expect(foundMargin == margin) { "$name: margin furniture $foundMargin, expected $margin" }
+                }
+                val boundsArray = page.optJSONArray("pageBlockBounds")
+                if (boundsArray != null) {
+                    val wanted = List(boundsArray.length()) { boundsArray.getJSONArray(it).ints() }
+                    val boxes = blocks.map { listOf(it.textBounds.minX, it.textBounds.minY, it.textBounds.maxX, it.textBounds.maxY) }
+                    checks.expect(boxes == wanted) { "$name: page block boxes $boxes, expected $wanted" }
+                }
             }
             val minimum = page.nullableInt("restackedWidthAtLeast")
             val first = enclosed.firstOrNull()
@@ -249,6 +272,12 @@ class MangaTextParityTest {
             checks.expect(verdict == item.getBoolean("expected")) { "furniture $text $values → $verdict" }
         }
 
+        for (item in root.optJSONArray("chapterHeading")?.objects() ?: emptyList()) {
+            val text = item.getString("text")
+            val verdict = MangaTextPolicy.isChapterHeading(text)
+            checks.expect(verdict == item.getBoolean("expected")) { "chapter heading ${quoted(text)} → $verdict" }
+        }
+
         for (item in root.getJSONArray("readingOrder").objects()) {
             val rectArrays = item.getJSONArray("rects")
             val rects = List(rectArrays.length()) { index ->
@@ -317,6 +346,17 @@ class MangaTextParityTest {
                 checks.expect(MangaTextPolicy.isPlausiblePageText(text, code) == want) {
                     "page text ${quoted(text)} (LanguageCode $code) → ${!want}"
                 }
+            }
+        }
+
+        // 2.6.0: the size a page is analysed at (long side 2200).
+        for (item in root.optJSONArray("analysisSize")?.objects() ?: emptyList()) {
+            val width = item.getInt("width")
+            val height = item.getInt("height")
+            val want = item.getJSONArray("expected").ints()
+            val size = MangaTextRules.analysisSize(width, height, maximumSide = 2_200)
+            checks.expect(listOf(size.first, size.second) == want) {
+                "analysis size ${width}x$height → ${size.first}x${size.second}, expected $want"
             }
         }
 
@@ -634,6 +674,8 @@ class MangaTextParityTest {
     private fun JSONObject.nullableBoolean(key: String): Boolean? = if (isNull(key)) null else getBoolean(key)
 
     private fun JSONArray.ints(): List<Int> = List(length()) { getInt(it) }
+
+    private fun JSONArray.booleans(): List<Boolean> = List(length()) { getBoolean(it) }
 
     private fun fixture(name: String): JSONObject {
         // Gradle runs host tests from the module directory, but walk up so

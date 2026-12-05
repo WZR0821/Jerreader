@@ -30,7 +30,7 @@ data class ComicStateRestoreReport(
     val summary: String?
         get() {
             val parts = listOfNotNull(
-                restoredBooks.takeIf { it > 0 }?.let { "恢复了 $it 本漫画的改字与误标记录" },
+                restoredBooks.takeIf { it > 0 }?.let { "恢复了 $it 本漫画的原文修订与误标记录" },
                 keptLocal.takeIf { it > 0 }?.let { "$it 处与本机不同，保留了本机的" },
                 tookBackup.takeIf { it > 0 }?.let { "$it 处用了备份里较新的" },
                 keptBoth.takeIf { it > 0 }?.let { "$it 处无法判断是否同一块，两边都保留" },

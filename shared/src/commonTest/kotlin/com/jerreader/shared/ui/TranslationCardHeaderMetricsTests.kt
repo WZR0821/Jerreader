@@ -72,8 +72,57 @@ class TranslationCardHeaderMetricsTests {
             assertTrue(metrics.captionSpan(width.dp) > 0.dp, "cardWidth=$width")
         }
         assertEquals(44.dp, metrics.captionSpan(metrics.narrowestCard))
-        assertTrue(metrics.grabberClearsCaption(gap = 4.dp))
+        // 2.6.0: the caption is 12sp on a 16 line: (44 − 16) / 2 = 14 ≥ 6 + 5 + 3.
+        assertEquals(16.dp, metrics.captionLineHeight)
+        assertTrue(metrics.grabberClearsCaption(gap = 3.dp))
         assertEquals(44.dp, metrics.height)
+    }
+
+    /**
+     * 2.6.0: the header's text stops growing at
+     * [TranslationCardHeaderMetrics.TEXT_SCALE_CAP], so even at the largest
+     * size it allows the caption stays clear of the grabber.
+     */
+    @Test
+    fun theCappedTextStaysUnderTheGrabber() {
+        val cap = metrics.TEXT_SCALE_CAP
+        assertTrue(cap > 1f && cap <= 1.15f)
+        assertTrue(metrics.grabberClearsCaption(gap = 1.dp, lineHeight = metrics.captionLineHeight * cap))
+    }
+
+    /**
+     * 2.6.0: 原文 sits between the caption and 关闭 on a comic's card, in the
+     * header's 44. On every comic card the centred grabber stays clear of it,
+     * the capsule fits its target, and the caption keeps room for the
+     * direction's 日→中.
+     */
+    @Test
+    fun theSourceToggleLeavesTheGrabberAndTheCaptionRoom() {
+        assertTrue(metrics.sourceToggleHeight <= metrics.buttonHitSize)
+        assertTrue(metrics.sourceToggleMaxWidth >= metrics.buttonHitSize)
+        // 原文 at the capped size: 2 × 12 × cap, the chevron and its gap, both sides.
+        val widest = (24f * metrics.TEXT_SCALE_CAP).dp + 2.dp + 9.dp + metrics.sourceTogglePadding * 2
+        assertTrue(widest <= metrics.sourceToggleMaxWidth, "widest=$widest")
+        var checked = 0
+        for (width in metrics.narrowestComicCard.value.toInt()..1200) {
+            assertTrue(metrics.grabberClearsSourceToggle(width.dp, gap = 4.dp), "cardWidth=$width")
+            assertTrue(metrics.comicCaptionSpan(width.dp) >= 60.dp, "cardWidth=$width")
+            checked += 1
+        }
+        assertTrue(checked > 900, "swept only $checked widths")
+    }
+
+    /** The band is a wash of the accent: stronger in the dark, and again while the reading is revised. */
+    @Test
+    fun theBandIsAFaintWashThatDeepensForEditingAndFailure() {
+        val light = listOf(metrics.BAND_ALPHA_LIGHT, metrics.BAND_ALPHA_EDITING_LIGHT, metrics.ERROR_BAND_ALPHA_LIGHT)
+        val dark = listOf(metrics.BAND_ALPHA_DARK, metrics.BAND_ALPHA_EDITING_DARK, metrics.ERROR_BAND_ALPHA_DARK)
+        for ((onLight, onDark) in light.zip(dark)) {
+            assertTrue(onLight > 0f && onLight <= 0.15f)
+            assertTrue(onDark > onLight && onDark <= 0.15f)
+        }
+        assertTrue(metrics.BAND_ALPHA_EDITING_LIGHT > metrics.BAND_ALPHA_LIGHT)
+        assertTrue(metrics.BAND_ALPHA_EDITING_DARK > metrics.BAND_ALPHA_DARK)
     }
 
     @Test

@@ -11,14 +11,40 @@ import UniformTypeIdentifiers
 /// Which way a comic's pages turn (2.2.0). Stored in the book's
 /// `readerDetectedPublicationLayout` as the file declared it; the reader's own
 /// choice is kept apart in `ComicBookStateStore`.
+///
+/// 2.6.0 adds 竖向条漫: the pages run top to bottom as one strip, scrolled
+/// rather than turned. Android stores the same raw value ("comic-webtoon").
 enum ComicReadingDirection: String, Codable, Sendable, CaseIterable {
     case rightToLeft = "comic-rtl"
     case leftToRight = "comic-ltr"
+    case webtoon = "comic-webtoon"
 
     var title: String {
         switch self {
         case .rightToLeft: return "从右往左（日漫）"
         case .leftToRight: return "从左往右"
+        case .webtoon: return "竖向条漫"
+        }
+    }
+
+    /// The three-way switch of the comic settings and of 截图成册 (2.6.0).
+    var shortTitle: String {
+        switch self {
+        case .rightToLeft: return "从右往左"
+        case .leftToRight: return "从左往右"
+        case .webtoon: return "竖向条漫"
+        }
+    }
+
+    /// Whether the blocks of a page are put in order right to left (the
+    /// reading order of 整页翻译 and of a card's context): a right-to-left
+    /// comic, or a vertical one in Japanese (or of unknown language), whose
+    /// balloons side by side still read that way.
+    func readsBlocksRightToLeft(language: String?) -> Bool {
+        switch self {
+        case .rightToLeft: return true
+        case .leftToRight: return false
+        case .webtoon: return ComicReadingDirection.fallback(language: language) == .rightToLeft
         }
     }
 
@@ -1227,6 +1253,8 @@ enum ComicInfoXML {
         if let author, !author.isEmpty { lines.append("  <Writer>\(escaped(author))</Writer>") }
         if let language, !language.isEmpty { lines.append("  <LanguageISO>\(escaped(language))</LanguageISO>") }
         lines.append("  <PageCount>\(pageCount)</PageCount>")
+        // ComicInfo has no value for a vertical comic: it reads as "No"; the
+        // book's own record keeps that it scrolls (2.6.0).
         lines.append("  <Manga>\(direction == .rightToLeft ? "YesAndRightToLeft" : "No")</Manga>")
         lines.append("</ComicInfo>")
         return lines.joined(separator: "\n") + "\n"

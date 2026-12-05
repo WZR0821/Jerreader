@@ -13,11 +13,16 @@ data class ComicStateNotice(val message: String, val action: Action?) {
     companion object {
         fun notTextSaved(undoable: Boolean) = ComicStateNotice("已记住：这里不是字", if (undoable) Action.UNDO else null)
 
-        val CORRECTION_SAVED = ComicStateNotice("已记住改字", null)
+        /** 2.6.0: a 原文修订 saved on its own can be taken back with 撤销. */
+        fun correctionSaved(undoable: Boolean) = ComicStateNotice("已记住原文修订", if (undoable) Action.UNDO else null)
+
+        val CORRECTION_SAVED = correctionSaved(undoable = false)
         val UNDO_SAVED = ComicStateNotice("已撤销上一次误标", null)
-        val RESET_SAVED = ComicStateNotice("已重置本书的改字与误标记录", null)
+        /** 2.6.0: 撤销 of a 原文修订; the block reads as it did before it. */
+        val CORRECTION_UNDO_SAVED = ComicStateNotice("已撤销原文修订", null)
+        val RESET_SAVED = ComicStateNotice("已重置本书的原文修订与误标记录", null)
         val NOT_TEXT_FAILED = ComicStateNotice("“这不是字”没有保存成功", Action.RETRY)
-        val CORRECTION_FAILED = ComicStateNotice("改字没有保存成功", Action.RETRY)
+        val CORRECTION_FAILED = ComicStateNotice("原文修订没有保存成功", Action.RETRY)
         val UNDO_FAILED = ComicStateNotice("撤销没有保存成功", Action.RETRY)
         val RESET_FAILED = ComicStateNotice("重置没有保存成功", Action.RETRY)
         val DIRECTION_FAILED = ComicStateNotice("阅读方向没有保存成功", Action.RETRY)
@@ -33,6 +38,7 @@ data class ComicStateNoticeState(val serial: Long, val notice: ComicStateNotice)
  * The reader's edits of one comic and what to tell them (2.2.2), as iOS
  * `ComicStateEditor`: every edit is saved before the page acts on it, a
  * failed one waits for 重试, and the last 这不是字 can be taken back once.
+ * 2.6.0: so can the last 原文修订, when it was saved on its own.
  * Plain Kotlin, so its behaviour is tested without a device.
  */
 class ComicStateEditor(
@@ -44,6 +50,17 @@ class ComicStateEditor(
         data class MarkNotText(val page: Int, val bounds: ComicUnitRect) : Action
         data class Correct(val page: Int, val bounds: ComicUnitRect, val text: String) : Action
         data class UndoNotText(val page: Int, val bounds: ComicUnitRect) : Action
+        /**
+         * 撤销 of a 原文修订 (2.6.0). [restoredText] is what the block reads
+         * now: an earlier 原文修订's text ([restoresRevision]) or what was read
+         * off the page; null when there is neither (a 手输 where nothing was read).
+         */
+        data class UndoCorrection(
+            val page: Int,
+            val bounds: ComicUnitRect,
+            val restoredText: String?,
+            val restoresRevision: Boolean
+        ) : Action
         data object Reset : Action
         data class Direction(val direction: ComicReadingDirection?) : Action
     }
@@ -59,6 +76,20 @@ class ComicStateEditor(
 
     data class UndoableMark(val page: Int, val bounds: ComicUnitRect)
 
+    /**
+     * The 原文修订 that 撤销 takes back (2.6.0): the corrections of [page] its
+     * save put in ([added]) and took out ([removed]), and what the block reads
+     * once they are swapped back.
+     */
+    data class UndoableCorrection(
+        val page: Int,
+        val bounds: ComicUnitRect,
+        val added: List<ComicCorrection>,
+        val removed: List<ComicCorrection>,
+        val restoredText: String?,
+        val restoresRevision: Boolean
+    )
+
     /** Edits whose save failed, in the order made. */
     var pending: List<Action> = emptyList()
         private set
@@ -66,6 +97,15 @@ class ComicStateEditor(
     /** The 这不是字 that 撤销 takes back; one only. */
     var undoableMark: UndoableMark? = null
         private set
+
+    /** The 原文修订 that 撤销 takes back (2.6.0); one only, and only while it is the last edit offering 撤销. */
+    var undoableCorrection: UndoableCorrection? = null
+        private set
+
+    /** What the book held before the 原文修订 being saved, for its 撤销. */
+    private var correctionBase: Pair<Action.Correct, CorrectionBase>? = null
+
+    private class CorrectionBase(val corrections: List<ComicCorrection>, val restoredText: String?, val restoresRevision: Boolean)
 
     /** The notice for the last edit or retry. */
     var notice: ComicStateNotice? = null
@@ -80,11 +120,22 @@ class ComicStateEditor(
     fun markNotText(page: Int, bounds: ComicUnitRect): Outcome =
         run(Action.MarkNotText(page, bounds), ComicStateEdit.MarkNotText(page, bounds))
 
-    /** [recognized]: what was read off the page, kept as the correction's fingerprint. */
-    fun correct(page: Int, bounds: ComicUnitRect, recognized: String?, text: String): Outcome = run(
-        Action.Correct(page, bounds, text),
-        ComicStateEdit.SetCorrection(page, ComicCorrection(bounds, text, recognized, now()))
-    )
+    /**
+     * [recognized]: what was read off the page, kept as the correction's
+     * fingerprint. Saved on its own (no earlier edit still waiting), it can be
+     * taken back with [undoLast] (2.6.0).
+     */
+    fun correct(page: Int, bounds: ComicUnitRect, recognized: String?, text: String): Outcome {
+        val action = Action.Correct(page, bounds, text)
+        val before = store.state(bookId)
+        val earlier = before.correction(page, bounds, recognized)
+        correctionBase = action to CorrectionBase(
+            corrections = before.corrections[page].orEmpty(),
+            restoredText = earlier ?: recognized,
+            restoresRevision = earlier != null
+        )
+        return run(action, ComicStateEdit.SetCorrection(page, ComicCorrection(bounds, text, recognized, now())))
+    }
 
     /** Takes back the last 这不是字; null when there is none to take back. */
     fun undoLastNotText(): Outcome? {
@@ -93,8 +144,22 @@ class ComicStateEditor(
         return run(Action.UndoNotText(mark.page, mark.bounds), ComicStateEdit.UnmarkNotText(mark.page, mark.bounds))
     }
 
+    /**
+     * 撤销 on the notice (2.6.0): takes back the last 原文修订 or 这不是字,
+     * whichever offered it; null when there is nothing to take back.
+     */
+    fun undoLast(): Outcome? {
+        val correction = undoableCorrection ?: return undoLastNotText()
+        undoableCorrection = null
+        return run(
+            Action.UndoCorrection(correction.page, correction.bounds, correction.restoredText, correction.restoresRevision),
+            ComicStateEdit.RevertCorrection(correction.page, added = correction.added, removed = correction.removed)
+        )
+    }
+
     fun resetLearned(): Outcome {
         undoableMark = null
+        undoableCorrection = null
         return run(Action.Reset, ComicStateEdit.ResetLearned)
     }
 
@@ -111,6 +176,8 @@ class ComicStateEditor(
     private fun run(action: Action, edit: ComicStateEdit): Outcome = finish(store.commit(bookId, edit), action)
 
     private fun finish(result: ComicStateCommitResult, attempted: Action?): Outcome {
+        val base = correctionBase
+        correctionBase = null
         if (result is ComicStateCommitResult.Saved) {
             val applied = pending + listOfNotNull(attempted)
             pending = emptyList()
@@ -119,11 +186,34 @@ class ComicStateEditor(
                     is Action.MarkNotText -> {
                         val marked = result.state.notText[action.page].orEmpty().contains(action.bounds)
                         undoableMark = if (marked) UndoableMark(action.page, action.bounds) else null
+                        undoableCorrection = null
                     }
                     is Action.UndoNotText, Action.Reset -> {
                         undoableMark = null
+                        undoableCorrection = null
                     }
-                    is Action.Correct, is Action.Direction -> Unit
+                    is Action.Correct -> {
+                        // Only a 原文修订 saved on its own, just now: the
+                        // corrections it put in and took out are then known.
+                        undoableMark = null
+                        undoableCorrection = base
+                            ?.takeIf { (made, _) -> made == action && action == attempted && applied.size == 1 }
+                            ?.let { (_, before) ->
+                                val after = result.state.corrections[action.page].orEmpty()
+                                val added = after.filterNot { it in before.corrections }
+                                val removed = before.corrections.filterNot { it in after }
+                                UndoableCorrection(
+                                    page = action.page,
+                                    bounds = action.bounds,
+                                    added = added,
+                                    removed = removed,
+                                    restoredText = before.restoredText,
+                                    restoresRevision = before.restoresRevision
+                                ).takeIf { added.isNotEmpty() || removed.isNotEmpty() }
+                            }
+                    }
+                    is Action.UndoCorrection -> undoableCorrection = null
+                    is Action.Direction -> Unit
                 }
             }
             if (Action.Reset in applied) store.discardRecoveryCopies(bookId)
@@ -141,8 +231,9 @@ class ComicStateEditor(
 
     private fun savedNotice(action: Action): ComicStateNotice? = when (action) {
         is Action.MarkNotText -> ComicStateNotice.notTextSaved(undoable = undoableMark != null)
-        is Action.Correct -> ComicStateNotice.CORRECTION_SAVED
+        is Action.Correct -> ComicStateNotice.correctionSaved(undoable = undoableCorrection != null)
         is Action.UndoNotText -> ComicStateNotice.UNDO_SAVED
+        is Action.UndoCorrection -> ComicStateNotice.CORRECTION_UNDO_SAVED
         Action.Reset -> ComicStateNotice.RESET_SAVED
         is Action.Direction -> null
     }
@@ -150,7 +241,7 @@ class ComicStateEditor(
     private fun failedNotice(action: Action): ComicStateNotice = when (action) {
         is Action.MarkNotText -> ComicStateNotice.NOT_TEXT_FAILED
         is Action.Correct -> ComicStateNotice.CORRECTION_FAILED
-        is Action.UndoNotText -> ComicStateNotice.UNDO_FAILED
+        is Action.UndoNotText, is Action.UndoCorrection -> ComicStateNotice.UNDO_FAILED
         Action.Reset -> ComicStateNotice.RESET_FAILED
         is Action.Direction -> ComicStateNotice.DIRECTION_FAILED
     }

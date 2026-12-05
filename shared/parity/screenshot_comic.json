@@ -1,0 +1,2378 @@
+{
+ "description": "Screenshot comics (2.6.0): ScreenshotComic.kt (ScreenshotComicRules) and ScreenshotComicRules.swift. Pictures are drawn in order from ops over a width x height RGB picture (alpha 255): fill [r,g,b]; rect [x0,y0,x1,y1] + color (half-open); ellipse [x0,y0,x1,y1] + color (pixel in when dx*dx*b*b + dy*dy*a*a <= a*a*b*b, a = x1-x0, b = y1-y0, dx = 2x+1-x0-x1, dy = 2y+1-y0-y1); blocks [x0,y0,x1,y1] + cell + seed + colors: cx = (x-x0)/cell, cy = (y-y0)/cell, n = (cx*131 + cy*197 + cx*cy*17 + seed*7919) % 1009, colour colors[n % count]; copy name + from [sx,sy] + rect: pixel (x,y) = name's (sx+x-x0, sy+y-y0); scale name: pixel (x,y) = name's (x*srcW/width, y*srcH/height), nearest; gradient [x0,y0,x1,y1] + from + to: down the rect, from + (to-from)*(y-y0)/max(1, y1-y0-1) a channel, truncating; noise amplitude + seed (+ optional rect): every channel plus n % (2a+1) - a with n = (x*131 + y*197 + x*y*17 + seed*7919) % 1009, clamped to 0...255. Every case has expected values (JSON compared as is) and the harness also checks rules every result keeps. Boxes are [x0,y0,x1,y1]; pieces [picture,x0,y0,x1,y1]; hashes lower-case hex (64-bit hashes 16 digits); signature digests are FNV-1a 32 of the rowMean, rowSpread, columnMean, columnSpread bytes and the thumbnail values. filenameTime values are strings (yyyyMMddHHmmssSSS) because they pass 2^53; null means no time in the name.",
+ "pictures": [
+  {
+   "name": "page_a",
+   "width": 64,
+   "height": 160,
+   "ops": [
+    {
+     "fill": [0, 0, 0]
+    },
+    {
+     "rect": [0, 36, 64, 124],
+     "color": [255, 255, 255]
+    },
+    {
+     "blocks": [3, 39, 61, 121],
+     "cell": 3,
+     "seed": 11,
+     "colors": [
+      [0, 0, 0],
+      [255, 255, 255],
+      [120, 120, 120],
+      [255, 255, 255]
+     ]
+    },
+    {
+     "rect": [3, 39, 61, 40],
+     "color": [0, 0, 0]
+    },
+    {
+     "rect": [3, 120, 61, 121],
+     "color": [0, 0, 0]
+    },
+    {
+     "rect": [0, 0, 64, 8],
+     "color": [0, 0, 0]
+    },
+    {
+     "rect": [4, 3, 12, 6],
+     "color": [255, 255, 255]
+    },
+    {
+     "rect": [52, 3, 60, 6],
+     "color": [255, 255, 255]
+    },
+    {
+     "rect": [0, 8, 64, 20],
+     "color": [200, 200, 200]
+    },
+    {
+     "rect": [10, 12, 40, 16],
+     "color": [0, 0, 0]
+    },
+    {
+     "rect": [0, 19, 64, 20],
+     "color": [150, 150, 150]
+    },
+    {
+     "rect": [0, 140, 64, 160],
+     "color": [230, 230, 230]
+    },
+    {
+     "rect": [6, 147, 58, 149],
+     "color": [160, 160, 160]
+    },
+    {
+     "rect": [6, 145, 12, 151],
+     "color": [0, 0, 0]
+    }
+   ]
+  },
+  {
+   "name": "page_b",
+   "width": 64,
+   "height": 160,
+   "ops": [
+    {
+     "fill": [0, 0, 0]
+    },
+    {
+     "rect": [0, 36, 64, 124],
+     "color": [255, 255, 255]
+    },
+    {
+     "blocks": [3, 39, 61, 121],
+     "cell": 3,
+     "seed": 12,
+     "colors": [
+      [0, 0, 0],
+      [255, 255, 255],
+      [120, 120, 120],
+      [255, 255, 255]
+     ]
+    },
+    {
+     "rect": [3, 39, 61, 40],
+     "color": [0, 0, 0]
+    },
+    {
+     "rect": [3, 120, 61, 121],
+     "color": [0, 0, 0]
+    },
+    {
+     "rect": [0, 0, 64, 8],
+     "color": [0, 0, 0]
+    },
+    {
+     "rect": [4, 3, 13, 6],
+     "color": [255, 255, 255]
+    },
+    {
+     "rect": [52, 3, 60, 6],
+     "color": [255, 255, 255]
+    },
+    {
+     "rect": [0, 8, 64, 20],
+     "color": [200, 200, 200]
+    },
+    {
+     "rect": [10, 12, 40, 16],
+     "color": [0, 0, 0]
+    },
+    {
+     "rect": [0, 19, 64, 20],
+     "color": [150, 150, 150]
+    },
+    {
+     "rect": [0, 140, 64, 160],
+     "color": [230, 230, 230]
+    },
+    {
+     "rect": [6, 147, 58, 149],
+     "color": [160, 160, 160]
+    },
+    {
+     "rect": [15, 145, 21, 151],
+     "color": [0, 0, 0]
+    }
+   ]
+  },
+  {
+   "name": "page_c",
+   "width": 64,
+   "height": 160,
+   "ops": [
+    {
+     "fill": [0, 0, 0]
+    },
+    {
+     "rect": [0, 36, 64, 124],
+     "color": [255, 255, 255]
+    },
+    {
+     "blocks": [3, 39, 61, 121],
+     "cell": 3,
+     "seed": 13,
+     "colors": [
+      [0, 0, 0],
+      [255, 255, 255],
+      [120, 120, 120],
+      [255, 255, 255]
+     ]
+    },
+    {
+     "rect": [3, 39, 61, 40],
+     "color": [0, 0, 0]
+    },
+    {
+     "rect": [3, 120, 61, 121],
+     "color": [0, 0, 0]
+    },
+    {
+     "rect": [0, 0, 64, 8],
+     "color": [0, 0, 0]
+    },
+    {
+     "rect": [4, 3, 14, 6],
+     "color": [255, 255, 255]
+    },
+    {
+     "rect": [52, 3, 60, 6],
+     "color": [255, 255, 255]
+    },
+    {
+     "rect": [0, 8, 64, 20],
+     "color": [200, 200, 200]
+    },
+    {
+     "rect": [10, 12, 40, 16],
+     "color": [0, 0, 0]
+    },
+    {
+     "rect": [0, 19, 64, 20],
+     "color": [150, 150, 150]
+    },
+    {
+     "rect": [0, 140, 64, 160],
+     "color": [230, 230, 230]
+    },
+    {
+     "rect": [6, 147, 58, 149],
+     "color": [160, 160, 160]
+    },
+    {
+     "rect": [24, 145, 30, 151],
+     "color": [0, 0, 0]
+    }
+   ]
+  },
+  {
+   "name": "page_d",
+   "width": 64,
+   "height": 160,
+   "ops": [
+    {
+     "fill": [0, 0, 0]
+    },
+    {
+     "rect": [0, 36, 64, 124],
+     "color": [255, 255, 255]
+    },
+    {
+     "blocks": [3, 39, 61, 121],
+     "cell": 3,
+     "seed": 14,
+     "colors": [
+      [0, 0, 0],
+      [255, 255, 255],
+      [120, 120, 120],
+      [255, 255, 255]
+     ]
+    },
+    {
+     "rect": [3, 39, 61, 40],
+     "color": [0, 0, 0]
+    },
+    {
+     "rect": [3, 120, 61, 121],
+     "color": [0, 0, 0]
+    },
+    {
+     "rect": [0, 0, 64, 8],
+     "color": [0, 0, 0]
+    },
+    {
+     "rect": [4, 3, 15, 6],
+     "color": [255, 255, 255]
+    },
+    {
+     "rect": [52, 3, 60, 6],
+     "color": [255, 255, 255]
+    },
+    {
+     "rect": [0, 8, 64, 20],
+     "color": [200, 200, 200]
+    },
+    {
+     "rect": [10, 12, 40, 16],
+     "color": [0, 0, 0]
+    },
+    {
+     "rect": [0, 19, 64, 20],
+     "color": [150, 150, 150]
+    },
+    {
+     "rect": [0, 140, 64, 160],
+     "color": [230, 230, 230]
+    },
+    {
+     "rect": [6, 147, 58, 149],
+     "color": [160, 160, 160]
+    },
+    {
+     "rect": [33, 145, 39, 151],
+     "color": [0, 0, 0]
+    }
+   ]
+  },
+  {
+   "name": "page_a_clock",
+   "width": 64,
+   "height": 160,
+   "ops": [
+    {
+     "fill": [0, 0, 0]
+    },
+    {
+     "rect": [0, 36, 64, 124],
+     "color": [255, 255, 255]
+    },
+    {
+     "blocks": [3, 39, 61, 121],
+     "cell": 3,
+     "seed": 11,
+     "colors": [
+      [0, 0, 0],
+      [255, 255, 255],
+      [120, 120, 120],
+      [255, 255, 255]
+     ]
+    },
+    {
+     "rect": [3, 39, 61, 40],
+     "color": [0, 0, 0]
+    },
+    {
+     "rect": [3, 120, 61, 121],
+     "color": [0, 0, 0]
+    },
+    {
+     "rect": [0, 0, 64, 8],
+     "color": [0, 0, 0]
+    },
+    {
+     "rect": [4, 3, 15, 6],
+     "color": [255, 255, 255]
+    },
+    {
+     "rect": [52, 3, 60, 6],
+     "color": [255, 255, 255]
+    },
+    {
+     "rect": [0, 8, 64, 20],
+     "color": [200, 200, 200]
+    },
+    {
+     "rect": [10, 12, 40, 16],
+     "color": [0, 0, 0]
+    },
+    {
+     "rect": [0, 19, 64, 20],
+     "color": [150, 150, 150]
+    },
+    {
+     "rect": [0, 140, 64, 160],
+     "color": [230, 230, 230]
+    },
+    {
+     "rect": [6, 147, 58, 149],
+     "color": [160, 160, 160]
+    },
+    {
+     "rect": [33, 145, 39, 151],
+     "color": [0, 0, 0]
+    }
+   ]
+  },
+  {
+   "name": "page_a_noise",
+   "width": 64,
+   "height": 160,
+   "ops": [
+    {
+     "copy": "page_a",
+     "from": [0, 0],
+     "rect": [0, 0, 64, 160]
+    },
+    {
+     "noise": 2,
+     "seed": 5
+    }
+   ]
+  },
+  {
+   "name": "page_a_scaled",
+   "width": 48,
+   "height": 120,
+   "ops": [
+    {
+     "scale": "page_a"
+    }
+   ]
+  },
+  {
+   "name": "page_a_edited",
+   "width": 64,
+   "height": 160,
+   "ops": [
+    {
+     "fill": [0, 0, 0]
+    },
+    {
+     "rect": [0, 36, 64, 124],
+     "color": [255, 255, 255]
+    },
+    {
+     "blocks": [3, 39, 61, 121],
+     "cell": 3,
+     "seed": 11,
+     "colors": [
+      [0, 0, 0],
+      [255, 255, 255],
+      [120, 120, 120],
+      [255, 255, 255]
+     ]
+    },
+    {
+     "rect": [3, 39, 61, 40],
+     "color": [0, 0, 0]
+    },
+    {
+     "rect": [3, 120, 61, 121],
+     "color": [0, 0, 0]
+    },
+    {
+     "rect": [20, 60, 44, 76],
+     "color": [255, 255, 255]
+    },
+    {
+     "rect": [0, 0, 64, 8],
+     "color": [0, 0, 0]
+    },
+    {
+     "rect": [4, 3, 12, 6],
+     "color": [255, 255, 255]
+    },
+    {
+     "rect": [52, 3, 60, 6],
+     "color": [255, 255, 255]
+    },
+    {
+     "rect": [0, 8, 64, 20],
+     "color": [200, 200, 200]
+    },
+    {
+     "rect": [10, 12, 40, 16],
+     "color": [0, 0, 0]
+    },
+    {
+     "rect": [0, 19, 64, 20],
+     "color": [150, 150, 150]
+    },
+    {
+     "rect": [0, 140, 64, 160],
+     "color": [230, 230, 230]
+    },
+    {
+     "rect": [6, 147, 58, 149],
+     "color": [160, 160, 160]
+    },
+    {
+     "rect": [42, 145, 48, 151],
+     "color": [0, 0, 0]
+    }
+   ]
+  },
+  {
+   "name": "page_e",
+   "width": 64,
+   "height": 160,
+   "ops": [
+    {
+     "fill": [0, 0, 0]
+    },
+    {
+     "rect": [0, 26, 64, 134],
+     "color": [255, 255, 255]
+    },
+    {
+     "blocks": [3, 28, 61, 132],
+     "cell": 3,
+     "seed": 15,
+     "colors": [
+      [0, 0, 0],
+      [255, 255, 255],
+      [120, 120, 120],
+      [255, 255, 255]
+     ]
+    },
+    {
+     "rect": [0, 0, 64, 8],
+     "color": [0, 0, 0]
+    },
+    {
+     "rect": [4, 3, 13, 6],
+     "color": [255, 255, 255]
+    },
+    {
+     "rect": [52, 3, 60, 6],
+     "color": [255, 255, 255]
+    },
+    {
+     "rect": [0, 8, 64, 20],
+     "color": [200, 200, 200]
+    },
+    {
+     "rect": [10, 12, 40, 16],
+     "color": [0, 0, 0]
+    },
+    {
+     "rect": [0, 19, 64, 20],
+     "color": [150, 150, 150]
+    },
+    {
+     "rect": [0, 140, 64, 160],
+     "color": [230, 230, 230]
+    },
+    {
+     "rect": [6, 147, 58, 149],
+     "color": [160, 160, 160]
+    },
+    {
+     "rect": [51, 145, 57, 151],
+     "color": [0, 0, 0]
+    }
+   ]
+  },
+  {
+   "name": "black_shot",
+   "width": 64,
+   "height": 160,
+   "ops": [
+    {
+     "fill": [0, 0, 0]
+    },
+    {
+     "rect": [4, 3, 13, 6],
+     "color": [255, 255, 255]
+    },
+    {
+     "rect": [52, 3, 60, 6],
+     "color": [255, 255, 255]
+    }
+   ]
+  },
+  {
+   "name": "white_shot",
+   "width": 64,
+   "height": 160,
+   "ops": [
+    {
+     "fill": [255, 255, 255]
+    },
+    {
+     "rect": [4, 3, 13, 6],
+     "color": [0, 0, 0]
+    }
+   ]
+  },
+  {
+   "name": "tiny_text",
+   "width": 64,
+   "height": 160,
+   "ops": [
+    {
+     "fill": [255, 255, 255]
+    },
+    {
+     "rect": [26, 76, 38, 84],
+     "color": [0, 0, 0]
+    },
+    {
+     "rect": [28, 78, 30, 82],
+     "color": [255, 255, 255]
+    }
+   ]
+  },
+  {
+   "name": "bars",
+   "width": 48,
+   "height": 96,
+   "ops": [
+    {
+     "fill": [40, 40, 40]
+    },
+    {
+     "rect": [0, 10, 48, 11],
+     "color": [190, 190, 190]
+    },
+    {
+     "rect": [0, 11, 48, 24],
+     "color": [0, 0, 0]
+    },
+    {
+     "rect": [0, 24, 48, 80],
+     "color": [255, 255, 255]
+    },
+    {
+     "blocks": [6, 30, 42, 74],
+     "cell": 2,
+     "seed": 3,
+     "colors": [
+      [0, 0, 0],
+      [255, 255, 255],
+      [120, 120, 120],
+      [255, 255, 255]
+     ]
+    },
+    {
+     "rect": [0, 80, 48, 96],
+     "color": [0, 0, 0]
+    },
+    {
+     "noise": 3,
+     "seed": 9
+    }
+   ]
+  },
+  {
+   "name": "gradient",
+   "width": 48,
+   "height": 96,
+   "ops": [
+    {
+     "fill": [255, 255, 255]
+    },
+    {
+     "gradient": [0, 0, 48, 60],
+     "from": [250, 250, 250],
+     "to": [150, 160, 200]
+    },
+    {
+     "blocks": [4, 60, 44, 92],
+     "cell": 2,
+     "seed": 4,
+     "colors": [
+      [0, 0, 0],
+      [255, 255, 255],
+      [120, 120, 120],
+      [255, 255, 255]
+     ]
+    }
+   ]
+  },
+  {
+   "name": "sides",
+   "width": 64,
+   "height": 64,
+   "ops": [
+    {
+     "fill": [0, 0, 0]
+    },
+    {
+     "rect": [50, 0, 64, 64],
+     "color": [128, 128, 128]
+    },
+    {
+     "rect": [9, 4, 50, 60],
+     "color": [255, 255, 255]
+    },
+    {
+     "blocks": [12, 8, 47, 56],
+     "cell": 2,
+     "seed": 6,
+     "colors": [
+      [0, 0, 0],
+      [255, 255, 255],
+      [120, 120, 120],
+      [255, 255, 255]
+     ]
+    }
+   ]
+  },
+  {
+   "name": "strip",
+   "width": 64,
+   "height": 600,
+   "ops": [
+    {
+     "fill": [255, 255, 255]
+    },
+    {
+     "rect": [2, 6, 62, 150],
+     "color": [0, 0, 0]
+    },
+    {
+     "blocks": [3, 7, 61, 149],
+     "cell": 2,
+     "seed": 20,
+     "colors": [
+      [90, 90, 90],
+      [160, 160, 160],
+      [60, 60, 60],
+      [200, 200, 200]
+     ]
+    },
+    {
+     "ellipse": [10, 26, 44, 62],
+     "color": [255, 255, 255]
+    },
+    {
+     "rect": [16, 34, 19, 54],
+     "color": [0, 0, 0]
+    },
+    {
+     "rect": [22, 34, 25, 54],
+     "color": [0, 0, 0]
+    },
+    {
+     "rect": [28, 34, 31, 54],
+     "color": [0, 0, 0]
+    },
+    {
+     "rect": [34, 34, 37, 54],
+     "color": [0, 0, 0]
+    },
+    {
+     "rect": [2, 166, 62, 300],
+     "color": [0, 0, 0]
+    },
+    {
+     "blocks": [3, 167, 61, 299],
+     "cell": 2,
+     "seed": 21,
+     "colors": [
+      [90, 90, 90],
+      [160, 160, 160],
+      [60, 60, 60],
+      [200, 200, 200]
+     ]
+    },
+    {
+     "ellipse": [10, 186, 44, 222],
+     "color": [255, 255, 255]
+    },
+    {
+     "rect": [16, 194, 19, 214],
+     "color": [0, 0, 0]
+    },
+    {
+     "rect": [22, 194, 25, 214],
+     "color": [0, 0, 0]
+    },
+    {
+     "rect": [28, 194, 31, 214],
+     "color": [0, 0, 0]
+    },
+    {
+     "rect": [34, 194, 37, 214],
+     "color": [0, 0, 0]
+    },
+    {
+     "rect": [2, 322, 62, 470],
+     "color": [0, 0, 0]
+    },
+    {
+     "blocks": [3, 323, 61, 469],
+     "cell": 2,
+     "seed": 22,
+     "colors": [
+      [90, 90, 90],
+      [160, 160, 160],
+      [60, 60, 60],
+      [200, 200, 200]
+     ]
+    },
+    {
+     "ellipse": [10, 342, 44, 378],
+     "color": [255, 255, 255]
+    },
+    {
+     "rect": [16, 350, 19, 370],
+     "color": [0, 0, 0]
+    },
+    {
+     "rect": [22, 350, 25, 370],
+     "color": [0, 0, 0]
+    },
+    {
+     "rect": [28, 350, 31, 370],
+     "color": [0, 0, 0]
+    },
+    {
+     "rect": [34, 350, 37, 370],
+     "color": [0, 0, 0]
+    },
+    {
+     "rect": [2, 488, 62, 594],
+     "color": [0, 0, 0]
+    },
+    {
+     "blocks": [3, 489, 61, 593],
+     "cell": 2,
+     "seed": 23,
+     "colors": [
+      [90, 90, 90],
+      [160, 160, 160],
+      [60, 60, 60],
+      [200, 200, 200]
+     ]
+    },
+    {
+     "ellipse": [10, 508, 44, 544],
+     "color": [255, 255, 255]
+    },
+    {
+     "rect": [16, 516, 19, 536],
+     "color": [0, 0, 0]
+    },
+    {
+     "rect": [22, 516, 25, 536],
+     "color": [0, 0, 0]
+    },
+    {
+     "rect": [28, 516, 31, 536],
+     "color": [0, 0, 0]
+    },
+    {
+     "rect": [34, 516, 37, 536],
+     "color": [0, 0, 0]
+    }
+   ]
+  },
+  {
+   "name": "scroll_0",
+   "width": 64,
+   "height": 160,
+   "ops": [
+    {
+     "fill": [255, 255, 255]
+    },
+    {
+     "copy": "strip",
+     "from": [0, 0],
+     "rect": [0, 8, 64, 152]
+    },
+    {
+     "rect": [0, 0, 64, 8],
+     "color": [255, 255, 255]
+    },
+    {
+     "rect": [4, 3, 12, 6],
+     "color": [0, 0, 0]
+    },
+    {
+     "rect": [0, 152, 64, 160],
+     "color": [230, 230, 230]
+    },
+    {
+     "rect": [20, 155, 44, 157],
+     "color": [0, 0, 0]
+    }
+   ]
+  },
+  {
+   "name": "scroll_1",
+   "width": 64,
+   "height": 160,
+   "ops": [
+    {
+     "fill": [255, 255, 255]
+    },
+    {
+     "copy": "strip",
+     "from": [0, 100],
+     "rect": [0, 8, 64, 152]
+    },
+    {
+     "rect": [0, 0, 64, 8],
+     "color": [255, 255, 255]
+    },
+    {
+     "rect": [4, 3, 13, 6],
+     "color": [0, 0, 0]
+    },
+    {
+     "rect": [0, 152, 64, 160],
+     "color": [230, 230, 230]
+    },
+    {
+     "rect": [20, 155, 44, 157],
+     "color": [0, 0, 0]
+    }
+   ]
+  },
+  {
+   "name": "scroll_2",
+   "width": 64,
+   "height": 160,
+   "ops": [
+    {
+     "fill": [255, 255, 255]
+    },
+    {
+     "copy": "strip",
+     "from": [0, 210],
+     "rect": [0, 8, 64, 152]
+    },
+    {
+     "rect": [0, 0, 64, 8],
+     "color": [255, 255, 255]
+    },
+    {
+     "rect": [4, 3, 14, 6],
+     "color": [0, 0, 0]
+    },
+    {
+     "rect": [0, 152, 64, 160],
+     "color": [230, 230, 230]
+    },
+    {
+     "rect": [20, 155, 44, 157],
+     "color": [0, 0, 0]
+    }
+   ]
+  },
+  {
+   "name": "scroll_3",
+   "width": 64,
+   "height": 160,
+   "ops": [
+    {
+     "fill": [255, 255, 255]
+    },
+    {
+     "copy": "strip",
+     "from": [0, 330],
+     "rect": [0, 8, 64, 152]
+    },
+    {
+     "rect": [0, 0, 64, 8],
+     "color": [255, 255, 255]
+    },
+    {
+     "rect": [4, 3, 15, 6],
+     "color": [0, 0, 0]
+    },
+    {
+     "rect": [0, 152, 64, 160],
+     "color": [230, 230, 230]
+    },
+    {
+     "rect": [20, 155, 44, 157],
+     "color": [0, 0, 0]
+    }
+   ]
+  },
+  {
+   "name": "scroll_4",
+   "width": 64,
+   "height": 160,
+   "ops": [
+    {
+     "fill": [255, 255, 255]
+    },
+    {
+     "copy": "strip",
+     "from": [0, 456],
+     "rect": [0, 8, 64, 152]
+    },
+    {
+     "rect": [0, 0, 64, 8],
+     "color": [255, 255, 255]
+    },
+    {
+     "rect": [4, 3, 16, 6],
+     "color": [0, 0, 0]
+    },
+    {
+     "rect": [0, 152, 64, 160],
+     "color": [230, 230, 230]
+    },
+    {
+     "rect": [20, 155, 44, 157],
+     "color": [0, 0, 0]
+    }
+   ]
+  },
+  {
+   "name": "scroll_2_noise",
+   "width": 64,
+   "height": 160,
+   "ops": [
+    {
+     "copy": "scroll_2",
+     "from": [0, 0],
+     "rect": [0, 0, 64, 160]
+    },
+    {
+     "noise": 3,
+     "seed": 2
+    }
+   ]
+  },
+  {
+   "name": "old_last",
+   "width": 64,
+   "height": 120,
+   "ops": [
+    {
+     "copy": "strip",
+     "from": [0, 80],
+     "rect": [0, 0, 64, 120]
+    }
+   ]
+  },
+  {
+   "name": "texture_a",
+   "width": 64,
+   "height": 120,
+   "ops": [
+    {
+     "fill": [255, 255, 255]
+    },
+    {
+     "blocks": [0, 0, 64, 70],
+     "cell": 5,
+     "seed": 31,
+     "colors": [
+      [0, 0, 0],
+      [255, 255, 255],
+      [120, 120, 120],
+      [255, 255, 255]
+     ]
+    },
+    {
+     "blocks": [0, 70, 64, 120],
+     "cell": 1,
+     "seed": 40,
+     "colors": [
+      [40, 40, 40],
+      [48, 48, 48],
+      [44, 44, 44]
+     ]
+    }
+   ]
+  },
+  {
+   "name": "texture_b",
+   "width": 64,
+   "height": 120,
+   "ops": [
+    {
+     "fill": [255, 255, 255]
+    },
+    {
+     "blocks": [0, 0, 64, 50],
+     "cell": 1,
+     "seed": 41,
+     "colors": [
+      [40, 40, 40],
+      [48, 48, 48],
+      [44, 44, 44]
+     ]
+    },
+    {
+     "blocks": [0, 50, 64, 120],
+     "cell": 5,
+     "seed": 32,
+     "colors": [
+      [0, 0, 0],
+      [255, 255, 255],
+      [120, 120, 120],
+      [255, 255, 255]
+     ]
+    }
+   ]
+  },
+  {
+   "name": "white_end",
+   "width": 64,
+   "height": 120,
+   "ops": [
+    {
+     "fill": [255, 255, 255]
+    },
+    {
+     "blocks": [0, 0, 64, 40],
+     "cell": 4,
+     "seed": 50,
+     "colors": [
+      [0, 0, 0],
+      [255, 255, 255],
+      [120, 120, 120],
+      [255, 255, 255]
+     ]
+    }
+   ]
+  },
+  {
+   "name": "white_start",
+   "width": 64,
+   "height": 120,
+   "ops": [
+    {
+     "fill": [255, 255, 255]
+    },
+    {
+     "blocks": [0, 80, 64, 120],
+     "cell": 4,
+     "seed": 51,
+     "colors": [
+      [0, 0, 0],
+      [255, 255, 255],
+      [120, 120, 120],
+      [255, 255, 255]
+     ]
+    }
+   ]
+  },
+  {
+   "name": "dense",
+   "width": 64,
+   "height": 400,
+   "ops": [
+    {
+     "fill": [255, 255, 255]
+    },
+    {
+     "blocks": [0, 0, 64, 400],
+     "cell": 2,
+     "seed": 60,
+     "colors": [
+      [90, 90, 90],
+      [160, 160, 160],
+      [60, 60, 60],
+      [200, 200, 200]
+     ]
+    },
+    {
+     "rect": [0, 130, 64, 133],
+     "color": [200, 200, 200]
+    },
+    {
+     "rect": [0, 131, 30, 132],
+     "color": [190, 190, 190]
+    },
+    {
+     "rect": [0, 262, 64, 264],
+     "color": [205, 205, 205]
+    }
+   ]
+  },
+  {
+   "name": "page_c_crop",
+   "width": 58,
+   "height": 80,
+   "ops": [
+    {
+     "copy": "page_c",
+     "from": [3, 40],
+     "rect": [0, 0, 58, 80]
+    }
+   ]
+  },
+  {
+   "name": "page_b_crop_edited",
+   "width": 58,
+   "height": 80,
+   "ops": [
+    {
+     "copy": "page_b",
+     "from": [3, 40],
+     "rect": [0, 0, 58, 80]
+    },
+    {
+     "rect": [10, 20, 30, 34],
+     "color": [255, 255, 255]
+    }
+   ]
+  }
+ ],
+ "sort": [
+  {
+   "name": "capture time first",
+   "items": [
+    {
+     "fileName": "IMG_0003.PNG",
+     "captureTime": 3000,
+     "selection": 0
+    },
+    {
+     "fileName": "IMG_0001.PNG",
+     "captureTime": 1000,
+     "selection": 1
+    },
+    {
+     "fileName": "IMG_0002.PNG",
+     "captureTime": 2000,
+     "selection": 2
+    }
+   ],
+   "expected": [1, 2, 0]
+  },
+  {
+   "name": "capture time ties fall to names",
+   "items": [
+    {
+     "fileName": "IMG_0010.PNG",
+     "captureTime": 5000,
+     "selection": 0
+    },
+    {
+     "fileName": "IMG_0009.PNG",
+     "captureTime": 5000,
+     "selection": 1
+    },
+    {
+     "fileName": "IMG_0001.PNG",
+     "captureTime": 9000,
+     "selection": 2
+    }
+   ],
+   "expected": [1, 0, 2]
+  },
+  {
+   "name": "one item without capture time: names decide",
+   "items": [
+    {
+     "fileName": "IMG_0002.PNG",
+     "captureTime": 1000,
+     "selection": 0
+    },
+    {
+     "fileName": "IMG_0001.PNG",
+     "captureTime": null,
+     "selection": 1
+    },
+    {
+     "fileName": "IMG_0003.PNG",
+     "captureTime": 500,
+     "selection": 2
+    }
+   ],
+   "expected": [1, 0, 2]
+  },
+  {
+   "name": "android screenshot names",
+   "items": [
+    {
+     "fileName": "Screenshot_20261205-101012.png",
+     "captureTime": null,
+     "selection": 0
+    },
+    {
+     "fileName": "Screenshot_20261205-095959.png",
+     "captureTime": null,
+     "selection": 1
+    },
+    {
+     "fileName": "Screenshot_20261204-235959_Chrome.png",
+     "captureTime": null,
+     "selection": 2
+    }
+   ],
+   "expected": [2, 1, 0]
+  },
+  {
+   "name": "mac names with am/pm and narrow no-break space",
+   "items": [
+    {
+     "fileName": "Screen Shot 2026-12-05 at 1.02.03 PM.png",
+     "captureTime": null,
+     "selection": 0
+    },
+    {
+     "fileName": "Screen Shot 2026-12-05 at 11.59.59 AM.png",
+     "captureTime": null,
+     "selection": 1
+    },
+    {
+     "fileName": "Screen Shot 2026-12-05 at 12.00.01 AM.png",
+     "captureTime": null,
+     "selection": 2
+    }
+   ],
+   "expected": [2, 1, 0]
+  },
+  {
+   "name": "natural numbers",
+   "items": [
+    {
+     "fileName": "IMG_10.PNG",
+     "captureTime": null,
+     "selection": 0
+    },
+    {
+     "fileName": "IMG_9.PNG",
+     "captureTime": null,
+     "selection": 1
+    },
+    {
+     "fileName": "img_100.png",
+     "captureTime": null,
+     "selection": 2
+    },
+    {
+     "fileName": "IMG_009.PNG",
+     "captureTime": null,
+     "selection": 3
+    }
+   ],
+   "expected": [1, 3, 0, 2]
+  },
+  {
+   "name": "chapter and page numbers",
+   "items": [
+    {
+     "fileName": "第3話_05.png",
+     "captureTime": null,
+     "selection": 0
+    },
+    {
+     "fileName": "第10話_01.png",
+     "captureTime": null,
+     "selection": 1
+    },
+    {
+     "fileName": "第3話_10.png",
+     "captureTime": null,
+     "selection": 2
+    },
+    {
+     "fileName": "第３話_07.png",
+     "captureTime": null,
+     "selection": 3
+    }
+   ],
+   "expected": [0, 3, 2, 1]
+  },
+  {
+   "name": "no numbers: selection order",
+   "items": [
+    {
+     "fileName": "beta.png",
+     "captureTime": null,
+     "selection": 2
+    },
+    {
+     "fileName": "alpha.png",
+     "captureTime": null,
+     "selection": 0
+    },
+    {
+     "fileName": "gamma.png",
+     "captureTime": null,
+     "selection": 1
+    }
+   ],
+   "expected": [1, 2, 0]
+  },
+  {
+   "name": "times in some names only: numbers decide",
+   "items": [
+    {
+     "fileName": "Screenshot_20261205-101010.png",
+     "captureTime": null,
+     "selection": 0
+    },
+    {
+     "fileName": "IMG_1234.PNG",
+     "captureTime": null,
+     "selection": 1
+    },
+    {
+     "fileName": "Screenshot_20261201-101010.png",
+     "captureTime": null,
+     "selection": 2
+    }
+   ],
+   "expected": [1, 2, 0]
+  },
+  {
+   "name": "empty",
+   "items": [],
+   "expected": []
+  }
+ ],
+ "filenameTime": [
+  {
+   "name": "Screenshot_20261205-101010.png",
+   "expected": "20261205101010000"
+  },
+  {
+   "name": "Screenshot_20261205-101010_Chrome.jpg",
+   "expected": "20261205101010000"
+  },
+  {
+   "name": "Screenshot_2026-12-05-10-10-10-123_com.miui.home.jpg",
+   "expected": "20261205101010123"
+  },
+  {
+   "name": "Screenshot 2026-12-05 at 10.10.10.png",
+   "expected": "20261205101010000"
+  },
+  {
+   "name": "Screen Shot 2026-12-05 at 1.02.03 PM.png",
+   "expected": "20261205130203000"
+  },
+  {
+   "name": "Screen Shot 2026-12-05 at 12.30.00 AM.png",
+   "expected": "20261205003000000"
+  },
+  {
+   "name": "截屏2026-12-05 下午3.04.05.png",
+   "expected": "20261205150405000"
+  },
+  {
+   "name": "截屏2026-12-05 上午12.04.05.png",
+   "expected": "20261205000405000"
+  },
+  {
+   "name": "スクリーンショット 2026-12-05 22.04.05.png",
+   "expected": "20261205220405000"
+  },
+  {
+   "name": "スクリーンショット 2026-12-05 午後3.04.05.png",
+   "expected": "20261205150405000"
+  },
+  {
+   "name": "IMG_20261205_101010.jpg",
+   "expected": "20261205101010000"
+  },
+  {
+   "name": "PXL_20261205_101010123.jpg",
+   "expected": "20261205101010123"
+  },
+  {
+   "name": "photo_2026_12_05_10_10_10.jpg",
+   "expected": "20261205101010000"
+  },
+  {
+   "name": "IMG_1234.PNG",
+   "expected": null
+  },
+  {
+   "name": "2026-12-05.png",
+   "expected": null
+  },
+  {
+   "name": "mmexport1701234567890.jpg",
+   "expected": null
+  },
+  {
+   "name": "Screenshot_20261305-101010.png",
+   "expected": null
+  },
+  {
+   "name": "Screenshot_2026-12_05-101010.png",
+   "expected": null
+  },
+  {
+   "name": "20261205101010.png",
+   "expected": "20261205101010000"
+  },
+  {
+   "name": "",
+   "expected": null
+  }
+ ],
+ "naturalCompare": [
+  {
+   "a": "IMG_9.PNG",
+   "b": "IMG_10.PNG",
+   "expected": -1
+  },
+  {
+   "a": "IMG_010.PNG",
+   "b": "IMG_10.PNG",
+   "expected": 0
+  },
+  {
+   "a": "img_10.png",
+   "b": "IMG_10.PNG",
+   "expected": 0
+  },
+  {
+   "a": "a2",
+   "b": "a10b",
+   "expected": -1
+  },
+  {
+   "a": "page",
+   "b": "page1",
+   "expected": -1
+  },
+  {
+   "a": "1",
+   "b": "a",
+   "expected": -1
+  },
+  {
+   "a": "第３話",
+   "b": "第3話",
+   "expected": 0
+  },
+  {
+   "a": "第3話",
+   "b": "第10話",
+   "expected": -1
+  },
+  {
+   "a": "",
+   "b": "",
+   "expected": 0
+  },
+  {
+   "a": "😀1",
+   "b": "😀2",
+   "expected": -1
+  },
+  {
+   "a": "z",
+   "b": "😀",
+   "expected": -1
+  }
+ ],
+ "signature": [
+  {
+   "picture": "page_a",
+   "expected": {
+    "columnMean": "47c6cfad",
+    "columnSpread": "566eac71",
+    "pixelHash": "149fd0a0f524cb5a",
+    "rowMean": "5262eac4",
+    "rowSpread": "5dacbdc5",
+    "size": [64, 160, 64, 128],
+    "thumb": "4be53cb1"
+   }
+  },
+  {
+   "picture": "page_a_scaled",
+   "expected": {
+    "columnMean": "368c5a9f",
+    "columnSpread": "0ec7afc5",
+    "pixelHash": "cd790df983439347",
+    "rowMean": "368c5a9f",
+    "rowSpread": "0ec7afc5",
+    "size": [48, 120, 48, 120],
+    "thumb": "e3320f6e"
+   }
+  },
+  {
+   "picture": "strip",
+   "expected": {
+    "columnMean": "46ff9002",
+    "columnSpread": "0b2c748d",
+    "pixelHash": "e1a3b81a4a6653ab",
+    "rowMean": "b51c41bb",
+    "rowSpread": "485915c5",
+    "size": [64, 600, 64, 128],
+    "thumb": "7b3705fd"
+   }
+  },
+  {
+   "picture": "sides",
+   "expected": {
+    "columnMean": "cee969e5",
+    "columnSpread": "76efddc5",
+    "pixelHash": "a7856a274e7118b5",
+    "rowMean": "cee969e5",
+    "rowSpread": "76efddc5",
+    "size": [64, 64, 64, 64],
+    "thumb": "cfc68496"
+   }
+  },
+  {
+   "picture": "tiny_text",
+   "expected": {
+    "columnMean": "aa16082b",
+    "columnSpread": "97dfe679",
+    "pixelHash": "3fd025efa72c56cd",
+    "rowMean": "cbdcbb3d",
+    "rowSpread": "5dacbdc5",
+    "size": [64, 160, 64, 128],
+    "thumb": "c6a74cb5"
+   }
+  }
+ ],
+ "blank": [
+  {
+   "picture": "page_a",
+   "expected": "none"
+  },
+  {
+   "picture": "black_shot",
+   "expected": "black"
+  },
+  {
+   "picture": "white_shot",
+   "expected": "solid"
+  },
+  {
+   "picture": "tiny_text",
+   "expected": "none"
+  },
+  {
+   "picture": "bars",
+   "expected": "none"
+  },
+  {
+   "picture": "dense",
+   "expected": "none"
+  }
+ ],
+ "solidCrop": [
+  {
+   "picture": "bars",
+   "within": [0, 0, 48, 96],
+   "expected": [6, 30, 42, 74]
+  },
+  {
+   "picture": "bars",
+   "within": [0, 12, 48, 90],
+   "expected": [6, 30, 42, 74]
+  },
+  {
+   "picture": "gradient",
+   "within": [0, 0, 48, 96],
+   "expected": [0, 18, 48, 92]
+  },
+  {
+   "picture": "sides",
+   "within": [0, 0, 64, 64],
+   "expected": [12, 8, 47, 56]
+  },
+  {
+   "picture": "white_shot",
+   "within": [0, 0, 64, 160],
+   "expected": [0, 0, 64, 160]
+  },
+  {
+   "picture": "page_a",
+   "within": [0, 20, 64, 140],
+   "expected": [3, 40, 61, 120]
+  }
+ ],
+ "stableBands": [
+  {
+   "name": "four readers",
+   "pictures": ["page_a", "page_b", "page_c", "page_d"],
+   "expected": [16, 15]
+  },
+  {
+   "name": "two only",
+   "pictures": ["page_a", "page_b"],
+   "expected": [0, 0]
+  },
+  {
+   "name": "scrolling",
+   "pictures": ["scroll_0", "scroll_1", "scroll_2", "scroll_3", "scroll_4"],
+   "expected": [6, 5]
+  },
+  {
+   "name": "a taller page among them",
+   "pictures": ["page_a", "page_b", "page_c", "page_d", "page_e"],
+   "expected": [16, 15]
+  }
+ ],
+ "fingerprint": [
+  {
+   "picture": "page_a",
+   "box": [0, 36, 64, 124],
+   "expected": {
+    "horizontal": "d0a9eed2c9e6d0c6",
+    "thumb": "589a47b7",
+    "thumbSize": [32, 32],
+    "vertical": "cb35225ca9d68c43"
+   }
+  },
+  {
+   "picture": "page_a_scaled",
+   "box": [0, 27, 48, 93],
+   "expected": {
+    "horizontal": "d4986ad4c8e6d8c6",
+    "thumb": "67f3b68c",
+    "thumbSize": [32, 32],
+    "vertical": "cb35ea5da9d68d43"
+   }
+  },
+  {
+   "picture": "strip",
+   "box": [0, 0, 64, 600],
+   "expected": {
+    "horizontal": "96968c97d896b297",
+    "thumb": "7b3705fd",
+    "thumbSize": [32, 32],
+    "vertical": "00ff0000ff00ff00"
+   }
+  },
+  {
+   "picture": "tiny_text",
+   "box": [26, 76, 38, 84],
+   "expected": {
+    "horizontal": "0000000000000000",
+    "thumb": "a7a9815d",
+    "thumbSize": [12, 8],
+    "vertical": "0000000000000000"
+   }
+  },
+  {
+   "picture": "sides",
+   "box": [0, 0, 8, 8],
+   "expected": {
+    "horizontal": "0000000000000000",
+    "thumb": "dfde6ac5",
+    "thumbSize": [8, 8],
+    "vertical": "0000000000000000"
+   }
+  }
+ ],
+ "compare": [
+  {
+   "a": "page_a",
+   "boxA": [3, 39, 61, 121],
+   "b": "page_a_noise",
+   "boxB": [3, 39, 61, 121],
+   "expected": {
+    "distance": 0,
+    "relation": "identical"
+   }
+  },
+  {
+   "a": "page_a",
+   "boxA": [3, 39, 61, 121],
+   "b": "page_a_scaled",
+   "boxB": [2, 29, 46, 91],
+   "expected": {
+    "distance": 16,
+    "relation": "none"
+   }
+  },
+  {
+   "a": "page_a",
+   "boxA": [3, 39, 61, 121],
+   "b": "page_a_edited",
+   "boxB": [3, 39, 61, 121],
+   "expected": {
+    "distance": 11,
+    "relation": "similar"
+   }
+  },
+  {
+   "a": "page_a",
+   "boxA": [3, 39, 61, 121],
+   "b": "page_b",
+   "boxB": [3, 39, 61, 121],
+   "expected": {
+    "distance": 82,
+    "relation": "none"
+   }
+  }
+ ],
+ "nearIdentical": [
+  {
+   "a": "page_a",
+   "b": "page_a_clock",
+   "expected": false
+  },
+  {
+   "a": "page_a",
+   "b": "page_a_noise",
+   "expected": true
+  },
+  {
+   "a": "page_a",
+   "b": "page_a_edited",
+   "expected": false
+  },
+  {
+   "a": "page_a",
+   "b": "page_b",
+   "expected": false
+  },
+  {
+   "a": "page_a",
+   "b": "page_a_scaled",
+   "expected": false
+  }
+ ],
+ "batch": [
+  {
+   "name": "reader screenshots",
+   "pictures": ["page_a", "page_b", "black_shot", "page_c", "page_a_clock", "page_d", "page_a_noise", "page_a_edited", "page_e", "white_shot"],
+   "expected": {
+    "bands": [
+     [64, 160, 16, 15]
+    ],
+    "items": [
+     {
+      "blank": "none",
+      "box": [3, 40, 61, 120],
+      "duplicate": "none",
+      "duplicateOf": -1,
+      "duplicateOfExisting": -1,
+      "overlap": 0,
+      "unified": [3, 28, 61, 132]
+     },
+     {
+      "blank": "none",
+      "box": [3, 40, 61, 120],
+      "duplicate": "none",
+      "duplicateOf": -1,
+      "duplicateOfExisting": -1,
+      "overlap": 0,
+      "unified": [3, 28, 61, 132]
+     },
+     {
+      "blank": "black",
+      "box": [0, 0, 64, 160],
+      "duplicate": "none",
+      "duplicateOf": -1,
+      "duplicateOfExisting": -1,
+      "overlap": 0,
+      "unified": [0, 0, 64, 160]
+     },
+     {
+      "blank": "none",
+      "box": [3, 40, 61, 120],
+      "duplicate": "none",
+      "duplicateOf": -1,
+      "duplicateOfExisting": -1,
+      "overlap": 0,
+      "unified": [3, 28, 61, 132]
+     },
+     {
+      "blank": "none",
+      "box": [3, 40, 61, 120],
+      "duplicate": "identical",
+      "duplicateOf": 0,
+      "duplicateOfExisting": -1,
+      "overlap": 0,
+      "unified": [3, 28, 61, 132]
+     },
+     {
+      "blank": "none",
+      "box": [3, 40, 61, 120],
+      "duplicate": "none",
+      "duplicateOf": -1,
+      "duplicateOfExisting": -1,
+      "overlap": 0,
+      "unified": [3, 28, 61, 132]
+     },
+     {
+      "blank": "none",
+      "box": [3, 40, 61, 120],
+      "duplicate": "identical",
+      "duplicateOf": 0,
+      "duplicateOfExisting": -1,
+      "overlap": 0,
+      "unified": [3, 28, 61, 132]
+     },
+     {
+      "blank": "none",
+      "box": [3, 40, 61, 120],
+      "duplicate": "similar",
+      "duplicateOf": 0,
+      "duplicateOfExisting": -1,
+      "overlap": 0,
+      "unified": [3, 28, 61, 132]
+     },
+     {
+      "blank": "none",
+      "box": [3, 28, 61, 132],
+      "duplicate": "none",
+      "duplicateOf": -1,
+      "duplicateOfExisting": -1,
+      "overlap": 0,
+      "unified": [3, 28, 61, 132]
+     },
+     {
+      "blank": "solid",
+      "box": [0, 0, 64, 160],
+      "duplicate": "none",
+      "duplicateOf": -1,
+      "duplicateOfExisting": -1,
+      "overlap": 0,
+      "unified": [0, 0, 64, 160]
+     }
+    ],
+    "suggestWebtoon": false
+   }
+  },
+  {
+   "name": "two pictures with the comic's bands",
+   "pictures": ["page_b", "page_d"],
+   "knownBands": [
+    [64, 160, 20, 20]
+   ],
+   "expected": {
+    "bands": [],
+    "items": [
+     {
+      "blank": "none",
+      "box": [3, 40, 61, 120],
+      "duplicate": "none",
+      "duplicateOf": -1,
+      "duplicateOfExisting": -1,
+      "overlap": 0,
+      "unified": [3, 40, 61, 120]
+     },
+     {
+      "blank": "none",
+      "box": [3, 40, 61, 120],
+      "duplicate": "none",
+      "duplicateOf": -1,
+      "duplicateOfExisting": -1,
+      "overlap": 0,
+      "unified": [3, 40, 61, 120]
+     }
+    ],
+    "suggestWebtoon": false
+   }
+  },
+  {
+   "name": "two pictures alone",
+   "pictures": ["page_b", "page_d"],
+   "expected": {
+    "bands": [],
+    "items": [
+     {
+      "blank": "none",
+      "box": [0, 3, 64, 151],
+      "duplicate": "none",
+      "duplicateOf": -1,
+      "duplicateOfExisting": -1,
+      "overlap": 0,
+      "unified": [0, 3, 64, 151]
+     },
+     {
+      "blank": "none",
+      "box": [0, 3, 64, 151],
+      "duplicate": "none",
+      "duplicateOf": -1,
+      "duplicateOfExisting": -1,
+      "overlap": 0,
+      "unified": [0, 3, 64, 151]
+     }
+    ],
+    "suggestWebtoon": false
+   }
+  },
+  {
+   "name": "a scaled copy takes the bands of its shape",
+   "pictures": ["page_a", "page_b", "page_c", "page_a_scaled"],
+   "expected": {
+    "bands": [
+     [64, 160, 16, 15]
+    ],
+    "items": [
+     {
+      "blank": "none",
+      "box": [3, 40, 61, 120],
+      "duplicate": "none",
+      "duplicateOf": -1,
+      "duplicateOfExisting": -1,
+      "overlap": 0,
+      "unified": [3, 40, 61, 120]
+     },
+     {
+      "blank": "none",
+      "box": [3, 40, 61, 120],
+      "duplicate": "none",
+      "duplicateOf": -1,
+      "duplicateOfExisting": -1,
+      "overlap": 0,
+      "unified": [3, 40, 61, 120]
+     },
+     {
+      "blank": "none",
+      "box": [3, 40, 61, 120],
+      "duplicate": "none",
+      "duplicateOf": -1,
+      "duplicateOfExisting": -1,
+      "overlap": 0,
+      "unified": [3, 40, 61, 120]
+     },
+     {
+      "blank": "none",
+      "box": [3, 30, 46, 90],
+      "duplicate": "none",
+      "duplicateOf": -1,
+      "duplicateOfExisting": -1,
+      "overlap": 0,
+      "unified": [3, 30, 46, 90]
+     }
+    ],
+    "suggestWebtoon": false
+   }
+  },
+  {
+   "name": "adding to a comic",
+   "pictures": ["page_b", "page_c"],
+   "knownBands": [
+    [64, 160, 20, 20]
+   ],
+   "existing": [
+    {
+     "picture": "page_c_crop"
+    },
+    {
+     "picture": "page_b_crop_edited"
+    }
+   ],
+   "expected": {
+    "bands": [],
+    "items": [
+     {
+      "blank": "none",
+      "box": [3, 40, 61, 120],
+      "duplicate": "similar",
+      "duplicateOf": -1,
+      "duplicateOfExisting": 1,
+      "overlap": 0,
+      "unified": [3, 40, 61, 120]
+     },
+     {
+      "blank": "none",
+      "box": [3, 40, 61, 120],
+      "duplicate": "identical",
+      "duplicateOf": -1,
+      "duplicateOfExisting": 0,
+      "overlap": 0,
+      "unified": [3, 40, 61, 120]
+     }
+    ],
+    "suggestWebtoon": false
+   }
+  },
+  {
+   "name": "scrolling screenshots",
+   "pictures": ["scroll_0", "scroll_1", "scroll_2_noise", "scroll_3", "scroll_4"],
+   "expected": {
+    "bands": [
+     [64, 160, 6, 5]
+    ],
+    "items": [
+     {
+      "blank": "none",
+      "box": [3, 15, 61, 152],
+      "duplicate": "none",
+      "duplicateOf": -1,
+      "duplicateOfExisting": -1,
+      "overlap": 0,
+      "unified": [2, 8, 62, 152]
+     },
+     {
+      "blank": "none",
+      "box": [2, 8, 62, 152],
+      "duplicate": "none",
+      "duplicateOf": -1,
+      "duplicateOfExisting": -1,
+      "overlap": 44,
+      "unified": [2, 8, 62, 152]
+     },
+     {
+      "blank": "none",
+      "box": [2, 8, 62, 152],
+      "duplicate": "none",
+      "duplicateOf": -1,
+      "duplicateOfExisting": -1,
+      "overlap": 34,
+      "unified": [2, 8, 62, 152]
+     },
+     {
+      "blank": "none",
+      "box": [3, 8, 61, 147],
+      "duplicate": "none",
+      "duplicateOf": -1,
+      "duplicateOfExisting": -1,
+      "overlap": 24,
+      "unified": [2, 8, 62, 152]
+     },
+     {
+      "blank": "none",
+      "box": [2, 8, 62, 145],
+      "duplicate": "none",
+      "duplicateOf": -1,
+      "duplicateOfExisting": -1,
+      "overlap": 18,
+      "unified": [2, 8, 62, 152]
+     }
+    ],
+    "suggestWebtoon": true
+   }
+  }
+ ],
+ "overlap": [
+  {
+   "a": "scroll_0",
+   "boxA": [0, 8, 64, 152],
+   "b": "scroll_1",
+   "boxB": [0, 8, 64, 152],
+   "expected": 44
+  },
+  {
+   "a": "scroll_1",
+   "boxA": [0, 8, 64, 152],
+   "b": "scroll_2_noise",
+   "boxB": [0, 8, 64, 152],
+   "expected": 34
+  },
+  {
+   "a": "scroll_3",
+   "boxA": [0, 8, 64, 152],
+   "b": "scroll_4",
+   "boxB": [0, 8, 64, 152],
+   "expected": 18
+  },
+  {
+   "a": "scroll_0",
+   "boxA": [0, 8, 64, 152],
+   "b": "scroll_3",
+   "boxB": [0, 8, 64, 152],
+   "expected": 0
+  },
+  {
+   "a": "old_last",
+   "boxA": [0, 0, 64, 120],
+   "b": "scroll_1",
+   "boxB": [0, 8, 64, 152],
+   "expected": 100
+  },
+  {
+   "a": "texture_a",
+   "boxA": [0, 0, 64, 120],
+   "b": "texture_b",
+   "boxB": [0, 0, 64, 120],
+   "expected": 0
+  },
+  {
+   "a": "white_end",
+   "boxA": [0, 0, 64, 120],
+   "b": "white_start",
+   "boxB": [0, 0, 64, 120],
+   "expected": 0
+  },
+  {
+   "a": "scroll_0",
+   "boxA": [0, 8, 64, 152],
+   "b": "scroll_0",
+   "boxB": [0, 8, 64, 152],
+   "expected": 144
+  },
+  {
+   "a": "scroll_0",
+   "boxA": [0, 8, 64, 152],
+   "b": "page_a",
+   "boxB": [0, 8, 48, 152],
+   "expected": 0
+  }
+ ],
+ "slice": [
+  {
+   "name": "strip with gaps",
+   "pictures": ["strip"],
+   "pieces": [
+    [0, 0, 0, 64, 600]
+   ],
+   "expected": [
+    [
+     [0, 0, 0, 64, 158]
+    ],
+    [
+     [0, 0, 158, 64, 311]
+    ],
+    [
+     [0, 0, 311, 64, 469]
+    ],
+    [
+     [0, 0, 469, 64, 600]
+    ]
+   ]
+  },
+  {
+   "name": "dense strip",
+   "pictures": ["dense"],
+   "pieces": [
+    [0, 0, 0, 64, 400]
+   ],
+   "expected": [
+    [
+     [0, 0, 0, 64, 131]
+    ],
+    [
+     [0, 0, 131, 64, 263]
+    ],
+    [
+     [0, 0, 263, 64, 400]
+    ]
+   ]
+  },
+  {
+   "name": "short strip is one page",
+   "pictures": ["strip"],
+   "pieces": [
+    [0, 0, 0, 64, 150]
+   ],
+   "expected": [
+    [
+     [0, 0, 0, 64, 150]
+    ]
+   ]
+  },
+  {
+   "name": "two pieces",
+   "pictures": ["strip", "dense"],
+   "pieces": [
+    [0, 0, 0, 64, 300],
+    [1, 0, 0, 64, 200]
+   ],
+   "expected": [
+    [
+     [0, 0, 0, 64, 158]
+    ],
+    [
+     [0, 0, 158, 64, 299]
+    ],
+    [
+     [0, 0, 299, 64, 300],
+     [1, 0, 0, 64, 131]
+    ],
+    [
+     [1, 0, 131, 64, 200]
+    ]
+   ]
+  }
+ ],
+ "webtoon": [
+  {
+   "name": "five scrolling screenshots",
+   "pictures": ["scroll_0", "scroll_1", "scroll_2", "scroll_3", "scroll_4"],
+   "boxes": [
+    [0, 8, 64, 152],
+    [0, 8, 64, 152],
+    [0, 8, 64, 152],
+    [0, 8, 64, 152],
+    [0, 8, 64, 152]
+   ],
+   "expected": {
+    "overlaps": [0, 44, 34, 24, 18],
+    "pages": [
+     [
+      [0, 0, 8, 64, 152],
+      [1, 0, 52, 64, 66]
+     ],
+     [
+      [1, 0, 66, 64, 152],
+      [2, 0, 42, 64, 109]
+     ],
+     [
+      [2, 0, 109, 64, 152],
+      [3, 0, 32, 64, 147]
+     ],
+     [
+      [3, 0, 147, 64, 152],
+      [4, 0, 26, 64, 152]
+     ]
+    ]
+   }
+  },
+  {
+   "name": "added to a comic",
+   "pictures": ["scroll_1", "scroll_2", "scroll_3"],
+   "boxes": [
+    [0, 8, 64, 152],
+    [0, 8, 64, 152],
+    [0, 8, 64, 152]
+   ],
+   "previous": {
+    "picture": "old_last",
+    "box": [0, 0, 64, 120]
+   },
+   "expected": {
+    "overlaps": [100, 34, 24],
+    "pages": [
+     [
+      [0, 0, 108, 64, 152],
+      [1, 0, 42, 64, 120]
+     ],
+     [
+      [1, 0, 120, 64, 152],
+      [2, 0, 32, 64, 152]
+     ]
+    ]
+   }
+  },
+  {
+   "name": "width changes start a new strip",
+   "pictures": ["scroll_0", "scroll_1", "page_a"],
+   "boxes": [
+    [0, 8, 64, 152],
+    [0, 8, 64, 152],
+    [0, 36, 60, 124]
+   ],
+   "expected": {
+    "overlaps": [0, 44, 0],
+    "pages": [
+     [
+      [0, 0, 8, 64, 152],
+      [1, 0, 52, 64, 66]
+     ],
+     [
+      [1, 0, 66, 64, 152]
+     ],
+     [
+      [2, 0, 36, 60, 124]
+     ]
+    ]
+   }
+  }
+ ],
+ "suggest": [
+  {
+   "boxes": [
+    [0, 0, 100, 140],
+    [0, 0, 100, 150]
+   ],
+   "overlaps": [0, 0],
+   "expected": false
+  },
+  {
+   "boxes": [
+    [0, 0, 100, 140],
+    [0, 0, 100, 150],
+    [0, 0, 100, 150]
+   ],
+   "overlaps": [0, 30, 0],
+   "expected": true
+  },
+  {
+   "boxes": [
+    [0, 0, 100, 140],
+    [0, 0, 100, 150],
+    [0, 0, 100, 150]
+   ],
+   "overlaps": [0, 0, 0],
+   "expected": false
+  },
+  {
+   "boxes": [
+    [0, 0, 100, 200],
+    [0, 0, 100, 180]
+   ],
+   "overlaps": [0, 0],
+   "expected": true
+  },
+  {
+   "boxes": [
+    [0, 0, 100, 179]
+   ],
+   "overlaps": [0],
+   "expected": false
+  },
+  {
+   "boxes": [],
+   "overlaps": [],
+   "expected": false
+  }
+ ],
+ "defaultWebtoon": [
+  {
+   "sizes": [
+    [800, 12000],
+    [800, 3000],
+    [800, 900]
+   ],
+   "expected": true
+  },
+  {
+   "sizes": [
+    [800, 2000],
+    [800, 2001],
+    [800, 9000]
+   ],
+   "expected": true
+  },
+  {
+   "sizes": [
+    [800, 2001],
+    [800, 2001]
+   ],
+   "expected": true
+  },
+  {
+   "sizes": [],
+   "expected": false
+  },
+  {
+   "sizes": [
+    [0, 100],
+    [100, 300]
+   ],
+   "expected": false
+  }
+ ]
+}

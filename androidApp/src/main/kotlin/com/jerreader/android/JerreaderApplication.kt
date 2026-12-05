@@ -55,6 +55,17 @@ class AppGraph(application: Application, val database: JerreaderDatabase = Jerre
         repository,
         comicStates
     )
+    /** 截图成册 (2.6.0): which comics are made of screenshots, with their bands and page fingerprints. */
+    val screenshotComicRecords = com.jerreader.android.library.ScreenshotComicStore(application)
+    val screenshotComics = com.jerreader.android.library.ScreenshotComicService(
+        application,
+        publicationStore,
+        readium,
+        repository,
+        comicStates,
+        screenshotComicRecords,
+        comicRepair
+    )
     val bookService = LibraryBookService(
         publicationStore,
         repository,
@@ -63,6 +74,7 @@ class AppGraph(application: Application, val database: JerreaderDatabase = Jerre
             appSettings.updateChapterEnd(bookId, null)
             comicStates.remove(bookId)
             comicPageTranslations.removeBook(bookId)
+            screenshotComicRecords.remove(bookId)
         }
     )
     val learningRecords = LearningRecordRepository(database.learningDao())
