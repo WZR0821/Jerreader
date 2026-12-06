@@ -33,6 +33,23 @@ COOL_TIMEOUT = 300
 # user's request on 2026-11-12), but only up to COOL_TIMEOUT, then continue.
 COOL_LOAD_PER_CPU = 2.5
 QUEUE_TIMEOUT = 3600
+# Compile jobs inside the one running build (user decision, 2026-12-06). Until
+# then every build was pinned to one job, a limit that came from the load theory
+# of the watchdog crashes, which the 2026-11-13 analysis above ruled out: the
+# serial compile left this 4-core host at load 4-8 while each simulator boot took
+# it to 100-450 without incident. Builds themselves stay strictly one at a time.
+# JERREADER_BUILD_JOBS=1 restores the former fully serial compile.
+DEFAULT_BUILD_JOBS = "4"
+# A finished test run leaves its simulator booted this long for the next test
+# run on the same device (user decision, 2026-12-06): the 2026-12-05 logs show
+# every follow-up test run starting within four minutes of the last, and each
+# one spent about four minutes booting the device and waiting out the boot
+# surge. Any other run, or the expiry, shuts the device down.
+# JERREADER_SIMULATOR_KEEP_SECONDS=0 restores shutdown after every run.
+SIMULATOR_KEEP_SECONDS = 300
+# A lease this far past its expiry no longer proves the device is ours.
+SIMULATOR_KEEP_GRACE = 120
+UDID_PATTERN = re.compile(r"[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}")
 _DAEMON_LOG_STATES = {}
 # The process table is read with each executable's own name (ucomm), not its
 # path (comm): macOS ps cuts every column but the last to its width, which
@@ -328,17 +345,127 @@ def validation_lock(wait=False, timeout=QUEUE_TIMEOUT):
         os.close(fd)
 
 
+def simulator_lease_path():
+    # Beside the host lock: per user, outside the repository, gone after a reboot.
+    return Path(tempfile.gettempdir()) / ("jerreader-simulator-lease-%s.json" % os.getuid())
+
+
+def read_simulator_lease():
+    """The device a finished test run left booted, or None. Malformed means none."""
+    try:
+        data = json.loads(simulator_lease_path().read_text())
+        udid, expires, developer = data["udid"], data["expires"], data["developer"]
+        if (not isinstance(udid, str) or not UDID_PATTERN.fullmatch(udid) or isinstance(expires, bool)
+                or not isinstance(expires, (int, float)) or not isinstance(developer, str)
+                or not Path(developer).is_absolute()):
+            raise ValueError()
+        return dict(udid=udid.upper(), expires=float(expires), developer=developer)
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def write_simulator_lease(udid, expires, developer):
+    path = simulator_lease_path()
+    temporary = path.with_name(path.name + ".%s.tmp" % os.getpid())
+    fd = os.open(temporary, os.O_CREAT | os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w") as stream:
+        json.dump(dict(udid=udid, expires=expires, developer=developer), stream)
+    os.replace(temporary, path)
+
+
+def drop_simulator_lease():
+    try:
+        simulator_lease_path().unlink()
+    except FileNotFoundError:
+        pass
+
+
+def simulator_in_foreign_use(udid, processes):
+    """Another tool is driving this device: its xcodebuild or simctl names the UDID.
+
+    The kept device is then left alone and no longer counted as ours. Rows are
+    "pid pgid name args"; the caller's own process group is skipped.
+    """
+    own_group = str(os.getpgid(0))
+    for line in processes.splitlines():
+        fields = line.strip().split(None, 3)
+        if (len(fields) == 4 and fields[1] != own_group and fields[2] in ("xcodebuild", "simctl")
+                and udid.lower() in fields[3].lower()):
+            return True
+    return False
+
+
+def simulator_state(udid, env):
+    """Read one device's state with the Xcode that booted it; None when unreadable."""
+    try:
+        data = json.loads(read(["/usr/bin/xcrun", "simctl", "list", "devices", "-j"], env))
+        for group in data["devices"].values():
+            for device in group:
+                if str(device.get("udid", "")).upper() == udid:
+                    return device.get("state")
+    except (SafetyError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    return None
+
+
+def shut_down_kept_simulator(udid, developer):
+    """Shut down the leased device unless another tool has taken it over."""
+    if simulator_in_foreign_use(udid, read(["/bin/ps", "-axo", "pid=,pgid=,ucomm=,args="])):
+        say("the kept simulator is in use by another tool; leaving it booted and no longer tracking it: " + udid)
+        return
+    env = dict(os.environ, DEVELOPER_DIR=developer)
+    say("shutting down the simulator kept by the previous test run: " + udid)
+    result = subprocess.run(["/usr/bin/xcrun", "simctl", "shutdown", udid], env=env,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+    if result.returncode != 0 and simulator_state(udid, env) != "Shutdown":
+        raise SafetyError("could not shut down the simulator kept by the previous test run: " + udid)
+
+
+def reap_simulator(udid, expires):
+    """Detached helper: shut the kept device down at expiry unless a run took the lease.
+
+    Every run takes the lease under the host lock before anything else, so a
+    lease that is still this one after the lock is ours means nobody wants it.
+    """
+    def held():
+        lease = read_simulator_lease()
+        return lease if lease and lease["udid"] == udid and abs(lease["expires"] - expires) < 0.001 else None
+    while time.time() < expires:
+        time.sleep(max(0.01, min(POLL_SECONDS, expires - time.time())))
+        if not held():
+            return 0
+    while held():
+        try:
+            with validation_lock():
+                lease = held()
+                if lease:
+                    try:
+                        shut_down_kept_simulator(udid, lease["developer"])
+                    finally:
+                        # One attempt. A device that would not stop is no longer
+                        # tracked; the next run's preflight then names it and stops.
+                        drop_simulator_lease()
+            return 0
+        except (SafetyError, OSError, subprocess.SubprocessError):
+            # Usually the lock is busy: its owner takes the lease as it starts.
+            time.sleep(POLL_SECONDS)
+    return 0
+
+
 def options(argv, env):
     if len(argv) > 1 or (argv and argv[0] not in MODES):
         raise SafetyError("use exactly one mode: doctor | host-test | build | analyze | test | ui-test | android")
     mode = argv[0] if argv else "build"
     config = env.get("JERREADER_CONFIGURATION", "Debug")
-    jobs = env.get("JERREADER_BUILD_JOBS", "1")
-    if config not in ("Debug", "Release") or jobs != "1":
-        raise SafetyError("configuration must be Debug/Release; queued builds require exactly 1 job")
+    jobs = env.get("JERREADER_BUILD_JOBS", DEFAULT_BUILD_JOBS)
+    if config not in ("Debug", "Release") or not re.fullmatch(r"[1-8]", jobs):
+        raise SafetyError("configuration must be Debug/Release; build jobs must be 1 to 8")
     queue_timeout = env.get("JERREADER_QUEUE_TIMEOUT_SECONDS", str(QUEUE_TIMEOUT))
     if not queue_timeout.isdecimal() or not 1 <= int(queue_timeout) <= 43200:
         raise SafetyError("queue timeout must be 1 to 43200 seconds")
+    simulator_keep = env.get("JERREADER_SIMULATOR_KEEP_SECONDS", str(SIMULATOR_KEEP_SECONDS))
+    if not simulator_keep.isdecimal() or int(simulator_keep) > 1800:
+        raise SafetyError("simulator keep time must be 0 to 1800 seconds")
     # Off by default. Set only on a command explicitly authorized by the user;
     # never persist these exceptions in project settings or a shell profile.
     # JERREADER_SESSION_ALLOW_THERMAL_THROTTLING is obsolete and ignored:
@@ -384,7 +511,7 @@ def options(argv, env):
     if mode in ("test", "ui-test"):
         if env.get("JERREADER_ALLOW_SIMULATOR") != "1":
             raise SafetyError("simulator use requires explicit user approval and JERREADER_ALLOW_SIMULATOR=1")
-        match = re.fullmatch(r"platform=iOS Simulator,id=([0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12})", destination)
+        match = re.fullmatch(r"platform=iOS Simulator,id=(" + UDID_PATTERN.pattern + ")", destination)
         if not match:
             raise SafetyError("set exactly one simulator destination: platform=iOS Simulator,id=<UDID>")
         udid = match[1].upper()
@@ -404,7 +531,7 @@ def options(argv, env):
         raise SafetyError("test filters only apply to test/ui-test")
     return dict(mode=mode, config=config, jobs=jobs, filters=filters,
                 udid=udid, destination=destination, dry=env.get("JERREADER_DRY_RUN") == "1",
-                queue_timeout=int(queue_timeout), android_scope=android_scope, android_variant=android_variant, gradle_continue=gradle_continue == "1", android_release_smoke=release_smoke == "1",
+                queue_timeout=int(queue_timeout), simulator_keep=int(simulator_keep), android_scope=android_scope, android_variant=android_variant, gradle_continue=gradle_continue == "1", android_release_smoke=release_smoke == "1",
                 allow_high_load=load_exception == "1",
                 allow_external_activity=external_exception == "1")
 
@@ -415,12 +542,79 @@ class Supervisor:
         self.logdir = None
         self.sequence = 0
         self.owned_simulator = None
+        # kept_simulator: this run reuses the device the previous test run left
+        # booted. keepable: the device is in a state worth leaving to the next.
+        self.kept_simulator = False
+        self.keepable = False
+        self.left_booted = False
         self.latest = None
         self.next_inventory_check = 0
         self.owned_groups = set()
 
     def simctl(self, *args):
         return ["/usr/bin/xcrun", "simctl", *args]
+
+    def claim_kept_simulator(self):
+        """First step under the host lock: take over the device a test run left booted.
+
+        A test run for that device reuses it and skips boot and both settle
+        waits. Every other run shuts it down first, so builds, host tests and
+        Android work never run beside a simulator. A lease past its expiry and
+        grace is dropped untouched: that device is not provably ours any more,
+        and preflight treats it like any other active simulator.
+        """
+        lease = read_simulator_lease()
+        drop_simulator_lease()  # Taken: the detached reaper sees it gone and exits.
+        if lease is None or time.time() > lease["expires"] + SIMULATOR_KEEP_GRACE:
+            return
+        if self.opts["udid"] == lease["udid"]:
+            state = simulator_state(lease["udid"], self.env)
+            if state == "Booted":
+                self.owned_simulator = lease["udid"]
+                self.kept_simulator = self.keepable = True
+                say("reusing the simulator the previous test run left booted: " + lease["udid"])
+                return
+            if state == "Shutdown":
+                return
+        shut_down_kept_simulator(lease["udid"], lease["developer"])
+
+    def tests_started(self):
+        # A failed test leaves a working guest; a runner that never started one may not.
+        try:
+            log = self.logdir / ("%02d-%s.log" % (self.sequence, self.opts["mode"]))
+            return "Test Case '-[" in log.read_text(errors="replace")
+        except OSError:
+            return False
+
+    def release_simulator(self, keep):
+        """End of a run: leave this run's simulator to the next test run, or shut it down.
+
+        Kept only after a run that passed or failed in its own right (failing
+        tests, a compile error) on a device that booted completely. A safety
+        stop, an interrupt, an expired deadline or unsafe memory shuts it down.
+        """
+        if not self.owned_simulator:
+            return
+        seconds = self.opts["simulator_keep"]
+        if keep and seconds and self.keepable:
+            try:
+                if (self.latest and not unsafe(self.latest) and
+                        simulator_state(self.owned_simulator, self.env) == "Booted"):
+                    expires = time.time() + seconds
+                    write_simulator_lease(self.owned_simulator, expires, self.env["DEVELOPER_DIR"])
+                    subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "_reap-simulator",
+                                      self.owned_simulator, repr(expires)], cwd="/", env=self.env,
+                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                     stderr=subprocess.DEVNULL, start_new_session=True)
+                    say("simulator left booted for the next test run on it; any other run, or %s s without one, "
+                        "shuts it down: %s" % (seconds, self.owned_simulator))
+                    self.owned_simulator = None
+                    self.left_booted = True
+                    return
+            except (SafetyError, OSError, subprocess.SubprocessError, KeyError) as error:
+                drop_simulator_lease()
+                say("could not leave the simulator booted (%s); shutting it down" % error)
+        self.shutdown_owned()
 
     def devices(self):
         if self.developer is None:
@@ -469,7 +663,9 @@ class Supervisor:
         if self.opts["allow_external_activity"] and not self.opts["udid"]:
             return
         devices = self.devices()
-        booted = [d for d in devices if d["state"] != "Shutdown" and
+        # owned_simulator is set this early only for a device taken over from
+        # the previous test run (claim_kept_simulator).
+        booted = [d for d in devices if d["state"] != "Shutdown" and d["udid"].upper() != self.owned_simulator and
                   (not self.opts["allow_external_activity"] or d["udid"].upper() == self.opts["udid"])]
         if booted:
             raise SafetyError("a simulator is already active; shut down that specific device before validation: "
@@ -631,11 +827,26 @@ class Supervisor:
             % ("" if sample is None else " (load=%.2f)" % sample["load"]))
 
     def common(self):
-        return [str(self.developer / "usr/bin/xcodebuild"), "-project", str(ROOT / "Jerreader.xcodeproj"),
+        args = [str(self.developer / "usr/bin/xcodebuild"), "-project", str(ROOT / "Jerreader.xcodeproj"),
                 "-scheme", "Jerreader", "-configuration", self.opts["config"],
                 "-derivedDataPath", str(ROOT / ".build/SafeDerivedData"), "-jobs", self.opts["jobs"],
                 "CODE_SIGNING_ALLOWED=NO", "CODE_SIGNING_REQUIRED=NO", "COMPILER_INDEX_STORE_ENABLE=NO",
-                "SWIFT_ENABLE_BATCH_MODE=NO", "OTHER_SWIFT_FLAGS=$(inherited) -j1", "ONLY_ACTIVE_ARCH=YES"]
+                "ONLY_ACTIVE_ARCH=YES"]
+        if self.opts["jobs"] == "1":
+            # The former serial compile: one Swift file at a time, no batches.
+            args += ["SWIFT_ENABLE_BATCH_MODE=NO", "OTHER_SWIFT_FLAGS=$(inherited) -j1"]
+        return args
+
+    def gradle_arguments(self):
+        # One Gradle invocation, no resident daemon and no project-level
+        # parallelism, as before; --max-workers and the JVM's processor count
+        # follow the build jobs. The heap grows with them because lint, dexing
+        # and R8 then work side by side in this one JVM.
+        jobs = self.opts["jobs"]
+        jvm = ("-Xmx2g -Dfile.encoding=UTF-8 -XX:ActiveProcessorCount=1 -XX:ParallelGCThreads=1 -XX:ConcGCThreads=1"
+               if jobs == "1" else "-Xmx4g -Dfile.encoding=UTF-8 -XX:ActiveProcessorCount=" + jobs)
+        return ["--no-daemon", "--no-parallel", "--max-workers=" + jobs, "-Dorg.gradle.jvmargs=" + jvm,
+                "-Pkotlin.compiler.execution.strategy=in-process"]
 
     def test_arguments(self):
         return ["-parallel-testing-enabled", "NO", "-parallel-testing-worker-count", "1",
@@ -647,9 +858,7 @@ class Supervisor:
         if mode == "host-test":
             self.host_tests()
         elif mode == "android":
-            self.run("android", [str(ROOT / "gradlew"), "--no-daemon", "--no-parallel", "--max-workers=1",
-                "-Dorg.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8 -XX:ActiveProcessorCount=1 -XX:ParallelGCThreads=1 -XX:ConcGCThreads=1",
-                "-Pkotlin.compiler.execution.strategy=in-process"] +
+            self.run("android", [str(ROOT / "gradlew")] + self.gradle_arguments() +
                 (["--continue"] if self.opts["gradle_continue"] else []) + [
                 ":shared:testAndroidHostTest", ":androidApp:testDebugUnitTest",
                 ":androidApp:lintDebug", ":androidApp:assembleDebug", ":androidApp:assembleDebugAndroidTest"] +
@@ -661,20 +870,37 @@ class Supervisor:
         elif mode in ("build", "analyze"):
             self.run(mode, self.common() + ["-destination", "generic/platform=iOS", mode])
         else:
-            # Compile once while all simulators are shut down; run that build exactly once.
+            # Compile once, with no simulator running or only the idle one kept
+            # from the previous test run; run that build exactly once.
             args = self.common() + self.test_arguments()
             self.run("build-for-testing", args + ["-destination", self.opts["destination"], "build-for-testing"])
-            self.cooldown("before-simulator-boot")
-            self.preflight()  # Catch devices/foreign work started during compilation/cooldown.
-            self.owned_simulator = self.opts["udid"]
-            self.run("simulator-boot", self.simctl("boot", self.owned_simulator), timeout=120)
-            self.run("simulator-ready", self.simctl("bootstatus", self.owned_simulator, "-b"), timeout=180)
-            self.cooldown("before-test-execution")
-            self.run(mode, args + ["-destination", self.opts["destination"], "-destination-timeout", "30",
-                "-test-timeouts-enabled", "YES", "-default-test-execution-time-allowance", "120",
-                "-maximum-test-execution-time-allowance", "180",
-                "-collect-test-diagnostics", "never", "-resultBundlePath", str(self.logdir / (mode + ".xcresult")),
-                "test-without-building"], timeout=1800)
+            if self.kept_simulator and simulator_state(self.owned_simulator, self.env) != "Booted":
+                say("the kept simulator is no longer booted; starting it the usual way")
+                self.kept_simulator = False
+                self.owned_simulator = None
+            self.keepable = False
+            if self.kept_simulator:
+                # Nothing to boot and no boot surge to wait out. On a finished
+                # boot bootstatus returns at once; on a broken guest it fails
+                # this run, which then shuts the device down.
+                self.run("simulator-ready", self.simctl("bootstatus", self.owned_simulator), timeout=180)
+            else:
+                self.cooldown("before-simulator-boot")
+                self.preflight()  # Catch devices/foreign work started during compilation/cooldown.
+                self.owned_simulator = self.opts["udid"]
+                self.run("simulator-boot", self.simctl("boot", self.owned_simulator), timeout=120)
+                self.run("simulator-ready", self.simctl("bootstatus", self.owned_simulator, "-b"), timeout=180)
+                self.cooldown("before-test-execution")
+            self.keepable = True
+            try:
+                self.run(mode, args + ["-destination", self.opts["destination"], "-destination-timeout", "30",
+                    "-test-timeouts-enabled", "YES", "-default-test-execution-time-allowance", "120",
+                    "-maximum-test-execution-time-allowance", "180",
+                    "-collect-test-diagnostics", "never", "-resultBundlePath", str(self.logdir / (mode + ".xcresult")),
+                    "test-without-building"], timeout=1800)
+            except SafetyError:
+                self.keepable = self.tests_started()
+                raise
             report = json.loads(read(["/usr/bin/xcrun", "xcresulttool", "get", "test-results", "summary",
                                       "--path", str(self.logdir / (mode + ".xcresult")), "--compact"], self.env))
             (self.logdir / "test-summary.json").write_text(json.dumps(report, indent=2) + "\n")
@@ -757,7 +983,7 @@ class Supervisor:
         out.mkdir(parents=True, exist_ok=True)
         for name, sources, harness in suites:
             binary = out / name
-            self.run(name + "-compile", ["/usr/bin/xcrun", "--sdk", "macosx", "swiftc", "-j", "1",
+            self.run(name + "-compile", ["/usr/bin/xcrun", "--sdk", "macosx", "swiftc", "-j", self.opts["jobs"],
                 "-parse-as-library", "-sdk", sdk, "-target", os.uname().machine + "-apple-macosx13.0",
                 *sources, "scripts/" + harness + ".swift",
                 "-o", str(binary)], timeout=300)
@@ -782,6 +1008,14 @@ def main(argv):
     if argv in (["--help"], ["-h"], ["help"]):
         say("modes: doctor | host-test | build | analyze | test | ui-test | android; see docs/IOS_SAFE_TESTING.md")
         return 0
+    if argv[:1] == ["_reap-simulator"]:
+        # Internal: started detached by release_simulator, never by hand.
+        try:
+            if len(argv) != 3 or not UDID_PATTERN.fullmatch(argv[1]):
+                raise ValueError()
+            return reap_simulator(argv[1].upper(), float(argv[2]))
+        except ValueError:
+            return 2
     supervisor = None
     outcome = "safety-stopped"
     reason = None
@@ -811,9 +1045,14 @@ def main(argv):
         supervisor = Supervisor(opts, developer, env)
         if opts["mode"] == "doctor" or opts["dry"]:
             with validation_lock():
+                lease = read_simulator_lease()
+                if lease and time.time() <= lease["expires"] + SIMULATOR_KEEP_GRACE:
+                    # Report only; the next real run reuses it or shuts it down.
+                    supervisor.owned_simulator = lease["udid"]
+                    say("a simulator kept by the previous test run may still be booted: " + lease["udid"])
                 pending = supervisor.admission("doctor")
                 say(("would queue: " + pending if pending else "ready for serial execution") + ": " + json.dumps(supervisor.latest))
-                say("mode=" + opts["mode"] + "; jobs=1; no build or simulator was started")
+                say("mode=" + opts["mode"] + "; jobs=" + opts["jobs"] + "; no build or simulator was started")
                 if opts["dry"] and opts["mode"] in ("build", "analyze", "test", "ui-test"):
                     say("base command: " + shlex.join(supervisor.common()))
                 return 0
@@ -821,15 +1060,24 @@ def main(argv):
         logs.mkdir(parents=True, exist_ok=True)
         supervisor.logdir = Path(tempfile.mkdtemp(prefix=datetime.datetime.now().strftime("%Y%m%d-%H%M%S-"), dir=logs))
         with validation_lock(wait=True, timeout=opts["queue_timeout"]):
-            supervisor.wait_for_turn("preflight")
-            supervisor.preflight()
+            keep = False
             try:
+                supervisor.claim_kept_simulator()
+                supervisor.wait_for_turn("preflight")
+                supervisor.preflight()
                 supervisor.execute()
                 outcome = "passed"
+                keep = True
+            except PhaseFailure:
+                # Failing tests or a compile error: the next run is the fix, so
+                # a healthy device stays up for it.
+                keep = True
+                raise
             finally:
-                # Keep the host lock until child processes and our device are stopped.
+                # Keep the host lock until child processes are stopped and our
+                # device is shut down or handed to the next test run.
                 with finish_cleanup():
-                    supervisor.shutdown_owned()
+                    supervisor.release_simulator(keep)
         return 0
     except PhaseFailure as error:
         outcome = "phase-failed"
@@ -856,7 +1104,10 @@ def main(argv):
             summary = dict(mode=supervisor.opts["mode"], outcome=outcome,
                            reason=reason, last_health=supervisor.latest,
                            allow_high_load=supervisor.opts["allow_high_load"],
-                           allow_external_activity=supervisor.opts["allow_external_activity"])
+                           allow_external_activity=supervisor.opts["allow_external_activity"],
+                           jobs=supervisor.opts["jobs"],
+                           simulator_reused=supervisor.kept_simulator,
+                           simulator_left_booted=supervisor.left_booted)
             (supervisor.logdir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
             say("summary: " + str((supervisor.logdir / "summary.json").relative_to(ROOT)))
 

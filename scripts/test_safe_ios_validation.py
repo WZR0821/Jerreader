@@ -128,10 +128,21 @@ class SafetyPolicyTests(unittest.TestCase):
 
     def test_restrict_jobs_modes_and_extra_args(self):
         for args, env in [(["build", "test"], {}), (["clean"], {}),
-                          (["build"], {"JERREADER_BUILD_JOBS": "2"}), (["build"], {"JERREADER_BUILD_JOBS": "3"})]:
+                          (["build"], {"JERREADER_BUILD_JOBS": "0"}), (["build"], {"JERREADER_BUILD_JOBS": "9"}),
+                          (["build"], {"JERREADER_BUILD_JOBS": ""}), (["build"], {"JERREADER_BUILD_JOBS": "4 -quiet"}),
+                          (["build"], {"JERREADER_BUILD_JOBS": "04"})]:
             with self.assertRaises(guard.SafetyError):
                 guard.options(args, env)
-        self.assertEqual(guard.options(["build"], {})["jobs"], "1")
+        # 2026-12-06: four compile jobs inside the one running build; 1 is the serial fallback.
+        self.assertEqual(guard.options(["build"], {})["jobs"], "4")
+        self.assertEqual(guard.options(["build"], {"JERREADER_BUILD_JOBS": "1"})["jobs"], "1")
+
+    def test_simulator_keep_time_is_bounded(self):
+        for value in ("-1", "1801", "five", ""):
+            with self.assertRaises(guard.SafetyError):
+                guard.options(["build"], {"JERREADER_SIMULATOR_KEEP_SECONDS": value})
+        self.assertEqual(guard.options(["build"], {})["simulator_keep"], 300)
+        self.assertEqual(guard.options(["build"], {"JERREADER_SIMULATOR_KEEP_SECONDS": "0"})["simulator_keep"], 0)
 
     def test_queue_timeout_is_bounded(self):
         for value in ("0", "-1", "43201", "forever"):
@@ -369,14 +380,25 @@ class SupervisorTests(unittest.TestCase):
         finally:
             child.terminate(); child.wait(timeout=5)
 
-    def test_fixed_cache_serial_compiler_and_no_signing(self):
+    def test_fixed_cache_bounded_compiler_and_no_signing(self):
         supervisor = self.make_supervisor()
         args = supervisor.common()
-        self.assertEqual(args[args.index("-jobs") + 1], "1")
+        self.assertEqual(args[args.index("-jobs") + 1], "4")
         self.assertEqual(args[args.index("-derivedDataPath") + 1], str(guard.ROOT / ".build/SafeDerivedData"))
         self.assertIn("CODE_SIGNING_ALLOWED=NO", args)
-        self.assertIn("OTHER_SWIFT_FLAGS=$(inherited) -j1", args)
+        self.assertFalse([a for a in args if "BATCH_MODE" in a or "OTHER_SWIFT_FLAGS" in a])
         self.assertIn("-only-testing:JerreaderTests", supervisor.test_arguments())
+
+    def test_one_job_restores_the_serial_compile(self):
+        supervisor = guard.Supervisor(test_options(JERREADER_BUILD_JOBS="1"), Path("/fixture/Xcode/Contents/Developer"), {})
+        args = supervisor.common()
+        self.assertEqual(args[args.index("-jobs") + 1], "1")
+        self.assertIn("SWIFT_ENABLE_BATCH_MODE=NO", args)
+        self.assertIn("OTHER_SWIFT_FLAGS=$(inherited) -j1", args)
+        gradle = supervisor.gradle_arguments()
+        self.assertIn("--max-workers=1", gradle)
+        self.assertIn("-Dorg.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8 -XX:ActiveProcessorCount=1 "
+                      "-XX:ParallelGCThreads=1 -XX:ConcGCThreads=1", gradle)
 
     def test_admission_ignores_load_and_throttling_with_other_guards_intact(self):
         # 2026-11-13: the 150 queue threshold and the thermal stop were removed.
@@ -478,14 +500,17 @@ class SupervisorTests(unittest.TestCase):
             self.assertIsNone(supervisor.admission("fixture"))
             self.assertTrue(supervisor.check("fixture", group=123)["throttled"])
 
-    def test_android_uses_serial_single_use_gradle_and_shared_supervisor(self):
+    def test_android_uses_one_single_use_gradle_and_shared_supervisor(self):
         supervisor = self.make_supervisor("android")
         with patch.object(supervisor, "run") as run:
             supervisor.execute()
         run.assert_called_once()
         command = run.call_args.args[1]
-        for value in ("--no-daemon", "--no-parallel", "--max-workers=1", "-Pkotlin.compiler.execution.strategy=in-process"):
+        for value in ("--no-daemon", "--no-parallel", "--max-workers=4", "-Pkotlin.compiler.execution.strategy=in-process",
+                      "-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8 -XX:ActiveProcessorCount=4"):
             self.assertIn(value, command)
+        self.assertNotIn("--daemon", command)
+        self.assertNotIn("--parallel", command)
 
     def test_release_package_stays_in_one_serial_gradle_invocation(self):
         supervisor = self.make_supervisor("android")
@@ -494,7 +519,7 @@ class SupervisorTests(unittest.TestCase):
             supervisor.execute()
         run.assert_called_once()
         command = run.call_args.args[1]
-        for value in ("--no-daemon", "--no-parallel", "--max-workers=1",
+        for value in ("--no-daemon", "--no-parallel", "--max-workers=4",
                       ":androidApp:testDebugUnitTest", ":androidApp:assembleDebugAndroidTest",
                       ":androidApp:lintRelease", ":androidApp:assembleRelease"):
             self.assertIn(value, command)
@@ -558,6 +583,76 @@ class SupervisorTests(unittest.TestCase):
              patch.object(supervisor, "devices", return_value=[dict(udid=UDID, state="Shutdown")]):
             supervisor.shutdown_owned()
         self.assertIsNone(supervisor.owned_simulator)
+
+    def test_kept_device_skips_boot_and_both_settle_waits(self):
+        supervisor = self.make_supervisor("ui-test")
+        supervisor.logdir = Path("/fixture/logs")
+        supervisor.owned_simulator, supervisor.kept_simulator, supervisor.keepable = UDID, True, True
+        events = []
+        with patch.object(supervisor, "run", side_effect=lambda phase, command, **kw: events.append((phase, command))), \
+             patch.object(supervisor, "cooldown") as cooldown, patch.object(supervisor, "preflight") as preflight, \
+             patch.object(guard, "simulator_state", return_value="Booted"), \
+             patch.object(guard, "read", return_value=json.dumps(dict(totalTestCount=1, passedTests=1, failedTests=0, skippedTests=0))), \
+             patch.object(Path, "write_text"):
+            supervisor.execute()
+        self.assertEqual([e[0] for e in events], ["build-for-testing", "simulator-ready", "ui-test"])
+        self.assertEqual(events[1][1], ["/usr/bin/xcrun", "simctl", "bootstatus", UDID])
+        cooldown.assert_not_called()
+        preflight.assert_not_called()
+        self.assertTrue(supervisor.keepable)
+
+    def test_kept_device_that_went_away_is_booted_the_usual_way(self):
+        supervisor = self.make_supervisor()
+        supervisor.logdir = Path("/fixture/logs")
+        supervisor.owned_simulator, supervisor.kept_simulator, supervisor.keepable = UDID, True, True
+        events = []
+        with patch.object(supervisor, "run", side_effect=lambda phase, command, **kw: events.append(phase)), \
+             patch.object(supervisor, "cooldown", side_effect=events.append), \
+             patch.object(supervisor, "preflight", side_effect=lambda: events.append("recheck")), \
+             patch.object(guard, "simulator_state", return_value="Shutdown"), \
+             patch.object(guard, "read", return_value=json.dumps(dict(totalTestCount=1, passedTests=1, failedTests=0, skippedTests=0))), \
+             patch.object(Path, "write_text"):
+            supervisor.execute()
+        self.assertEqual(events, ["build-for-testing", "before-simulator-boot", "recheck", "simulator-boot",
+                                  "simulator-ready", "before-test-execution", "test"])
+        self.assertFalse(supervisor.kept_simulator)
+
+    def test_broken_kept_device_and_unstarted_runner_are_not_kept(self):
+        supervisor = self.make_supervisor()
+        supervisor.owned_simulator, supervisor.kept_simulator, supervisor.keepable = UDID, True, True
+        def run(phase, command, **kw):
+            if phase == "simulator-ready":
+                raise guard.PhaseFailure("bootstatus failed")
+        with patch.object(supervisor, "run", side_effect=run), patch.object(guard, "simulator_state", return_value="Booted"):
+            with self.assertRaises(guard.PhaseFailure):
+                supervisor.execute()
+        self.assertFalse(supervisor.keepable)
+        with tempfile.TemporaryDirectory() as directory:
+            for text, started in (("Testing started\nRunner crashed", False),
+                                  ("Test Case '-[JerreaderTests.A testB]' failed (1.0 seconds).", True)):
+                supervisor = self.make_supervisor()
+                supervisor.logdir = Path(directory)
+                def run(phase, command, **kw):
+                    if phase == "test":
+                        supervisor.sequence = 4
+                        (Path(directory) / "04-test.log").write_text(text)
+                        raise guard.PhaseFailure("tests failed")
+                with patch.object(supervisor, "run", side_effect=run), patch.object(supervisor, "cooldown"), \
+                     patch.object(supervisor, "preflight"):
+                    with self.assertRaises(guard.PhaseFailure):
+                        supervisor.execute()
+                self.assertEqual(supervisor.keepable, started)
+
+    def test_preflight_accepts_only_the_claimed_kept_device(self):
+        other = "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA"
+        supervisor = self.make_supervisor()
+        supervisor.owned_simulator = UDID
+        with patch.object(supervisor, "check"), patch.object(supervisor, "devices", return_value=[dict(udid=UDID, state="Booted")]):
+            supervisor.preflight()
+        with patch.object(supervisor, "check"), \
+             patch.object(supervisor, "devices", return_value=[dict(udid=UDID, state="Booted"), dict(udid=other, state="Booted")]):
+            with self.assertRaises(guard.SafetyError):
+                supervisor.preflight()
 
     def test_ui_mode_only_runs_ui_tests(self):
         supervisor = self.make_supervisor("ui-test")
@@ -629,6 +724,326 @@ class SupervisorTests(unittest.TestCase):
                 if unrelated.poll() is None:
                     os.killpg(unrelated.pid, signal.SIGTERM)
                     unrelated.wait(timeout=5)
+
+
+class KeptSimulatorTests(unittest.TestCase):
+    """2026-12-06: a test run leaves its device booted for the next test run on it."""
+    DEVELOPER = "/fixture/Xcode/Contents/Developer"
+
+    def make_supervisor(self, mode="test", **extra):
+        return guard.Supervisor(test_options(mode, **extra) if mode in ("test", "ui-test") else guard.options([mode], extra),
+                                Path(self.DEVELOPER), {"DEVELOPER_DIR": self.DEVELOPER})
+
+    @contextlib.contextmanager
+    def tempdir(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(guard.tempfile, "gettempdir", return_value=directory):
+            yield Path(directory)
+
+    def test_lease_round_trip_and_malformed_files_mean_no_lease(self):
+        with self.tempdir():
+            self.assertIsNone(guard.read_simulator_lease())
+            guard.write_simulator_lease(UDID, 1234.5, self.DEVELOPER)
+            self.assertEqual(guard.read_simulator_lease(), dict(udid=UDID, expires=1234.5, developer=self.DEVELOPER))
+            self.assertEqual(guard.simulator_lease_path().stat().st_mode & 0o777, 0o600)
+            for text in ("", "[]", json.dumps(dict(udid=UDID, expires=1, developer="relative")),
+                         json.dumps(dict(udid="all", expires=1, developer=self.DEVELOPER)),
+                         json.dumps(dict(udid=UDID, expires="soon", developer=self.DEVELOPER)),
+                         json.dumps(dict(udid=UDID, expires=True, developer=self.DEVELOPER)),
+                         json.dumps(dict(udid=UDID + " booted", expires=1, developer=self.DEVELOPER))):
+                guard.simulator_lease_path().write_text(text)
+                self.assertIsNone(guard.read_simulator_lease())
+            guard.drop_simulator_lease()
+            guard.drop_simulator_lease()
+            self.assertFalse(guard.simulator_lease_path().exists())
+
+    def test_test_run_reuses_its_booted_kept_device(self):
+        with self.tempdir():
+            guard.write_simulator_lease(UDID, time.time() + 100, self.DEVELOPER)
+            supervisor = self.make_supervisor("ui-test")
+            with patch.object(guard, "simulator_state", return_value="Booted"), \
+                 patch.object(guard, "shut_down_kept_simulator") as shutdown:
+                supervisor.claim_kept_simulator()
+            shutdown.assert_not_called()
+            self.assertEqual(supervisor.owned_simulator, UDID)
+            self.assertTrue(supervisor.kept_simulator and supervisor.keepable)
+            self.assertIsNone(guard.read_simulator_lease())
+
+    def test_other_runs_shut_the_kept_device_down_first(self):
+        other = "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA"
+        for mode, extra in (("build", {}), ("host-test", {}), ("android", {}),
+                            ("test", dict(JERREADER_SIMULATOR_DESTINATION="platform=iOS Simulator,id=" + other))):
+            with self.tempdir():
+                guard.write_simulator_lease(UDID, time.time() + 100, self.DEVELOPER)
+                supervisor = self.make_supervisor(mode, **extra)
+                with patch.object(guard, "simulator_state", return_value="Booted"), \
+                     patch.object(guard, "shut_down_kept_simulator") as shutdown:
+                    supervisor.claim_kept_simulator()
+                shutdown.assert_called_once_with(UDID, self.DEVELOPER)
+                self.assertIsNone(supervisor.owned_simulator)
+                self.assertFalse(supervisor.kept_simulator)
+                self.assertIsNone(guard.read_simulator_lease())
+
+    def test_stale_or_absent_lease_claims_nothing(self):
+        with self.tempdir():
+            for expires in (None, time.time() - guard.SIMULATOR_KEEP_GRACE - 5):
+                if expires:
+                    guard.write_simulator_lease(UDID, expires, self.DEVELOPER)
+                supervisor = self.make_supervisor()
+                with patch.object(guard, "simulator_state") as state, patch.object(guard, "shut_down_kept_simulator") as shutdown:
+                    supervisor.claim_kept_simulator()
+                state.assert_not_called()
+                shutdown.assert_not_called()
+                self.assertIsNone(supervisor.owned_simulator)
+                self.assertIsNone(guard.read_simulator_lease())
+
+    def test_kept_device_found_shut_down_or_half_booted(self):
+        with self.tempdir():
+            for state, stops in (("Shutdown", False), ("Booting", True), (None, True)):
+                guard.write_simulator_lease(UDID, time.time() + 100, self.DEVELOPER)
+                supervisor = self.make_supervisor()
+                with patch.object(guard, "simulator_state", return_value=state), \
+                     patch.object(guard, "shut_down_kept_simulator") as shutdown:
+                    supervisor.claim_kept_simulator()
+                self.assertEqual(shutdown.called, stops)
+                self.assertIsNone(supervisor.owned_simulator)
+
+    def test_device_another_tool_is_driving_is_left_alone(self):
+        table = "\n".join(["10 10 Python /x/safe_ios_validation.py _reap-simulator " + UDID + " 1.0",
+                           "20 20 xcodebuild /X/usr/bin/xcodebuild test-without-building -destination platform=iOS Simulator,id=" + UDID.lower(),
+                           "30 30 simctl /X/usr/bin/simctl bootstatus AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA"])
+        with patch.object(guard.os, "getpgid", return_value=99):
+            self.assertTrue(guard.simulator_in_foreign_use(UDID, table))
+            self.assertFalse(guard.simulator_in_foreign_use(UDID, "\n".join(table.splitlines()[::2])))
+        with patch.object(guard.os, "getpgid", return_value=20):
+            self.assertFalse(guard.simulator_in_foreign_use(UDID, table))
+        with patch.object(guard.os, "getpgid", return_value=99), patch.object(guard, "read", return_value=table), \
+             patch.object(guard.subprocess, "run") as run:
+            guard.shut_down_kept_simulator(UDID, self.DEVELOPER)
+        run.assert_not_called()
+
+    def test_shutdown_of_kept_device_targets_one_udid_with_its_own_xcode(self):
+        with patch.object(guard, "read", return_value=""), \
+             patch.object(guard.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
+            guard.shut_down_kept_simulator(UDID, self.DEVELOPER)
+        self.assertEqual(run.call_args.args[0], ["/usr/bin/xcrun", "simctl", "shutdown", UDID])
+        self.assertEqual(run.call_args.kwargs["env"]["DEVELOPER_DIR"], self.DEVELOPER)
+        with patch.object(guard, "read", return_value=""), \
+             patch.object(guard.subprocess, "run", return_value=subprocess.CompletedProcess([], 149)), \
+             patch.object(guard, "simulator_state", return_value="Shutdown"):
+            guard.shut_down_kept_simulator(UDID, self.DEVELOPER)
+        with patch.object(guard, "read", return_value=""), \
+             patch.object(guard.subprocess, "run", return_value=subprocess.CompletedProcess([], 1)), \
+             patch.object(guard, "simulator_state", return_value="Booted"):
+            with self.assertRaises(guard.SafetyError):
+                guard.shut_down_kept_simulator(UDID, self.DEVELOPER)
+
+    def test_release_keeps_a_healthy_device_and_starts_one_detached_reaper(self):
+        with self.tempdir():
+            supervisor = self.make_supervisor("ui-test")
+            supervisor.owned_simulator, supervisor.keepable, supervisor.latest = UDID, True, good_sample()
+            before = time.time()
+            with patch.object(guard, "simulator_state", return_value="Booted"), \
+                 patch.object(guard.subprocess, "Popen") as popen, patch.object(supervisor, "shutdown_owned") as shutdown:
+                supervisor.release_simulator(True)
+            shutdown.assert_not_called()
+            lease = guard.read_simulator_lease()
+            self.assertEqual((lease["udid"], lease["developer"]), (UDID, self.DEVELOPER))
+            self.assertTrue(before + 299 <= lease["expires"] <= time.time() + 301)
+            command = popen.call_args.args[0]
+            self.assertEqual(command[2:4], ["_reap-simulator", UDID])
+            self.assertEqual(float(command[4]), lease["expires"])
+            self.assertTrue(popen.call_args.kwargs["start_new_session"])
+            for stream in ("stdin", "stdout", "stderr"):
+                self.assertEqual(popen.call_args.kwargs[stream], subprocess.DEVNULL)
+            self.assertIsNone(supervisor.owned_simulator)
+            self.assertTrue(supervisor.left_booted)
+
+    def test_release_shuts_down_whenever_keeping_is_not_clearly_safe(self):
+        cases = [dict(keep=False), dict(keepable=False), dict(seconds="0"), dict(state="Shutdown"), dict(state=None),
+                 dict(latest=dict(good_sample(), memory_free=10)), dict(latest=None)]
+        for case in cases:
+            with self.tempdir():
+                supervisor = self.make_supervisor("test", JERREADER_SIMULATOR_KEEP_SECONDS=case.get("seconds", "300"))
+                supervisor.owned_simulator, supervisor.keepable = UDID, case.get("keepable", True)
+                supervisor.latest = case.get("latest", good_sample())
+                with patch.object(guard, "simulator_state", return_value=case.get("state", "Booted")), \
+                     patch.object(guard.subprocess, "Popen") as popen, \
+                     patch.object(guard.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
+                    supervisor.release_simulator(case.get("keep", True))
+                popen.assert_not_called()
+                self.assertEqual(run.call_args.args[0], ["/usr/bin/xcrun", "simctl", "shutdown", UDID], case)
+                self.assertIsNone(guard.read_simulator_lease())
+                self.assertFalse(supervisor.left_booted)
+
+    def test_release_falls_back_to_shutdown_when_the_reaper_cannot_start(self):
+        with self.tempdir():
+            supervisor = self.make_supervisor()
+            supervisor.owned_simulator, supervisor.keepable, supervisor.latest = UDID, True, good_sample()
+            with patch.object(guard, "simulator_state", return_value="Booted"), \
+                 patch.object(guard.subprocess, "Popen", side_effect=OSError("no fork")), \
+                 patch.object(guard.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
+                supervisor.release_simulator(True)
+            self.assertEqual(run.call_args.args[0], ["/usr/bin/xcrun", "simctl", "shutdown", UDID])
+            self.assertIsNone(guard.read_simulator_lease())
+
+    def test_real_reaper_started_under_the_host_lock_does_not_hold_it(self):
+        # flock belongs to the open file: a helper that inherited the descriptor
+        # would keep the host locked for its whole wait and stall every later run.
+        with self.tempdir():
+            supervisor = self.make_supervisor()
+            supervisor.owned_simulator, supervisor.keepable, supervisor.latest = UDID, True, good_sample()
+            started = []
+            real = subprocess.Popen
+            def spawn(*args, **kwargs):
+                started.append(real(*args, **kwargs))
+                return started[-1]
+            try:
+                with guard.validation_lock():
+                    with patch.object(guard, "simulator_state", return_value="Booted"), \
+                         patch.object(guard.subprocess, "Popen", side_effect=spawn):
+                        supervisor.release_simulator(True)
+                self.assertEqual(len(started), 1)
+                self.assertIsNone(started[0].poll(), "the helper should still be waiting")
+                with guard.validation_lock():
+                    pass
+                self.assertNotEqual(os.getpgid(started[0].pid), os.getpgid(0))
+            finally:
+                for child in started:
+                    if child.poll() is None:
+                        child.kill()
+                    child.wait(timeout=5)
+
+    def test_release_without_a_device_does_nothing(self):
+        supervisor = self.make_supervisor("build")
+        with patch.object(guard.subprocess, "run") as run, patch.object(guard.subprocess, "Popen") as popen:
+            supervisor.release_simulator(True)
+        run.assert_not_called()
+        popen.assert_not_called()
+
+    def test_reaper_shuts_down_only_an_unclaimed_expired_lease(self):
+        with self.tempdir(), patch.object(guard, "POLL_SECONDS", 0.01):
+            expires = time.time() + 0.05
+            guard.write_simulator_lease(UDID, expires, self.DEVELOPER)
+            with patch.object(guard, "shut_down_kept_simulator") as shutdown:
+                self.assertEqual(guard.reap_simulator(UDID, expires), 0)
+            shutdown.assert_called_once_with(UDID, self.DEVELOPER)
+            self.assertIsNone(guard.read_simulator_lease())
+            self.assertGreaterEqual(time.time(), expires)
+            # Claimed (file gone) or renewed (new expiry) while it slept: not this reaper's device any more.
+            for renewed in (False, True):
+                expires = time.time() + 0.05
+                if renewed:
+                    guard.write_simulator_lease(UDID, expires + 300, self.DEVELOPER)
+                with patch.object(guard, "shut_down_kept_simulator") as shutdown:
+                    self.assertEqual(guard.reap_simulator(UDID, expires), 0)
+                shutdown.assert_not_called()
+                self.assertEqual(guard.read_simulator_lease() is not None, renewed)
+
+    def test_reaper_waits_for_a_running_job_which_then_takes_the_lease(self):
+        with self.tempdir(), patch.object(guard, "POLL_SECONDS", 0.01):
+            expires = time.time() - 1
+            guard.write_simulator_lease(UDID, expires, self.DEVELOPER)
+            naps = []
+            def nap(seconds):
+                naps.append(seconds)
+                if len(naps) == 3:
+                    guard.drop_simulator_lease()  # the lock owner claims it
+            with guard.validation_lock(), patch.object(guard.time, "sleep", side_effect=nap), \
+                 patch.object(guard, "shut_down_kept_simulator") as shutdown:
+                self.assertEqual(guard.reap_simulator(UDID, expires), 0)
+            shutdown.assert_not_called()
+            self.assertEqual(len(naps), 3)
+
+    def test_reaper_drops_the_lease_even_when_shutdown_fails(self):
+        with self.tempdir(), patch.object(guard, "POLL_SECONDS", 0.01):
+            expires = time.time() - 1
+            guard.write_simulator_lease(UDID, expires, self.DEVELOPER)
+            with patch.object(guard, "shut_down_kept_simulator", side_effect=guard.SafetyError("stuck")) as shutdown:
+                self.assertEqual(guard.reap_simulator(UDID, expires), 0)
+            shutdown.assert_called_once()
+            self.assertIsNone(guard.read_simulator_lease())
+
+    def test_reaper_entry_rejects_anything_but_a_udid_and_a_time(self):
+        for argv in (["_reap-simulator"], ["_reap-simulator", "all", "1"], ["_reap-simulator", UDID, "soon"],
+                     ["_reap-simulator", UDID, "1", "extra"]):
+            with patch.object(guard, "reap_simulator") as reap:
+                self.assertEqual(guard.main(argv), 2)
+            reap.assert_not_called()
+        with patch.object(guard, "reap_simulator", return_value=0) as reap:
+            self.assertEqual(guard.main(["_reap-simulator", UDID.lower(), "12.5"]), 0)
+        reap.assert_called_once_with(UDID, 12.5)
+
+    def test_real_detached_reaper_outlives_its_parent_and_ends_once_the_lease_is_taken(self):
+        with self.tempdir() as directory:
+            expires = time.time() + 60
+            guard.write_simulator_lease(UDID, expires, self.DEVELOPER)
+            source = ("import sys; sys.path.insert(0,sys.argv[1]); import safe_ios_validation as g; "
+                      "g.tempfile.gettempdir=lambda:sys.argv[2]; g.POLL_SECONDS=0.05; "
+                      "sys.exit(g.reap_simulator(sys.argv[3], float(sys.argv[4])))")
+            child = subprocess.Popen([sys.executable, "-c", source, str(guard.ROOT / "scripts"), str(directory), UDID,
+                                      repr(expires)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                     stderr=subprocess.DEVNULL, start_new_session=True)
+            try:
+                time.sleep(0.3)
+                self.assertIsNone(child.poll())
+                guard.drop_simulator_lease()
+                self.assertEqual(child.wait(timeout=5), 0)
+            finally:
+                if child.poll() is None:
+                    child.kill(); child.wait(timeout=5)
+
+
+class MainFlowTests(unittest.TestCase):
+    """The whole entry point with the supervisor's phases replaced; never the real host lock."""
+
+    def run_main(self, root, directory, env, execute=None, claim=None):
+        order = []
+        def claimed():
+            order.append("claim")
+            if claim:
+                raise claim
+        with patch.object(guard, "ROOT", root), patch.dict(os.environ, env, clear=True), \
+             patch.object(guard.tempfile, "gettempdir", return_value=directory), \
+             patch.object(guard, "read", return_value=""), \
+             patch.object(guard.Supervisor, "claim_kept_simulator", side_effect=claimed), \
+             patch.object(guard.Supervisor, "wait_for_turn", side_effect=lambda phase: order.append("queue")), \
+             patch.object(guard.Supervisor, "preflight", side_effect=lambda: order.append("preflight")), \
+             patch.object(guard.Supervisor, "execute", side_effect=lambda: order.append("execute") or (execute and (_ for _ in ()).throw(execute))), \
+             patch.object(guard.Supervisor, "release_simulator", side_effect=lambda keep: order.append(("release", keep))):
+            code = guard.main(["ui-test"])
+        newest = max((root / ".build/SafeValidationLogs").iterdir(), key=lambda p: p.stat().st_mtime_ns)
+        return code, order, json.loads((newest / "summary.json").read_text())
+
+    def test_device_is_kept_after_a_pass_or_a_phase_failure_and_never_after_a_stop(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve() / "repo"
+            (root / "Jerreader.xcodeproj").mkdir(parents=True)
+            (root / "Jerreader.xcodeproj/project.pbxproj").write_text("{}")
+            developer = root / "Xcode/Contents/Developer"
+            (developer / "usr/bin").mkdir(parents=True)
+            (developer / "Platforms/iPhoneOS.platform").mkdir(parents=True)
+            (developer / "usr/bin/xcodebuild").write_text("#!/bin/sh\n")
+            (developer / "usr/bin/xcodebuild").chmod(0o755)
+            env = dict(JERREADER_ALLOW_SIMULATOR="1", DEVELOPER_DIR=str(developer),
+                       JERREADER_SIMULATOR_DESTINATION="platform=iOS Simulator,id=" + UDID)
+            previous = Path.cwd()
+            os.chdir(root)
+            try:
+                full = ["claim", "queue", "preflight", "execute"]
+                for execute, code, outcome, keep in ((None, 0, "passed", True),
+                                                     (guard.PhaseFailure("tests failed"), 1, "phase-failed", True),
+                                                     (guard.SafetyError("deadline"), 1, "safety-stopped", False),
+                                                     (guard.QueueTimeout("queue"), 2, "queue-timeout", False),
+                                                     (KeyboardInterrupt(), 130, "interrupted", False)):
+                    result, order, summary = self.run_main(root, directory, env, execute=execute)
+                    self.assertEqual((result, order, summary["outcome"]), (code, full + [("release", keep)], outcome))
+                    self.assertEqual((summary["jobs"], summary["simulator_reused"], summary["simulator_left_booted"]),
+                                     ("4", False, False))
+                # A kept device that cannot be taken over stops the run before anything is launched.
+                result, order, summary = self.run_main(root, directory, env, claim=guard.SafetyError("stuck device"))
+                self.assertEqual((result, order, summary["outcome"]), (1, ["claim", ("release", False)], "safety-stopped"))
+            finally:
+                os.chdir(previous)
 
 
 class AndroidDeviceSafetyTests(unittest.TestCase):

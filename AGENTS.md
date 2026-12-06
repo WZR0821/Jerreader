@@ -26,15 +26,18 @@
 - 这台 Mac 已多次在密集构建和模拟器运行期间触发 Intel 显示驱动的 `WindowServer` watchdog，并导致整个用户会话回到登录界面。这是 P0 级开发环境风险。
 - 工程的 Debug 配置自 2.5.0 起用 `SWIFT_OPTIMIZATION_LEVEL = -O`（仍带 `DEBUG` 条件和可测试性）：漫画整页识字、擦字这类逐像素计算在 `-Onone` 下慢约 270 倍（同一页 59 秒对 0.22 秒），模拟器界面测试会超时。不要改回 `-Onone`；要单步调试时临时在本机改，别提交。
 - 任何代理都不得直接调用 `xcodebuild`。iOS 构建和测试必须从仓库根目录通过 `scripts/safe_xcodebuild.sh` 执行。
-- 默认使用 `scripts/safe_xcodebuild.sh doctor` 预检、`host-test` 运行纯 Swift 离线逻辑回归；iOS 构建使用 `build` 或 `analyze`，generic iOS device、禁用签名、固定 1 个构建 job，不启动 Simulator。主机回归不能替代 iOS XCTest/UI 或书籍不可变正式验收。
+- 默认使用 `scripts/safe_xcodebuild.sh doctor` 预检、`host-test` 运行纯 Swift 离线逻辑回归；iOS 构建使用 `build` 或 `analyze`，generic iOS device、禁用签名、默认 4 个编译 job，不启动 Simulator。主机回归不能替代 iOS XCTest/UI 或书籍不可变正式验收。
 - 每个验证阶段只允许一次构建尝试。失败后先阅读并定位错误；不得对同一命令自动重试、循环构建或通过更换 DerivedData 连续重跑。
 - 只有用户在当前任务中明确同意模拟器/UI 验收后，才允许运行模拟器。当前改动无法用 generic build 验收时，代理必须先说明原因并征得用户同意。执行前必须告知用户，并显式设置 `JERREADER_ALLOW_SIMULATOR=1` 和唯一的 `JERREADER_SIMULATOR_DESTINATION`。
 - 模拟器单元测试使用 `scripts/safe_xcodebuild.sh test`，默认排除 UI 测试、禁用并行测试且最多一个 destination。UI 测试只能通过 `scripts/safe_xcodebuild.sh ui-test` 单独运行。不得为了构建或单元测试主动打开 Simulator GUI。
 - 任何 iOS 构建开始前必须验证当前仓库和 `Jerreader.xcodeproj/project.pbxproj`；目标文件不存在、Xcode Developer 目录无效或监测数据缺失时停止。启动前已有构建或内存暂不足时进入等待队列，不抢占其他项目。
 - 用户于 2026-11-13 决定：**系统负载和温控降频只记录，不排队、不中止**，取代 2026-10-05 的 150 排队门槛和此前的温控中止。依据：两次有记录的 watchdog 崩溃都不在 CPU 吃满时发生（一次机器空闲），负载 200 以上的测试反而正常跑完，见 `docs/IOS_SAFE_TESTING.md`。内存、磁盘、阶段时限、显示异常和实际构建失败保护仍生效。模拟器阶段间的稳定等待（连续 30 秒负载不超过每逻辑核心 2.5，本机 20）最多 5 分钟，等不到就继续；明确授权要求不变。代理不得在入口之外另加“负载超过某值就停”的守护。
+- 用户于 2026-12-06 决定：**一次构建内部并行编译；测试跑完后模拟器保留 5 分钟**。依据：12-05 一天的构建和测试合计约 14.7 小时，串行编译时负载只有 4–8，而每次模拟器开机都到 100–450 且没有出过事；同一天模拟器开机前后的等待合计 156 分钟，而相邻两轮测试的间隔全部不到 4 分钟。细节见 `docs/IOS_SAFE_TESTING.md`。
+  - iOS 默认 `-jobs 4` 并恢复 Swift 批量编译；Android 默认 `--max-workers=4`、JVM 按 4 核、堆 4g。`JERREADER_BUILD_JOBS` 可设 1–8，设 1 退回原来的串行编译。构建之间仍然一次一个，Gradle 仍不留常驻 daemon、不开项目级并行。
+  - `test` / `ui-test` 通过，或因测试失败、编译错误结束时，本次设备保留开机 5 分钟（`JERREADER_SIMULATOR_KEEP_SECONDS`，0–1800，0 为每轮关机）。期间同一台设备的下一轮测试直接复用，跳过开机和两段稳定等待；其他任何模式的任务开始前先把它关掉；到时没人用，由入口自己留下的后台助手关机。安全中止、超时、中断或内存不足时照旧立即关机。保留的设备只在已获同意的测试任务里复用，模拟器授权要求不变；代理不要自己另外去关它或开它。
 - 不需要模拟器的 iOS 构建和 IPA 打包优先用 `scripts/background_build.py submit` 提交到登录会话之外运行（默认 Release 构建 + 未签名 IPA）：watchdog 结束登录会话时任务不会被杀，重新登录后用 `status` / `wait` / `collect` 取结果。它在源码副本里调用同一个 `scripts/safe_xcodebuild.sh`，共用主机锁，仍是一次尝试、不重试，不算绕开入口。模拟器/UI 测试和 Android 不走后台入口。
-- iOS、主机回归和 Android 打包共用主机排队锁。Android 构建从仓库根目录使用 `scripts/safe_android_build.sh`，固定单 worker、禁用并行与常驻 daemon；已有打包脚本也走此入口。排队默认每个等待点最多 1 小时，超时不启动该阶段，可用 `JERREADER_QUEUE_TIMEOUT_SECONDS` 在 1–43200 秒内调整；等待不是失败重试。
+- iOS、主机回归和 Android 打包共用主机排队锁。Android 构建从仓库根目录使用 `scripts/safe_android_build.sh`，默认 4 个 worker、不开项目级并行、不留常驻 daemon；已有打包脚本也走此入口。排队默认每个等待点最多 1 小时，超时不启动该阶段，可用 `JERREADER_QUEUE_TIMEOUT_SECONDS` 在 1–43200 秒内调整；等待不是失败重试。
 - 外部 Gradle daemon 只有在日志可确认最后状态为空闲时不阻挡；活跃或无法确认的进程继续等待。不得为抢占队列擅自停止其他项目。共享入口只能约束接入它的任务；运行中若外部又启动竞争构建，仍中止本次任务，不自动重试。
 - 不得并行执行 iOS 构建、Android/Gradle 构建、模拟器测试、多个 DerivedData 构建或多代理构建。长时间构建中也不得启动第二个构建。
 - 不得执行 `simctl erase all`、`simctl delete all`、针对所有设备的 shutdown，也不得终止 `WindowServer`。如再次出现屏幕卡顿、黑屏或显示延迟，立即停止当前验证，不得继续重试。
-- 保护脚本通过 `scripts/safe_ios_validation.py` 统一持锁、监测和清理；不得绕开入口直接运行内部编译命令。模拟器测试必须先编译一次，等待资源稳定后只启动指定设备，再执行 `test-without-building`。安全中止不能作为抬高阈值或自动重试的理由。细节见 `docs/IOS_SAFE_TESTING.md`。
+- 保护脚本通过 `scripts/safe_ios_validation.py` 统一持锁、监测和清理；不得绕开入口直接运行内部编译命令。模拟器测试必须先编译一次，等待资源稳定后只启动指定设备，再执行 `test-without-building`；上一轮测试留下的同一台设备直接复用，不再开机和等待。安全中止不能作为抬高阈值或自动重试的理由。细节见 `docs/IOS_SAFE_TESTING.md`。

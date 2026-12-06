@@ -20,7 +20,7 @@ scripts/safe_xcodebuild.sh host-test
 # iOS SDK 编译检查：每个验证阶段只执行一次
 scripts/safe_xcodebuild.sh build
 
-# Android 与 iOS 共用排队锁：单 worker，测试、lint、Debug APK
+# Android 与 iOS 共用排队锁：一次一个 Gradle 调用（默认 4 个 worker），测试、lint、Debug APK
 scripts/safe_android_build.sh
 
 # 在登录会话之外做 Release 构建并打未签名 IPA（见“后台运行”）
@@ -88,11 +88,11 @@ Android 设备验收同样通过共享入口 `scripts/safe_android_build.sh test
 每次测试按以下顺序执行：
 
 1. 验证项目文件、完整 Xcode、内存、磁盘、其他构建和模拟器状态；获取主机独占锁。
-2. 所有模拟器关闭时执行一次 `build-for-testing`，复用固定 `.build/SafeDerivedData`。
+2. 执行一次 `build-for-testing`，复用固定 `.build/SafeDerivedData`。此时没有模拟器在运行，或只有上一轮测试留下的那一台空闲设备（见“2026-12-06 并行编译与模拟器保留”）。
 3. 等待负载连续 30 秒不超过每逻辑核心 2.5（本机 8 线程即 20；2026-11-12 用户要求由每核 1 上调）；最多等待 5 分钟，等不到也继续下一步（2026-11-13 起不再因此退出）。等待期间内存或磁盘不合格仍然中止。
-4. 仅启动指定设备并等待 bootstatus；再次等待资源稳定。
+4. 仅启动指定设备并等待 bootstatus；再次等待资源稳定。复用上一轮留下的设备时，第 3、4 步换成一次 `simctl bootstatus`（已开机的设备立即返回），不开机也不等待。
 5. `test-without-building` 执行一次，单设备、单 worker、禁用并行测试、关闭覆盖率和额外失败诊断采集。每项测试默认 120 秒、最大 180 秒，整个测试阶段最多 30 分钟。
-6. 成功、失败或中断后都只关闭本次启动的设备，保存日志与结果，再释放锁。不清空、不删除设备、不重启显示服务。
+6. 通过，或因测试失败、编译错误结束时，本次设备保留开机 5 分钟留给下一轮测试；安全中止、超时、中断或内存不足时立即关机。两种情况都只动本次的这一台设备，保存日志与结果后再释放锁。不清空、不删除设备、不重启显示服务。
 
 构建阶段最多 30 分钟，启动设备命令最多 120 秒，bootstatus 最多 180 秒。监测命令（`ps`、`sysctl`、`pmset` 等）每条最多等 30 秒，超时仍按“监测不可用”停止（2026-11-13 用户要求由 8 秒放宽：模拟器开机时负载约 250，`ps` 超过 8 秒，XCTest 一项未跑即中止）。以上是工具超时和采样保护，不能充当内核级资源上限。Apple 官方说明支持拆开构建与执行：[TN2339](https://developer.apple.com/library/archive/technotes/tn2339/_index.html)。
 
@@ -100,7 +100,7 @@ Android 设备验收同样通过共享入口 `scripts/safe_android_build.sh test
 
 | 项目 | 行为 |
 | --- | --- |
-| 编译并发 | 固定 `-jobs 1`；Swift 驱动 `-j1`，禁用 batch；Scheme 构建与测试并行关闭；Android `--no-parallel --max-workers=1`、Kotlin 进程内编译；nice 10 优先级 |
+| 编译并发 | 一次只跑一个构建；构建内部默认 `-jobs 4`、Swift 批量编译（2026-12-06 起，此前固定 `-jobs 1`、`-j1`、禁用 batch）；Scheme 构建与测试并行关闭；Android `--no-daemon --no-parallel --max-workers=4`、JVM `-Xmx4g -XX:ActiveProcessorCount=4`、Kotlin 进程内编译；nice 10 优先级。`JERREADER_BUILD_JOBS=1` 退回原来的串行参数 |
 | 负载与温控 | 2026-11-13 起只记录：1 分钟 load average 和温控降频都不排队、不中止。只有模拟器阶段之间的稳定等待参考负载，最多等 5 分钟 |
 | 运行中保护 | 每轮约 5 秒采样（系统查询耗时另计）；内存压力非正常、可用百分比低于 15%、磁盘不足 12 GiB 时中止 |
 | 启动内存余量 | `memory_pressure -Q` 的 system-wide free percentage 至少 20%；该值是系统报告值，不等同于单一 App 可分配内存 |
@@ -113,7 +113,7 @@ Android 设备验收同样通过共享入口 `scripts/safe_android_build.sh test
 
 监测能拦截后来启动的竞争任务，但不能阻止外部工具启动它们；iOS、Android 构建和设备测试仍需使用者保持串行。nice 是优先级，不是 CPU/GPU 硬配额。CPU、内存和温控正常也不能证明 Intel 显示驱动安全：2026-11-13 的崩溃发生在机器空闲时。
 
-可选环境变量保留 `JERREADER_CONFIGURATION=Debug|Release`、`JERREADER_DRY_RUN=1` 和筛选器；`JERREADER_BUILD_JOBS` 只接受 1。dry run 仅做预检和展示基础参数，不执行完整测试链路。Android 入口用于本机 macOS，复用同一套资源监测；它不要求安装 Xcode，但仍检测已启动的模拟器进程。
+可选环境变量保留 `JERREADER_CONFIGURATION=Debug|Release`、`JERREADER_DRY_RUN=1` 和筛选器；`JERREADER_BUILD_JOBS` 接受 1–8，默认 4；`JERREADER_SIMULATOR_KEEP_SECONDS` 接受 0–1800，默认 300，0 表示每轮测试后都关机。dry run 仅做预检和展示基础参数，不执行完整测试链路。Android 入口用于本机 macOS，复用同一套资源监测；它不要求安装 Xcode，但仍检测已启动的模拟器进程。
 
 `build` 默认配置为 Debug。制作交付 IPA 时必须显式使用 `JERREADER_CONFIGURATION=Release scripts/safe_xcodebuild.sh build`，成功后再把该次日志目录交给 `package_unsigned_ipa.py --validation-log`。Debug generic 的成功不能代替 Release；打包脚本会核对实际命令配置。配置选择错误的阶段应保留原始结果，修正参数后另开明确的验证阶段，不改名冒充正式包。
 
@@ -179,6 +179,46 @@ python3 scripts/test_safe_ios_validation.py
 - 修改：改读 `ucomm`，也就是可执行文件自己的名字（同样最多 16 个字符，如 `qemu-system-x86_`），要认的名字都放得下，或者按前缀比。认出 `xcodebuild` 后，`-find`、`-version`、`-showsdks`、`-checkFirstLaunchStatus`、`-license` 这几种查询不算构建：xcrun 和 Xcode 工具会顺手调用它们，一下就结束。
 - 影响：这几条检查从这次起才真正生效。别的项目在编译或开着 Android 模拟器时，本项目的任务排队等它结束；运行中途出现的，照原设计中止本次任务，原因里写明是哪个进程。
 - 验证：离线回归 78 项通过，新增 2 项：一项读真实进程表，确认这一列是名字而不是路径；另一项确认查询类的 `xcodebuild` 不算构建。11-26 run-ios-paint-2b（增量构建加 8 项界面测试，05:52–06:06）期间，另起一个只读进程每隔几秒按新读法查一次（排除这次任务自己的进程组），256 次采样都没把本次任务自己的编译器、`xcodebuild` 或模拟器进程当成外部任务。那次是增量构建，编译进程不多。11-26 09:05–09:15 打 2.1.0 的 IPA（后台入口，在源码副本里做 Release 构建和打包，约 10 分钟）时又这样查了 185 次，也没有一次把这次任务自己的编译器、`xcodebuild` 当成外部任务。
+
+## 2026-12-06 并行编译与模拟器保留
+
+用户问测试和打包为什么慢。按 `.build/SafeValidationLogs` 统计，12-05 零点起约 25 小时共 70 轮，合计约 14.7 小时：
+
+| 类型 | 轮数 | 合计 | 其中 |
+| --- | --- | --- | --- |
+| `ui-test` | 35 | 538 分钟 | 测试本身 363，开机前后的稳定等待 128，开机 11，编译 32；19 轮失败或超时 |
+| `test` | 8 | 120 分钟 | 编译 72，等待 28，测试 17 |
+| `build`（Release） | 8 | 94 分钟 | 每轮 6.6–14.3 |
+| `android` | 13 | 89 分钟 | 全量 7.5–15.6 |
+| `host-test`、`android-test` | 5 | 40 分钟 | |
+
+查到的原因和用户同日拍板的两项改动：
+
+- **编译只用一个核。** 入口固定 `-jobs 1`、`-j1`、禁用 batch；Gradle 被限成 1 个处理器（JVM 因此退到串行垃圾回收）、1 个 worker。这是当初按“高负载导致 watchdog 崩溃”定的，2026-11-13 已查明崩溃与负载无关。串行编译时负载只有 4–8，而 12-05 一天里模拟器开机 41 次、负载多次到 100–450，没有出事。改为默认 4 个 job（本机 4 个物理核心）：iOS `-jobs 4` 并恢复批量编译，Android `--max-workers=4`、`-XX:ActiveProcessorCount=4`、堆 2g 改 4g。一次只跑一个构建、不留常驻 Gradle daemon、不开项目级并行，这三条不变。`JERREADER_BUILD_JOBS=1` 退回原来的全部串行参数。
+- **每轮测试都重新开机并等待。** 开机前等 30 秒，开机后等负载回落（中位 2.7 分钟），跑完关机。而 12-03 以来相邻两轮模拟器测试的 37 个间隔全部不到 4 分钟（34 个不到 2 分钟）。改为：`test` / `ui-test` 通过，或因测试失败、编译错误结束时，设备保留开机 5 分钟。
+  - 保留靠主机锁旁边的一个租约文件（临时目录下 `jerreader-simulator-lease-<uid>.json`，记设备、到期时间和所用 Xcode）和一个脱离会话的后台助手。
+  - 每个任务拿到主机锁后先处理租约：同一台设备的测试任务直接复用（只跑一次 `simctl bootstatus`）；其他任何任务先把它关机，所以构建、主机回归和 Android 仍然不会和模拟器同时跑。
+  - 到期没人用，后台助手拿锁后关机。过期超过 2 分钟的租约不再算数，那台设备按普通的“已有模拟器在运行”处理。
+  - 别的工具（进程名为 `xcodebuild` 或 `simctl`，参数里带这台设备的 UDID）正在用它时，不关机，只放弃租约。
+  - 安全中止、超时、中断、内存不足、设备没完整开机、测试进程一项测试都没开始就失败时，照旧立即关机。
+  - `JERREADER_SIMULATOR_KEEP_SECONDS=0` 恢复每轮关机。
+
+没有做的：Gradle 常驻 daemon（会被本入口和其他项目的排队脚本当成“别的构建”，每轮只能再省几十秒启动时间）；把 `.build/SafeDerivedData` 移出 iCloud 同步的 Documents；合并耗时长的真书界面测试。
+
+验证：
+
+- `python3 scripts/test_safe_ios_validation.py`：102 项通过（原 78 项，改 4 项、新增 24 项，含真实进程验证后台助手不占主机锁、租约被取走后自行退出）。
+- `scripts/safe_android_build.sh`（01:45）：新参数下通过，27 秒，114 个任务里 112 个是最新的，所以没有测到编译提速。
+- `ui-test` 第一轮（01:49）：改参数后的全量重编（15 个模块、773 个编译单元，含全部依赖）7.2 分钟，负载 3–16，空闲内存最低 68%，没有降频。12-05 两次完整的串行重编只编 App 和测试（277、286 个编译单元），分别用了 17.2 和 15.3 分钟。随后正常开机；在开机后的等待里被另一个项目的编译打断，按原规则安全中止并立即关机。
+- 用户同意带 `JERREADER_SESSION_ALLOW_EXTERNAL_ACTIVITY=1` 重跑，同一项界面测试（`testSelectionFillOn1Sepia`，iPhone 16 Pro Max）依次五步，全部按设计工作：
+  1. 正常开机的一轮通过，设备保留开机，租约和后台助手都在。
+  2. 紧接着跑 `scripts/safe_android_build.sh`（不设 `DEVELOPER_DIR`）：先用租约里记的 Xcode 把设备关机，再构建；之后设备 Shutdown、租约和助手都没了。
+  3. 再正常开机一轮：4.8 分钟（编译 0.3、开机前等待 0.5、开机 0.2、开机后等待 2.4、测试 1.3）。
+  4. 下一轮复用：1.6 分钟（编译 0.6、测试 0.9），没有开机和等待，负载最高 8。同一项测试每轮少 3.2 分钟。
+  5. 把保留时间设成 40 秒，65 秒后查看：设备已由后台助手关机，租约已删。
+- 这几轮里设备开着时空闲内存最低 61%。
+- Android 没有专门对比。日志里可比的一组：都带 Release、都重新跑 4 个 Kotlin 编译任务和 8 个 lint 任务的构建，改动前三次是 14.4、15.5、15.6 分钟，改动后一次（02:18，另一个会话跑的）是 9.6 分钟；只有这一个样本。
+- 没有验证的：Release 构建的前后对比（主模块是整模块编译，本来就多线程，预计基本不变）；别的工具正在用保留设备时“只放弃租约、不关机”这条只有离线回归。
 
 ## 2026-09-09 实际验证记录
 
