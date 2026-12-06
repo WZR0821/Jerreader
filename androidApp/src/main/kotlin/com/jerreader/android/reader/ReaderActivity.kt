@@ -154,6 +154,10 @@ import com.jerreader.shared.ui.jerreaderElevation
 import com.jerreader.shared.ui.jerreaderPalette
 import com.jerreader.shared.ui.jerreaderReveal
 import com.jerreader.shared.ui.TranslationCard
+import com.jerreader.shared.ui.TranslationCardSource
+import com.jerreader.shared.ui.TranslationSourceEditorPlan
+import com.jerreader.shared.ui.TranslationSourceEditorState
+import com.jerreader.android.comic.ComicSourceRevisionDialog
 import com.jerreader.shared.ui.TranslationCardState
 import com.jerreader.shared.ui.WordLookupCard
 import com.jerreader.shared.ui.WordLookupCardState
@@ -329,8 +333,19 @@ class ReaderActivity : AppCompatActivity() {
             chapterTitle = { currentChapterName.takeIf { it != book?.title } }
         )
     }
-    /** The 追问 field has the keyboard (2.1.0 §5). */
+    /**
+     * The card is held above the keyboard: the 追问 field has it (2.1.0 §5), or
+     * 原文 is being revised in the card. See [holdCardAboveKeyboard].
+     */
     private var aiInputFocused by mutableStateOf(false)
+    private var followUpFieldFocused = false
+    private var sourceEditInCard = false
+    /**
+     * The card's 原文 section and 修订: whether it is open, 注音 on it
+     * and the text being revised. What 重新翻译 sent is the card's passage
+     * from then on, and has no selection of its own ([canAnnotateTranslation]).
+     */
+    internal val bookSource = BookSourceRevisionState()
     /** The window's adjust mode from before the 追问 field took the keyboard. */
     private var restingSoftInputAdjust: Int? = null
     /** The passage 合并翻译 built across a page break; no selection anchors it. */
@@ -2325,6 +2340,9 @@ class ReaderActivity : AppCompatActivity() {
         // An AI answer open under the translation lets the card take half of
         // the safe area (2.2.3); the reading lens answers in its own sheet.
         val aiResultShowing = aiCard != null && aiSnapshot.card == aiCard && aiSnapshot.selected != null
+        // The open 原文 section lets the card take half of the safe
+        // area too, as the comic's card does (2.6.0).
+        val cardUnfolded = aiResultShowing || bookSource.isExpanded
         val tally = lookupTally
         val translatedWordTally = tally?.takeIf { translation != null && it.word == translation.sourceText.trim() }
         val lookupWordTally = (lookup as? WordLookupCardState.Success)?.let { success ->
@@ -2402,7 +2420,7 @@ class ReaderActivity : AppCompatActivity() {
             // is of the page.
             val standardCardHeight = (available * 0.30f).coerceAtLeast(166.dp)
             val preferredCardHeight = minOf(
-                if (aiResultShowing) {
+                if (cardUnfolded) {
                     maxOf((restingSafeBottom - safeTop).coerceAtLeast(1.dp) * 0.5f, standardCardHeight)
                 } else {
                     standardCardHeight
@@ -2456,7 +2474,7 @@ class ReaderActivity : AppCompatActivity() {
                 safeTop,
                 (safeBottom - verticalCardHeight).coerceAtLeast(safeTop)
             )
-            val topBannerHeight = if (aiResultShowing) preferredCardHeight
+            val topBannerHeight = if (cardUnfolded) preferredCardHeight
                 else minOf(preferredCardHeight, available * 0.30f)
             val topBannerCollides = rawAnchorTop < safeTop + topBannerHeight + selectionGap &&
                 rawAnchorBottom > safeTop - selectionGap
@@ -2671,6 +2689,39 @@ class ReaderActivity : AppCompatActivity() {
                 // iOS `canAnnotateCurrentSelection`: 划线与笔记 only for a
                 // selection a note can be kept on.
                 val canAnnotate = canAnnotateTranslation(translation.sourceText)
+                // 原文 › 修订: edited in the card while it has room above
+                // the keyboard (at least a one-line field, 178dp, as the comic's
+                // card); else, on the narrow side card, and at an accessibility text size, in a dialog for
+                // the rest of this edit. The card then holds above the keyboard
+                // as for 追问 ([sourceEditInCardChanged]).
+                val sourceLanguage = success?.result?.sourceLanguage ?: requestSource
+                val revision = bookSource.draft
+                var revisionInDialog by androidx.compose.runtime.remember(revision?.id) { mutableStateOf(false) }
+                // 2.6.1: the side card beside a vertical column is too narrow
+                // for 原文 in its header (it is in 更多) and for the field.
+                val narrowSideCard = isVertical && sideWidth >= 144.dp &&
+                    !com.jerreader.shared.ui.TranslationCardHeaderMetrics.headerHoldsSourceToggle(sideWidth)
+                val editsInDialog = revision != null && (revisionInDialog || narrowSideCard ||
+                    androidx.compose.ui.platform.LocalConfiguration.current.fontScale >= BOOK_SOURCE_DIALOG_FONT_SCALE)
+                if (revision != null && !editsInDialog && preferredCardHeight < TranslationSourceEditorPlan.ONE_LINE) {
+                    SideEffect { revisionInDialog = true }
+                }
+                val editsInCard = revision != null && !editsInDialog
+                androidx.compose.runtime.DisposableEffect(editsInCard) {
+                    if (editsInCard) sourceEditInCardChanged(true)
+                    onDispose { if (editsInCard) sourceEditInCardChanged(false) }
+                }
+                if (revision != null && editsInDialog) {
+                    ComicSourceRevisionDialog(
+                        text = revision.text,
+                        isManualEntry = false,
+                        remembers = false,
+                        canCommit = revision.canCommit,
+                        onTextChange = bookSource::update,
+                        onConfirm = ::reviseBookTranslationSource,
+                        onDismiss = bookSource::cancel
+                    )
+                }
                 FloatingSurface(cardModifier, dragging = floatingCardDragging) {
                     TranslationCard(
                         state = translation,
@@ -2682,6 +2733,37 @@ class ReaderActivity : AppCompatActivity() {
                         // translator names itself and its language packs.
                         loadingTitle = if (onDeviceTranslation) ON_DEVICE_LOADING_TITLE else "正在翻译…",
                         loadingDetail = if (onDeviceTranslation) ON_DEVICE_LOADING_DETAIL else "正在安全请求所选 AI 服务",
+                        // 原文 before 关闭 (as the comic card has since 2.6.0): opens
+                        // the passage under the translation with 注音 and 修订.
+                        source = translation.sourceText.trim().takeIf { it.isNotEmpty() }?.let { sourceText ->
+                            TranslationCardSource(
+                                text = sourceText,
+                                language = sourceLanguage,
+                                isExpanded = bookSource.isExpanded,
+                                onToggleExpanded = bookSource::toggleExpanded,
+                                showsFurigana = bookSource.showsFurigana,
+                                onToggleFurigana = bookSource::toggleFurigana,
+                                furigana = {
+                                    com.jerreader.android.ui.JapaneseFuriganaText(
+                                        sourceText, graph.offlineDictionary, Modifier.fillMaxWidth()
+                                    )
+                                },
+                                onRevise = { bookSource.begin(sourceText) }
+                            )
+                        },
+                        sourceEditor = revision?.takeIf { editsInCard }?.let { draft ->
+                            TranslationSourceEditorState(
+                                draft = draft.text,
+                                original = draft.original,
+                                // Only this once: nothing is kept for the book.
+                                remembers = false,
+                                isManualEntry = false,
+                                language = sourceLanguage,
+                                onChange = bookSource::update,
+                                onCommit = ::reviseBookTranslationSource,
+                                onCancel = bookSource::cancel
+                            )
+                        },
                         japaneseFuriganaEnabled = interfacePreferences.japaneseFuriganaEnabled,
                         // iOS offers 日语注音 in every phase when the request
                         // reads or writes Japanese.
@@ -2703,7 +2785,9 @@ class ReaderActivity : AppCompatActivity() {
                                 text = success.result.translatedText,
                                 isStreaming = success.isStreaming
                             )
-                            if (interfacePreferences.japaneseFuriganaEnabled && success.result.sourceLanguage == LanguageCode.JAPANESE) {
+                            // Not while 原文 is open: its 注音 reads the passage there.
+                            if (interfacePreferences.japaneseFuriganaEnabled && success.result.sourceLanguage == LanguageCode.JAPANESE &&
+                                !bookSource.isExpanded) {
                                 com.jerreader.shared.ui.JerreaderDivider(color = jerreaderPalette.line)
                                 Text("原文注音", style = MaterialTheme.typography.labelMedium, color = jerreaderPalette.secondaryText)
                                 com.jerreader.android.ui.JapaneseFuriganaText(success.sourceText, graph.offlineDictionary, Modifier.fillMaxWidth())
@@ -2748,7 +2832,8 @@ class ReaderActivity : AppCompatActivity() {
                         onAddToVocabulary = { addTranslatedWordToVocabulary(translation) },
                         isExpandingCrossPage = isExpandingCrossPage,
                         // iOS leaves 扩展跨页句段 out on a passage it already completed.
-                        canExpandCrossPage = translation.sourceText != expandedSourceText,
+                        canExpandCrossPage = translation.sourceText != expandedSourceText &&
+                            !bookSource.isRevisionResult(translation.sourceText),
                         isRetryCoolingDown = retryCooldownSource == translation.sourceText,
                         onDrag = ::dragFloatingCard,
                         onDraggingChange = { floatingCardDragging = it },
@@ -3015,6 +3100,8 @@ class ReaderActivity : AppCompatActivity() {
         popupAvoidanceX = 0f
         popupAvoidanceY = 0f
         forgetTranslationCardAI()
+        // 原文 closes with the card (注音 stays for this reading); what was typed is kept per passage.
+        bookSource.reset()
         // Where the reader dragged this card says nothing about the next one.
         if (currentWordLookupState == null) {
             cardDragX = 0f
@@ -3044,6 +3131,21 @@ class ReaderActivity : AppCompatActivity() {
      * that the window pans to keep the field in view.
      */
     private fun followUpInputFocused(focused: Boolean) {
+        followUpFieldFocused = focused
+        holdCardAboveKeyboard(focused || sourceEditInCard)
+    }
+
+    /**
+     * 修订 in the card's 原文 section is typed into the way 追问 is: the
+     * window does not resize and the card keeps above the keyboard. The
+     * dialog fallback has its own window and needs none of it.
+     */
+    private fun sourceEditInCardChanged(editing: Boolean) {
+        sourceEditInCard = editing
+        holdCardAboveKeyboard(editing || followUpFieldFocused)
+    }
+
+    private fun holdCardAboveKeyboard(focused: Boolean) {
         if (aiInputFocused == focused) return
         aiInputFocused = focused
         val mask = WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST
@@ -3078,6 +3180,7 @@ class ReaderActivity : AppCompatActivity() {
         popupAvoidanceX = 0f
         popupAvoidanceY = 0f
         forgetTranslationCardAI()
+        bookSource.reset()
         lookupTally = null
         setFloatingLayerVisible(false)
     }
@@ -3221,6 +3324,8 @@ class ReaderActivity : AppCompatActivity() {
         }
         // Only the passage 扩展跨页句段 made has no selection of its own.
         if (state.sourceText != expandedSourceText) expandedSourceText = null
+        // Another passage opens with 原文 closed; the card 重新翻译 made keeps it.
+        bookSource.onCardShown(previous?.sourceText, state.sourceText)
         currentTranslationState = state
         currentTranslationLocatorJson = latestLocatorJson
         setFloatingLayerVisible(true)
@@ -3324,6 +3429,39 @@ class ReaderActivity : AppCompatActivity() {
         }
     }
 
+
+    /**
+     * 原文 › 修订 › 重新翻译 on the book card: translates the typed text ([BookSourceRevisionState.commit]) as the
+     * card's passage, asked as 更多's source language change asks, through the
+     * same controller that showed the card. It is only this once: nothing is
+     * kept for the book, the card shows the typed text as its 原文 and, with no
+     * selection of its own, offers no 划线与笔记 ([canAnnotateTranslation]).
+     * The 原文 section stays open on it.
+     */
+    private fun reviseBookTranslationSource() {
+        val state = currentTranslationState ?: return
+        val edited = bookSource.commit() ?: return
+        if (edited == state.sourceText.trim()) return
+        val preferences = graph.translationSettings.preferences.value
+        val success = state as? TranslationCardState.Success
+        val request = TranslationRequest(
+            text = edited,
+            sourceLanguage = success?.result?.sourceLanguage
+                ?: preferences.sourceChoice.language ?: currentBookLanguage(),
+            targetLanguage = preferences.targetLanguage,
+            context = success?.context,
+            ignoreCache = false
+        )
+        lifecycleScope.launch {
+            val pdfController = pdfTranslationController
+            val epubController = tapTranslationController
+            if (pdfController != null) {
+                pdfController.translateExpanded(request)
+            } else {
+                epubController?.translateExpanded(request)
+            }
+        }
+    }
 
     /**
      * The reader draws its own selection highlight, the way iOS uses a
@@ -3931,11 +4069,15 @@ class ReaderActivity : AppCompatActivity() {
      * iOS `canAnnotateCurrentSelection`: 划线, 添加笔记 and 存为笔记 need the
      * selection a note is kept on.
      */
-    private fun canAnnotateTranslation(sourceText: String): Boolean = if (pdfPublicationOpen) {
-        pdfTranslationController?.selectionGeometry() != null
-    } else {
-        hasSelectionAnchor && sourceText != expandedSourceText
-    }
+    private fun canAnnotateTranslation(sourceText: String): Boolean =
+        // What 原文 › 修订 › 重新翻译 sent is not on the page: no note to keep on it.
+        if (bookSource.isRevisionResult(sourceText)) {
+            false
+        } else if (pdfPublicationOpen) {
+            pdfTranslationController?.selectionGeometry() != null
+        } else {
+            hasSelectionAnchor && sourceText != expandedSourceText
+        }
 
     /**
      * 存为笔记 (2.1.0 §6): the answer goes after the note of this selection's
@@ -4351,6 +4493,8 @@ class ReaderActivity : AppCompatActivity() {
         private const val VOCABULARY_FAILED = "暂时无法加入生词本，请稍后重试。"
         /** iOS `manualRetryCooldown`. */
         private const val RETRY_COOLDOWN_MILLIS = 5_000L
+        /** The system text size from which 原文修订 opens in a dialog, as the comic reader's. */
+        private const val BOOK_SOURCE_DIALOG_FONT_SCALE = 1.5f
         private const val CARD_TOAST_MILLIS = 2_000L
         private const val SIGN_IN_TOAST_MILLIS = 4_000L
         private const val ON_DEVICE_LOADING_TITLE = "正在准备 Android 本机翻译…"

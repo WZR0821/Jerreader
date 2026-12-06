@@ -123,4 +123,16 @@ object TranslationCardHeaderMetrics {
     /** The caption's room on a comic's card, beside 原文. */
     fun comicCaptionSpan(cardWidth: Dp, toggleWidth: Dp = sourceToggleMaxWidth): Dp =
         captionSpan(cardWidth) - toggleWidth
+
+    /**
+     * The narrowest card whose header holds 原文 (2.6.1, when a book's card
+     * got it too): the grabber clears the widest capsule by 4 and the caption
+     * keeps its 60. Narrower — the side card beside a vertical column, 144 to
+     * 220 — 原文 is in 更多 instead, and 修订 types in a dialog. iOS
+     * `ReaderTranslationOverlay.sourceToggleLeastCardWidth` is the same.
+     */
+    val sourceToggleLeastCardWidth: Dp = 256.dp
+
+    /** Whether 原文 sits in the header at this width rather than in 更多. */
+    fun headerHoldsSourceToggle(cardWidth: Dp): Boolean = cardWidth >= sourceToggleLeastCardWidth
 }

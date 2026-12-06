@@ -7,6 +7,7 @@ import android.graphics.PointF
 import android.graphics.Rect
 import android.graphics.RectF
 import android.net.Uri
+import android.os.Bundle
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.core.app.ActivityScenario
@@ -34,6 +35,7 @@ import org.json.JSONObject
 import org.json.JSONTokener
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -164,6 +166,8 @@ class ReaderAIActionBarTest {
                         assertTrue("$label: expected a sentence translation, got $tapped", tapped is TranslationCardState.Success)
                         assertHeaderFitsTheCard(activity, label)
                         assertCaptionFitsTheHeader(label)
+                        // 2.6.1: the side card has no room for 原文 in its header.
+                        if (vertical) assertNull("$label: 原文 in the side card's header", findNode { it.says("原文") })
                         if (vertical) assertClearOfTheSentence(activity, label)
                         else assertHalfScreenAndClear(activity, label)
                         captureReader("android-card-$label")
@@ -173,6 +177,7 @@ class ReaderAIActionBarTest {
                         captureReader("android-ai-reading-$label")
                         click("完成")
                         waitForGone("the AI 解读 sheet, $label") { it.mentions(MockTranslationService.COMPREHENSION_TEXT) }
+                        if (vertical) checkSideCardSource(activity, label)
                         withContext(Dispatchers.Main) { activity.dismissTranslationForTesting() }
                     }
                 } finally {
@@ -191,6 +196,165 @@ class ReaderAIActionBarTest {
             graph.bookService.delete(book.id)
             source.delete()
         }
+    }
+
+    /**
+     * 原文 on a book's card, offline with the mock service, as the comic card's
+     * (2.6.0): 原文 before 关闭 opens the passage under the translation with 修订;
+     * 修订 edits it in the card (the dialog when the card has no room), 取消
+     * puts it back, and 重新翻译 translates the typed text with 原文 still open
+     * on it. Such a card has no selection of its own: its 更多 offers no
+     * 划线与笔记. Closing the card puts 原文 away.
+     *
+     * Every control is tapped through accessibility, as in the test above.
+     */
+    @Test
+    fun aBookCardsSourceOpensIsRevisedAndTranslatedAgain() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val graph = (context.applicationContext as JerreaderApplication).graph
+        val originalService = graph.translationService
+        val originalTranslation = graph.translationSettings.preferences.value
+        val originalInterface = graph.appSettings.preferences.value
+        val source = File(context.cacheDir, "jerreader-book-source-${UUID.randomUUID()}.epub")
+        createSyntheticEpub(source)
+        source.setLastModified(1_700_600_000_000)
+        val sourceSnapshot = PublicationIntegrity.capture(source)
+        val book = graph.importService.importPublication(Uri.fromFile(source)).book
+        val stored = graph.publicationStore.resolvePublication(book.publicationFileName)
+        val storedSnapshot = PublicationIntegrity.capture(stored)
+
+        try {
+            graph.appSettings.updateLayoutMode(ReaderLayoutMode.STANDARD)
+            graph.translationService = MockTranslationService()
+            graph.translationSettings.updateProviderMode(TranslationProviderMode.DIRECT_API)
+            graph.translationSettings.updateQuickTranslationEnabled(true)
+            graph.translationSettings.updateQuickTranslationUnit(QuickTranslationUnit.SENTENCE)
+            val intent = Intent(context, ReaderActivity::class.java)
+                .putExtra(ReaderActivity.EXTRA_BOOK_ID, book.id)
+
+            ActivityScenario.launch<ReaderActivity>(intent).use { scenario ->
+                val activity = waitForActivityAndNavigator(scenario)
+                val point = elementCenter(activity, "english-word")
+
+                // 1. A tapped sentence: 原文 is in the header, closed.
+                val sentence = withContext(Dispatchers.Main) { activity.translateAtForTesting(point) }
+                assertTrue("Expected a sentence translation, got $sentence", sentence is TranslationCardState.Success)
+                assertEquals("She went home.", (sentence as TranslationCardState.Success).sourceText)
+                assertFalse(withContext(Dispatchers.Main) { activity.bookSource.isExpanded })
+                assertNull("原文 is open before it was asked for", findNode { it.mentions("原文：She went home.") })
+
+                // 2. 原文 opens the passage, with 修订 under it (English: no 注音).
+                click("原文")
+                waitForNode("the opened 原文") { it.says("原文：She went home.") }
+                assertTrue(withContext(Dispatchers.Main) { activity.bookSource.isExpanded })
+                captureReader("android-book-source-open")
+
+                // 3. 修订 starts from what was read; 取消 drops what was typed.
+                click(REVISE_LABEL)
+                waitForNode("the 原文修订 field") { it.isEditField() }
+                assertEquals("She went home.", withContext(Dispatchers.Main) { activity.bookSource.draft?.text })
+                typeIntoField("She went to school.")
+                waitForState("the typed draft") {
+                    withContext(Dispatchers.Main) { activity.bookSource.draft?.text?.takeIf { it == "She went to school." } }
+                }
+                // In the card 取消修订, in the dialog (no room above the keyboard) 取消.
+                clickFirstOf("取消修订", "取消")
+                waitForState("修订 put away") {
+                    withContext(Dispatchers.Main) { true.takeIf { activity.bookSource.draft == null } }
+                }
+                assertTrue("取消 closed 原文", withContext(Dispatchers.Main) { activity.bookSource.isExpanded })
+                waitForNode("the reading again") { it.says("原文：She went home.") }
+                click(REVISE_LABEL)
+                waitForNode("the 原文修订 field again") { it.isEditField() }
+                assertEquals(
+                    "取消 dropped what was typed and the next 修订 starts from the reading",
+                    "She went home.",
+                    withContext(Dispatchers.Main) { activity.bookSource.draft?.text }
+                )
+
+                // 4. The edit, and 重新翻译: the card shows the typed text as
+                // its 原文 and its translation, with 原文 still open.
+                typeIntoField("She came home.")
+                waitForState("the typed draft") {
+                    withContext(Dispatchers.Main) { activity.bookSource.draft?.text?.takeIf { it == "She came home." } }
+                }
+                captureReader("android-book-source-revising")
+                click("重新翻译")
+                val revised = waitForState("the translation of the typed text") {
+                    withContext(Dispatchers.Main) {
+                        (activity.currentTranslationState as? TranslationCardState.Success)
+                            ?.takeIf { it.sourceText == "She came home." && !it.isStreaming }
+                    }
+                }
+                assertEquals("[测试译文] She came home.", revised.result.translatedText)
+                waitForNode("the typed text as 原文") { it.says("原文：She came home.") }
+                assertTrue("原文 closed with the new translation", withContext(Dispatchers.Main) { activity.bookSource.isExpanded })
+                assertNull("修订 ended with 重新翻译", withContext(Dispatchers.Main) { activity.bookSource.draft })
+                captureReader("android-book-source-revised")
+
+                // 5. No selection of its own: 更多 offers no 划线与笔记.
+                click("更多翻译操作")
+                waitForNode("复制译文 in 更多") { it.says("复制译文") }
+                assertNull("划线与笔记 on a revised card", findNode { it.says("划线与笔记") })
+
+                // 6. Closing the card puts 原文 away.
+                withContext(Dispatchers.Main) { activity.dismissTranslationForTesting() }
+                assertFalse(withContext(Dispatchers.Main) { activity.bookSource.isExpanded })
+                assertNull(withContext(Dispatchers.Main) { activity.bookSource.draft })
+            }
+
+            assertTrue(PublicationIntegrity.isUnchanged(sourceSnapshot))
+            assertTrue(PublicationIntegrity.isUnchanged(storedSnapshot))
+        } finally {
+            graph.translationService = originalService
+            graph.translationSettings.updateProviderMode(originalTranslation.providerMode)
+            graph.translationSettings.updateQuickTranslationEnabled(originalTranslation.quickTranslationEnabled)
+            graph.translationSettings.updateQuickTranslationUnit(originalTranslation.quickTranslationUnit)
+            graph.appSettings.updateLayoutMode(originalInterface.layoutMode)
+            graph.bookService.delete(book.id)
+            source.delete()
+        }
+    }
+
+    /**
+     * 2.6.1: on the side card beside a vertical column 原文 is the first
+     * entry of 更多 (展开原文, then 收起原文), and 修订 types in the dialog,
+     * not in the narrow card; its 取消 leaves 原文 open.
+     */
+    private suspend fun checkSideCardSource(activity: ReaderActivity, label: String) {
+        click("更多翻译操作")
+        click("展开原文")
+        waitForNode("the opened 原文, $label") { it.mentions("原文：") }
+        assertTrue("$label: 展开原文 left 原文 closed", withContext(Dispatchers.Main) { activity.bookSource.isExpanded })
+        captureReader("android-card-$label-source")
+        click(REVISE_LABEL)
+        waitForNode("the 原文修订 dialog, $label") { it.isEditField() }
+        assertNotNull("$label: 修订 did not start", withContext(Dispatchers.Main) { activity.bookSource.draft })
+        assertNull("$label: 修订 typed in the narrow card", findNode { it.says("取消修订") })
+        captureReader("android-card-$label-source-dialog")
+        click("取消")
+        waitForState("修订 put away, $label") {
+            withContext(Dispatchers.Main) { true.takeIf { activity.bookSource.draft == null } }
+        }
+        assertTrue("$label: 取消 closed 原文", withContext(Dispatchers.Main) { activity.bookSource.isExpanded })
+        click("更多翻译操作")
+        click("收起原文")
+        waitForState("原文 put away, $label") {
+            withContext(Dispatchers.Main) { true.takeIf { !activity.bookSource.isExpanded } }
+        }
+    }
+
+    /** The 原文修订 field, in the card or in the dialog: Compose's text field is an EditText to accessibility. */
+    private fun AccessibilityNodeInfo.isEditField(): Boolean = className?.toString() == "android.widget.EditText"
+
+    /** Replaces the text of the 原文修订 field through accessibility, as a keyboard's commit would. */
+    private suspend fun typeIntoField(text: String) {
+        val field = waitForNode("the 原文修订 field") { it.isEditField() }
+        val arguments = Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        }
+        check(field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)) { "Could not type into the field" }
+        delay(300)
     }
 
     /**
@@ -365,6 +529,16 @@ class ReaderAIActionBarTest {
         fail("Still on screen: $what")
     }
 
+    /** Taps whichever of [labels] is on screen first. */
+    private suspend fun clickFirstOf(vararg labels: String) {
+        var node: AccessibilityNodeInfo? = waitForNode(labels.joinToString(" or ")) { candidate ->
+            labels.any { label -> candidate.says(label) }
+        }
+        while (node != null && !node.isClickable) node = node.parent
+        check(node?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) { "Could not tap ${labels.toList()}" }
+        delay(300)
+    }
+
     /** Taps the control named [label] through accessibility. */
     private suspend fun click(label: String) {
         var node: AccessibilityNodeInfo? = waitForNode(label) { it.says(label) }
@@ -455,6 +629,9 @@ class ReaderAIActionBarTest {
     }
 
     private companion object {
+        /** 修订 in the card's 原文 section, as TalkBack reads it. */
+        const val REVISE_LABEL = "原文修订，改正识别错的字，改好后重新翻译"
+
         /**
          * What 2.5.0 took out of the card's 更多, as iOS
          * `entriesTakenOutOfTheCardMenu`: 句子结构, 读懂这段, 省略与指代 and

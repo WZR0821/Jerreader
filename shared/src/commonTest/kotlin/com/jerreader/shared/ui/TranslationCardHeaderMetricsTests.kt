@@ -3,6 +3,7 @@ package com.jerreader.shared.ui
 import androidx.compose.ui.unit.dp
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -110,6 +111,31 @@ class TranslationCardHeaderMetricsTests {
             checked += 1
         }
         assertTrue(checked > 900, "swept only $checked widths")
+    }
+
+    /**
+     * 2.6.1: a book's card has 原文 too, and the side card beside a vertical
+     * column (144 to 220) cannot hold it: its caption was cut to 「日…」 and
+     * the capsule covered the grabber. From the least width up the header
+     * holds it with the grabber clear and the caption's 60; below it 原文 is
+     * in 更多. Every comic card is wide enough, every side card is not.
+     */
+    @Test
+    fun onlyACardWideEnoughHoldsTheSourceToggleInItsHeader() {
+        val least = metrics.sourceToggleLeastCardWidth
+        for (width in least.value.toInt()..1200) {
+            assertTrue(metrics.headerHoldsSourceToggle(width.dp), "cardWidth=$width")
+            assertTrue(metrics.grabberClearsSourceToggle(width.dp, gap = 4.dp), "cardWidth=$width")
+            assertTrue(metrics.comicCaptionSpan(width.dp) >= 60.dp, "cardWidth=$width")
+        }
+        for (width in metrics.narrowestCard.value.toInt() until least.value.toInt()) {
+            assertFalse(metrics.headerHoldsSourceToggle(width.dp), "cardWidth=$width")
+        }
+        // One narrower and the grabber would no longer clear it by 4.
+        assertFalse(metrics.grabberClearsSourceToggle(least - 1.dp, gap = 4.dp))
+        assertTrue(metrics.narrowestComicCard >= least)
+        // A phone's side card is at most 220 (ReaderActivity, iOS overlay).
+        assertFalse(metrics.headerHoldsSourceToggle(220.dp))
     }
 
     /** The band is a wash of the accent: stronger in the dark, and again while the reading is revised. */

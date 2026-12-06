@@ -2001,6 +2001,54 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
         app.terminate()
     }
 
+    /// 2.6.1: a book's card has 原文 too, as a comic's has since 2.6.0. It
+    /// opens the passage under the translation with 注音 and 修订; 修订
+    /// edits the passage in the card, saying it is not kept in the book, and
+    /// 重新翻译 translates the corrected passage with 原文 still open on it.
+    func testBookCardRevisesItsPassageInTheCard() {
+        executionTimeAllowance = 180
+        launchSampleTextWithMockTranslation()
+        translateASentence()
+
+        let toggle = cardElement("translation-card-source-toggle")
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5), "a book's card offers 原文")
+        toggle.tap()
+        XCTAssertTrue(cardElement("translation-card-source-section").waitForExistence(timeout: 5), "原文 opens the passage")
+        let reading = cardElement("translation-card-source-text")
+        XCTAssertTrue(reading.waitForExistence(timeout: 5), "the section shows the passage")
+        let original = reading.label
+        XCTAssertTrue(cardElement("translation-card-source-furigana-toggle").exists, "a Japanese passage offers 注音")
+        attach("book-card-source-open")
+
+        let revise = cardElement("translation-card-source-revise")
+        XCTAssertTrue(revise.waitForExistence(timeout: 5), "the section offers 修订")
+        revise.tap()
+        let editor = cardElement("translation-card-source-editor")
+        XCTAssertTrue(editor.waitForExistence(timeout: 5), "修订 edits the passage in the card")
+        let note = app.staticTexts["只翻译这次输入的文字，不会记在这本书里。"]
+        XCTAssertTrue(note.waitForExistence(timeout: 3), "修订 on a book says the text is not kept")
+        editor.tap()
+        editor.typeText("XYZ")
+        attach("book-card-source-editing")
+        let commit = cardElement("translation-card-source-commit")
+        XCTAssertTrue(commit.waitForExistence(timeout: 3), "修订 offers 重新翻译")
+        XCTAssertTrue(commit.isEnabled, "重新翻译 is offered once the passage differs")
+        commit.tap()
+
+        let revised = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "translation-card-source-text", "XYZ"))
+            .firstMatch
+        XCTAssertTrue(revised.waitForExistence(timeout: 20), "原文 stays open on the corrected passage (was \(original))")
+        XCTAssertTrue(mockTranslation.waitForExistence(timeout: 20), "the corrected passage is translated")
+        XCTAssertFalse(cardElement("translation-card-source-editor").exists, "重新翻译 leaves 修订")
+        attach("book-card-source-revised")
+        app.terminate()
+    }
+
+    private func cardElement(_ identifier: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: identifier).firstMatch
+    }
+
     /// What 2.5.0 took out of the card's 更多: 句子结构, 读懂这段, 省略与指代
     /// and AI 阅读透镜 are AI 解读 now; 划线 and 添加笔记 are 划线与笔记;
     /// 直译对照, 追问, 语境查词 and 查看翻译来源 are gone.
@@ -2054,10 +2102,42 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
             checkCardGeometry(name)
         }
         assertCaptionFitsTheHeader(name, mentions: ["Mock"])
+        if vertical {
+            checkSideCardSource(name)
+        }
 
         chooseFromCardMenu("AI 解读", "\(name): the card's 更多 offers AI 解读")
         _ = checkAIReadingPageAnswers("AI 解读, \(name)")
         app.terminate()
+    }
+
+    /// 2.6.1: the side card has no room for 原文 in its header (its caption
+    /// was cut to 「日…」 and the capsule covered the grabber), so 原文 is
+    /// first in 更多 (展开原文, then 收起原文), and 修订 types in the
+    /// dialog rather than in the narrow card; its 取消 leaves 原文 open.
+    private func checkSideCardSource(_ step: String) {
+        XCTAssertFalse(
+            cardElement("translation-card-source-toggle").exists,
+            "\(step): 原文 in the side card's header"
+        )
+        chooseFromCardMenu("展开原文", "\(step): the side card's 更多 offers 展开原文")
+        let section = cardElement("translation-card-source-section")
+        XCTAssertTrue(section.waitForExistence(timeout: 5), "\(step): 展开原文 opens the passage")
+        let revise = cardElement("translation-card-source-revise")
+        XCTAssertTrue(revise.waitForExistence(timeout: 5), "\(step): the opened passage offers 修订")
+        attach("card-source-\(step)")
+        revise.tap()
+        let dialog = app.alerts["原文修订"]
+        XCTAssertTrue(dialog.waitForExistence(timeout: 5), "\(step): 修订 on the side card types in the dialog")
+        XCTAssertFalse(cardElement("translation-card-source-editor").exists, "\(step): 修订 typed in the narrow card")
+        attach("card-source-dialog-\(step)")
+        dialog.buttons["取消"].tap()
+        let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: dialog)
+        XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 5), .completed, "\(step): 取消 closes the dialog")
+        XCTAssertTrue(section.exists, "\(step): 取消 leaves 原文 open")
+        chooseFromCardMenu("收起原文", "\(step): 更多 offers 收起原文 while it is open")
+        let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: section)
+        XCTAssertEqual(XCTWaiter.wait(for: [closed], timeout: 5), .completed, "\(step): 收起原文 puts the passage away")
     }
 
     /// The explanation page that AI 解读 opens (2.5.0): titled AI 解读, on

@@ -72,6 +72,11 @@ UI_CLASSES = [
     # 2.5.0: a tapped sentence, the card's caption and short 更多, AI 解读's
     # lens sheet, 划线与笔记; the card in dark and vertical text (2.1.0 §11).
     "reader.ReaderAIActionBarTest#aiReadingOpensTheLensSheetFromAShortMenu",
+    # 原文 on a book's card (after 2.6.0, as the comic card's): opens the passage,
+    # 修订 edits it in the card (the dialog without room), 取消 drops what was
+    # typed, 重新翻译 translates the typed text with 原文 still open and no
+    # 划线与笔记 on it, and closing the card puts 原文 away.
+    "reader.ReaderAIActionBarTest#aBookCardsSourceOpensIsRevisedAndTranslatedAgain",
     # 2026-12-04, 2.5.0 整页翻译: 整页翻译 asks first, 只翻这一页 draws the
     # mock translation over a real balloon, 原图／译文 switches both ways, a tap
     # opens the card from the page's translation; the book files unchanged;

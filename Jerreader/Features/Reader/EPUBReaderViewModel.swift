@@ -4551,6 +4551,12 @@ extension EPUBReaderViewModel {
         return request.sourceText
     }
 
+    /// What a card's 原文 section shows: a comic's reading, or on a book's
+    /// card the passage it translates (2.6.1: books have 原文 and 修订 too).
+    var cardSourceText: String? {
+        translationState.request?.sourceText
+    }
+
     /// 让 AI 看图's state for the card that shows now.
     var currentComicVision: ReaderComicVisionState? {
         guard let comicVision, comicVision.requestID == translationState.request?.id else { return nil }
@@ -4676,8 +4682,11 @@ extension EPUBReaderViewModel {
     /// 原文修订 (2.6.0): 修订 in the card's 原文 section, which opens if it
     /// was closed. Also from 更多 › 原文修订, or by 填入原文修订 with what
     /// 让 AI 看图 read (`prefill`, kept only once confirmed).
+    ///
+    /// 2.6.1: on a book's card too (a scanned page's recognised text, or a
+    /// passage to correct); it has no block, so it is not remembered.
     func beginComicSourceRevision(prefill: String? = nil) {
-        guard isComicBook, let source = comicCardSourceText else { return }
+        guard let source = cardSourceText else { return }
         isComicSourceExpanded = true
         let presented = comicController?.presented
         let key = presented.map { Self.comicDraftKey(page: $0.page, bounds: $0.block.bounds) }
@@ -4778,8 +4787,13 @@ extension EPUBReaderViewModel {
     }
 
     /// The card's reading corrected: remembered for its block, or for typed
-    /// text with no block only translated.
+    /// text with no block only translated. A book's passage is translated
+    /// as corrected (2.6.1).
     func reviseComicSource(_ text: String) {
+        guard isComicBook else {
+            reviseBookSource(text)
+            return
+        }
         if comicCardHasBlock {
             correctComicReading(text)
         } else {
@@ -4789,6 +4803,25 @@ extension EPUBReaderViewModel {
 
     var isRevisingComicSource: Bool {
         comicSourceRevision != nil
+    }
+
+    /// 原文修订 on a book's card (2.6.1): the corrected passage is translated
+    /// in place of the card's, with its context and place on the page. It is
+    /// not kept in the book, and it cannot be highlighted, as the page does
+    /// not read so; 原文 stays open on the new card.
+    func reviseBookSource(_ text: String) {
+        guard !isComicBook, let request = translationState.request else { return }
+        let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !typed.isEmpty else { return }
+        requestTranslation(for: ReaderSelectionPayload(
+            text: typed,
+            contextText: request.contextText,
+            locatorJSON: request.locatorJSON,
+            allowsAnnotation: false,
+            frame: request.selectionFrame,
+            focusFrame: request.focusFrame,
+            trigger: request.trigger
+        ))
     }
 
     /// The card's reading is a 原文修订 the book keeps (2.6.0: 已修订).

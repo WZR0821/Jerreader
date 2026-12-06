@@ -46,6 +46,8 @@ final class JerreaderScreenshotComicUITests: XCTestCase {
         XCTAssertTrue(source.waitForExistence(timeout: 10), "原文 opens the original")
         let reading = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "テストです")).firstMatch
         XCTAssertTrue(reading.waitForExistence(timeout: 10), "the card shows what the balloon reads")
+        let revise = app.descendants(matching: .any).matching(identifier: "translation-card-source-revise").firstMatch
+        XCTAssertTrue(revise.exists, "原文 offers 修订")
         attach("screenshot-comic-card")
 
         // Scrolling the strip closes the card rather than leaving it over

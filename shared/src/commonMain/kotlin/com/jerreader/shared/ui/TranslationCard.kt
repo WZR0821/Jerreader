@@ -415,7 +415,9 @@ private fun bandColor(tone: CardBandTone, palette: JerreaderColors): Color {
  * 2.6.0: the header is a band of [tone]'s colour, which changes with the
  * same spring as the body. A comic's card with a reading ([source]) has 原文
  * before 关闭 ([TranslationCardSourceToggle]), in the same 44dp; its caption
- * is a book card's. Its text stops growing at
+ * is a book card's. 2.6.1: a book's card has it too; a card narrower than
+ * [TranslationCardHeaderMetrics.sourceToggleLeastCardWidth] has it first in
+ * 更多 instead ([sourceMenuEntry]). Its text stops growing at
  * [TranslationCardHeaderMetrics.TEXT_SCALE_CAP], so the band keeps its 44dp
  * and its grabber.
  */
@@ -444,12 +446,21 @@ private fun TranslationCardHeader(
     val density = LocalDensity.current
     val capped = remember(density) { Density(density.density, minOf(density.fontScale, metrics.TEXT_SCALE_CAP)) }
     CompositionLocalProvider(LocalDensity provides capped) {
-        Box(
+        BoxWithConstraints(
             modifier = modifier
                 .fillMaxWidth()
                 .height(metrics.height)
                 .drawBehind { drawRect(band) }
         ) {
+            // 2.6.1: a card too narrow for 原文 in the header (the side card
+            // beside a vertical column) offers it first in 更多.
+            val reading = source?.takeIf { it.hasReading }
+            val sourceInHeader = reading != null && metrics.headerHoldsSourceToggle(maxWidth)
+            val groups = if (reading != null && !sourceInHeader) {
+                listOf(TranslationMenuGroup(listOf(sourceMenuEntry(reading)))) + menuGroups
+            } else {
+                menuGroups
+            }
             if (onDrag != null) {
                 Box(
                     modifier = Modifier
@@ -500,7 +511,7 @@ private fun TranslationCardHeader(
                         tag = "translation-card-more"
                     )
                     DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                        TranslationCardMenu(groups = menuGroups, onDone = { menuExpanded = false })
+                        TranslationCardMenu(groups = groups, onDone = { menuExpanded = false })
                     }
                 }
                 Box(
@@ -511,8 +522,8 @@ private fun TranslationCardHeader(
                 ) {
                     if (caption.isNotEmpty()) TranslationCardCaption(caption)
                 }
-                if (source != null && source.hasReading) {
-                    TranslationCardSourceToggle(isExpanded = source.isExpanded, onToggle = source.onToggleExpanded)
+                if (reading != null && sourceInHeader) {
+                    TranslationCardSourceToggle(isExpanded = reading.isExpanded, onToggle = reading.onToggleExpanded)
                 }
                 TranslationCardIconButton(
                     icon = JerreaderIcon.CLOSE,
@@ -524,6 +535,17 @@ private fun TranslationCardHeader(
         }
     }
 }
+
+/**
+ * 原文 in 更多 (2.6.1) on a card too narrow to hold it in the header: 展开原文
+ * or 收起原文, as iOS's menu.
+ */
+private fun sourceMenuEntry(source: TranslationCardSource) = TranslationMenuEntry.Action(
+    title = if (source.isExpanded) "收起原文" else "展开原文",
+    icon = JerreaderIcon.QUOTE_OPENING,
+    identifier = "translation-menu-source-toggle",
+    run = source.onToggleExpanded
+)
 
 /**
  * The translation, or the loading or failure state, with its iOS padding,

@@ -25,7 +25,7 @@ struct AppGuideView: View {
             GuideStepRow(number: 1, title: "导入书籍", detail: JerreaderFormatCopy.importStep)
             GuideStepRow(number: 2, title: "打开阅读", detail: "轻点封面进入阅读器；应用会自动保存每本书的阅读位置和排版偏好。")
             GuideStepRow(number: 3, title: "选择翻译", detail: "在阅读设置中选择“点句”或“点段”，再轻点正文即可一次翻译一个句子或段落；长按会智能补全，拖动手柄后则严格按最终选区翻译。")
-            GuideStepRow(number: 4, title: "保存学习内容", detail: "译文浮窗只显示译文，顶部一行小字写着语言方向、翻译来源和第几次查：拖顶部横条移动，右上角关闭；收藏、朗读、AI 解读、划线与笔记、加入生词本等都在左上角“更多”里。译文收藏与生词统一放在“学习”栏。")
+            GuideStepRow(number: 4, title: "保存学习内容", detail: "译文浮窗只显示译文，顶部一行小字写着语言方向、翻译来源和第几次查：拖顶部横条移动，右上角关闭；点关闭旁的“原文”（竖排时在“更多”里）展开原文，可加注音，认错或想改的字可以修订后重新翻译；收藏、朗读、AI 解读、划线与笔记、加入生词本等都在左上角“更多”里。译文收藏与生词统一放在“学习”栏。")
         } header: {
             Text("快速开始").settingsHeader()
         }

@@ -1204,7 +1204,7 @@ private struct ReaderTranslationLayer: View {
             ReaderTranslationOverlay(
                 model: model,
                 maximumCardHeight: maximumCardHeight,
-                usesCompactHeader: cardWidth < 238,
+                usesCompactHeader: cardWidth < ReaderCardHeaderMetrics.sourceToggleLeastCardWidth,
                 isDragging: dragState.isActive || isSelectionMoving,
                 onOpenSettings: onOpenSettings,
                 handleGesture: dragGesture(
@@ -1454,8 +1454,8 @@ private struct ReaderTranslationLayer: View {
         // not fit. (AI answers no longer open on the card since 2.5.0.)
         // 修订 in the 原文 section the same (2.6.0): the picture strip, the
         // field and 重新翻译 above the keyboard.
-        guard model.isComicBook,
-              model.currentComicVision != nil || model.isRevisingComicSource
+        guard model.isRevisingComicSource
+                || (model.isComicBook && model.currentComicVision != nil)
         else {
             return standardMaximumCardHeight(in: geometry)
         }
@@ -1610,6 +1610,32 @@ private struct TranslationCardFrameKey: PreferenceKey {
 }
 #endif
 
+/// The card's scroll position follows its 原文 section (2.6.0 on a comic's
+/// card, 2.6.1 on a book's too): to its top when it opens, to its bottom
+/// when 修订 starts and when the keyboard shrinks the card during 修订.
+private struct ReaderSourceSectionFollower: ViewModifier {
+    let isExpanded: Bool
+    let revisionID: UUID?
+    let maximumCardHeight: CGFloat
+    let scroll: (UnitPoint) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: isExpanded) { _, isOpen in
+                guard isOpen else { return }
+                scroll(.top)
+            }
+            .onChange(of: revisionID) { _, id in
+                guard id != nil else { return }
+                scroll(.bottom)
+            }
+            .onChange(of: maximumCardHeight) {
+                guard revisionID != nil else { return }
+                scroll(.bottom)
+            }
+    }
+}
+
 private struct TranslationTextHeightKey: PreferenceKey {
     static let defaultValue: CGFloat = 54
 
@@ -1657,6 +1683,16 @@ private struct ReaderCardTranslationText: View {
     }
 }
 
+/// The translate card's header widths (2.6.1).
+enum ReaderCardHeaderMetrics {
+    /// The narrowest card whose header holds 原文, once a book's card got it
+    /// too: the grabber clears the widest capsule (60) by 4 and the caption
+    /// keeps 60. Narrower — the side card beside a vertical column, 144 to
+    /// 220 — 原文 is first in 更多 and 修订 types in the dialog. Android
+    /// `TranslationCardHeaderMetrics.sourceToggleLeastCardWidth` is the same.
+    static let sourceToggleLeastCardWidth: CGFloat = 256
+}
+
 private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
     @AppStorage(ReaderInterfaceDefaults.japaneseFuriganaKey)
     private var japaneseFuriganaEnabled = false
@@ -1665,6 +1701,9 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let model: EPUBReaderViewModel
     let maximumCardHeight: CGFloat
+    /// The card is narrower than `sourceToggleLeastCardWidth` (2.6.1): the
+    /// side card beside a vertical column, 144–220. Its header has no room
+    /// for 原文, which is first in 更多 instead, and 修订 types in the dialog.
     let usesCompactHeader: Bool
     let isDragging: Bool
     let onOpenSettings: () -> Void
@@ -1763,7 +1802,7 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
             TextField("原文", text: $sourceDialogDraft)
             Button("取消", role: .cancel) {}
             Button("重新翻译") {
-                let source = model.comicCardSourceText ?? ""
+                let source = model.cardSourceText ?? ""
                 guard ReaderComicSourceRevision.canCommit(sourceDialogDraft, original: source) else { return }
                 if let key = sourceDialogDraftKey {
                     model.forgetComicSourceDraft(key)
@@ -1801,11 +1840,13 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
 
     /// Accessibility text sizes type in the dialog (the 44pt header does
     /// not grow with them), and so does a card with less than a one-line
-    /// field's room above the keyboard (§5.3).
+    /// field's room above the keyboard (§5.3), and the narrow side card
+    /// beside a vertical column (2.6.1).
     private var needsSourceDialog: Bool {
         guard model.comicSourceRevision != nil else { return false }
         return dynamicTypeSize.isAccessibilitySize
             || maximumCardHeight < ReaderComicSourceEditorPlan.oneLine
+            || usesCompactHeader
     }
 
     private func moveSourceRevisionToDialog() {
@@ -1850,10 +1891,11 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
         )
     }
 
-    /// Whether the card has a 原文 section to open: a comic's card with a
-    /// reading, or 输入原文 (手输) on a card of its own.
+    /// Whether the card has a 原文 section to open: a card with a reading
+    /// (a comic's, or a book's passage since 2.6.1), or 输入原文 (手输) on a
+    /// comic card of its own.
     private var offersSourceSection: Bool {
-        model.isComicBook && (model.comicCardSourceText != nil || shownRevision != nil)
+        model.cardSourceText != nil || shownRevision != nil
     }
 
     /// The 原文 section under a comic's translation (2.6.0), while 原文 is
@@ -1862,7 +1904,7 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
     private var comicSourceSection: some View {
         let revision = shownRevision
         if offersSourceSection, model.isComicSourceExpanded || revision != nil {
-            let source = model.comicCardSourceText.map { TranslationCacheStore.normalizedText($0) } ?? ""
+            let source = model.cardSourceText.map { TranslationCacheStore.normalizedText($0) } ?? ""
             ReaderComicSourceSection(
                 source: source,
                 language: model.comicSourceLanguage,
@@ -1888,12 +1930,13 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
     /// The scroll position of the 原文 section.
     private static var sourceSectionID: String { "comic-source-section" }
 
-    /// 原文 beside 关闭 on a comic's card (2.6.0): opens and closes the 原文
-    /// section; ⌄ while closed, ⌃ while open. A 28pt capsule in a 44pt
-    /// hit area, as the icon buttons; it never makes the card taller.
+    /// 原文 beside 关闭 on a comic's card (2.6.0), and on a book's (2.6.1):
+    /// opens and closes the 原文 section; ⌄ while closed, ⌃ while open. A
+    /// 28pt capsule in a 44pt hit area, as the icon buttons; it never makes
+    /// the card taller.
     @ViewBuilder
     private var sourceToggle: some View {
-        if offersSourceSection, model.comicCardSourceText != nil {
+        if offersSourceSection, model.cardSourceText != nil, !usesCompactHeader {
             let isOpen = model.isComicSourceExpanded
             Button {
                 model.toggleComicSourceExpanded()
@@ -2246,6 +2289,22 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
     /// entries and words.
     private var translationActionsMenu: some View {
         Menu {
+            // 2.6.1: a card too narrow for 原文 in the header has it here.
+            if usesCompactHeader, offersSourceSection, model.cardSourceText != nil {
+                Section {
+                    Button {
+                        model.toggleComicSourceExpanded()
+                    } label: {
+                        Label(
+                            model.isComicSourceExpanded ? "收起原文" : "展开原文",
+                            systemImage: "quote.opening"
+                        )
+                    }
+                    .accessibilityHint("展开或收起原文，可加注音、修订")
+                    .accessibilityIdentifier("translation-menu-source-toggle")
+                }
+            }
+
             if let source = model.comicCardSourceText {
                 comicMenuSection(source: source)
             }
@@ -2599,35 +2658,52 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
         }
     }
 
+    /// A book's body. 2.6.1: under it, while 原文 is open, the 原文
+    /// section with 注音 and 修订, as on a comic's card, in every phase (a
+    /// corrected passage shows while it is translated).
     private var readerTranslationBody: some View {
-        Group {
-            switch bodyContent {
-            case let .text(text, isStreaming):
-                measuredScrollView(
-                    identifier: isStreaming
-                        ? "translation-streaming-scroll-view"
-                        : "translation-result-scroll-view"
-                ) {
-                    translationTextContent(text, isStreaming: isStreaming)
+        ScrollViewReader { proxy in
+            Group {
+                switch bodyContent {
+                case let .text(text, isStreaming):
+                    measuredScrollView(
+                        identifier: isStreaming
+                            ? "translation-streaming-scroll-view"
+                            : "translation-result-scroll-view"
+                    ) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            translationTextContent(text, isStreaming: isStreaming)
+                            comicSourceSection
+                        }
+                    }
+                case .invalid:
+                    ScrollView(.vertical) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            invalidTranslationContent
+                            comicSourceSection
+                        }
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .scrollDismissesKeyboard(.interactively)
+                    .frame(maxHeight: maximumContentHeight)
+                case .status:
+                    ScrollView(.vertical) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            statusContent
+                            comicSourceSection
+                        }
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .scrollDismissesKeyboard(.interactively)
+                    .frame(maxHeight: maximumContentHeight)
                 }
-            case .invalid:
-                ScrollView(.vertical) {
-                    invalidTranslationContent
-                }
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(maxHeight: maximumContentHeight)
-            case .status:
-                ScrollView(.vertical) {
-                    statusContent
-                }
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(maxHeight: maximumContentHeight)
             }
+            .id(translationBodyIdentity)
+            .transition(
+                .opacity.combined(with: .scale(scale: 0.985, anchor: .top))
+            )
+            .modifier(sourceSectionFollower(proxy))
         }
-        .id(translationBodyIdentity)
-        .transition(
-            .opacity.combined(with: .scale(scale: 0.985, anchor: .top))
-        )
     }
 
     /// A comic's body (2.2.0): the phase in one scroll view measured whole,
@@ -2662,21 +2738,20 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
                     }
                 }
             }
-            .onChange(of: model.isComicSourceExpanded) { _, isOpen in
-                guard isOpen else { return }
-                scrollToSourceSection(proxy, anchor: .top)
-            }
-            .onChange(of: shownRevision?.id) { _, id in
-                guard id != nil else { return }
-                scrollToSourceSection(proxy, anchor: .bottom)
-            }
-            // The keyboard rising shrinks the card: the field and 重新翻译
-            // stay in view.
-            .onChange(of: maximumCardHeight) {
-                guard shownRevision != nil else { return }
-                scrollToSourceSection(proxy, anchor: .bottom)
-            }
+            .modifier(sourceSectionFollower(proxy))
         }
+    }
+
+    /// Keeps the 原文 section in view: opening it, 修订 in it, and the
+    /// keyboard rising (which shrinks the card, the field and 重新翻译 stay
+    /// in view) scroll the card to it. A comic's body and a book's (2.6.1).
+    private func sourceSectionFollower(_ proxy: ScrollViewProxy) -> ReaderSourceSectionFollower {
+        ReaderSourceSectionFollower(
+            isExpanded: model.isComicSourceExpanded,
+            revisionID: shownRevision?.id,
+            maximumCardHeight: maximumCardHeight,
+            scroll: { anchor in scrollToSourceSection(proxy, anchor: anchor) }
+        )
     }
 
     /// Scrolls the card to the 原文 section once it has been laid out.
