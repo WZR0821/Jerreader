@@ -78,6 +78,8 @@ struct BackupRecords: Codable, Sendable {
     var favorites: [BackupFavorite] = []
     var words: [BackupWord] = []
     var grammarNotes: [GrammarNoteDraft]? = nil
+    /// 2.7.0: where words were met. Absent in older archives.
+    var encounters: [BackupEncounter]? = nil
 }
 
 /// A UserDefaults value restricted to the property-list types the reader uses.
@@ -204,6 +206,31 @@ struct BackupFavorite: Codable, Sendable {
     var locatorJSON: String?
     var createdAt: Date
     var updatedAt: Date
+    // 2.7.0 (all optional: older archives lack them).
+    var reviewData: Data? = nil
+    var sourceKindRawValue: String? = nil
+    var pageIndex: Int? = nil
+    var regionJSON: String? = nil
+    var cropFileName: String? = nil
+}
+
+struct BackupEncounter: Codable, Sendable {
+    var id: UUID
+    var lookupKey: String
+    var bookID: UUID?
+    var bookTitle: String?
+    var sourceKindRawValue: String
+    var isSoundEffect: Bool
+    var sentence: String?
+    var translation: String?
+    var locatorJSON: String?
+    var pageIndex: Int?
+    var regionJSON: String?
+    var cropFileName: String?
+    var firstSeenAt: Date
+    var lastSeenAt: Date
+    var seenCount: Int
+    var surface: String? = nil
 }
 
 struct BackupWord: Codable, Sendable {
@@ -422,7 +449,32 @@ extension LibraryBackupService {
                     bookTitle: $0.bookTitle,
                     locatorJSON: $0.locatorJSON,
                     createdAt: $0.createdAt,
-                    updatedAt: $0.updatedAt
+                    updatedAt: $0.updatedAt,
+                    reviewData: $0.reviewData,
+                    sourceKindRawValue: $0.sourceKindRawValue,
+                    pageIndex: $0.pageIndex,
+                    regionJSON: $0.regionJSON,
+                    cropFileName: $0.cropFileName
+                )
+            }
+            records.encounters = try context.fetch(FetchDescriptor<WordEncounterRecord>()).map {
+                BackupEncounter(
+                    id: $0.id,
+                    lookupKey: $0.lookupKey,
+                    bookID: $0.bookID,
+                    bookTitle: $0.bookTitle,
+                    sourceKindRawValue: $0.sourceKindRawValue,
+                    isSoundEffect: $0.isSoundEffect,
+                    sentence: $0.sentence,
+                    translation: $0.translation,
+                    locatorJSON: $0.locatorJSON,
+                    pageIndex: $0.pageIndex,
+                    regionJSON: $0.regionJSON,
+                    cropFileName: $0.cropFileName,
+                    firstSeenAt: $0.firstSeenAt,
+                    lastSeenAt: $0.lastSeenAt,
+                    seenCount: $0.seenCount,
+                    surface: $0.surface
                 )
             }
             records.words = try context.fetch(
@@ -473,6 +525,19 @@ extension LibraryBackupService {
         records: BackupRecords,
         scopes: Set<LibraryBackupScope>,
         into context: ModelContext
+    ) throws -> LibraryBackupSummary {
+        var cropFiles = Set<String>()
+        return try merge(records: records, scopes: scopes, into: context, cropFiles: &cropFiles)
+    }
+
+    /// `cropFiles` collects the crop files the inserted records refer to, for
+    /// the caller to copy out of the archive (2.7.0 §2.6).
+    @MainActor
+    static func merge(
+        records: BackupRecords,
+        scopes: Set<LibraryBackupScope>,
+        into context: ModelContext,
+        cropFiles: inout Set<String>
     ) throws -> LibraryBackupSummary {
         var restored = LibraryBackupSummary()
         var existingBooks = try context.fetch(FetchDescriptor<BookRecord>())
@@ -628,6 +693,18 @@ extension LibraryBackupService {
                     updatedAt: item.updatedAt
                 )
             favoriteRecord.practiceData = item.practiceData
+            if let data = item.reviewData {
+                favoriteRecord.reviewData = try JSONEncoder().encode(remapped(WordReviewState.decode(data), bookIDMap))
+            }
+            if let kind = item.sourceKindRawValue, LearningSourceKind(rawValue: kind) != nil {
+                favoriteRecord.sourceKindRawValue = kind
+            }
+            favoriteRecord.pageIndex = item.pageIndex
+            favoriteRecord.regionJSON = item.regionJSON
+            if let crop = item.cropFileName, LearningMediaStore.isValid(crop) {
+                favoriteRecord.cropFileName = crop
+                cropFiles.insert(crop)
+            }
             context.insert(favoriteRecord)
             restored.favorites += 1
         }
@@ -670,18 +747,80 @@ extension LibraryBackupService {
             record.definitionsData = item.definitionsData
             record.examplesData = item.examplesData
             if let data = item.reviewData {
-                var review = WordReviewState.decode(data)
-                review.answers = review.answers.map { answer in
-                    var mapped = answer
-                    mapped.bookID = answer.bookID.flatMap { bookIDMap[$0] }
-                    return mapped
-                }
-                record.reviewData = try JSONEncoder().encode(review)
+                record.reviewData = try JSONEncoder().encode(remapped(WordReviewState.decode(data), bookIDMap))
             }
             record.aiAnalysis = item.aiAnalysis
             record.aiProviderIdentifier = item.aiProviderIdentifier
             context.insert(record)
             restored.words += 1
+        }
+
+        // Where words were met (2.7.0): of words that are here now, under the
+        // restored book ids, up to the cap per word.
+        var existingEncounters = try context.fetch(FetchDescriptor<WordEncounterRecord>())
+        var usedEncounterIDs = Set(existingEncounters.map(\.id))
+        let existingEncounterIDs = usedEncounterIDs
+        var encountersByKey: [String: WordEncounterRecord] = [:]
+        var perWord: [String: Int] = [:]
+        for existing in existingEncounters {
+            encountersByKey[existing.encounterKey] = existing
+            perWord[existing.lookupKey, default: 0] += 1
+        }
+        existingEncounters = []
+        // The keys are worked out again here: the book ids may have changed. Two
+        // that now share a key are one place: counts add up, the times span both.
+        let newestFirst = (records.encounters ?? []).sorted { $0.lastSeenAt > $1.lastSeenAt }
+        for item in newestFirst where wordKeys.contains(item.lookupKey) {
+            let mappedBookID = item.bookID.flatMap { bookIDMap[$0] }
+            let key = WordEncounterRules.key(
+                lookupKey: item.lookupKey,
+                bookID: mappedBookID?.uuidString,
+                pageIndex: item.pageIndex,
+                sentence: item.sentence
+            )
+            if let same = encountersByKey[key] {
+                // The same backup restored again changes nothing.
+                guard !existingEncounterIDs.contains(item.id) else { continue }
+                same.seenCount += max(item.seenCount, 1)
+                same.firstSeenAt = min(same.firstSeenAt, item.firstSeenAt)
+                same.lastSeenAt = max(same.lastSeenAt, item.lastSeenAt)
+                if same.translation == nil { same.translation = item.translation }
+                if same.surface == nil { same.surface = item.surface }
+                if same.locatorJSON == nil { same.locatorJSON = item.locatorJSON }
+                if same.regionJSON == nil { same.regionJSON = item.regionJSON }
+                if same.cropFileName == nil, let crop = item.cropFileName, LearningMediaStore.isValid(crop) {
+                    same.cropFileName = crop
+                    cropFiles.insert(crop)
+                }
+                continue
+            }
+            guard perWord[item.lookupKey, default: 0] < WordEncounterRules.cap else { continue }
+            let record = WordEncounterRecord(
+                id: availableID(item.id, used: &usedEncounterIDs),
+                encounterKey: key,
+                lookupKey: item.lookupKey,
+                bookID: mappedBookID,
+                bookTitle: item.bookID.flatMap { bookTitleMap[$0] } ?? item.bookTitle,
+                sourceKind: LearningSourceKind(rawValue: item.sourceKindRawValue) ?? .book,
+                isSoundEffect: item.isSoundEffect,
+                sentence: item.sentence,
+                surface: item.surface,
+                translation: item.translation,
+                locatorJSON: item.locatorJSON,
+                pageIndex: item.pageIndex,
+                regionJSON: item.regionJSON,
+                cropFileName: nil,
+                at: item.firstSeenAt
+            )
+            record.lastSeenAt = item.lastSeenAt
+            record.seenCount = max(item.seenCount, 1)
+            if let crop = item.cropFileName, LearningMediaStore.isValid(crop) {
+                record.cropFileName = crop
+                cropFiles.insert(crop)
+            }
+            context.insert(record)
+            encountersByKey[key] = record
+            perWord[item.lookupKey, default: 0] += 1
         }
 
         let currentNotes = try context.fetch(FetchDescriptor<GrammarNoteRecord>())
@@ -692,6 +831,17 @@ extension LibraryBackupService {
             restored.grammarNotes = (restored.grammarNotes ?? 0) + 1
         }
         return restored
+    }
+
+    /// A review state whose answers point at the restored books.
+    private static func remapped(_ state: WordReviewState, _ bookIDMap: [UUID: UUID]) -> WordReviewState {
+        var review = state
+        review.answers = review.answers.map { answer in
+            var mapped = answer
+            mapped.bookID = answer.bookID.flatMap { bookIDMap[$0] }
+            return mapped
+        }
+        return review
     }
 
     private static func makeBookRecord(

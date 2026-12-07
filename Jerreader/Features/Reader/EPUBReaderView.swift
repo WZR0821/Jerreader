@@ -47,14 +47,16 @@ struct EPUBReaderScreen: View {
         book: BookRecord,
         modelContext: ModelContext,
         translationSettings: TranslationSettingsStore,
-        initialLocatorJSON: String? = nil
+        initialLocatorJSON: String? = nil,
+        flashRegion: LearningRegion? = nil
     ) {
         _model = State(
             initialValue: EPUBReaderViewModel(
                 book: book,
                 modelContext: modelContext,
                 translationSettings: translationSettings,
-                initialLocatorJSON: initialLocatorJSON
+                initialLocatorJSON: initialLocatorJSON,
+                flashRegion: flashRegion
             )
         )
     }
@@ -287,7 +289,8 @@ struct EPUBReaderScreen: View {
                     language: model.shortTapLookup?.language
                         ?? model.translationState.request?.sourceLanguage,
                     sourceBookID: model.book.id, sourceBookTitle: model.book.title,
-                    cardCountedLookup: model.cardCountedLookup)
+                    cardCountedLookup: model.cardCountedLookup,
+                    encounterContext: model.cardEncounterContext)
                     .navigationTitle("语境查词")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar { ToolbarItem(placement: .confirmationAction) {
@@ -1720,6 +1723,8 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
     @State private var sourceDialogNote = ""
     @State private var sourceDialogDraftKey: String?
     @State private var enlargedComicImage: ReaderComicBlockImage?
+    /// The word 上次见 opened (2.7.0): its lookup key.
+    @State private var previousEncounterWord: String?
 
     /// The header (更多, the caption, 关闭), reserved above the scrolling text.
     private static var headerHeight: CGFloat { 44 }
@@ -1815,6 +1820,23 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
         .sheet(item: $enlargedComicImage) { item in
             ReaderComicBlockImageSheet(item: item) {
                 enlargedComicImage = nil
+            }
+        }
+        .sheet(isPresented: Binding(
+            get: { previousEncounterWord != nil },
+            set: { if !$0 { previousEncounterWord = nil } }
+        )) {
+            if let key = previousEncounterWord {
+                NavigationStack {
+                    LearningWordDetailLoader(lookupKey: key)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("完成") { previousEncounterWord = nil }
+                            }
+                        }
+                }
+                // Inside the reader already: no 回到原文 on the detail's sources.
+                .environment(\.learningHidesOpenSource, true)
             }
         }
         .jerreaderReveal(order: 0, offset: revealOffset)
@@ -2387,7 +2409,9 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
                     .accessibilityIdentifier("translation-menu-dictionary")
                 }
 
-                if model.canAddCurrentSelectionToVocabulary, !model.isComicSoundCard {
+                // 2.7.0: 加入生词本 sits on the card itself; only a card too
+                // narrow for it keeps it in 更多.
+                if model.canAddCurrentSelectionToVocabulary, usesCompactHeader {
                     Button {
                         model.addCurrentSelectionToVocabulary()
                     } label: {
@@ -2865,9 +2889,92 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
                         .accessibilityIdentifier("japanese-source-furigana")
                 }
             }
+            cardLearningRows
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityLabel("译文：\(text)")
+    }
+
+    // MARK: 学习 (2.7.0)
+
+    /// What a word's card says about learning: the rest of 第 N 次查 · 上次 … ·
+    /// 状态 · 已排进今天的复习 (the caption holds 第 N 次查), 上次见, and 加入生词本.
+    @ViewBuilder
+    private var cardLearningRows: some View {
+        if let tail = lookupHintTail {
+            Text(tail)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("card-lookup-hint")
+        }
+        if let previous = model.cardPreviousEncounter {
+            previousEncounterRow(previous)
+        }
+        if !usesCompactHeader, model.canAddCurrentSelectionToVocabulary {
+            addToVocabularyButton
+        }
+    }
+
+    private var lookupHintTail: String? {
+        guard let hint = model.currentLookupHint else { return nil }
+        let parts = hint.components(separatedBy: " · ")
+        guard parts.count > 1 else { return nil }
+        return parts.dropFirst().joined(separator: " · ")
+    }
+
+    /// 上次见：「…」《书名》; a comic's line comes with its crop. A tap opens the word.
+    private func previousEncounterRow(_ previous: ReaderPreviousEncounter) -> some View {
+        Button {
+            previousEncounterWord = previous.lookupKey
+        } label: {
+            HStack(spacing: 8) {
+                if let crop = previous.cropFileName {
+                    LearningCropThumbnail(fileName: crop, side: 32)
+                }
+                Text(previousEncounterText(previous))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(previousEncounterText(previous))
+        .accessibilityHint("打开这个词的详情")
+        .accessibilityIdentifier("card-previous-encounter")
+    }
+
+    private func previousEncounterText(_ previous: ReaderPreviousEncounter) -> String {
+        var text = "上次见："
+        if !previous.snippet.isEmpty { text += "「\(previous.snippet)」" }
+        if let title = previous.bookTitle, !title.isEmpty { text += "《\(title)》" }
+        return text
+    }
+
+    /// 加入生词本 at the first level of a word's card (2.7.0).
+    private var addToVocabularyButton: some View {
+        let isIn = model.isCurrentSelectionInVocabulary
+        let isAdding = model.isAddingCurrentSelectionToVocabulary
+        return Button {
+            model.addCurrentSelectionToVocabulary()
+        } label: {
+            HStack(spacing: 6) {
+                JerreaderSymbol(name: isIn ? "bookmark.fill" : "bookmark", size: 14)
+                Text(isAdding ? "正在查询词形…" : isIn ? "已加入生词本" : "加入生词本")
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(JerreaderTheme.accent)
+            .padding(.horizontal, 14)
+            .frame(minHeight: 36)
+            .background(JerreaderTheme.accentFill, in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(JerreaderPressButtonStyle(pressedScale: 0.96))
+        .disabled(isIn || isAdding)
+        .accessibilityIdentifier("card-add-to-vocabulary")
     }
 
     /// An empty translation, with ↻ 重新翻译 where the old hint pointed to

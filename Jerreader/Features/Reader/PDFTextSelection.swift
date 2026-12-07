@@ -519,6 +519,10 @@ struct PDFOCRSentenceSelection: Equatable, Sendable {
     let text: String
     let contextText: String?
     let boundingBoxes: [CGRect]
+    /// 2.7.0: the observations the selection was built from, as indices
+    /// into the array given to the selector, in reading order
+    /// (`shared/parity/pdf_ocr_selection.json`).
+    var lineIndices: [Int] = []
 }
 
 /// Maps between UIKit's top-left page rectangle and Vision's normalized,
@@ -670,22 +674,24 @@ enum PDFOCRTextSelector {
             return PDFOCRSentenceSelection(
                 text: targetText,
                 contextText: combined == targetText ? nil : combined,
-                boundingBoxes: [target.box]
+                boundingBoxes: [target.box],
+                lineIndices: [target.id]
             )
         }
 
-        let boxes = ranges.compactMap {
+        let clipped = ranges.compactMap { item -> (id: Int, box: CGRect)? in
             clippedBoundingBox(
-                lineBox: $0.line.box,
-                lineRange: $0.range,
+                lineBox: item.line.box,
+                lineRange: item.range,
                 selectedRange: segment.utf16Range,
                 vertical: isVerticalText
-            )
+            ).map { (item.line.id, $0) }
         }
         return PDFOCRSentenceSelection(
             text: segment.text,
             contextText: segment.contextText == segment.text ? nil : segment.contextText,
-            boundingBoxes: boxes.isEmpty ? [target.box] : boxes
+            boundingBoxes: clipped.isEmpty ? [target.box] : clipped.map(\.box),
+            lineIndices: clipped.isEmpty ? [target.id] : clipped.map(\.id)
         )
     }
 
@@ -748,8 +754,46 @@ enum PDFOCRTextSelector {
         return PDFOCRSentenceSelection(
             text: text,
             contextText: nil,
-            boundingBoxes: window.map(\.box)
+            boundingBoxes: window.map(\.box),
+            lineIndices: window.map(\.id)
         )
+    }
+
+    /// 2.7.0 §3.2: how much of a recognized page reads as vertical text by
+    /// this selector's own rule (`isVerticalFlow`), in characters of the
+    /// lines left once ruby is dropped. A page whose vertical lines hold
+    /// most of its characters is read again column by column
+    /// (`PDFVerticalColumnReader`).
+    static func verticalCharacterShare(
+        of observations: [PDFOCRTextObservation]
+    ) -> (vertical: Int, total: Int) {
+        let unitPage = CGRect(x: 0, y: 0, width: 1, height: 1)
+        let recognizedLines = observations.enumerated().compactMap {
+            index, observation -> IndexedLine? in
+            let text = TranslationCacheStore.normalizedText(observation.text)
+            let box = observation.boundingBox.standardized.intersection(unitPage)
+            guard !text.isEmpty,
+                  !box.isNull,
+                  !box.isEmpty,
+                  box.width.isFinite,
+                  box.height.isFinite
+            else { return nil }
+            return IndexedLine(id: index, text: text, box: box)
+        }
+        let linesWithoutRuby = recognizedLines.filter {
+            !isLikelyRubyAnnotation($0, among: recognizedLines)
+        }
+        let lines = linesWithoutRuby.isEmpty ? recognizedLines : linesWithoutRuby
+        var vertical = 0
+        var total = 0
+        for line in lines {
+            let count = line.text.filter { !$0.isWhitespace }.count
+            total += count
+            if isVerticalFlow(line, among: lines) {
+                vertical += count
+            }
+        }
+        return (vertical, total)
     }
 
     /// Japanese OCR text with its misread marks put back (2.5.0 §2,
@@ -947,9 +991,13 @@ enum PDFOCRTextSelector {
                 0.026
             )
             let firstCharacterIndent = previous.box.maxY - next.box.maxY
+            // 2.7.0: the floor was 0.018 of the page, more than the
+            // one-character indent of body type smaller than about 1/55 of
+            // the page height (a bunko page, a two-page spread), so a new
+            // paragraph went unnoticed whenever the reading lost its 。.
             let indentThreshold = max(
                 max(previous.box.width, next.box.width) * 0.55,
-                0.018
+                0.01
             )
             return largeGap || firstCharacterIndent > indentThreshold
         }
@@ -991,10 +1039,24 @@ enum PDFOCRTextSelector {
         to point: CGPoint,
         in lines: [IndexedLine]
     ) -> IndexedLine? {
+        // 2.7.0: a line whose own box holds the tap wins (the smallest if
+        // several do). The 0.018 / 0.014 margin is only for taps just
+        // outside a line, and among those the nearest wins: with vertical
+        // columns set closer than the margin (small type, a two-page
+        // spread) the smallest box under the grown margins was often the
+        // next column, not the one tapped.
+        let directMatches = lines.filter { $0.box.contains(point) }
+        if let best = directMatches.min(by: { area($0.box) < area($1.box) }) {
+            return best
+        }
         let expandedMatches = lines.filter {
             $0.box.insetBy(dx: -0.018, dy: -0.014).contains(point)
         }
-        if let best = expandedMatches.min(by: { area($0.box) < area($1.box) }) {
+        if let best = expandedMatches.min(by: {
+            let lhs = squaredDistance(from: point, to: $0.box)
+            let rhs = squaredDistance(from: point, to: $1.box)
+            return lhs != rhs ? lhs < rhs : area($0.box) < area($1.box)
+        }) {
             return best
         }
 

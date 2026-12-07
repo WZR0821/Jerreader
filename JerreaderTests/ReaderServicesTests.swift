@@ -7273,6 +7273,7 @@ final class ReaderServicesTests: XCTestCase {
             ReadingBookmarkRecord.self,
             ReadingAnnotationRecord.self,
             WordLookupRecord.self,
+            WordEncounterRecord.self,
             configurations: ModelConfiguration(isStoredInMemoryOnly: true)
         )
         let book = BookRecord(

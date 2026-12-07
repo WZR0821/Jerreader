@@ -16,22 +16,38 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.jerreader.android.AppGraph
+import com.jerreader.android.JerreaderApplication
 import com.jerreader.android.data.GrammarNoteEntity
+import com.jerreader.android.data.WordEncounterEntity
 import com.jerreader.android.data.WordLookupEntity
 import com.jerreader.android.learning.LearningRecordRepository
+import com.jerreader.android.learning.WordReviewCodec
+import com.jerreader.shared.learning.MARK_IGNORED
+import com.jerreader.shared.learning.MARK_KNOWN
+import com.jerreader.shared.learning.VocabularyStatusRules
+import com.jerreader.shared.learning.WordEncounterRules
 import com.jerreader.shared.lexical.WordExample
 import com.jerreader.shared.ui.*
 import kotlinx.coroutines.CancellationException
@@ -44,9 +60,21 @@ import java.util.Locale
  * A read-only view of the saved record; opening it never performs another
  * lookup. iOS `WordRecordDetailView`: the word card, then the dates panel;
  * VStack(16), padding h20, top 16, bottom 32, at most 760 wide.
+ *
+ * 2.7.0: a word in the notebook shows its status and the menu that marks it under the header, and the
+ * word's 出处 (where it was met, the latest first, the earliest tagged 初见, a source slides left to be
+ * deleted) after the meanings. [graph] is what 回到原文 and the crops need; null takes the application's.
+ * [showOpenSource] is false where the book itself is already open (a reader's own sheet).
  */
 @Composable
-fun WordRecordDetailScreen(record: WordLookupEntity, repository: LearningRecordRepository, onFavorite: suspend (Boolean) -> Unit) {
+fun WordRecordDetailScreen(
+    record: WordLookupEntity,
+    repository: LearningRecordRepository,
+    graph: AppGraph? = null,
+    showOpenSource: Boolean = true,
+    onFavorite: suspend (Boolean) -> Unit
+) {
+    val appGraph = graph ?: (LocalContext.current.applicationContext as? JerreaderApplication)?.graph
     val clipboard = LocalClipboardManager.current
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -81,7 +109,21 @@ fun WordRecordDetailScreen(record: WordLookupEntity, repository: LearningRecordR
                     definitions = definitions,
                     lemma = record.lemma,
                     reading = record.reading,
-                    partOfSpeech = record.partOfSpeech
+                    partOfSpeech = record.partOfSpeech,
+                    statusHeader = if (record.isFavorite) {
+                        { WordStatusHeader(record, repository, onError = { notice = "无法更新状态" to "请稍后重试。" }) }
+                    } else {
+                        null
+                    },
+                    afterMeanings = {
+                        WordSourcesSection(
+                            record = record,
+                            repository = repository,
+                            graph = appGraph,
+                            showOpenSource = showOpenSource,
+                            onNotice = { title, message -> notice = title to message }
+                        )
+                    }
                 ) {
                     record.usageNote?.takeIf(String::isNotBlank)?.let { WordEntrySection("来源与用法", JerreaderIcon.INFO, it) }
                     record.inflectionNote?.takeIf(String::isNotBlank)?.let { WordEntrySection("活用说明", JerreaderIcon.SWAP, it) }
@@ -163,6 +205,10 @@ internal fun WordEntryCard(
     lemma: String? = null,
     reading: String? = null,
     partOfSpeech: String? = null,
+    /** 2.7.0: the word's status and its menu, between the header and the meanings. */
+    statusHeader: (@Composable ColumnScope.() -> Unit)? = null,
+    /** 2.7.0: the word's 出处, between the meanings and the notes. */
+    afterMeanings: (@Composable ColumnScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit = {}
 ) {
     val palette = jerreaderPalette
@@ -203,6 +249,7 @@ internal fun WordEntryCard(
                 }
             }
         }
+        statusHeader?.invoke(this)
         WordEntryHairline()
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             JerreaderEyebrow(eyebrow)
@@ -221,6 +268,7 @@ internal fun WordEntryCard(
                 }
             }
         }
+        afterMeanings?.invoke(this)
         content()
     }
 }
@@ -346,5 +394,292 @@ private fun SavedWordDate(title: String, timestamp: Long, modifier: Modifier = M
         Text(title, style = JerreaderLearningType.caption, color = MaterialTheme.colorScheme.plainSecondary)
         Text(DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT, Locale.SIMPLIFIED_CHINESE).format(Date(timestamp)),
             style = JerreaderLearningType.subheadline.copy(fontWeight = FontWeight.SemiBold).jerreaderTabularDigits())
+    }
+}
+
+/** The status of a word in 词句本 and the menu that marks it (2.7.0 spec 1.1): 标为已掌握, 忽略这个词, 恢复自动. */
+@Composable
+private fun WordStatusHeader(
+    record: WordLookupEntity,
+    repository: LearningRecordRepository,
+    onError: () -> Unit
+) {
+    val palette = jerreaderPalette
+    val state = remember(record.reviewJson) { WordReviewCodec.decode(record.reviewJson) }
+    val status = VocabularyStatusRules.of(state)
+    var menuOpen by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    fun mark(value: String?) {
+        scope.launch {
+            try {
+                if (value == null) repository.clearMark(record.lookupKey) else repository.setMark(record.lookupKey, value)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                onError()
+            }
+        }
+    }
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        LearningStatusChip(status, Modifier.testTag("word-status"))
+        Spacer(Modifier.weight(1f))
+        Box {
+            Row(
+                Modifier
+                    .heightIn(min = 36.dp)
+                    .background(palette.accentFill, CircleShape)
+                    .clickable(role = Role.Button) { menuOpen = true }
+                    .padding(horizontal = 12.dp)
+                    .testTag("word-status-menu"),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("状态", style = JerreaderLearningType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = palette.accent)
+                JerreaderGlyph(JerreaderIcon.CHEVRON_DOWN, palette.accent, Modifier.size(11.dp))
+            }
+            NotebookMenu(expanded = menuOpen, onDismiss = { menuOpen = false }) {
+                if (state.mark != MARK_KNOWN) {
+                    NotebookMenuItem("标为已掌握") { menuOpen = false; mark(MARK_KNOWN) }
+                }
+                if (state.mark != MARK_IGNORED) {
+                    NotebookMenuItem("忽略这个词") { menuOpen = false; mark(MARK_IGNORED) }
+                }
+                if (state.mark != null) {
+                    NotebookMenuItem("恢复自动") { menuOpen = false; mark(null) }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 出处 (2.7.0 spec 1.1, 7.2): where the word was met, the latest first (at most 30); the earliest is tagged
+ * 初见, a source slides left to be deleted (with its crop), and 回到原文 reopens the book (a comic's page, with the
+ * balloon outlined). Nothing is drawn for a word without a source.
+ */
+@Composable
+private fun WordSourcesSection(
+    record: WordLookupEntity,
+    repository: LearningRecordRepository,
+    graph: AppGraph?,
+    showOpenSource: Boolean,
+    onNotice: (String, String) -> Unit
+) {
+    val all by remember(repository) { repository.observeEncounters() }.collectAsStateWithLifecycle(emptyList())
+    val shown = remember(all, record.lookupKey) {
+        all.filter { it.lookupKey == record.lookupKey }.take(WordEncounterRules.CAP)
+    }
+    if (shown.isEmpty()) return
+    val books by remember(graph) { graph?.database?.bookDao()?.observeAll() ?: kotlinx.coroutines.flow.flowOf<List<com.jerreader.android.data.BookEntity>>(emptyList()) }
+        .collectAsStateWithLifecycle(emptyList())
+    val shelfIds = remember(books) { books.map { it.id }.toSet() }
+    val first = remember(shown) {
+        shown.minWithOrNull(compareBy<WordEncounterEntity> { it.firstSeenAtEpochMillis }.thenBy { it.id })
+    }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val secondary = MaterialTheme.colorScheme.plainSecondary
+    Column(Modifier.fillMaxWidth().testTag("word-sources"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        JerreaderEyebrow("出处")
+        learningSeenLine(shown.mapNotNull { it.bookId }.distinct().size, shown.sumOf { it.seenCount })?.let {
+            Text(it, style = JerreaderLearningType.subheadline, color = secondary, modifier = Modifier.testTag("word-sources-summary"))
+        }
+        shown.forEach { source ->
+            key(source.id) {
+                SwipeDeleteRow(
+                    label = "删除",
+                    onDelete = {
+                        scope.launch {
+                            try {
+                                repository.deleteEncounter(source.id)
+                            } catch (error: CancellationException) {
+                                throw error
+                            } catch (_: Exception) {
+                                onNotice("无法删除出处", "请稍后重试。")
+                            }
+                        }
+                    }
+                ) {
+                    WordSourceRow(
+                        record = record,
+                        source = source,
+                        isFirst = source.id == first?.id,
+                        graph = graph,
+                        canOpen = showOpenSource && graph != null && source.bookId != null &&
+                            notebookCanOpen(source.bookId, source.locatorJson, shelfIds),
+                        onOpen = {
+                            val id = source.bookId
+                            if (graph != null && id != null) {
+                                scope.launch {
+                                    if (!openLearningSource(context, graph, id, source.locatorJson, source.regionJson)) {
+                                        onNotice("无法打开", "这本书已不在书架上。")
+                                    }
+                                }
+                            }
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WordSourceRow(
+    record: WordLookupEntity,
+    source: WordEncounterEntity,
+    isFirst: Boolean,
+    graph: AppGraph?,
+    canOpen: Boolean,
+    onOpen: () -> Unit
+) {
+    val palette = jerreaderPalette
+    val secondary = MaterialTheme.colorScheme.plainSecondary
+    val date = remember(source.lastSeenAtEpochMillis) {
+        DateFormat.getDateInstance(DateFormat.MEDIUM, Locale.SIMPLIFIED_CHINESE).format(Date(source.lastSeenAtEpochMillis))
+    }
+    val caption = source.bookTitle?.takeIf(String::isNotBlank)?.let { "《$it》 · $date" } ?: date
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(palette.mutedSurface, RoundedCornerShape(JerreaderRadius.control))
+            .padding(12.dp)
+            .testTag("word-source-${source.id}"),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        val crop = source.cropFileName
+        val sentence = source.sentence
+        if (crop != null && graph != null) {
+            LearningCropImage(graph, crop, modifier = Modifier.testTag("word-source-crop"), maxHeight = 180.dp)
+            if (sentence != null) {
+                Text(sentence, style = JerreaderLearningType.subheadline.copy(fontFamily = jerreaderSerifFamily(sentence)))
+            }
+        } else if (sentence != null) {
+            Text(
+                text = learningHighlighted(sentence, source.surface, record.surfaceForm, tint = palette.accent),
+                modifier = Modifier.fillMaxWidth().jerreaderQuoteBar(palette.accent.copy(alpha = 0.35f)),
+                style = JerreaderLearningType.body.copy(fontFamily = jerreaderSerifFamily(sentence))
+            )
+        }
+        SourceFooter(
+            caption = {
+                Text(
+                    text = caption,
+                    style = JerreaderLearningType.caption,
+                    color = secondary,
+                    maxLines = 2,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                )
+            },
+            chips = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (isFirst) JerreaderLearningChip("初见", tint = palette.gold)
+                    if (source.isSoundEffect) JerreaderLearningChip("拟声词", tint = palette.secondaryText)
+                }
+            },
+            open = {
+                if (canOpen) {
+                    NotebookOutlineButton(
+                        text = "回到原文",
+                        onClick = onOpen,
+                        modifier = Modifier.testTag("word-source-open-${source.id}"),
+                        minHeight = 34.dp
+                    )
+                }
+            }
+        )
+    }
+}
+
+/**
+ * The line under a source: 《书名》 · 日期, its chips (初见, 拟声词) and 回到原文 on one line when they fit,
+ * otherwise the caption on a line of its own (up to two lines) with the chips and the button below it, as iOS's
+ * `ViewThatFits` does. With large text the single line used to cut the title and drop the date entirely.
+ */
+@Composable
+private fun SourceFooter(
+    caption: @Composable () -> Unit,
+    chips: @Composable () -> Unit,
+    open: @Composable () -> Unit
+) {
+    androidx.compose.ui.layout.Layout(
+        contents = listOf(caption, chips, open),
+        modifier = Modifier.fillMaxWidth()
+    ) { (captionPart, chipsPart, openPart), constraints ->
+        val gap = 6.dp.roundToPx()
+        val rowGap = 8.dp.roundToPx()
+        val width = constraints.maxWidth
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val chipRow = chipsPart.firstOrNull()?.measure(loose.copy(maxWidth = width))
+        val chipsWidth = chipRow?.width?.takeIf { it > 0 } ?: 0
+        val openPlaceable = openPart.firstOrNull()?.measure(loose.copy(maxWidth = width))
+        val openWidth = openPlaceable?.width ?: 0
+        val captionMeasurable = captionPart.first()
+        val captionWanted = captionMeasurable.maxIntrinsicWidth(constraints.maxHeight)
+        val actions = chipsWidth + (if (chipsWidth > 0 && openWidth > 0) gap else 0) + openWidth
+        val oneLine = captionWanted + (if (actions > 0) gap else 0) + actions <= width
+        if (oneLine) {
+            val captionPlaceable = captionMeasurable.measure(loose.copy(maxWidth = width - actions - (if (actions > 0) gap else 0)))
+            val height = maxOf(captionPlaceable.height, chipRow?.height ?: 0, openPlaceable?.height ?: 0)
+            layout(width, height) {
+                captionPlaceable.placeRelative(0, (height - captionPlaceable.height) / 2)
+                chipRow?.placeRelative(captionPlaceable.width + gap, (height - chipRow.height) / 2)
+                openPlaceable?.placeRelative(width - openWidth, (height - openPlaceable.height) / 2)
+            }
+        } else {
+            val captionPlaceable = captionMeasurable.measure(loose.copy(maxWidth = width))
+            // Chips and the button share the second line when they fit beside each other; else the button goes
+            // to a third line, still at the trailing edge.
+            val shareLine = actions <= width
+            val secondHeight = if (shareLine) maxOf(chipRow?.height ?: 0, openPlaceable?.height ?: 0) else (chipRow?.height ?: 0)
+            val thirdHeight = if (shareLine) 0 else (openPlaceable?.height ?: 0)
+            val secondTop = captionPlaceable.height + if (secondHeight > 0) rowGap else 0
+            val thirdTop = secondTop + secondHeight + if (thirdHeight > 0) rowGap else 0
+            val height = thirdTop + thirdHeight
+            layout(width, height) {
+                captionPlaceable.placeRelative(0, 0)
+                chipRow?.placeRelative(0, secondTop + (secondHeight - chipRow.height) / 2)
+                if (shareLine) openPlaceable?.placeRelative(width - openWidth, secondTop + (secondHeight - openPlaceable.height) / 2)
+                else openPlaceable?.placeRelative(width - openWidth, thirdTop)
+            }
+        }
+    }
+}
+
+/** A row that slides left to show 删除 (iOS `learningSwipeDelete`); the delete runs when the slide completes. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SwipeDeleteRow(label: String, onDelete: () -> Unit, content: @Composable () -> Unit) {
+    val latest by rememberUpdatedState(onDelete)
+    val state = rememberSwipeToDismissBoxState(
+        confirmValueChange = { value ->
+            if (value == SwipeToDismissBoxValue.EndToStart) {
+                latest()
+                true
+            } else {
+                false
+            }
+        }
+    )
+    SwipeToDismissBox(
+        state = state,
+        enableDismissFromStartToEnd = false,
+        backgroundContent = {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(jerreaderPalette.vermilion, RoundedCornerShape(JerreaderRadius.control))
+                    .padding(end = 20.dp),
+                contentAlignment = Alignment.CenterEnd
+            ) {
+                Text(label, style = JerreaderLearningType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = Color.White)
+            }
+        }
+    ) {
+        content()
     }
 }

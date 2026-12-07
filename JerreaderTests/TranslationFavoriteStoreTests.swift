@@ -108,6 +108,7 @@ final class TranslationFavoriteStoreTests: XCTestCase {
     private func makeContainer() throws -> ModelContainer {
         try ModelContainer(
             for: TranslationFavoriteRecord.self,
+            WordEncounterRecord.self,
             configurations: ModelConfiguration(isStoredInMemoryOnly: true)
         )
     }

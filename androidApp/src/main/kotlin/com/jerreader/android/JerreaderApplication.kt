@@ -23,6 +23,7 @@ import com.jerreader.android.settings.AndroidAppSettingsStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import com.jerreader.shared.translation.TranslationService
 
 class JerreaderApplication : Application() {
@@ -77,7 +78,9 @@ class AppGraph(application: Application, val database: JerreaderDatabase = Jerre
             screenshotComicRecords.remove(bookId)
         }
     )
-    val learningRecords = LearningRecordRepository(database.learningDao())
+    /** 2.7.0 comic crops of encounters and saved translations, `filesDir/learning_media`. */
+    val learningMedia = com.jerreader.android.learning.LearningMediaStore(java.io.File(application.filesDir, "learning_media"))
+    val learningRecords = LearningRecordRepository(database.learningDao(), media = learningMedia)
     val readerRecords = ReaderRecordRepository(database.readerRecordDao())
     val translationSettings = AndroidTranslationSettingsStore(application)
     /** ECDICT and JMdict common words from the APK (2.2.3), opened on first lookup. */
@@ -111,7 +114,28 @@ class AppGraph(application: Application, val database: JerreaderDatabase = Jerre
         translationSettings = translationSettings,
         directoryStore = backupDirectory,
         policyStore = backupPolicy,
-        comicStates = comicStates
+        comicStates = comicStates,
+        learningMedia = learningMedia
     )
     val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    init {
+        // 2.7.0: the words recorded before it get one encounter each, once, in the background.
+        val preferences = application.getSharedPreferences("jerreader_learning", android.content.Context.MODE_PRIVATE)
+        if (!preferences.getBoolean(ENCOUNTER_BACKFILL_FLAG, false)) {
+            applicationScope.launch {
+                runCatching {
+                    learningRecords.backfillEncountersFromWords { bookId ->
+                        database.bookDao().findById(bookId)?.sourceFormat
+                            .equals(com.jerreader.shared.domain.BookFormat.COMIC_SOURCE_FORMAT, ignoreCase = true)
+                    }
+                    preferences.edit().putBoolean(ENCOUNTER_BACKFILL_FLAG, true).apply()
+                }
+            }
+        }
+    }
+
+    private companion object {
+        const val ENCOUNTER_BACKFILL_FLAG = "learning.encounterBackfill.v1"
+    }
 }

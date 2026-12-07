@@ -28,8 +28,8 @@ android {
         applicationId = "com.jerreader.android"
         minSdk = 24
         targetSdk = 36
-        versionCode = 83
-        versionName = "2.6.1"
+        versionCode = 84
+        versionName = "2.7.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -87,6 +87,8 @@ android {
 
     // Both native apps ship the same original Japanese–Chinese vocabulary.
     sourceSets.getByName("main").assets.srcDir(rootProject.file("shared/dictionaries"))
+    // The exported Room schemas: the migration test builds the version it migrates from out of them.
+    sourceSets.getByName("androidTest").assets.srcDir("$projectDir/schemas")
 
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"

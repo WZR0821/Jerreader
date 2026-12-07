@@ -91,6 +91,11 @@ fun WordLookupCard(
     lookupHint: String? = null,
     /** False before the third lookup: 加入生词本 is then tinted, not filled (2.1.0 §8). */
     addToVocabularyIsPrimary: Boolean = true,
+    /**
+     * 上次见 (2.7.0): the line under the hint that opens the word where it was
+     * met before; drawn by the caller, null when there is no other place.
+     */
+    previousEncounterRow: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
@@ -109,7 +114,8 @@ fun WordLookupCard(
             onSpeak = onSpeak,
             onLookup = onLookup,
             lookupHint = lookupHint,
-            addToVocabularyIsPrimary = addToVocabularyIsPrimary
+            addToVocabularyIsPrimary = addToVocabularyIsPrimary,
+            previousEncounterRow = previousEncounterRow
         )
     }
 }
@@ -196,6 +202,7 @@ private fun WordCardBody(
     onLookup: (() -> Unit)?,
     lookupHint: String?,
     addToVocabularyIsPrimary: Boolean,
+    previousEncounterRow: (@Composable () -> Unit)?,
     modifier: Modifier = Modifier
 ) {
     val phase = wordCardPhase(state)
@@ -240,6 +247,7 @@ private fun WordCardBody(
                     color = jerreaderPalette.secondaryText
                 )
             }
+            if (state is WordLookupCardState.Success) previousEncounterRow?.invoke()
             when (state) {
                 is WordLookupCardState.Loading -> WordCardLoading(onLookup = onLookup)
 

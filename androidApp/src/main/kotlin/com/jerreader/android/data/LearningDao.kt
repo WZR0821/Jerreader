@@ -90,4 +90,54 @@ interface LearningDao {
     suspend fun insertTranslationFavoritesIgnoringExisting(
         records: List<TranslationFavoriteEntity>
     ): List<Long>
+
+    @Query("UPDATE translation_favorites SET reviewJson = :json WHERE favoriteKey = :key")
+    suspend fun updateFavoriteReview(key: String, json: String): Int
+
+    // 2.7.0 encounters (word_encounters)
+
+    @Query("SELECT * FROM word_encounters WHERE encounterKey = :key LIMIT 1")
+    suspend fun encounterByKey(key: String): WordEncounterEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertEncounter(record: WordEncounterEntity)
+
+    @Query("SELECT * FROM word_encounters WHERE lookupKey = :lookupKey ORDER BY lastSeenAtEpochMillis DESC, id DESC")
+    suspend fun encounters(lookupKey: String): List<WordEncounterEntity>
+
+    @Query("SELECT * FROM word_encounters ORDER BY lastSeenAtEpochMillis DESC, id DESC")
+    fun observeEncounters(): Flow<List<WordEncounterEntity>>
+
+    @Query("SELECT * FROM word_encounters")
+    suspend fun allEncounters(): List<WordEncounterEntity>
+
+    @Query("SELECT * FROM word_encounters WHERE id IN (:ids)")
+    suspend fun encountersById(ids: List<String>): List<WordEncounterEntity>
+
+    @Query("DELETE FROM word_encounters WHERE id IN (:ids)")
+    suspend fun deleteEncounters(ids: List<String>)
+
+    @Query("SELECT * FROM word_encounters WHERE lookupKey NOT IN (SELECT lookupKey FROM word_lookup_records)")
+    suspend fun orphanEncounters(): List<WordEncounterEntity>
+
+    @Query("SELECT COUNT(*) FROM word_encounters WHERE cropFileName = :name")
+    suspend fun encounterCropReferences(name: String): Int
+
+    @Query("SELECT COUNT(*) FROM translation_favorites WHERE cropFileName = :name")
+    suspend fun favoriteCropReferences(name: String): Int
+
+    @Query("SELECT * FROM word_lookup_records WHERE sourceBookId = :bookId OR lookupKey IN (SELECT lookupKey FROM word_encounters WHERE bookId = :bookId)")
+    suspend fun wordsBelongingToBook(bookId: String): List<WordLookupEntity>
+
+    @Query("SELECT * FROM word_encounters WHERE bookId = :bookId")
+    suspend fun encountersOfBook(bookId: String): List<WordEncounterEntity>
+
+    @Query("DELETE FROM word_encounters WHERE id = :id")
+    suspend fun deleteEncounter(id: String)
+
+    @Query("SELECT * FROM word_encounters WHERE id = :id LIMIT 1")
+    suspend fun encounterById(id: String): WordEncounterEntity?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertEncountersIgnoringExisting(records: List<WordEncounterEntity>): List<Long>
 }

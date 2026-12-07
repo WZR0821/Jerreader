@@ -28,6 +28,15 @@ struct WordExplanation: Equatable, Sendable {
     let usageNote: String?
     let sentenceContext: String?
 
+    /// The same explanation with another original sentence.
+    func withSentenceContext(_ context: String?) -> WordExplanation {
+        WordExplanation(
+            surfaceForm: surfaceForm, lemma: lemma, reading: reading, language: language,
+            partOfSpeech: partOfSpeech, definitions: definitions, inflectionNote: inflectionNote,
+            examples: examples, usageNote: usageNote, sentenceContext: context
+        )
+    }
+
     var contextualDictionaryEntry: String {
         "词典形：\(lemma ?? surfaceForm)\n读音：\(reading ?? "")\n词性：\(partOfSpeech ?? "")\n释义：\(definitions.joined(separator: "；"))"
     }

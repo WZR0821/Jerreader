@@ -122,6 +122,22 @@ class MainActivity : ComponentActivity() {
     /** Counts the reader's requests to show 翻译与 AI (`EXTRA_OPEN_SETTINGS`). */
     private var translationSettingsRequests by mutableIntStateOf(0)
 
+    /**
+     * The word the reader's 上次见 opens in 学习 (`EXTRA_OPEN_LEARNING_WORD`,
+     * 2.7.0), and how many such requests came: a new one shows its word even
+     * when the 学习 tab is already open under the book.
+     */
+    private var learningWordKey by mutableStateOf<String?>(null)
+    private var learningWordRequests by mutableIntStateOf(0)
+
+    private fun requestLearningWord(intent: Intent?) {
+        val key = intent?.getStringExtra(EXTRA_OPEN_LEARNING_WORD)?.takeIf { it.isNotBlank() } ?: return
+        // Taken once: a rebuilt activity reads the same intent again.
+        intent?.removeExtra(EXTRA_OPEN_LEARNING_WORD)
+        learningWordKey = key
+        learningWordRequests++
+    }
+
     private var pendingCoverBookId: String? = null
     private var pendingCoverSelection: ((Uri) -> Unit)? = null
     private val chooseCover =
@@ -138,6 +154,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        requestLearningWord(intent)
 
         // Automatic backup runs off the app's own scope so rotating the screen
         // or leaving the library cannot cancel an archive halfway through, and
@@ -168,7 +185,11 @@ class MainActivity : ComponentActivity() {
             val opensTranslationSettings = intent.getBooleanExtra(EXTRA_OPEN_SETTINGS, false)
             var selectedTab by rememberSaveable {
                 mutableStateOf(
-                    if (opensTranslationSettings) AndroidAppTab.SETTINGS else AndroidAppTab.LIBRARY
+                    when {
+                        opensTranslationSettings -> AndroidAppTab.SETTINGS
+                        learningWordRequests > 0 -> AndroidAppTab.LEARNING
+                        else -> AndroidAppTab.LIBRARY
+                    }
                 )
             }
             val tabStates = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
@@ -187,6 +208,10 @@ class MainActivity : ComponentActivity() {
                     settingsRoute = SettingsRoute.TRANSLATION
                     selectedTab = AndroidAppTab.SETTINGS
                 }
+            }
+            // The reader's 上次见 (2.7.0): the word's detail in 学习.
+            LaunchedEffect(learningWordRequests) {
+                if (learningWordRequests > 0) selectedTab = AndroidAppTab.LEARNING
             }
 
             // Secondary screens are Compose state, not activities, so back has to
@@ -322,10 +347,14 @@ class MainActivity : ComponentActivity() {
                         }
                     )
 
-                    AndroidAppTab.LEARNING -> com.jerreader.android.ui.LearningScreen(
-                        graph = graph,
-                        bottomBar = bottomBar
-                    )
+                    AndroidAppTab.LEARNING -> androidx.compose.runtime.key(learningWordRequests) {
+                        com.jerreader.android.ui.LearningScreen(
+                            graph = graph,
+                            initialWordKey = learningWordKey,
+                            onGoLibrary = { selectedTab = AndroidAppTab.LIBRARY },
+                            bottomBar = bottomBar
+                        )
+                    }
 
                     AndroidAppTab.SETTINGS -> SettingsScreen(
                         graph = graph,
@@ -438,6 +467,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (intent.getBooleanExtra(EXTRA_OPEN_SETTINGS, false)) translationSettingsRequests++
+        requestLearningWord(intent)
         handleIncomingPublication(intent)
     }
 
@@ -555,5 +585,8 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_OPEN_SETTINGS = "com.jerreader.android.OPEN_SETTINGS"
+
+        /** String extra: a word's `lookupKey`; 学习 opens on that word's detail (2.7.0, the reader card's 上次见). */
+        const val EXTRA_OPEN_LEARNING_WORD = "com.jerreader.android.OPEN_LEARNING_WORD"
     }
 }

@@ -481,9 +481,9 @@ def options(argv, env):
     filters = ["-only-testing:" + target]
     destination = env.get("JERREADER_SIMULATOR_DESTINATION", "")
     android_scope = env.get("JERREADER_ANDROID_VALIDATION_SCOPE", "full")
-    if (android_scope not in ("full", "ui", "ruby") or
+    if (android_scope not in ("full", "ui", "ruby", "data", "pdf", "regression") or
         ("JERREADER_ANDROID_VALIDATION_SCOPE" in env and mode != "android-test")):
-        raise SafetyError("Android validation scope must be full/ui/ruby and only applies to android-test")
+        raise SafetyError("Android validation scope must be full/ui/ruby/data/pdf and only applies to android-test")
     # A real Japanese book with furigana for ReaderRealRubyBookTest: the
     # developer's own DRM-free copy, kept outside the repository and pushed
     # only into the disposable guest. android_device_validation.py reads it.
@@ -935,7 +935,8 @@ class Supervisor:
                                            learning + "ReadingCompanion.swift",
                                            "Jerreader/Core/Services/ReadingLens.swift",
                                            "Jerreader/Core/Services/ReadingActions.swift",
-                                           learning + "ReadingProgressHints.swift"], "test_parity_fixtures"))
+                                           learning + "ReadingProgressHints.swift",
+                                           learning + "WordEncounterRules.swift"], "test_parity_fixtures"))
         # Comic text (2.2.0): locating, crops and text rules, and MOBI/AZW3 page
         # images, against shared/parity/manga_text.json and mobi_comic.json.
         suites.append(("manga-text", ["Jerreader/Features/Reader/MangaTextGeometry.swift",

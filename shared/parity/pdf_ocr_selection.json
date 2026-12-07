@@ -1,0 +1,1023 @@
+{
+  "cases" : [
+    {
+      "expect" : {
+        "lines" : [
+          0,
+          1
+        ],
+        "text" : "The evening light faded behind the hills."
+      },
+      "language" : "en",
+      "lines" : [
+        {
+          "box" : [
+            0.1,
+            0.12,
+            0.42,
+            0.05
+          ],
+          "text" : "The evening light"
+        },
+        {
+          "box" : [
+            0.1,
+            0.18,
+            0.58,
+            0.05
+          ],
+          "text" : "faded behind the hills. Another sentence."
+        }
+      ],
+      "mode" : "sentence",
+      "name" : "horizontal: a wrapped line joins its sentence",
+      "paperMode" : false,
+      "tap" : [
+        0.25,
+        0.14
+      ]
+    },
+    {
+      "expect" : {
+        "lines" : [
+          1
+        ],
+        "text" : "Another sentence."
+      },
+      "language" : "en",
+      "lines" : [
+        {
+          "box" : [
+            0.1,
+            0.12,
+            0.42,
+            0.05
+          ],
+          "text" : "The evening light"
+        },
+        {
+          "box" : [
+            0.1,
+            0.18,
+            0.58,
+            0.05
+          ],
+          "text" : "faded behind the hills. Another sentence."
+        }
+      ],
+      "mode" : "sentence",
+      "name" : "horizontal: the next sentence is not swallowed",
+      "paperMode" : false,
+      "tap" : [
+        0.6,
+        0.2
+      ]
+    },
+    {
+      "expect" : {
+        "lines" : [
+          0,
+          1
+        ],
+        "text" : "傘を持って駅まで歩いた。"
+      },
+      "language" : "ja",
+      "lines" : [
+        {
+          "box" : [
+            0.1,
+            0.1,
+            0.8,
+            0.04
+          ],
+          "text" : "今日は朝から雨が降っていた。傘を"
+        },
+        {
+          "box" : [
+            0.1,
+            0.155,
+            0.5,
+            0.04
+          ],
+          "text" : "持って駅まで歩いた。"
+        }
+      ],
+      "mode" : "sentence",
+      "name" : "horizontal Japanese: a wrap joins without a space",
+      "paperMode" : false,
+      "tap" : [
+        0.85,
+        0.12
+      ]
+    },
+    {
+      "expect" : {
+        "lines" : [
+          0,
+          1
+        ],
+        "text" : "我们今天去公园散步，天气很好。"
+      },
+      "language" : "zh-Hans",
+      "lines" : [
+        {
+          "box" : [
+            0.1,
+            0.1,
+            0.8,
+            0.04
+          ],
+          "text" : "我们今天去公园散步，"
+        },
+        {
+          "box" : [
+            0.1,
+            0.155,
+            0.8,
+            0.04
+          ],
+          "text" : "天气很好。明天再去。"
+        }
+      ],
+      "mode" : "sentence",
+      "name" : "Chinese: lines join without a space",
+      "paperMode" : false,
+      "tap" : [
+        0.3,
+        0.12
+      ]
+    },
+    {
+      "expect" : {
+        "lines" : [
+          0,
+          1
+        ],
+        "text" : "窓の外では小鳥が鳴いている。"
+      },
+      "language" : "ja",
+      "lines" : [
+        {
+          "box" : [
+            0.8,
+            0.1,
+            0.04,
+            0.75
+          ],
+          "text" : "春の朝は静かだった。窓の外では"
+        },
+        {
+          "box" : [
+            0.74,
+            0.1,
+            0.04,
+            0.8
+          ],
+          "text" : "小鳥が鳴いている。私は本を開いて"
+        },
+        {
+          "box" : [
+            0.68,
+            0.1,
+            0.04,
+            0.55
+          ],
+          "text" : "最初の頁を読み始めた。"
+        }
+      ],
+      "mode" : "sentence",
+      "name" : "vertical: columns read right to left (tap near the top of the middle column)",
+      "paperMode" : false,
+      "tap" : [
+        0.76,
+        0.18
+      ]
+    },
+    {
+      "expect" : {
+        "lines" : [
+          1,
+          2
+        ],
+        "text" : "私は本を開いて最初の頁を読み始めた。"
+      },
+      "language" : "ja",
+      "lines" : [
+        {
+          "box" : [
+            0.8,
+            0.1,
+            0.04,
+            0.75
+          ],
+          "text" : "春の朝は静かだった。窓の外では"
+        },
+        {
+          "box" : [
+            0.74,
+            0.1,
+            0.04,
+            0.8
+          ],
+          "text" : "小鳥が鳴いている。私は本を開いて"
+        },
+        {
+          "box" : [
+            0.68,
+            0.1,
+            0.04,
+            0.55
+          ],
+          "text" : "最初の頁を読み始めた。"
+        }
+      ],
+      "mode" : "sentence",
+      "name" : "vertical: columns read right to left (tap low in the middle column)",
+      "paperMode" : false,
+      "tap" : [
+        0.76,
+        0.75
+      ]
+    },
+    {
+      "expect" : {
+        "lines" : [
+          0,
+          1
+        ],
+        "text" : "窓の外では小鳥が鳴いている。"
+      },
+      "language" : null,
+      "lines" : [
+        {
+          "box" : [
+            0.8,
+            0.1,
+            0.04,
+            0.75
+          ],
+          "text" : "春の朝は静かだった。窓の外では"
+        },
+        {
+          "box" : [
+            0.74,
+            0.1,
+            0.04,
+            0.8
+          ],
+          "text" : "小鳥が鳴いている。私は本を開いて"
+        },
+        {
+          "box" : [
+            0.68,
+            0.1,
+            0.04,
+            0.55
+          ],
+          "text" : "最初の頁を読み始めた。"
+        }
+      ],
+      "mode" : "sentence",
+      "name" : "vertical, no language given: kana makes it Japanese",
+      "paperMode" : false,
+      "tap" : [
+        0.76,
+        0.18
+      ]
+    },
+    {
+      "expect" : {
+        "lines" : [
+          1
+        ],
+        "text" : "東京の空は青かった。"
+      },
+      "language" : "ja",
+      "lines" : [
+        {
+          "box" : [
+            0.785,
+            0.1,
+            0.018,
+            0.09
+          ],
+          "text" : "とうきょう"
+        },
+        {
+          "box" : [
+            0.74,
+            0.1,
+            0.04,
+            0.5
+          ],
+          "text" : "東京の空は青かった。"
+        },
+        {
+          "box" : [
+            0.68,
+            0.1,
+            0.04,
+            0.3
+          ],
+          "text" : "風が冷たい。"
+        }
+      ],
+      "mode" : "sentence",
+      "name" : "vertical: ruby right of a column is dropped (tap on the ruby)",
+      "paperMode" : false,
+      "tap" : [
+        0.794,
+        0.13
+      ]
+    },
+    {
+      "expect" : {
+        "lines" : [
+          1
+        ],
+        "text" : "漢字の読み方を学ぶ。"
+      },
+      "language" : "ja",
+      "lines" : [
+        {
+          "box" : [
+            0.1,
+            0.272,
+            0.07,
+            0.018
+          ],
+          "text" : "かんじ"
+        },
+        {
+          "box" : [
+            0.1,
+            0.29,
+            0.5,
+            0.04
+          ],
+          "text" : "漢字の読み方を学ぶ。"
+        }
+      ],
+      "mode" : "sentence",
+      "name" : "horizontal: ruby above a line is dropped (tap on the ruby)",
+      "paperMode" : false,
+      "tap" : [
+        0.13,
+        0.28
+      ]
+    },
+    {
+      "expect" : {
+        "lines" : [
+          1,
+          3
+        ],
+        "text" : "Results show a clear trend in the data."
+      },
+      "language" : "en",
+      "lines" : [
+        {
+          "box" : [
+            0.08,
+            0.06,
+            0.84,
+            0.04
+          ],
+          "text" : "Section Two Overview"
+        },
+        {
+          "box" : [
+            0.08,
+            0.12,
+            0.38,
+            0.035
+          ],
+          "text" : "Results show a clear"
+        },
+        {
+          "box" : [
+            0.54,
+            0.12,
+            0.38,
+            0.035
+          ],
+          "text" : "We discuss the"
+        },
+        {
+          "box" : [
+            0.08,
+            0.165,
+            0.38,
+            0.035
+          ],
+          "text" : "trend in the data."
+        },
+        {
+          "box" : [
+            0.54,
+            0.165,
+            0.38,
+            0.035
+          ],
+          "text" : "limitations below."
+        }
+      ],
+      "mode" : "sentence",
+      "name" : "paper mode: body text stays in the tapped column (left)",
+      "paperMode" : true,
+      "tap" : [
+        0.2,
+        0.135
+      ]
+    },
+    {
+      "expect" : {
+        "lines" : [
+          2,
+          4
+        ],
+        "text" : "We discuss the limitations below."
+      },
+      "language" : "en",
+      "lines" : [
+        {
+          "box" : [
+            0.08,
+            0.06,
+            0.84,
+            0.04
+          ],
+          "text" : "Section Two Overview"
+        },
+        {
+          "box" : [
+            0.08,
+            0.12,
+            0.38,
+            0.035
+          ],
+          "text" : "Results show a clear"
+        },
+        {
+          "box" : [
+            0.54,
+            0.12,
+            0.38,
+            0.035
+          ],
+          "text" : "We discuss the"
+        },
+        {
+          "box" : [
+            0.08,
+            0.165,
+            0.38,
+            0.035
+          ],
+          "text" : "trend in the data."
+        },
+        {
+          "box" : [
+            0.54,
+            0.165,
+            0.38,
+            0.035
+          ],
+          "text" : "limitations below."
+        }
+      ],
+      "mode" : "sentence",
+      "name" : "paper mode: body text stays in the tapped column (right)",
+      "paperMode" : true,
+      "tap" : [
+        0.7,
+        0.18
+      ]
+    },
+    {
+      "expect" : {
+        "lines" : [
+          0,
+          1,
+          3
+        ],
+        "text" : "Section Two Overview Results show a clear trend in the data."
+      },
+      "language" : "en",
+      "lines" : [
+        {
+          "box" : [
+            0.08,
+            0.06,
+            0.84,
+            0.04
+          ],
+          "text" : "Section Two Overview"
+        },
+        {
+          "box" : [
+            0.08,
+            0.12,
+            0.38,
+            0.035
+          ],
+          "text" : "Results show a clear"
+        },
+        {
+          "box" : [
+            0.54,
+            0.12,
+            0.38,
+            0.035
+          ],
+          "text" : "We discuss the"
+        },
+        {
+          "box" : [
+            0.08,
+            0.165,
+            0.38,
+            0.035
+          ],
+          "text" : "trend in the data."
+        },
+        {
+          "box" : [
+            0.54,
+            0.165,
+            0.38,
+            0.035
+          ],
+          "text" : "limitations below."
+        }
+      ],
+      "mode" : "sentence",
+      "name" : "paper mode off: a full-width heading joins the column under it",
+      "paperMode" : false,
+      "tap" : [
+        0.2,
+        0.135
+      ]
+    },
+    {
+      "expect" : {
+        "lines" : [
+          1
+        ],
+        "text" : "誰かが戸を叩いた。"
+      },
+      "language" : "ja",
+      "lines" : [
+        {
+          "box" : [
+            0.6,
+            0.1,
+            0.04,
+            0.45
+          ],
+          "text" : "雨の音が聞こえる。"
+        },
+        {
+          "box" : [
+            0.5,
+            0.1,
+            0.04,
+            0.45
+          ],
+          "text" : "誰かが戸を叩いた。"
+        }
+      ],
+      "mode" : "sentence",
+      "name" : "between two columns: the nearer column is taken",
+      "paperMode" : false,
+      "tap" : [
+        0.565,
+        0.2
+      ]
+    },
+    {
+      "expect" : {
+        "lines" : [
+          1
+        ],
+        "text" : "Nobody slept well."
+      },
+      "language" : "en",
+      "lines" : [
+        {
+          "box" : [
+            0.1,
+            0.1,
+            0.5,
+            0.04
+          ],
+          "text" : "Rain fell all night."
+        },
+        {
+          "box" : [
+            0.1,
+            0.2,
+            0.5,
+            0.04
+          ],
+          "text" : "Nobody slept well."
+        }
+      ],
+      "mode" : "sentence",
+      "name" : "between two horizontal lines: the nearer line is taken",
+      "paperMode" : false,
+      "tap" : [
+        0.3,
+        0.172
+      ]
+    },
+    {
+      "expect" : null,
+      "language" : "ja",
+      "lines" : [
+        {
+          "box" : [
+            0.6,
+            0.1,
+            0.04,
+            0.45
+          ],
+          "text" : "雨の音が聞こえる。"
+        },
+        {
+          "box" : [
+            0.5,
+            0.1,
+            0.04,
+            0.45
+          ],
+          "text" : "誰かが戸を叩いた。"
+        }
+      ],
+      "mode" : "sentence",
+      "name" : "far from every line: nothing is selected",
+      "paperMode" : false,
+      "tap" : [
+        0.2,
+        0.9
+      ]
+    },
+    {
+      "expect" : {
+        "lines" : [
+          0,
+          1
+        ],
+        "text" : "First paragraph starts and continues here."
+      },
+      "language" : "en",
+      "lines" : [
+        {
+          "box" : [
+            0.1,
+            0.13,
+            0.52,
+            0.05
+          ],
+          "text" : "First paragraph starts"
+        },
+        {
+          "box" : [
+            0.1,
+            0.19,
+            0.44,
+            0.05
+          ],
+          "text" : "and continues here."
+        },
+        {
+          "box" : [
+            0.18,
+            0.32,
+            0.42,
+            0.05
+          ],
+          "text" : "Second paragraph."
+        }
+      ],
+      "mode" : "paragraph",
+      "name" : "paragraph mode: only the tapped group",
+      "paperMode" : false,
+      "tap" : [
+        0.24,
+        0.15
+      ]
+    },
+    {
+      "expect" : {
+        "lines" : [
+          0,
+          1
+        ],
+        "text" : "夜が明けると村は静かになった。人々はまだ眠っていた。"
+      },
+      "language" : "ja",
+      "lines" : [
+        {
+          "box" : [
+            0.8,
+            0.1,
+            0.04,
+            0.8
+          ],
+          "text" : "夜が明けると村は静かになった。人々は"
+        },
+        {
+          "box" : [
+            0.74,
+            0.1,
+            0.04,
+            0.36
+          ],
+          "text" : "まだ眠っていた。"
+        },
+        {
+          "box" : [
+            0.68,
+            0.145,
+            0.04,
+            0.4
+          ],
+          "text" : "やがて鐘が鳴った。"
+        }
+      ],
+      "mode" : "paragraph",
+      "name" : "vertical paragraph mode: an indented column starts a new paragraph",
+      "paperMode" : false,
+      "tap" : [
+        0.76,
+        0.2
+      ]
+    },
+    {
+      "expect" : {
+        "lines" : [
+          2
+        ],
+        "text" : "やがて鐘が鳴った。"
+      },
+      "language" : "ja",
+      "lines" : [
+        {
+          "box" : [
+            0.8,
+            0.1,
+            0.04,
+            0.8
+          ],
+          "text" : "夜が明けると村は静かになった。人々は"
+        },
+        {
+          "box" : [
+            0.74,
+            0.1,
+            0.04,
+            0.36
+          ],
+          "text" : "まだ眠っていた。"
+        },
+        {
+          "box" : [
+            0.68,
+            0.145,
+            0.04,
+            0.4
+          ],
+          "text" : "やがて鐘が鳴った。"
+        }
+      ],
+      "mode" : "sentence",
+      "name" : "vertical sentence mode: the window does not reach back past an indent",
+      "paperMode" : false,
+      "tap" : [
+        0.7,
+        0.3
+      ]
+    },
+    {
+      "expect" : {
+        "lines" : [
+          0,
+          1
+        ],
+        "text" : "上の段の文章です。続きもここにある。"
+      },
+      "language" : "ja",
+      "lines" : [
+        {
+          "box" : [
+            0.8,
+            0.08,
+            0.04,
+            0.36
+          ],
+          "text" : "上の段の文章です。"
+        },
+        {
+          "box" : [
+            0.74,
+            0.08,
+            0.04,
+            0.36
+          ],
+          "text" : "続きもここにある。"
+        },
+        {
+          "box" : [
+            0.8,
+            0.55,
+            0.04,
+            0.32
+          ],
+          "text" : "下の段は別の話。"
+        },
+        {
+          "box" : [
+            0.74,
+            0.55,
+            0.04,
+            0.28
+          ],
+          "text" : "こちらも続く。"
+        }
+      ],
+      "mode" : "paragraph",
+      "name" : "vertical tiers: the tier below is another flow",
+      "paperMode" : false,
+      "tap" : [
+        0.82,
+        0.2
+      ]
+    },
+    {
+      "expect" : {
+        "lines" : [
+          1
+        ],
+        "text" : "右の頁の最後の行は"
+      },
+      "language" : "ja",
+      "lines" : [
+        {
+          "box" : [
+            0.62,
+            0.1,
+            0.04,
+            0.25
+          ],
+          "text" : "物語は続く。"
+        },
+        {
+          "box" : [
+            0.56,
+            0.1,
+            0.04,
+            0.4
+          ],
+          "text" : "右の頁の最後の行は"
+        },
+        {
+          "box" : [
+            0.4,
+            0.1,
+            0.04,
+            0.45
+          ],
+          "text" : "左の頁へ続いていく。"
+        }
+      ],
+      "mode" : "sentence",
+      "name" : "two-page spread: the gutter ends the window",
+      "paperMode" : false,
+      "tap" : [
+        0.58,
+        0.3
+      ]
+    },
+    {
+      "expect" : {
+        "lines" : [
+          0
+        ],
+        "text" : "それは…本当なのか。"
+      },
+      "language" : "ja",
+      "lines" : [
+        {
+          "box" : [
+            0.74,
+            0.1,
+            0.04,
+            0.5
+          ],
+          "text" : "それは：本当なのか。"
+        },
+        {
+          "box" : [
+            0.68,
+            0.1,
+            0.04,
+            0.3
+          ],
+          "text" : "答えはない。"
+        }
+      ],
+      "mode" : "sentence",
+      "name" : "vertical: a colon misread for an ellipsis is put back",
+      "paperMode" : false,
+      "tap" : [
+        0.76,
+        0.2
+      ]
+    },
+    {
+      "expect" : {
+        "lines" : [
+          0
+        ],
+        "text" : "長い列の文章はここで終わる。"
+      },
+      "language" : "ja",
+      "lines" : [
+        {
+          "box" : [
+            0.5,
+            0.1,
+            0.02,
+            0.6
+          ],
+          "text" : "長い列の文章はここで終わる。"
+        },
+        {
+          "box" : [
+            0.525,
+            0.1,
+            0.02,
+            0.2
+          ],
+          "text" : "短い列。"
+        }
+      ],
+      "mode" : "sentence",
+      "name" : "close columns: the column whose own box holds the tap wins over a smaller neighbour",
+      "paperMode" : false,
+      "tap" : [
+        0.515,
+        0.3
+      ]
+    },
+    {
+      "expect" : {
+        "lines" : [
+          0,
+          1
+        ],
+        "text" : "小さな字の段落は続いてここで終わる"
+      },
+      "language" : "ja",
+      "lines" : [
+        {
+          "box" : [
+            0.6,
+            0.1,
+            0.02,
+            0.6
+          ],
+          "text" : "小さな字の段落は続いて"
+        },
+        {
+          "box" : [
+            0.575,
+            0.1,
+            0.02,
+            0.3
+          ],
+          "text" : "ここで終わる"
+        },
+        {
+          "box" : [
+            0.55,
+            0.114,
+            0.02,
+            0.5
+          ],
+          "text" : "次の段落は一字下がる。"
+        }
+      ],
+      "mode" : "paragraph",
+      "name" : "small type: a one-character indent starts a new paragraph",
+      "paperMode" : false,
+      "tap" : [
+        0.61,
+        0.2
+      ]
+    }
+  ],
+  "coordinates" : "unit page, origin top-left; box = [x, y, width, height]; tap = [x, y]",
+  "note" : "2.7.0 PDF 扫描页点按取句（docs/SPEC_2.7.0.md §3.1），iOS PDFOCRTextSelector 与共享 Kotlin PdfOcrTextSelector 同一套规则。Input: OCR lines (text + box [x, y, w, h] in unit coordinates of the whole page, origin top-left), a tap point [x, y] in the same space, mode sentence|paragraph, language (ja | en | zh-Hans | null), paperMode. Expect: the selected text and the indices of the input lines used, in reading order; expect null = nothing selected. Rules: (1) a line is dropped as ruby when its text is all kana (plus punctuation/symbols, <= 32 chars) and it sits next to a line with a CJK ideograph: horizontal ruby is <= 0.72 of the base height, above it (centre higher), overlaps >= 45% of its own width and is no more than max(0.75 * base height, 0.014) away; vertical ruby is <= 0.72 of the base width, right of it, overlaps >= 45% of its own height and is no more than max(0.75 * base width, 0.014) away (if every line would be dropped none is). (2) The tapped line: among lines whose own box contains the tap, the smallest by area; otherwise among lines whose box grown by 0.018 across and 0.014 down contains it, the nearest (ties: the smaller); otherwise the nearest box if its squared distance <= 0.008; otherwise nothing. (3) Language: the given one, else detected from the tapped line (kana -> ja). (4) Vertical flow when the tapped line has >= 2 characters, height > 1.55 * width and either height >= 0.08 or another line with height > 1.35 * width overlaps it vertically. (5) Paper mode (horizontal only): if the tapped line is narrower than 0.72 page and another body line (< 0.72) lies in the other half (split at x = 0.5), only body lines in the tapped half are candidates. (6) Same flow: vertical = vertical overlap >= 22% of the shorter box or centres within 0.48 * the taller height; horizontal = the same along x. (7) Reading order: vertical = right to left when centres differ by more than 0.55 * the wider width, else top to bottom; horizontal = top to bottom when centres differ by more than 0.55 * the taller height, else left to right. (8) A new paragraph starts between two consecutive lines when vertical: the gap between columns > max(1.15 * wider width, 0.026) or the next column starts lower by > max(0.55 * wider width, 0.01); horizontal: the gap > max(1.15 * taller height, 0.028) or the next line is indented by > max(0.55 * taller height, 0.018). Sentence mode takes up to 4 lines before and 4 after the tapped one inside its paragraph; paragraph mode the whole paragraph (<= 2000 chars). (9) Lines join with '' for ja / zh-Hans and ' ' otherwise; Japanese text gets MangaTextPolicy.repairedByContext (vertical flag as in (4)). (10) Sentence: the caret is at floor(count * fraction) of the tapped line, fraction = distance from the line's top (vertical) or left (horizontal) over its length, clamped to [0, 0.999]; the sentence around it by ReaderSentenceSegmenter (Japanese/Chinese end at 。！？ and their ASCII forms); if no sentence is found, the tapped line alone. Lines used = the lines overlapping the sentence's character range."
+}

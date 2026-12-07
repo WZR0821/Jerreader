@@ -2,24 +2,33 @@ import UIKit
 import XCTest
 
 /// Uses an in-memory SwiftData store. No book or learning data is overwritten.
+///
+/// The seed (`LearningUIFixture`): a book 中日阅读练习 and a comic 漫画练习; words
+/// 食べる (学习中, due), 躊躇う (新词, two sources), 静か (熟悉), 学校 (已掌握), 猫
+/// (已忽略), ドキドキ (新词, a sound effect with a comic crop) and 図書館 (history
+/// only); a favorite sentence of each book; one grammar note.
 @MainActor
 final class JerreaderLearningUITests: XCTestCase {
-    private let tools = ["生词复习", "原句练习卡", "语法知识库", "阅读成长报告"]
+    private var app: XCUIApplication!
 
-    private func launch(empty: Bool = false, large: Bool = false) -> XCUIApplication {
+    private func launch(
+        empty: Bool = false, large: Bool = false, dark: Bool = false, standalone: Bool = false, shorter: Int = 0
+    ) {
         continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launchArguments = ["--jerreader-learning-ui-fixture", "--jerreader-standalone-translator-ui-test",
+        app = XCUIApplication()
+        app.launchArguments = ["--jerreader-learning-ui-fixture", "--jerreader-learning-ui-open",
             "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-ApplePersistenceIgnoreState", "YES"]
+        if standalone { app.launchArguments += ["--jerreader-standalone-translator-ui-test"] }
         if empty { app.launchArguments += ["--jerreader-learning-ui-empty"] }
-        if large { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityM", "--jerreader-learning-ui-dark"] }
+        if large { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityM"] }
+        if dark { app.launchArguments += ["--jerreader-learning-ui-dark"] }
+        if shorter > 0 { app.launchArguments += ["--jerreader-fixture-shorter=\(shorter)"] }
         app.launch()
         XCTAssertTrue(app.navigationBars["学习"].waitForExistence(timeout: 20))
-        if large { assertDarkAppearance(app) }
-        return app
+        if dark { assertDarkAppearance() }
     }
 
-    private func assertDarkAppearance(_ app: XCUIApplication) {
+    private func assertDarkAppearance() {
         guard let image = app.screenshot().image.cgImage,
               let margin = image.cropping(to: CGRect(
                 x: (5 * CGFloat(image.width) / app.windows.firstMatch.frame.width).rounded(.down),
@@ -39,19 +48,7 @@ final class JerreaderLearningUITests: XCTestCase {
         XCTAssertLessThan(pixel.prefix(3).max() ?? 255, 80, "Dark mode must be present in the rendered canvas")
     }
 
-    private func open(_ title: String, app: XCUIApplication) {
-        app.buttons["练习与工具"].tap()
-        let action = title == "生词复习" ? "开始复习" : title
-        let item = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", action)).firstMatch
-        for _ in 0..<6 {
-            if item.isHittable { break }
-            app.swipeUp()
-        }
-        XCTAssertTrue(item.waitForExistence(timeout: 5)); item.tap()
-        XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 5))
-    }
-
-    private func capture(_ name: String, app: XCUIApplication) {
+    private func capture(_ name: String) {
         // A SwiftUI transition can still be rendering after its new AX nodes
         // exist. Preserve a settled frame rather than a blend of two pages.
         var screenshot = app.screenshot()
@@ -70,125 +67,497 @@ final class JerreaderLearningUITests: XCTestCase {
         attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
     }
 
-    private func showPractice(_ app: XCUIApplication) {
-        let practice = app.buttons["练习与工具"]
-        practice.tap()
-        XCTAssertTrue(app.staticTexts["今日练习"].waitForExistence(timeout: 5))
-        expectation(for: NSPredicate(format: "isSelected == true"), evaluatedWith: practice)
-        waitForExpectations(timeout: 5)
+    // MARK: Finding things
+
+    private func element(_ identifier: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: identifier).firstMatch
     }
 
-    func testJapaneseLearningWorkflow() {
-        let app = launch()
-        XCTAssertFalse(app.buttons["日语 → 中文"].exists)
-        XCTAssertFalse(app.buttons["中文 → 日语"].exists)
-        XCTAssertFalse(app.navigationBars["学习"].buttons["练习与工具"].exists)
-        let vocabularyX = app.buttons["生词本"].frame.midX
-        let practiceX = app.buttons["练习与工具"].frame.midX
-        XCTAssertGreaterThan(practiceX, vocabularyX)
-        XCTAssertLessThan(practiceX, app.buttons["历史"].frame.midX)
-        capture("ios-learning-hub", app: app)
-        app.buttons["生词本"].tap()
-        if !app.staticTexts["食べる"].waitForExistence(timeout: 5),
-           !app.buttons["生词本"].isSelected {
-            // 12-05: once in seven runs the first tap after launch left 翻译
-            // selected (the hub had just been captured); the switch itself is
-            // what is checked, so one more tap is allowed before failing.
-            app.buttons["生词本"].tap()
+    private func element(containing text: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+    }
+
+    private func shows(_ text: String, timeout: TimeInterval = 5) -> Bool {
+        element(containing: text).waitForExistence(timeout: timeout)
+    }
+
+    /// `shows` for a row below the fold of a long list: scrolls down until it is in
+    /// the tree, then back to the top.
+    private func showsScrolling(_ text: String) -> Bool {
+        let target = element(containing: text)
+        var found = target.waitForExistence(timeout: 2)
+        var swipes = 0
+        while !found, swipes < 6 {
+            app.swipeUp()
+            swipes += 1
+            found = target.waitForExistence(timeout: 1)
         }
-        XCTAssertTrue(app.staticTexts["食べる"].waitForExistence(timeout: 5))
-        capture("ios-vocabulary", app: app)
-        let savedWord = app.staticTexts["食べる"].firstMatch
-        XCTAssertTrue(savedWord.waitForExistence(timeout: 5)); savedWord.tap()
-        XCTAssertTrue(app.navigationBars["词条详情"].waitForExistence(timeout: 5))
-        capture("ios-word-detail", app: app)
-        app.buttons["复制"].tap()
-        XCTAssertTrue(app.alerts["已复制"].waitForExistence(timeout: 5)); app.alerts.buttons["好"].tap()
-        app.buttons["已收藏"].tap()
-        XCTAssertTrue(app.buttons["收藏"].waitForExistence(timeout: 5)); app.buttons["收藏"].tap()
-        XCTAssertTrue(app.buttons["已收藏"].waitForExistence(timeout: 5))
+        for _ in 0..<swipes { app.swipeDown() }
+        return found
+    }
+
+    private func gone(_ text: String) -> Bool {
+        let predicate = NSPredicate(format: "exists == false")
+        let target = element(containing: text)
+        let result = XCTWaiter().wait(for: [expectation(for: predicate, evaluatedWith: target)], timeout: 3)
+        return result == .completed
+    }
+
+    private func tab(_ title: String) {
+        let button = app.buttons[title]
+        XCTAssertTrue(button.waitForExistence(timeout: 5), "tab \(title)")
+        button.tap()
+    }
+
+    /// Scrolls until `target` can be touched.
+    private func reveal(_ target: XCUIElement) {
+        for _ in 0..<8 {
+            if target.exists && target.isHittable { return }
+            app.swipeUp()
+        }
+    }
+
+    private func back() {
         app.navigationBars.buttons.firstMatch.tap()
-        app.buttons["历史"].tap()
+    }
+
+    private func openMenu(_ identifier: String, choose title: String) {
+        let menu = element(identifier)
+        XCTAssertTrue(menu.waitForExistence(timeout: 5), identifier)
+        menu.tap()
+        let item = app.buttons[title].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 3), "menu item \(title)")
+        item.tap()
+    }
+
+    // MARK: 四个页签和今天
+
+    func testFourTabsOpenOnTodayWithItsNumbers() {
+        launch()
+        let titles = ["今天", "词句本", "练习", "翻译"]
+        var previousX: CGFloat = -1
+        for title in titles {
+            let button = app.buttons[title]
+            XCTAssertTrue(button.waitForExistence(timeout: 5), "tab \(title)")
+            XCTAssertGreaterThan(button.frame.midX, previousX, "\(title) is after the tab before it")
+            previousX = button.frame.midX
+        }
+        XCTAssertTrue(app.buttons["今天"].isSelected, "今天 is the page it opens on")
+        XCTAssertFalse(app.buttons["生词本"].exists)
+        XCTAssertFalse(app.buttons["历史"].exists)
+
+        let start = element("today-start-review")
+        XCTAssertTrue(start.waitForExistence(timeout: 5))
+        XCTAssertEqual(start.label, "开始复习 · 5", "1 due word, 2 new words and 2 new sentences")
+        XCTAssertEqual(element("today-due-new").label, "到期 1 · 新 4")
+        XCTAssertEqual(element("today-ring").label, "今天已复习 0 张，共 5 张")
+        XCTAssertTrue(element("continue-中日阅读练习").exists)
+        XCTAssertTrue(element("practice-漫画练习").exists)
+        XCTAssertTrue(shows("待复习 1 · 词句 6"), "the book: one due word; five words and a sentence")
+        XCTAssertTrue(shows("待复习 0 · 词句 2"), "the comic: a sound effect and a line")
+        XCTAssertEqual(element("today-new-count").label, "新收 4")
+        XCTAssertFalse(element("today-repeated-count").exists)
+        XCTAssertEqual(element("today-open-notebook").label, "词句本 8 · 已掌握 1")
+        XCTAssertFalse(app.buttons["词语 1"].exists, "the two kind buttons moved to 练习")
+        capture("ios-today")
+        app.terminate()
+    }
+
+    func testTodayFitsOneScreenOnA932PointPhone() {
+        launch(shorter: 21)
+        let last = element("today-open-notebook")
+        XCTAssertTrue(last.waitForExistence(timeout: 5))
+        let before = last.frame
+        let barTop = app.tabBars.firstMatch.frame.minY - 21
+        XCTAssertLessThanOrEqual(last.frame.maxY, barTop + 0.5, "the last row ends above the tab bar: \(before)")
+        XCTAssertTrue(last.isHittable)
+        for _ in 0..<2 {
+            let start = element("today-start-review").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -260)))
+        }
+        XCTAssertEqual(last.frame.minY, before.minY, accuracy: 0.5, "the page does not scroll")
+        capture("ios-today-932")
+        app.terminate()
+    }
+
+    func testTodayReviewGroupRunsFromTheSourceToTheEnd() {
+        launch()
+        element("today-start-review").tap()
+        // Book 中日阅读练习 first (opened last): the due word, then the new one, then its sentence.
         XCTAssertTrue(app.staticTexts["食べる"].waitForExistence(timeout: 5))
-        capture("ios-history", app: app)
-        app.buttons["翻译"].tap()
-        app.tabBars.buttons["书架"].tap()
-        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "所有书籍")).firstMatch.waitForExistence(timeout: 5))
-        capture("ios-library-populated", app: app)
-        let bookMenu = app.buttons["中日阅读练习的更多操作"].firstMatch
-        XCTAssertTrue(bookMenu.waitForExistence(timeout: 5))
-        bookMenu.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        XCTAssertTrue(app.buttons["编辑书籍信息"].waitForExistence(timeout: 5))
-        app.buttons["编辑书籍信息"].tap()
-        XCTAssertTrue(app.navigationBars["管理书籍"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["更换封面"].exists)
-        capture("ios-book-editor", app: app)
-        app.buttons["取消"].tap(); app.tabBars.buttons["学习"].tap()
-        app.buttons["练习与工具"].tap()
-        XCTAssertTrue(app.staticTexts["今日练习"].waitForExistence(timeout: 5))
-        capture("ios-practice", app: app)
-        app.buttons["开始复习"].tap()
-        XCTAssertTrue(app.navigationBars[tools[0]].waitForExistence(timeout: 5))
-        app.buttons["开始复习"].tap()
-        app.buttons["显示释义"].tap()
-        XCTAssertTrue(app.staticTexts["たべる"].exists)
-        capture("ios-review-answer", app: app)
+        XCTAssertTrue(shows("毎朝、ご飯を食べる。"), "the front is the sentence the word was met in")
+        XCTAssertTrue(shows("中日阅读练习"), "and the book")
+        XCTAssertEqual(element("review-progress").label, "本组已完成 0 / 5")
+        capture("ios-review-word-front")
+        element("review-reveal").tap()
+        XCTAssertTrue(app.staticTexts["たべる"].waitForExistence(timeout: 5))
+        XCTAssertTrue(shows("每天早上吃饭。"), "the sentence's translation")
+        XCTAssertTrue(element("review-open-source").exists)
+        capture("ios-review-word-back")
         app.buttons["认识"].tap()
-        XCTAssertTrue(app.staticTexts["本组复习完成"].exists)
-        app.navigationBars.buttons.firstMatch.tap()
-        open(tools[1], app: app)
-        capture("ios-sentences", app: app)
+
+        XCTAssertTrue(app.staticTexts["躊躇う"].waitForExistence(timeout: 5))
+        element("review-reveal").tap()
+        app.buttons["模糊"].tap()
+
+        XCTAssertTrue(shows("毎日、日本語の本を読む。"), "the book's sentence")
+        element("review-reveal").tap()
+        XCTAssertTrue(shows("每天读日语书。"))
+        app.buttons["认识"].tap()
+
+        XCTAssertTrue(app.staticTexts["ドキドキ"].waitForExistence(timeout: 5))
+        XCTAssertTrue(element("review-crop").exists, "a word with a crop shows the crop")
+        element("review-reveal").tap()
+        app.buttons["认识"].tap()
+
+        XCTAssertTrue(element("review-crop").waitForExistence(timeout: 5), "a line shows only its picture")
+        XCTAssertFalse(app.staticTexts["胸が高鳴る…！"].exists, "the front has no text beside the crop")
+        element("review-reveal").tap()
+        XCTAssertTrue(shows("识字原文"))
+        XCTAssertTrue(shows("心怦怦直跳"))
+        app.buttons["不认识"].tap()
+
+        XCTAssertEqual(element("review-result").label, "本组 5 张 · 认识 3 · 模糊 1 · 不认识 1")
+        XCTAssertTrue(app.buttons["继续读《中日阅读练习》"].exists, "the book with most of the cards")
+        XCTAssertFalse(element("review-again").exists, "nothing more to review today")
+        capture("ios-review-end")
+        back()
+        XCTAssertTrue(element("today-start-review").waitForExistence(timeout: 5))
+        XCTAssertEqual(element("today-start-review").label, "今天的做完了")
+        XCTAssertFalse(element("today-start-review").isEnabled)
+        XCTAssertEqual(element("today-ring").label, "今天已复习 5 张，共 5 张")
+        app.terminate()
+    }
+
+    func testPracticeOnlyThisBookAndOpeningTheSource() {
+        launch()
+        element("practice-漫画练习").tap()
+        XCTAssertTrue(element("review-book-title").waitForExistence(timeout: 5))
+        XCTAssertEqual(element("review-book-title").label, "《漫画练习》")
+        XCTAssertTrue(app.navigationBars["练这本"].exists)
+        XCTAssertTrue(app.staticTexts["ドキドキ"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["食べる"].exists, "only this book's cards")
+        XCTAssertEqual(element("review-progress").label, "本组已完成 0 / 2")
+        XCTAssertTrue(element("review-crop").exists)
+        capture("ios-review-comic-word")
+        element("review-reveal").tap()
+        XCTAssertTrue(shows("识字原文"))
+        let open = element("review-open-source")
+        XCTAssertTrue(open.waitForExistence(timeout: 5))
+        open.tap()
+        // The fixture's books are not publications: a stand-in names where the reader was asked to open.
+        XCTAssertTrue(element("learning-reader-stub").waitForExistence(timeout: 5))
+        XCTAssertEqual(element("learning-reader-stub-title").label, "漫画练习")
+        XCTAssertTrue(element("learning-reader-stub-region").label.hasPrefix("页 3 "), element("learning-reader-stub-region").label)
+        XCTAssertTrue(element("learning-reader-stub-region").label.contains("0.12"), "the balloon to outline")
+        element("learning-reader-stub-close").tap()
+        XCTAssertTrue(app.buttons["认识"].waitForExistence(timeout: 5))
+        app.buttons["认识"].tap()
+        XCTAssertTrue(element("review-crop").waitForExistence(timeout: 5))
+        element("review-reveal").tap()
+        app.buttons["认识"].tap()
+        XCTAssertEqual(element("review-result").label, "本组 2 张 · 认识 2 · 模糊 0 · 不认识 0")
+        XCTAssertTrue(app.buttons["继续读《漫画练习》"].exists)
+        app.terminate()
+    }
+
+    // MARK: 词句本
+
+    func testNotebookSegmentsStatusBarAndFilters() {
+        launch()
+        tab("词句本")
+        XCTAssertTrue(app.buttons["词语"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["句子与台词"].exists)
+        XCTAssertTrue(app.buttons["语法"].exists)
+        // Status bar, with its numbers.
+        XCTAssertTrue(app.buttons["新词 2"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["学习中 1"].exists)
+        XCTAssertTrue(app.buttons["熟悉 1"].exists)
+        XCTAssertTrue(app.buttons["已掌握 1"].exists)
+        XCTAssertTrue(showsScrolling("食べる"), "the row below the fold of the list")
+        XCTAssertTrue(showsScrolling("在 1 本书里见过 3 次"), "躊躇う was met three times in one book")
+        XCTAssertTrue(gone("猫"), "已忽略 is not in the list")
+        XCTAssertTrue(gone("図書館"), "a word only in the history is not in the notebook")
+        capture("ios-notebook-words")
+
+        app.buttons["新词 2"].tap()
+        XCTAssertTrue(shows("躊躇う"))
+        XCTAssertTrue(shows("ドキドキ"))
+        XCTAssertTrue(gone("食べる"))
+        XCTAssertTrue(app.buttons["新词 2"].isSelected)
+        capture("ios-notebook-status-new")
+        app.buttons["新词 2"].tap()
+        XCTAssertTrue(showsScrolling("食べる"), "the same button clears the filter")
+
+        // 拟声词, 已忽略, 最近查过.
+        openMenu("notebook-filter-menu", choose: "拟声词")
+        XCTAssertTrue(shows("ドキドキ"))
+        XCTAssertTrue(gone("躊躇う"))
+        XCTAssertTrue(gone("食べる"))
+        capture("ios-notebook-sound-effects")
+        openMenu("notebook-filter-menu", choose: "已忽略")
+        XCTAssertTrue(shows("猫"))
+        XCTAssertTrue(gone("食べる"))
+        XCTAssertFalse(app.buttons["新词 2"].exists, "the status bar is for the notebook's own states")
+        openMenu("notebook-filter-menu", choose: "最近查过")
+        XCTAssertTrue(shows("図書館"), "最近查过 is the old 历史")
+        capture("ios-notebook-recent")
+        openMenu("notebook-filter-menu", choose: "全部")
+        XCTAssertTrue(app.buttons["新词 2"].waitForExistence(timeout: 5))
+
+        // 句子与台词 and its 来源 menu.
+        app.buttons["句子与台词"].tap()
+        XCTAssertTrue(shows("毎日、日本語の本を読む。"))
+        XCTAssertTrue(shows("胸が高鳴る…！"))
+        XCTAssertTrue(element("learning-crop-thumbnail").exists, "the line has its crop beside it")
+        XCTAssertEqual(app.buttons.matching(identifier: "notebook-open-source").count, 2, "回到原文 on both rows")
+        capture("ios-notebook-sentences")
+        openMenu("notebook-source-menu", choose: "漫画台词")
+        XCTAssertTrue(shows("胸が高鳴る…！"))
+        XCTAssertTrue(gone("毎日、日本語の本を読む。"))
+        openMenu("notebook-source-menu", choose: "小说原句")
+        XCTAssertTrue(shows("毎日、日本語の本を読む。"))
+        XCTAssertTrue(gone("胸が高鳴る…！"))
+        openMenu("notebook-source-menu", choose: "全部")
+
+        // 语法, moved here from 练习与工具.
+        app.buttons["语法"].tap()
+        XCTAssertTrue(app.staticTexts["〜ながら：同时进行的动作"].waitForExistence(timeout: 5))
+        capture("ios-notebook-grammar")
+        app.terminate()
+    }
+
+    func testShelfStripFiltersToOneBookAndOpensItsReview() {
+        launch()
+        tab("词句本")
+        let comicCover = element("shelf-漫画练习")
+        XCTAssertTrue(comicCover.waitForExistence(timeout: 5))
+        XCTAssertTrue(element("shelf-中日阅读练习").exists)
+        XCTAssertTrue(element("shelf-all").exists)
+        XCTAssertLessThan(element("shelf-中日阅读练习").frame.minX, comicCover.frame.minX, "the book read last is first")
+        comicCover.tap()
+        XCTAssertEqual(element("notebook-book-summary").label, "《漫画练习》 1 词 · 1 句 · 待复习 0")
+        XCTAssertTrue(shows("ドキドキ"))
+        XCTAssertTrue(gone("食べる"))
+        XCTAssertTrue(app.buttons["新词 1"].exists, "the status bar counts the book's words")
+        XCTAssertTrue(element("learning-crop-thumbnail").exists, "a row with a crop shows its thumbnail")
+        capture("ios-notebook-book")
+        element("shelf-中日阅读练习").tap()
+        XCTAssertEqual(element("notebook-book-summary").label, "《中日阅读练习》 5 词 · 1 句 · 待复习 1")
+        element("notebook-practice-book").tap()
+        XCTAssertEqual(element("review-book-title").label, "《中日阅读练习》")
+        XCTAssertTrue(app.staticTexts["食べる"].waitForExistence(timeout: 5))
+        XCTAssertEqual(element("review-progress").label, "本组已完成 0 / 3", "two words and the sentence of this book")
+        back()
+        element("notebook-continue-book").tap()
+        XCTAssertEqual(element("learning-reader-stub-title").label, "中日阅读练习")
+        XCTAssertEqual(element("learning-reader-stub-locator").label, "位置 上次位置")
+        element("learning-reader-stub-close").tap()
+        element("shelf-all").tap()
+        XCTAssertFalse(element("notebook-book-summary").exists)
+        app.terminate()
+    }
+
+    func testSentenceRowOpensTheSourceAtItsPlaceAndPage() {
+        launch()
+        tab("词句本")
+        app.buttons["句子与台词"].tap()
+        XCTAssertTrue(shows("胸が高鳴る…！"))
+        let open = app.buttons.matching(identifier: "notebook-open-source")
+        XCTAssertEqual(open.count, 2)
+        // Rows are newest first: the book's sentence was saved after the line.
+        open.element(boundBy: 1).tap()
+        XCTAssertEqual(element("learning-reader-stub-title").label, "漫画练习")
+        XCTAssertTrue(element("learning-reader-stub-region").label.hasPrefix("页 3 "))
+        XCTAssertTrue(element("learning-reader-stub-locator").label.contains("page-3.jpg"))
+        element("learning-reader-stub-close").tap()
+        open.element(boundBy: 0).tap()
+        XCTAssertEqual(element("learning-reader-stub-title").label, "中日阅读练习")
+        XCTAssertTrue(element("learning-reader-stub-locator").label.contains("fixture-chapter.xhtml"))
+        element("learning-reader-stub-close").tap()
+        app.terminate()
+    }
+
+    func testWordDetailMarksStatusListsSourcesAndOpensThem() {
+        launch()
+        tab("词句本")
+        let row = element(containing: "躊躇う")
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.tap()
+        XCTAssertTrue(app.navigationBars["词条详情"].waitForExistence(timeout: 5))
+        let status = app.staticTexts.matching(identifier: "word-status").firstMatch
+        XCTAssertTrue(status.waitForExistence(timeout: 5))
+        XCTAssertEqual(status.label, "新词")
+        capture("ios-word-detail")
+
+        // 标为已掌握 changes the status; 恢复自动 undoes it.
+        element("word-status-menu").tap()
+        XCTAssertTrue(app.buttons["忽略这个词"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["恢复自动"].exists, "no mark yet")
+        app.buttons["标为已掌握"].tap()
+        XCTAssertTrue(waitForLabel(status, "已掌握"))
+        element("word-status-menu").tap()
+        XCTAssertTrue(app.buttons["恢复自动"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["标为已掌握"].exists)
+        app.buttons["恢复自动"].tap()
+        XCTAssertTrue(waitForLabel(status, "新词"))
+
+        // 出处: newest first, the oldest tagged 初见.
+        let summary = element("word-sources-summary")
+        reveal(summary)
+        XCTAssertEqual(summary.label, "在 1 本书里见过 3 次")
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "初见")).count, 1, "only the oldest source is 初见")
+        XCTAssertTrue(shows("彼は躊躇うことなく扉を開けた。"))
+        XCTAssertTrue(shows("躊躇わず走り出した。"))
+        let newest = app.staticTexts["躊躇わず走り出した。"]
+        let oldest = app.staticTexts["彼は躊躇うことなく扉を開けた。"]
+        XCTAssertLessThan(newest.frame.minY, oldest.frame.minY, "the latest source is first")
+        capture("ios-word-sources")
+
+        // 回到原文 on a source.
+        let open = app.buttons.matching(identifier: "word-source-open").firstMatch
+        reveal(open)
+        open.tap()
+        XCTAssertEqual(element("learning-reader-stub-title").label, "中日阅读练习")
+        element("learning-reader-stub-close").tap()
+
+        // Slide a source left to delete it.
+        reveal(newest)
+        newest.swipeLeft()
+        let delete = app.buttons["删除"]
+        XCTAssertTrue(delete.waitForExistence(timeout: 3))
+        capture("ios-word-source-swipe")
+        delete.tap()
+        XCTAssertTrue(gone("躊躇わず走り出した。"))
+        XCTAssertEqual(element("word-sources-summary").label, "在 1 本书里见过 2 次")
+        XCTAssertTrue(shows("彼は躊躇うことなく扉を開けた。"))
+        app.terminate()
+    }
+
+    private func waitForLabel(_ target: XCUIElement, _ label: String, timeout: TimeInterval = 5) -> Bool {
+        let predicate = NSPredicate(format: "label == %@", label)
+        return XCTWaiter().wait(for: [expectation(for: predicate, evaluatedWith: target)], timeout: timeout) == .completed
+    }
+
+    func testComicWordDetailShowsItsCropAndSoundEffectTag() {
+        launch()
+        tab("词句本")
+        let row = element(containing: "ドキドキ")
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.tap()
+        XCTAssertTrue(app.navigationBars["词条详情"].waitForExistence(timeout: 5))
+        let crop = element("word-source-crop")
+        reveal(crop)
+        XCTAssertTrue(crop.exists)
+        XCTAssertLessThanOrEqual(crop.frame.height, 180.5, "a crop is at most 180 points tall")
+        XCTAssertTrue(shows("拟声词"))
+        XCTAssertTrue(shows("初见"))
+        capture("ios-word-detail-comic")
+        let open = app.buttons.matching(identifier: "word-source-open").firstMatch
+        reveal(open)
+        open.tap()
+        XCTAssertEqual(element("learning-reader-stub-title").label, "漫画练习")
+        XCTAssertTrue(element("learning-reader-stub-region").label.hasPrefix("页 3 "))
+        element("learning-reader-stub-close").tap()
+        app.terminate()
+    }
+
+    // MARK: 练习
+
+    func testPracticePageListsTheTwoReviewsClozeAndTheReport() {
+        launch()
+        tab("练习")
+        for identifier in ["practice-words", "practice-sentences", "practice-cloze", "practice-growth"] {
+            XCTAssertTrue(element(identifier).waitForExistence(timeout: 5), identifier)
+        }
+        XCTAssertFalse(app.buttons["语法知识库"].exists, "the grammar notebook moved to 词句本")
+        XCTAssertTrue(shows("到期 1 · 新 2"))
+        capture("ios-practice")
+
+        // 句子与台词复习 with a scope.
+        element("practice-sentences").tap()
+        XCTAssertTrue(app.navigationBars["句子与台词复习"].waitForExistence(timeout: 5))
+        XCTAssertEqual(element("review-intro-count").label, "本组 2 张")
+        capture("ios-review-intro")
+        element("review-scope").tap()
+        app.buttons["漫画练习"].tap()
+        XCTAssertTrue(waitForLabel(element("review-intro-count"), "本组 1 张"))
+        element("review-scope").tap()
+        app.buttons["全部"].tap()
+        XCTAssertTrue(waitForLabel(element("review-intro-count"), "本组 2 张"))
+        element("review-begin").tap()
+        XCTAssertTrue(shows("毎日、日本語の本を読む。"))
+        XCTAssertTrue(shows("中日阅读练习"))
+        element("review-reveal").tap()
+        XCTAssertTrue(shows("每天读日语书。"))
+        capture("ios-review-sentence-back")
+        app.buttons["认识"].tap()
+        XCTAssertTrue(element("review-crop").waitForExistence(timeout: 5))
+        element("review-reveal").tap()
+        app.buttons["认识"].tap()
+        XCTAssertTrue(element("review-result").waitForExistence(timeout: 5))
+        back()
+
+        // 词语复习, then the cloze cards and the report.
+        element("practice-words").tap()
+        XCTAssertTrue(app.navigationBars["词语复习"].waitForExistence(timeout: 5))
+        XCTAssertEqual(element("review-intro-count").label, "本组 3 张")
+        XCTAssertTrue(shows("管理复习"))
+        back()
+        element("practice-cloze").tap()
+        XCTAssertTrue(app.navigationBars["原句挖空"].waitForExistence(timeout: 5))
         app.buttons.containing(.staticText, identifier: "毎日、日本語の本を読む。").firstMatch.tap()
         app.buttons["显示答案与译文"].tap()
-        XCTAssertTrue(app.staticTexts["每天读日语书。"].exists)
-        capture("ios-sentence-answer", app: app)
+        XCTAssertTrue(app.staticTexts["每天读日语书。"].waitForExistence(timeout: 5))
+        capture("ios-sentence-cloze-answer")
         app.navigationBars.buttons.firstMatch.tap()
-        app.navigationBars.buttons.firstMatch.tap()
-        open(tools[2], app: app)
-        capture("ios-grammar", app: app)
-        app.buttons["编辑"].tap()
-        XCTAssertTrue(app.navigationBars["保存语法"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["音楽を聞きながら、本を読む。"].exists)
-        capture("ios-grammar-editor", app: app)
-        app.buttons["取消"].tap()
-        app.buttons["删除"].tap()
-        XCTAssertTrue(app.alerts["删除这条语法收藏？"].waitForExistence(timeout: 5))
-        app.alerts.buttons["取消"].tap()
-        XCTAssertTrue(app.staticTexts["〜ながら：同时进行的动作"].exists)
-        app.navigationBars.buttons.firstMatch.tap()
-        open(tools[3], app: app)
-        capture("ios-growth", app: app)
-        app.navigationBars.buttons.firstMatch.tap()
-        XCTAssertFalse(app.buttons["离线学习包"].exists)
+        back()
+        element("practice-growth").tap()
+        XCTAssertTrue(app.navigationBars["阅读成长报告"].waitForExistence(timeout: 5))
+        capture("ios-growth")
         app.terminate()
     }
 
     func testEmptyLearningPages() {
-        let app = launch(empty: true)
-        showPractice(app)
-        capture("ios-empty-practice", app: app)
-        app.buttons["生词本"].tap(); capture("ios-empty-vocabulary", app: app)
-        app.buttons["历史"].tap(); capture("ios-empty-history", app: app)
-        for (index, title) in tools.enumerated() {
-            open(title, app: app)
-            capture("ios-empty-\(index)", app: app)
-            app.navigationBars.buttons.firstMatch.tap()
-        }
+        launch(empty: true)
+        XCTAssertTrue(element("today-empty-guide").waitForExistence(timeout: 5))
+        XCTAssertFalse(element("today-start-review").exists, "an empty page has no review button")
+        XCTAssertTrue(app.buttons["去书架"].exists)
+        capture("ios-empty-today")
+        tab("词句本")
+        XCTAssertTrue(shows("词语还是空的"))
+        capture("ios-empty-notebook")
+        app.buttons["句子与台词"].tap()
+        XCTAssertTrue(shows("还没有收藏的句子"))
+        app.buttons["语法"].tap()
+        XCTAssertTrue(shows("还没有语法收藏"))
+        tab("练习")
+        XCTAssertTrue(element("practice-words").waitForExistence(timeout: 5))
+        capture("ios-empty-practice")
+        element("practice-words").tap()
+        XCTAssertTrue(element("review-intro-count").waitForExistence(timeout: 5))
+        XCTAssertFalse(element("review-begin").isEnabled)
+        capture("ios-empty-review")
+        back()
+        tab("今天")
+        app.buttons["去书架"].tap()
+        XCTAssertTrue(app.tabBars.buttons["书架"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.tabBars.buttons["书架"].isSelected, "去书架 goes to the shelf")
         app.terminate()
     }
 
     func testSettingsSecondaryPages() {
-        let app = launch(empty: true)
+        launch(empty: true, standalone: true)
         let draftInput = app.descendants(matching: .any).matching(identifier: "standalone-translation-input").firstMatch
         XCTAssertTrue(draftInput.waitForExistence(timeout: 5))
         draftInput.tap(); draftInput.typeText("practice draft")
-        app.buttons["生词本"].tap(); app.buttons["翻译"].tap()
+        app.buttons["词句本"].tap(); app.buttons["翻译"].tap()
         XCTAssertEqual(draftInput.value as? String, "practice draft")
         expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: app.keyboards.firstMatch)
         waitForExpectations(timeout: 5)
         app.tabBars.buttons["设置"].tap()
         XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 5))
-        capture("ios-settings-root", app: app)
+        capture("ios-settings-root")
         let routes = [("界面主题", "界面主题", "theme"), ("默认阅读排版", "默认阅读排版", "reader"),
                       ("翻译与 AI", "翻译与 AI", "translation"), ("操作指南", "操作指南", "guide"),
                       ("备份与恢复", "备份中心", "backup"), ("数据与隐私", "数据与隐私", "privacy")]
@@ -197,14 +566,23 @@ final class JerreaderLearningUITests: XCTestCase {
             XCTAssertTrue(row.waitForExistence(timeout: 5)); row.tap()
             XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 5))
             XCTAssertTrue(app.tabBars.buttons["学习"].exists)
-            capture("ios-settings-" + name, app: app)
-            if name == "theme" { assertThemePage(app) }
+            capture("ios-settings-" + name)
+            if name == "theme" { assertThemePage() }
             if name == "reader" {
                 for _ in 0..<5 {
                     if app.staticTexts["日文原版排版"].isHittable { break }
                     app.swipeUp()
                 }
-                capture("ios-settings-reader-lower", app: app)
+                capture("ios-settings-reader-lower")
+            }
+            if name == "guide" {
+                let item = element(containing: "学习页的四个页签")
+                for _ in 0..<14 {
+                    if item.exists && item.isHittable { break }
+                    app.swipeUp()
+                }
+                XCTAssertTrue(item.exists, "the guide describes 今天、词句本、练习、翻译")
+                capture("ios-settings-guide-learning")
             }
             app.navigationBars.buttons.firstMatch.tap()
             XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 5))
@@ -217,19 +595,19 @@ final class JerreaderLearningUITests: XCTestCase {
         app.tabBars.buttons["学习"].tap()
         XCTAssertTrue(draftInput.waitForExistence(timeout: 5))
         XCTAssertEqual(draftInput.value as? String, "practice draft")
-        capture("ios-draft-restored", app: app)
+        capture("ios-draft-restored")
         app.tabBars.buttons["设置"].tap()
         XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.navigationBars["数据与隐私"].exists)
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "界面主题")).firstMatch.exists)
-        capture("ios-settings-reopened", app: app)
+        capture("ios-settings-reopened")
         app.terminate()
     }
 
     /// 界面主题 (2.0.1): the preview, 外观模式, eight colours, 背景光晕 and the
     /// way to the reader's paper. Choosing a colour moves the selection and
     /// the summary under the swatches.
-    private func assertThemePage(_ app: XCUIApplication) {
+    private func assertThemePage() {
         let anything = app.descendants(matching: .any)
         XCTAssertTrue(anything.matching(identifier: "themePreview").firstMatch.waitForExistence(timeout: 5))
         for mode in ["system", "light", "dark"] {
@@ -255,7 +633,7 @@ final class JerreaderLearningUITests: XCTestCase {
         let summary = anything.matching(identifier: "themeSelectedSummary").firstMatch
         XCTAssertTrue(summary.exists)
         XCTAssertTrue(summary.label.contains("石墨"), "The summary still reads: \(summary.label)")
-        capture("ios-settings-theme-graphite", app: app)
+        capture("ios-settings-theme-graphite")
         ocean.tap()
         expectation(for: NSPredicate(format: "isSelected == true"), evaluatedWith: ocean)
         waitForExpectations(timeout: 5)
@@ -269,7 +647,7 @@ final class JerreaderLearningUITests: XCTestCase {
         XCTAssertTrue(glow.waitForExistence(timeout: 5))
         XCTAssertEqual(glow.value as? String, "1")
         XCTAssertTrue(paper.exists)
-        capture("ios-settings-theme-lower", app: app)
+        capture("ios-settings-theme-lower")
         // 阅读纸张 opens 默认阅读排版 and comes back here, not to the home page.
         paper.tap()
         XCTAssertTrue(app.navigationBars["默认阅读排版"].waitForExistence(timeout: 5))
@@ -279,13 +657,13 @@ final class JerreaderLearningUITests: XCTestCase {
             app.swipeUp()
         }
         XCTAssertTrue(margins.exists, "默认阅读排版 must offer 上下边距")
-        capture("ios-settings-reader-margins", app: app)
+        capture("ios-settings-reader-margins")
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(app.navigationBars["界面主题"].waitForExistence(timeout: 5))
     }
 
     func testOfflineResourcesHaveOneSettingsEntry() {
-        let app = launch(empty: true)
+        launch(empty: true, standalone: true)
         app.tabBars.buttons["设置"].tap()
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "翻译与 AI")).firstMatch.tap()
         let resources = app.buttons["离线资源"].firstMatch
@@ -298,21 +676,53 @@ final class JerreaderLearningUITests: XCTestCase {
         XCTAssertFalse(app.buttons["查看完整许可（离线可用）"].exists)
         XCTAssertFalse(app.buttons["查词"].exists)
         XCTAssertFalse(app.textFields["输入日语、假名或中文词语"].exists)
-        capture("ios-offline-resources", app: app)
+        capture("ios-offline-resources")
         app.terminate()
     }
 
-    func testLargeTextDarkLearningPages() {
-        let app = launch(large: true)
-        showPractice(app)
-        capture("ios-large-dark-practice", app: app)
-        app.buttons["生词本"].tap(); capture("ios-large-dark-vocabulary", app: app)
-        app.buttons["历史"].tap(); capture("ios-large-dark-history", app: app)
-        for (index, title) in tools.enumerated() {
-            open(title, app: app)
-            capture("ios-large-dark-\(index)", app: app)
-            app.navigationBars.buttons.firstMatch.tap()
-        }
+    // MARK: 深色和大字号
+
+    /// A walk over the new pages, for the two screenshots the spec asks for:
+    /// dark mode, and the large text size.
+    private func walkLearningPages(_ prefix: String) {
+        XCTAssertTrue(element("today-start-review").waitForExistence(timeout: 10))
+        capture("\(prefix)-today")
+        tab("词句本")
+        XCTAssertTrue(app.buttons["新词 2"].waitForExistence(timeout: 5))
+        capture("\(prefix)-notebook-words")
+        app.buttons["句子与台词"].tap()
+        XCTAssertTrue(shows("胸が高鳴る…！"))
+        capture("\(prefix)-notebook-sentences")
+        app.buttons["词语"].tap()
+        let row = element(containing: "ドキドキ")
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.tap()
+        XCTAssertTrue(app.navigationBars["词条详情"].waitForExistence(timeout: 5))
+        reveal(element("word-source-crop"))
+        capture("\(prefix)-word-detail")
+        back()
+        tab("今天")
+        element("today-start-review").tap()
+        XCTAssertTrue(app.staticTexts["食べる"].waitForExistence(timeout: 5))
+        capture("\(prefix)-review-front")
+        element("review-reveal").tap()
+        XCTAssertTrue(app.buttons["认识"].waitForExistence(timeout: 5))
+        capture("\(prefix)-review-back")
+        back()
+        tab("练习")
+        XCTAssertTrue(element("practice-words").waitForExistence(timeout: 5))
+        capture("\(prefix)-practice")
+    }
+
+    func testDarkLearningPages() {
+        launch(dark: true)
+        walkLearningPages("ios-dark")
+        app.terminate()
+    }
+
+    func testLargeTextLearningPages() {
+        launch(large: true)
+        walkLearningPages("ios-large")
         app.terminate()
     }
 }

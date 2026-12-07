@@ -36,9 +36,9 @@ struct ContentView: View {
 
     init() {
 #if DEBUG
-        let initialTab: AppTab = ProcessInfo.processInfo.arguments.contains(
-            "--jerreader-standalone-translator-ui-test"
-        ) ? .learning : .library
+        let arguments = ProcessInfo.processInfo.arguments
+        let initialTab: AppTab = arguments.contains("--jerreader-standalone-translator-ui-test")
+            || arguments.contains("--jerreader-learning-ui-open") ? .learning : .library
 #else
         let initialTab: AppTab = .library
 #endif
@@ -58,6 +58,7 @@ struct ContentView: View {
                 .tag(AppTab.library)
 
             LearningHubView(translationSettings: translationSettings)
+                .environment(\.learningOpenLibrary, { selectedTab = .library })
                 .jerreaderTabSurface(themeColor)
                 .tabItem {
                     Label { Text("学习") } icon: { Image(uiImage: JerreaderIconImage.image("character.book.closed.fill")) }

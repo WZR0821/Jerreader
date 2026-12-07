@@ -13,11 +13,12 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         WordLookupEntity::class,
         GrammarNoteEntity::class,
         TranslationFavoriteEntity::class,
+        WordEncounterEntity::class,
         ReadingBookmarkEntity::class,
         ReadingAnnotationEntity::class,
         TranslationCacheEntity::class
     ],
-    version = 9,
+    version = 10,
     exportSchema = true
 )
 abstract class JerreaderDatabase : RoomDatabase() {
@@ -39,7 +40,8 @@ abstract class JerreaderDatabase : RoomDatabase() {
             MIGRATION_5_6,
             MIGRATION_6_7,
             MIGRATION_7_8,
-            MIGRATION_8_9
+            MIGRATION_8_9,
+            MIGRATION_9_10
         ).build()
 
         private val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -163,6 +165,28 @@ abstract class JerreaderDatabase : RoomDatabase() {
                     "CREATE INDEX IF NOT EXISTS index_translation_favorites_bookId " +
                         "ON translation_favorites(bookId)"
                 )
+            }
+        }
+
+        /** 2.7.0: encounters of words, and review state plus comic source for saved translations. */
+        internal val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `word_encounters` (`id` TEXT NOT NULL, `encounterKey` TEXT NOT NULL, " +
+                        "`lookupKey` TEXT NOT NULL, `bookId` TEXT, `bookTitle` TEXT, `sourceKind` TEXT NOT NULL, " +
+                        "`isSoundEffect` INTEGER NOT NULL, `sentence` TEXT, `translation` TEXT, `locatorJson` TEXT, " +
+                        "`pageIndex` INTEGER, `regionJson` TEXT, `cropFileName` TEXT, " +
+                        "`firstSeenAtEpochMillis` INTEGER NOT NULL, `lastSeenAtEpochMillis` INTEGER NOT NULL, " +
+                        "`seenCount` INTEGER NOT NULL, `surface` TEXT, PRIMARY KEY(`id`))"
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_word_encounters_encounterKey` ON `word_encounters` (`encounterKey`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_word_encounters_lookupKey` ON `word_encounters` (`lookupKey`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_word_encounters_bookId` ON `word_encounters` (`bookId`)")
+                db.execSQL("ALTER TABLE translation_favorites ADD COLUMN reviewJson TEXT")
+                db.execSQL("ALTER TABLE translation_favorites ADD COLUMN sourceKind TEXT NOT NULL DEFAULT 'book'")
+                db.execSQL("ALTER TABLE translation_favorites ADD COLUMN pageIndex INTEGER")
+                db.execSQL("ALTER TABLE translation_favorites ADD COLUMN regionJson TEXT")
+                db.execSQL("ALTER TABLE translation_favorites ADD COLUMN cropFileName TEXT")
             }
         }
 

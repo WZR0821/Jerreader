@@ -123,6 +123,12 @@ fun ContextualLookupSheet(
     lookup: LexicalLookupService,
     explanationService: ContextExplanationService?,
     onRecord: suspend (WordExplanation) -> WordLookupEntity,
+    /**
+     * Where the caller wants to know whether the lookup put a notebook word
+     * back into today's review (2.7.0 再查反馈): used in place of [onRecord] for
+     * the sheet's own lookups, and the hint line then ends in 已排进今天的复习.
+     */
+    recordWithFeedback: (suspend (WordExplanation) -> com.jerreader.android.learning.LearningRecordRepository.RecordedLookup)? = null,
     onAnalysis: suspend (WordLookupEntity, ContextExplanationResult) -> Boolean,
     onFavorite: suspend (WordLookupEntity, Boolean) -> Boolean,
     onDismiss: () -> Unit,
@@ -146,6 +152,7 @@ fun ContextualLookupSheet(
     var choices by remember { mutableStateOf<List<JapaneseChineseLexicon.Entry>>(emptyList()) }
     var result by remember { mutableStateOf<WordExplanation?>(null) }
     var record by remember { mutableStateOf<WordLookupEntity?>(null) }
+    var relookupApplied by remember { mutableStateOf(false) }
     var ai by remember { mutableStateOf<String?>(null) }
     var status by remember { mutableStateOf<String?>(null) }
     var contextExpanded by remember { mutableStateOf(false) }
@@ -153,7 +160,7 @@ fun ContextualLookupSheet(
 
     fun invalidate() {
         revision++; lookupSession.invalidate(); aiSession.invalidate()
-        loading = false; analyzing = false; result = null; record = null
+        loading = false; analyzing = false; result = null; record = null; relookupApplied = false
         ai = null; choices = emptyList(); status = null; details = false
     }
     fun submit(chosen: JapaneseChineseLexicon.Entry? = null) {
@@ -192,9 +199,13 @@ fun ContextualLookupSheet(
                 ensureActive()
                 if (revision != token) return@launch
                 result = value
-                val saved = onRecord(value)
+                val recorded = recordWithFeedback?.invoke(value)
+                val saved = recorded?.record ?: onRecord(value)
                 ensureActive()
-                if (revision == token) { record = saved; ai = saved.aiAnalysis }
+                if (revision == token) {
+                    record = saved; ai = saved.aiAnalysis
+                    relookupApplied = recorded?.relookupApplied == true
+                }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) { if (revision == token) status = if (result != null) "历史保存失败，释义仍可查看；可点击收藏重试。" else error.message ?: "查词失败，请修改词语后重试。" }
         }
@@ -375,6 +386,7 @@ fun ContextualLookupSheet(
                                 value = value,
                                 favorite = saved?.isFavorite == true,
                                 lookupCount = saved?.lookupCount,
+                                relookupApplied = relookupApplied,
                                 canChangeSense = choices.isNotEmpty(),
                                 favoriteEnabled = !loading && !analyzing,
                                 isSpeaking = com.jerreader.android.speech.SpeechFeatureAvailability.IS_ENABLED &&
@@ -573,6 +585,7 @@ private fun LookupResultCard(
     value: WordExplanation,
     favorite: Boolean,
     lookupCount: Int?,
+    relookupApplied: Boolean,
     canChangeSense: Boolean,
     favoriteEnabled: Boolean,
     isSpeaking: Boolean,
@@ -586,7 +599,7 @@ private fun LookupResultCard(
     LearningCard(modifier) {
         if (lookupCount != null && lookupCount >= com.jerreader.shared.learning.LookupHintPolicy.MINIMUM_HINT_COUNT) {
             Text(
-                text = "第 $lookupCount 次查",
+                text = "第 $lookupCount 次查" + if (relookupApplied) " · 已排进今天的复习" else "",
                 style = JerreaderLearningType.caption,
                 color = jerreaderPalette.accent
             )

@@ -1658,7 +1658,8 @@ object MangaTextLocator {
         analysis: MangaPageAnalysis,
         ids: List<Int>,
         detectsFurigana: Boolean,
-        allowsVertical: Boolean = true
+        allowsVertical: Boolean = true,
+        forcesVertical: Boolean = false
     ): MangaGlyphLayout {
         val all = ids.map { Pair(it, analysis.inkBlobs[it]) }
         val sized = all.filter { it.second.area >= 4 }
@@ -1678,7 +1679,10 @@ object MangaTextLocator {
         val maxRowSpread = rowGroups.maxOfOrNull { (it.lastOrNull() ?: 0.0) - (it.firstOrNull() ?: 0.0) } ?: 0.0
         val isVertical: Boolean = if (!allowsVertical) {
             false
-        } else if (large.size <= 1) {
+        } else if (forcesVertical || large.size <= 1) {
+            // 2.7.0 (as iOS): a scanned PDF page already judged vertical as a
+            // whole (PdfVerticalColumnReader) takes its columns and furigana
+            // by the rules below without judging the direction again.
             true
         } else {
             val minX = large.minOf { it.second.minX }

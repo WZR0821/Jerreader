@@ -56,7 +56,7 @@ struct LearningFeatureTests {
         let snapshot = try WordReviewSnapshot(inputs: inputs, decode: { data in
             decodes += 1
             let value = Int(String(data: data!, encoding: .utf8)!)!
-            return WordReviewState(dueAt: Date(timeIntervalSince1970: Double(value)), paused: value == 3)
+            return WordReviewState(dueAt: Date(timeIntervalSince1970: Double(value)), paused: value == 3, answers: [ReviewAnswer(at: Date(timeIntervalSince1970: 0), known: true)])
         })
         let due = snapshot.dueIDs(at: Date(timeIntervalSince1970: 4))
         precondition(Array(due.prefix(3)) == [inputs[0].id, inputs[17].id, inputs[34].id])
@@ -64,8 +64,8 @@ struct LearningFeatureTests {
         _ = snapshot.dueIDs(at: Date(timeIntervalSince1970: 100))
         precondition(decodes == 1500, "Clock ticks must not decode JSON again")
         let id = UUID()
-        let before = try WordReviewSnapshot(inputs: [.init(id: id, data: JSONEncoder().encode(WordReviewState(paused: true)))])
-        let after = try WordReviewSnapshot(inputs: [.init(id: id, data: JSONEncoder().encode(WordReviewState(dueAt: Date(timeIntervalSince1970: 12))))])
+        let before = try WordReviewSnapshot(inputs: [.init(id: id, data: JSONEncoder().encode(WordReviewState(paused: true, answers: [ReviewAnswer(at: Date(timeIntervalSince1970: 0), known: true)])))])
+        let after = try WordReviewSnapshot(inputs: [.init(id: id, data: JSONEncoder().encode(WordReviewState(dueAt: Date(timeIntervalSince1970: 12), answers: [ReviewAnswer(at: Date(timeIntervalSince1970: 0), known: true)])))])
         precondition(before.dueIDs(at: Date(timeIntervalSince1970: 12)).isEmpty)
         precondition(after.dueIDs(at: Date(timeIntervalSince1970: 11)).isEmpty)
         precondition(after.dueIDs(at: Date(timeIntervalSince1970: 12)) == [id])

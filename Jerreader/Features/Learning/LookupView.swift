@@ -126,6 +126,8 @@ struct LookupView: View {
 
     private let sourceBookID: UUID?
     private let sourceBookTitle: String?
+    /// Where the card that opened this page found the word (2.7.0): it becomes an encounter.
+    private let encounterContext: ReaderEncounterContext?
     private let opensInReader: Bool
     private let lookupService: any LexicalLookupService
     @ObservedObject private var translationSettings: TranslationSettingsStore
@@ -140,8 +142,10 @@ struct LookupView: View {
         lookupService: any LexicalLookupService = OfflineFirstLexicalLookupService(),
         initialWord: String = "", initialContext: String = "",
         language: LanguageCode? = nil, sourceBookID: UUID? = nil, sourceBookTitle: String? = nil,
-        cardCountedLookup: CardCountedLookup? = nil
+        cardCountedLookup: CardCountedLookup? = nil,
+        encounterContext: ReaderEncounterContext? = nil
     ) {
+        self.encounterContext = encounterContext
         _translationSettings = ObservedObject(wrappedValue: translationSettings)
         _cardCountedLookup = State(initialValue: cardCountedLookup)
         self.lookupService = lookupService
@@ -752,8 +756,20 @@ struct LookupView: View {
                         previousLookupAt: previous?.date
                     )
                 }
+                // Looked up again in a reader: a word in 词句本 comes back into review (2.7.0 §7.1).
+                if counted, opensInReader,
+                   LearningStore.applyRelookup(to: savedRecord, previousLookupAt: previous?.date, in: modelContext)
+                {
+                    lookupHintText = [lookupHintText, "已排进今天的复习"].compactMap { $0 }.joined(separator: " · ")
+                }
                 if shouldAddToVocabulary, !savedRecord.isFavorite {
                     try WordLookupStore.setFavorite(true, for: savedRecord, in: modelContext)
+                }
+                if let encounterContext {
+                    ReaderEncounterWriter.write(
+                        encounterContext, lookupKey: savedRecord.lookupKey, countsSighting: counted,
+                        wantsCrop: savedRecord.isFavorite, in: modelContext
+                    )
                 }
                 resultID = savedRecord.id
                 transientResult = nil

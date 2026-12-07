@@ -158,6 +158,9 @@ def main():
                # card redesign (a failure has its own 重新翻译); 2.6.0's own strings instead.
                'screenshot_comic': '从相册选择截图'.encode(), 'webtoon': '竖向条漫'.encode(),
                'source_revision': '已记住原文修订'.encode(),
+               # 2.7.0: the learning loop (今天 page, 练这本, 再查反馈).
+               'learning_today': '今天的做完了'.encode(), 'practice_book': '练这本'.encode(),
+               'relookup_feedback': ' · 已排进今天的复习'.encode(),
                'bundled_dictionaries': '日汉 / 日英词典：JMdict 常用词'.encode()}
     found = set()
     dex_data = []

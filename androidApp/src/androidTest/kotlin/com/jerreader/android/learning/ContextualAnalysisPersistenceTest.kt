@@ -14,7 +14,7 @@ class ContextualAnalysisPersistenceTest {
     @Test fun lateAnalysisCannotOverwriteChangedSenseInSameMillisecond() = runBlocking {
         val db = Room.inMemoryDatabaseBuilder(InstrumentationRegistry.getInstrumentation().targetContext, JerreaderDatabase::class.java).build()
         try {
-            val repository = LearningRecordRepository(db.learningDao()) { 1000L }
+            val repository = LearningRecordRepository(db.learningDao(), now = { 1000L })
             val original = WordExplanation("生", "生", "なま", LanguageCode.JAPANESE, "名词", listOf("生的"), sentenceContext = "同一个原句", providerIdentifier = "ui-mock")
             val first = repository.recordLookup(original)
             assertTrue(repository.updateContextualAnalysis(first, ContextExplanationResult("旧建议", "mock")))

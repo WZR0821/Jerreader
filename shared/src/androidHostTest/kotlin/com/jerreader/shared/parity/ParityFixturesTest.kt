@@ -22,7 +22,18 @@ import com.jerreader.shared.learning.CalendarDay
 import com.jerreader.shared.learning.ChapterTimeEstimatePolicy
 import com.jerreader.shared.learning.LookupHintPolicy
 import com.jerreader.shared.learning.ReaderCompanionDotPolicy
+import com.jerreader.shared.learning.EncounterStamp
+import com.jerreader.shared.learning.IntroducedToday
+import com.jerreader.shared.learning.ReviewCandidate
+import com.jerreader.shared.learning.ReviewItemKind
+import com.jerreader.shared.learning.ReviewLimits
+import com.jerreader.shared.learning.ReviewSessionRules
 import com.jerreader.shared.learning.VocabularyCandidatePolicy
+import com.jerreader.shared.learning.VocabularyStatus
+import com.jerreader.shared.learning.VocabularyStatusRules
+import com.jerreader.shared.learning.WordEncounterRules
+import com.jerreader.shared.pdf.PdfOcrLine
+import com.jerreader.shared.pdf.PdfOcrTextSelector
 import com.jerreader.shared.translation.AIFollowUpTurn
 import com.jerreader.shared.translation.AIReadingAction
 import com.jerreader.shared.translation.AIReadingActionPolicy
@@ -359,11 +370,155 @@ class ParityFixturesTest {
         val cases = fixture("word_eligibility.json").getJSONArray("cases").objects()
         cases.forEach { case ->
             val name = case.getString("name")
-            val language = case.nullableString("language")?.let(::language)
-            assertEquals(case.nullableString("term"), VocabularyCandidatePolicy.term(case.getString("text"), language), name)
+            val languageCode = case.nullableString("language")?.let { language(it) }
+            assertEquals(case.nullableString("term"), VocabularyCandidatePolicy.term(case.getString("text"), languageCode), name)
         }
         // The fixture is meant to cover these; a trimmed file would pass vacuously.
         assertEquals(true, cases.size >= 40, "word_eligibility.json lost its cases")
+    }
+
+    /** 2.7.0 §2.2 and 7.1: the status ladder, marks, due versus new, the daily allowance, relookup and the session. */
+    @Test
+    fun wordStatusMatchesFixtures() {
+        val root = fixture("word_status.json")
+        val now = root.getLong("nowMs")
+        val statuses = root.getJSONArray("status").objects()
+        statuses.forEach { case ->
+            val state = WordReviewState(
+                step = case.getInt("step"),
+                answers = List(case.getInt("answers")) { ReviewAnswer(at = 0, known = true) },
+                mark = case.nullableString("mark")
+            )
+            assertEquals(case.getString("status"), VocabularyStatusRules.of(state).storageId, case.getString("name"))
+        }
+        val dues = root.getJSONArray("due").objects()
+        dues.forEach { case ->
+            val state = WordReviewState(
+                dueAt = if (case.isNull("dueAtOffsetMs")) 0 else now + case.getLong("dueAtOffsetMs"),
+                paused = case.getBoolean("paused"),
+                answers = List(case.getInt("answers")) { ReviewAnswer(at = 0, known = true) },
+                mark = case.nullableString("mark")
+            )
+            assertEquals(case.getBoolean("due"), VocabularyStatusRules.isDue(state, now), case.getString("name"))
+            assertEquals(case.getBoolean("due"), state.isDue(now), case.getString("name"))
+        }
+        assertEquals(true, statuses.size >= 12 && dues.size >= 9, "word_status.json lost its cases")
+        assertEquals(listOf("新词", "学习中", "熟悉", "已掌握", "已忽略"), VocabularyStatus.entries.map { it.title })
+
+        root.getJSONArray("newAllowance").objects().forEach { case ->
+            assertEquals(
+                case.getInt("allowance"),
+                ReviewSessionRules.newAllowance(case.getInt("limit"), case.getInt("introducedToday")),
+                case.getString("name")
+            )
+        }
+
+        val zone = java.time.ZoneId.of(root.getString("relookupTimeZone"))
+        fun at(iso: String) = java.time.OffsetDateTime.parse(iso).toInstant().toEpochMilli()
+        fun dayOf(ms: Long) = java.time.Instant.ofEpochMilli(ms).atZone(zone).toLocalDate().toEpochDay()
+        root.getJSONArray("relookup").objects().forEach { case ->
+            val name = case.getString("name")
+            val nowAt = at(case.getString("now"))
+            val state = WordReviewState(
+                step = case.getInt("step"),
+                dueAt = if (case.isNull("dueAtOffsetMs")) 0 else nowAt + case.getLong("dueAtOffsetMs"),
+                answers = List(case.getInt("answers")) { ReviewAnswer(at = 0, known = true) },
+                mark = case.nullableString("mark")
+            )
+            val previous = case.nullableString("previousLookupAt")?.let(::at)
+            val (next, applied) = VocabularyStatusRules.relookup(state, previous, nowAt, ::dayOf)
+            assertEquals(case.getBoolean("applied"), applied, "$name: applied")
+            assertEquals(case.getInt("expectStep"), next.step, "$name: step")
+            assertEquals(case.getBoolean("expectDueNow"), next.dueAt <= nowAt && next.answers.isNotEmpty(), "$name: due now")
+            assertEquals(case.nullableString("expectMark"), next.mark, "$name: mark")
+        }
+
+        root.getJSONArray("session").objects().forEach { case ->
+            val limits = case.getJSONObject("limits")
+            val introduced = case.getJSONObject("introducedToday")
+            val items = case.getJSONArray("items").objects().map {
+                ReviewCandidate(
+                    id = it.getString("id"),
+                    kind = if (it.getString("kind") == "word") ReviewItemKind.WORD else ReviewItemKind.SENTENCE,
+                    bookId = it.nullableString("bookId"),
+                    answers = it.getInt("answers"),
+                    dueAt = if (it.isNull("dueAtOffsetMs")) 0 else now + it.getLong("dueAtOffsetMs"),
+                    createdAt = it.getLong("createdAtMs"),
+                    mark = it.nullableString("mark"),
+                    paused = it.getBoolean("paused")
+                )
+            }
+            val built = ReviewSessionRules.build(
+                items,
+                ReviewLimits(limits.getInt("words"), limits.getInt("newWords"), limits.getInt("sentences"), limits.getInt("newSentences")),
+                IntroducedToday(introduced.getInt("words"), introduced.getInt("sentences")),
+                case.getJSONArray("bookOrder").strings(),
+                now
+            )
+            assertEquals(case.getJSONArray("expect").strings(), built.map { it.id }, case.getString("name"))
+        }
+    }
+
+    /** 2.7.0 §2.1 and 7.1: the encounter key, the 30 cap, the best and rotating encounter, which book a word belongs to. */
+    @Test
+    fun wordEncounterMatchesFixtures() {
+        val root = fixture("word_encounter.json")
+        val keys = root.getJSONArray("key").objects()
+        keys.forEach { case ->
+            assertEquals(
+                case.getString("key"),
+                WordEncounterRules.key(
+                    case.getString("lookupKey"),
+                    case.nullableString("bookId"),
+                    if (case.isNull("pageIndex")) null else case.getInt("pageIndex"),
+                    case.getString("sentence")
+                ),
+                case.getString("name")
+            )
+        }
+        root.getJSONArray("prune").objects().forEach { case ->
+            val stamps = case.getJSONArray("encounters").objects().map {
+                EncounterStamp(it.getString("id"), null, it.getLong("firstSeenAtMs"), it.getLong("lastSeenAtMs"))
+            }
+            assertEquals(
+                case.getJSONArray("kept").strings(),
+                WordEncounterRules.kept(stamps, case.getInt("cap")),
+                case.getString("name")
+            )
+        }
+        root.getJSONArray("best").objects().forEach { case ->
+            val stamps = case.getJSONArray("encounters").objects().map {
+                EncounterStamp(it.getString("id"), it.nullableString("bookId"), 0, it.getLong("lastSeenAtMs"))
+            }
+            assertEquals(
+                case.nullableString("best"),
+                WordEncounterRules.best(stamps, case.nullableString("bookId"))?.id,
+                case.getString("name")
+            )
+        }
+        root.getJSONArray("rotate").objects().forEach { case ->
+            val stamps = case.getJSONArray("encounters").objects().map {
+                EncounterStamp(it.getString("id"), it.nullableString("bookId"), it.getLong("firstSeenAtMs"), 0)
+            }
+            assertEquals(
+                case.nullableString("pick"),
+                WordEncounterRules.rotate(stamps, case.nullableString("bookId"), case.getInt("answers"))?.id,
+                case.getString("name")
+            )
+        }
+        root.getJSONArray("belongs").objects().forEach { case ->
+            assertEquals(
+                case.getBoolean("belongs"),
+                WordEncounterRules.belongs(
+                    case.getString("bookId"),
+                    case.nullableString("legacySourceBookId"),
+                    case.getJSONArray("encounterBookIds").strings()
+                ),
+                case.getString("name")
+            )
+        }
+        assertEquals(WordEncounterRules.CAP, root.getInt("cap"))
+        assertEquals(true, keys.size >= 10, "word_encounter.json lost its cases")
     }
 
     private fun signal(json: JSONObject) = ReadingErrorSignal(
@@ -376,6 +531,48 @@ class ParityFixturesTest {
         lookupCount = json.getInt("lookupCount"),
         review = ReadingReviewSummary.of(json.getJSONArray("known").booleans())
     )
+
+    /**
+     * 2.7.0 SPEC 3.1: the scanned-PDF tap rules. The iOS side runs the same
+     * file against `PDFOCRTextSelector` (PDFOCRSelectionParityTests).
+     */
+    @Test
+    fun pdfOcrSelectionMatchesFixtures() {
+        val cases = fixture("pdf_ocr_selection.json").getJSONArray("cases").objects()
+        check(cases.size >= 10) { "pdf_ocr_selection.json should hold the full case list" }
+        cases.forEach { case ->
+            val name = case.getString("name")
+            val lines = case.getJSONArray("lines").objects().map { line ->
+                val box = line.getJSONArray("box")
+                PdfOcrLine(
+                    text = line.getString("text"),
+                    left = box.getDouble(0),
+                    top = box.getDouble(1),
+                    width = box.getDouble(2),
+                    height = box.getDouble(3)
+                )
+            }
+            val tap = case.getJSONArray("tap")
+            val languageCode = case.nullableString("language")?.let { language(it) }
+            val paperMode = case.getBoolean("paperMode")
+            val selection = if (case.getString("mode") == "paragraph") {
+                PdfOcrTextSelector.paragraph(tap.getDouble(0), tap.getDouble(1), lines, languageCode, paperMode)
+            } else {
+                PdfOcrTextSelector.sentence(tap.getDouble(0), tap.getDouble(1), lines, languageCode, paperMode)
+            }
+            if (case.isNull("expect")) {
+                assertNull(selection, "$name: nothing selected")
+            } else {
+                val expect = case.getJSONObject("expect")
+                assertEquals(expect.getString("text"), selection?.text, "$name: text")
+                assertEquals(
+                    List(expect.getJSONArray("lines").length()) { expect.getJSONArray("lines").getInt(it) },
+                    selection?.lineIndices,
+                    "$name: line indices"
+                )
+            }
+        }
+    }
 
     private fun confusionItem(key: String, term: String, sentence: String) = ReadingConfusionItem(
         lookupKey = key,

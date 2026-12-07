@@ -134,6 +134,7 @@ import androidx.lifecycle.lifecycleScope
 import com.jerreader.android.JerreaderApplication
 import com.jerreader.android.lexical.DefaultLexicalLookupService
 import com.jerreader.android.reader.ComicSheetSettings
+import com.jerreader.android.reader.PreviousEncounterRow
 import com.jerreader.android.reader.ReaderAIActions
 import com.jerreader.android.reader.ReaderSettingsSheet
 import com.jerreader.android.translation.chatgptplan.ChatGPTPlanError
@@ -221,7 +222,10 @@ class ComicReaderActivity : ComponentActivity() {
         }
         val graph = (application as JerreaderApplication).graph
         val initialLocator = intent.getStringExtra(EXTRA_INITIAL_LOCATOR)
-        val created = ComicReaderSession(graph, bookId, lifecycleScope, initialLocator)
+        // 回到原文 (2.7.0): the balloon to outline, only when the screen is first made
+        // (not again after a rotation).
+        val flashRegion = intent.getStringExtra(EXTRA_FLASH_REGION).takeIf { savedInstanceState == null }
+        val created = ComicReaderSession(graph, bookId, lifecycleScope, initialLocator, flashRegionJson = flashRegion)
         this.session = created
         setContent {
             val appPreferences by graph.appSettings.preferences.collectAsState()
@@ -325,6 +329,13 @@ class ComicReaderActivity : ComponentActivity() {
     companion object {
         const val EXTRA_BOOK_ID = "com.jerreader.android.comic.BOOK_ID"
         const val EXTRA_INITIAL_LOCATOR = "com.jerreader.android.comic.INITIAL_LOCATOR"
+
+        /**
+         * String extra (2.7.0, 回到原文): `{"x":..,"y":..,"w":..,"h":..}` relative to the page,
+         * top-left origin; the balloon it names is outlined for about a second once the page
+         * [EXTRA_INITIAL_LOCATOR] names is shown. A bad value is ignored.
+         */
+        const val EXTRA_FLASH_REGION = "com.jerreader.android.comic.FLASH_REGION"
     }
 }
 
@@ -1605,6 +1616,7 @@ private fun ComicFloatingTranslationLayer(
     val aiSnapshot by session.aiActions.snapshots.collectAsState()
     val lensState by session.readingLens.state.collectAsState()
     val view = LocalView.current
+    val learningContext = LocalContext.current
 
     val cardState = session.card
     val placement = remember { ComicFloatingPlacement() }
@@ -1637,6 +1649,20 @@ private fun ComicFloatingTranslationLayer(
             // The card's word, once the card counted it, is not counted again
             // by the sheet's first record (2.1.0 §8), as on the reader's card.
             var firstRecord by remember { mutableStateOf(true) }
+            val recordSheetLookup: suspend (com.jerreader.shared.lexical.WordExplanation) ->
+                com.jerreader.android.learning.LearningRecordRepository.RecordedLookup = { explanation ->
+                val counted = com.jerreader.android.learning.LearningRecordRepository.sheetLookupCounts(
+                    explanation,
+                    session.countedLookupKey(cardState?.id).takeIf { firstRecord }
+                )
+                graph.learningRecords.recordLookupWithFeedback(
+                    explanation = explanation,
+                    sourceBookId = session.bookId,
+                    sourceBookTitle = session.title.ifEmpty { null },
+                    counted = counted,
+                    encounter = if (counted) session.sheetEncounter(cardState?.id, explanation.sentenceContext, explanation.surfaceForm) else null
+                ).also { firstRecord = false }
+            }
             ContextualLookupSheet(
                 input = input,
                 dictionary = { graph.offlineDictionary.japaneseChinese },
@@ -1644,20 +1670,15 @@ private fun ComicFloatingTranslationLayer(
                 lookup = remember { DefaultLexicalLookupService(offline = graph.offlineDictionary) },
                 explanationService = (graph.translationService as? ContextExplanationService)
                     .takeIf { graph.translationSettings.isAIFeatureConfigured() },
-                onRecord = { explanation ->
-                    val counted = com.jerreader.android.learning.LearningRecordRepository.sheetLookupCounts(
-                        explanation,
-                        session.countedLookupKey(cardState?.id).takeIf { firstRecord }
-                    )
-                    graph.learningRecords.recordLookup(
-                        explanation = explanation,
-                        sourceBookId = session.bookId,
-                        sourceBookTitle = session.title.ifEmpty { null },
-                        counted = counted
-                    ).also { firstRecord = false }
-                },
+                onRecord = { explanation -> recordSheetLookup(explanation).record },
+                // 2.7.0: the hint line also says 已排进今天的复习 when 再查反馈 applied.
+                recordWithFeedback = { explanation -> recordSheetLookup(explanation) },
                 onAnalysis = { snapshot, result -> graph.learningRecords.updateContextualAnalysis(snapshot, result) },
-                onFavorite = { snapshot, favorite -> graph.learningRecords.setContextualFavorite(snapshot.lookupKey, favorite) },
+                onFavorite = { snapshot, favorite ->
+                    graph.learningRecords.setContextualFavorite(snapshot.lookupKey, favorite).also {
+                        if (favorite) session.collectedFromSheet(cardState?.id, snapshot.lookupKey, snapshot.sentenceContext, snapshot.surfaceForm)
+                    }
+                },
                 onDismiss = { session.contextualLookupInput = null },
                 speech = graph.speechService
             )
@@ -2194,6 +2215,24 @@ private fun ComicFloatingTranslationLayer(
                 isRetryCoolingDown = session.isRetryCoolingDown,
                 // The caption's 第 N 次查 of a one-word card, as on the reader's card.
                 lookupHint = session.lookupHint?.takeIf { it.first == cardState.id }?.second,
+                // 上次见 (2.7.0): another place the word was met; a tap opens the word in 学习
+                // on top of the comic, so back returns to the page.
+                previousEncounterRow = session.previousEncounter?.takeIf { it.first == cardState.id }?.second?.let { line ->
+                    @Composable {
+                        val crop = remember(line.cropFileName) { graph.learningRecords.cropFile(line.cropFileName) }
+                        PreviousEncounterRow(
+                            line = line,
+                            cropFile = crop,
+                            onClick = {
+                                learningContext.startActivity(
+                                    android.content.Intent(learningContext, com.jerreader.android.MainActivity::class.java)
+                                        .putExtra(com.jerreader.android.MainActivity.EXTRA_OPEN_LEARNING_WORD, line.lookupKey)
+                                )
+                            }
+                        )
+                    }
+                },
+                isInVocabulary = session.vocabularyCardId == cardState.id,
                 onAddToVocabulary = if (soundLookup == null &&
                     translation is TranslationCardState.Success &&
                     !translation.isStreaming

@@ -14,12 +14,13 @@ object WordReviewCodec {
                 val item = answers.getJSONObject(it)
                 ReviewAnswer(item.getLong("at"), item.getBoolean("known"),
                     if (item.has("bookId") && !item.isNull("bookId")) item.getString("bookId") else null)
-            }.takeLast(1000))
+            }.takeLast(1000),
+            if (json.has("mark") && !json.isNull("mark")) json.optString("mark").takeIf { it.isNotEmpty() } else null)
     }.getOrDefault(WordReviewState())
 
     fun encode(state: WordReviewState): String = JSONObject()
         .put("step", state.step).put("dueAt", state.dueAt).put("paused", state.paused)
         .put("answers", JSONArray().apply {
             state.answers.forEach { put(JSONObject().put("at", it.at).put("known", it.known).put("bookId", it.bookId)) }
-        }).toString()
+        }).apply { state.mark?.let { put("mark", it) } }.toString()
 }

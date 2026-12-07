@@ -25,7 +25,7 @@ final class LibraryBackupServiceTests: XCTestCase {
             container.mainContext.insert(old)
             try container.mainContext.save()
         }
-        let schema = Schema(versionedSchema: JerreaderSchemaV2.self)
+        let schema = Schema(versionedSchema: JerreaderSchemaV3.self)
         let upgraded = try ModelContainer(for: schema, migrationPlan: JerreaderMigrationPlan.self,
             configurations: [ModelConfiguration(schema: schema, url: url)])
         let word = try XCTUnwrap(upgraded.mainContext.fetch(FetchDescriptor<WordLookupRecord>()).first)
@@ -1008,6 +1008,7 @@ final class LibraryBackupServiceTests: XCTestCase {
             ReadingAnnotationRecord.self,
             TranslationFavoriteRecord.self,
             WordLookupRecord.self,
+            WordEncounterRecord.self,
             GrammarNoteRecord.self,
             configurations: ModelConfiguration(isStoredInMemoryOnly: true)
         )

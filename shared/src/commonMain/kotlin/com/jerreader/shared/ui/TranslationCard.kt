@@ -221,6 +221,12 @@ fun TranslationCard(
     /** 「第 N 次查 · 上次 MM-dd」 of one word (2.1.0 §8); the caption shows its 第 N 次查 (2.5.0). */
     lookupHint: String? = null,
     /**
+     * 上次见 (2.7.0): the line under a word's finished translation that opens
+     * the word where it was met before. The caller draws it (it reads the
+     * learning data); null when the word has no other encounter.
+     */
+    previousEncounterRow: (@Composable () -> Unit)? = null,
+    /**
      * The caption's first part in place of the direction (a comic sound
      * effect's 拟声词 · 词典); such a card names no translator.
      */
@@ -310,7 +316,10 @@ fun TranslationCard(
         directionOverride = directionOverride,
         lookupHint = lookupHint
     )
-    val menuGroups = translationMenuGroups(
+    // 2.7.0: 加入生词本 is on a word's card itself; only a card too narrow for
+    // it (the header's [TranslationCardHeaderMetrics.headerHoldsSourceToggle])
+    // keeps it in 更多, as iOS `usesCompactHeader`. The width is known below.
+    val menuGroupsFor = { compactHeader: Boolean -> translationMenuGroups(
         state = state,
         subjectEntries = subjectMenuEntries,
         favorited = favorited,
@@ -324,7 +333,7 @@ fun TranslationCard(
         onLookUpWord = onLookUpWord?.takeIf {
             offersLookUpForAnyText || state.sourceText.isSingleWord(activeSourceLanguage)
         },
-        onAddToVocabulary = onAddToVocabulary,
+        onAddToVocabulary = onAddToVocabulary.takeIf { compactHeader },
         isAddingToVocabulary = isAddingToVocabulary,
         isInVocabulary = isInVocabulary,
         onExpandCrossPage = onExpandCrossPage,
@@ -337,7 +346,7 @@ fun TranslationCard(
         activeSourceLanguage = activeSourceLanguage,
         onOpenSettings = onOpenSettings,
         onRetry = onRetry
-    )
+    ) }
 
     val tone = when {
         sourceEditor != null -> CardBandTone.EDITING
@@ -353,6 +362,30 @@ fun TranslationCard(
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         val boundedHeight = constraints.hasBoundedHeight
         val cardMaxHeight: Dp? = if (boundedHeight) maxHeight else null
+        val compactHeader = !TranslationCardHeaderMetrics.headerHoldsSourceToggle(maxWidth)
+        val menuGroups = menuGroupsFor(compactHeader)
+        // 2.7.0: what the card says about learning, under the finished
+        // translation: the rest of the hint (上次 … · 状态 · 已排进今天的复习),
+        // 上次见, and 加入生词本 on a word's card that is not too narrow for it.
+        val hintTail = if (finished != null) lookupHintTail(lookupHint) else null
+        val previousRow = previousEncounterRow.takeIf { finished != null }
+        val addOnCard = onAddToVocabulary.takeIf {
+            finished != null && !compactHeader && state.sourceText.isSingleWord(activeSourceLanguage)
+        }
+        val learningRows: (@Composable () -> Unit)? =
+            if (hintTail != null || previousRow != null || addOnCard != null) {
+                @Composable {
+                    TranslationCardLearningRows(
+                        hintTail = hintTail,
+                        previousEncounterRow = previousRow,
+                        onAddToVocabulary = addOnCard,
+                        isAddingToVocabulary = isAddingToVocabulary,
+                        isInVocabulary = isInVocabulary
+                    )
+                }
+            } else {
+                null
+            }
         Column(modifier = Modifier.fillMaxWidth().heightIn(min = CardMinimumHeight)) {
             TranslationCardHeader(
                 menuGroups = menuGroups,
@@ -369,6 +402,7 @@ fun TranslationCard(
                 loadingTitle = loadingTitle,
                 translationContent = translationContent,
                 belowTranslation = belowTranslation,
+                learningRows = learningRows,
                 isRetryCoolingDown = isRetryCoolingDown,
                 onRetry = onRetry,
                 onOpenSettings = onOpenSettings,
@@ -568,6 +602,7 @@ private fun TranslationCardBody(
     loadingTitle: String,
     translationContent: (@Composable (TranslationCardState.Success) -> Unit)?,
     belowTranslation: (@Composable () -> Unit)?,
+    learningRows: (@Composable () -> Unit)?,
     isRetryCoolingDown: Boolean,
     onRetry: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -627,6 +662,11 @@ private fun TranslationCardBody(
                                 text = state.result.translatedText,
                                 isStreaming = state.isStreaming
                             )
+                        }
+                        // 2.7.0: the hint's rest, 上次见 and 加入生词本, once the whole
+                        // translation is in.
+                        if (!state.isStreaming && state.result.translatedText.isNotBlank()) {
+                            learningRows?.invoke()
                         }
                     }
 
@@ -813,6 +853,62 @@ private fun captionParts(
     }
     lookupHint?.substringBefore(" · ")?.trim()?.takeIf(String::isNotEmpty)?.let { count ->
         add(CaptionPart(count, count, priority = 2))
+    }
+}
+
+/**
+ * What a word's [hint] says after its 第 N 次查 (2.7.0, as iOS `lookupHintTail`):
+ * 「上次 昨天 · 学习中 · 已排进今天的复习」 out of 「第 3 次查 · 上次 昨天 · 学习中 ·
+ * 已排进今天的复习」, which the caption does not show. Null when there is no more.
+ */
+internal fun lookupHintTail(hint: String?): String? {
+    val parts = hint?.split(" · ") ?: return null
+    if (parts.size < 2) return null
+    return parts.drop(1).joinToString(" · ").trim().takeIf(String::isNotEmpty)
+}
+
+/**
+ * What a word's card says about learning (2.7.0), under its translation: the
+ * hint's rest, the caller's 上次见 row and, on a card wide enough, 加入生词本
+ * (a tinted capsule; 已加入生词本 and disabled once the word is in).
+ */
+@Composable
+private fun TranslationCardLearningRows(
+    hintTail: String?,
+    previousEncounterRow: (@Composable () -> Unit)?,
+    onAddToVocabulary: (() -> Unit)?,
+    isAddingToVocabulary: Boolean,
+    isInVocabulary: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        hintTail?.let { tail ->
+            Text(
+                text = tail,
+                style = JerreaderLearningType.caption,
+                color = jerreaderPalette.secondaryText,
+                modifier = Modifier.testTag("card-lookup-hint")
+            )
+        }
+        previousEncounterRow?.invoke()
+        onAddToVocabulary?.let { add ->
+            JerreaderTintedButton(
+                text = when {
+                    isAddingToVocabulary -> "正在查询词形…"
+                    isInVocabulary -> "已加入生词本"
+                    else -> "加入生词本"
+                },
+                onClick = add,
+                icon = when {
+                    isAddingToVocabulary -> JerreaderIcon.HOURGLASS
+                    isInVocabulary -> JerreaderIcon.BOOKMARK_FILLED
+                    else -> JerreaderIcon.BOOKMARK_OUTLINE
+                },
+                enabled = !isAddingToVocabulary && !isInVocabulary,
+                height = 36.dp,
+                modifier = Modifier.testTag("card-add-to-vocabulary")
+            )
+        }
     }
 }
 

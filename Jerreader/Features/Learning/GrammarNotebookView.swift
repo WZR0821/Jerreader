@@ -4,6 +4,8 @@ import SwiftUI
 struct GrammarNotebookView: View {
     @Environment(\.modelContext) private var context
     @ObservedObject var translationSettings: TranslationSettingsStore
+    /// Inside 词句本's 语法 page (2.7.0): the hub keeps its own title.
+    var embedded = false
     @Query(sort: \GrammarNoteRecord.updatedAt, order: .reverse) private var notes: [GrammarNoteRecord]
     @Query private var books: [BookRecord]
     @State private var search = ""
@@ -74,7 +76,7 @@ struct GrammarNotebookView: View {
                 }
             }
         }
-        .navigationTitle("语法知识库")
+        .navigationTitle(embedded ? "学习" : "语法知识库")
         .task {
             try? await Task.sleep(for: LearningStagger.window)
             staggerActive = false

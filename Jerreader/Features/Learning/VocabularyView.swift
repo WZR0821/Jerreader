@@ -2,60 +2,86 @@ import SwiftData
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// 学习 › 词句本 (SPEC §7.2): 词语｜句子与台词｜语法, a shelf strip of books,
+/// a status bar and one filter menu.
 struct VocabularyView: View {
+    @ObservedObject var translationSettings: TranslationSettingsStore
+
+    private enum Segment: String, CaseIterable, Identifiable {
+        case words = "词语"
+        case sentences = "句子与台词"
+        case grammar = "语法"
+
+        var id: Self { self }
+    }
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.modelContext) private var modelContext
+    @Query(sort: \BookRecord.title) private var books: [BookRecord]
 
-    @Query(
-        filter: #Predicate<WordLookupRecord> { $0.isFavorite },
-        sort: \WordLookupRecord.lastLookedUpAt,
-        order: .reverse
-    ) private var wordFavorites: [WordLookupRecord]
-
-    @Query(
-        sort: \TranslationFavoriteRecord.updatedAt,
-        order: .reverse
-    ) private var translationFavorites: [TranslationFavoriteRecord]
-
+    @State private var data = NotebookData()
+    @State private var segment: Segment = .words
+    @State private var bookID: UUID?
+    @State private var status: VocabularyStatus?
+    @State private var menuFilter: NotebookWordMenuFilter = .none
+    @State private var sentenceSource: NotebookSentenceSource = .all
     @State private var searchText = ""
+    @State private var canPracticeBook = false
     @State private var alert: LearningAlert?
+    @State private var isConfirmingClear = false
     @State private var exportDocument: LearningExportDocument?
     @State private var exportFormat: LearningExportFormat = .csv
     @State private var isExporting = false
+    @State private var reader: LearningReaderRequest?
     /// Open only just after the page appears; see `LearningStagger`.
     @State private var staggerActive = true
 
+    private var shelfIDs: Set<UUID> { Set(books.map(\.id)) }
+    private var selectedEntry: NotebookShelfEntry? { data.shelf.first { $0.bookID == bookID } }
+
+    private var wordQuery: NotebookWordQuery {
+        NotebookWordQuery(bookID: bookID, status: status, menu: menuFilter, search: searchText)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            collectionControls
-
-            Group {
-                if filteredWordFavorites.isEmpty, filteredTranslationFavorites.isEmpty {
-                    emptyState
-                } else {
-                    favoritesList
-                }
+            Picker("词句本", selection: $segment) {
+                ForEach(Segment.allCases) { Text($0.rawValue).tag($0) }
             }
-            .id(collectionStateIdentity)
-            .transition(stateTransition)
+            .pickerStyle(.segmented)
+            .frame(maxWidth: 720)
+            .padding(.horizontal, JerreaderTheme.pagePadding)
+            .padding(.top, JerreaderSpacing.xs)
+            .padding(.bottom, JerreaderSpacing.xxs)
+            .accessibilityIdentifier("notebook-segments")
+
+            switch segment {
+            case .words: wordsList
+            case .sentences: sentencesList
+            case .grammar:
+                GrammarNotebookView(translationSettings: translationSettings, embedded: true)
+            }
         }
-        .background(Color.clear)
         .tint(JerreaderTheme.accent)
-        // Scoped to switching between the list, 收藏还是空的 and 没有匹配内容.
-        .animation(
-            JerreaderMotion.choose(JerreaderMotion.stateChange, reduceMotion: reduceMotion),
-            value: collectionStateIdentity
-        )
+        .learningReaderCover($reader)
         .task {
+            reload()
             try? await Task.sleep(for: LearningStagger.window)
             staggerActive = false
         }
+        .onAppear { reload() }
+        .onReceive(NotificationCenter.default.publisher(for: .learningDataChanged)) { _ in reload() }
+        .onChange(of: bookID) { _, _ in refreshPractice() }
+        .onChange(of: segment) { _, _ in searchText = "" }
         .alert(item: $alert) { item in
-            Alert(
-                title: Text(item.title),
-                message: Text(item.message),
-                dismissButton: .default(Text("好"))
-            )
+            Alert(title: Text(item.title), message: Text(item.message), dismissButton: .default(Text("好")))
+        }
+        .sensoryFeedback(trigger: isConfirmingClear) { old, new in !old && new ? SensoryFeedback.warning : nil }
+        .confirmationDialog("清空查词历史？", isPresented: $isConfirmingClear, titleVisibility: .visible) {
+            Button("清空历史", role: .destructive, action: clearHistory)
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("未收藏的记录会被删除；已收藏词条仍会保留在词句本中。")
         }
         .fileExporter(
             isPresented: $isExporting,
@@ -63,148 +89,395 @@ struct VocabularyView: View {
             contentType: exportFormat.contentType,
             defaultFilename: "Jerreader-学习导出.\(exportFormat.fileExtension)"
         ) { result in
-            if case let .failure(error) = result,
-               (error as NSError).code != NSUserCancelledError
-            {
-                alert = LearningAlert(
-                    title: "无法导出",
-                    message: "文件没有保存成功，请重新选择位置。"
-                )
+            if case let .failure(error) = result, (error as NSError).code != NSUserCancelledError {
+                alert = LearningAlert(title: "无法导出", message: "文件没有保存成功，请重新选择位置。")
             }
             exportDocument = nil
         }
     }
 
-    /// The list and the empty states cross-fade, the new one settling from
-    /// 99%; with Reduce Motion they only cross-fade.
-    private var stateTransition: AnyTransition {
-        reduceMotion
-            ? AnyTransition.opacity
-            : AnyTransition.opacity.combined(with: .scale(scale: 0.99, anchor: .top))
+    private func reload() {
+        data = NotebookDataBuilder.build(in: modelContext)
+        if let bookID, !data.shelf.contains(where: { $0.bookID == bookID }) { self.bookID = nil }
+        refreshPractice()
     }
 
-    /// Search, count and export on the canvas, under the section switcher.
-    private var collectionControls: some View {
-        HStack(spacing: JerreaderSpacing.xs) {
-            LearningSearchField(
-                text: $searchText,
-                prompt: "搜索词语、原文或译文"
-            )
+    private func refreshPractice() {
+        guard let bookID else { canPracticeBook = false; return }
+        canPracticeBook = !LearningStore.reviewSession(bookID: bookID, in: modelContext).isEmpty
+    }
 
-            LearningCountBadge(
-                count: wordFavorites.count + translationFavorites.count,
-                noun: "收藏"
-            )
+    // MARK: 共同的行
 
-            Menu {
-                ForEach(LearningExportFormat.allCases) { format in
-                    Button {
-                        prepareExport(format)
-                    } label: {
-                        Label(format.title, systemImage: format.systemImage)
+    private func controlRow<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        content()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .listRowInsets(EdgeInsets(top: 4, leading: JerreaderTheme.pagePadding, bottom: 4, trailing: JerreaderTheme.pagePadding))
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+    }
+
+    /// 全部 and a cover for each book with words or sentences, by recent activity.
+    @ViewBuilder
+    private var shelfStrip: some View {
+        if !data.shelf.isEmpty {
+            controlRow {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 10) {
+                        Button { bookID = nil } label: { shelfChip(title: "全部", count: nil, book: nil, selected: bookID == nil) }
+                            .accessibilityIdentifier("shelf-all")
+                            .accessibilityLabel("全部书籍")
+                        ForEach(data.shelf) { entry in
+                            Button { bookID = entry.bookID } label: {
+                                shelfChip(
+                                    title: entry.title, count: entry.count,
+                                    book: books.first { $0.id == entry.bookID }, selected: bookID == entry.bookID
+                                )
+                            }
+                            .accessibilityIdentifier("shelf-\(entry.title)")
+                            .accessibilityLabel("\(entry.title)，\(entry.count) 条")
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func shelfChip(title: String, count: Int?, book: BookRecord?, selected: Bool) -> some View {
+        VStack(spacing: 4) {
+            ZStack(alignment: .topTrailing) {
+                Group {
+                    if let book {
+                        LibraryBookCoverView(book: book)
+                    } else {
+                        JerreaderTheme.mutedSurface.overlay { Text("全部").font(.footnote.weight(.semibold)) }
                     }
                 }
-            } label: {
-                LearningToolbarIcon(
-                    systemImage: "square.and.arrow.up",
-                    accessibilityLabel: "导出生词与译文收藏"
-                )
+                .frame(width: 44, height: 62)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(selected ? JerreaderTheme.accent : JerreaderTheme.line, lineWidth: selected ? 2.5 : 0.5)
+                }
+                if let count {
+                    Text("\(count)")
+                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                        .foregroundStyle(JerreaderTheme.onPrimaryAction)
+                        .padding(.horizontal, 5)
+                        .frame(minWidth: 18, minHeight: 18)
+                        .background(JerreaderTheme.accent, in: Capsule())
+                        .offset(x: 6, y: -6)
+                }
             }
-            .disabled(wordFavorites.isEmpty && translationFavorites.isEmpty)
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(selected ? JerreaderTheme.accent : Color.secondary)
+                .lineLimit(1)
+                .frame(width: 58)
         }
+        .padding(.top, 6)
+        .contentShape(Rectangle())
+    }
+
+    /// 《书名》 48 词 · 7 句 · 待复习 6, with 练这本 and 继续读.
+    @ViewBuilder
+    private var bookHeader: some View {
+        if let entry = selectedEntry {
+            controlRow {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(entry.summaryLine)
+                        .font(.subheadline.weight(.semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("notebook-book-summary")
+                    LearningActions {
+                        NavigationLink {
+                            ReviewSessionView(mode: .mixed, bookID: entry.bookID, bookTitle: entry.title, showsIntro: false)
+                        } label: { Text("练这本") }
+                            .disabled(!canPracticeBook)
+                            .accessibilityIdentifier("notebook-practice-book")
+                        Button("继续读") { reader = LearningReaderRequest(bookID: entry.bookID) }
+                            .accessibilityIdentifier("notebook-continue-book")
+                    }
+                    .buttonStyle(LearningOutlineButtonStyle())
+                }
+                .padding(JerreaderSpacing.sm)
+                .background(JerreaderTheme.mutedSurface, in: RoundedRectangle(cornerRadius: JerreaderRadius.control, style: .continuous))
+            }
+        }
+    }
+
+    private func menuLabel(_ title: String, selected: Bool) -> some View {
+        Group {
+            if selected { Label(title, systemImage: "checkmark") } else { Text(title) }
+        }
+    }
+
+    // MARK: 词语
+
+    private var wordsList: some View {
+        let items = NotebookWordFilter.apply(data.words, wordQuery)
+        let counts = NotebookWordFilter.statusCounts(data.words, bookID: bookID)
+        return List {
+            shelfStrip
+            bookHeader
+            controlRow {
+                HStack(spacing: JerreaderSpacing.xs) {
+                    LearningSearchField(text: $searchText, prompt: "搜索词语、原文或译文")
+                    Menu {
+                        ForEach(NotebookWordMenuFilter.allCases) { filter in
+                            Button { menuFilter = filter } label: { menuLabel(filter.title, selected: menuFilter == filter) }
+                        }
+                        if menuFilter == .recent {
+                            Divider()
+                            Button("清空历史", role: .destructive) { isConfirmingClear = true }
+                        }
+                    } label: {
+                        LearningToolbarIcon(
+                            systemImage: "line.3.horizontal.decrease.circle",
+                            accessibilityLabel: "筛选：\(menuFilter.title)",
+                            tint: menuFilter == .none ? JerreaderTheme.accent : JerreaderTheme.vermilion
+                        )
+                    }
+                    .accessibilityIdentifier("notebook-filter-menu")
+                    exportMenu
+                }
+            }
+            if menuFilter == .none || menuFilter == .soundEffect {
+                controlRow { statusBar(counts) }
+            }
+            if items.isEmpty {
+                controlRow { wordsEmpty }
+            } else if menuFilter == .recent {
+                ForEach(historyDays(items)) { day in
+                    LearningDayHeading(title: day.title)
+                    ForEach(day.items) { wordRow($0, ordered: items) }
+                }
+            } else {
+                ForEach(items) { wordRow($0, ordered: items) }
+            }
+        }
+        .listStyle(.plain)
         .frame(maxWidth: 960)
         .frame(maxWidth: .infinity)
-        .padding(.horizontal, JerreaderTheme.pagePadding)
-        .padding(.top, JerreaderSpacing.sm)
-        .padding(.bottom, JerreaderSpacing.xxs)
+        .scrollContentBackground(.hidden)
+        .scrollDismissesKeyboard(.interactively)
+        .accessibilityIdentifier("notebook-words")
     }
 
-    private var filteredWordFavorites: [WordLookupRecord] {
-        let term = normalizedSearchTerm
-        guard !term.isEmpty else { return wordFavorites }
-
-        return wordFavorites.filter { record in
-            record.surfaceForm.localizedCaseInsensitiveContains(term)
-                || (record.lemma?.localizedCaseInsensitiveContains(term) ?? false)
-                || (record.reading?.localizedCaseInsensitiveContains(term) ?? false)
-                || record.definitions.contains { $0.localizedCaseInsensitiveContains(term) }
+    private var exportMenu: some View {
+        Menu {
+            ForEach(LearningExportFormat.allCases) { format in
+                Button { prepareExport(format) } label: { Label(format.title, systemImage: format.systemImage) }
+            }
+        } label: {
+            LearningToolbarIcon(systemImage: "square.and.arrow.up", accessibilityLabel: "导出生词与译文收藏")
         }
+        .disabled(data.words.allSatisfy { !$0.isFavorite } && data.sentences.isEmpty)
     }
 
-    private var filteredTranslationFavorites: [TranslationFavoriteRecord] {
-        let term = normalizedSearchTerm
-        guard !term.isEmpty else { return translationFavorites }
-
-        return translationFavorites.filter { record in
-            record.sourceText.localizedCaseInsensitiveContains(term)
-                || record.translatedText.localizedCaseInsensitiveContains(term)
-                || (record.bookTitle?.localizedCaseInsensitiveContains(term) ?? false)
-        }
-    }
-
-    private var normalizedSearchTerm: String {
-        searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private var collectionStateIdentity: String {
-        if filteredWordFavorites.isEmpty, filteredTranslationFavorites.isEmpty {
-            return normalizedSearchTerm.isEmpty ? "empty" : "no-results"
-        }
-        return "results"
-    }
-
-    private var favoritesList: some View {
-        // Filtered once per update, not once per row.
-        let words = filteredWordFavorites
-        let translations = filteredTranslationFavorites
-        // The translations continue the stagger where the words leave off.
-        let translationOffset = min(words.count, LearningStagger.rowLimit)
-        return List {
-            if !words.isEmpty {
-                LearningListHeading(
-                    title: "收藏词语",
-                    detail: "词条收藏保存在本机，清空查词历史不会删除它们。"
-                )
-                ForEach(words) { record in
-                    NavigationLink {
-                        WordRecordDetailView(record: record)
-                    } label: {
-                        WordRecordRow(record: record)
+    private func statusBar(_ counts: [VocabularyStatus: Int]) -> some View {
+        HStack(spacing: 6) {
+            ForEach(VocabularyStatus.barOrder, id: \.self) { item in
+                let selected = status == item
+                let number = counts[item] ?? 0
+                Button {
+                    status = selected ? nil : item
+                } label: {
+                    VStack(spacing: 2) {
+                        Text("\(number)")
+                            .font(.system(.title3, design: .rounded, weight: .bold))
+                            .monospacedDigit()
+                            .foregroundStyle(item.tint)
+                        Text(item.title)
+                            .font(.caption)
+                            .foregroundStyle(selected ? Color.primary : Color.secondary)
                     }
-                    .learningListCard(
-                        order: LearningStagger.order(of: record, in: words),
-                        active: staggerActive
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .background(
+                        selected ? item.tint.opacity(0.16) : JerreaderTheme.mutedSurface,
+                        in: RoundedRectangle(cornerRadius: JerreaderRadius.control, style: .continuous)
                     )
-                    .swipeActions(edge: .trailing) {
-                        Button(role: .destructive) {
-                            removeWordFavorite(record)
-                        } label: {
-                            Label("取消收藏", systemImage: "star.slash")
+                    .overlay {
+                        if selected {
+                            RoundedRectangle(cornerRadius: JerreaderRadius.control, style: .continuous)
+                                .strokeBorder(item.tint, lineWidth: 1.5)
                         }
                     }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(item.title) \(number)")
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .accessibilityIdentifier("status-\(item.rawValue)")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var wordsEmpty: some View {
+        if bookID != nil, searchText.isEmpty, menuFilter == .none, status == nil {
+            VStack(spacing: 10) {
+                Text("这本还没有收下的词句")
+                    .font(.headline)
+                    .accessibilityIdentifier("notebook-empty-book")
+                if let bookID {
+                    Button("继续读") { reader = LearningReaderRequest(bookID: bookID) }
+                        .buttonStyle(LearningOutlineButtonStyle())
                 }
             }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, JerreaderSpacing.xl)
+        } else {
+            JerreaderEmptyState(
+                title: searchText.isEmpty ? emptyTitle : "没有匹配内容",
+                message: searchText.isEmpty
+                    ? emptyMessage
+                    : "请尝试搜索其他词语、读音、释义、原句或书名。",
+                systemImage: searchText.isEmpty ? "bookmark" : "magnifyingglass"
+            )
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, JerreaderSpacing.xl)
+        }
+    }
 
-            if !translations.isEmpty {
-                LearningListHeading(
-                    title: "收藏译文",
-                    detail: "阅读中在译文浮窗左上角“更多”里点“收藏译文”即可保存。"
-                )
-                ForEach(translations) { record in
-                    TranslationFavoriteRow(record: record)
-                        .learningListCard(
-                            order: LearningStagger.order(of: record, in: translations).flatMap { order in
-                                order + translationOffset < LearningStagger.rowLimit ? order + translationOffset : nil
-                            },
-                            active: staggerActive
-                        )
-                        .swipeActions(edge: .trailing) {
-                            Button(role: .destructive) {
-                                removeTranslationFavorite(record)
-                            } label: {
-                                Label("取消收藏", systemImage: "star.slash")
-                            }
+    private var emptyTitle: String {
+        switch menuFilter {
+        case .recent: return "还没有查词记录"
+        case .ignored: return "没有忽略的词"
+        case .soundEffect: return "没有拟声词"
+        case .none: return status == nil ? "词语还是空的" : "这一类还没有词"
+        }
+    }
+
+    private var emptyMessage: String {
+        switch menuFilter {
+        case .recent: return "在“翻译”的词语模式或阅读中查词后，结果会自动保存在这里。"
+        case .ignored: return "在词条详情里选择“忽略这个词”，它就不再进入复习。"
+        case .soundEffect: return "在漫画里点拟声词，查到的词会出现在这里。"
+        case .none: return "在书或漫画的卡片里点“加入生词本”，词就会出现在这里。"
+        }
+    }
+
+    private func wordRow(_ item: NotebookWordItem, ordered: [NotebookWordItem]) -> some View {
+        NavigationLink {
+            LearningWordDetailLoader(lookupKey: item.lookupKey)
+        } label: {
+            NotebookWordRow(item: item, showsStatus: item.isFavorite, dotTint: menuFilter == .recent ? dotTint(item) : nil)
+        }
+        .learningListCard(order: LearningStagger.order(of: item, in: ordered), active: staggerActive)
+        .swipeActions(edge: .trailing) {
+            if menuFilter == .recent {
+                Button(role: .destructive) { removeFromHistory(item) } label: { Label("删除历史", systemImage: "trash") }
+            } else {
+                Button(role: .destructive) { removeFavorite(item) } label: { Label("取消收藏", systemImage: "star.slash") }
+            }
+        }
+        .swipeActions(edge: .leading) {
+            if menuFilter == .recent {
+                Button { toggleFavorite(item) } label: {
+                    Label(item.isFavorite ? "取消收藏" : "收藏", systemImage: item.isFavorite ? "star.slash" : "star")
+                }
+                .tint(JerreaderTheme.accent)
+            }
+        }
+    }
+
+    private func dotTint(_ item: NotebookWordItem) -> Color {
+        item.isFavorite ? JerreaderTheme.accent : Color.secondary.opacity(0.4)
+    }
+
+    private struct HistoryDay: Identifiable {
+        let id: Date
+        let title: String
+        var items: [NotebookWordItem]
+    }
+
+    /// The history by the day it was last looked up, newest first (`items` is sorted).
+    private func historyDays(_ items: [NotebookWordItem]) -> [HistoryDay] {
+        let calendar = Calendar.current
+        let now = Date()
+        var days: [HistoryDay] = []
+        for item in items {
+            let day = calendar.startOfDay(for: item.lastLookedUpAt)
+            if days.last?.id == day {
+                days[days.count - 1].items.append(item)
+            } else {
+                days.append(HistoryDay(id: day, title: dayTitle(day, now: now, calendar: calendar), items: [item]))
+            }
+        }
+        return days
+    }
+
+    private func dayTitle(_ day: Date, now: Date, calendar: Calendar) -> String {
+        if calendar.isDate(day, inSameDayAs: now) { return "今天" }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(day, inSameDayAs: yesterday) {
+            return "昨天"
+        }
+        let parts = calendar.dateComponents([.year, .month, .day], from: day)
+        let monthDay = "\(parts.month ?? 1)月\(parts.day ?? 1)日"
+        return parts.year == calendar.component(.year, from: now) ? monthDay : "\(parts.year ?? 0)年" + monthDay
+    }
+
+    // MARK: 句子与台词
+
+    private var sentencesList: some View {
+        let items = NotebookSentenceFilter.apply(data.sentences, bookID: bookID, source: sentenceSource, search: searchText)
+        return List {
+            shelfStrip
+            bookHeader
+            controlRow {
+                HStack(spacing: JerreaderSpacing.xs) {
+                    LearningSearchField(text: $searchText, prompt: "搜索原文、译文或书名")
+                    Menu {
+                        ForEach(NotebookSentenceSource.allCases) { source in
+                            Button { sentenceSource = source } label: { menuLabel(source.title, selected: sentenceSource == source) }
                         }
+                    } label: {
+                        LearningToolbarIcon(
+                            systemImage: "line.3.horizontal.decrease.circle",
+                            accessibilityLabel: "来源：\(sentenceSource.title)",
+                            tint: sentenceSource == .all ? JerreaderTheme.accent : JerreaderTheme.vermilion
+                        )
+                    }
+                    .accessibilityIdentifier("notebook-source-menu")
+                    exportMenu
+                }
+            }
+            if items.isEmpty {
+                controlRow {
+                    if bookID != nil, searchText.isEmpty, sentenceSource == .all {
+                        Text("这本还没有收下的词句")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, JerreaderSpacing.xl)
+                            .accessibilityIdentifier("notebook-empty-book")
+                    } else {
+                        JerreaderEmptyState(
+                            title: searchText.isEmpty ? "还没有收藏的句子" : "没有匹配内容",
+                            message: searchText.isEmpty
+                                ? "阅读中在译文卡片的“更多”里点“收藏译文”，原句或漫画台词就会出现在这里。"
+                                : "请尝试搜索其他原文、译文或书名。",
+                            systemImage: searchText.isEmpty ? "text.quote" : "magnifyingglass"
+                        )
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, JerreaderSpacing.xl)
+                    }
+                }
+            } else {
+                // Read once here: a @Query read inside a row's closure runs during the row's own update.
+                let shelf = shelfIDs
+                ForEach(items) { item in
+                    NotebookSentenceRow(
+                        item: item,
+                        canOpen: LearningSourceAccess.canOpen(bookID: item.bookID, locatorJSON: item.locatorJSON, shelfIDs: shelf),
+                        onOpen: { open(item) }
+                    )
+                    .learningListCard(order: LearningStagger.order(of: item, in: items), active: staggerActive)
+                    .swipeActions(edge: .trailing) {
+                        Button(role: .destructive) { removeSentence(item) } label: { Label("取消收藏", systemImage: "star.slash") }
+                    }
                 }
             }
         }
@@ -212,80 +485,188 @@ struct VocabularyView: View {
         .frame(maxWidth: 960)
         .frame(maxWidth: .infinity)
         .scrollContentBackground(.hidden)
-        .contentMargins(.top, 8, for: .scrollContent)
         .scrollDismissesKeyboard(.interactively)
+        .accessibilityIdentifier("notebook-sentences")
     }
 
-    private var emptyState: some View {
-        JerreaderEmptyState(
-            title: searchText.isEmpty ? "收藏还是空的" : "没有匹配内容",
-            message: searchText.isEmpty
-                ? "在翻译的词语模式收藏词典结果，或在阅读中的译文浮窗“更多”里收藏译文，内容就会出现在这里。"
-                : "请尝试搜索其他词语、原文、译文或书名。",
-            systemImage: searchText.isEmpty ? "bookmark" : "magnifyingglass"
+    private func open(_ item: NotebookSentenceItem) {
+        guard let bookID = item.bookID else { return }
+        reader = LearningReaderRequest(
+            bookID: bookID, locatorJSON: item.locatorJSON, pageIndex: item.pageIndex,
+            region: LearningRegion.decode(item.regionJSON)
         )
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func removeWordFavorite(_ record: WordLookupRecord) {
+    // MARK: 修改
+
+    private func removeFavorite(_ item: NotebookWordItem) {
+        guard let record = WordLookupStore.find(key: item.lookupKey, in: modelContext) else { return }
         do {
             try WordLookupStore.setFavorite(false, for: record, in: modelContext)
+            LearningChange.post()
         } catch {
-            alert = LearningAlert(
-                title: "无法取消收藏",
-                message: (error as? LocalizedError)?.errorDescription ?? "请稍后重试。"
-            )
+            alert = LearningAlert(title: "无法取消收藏", message: (error as? LocalizedError)?.errorDescription ?? "请稍后重试。")
         }
     }
 
-    private func removeTranslationFavorite(_ record: TranslationFavoriteRecord) {
-        modelContext.delete(record)
+    private func toggleFavorite(_ item: NotebookWordItem) {
+        guard let record = WordLookupStore.find(key: item.lookupKey, in: modelContext) else { return }
         do {
-            try modelContext.save()
+            try WordLookupStore.setFavorite(!record.isFavorite, for: record, in: modelContext)
+            LearningChange.post()
         } catch {
-            alert = LearningAlert(
-                title: "无法取消收藏",
-                message: "译文收藏暂时无法更新，请稍后重试。"
-            )
+            alert = LearningAlert(title: "无法更新收藏", message: (error as? LocalizedError)?.errorDescription ?? "请稍后重试。")
+        }
+    }
+
+    private func removeFromHistory(_ item: NotebookWordItem) {
+        guard let record = WordLookupStore.find(key: item.lookupKey, in: modelContext) else { return }
+        do {
+            try WordLookupStore.removeFromHistory(record, in: modelContext)
+            LearningChange.post()
+        } catch {
+            alert = LearningAlert(title: "无法删除记录", message: (error as? LocalizedError)?.errorDescription ?? "请稍后重试。")
+        }
+    }
+
+    private func clearHistory() {
+        let history = ((try? modelContext.fetch(FetchDescriptor<WordLookupRecord>(
+            predicate: #Predicate { $0.isInHistory }
+        ))) ?? [])
+        do {
+            try WordLookupStore.clearHistory(history, in: modelContext)
+            LearningChange.post()
+        } catch {
+            alert = LearningAlert(title: "无法清空历史", message: (error as? LocalizedError)?.errorDescription ?? "请稍后重试。")
+        }
+    }
+
+    private func removeSentence(_ item: NotebookSentenceItem) {
+        let id = item.id
+        var descriptor = FetchDescriptor<TranslationFavoriteRecord>(predicate: #Predicate { $0.id == id })
+        descriptor.fetchLimit = 1
+        guard let record = try? modelContext.fetch(descriptor).first else { return }
+        do {
+            try TranslationFavoriteStore(modelContext: modelContext).delete(record)
+            LearningChange.post()
+        } catch {
+            modelContext.rollback()
+            alert = LearningAlert(title: "无法取消收藏", message: "译文收藏暂时无法更新，请稍后重试。")
         }
     }
 
     private func prepareExport(_ format: LearningExportFormat) {
-        let words = wordFavorites.map { record in
-            LearningExportEntry(
-                kind: .word,
-                front: record.surfaceForm,
-                back: record.definitions.joined(separator: "；"),
-                reading: record.reading,
-                context: record.sentenceContext,
-                language: record.language.displayName,
-                bookTitle: record.sourceBookTitle,
-                tags: ["生词"],
-                date: record.lastLookedUpAt
+        let favorites = ((try? modelContext.fetch(FetchDescriptor<WordLookupRecord>(
+            predicate: #Predicate { $0.isFavorite }, sortBy: [SortDescriptor(\.lastLookedUpAt, order: .reverse)]
+        ))) ?? [])
+        let words = favorites.map { record in
+            // The context is the best source's sentence (SPEC §1.1).
+            let best = WordEncounterStore.best(for: record.lookupKey, in: modelContext)?.sentence
+            return LearningExportEntry(
+                kind: .word, front: record.surfaceForm, back: record.definitions.joined(separator: "；"),
+                reading: record.reading, context: best ?? record.sentenceContext,
+                language: record.language.displayName, bookTitle: record.sourceBookTitle,
+                tags: ["生词"], date: record.lastLookedUpAt
             )
         }
-        let translations = translationFavorites.map { record in
+        let translations = ((try? modelContext.fetch(FetchDescriptor<TranslationFavoriteRecord>(
+            sortBy: [SortDescriptor(\.updatedAt, order: .reverse)]
+        ))) ?? []).map { record in
             LearningExportEntry(
-                kind: .translation,
-                front: record.sourceText,
-                back: record.translatedText,
-                reading: nil,
-                context: nil,
-                language: record.sourceLanguage?.displayName ?? "原文",
-                bookTitle: record.bookTitle,
-                tags: ["译文收藏"],
-                date: record.updatedAt
+                kind: .translation, front: record.sourceText, back: record.translatedText, reading: nil, context: nil,
+                language: record.sourceLanguage?.displayName ?? "原文", bookTitle: record.bookTitle,
+                tags: ["译文收藏"], date: record.updatedAt
             )
         }
         exportFormat = format
-        exportDocument = LearningExportDocument(
-            data: LearningExportService.data(entries: words + translations, format: format)
-        )
+        exportDocument = LearningExportDocument(data: LearningExportService.data(entries: words + translations, format: format))
         isExporting = true
     }
 }
 
-private struct LearningExportDocument: FileDocument {
+// MARK: - Rows
+
+/// A word of 词语: the word, its status tag, reading, meaning, 在 X 本书里见过
+/// Y 次, and the crop thumbnail when a source has one.
+struct NotebookWordRow: View {
+    let item: NotebookWordItem
+    var showsStatus: Bool
+    var dotTint: Color?
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    if let dotTint {
+                        LearningKindDot(tint: dotTint)
+                            .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.bottom] + 5 }
+                    }
+                    Text(item.surface)
+                        .font(.system(.title2, design: .serif, weight: .bold))
+                    if showsStatus {
+                        LearningChip(text: item.status.title, tint: item.status.tint)
+                    }
+                }
+                if let reading = item.reading, !reading.isEmpty {
+                    Text(reading).font(.subheadline).foregroundStyle(.secondary)
+                }
+                Text(item.definition).font(.body).lineLimit(2)
+                if let seen = learningSeenLine(bookCount: item.bookCount, seenTotal: item.seenTotal) {
+                    Text(seen)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("notebook-seen-line")
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if let crop = item.cropFileName {
+                LearningCropThumbnail(fileName: crop)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A sentence or line of 句子与台词, with its crop thumbnail and 回到原文.
+private struct NotebookSentenceRow: View {
+    let item: NotebookSentenceItem
+    let canOpen: Bool
+    let onOpen: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            if let crop = item.cropFileName {
+                LearningCropThumbnail(fileName: crop, side: 56)
+            }
+            VStack(alignment: .leading, spacing: JerreaderSpacing.xs) {
+                Text(item.sourceText)
+                    .font(.system(.body, design: .serif, weight: .semibold))
+                    .lineLimit(3)
+                Text(item.translatedText)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(3)
+                HStack(spacing: 8) {
+                    if let title = item.bookTitle, !title.isEmpty {
+                        JerreaderLabel(title: title, icon: "book.closed", size: 13)
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    if canOpen {
+                        Button("回到原文", action: onOpen)
+                            .buttonStyle(LearningOutlineButtonStyle(compact: true))
+                            .accessibilityIdentifier("notebook-open-source")
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+struct LearningExportDocument: FileDocument {
     static var readableContentTypes: [UTType] {
         LearningExportFormat.allCases.map(\.contentType)
     }
@@ -306,52 +687,5 @@ private struct LearningExportDocument: FileDocument {
 
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
         FileWrapper(regularFileWithContents: data)
-    }
-}
-
-private struct TranslationFavoriteRow: View {
-    let record: TranslationFavoriteRecord
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: JerreaderSpacing.xs) {
-            HStack(alignment: .firstTextBaseline, spacing: JerreaderSpacing.xs) {
-                LearningChip(text: languagePair)
-                Spacer(minLength: JerreaderSpacing.xs)
-                Text(record.updatedAt, format: .dateTime.month().day())
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-            }
-
-            Text(record.translatedText)
-                .font(.body.weight(.semibold))
-                .foregroundStyle(.primary)
-                .lineLimit(5)
-
-            Text(record.sourceText)
-                .font(.system(.subheadline, design: .serif))
-                .foregroundStyle(.secondary)
-                .lineLimit(3)
-                .padding(.leading, 10)
-                .overlay(alignment: .leading) {
-                    Capsule()
-                        .fill(JerreaderTheme.accent.opacity(0.35))
-                        .frame(width: 3)
-                        .accessibilityHidden(true)
-                }
-
-            if let bookTitle = record.bookTitle, !bookTitle.isEmpty {
-                JerreaderLabel(title: bookTitle, icon: "book.closed", size: 14)
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
-            }
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    private var languagePair: String {
-        let source = record.sourceLanguage?.displayName ?? "原文"
-        let target = record.targetLanguage?.displayName ?? "译文"
-        return "\(source) → \(target)"
     }
 }

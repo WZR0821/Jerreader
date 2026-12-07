@@ -5,7 +5,7 @@ import SwiftData
 struct LearningHubView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var translationSettings: TranslationSettingsStore
-    @State private var section: LearningSection = .practice
+    @State private var section: LearningSection = .today
     @State private var translationDraft: TranslationToolDraft
 
     init(translationSettings: TranslationSettingsStore) {
@@ -50,6 +50,7 @@ struct LearningHubView: View {
             .navigationBarTitleDisplayMode(.inline)
         }
         .tint(JerreaderTheme.accent)
+        .environment(\.learningTranslationSettings, translationSettings)
     }
 
     /// The new section fades in and settles from a hair smaller; with Reduce
@@ -92,178 +93,104 @@ struct LearningHubView: View {
         // The bar stays one height: its labels stop growing at xLarge.
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("切换翻译、生词本、练习与工具或历史")
+        .accessibilityLabel("切换今天、词句本、练习或翻译")
     }
 
     @ViewBuilder
     private var sectionContent: some View {
         switch section {
+        case .today:
+            LearningTodayView(openNotebook: { section = .notebook })
+        case .notebook:
+            VocabularyView(translationSettings: translationSettings)
         case .practice:
-            LearningPracticeView(translationSettings: translationSettings)
+            LearningPracticeView()
         case .translate:
             TranslateToolView(translationSettings: translationSettings, draft: $translationDraft)
-        case .vocabulary:
-            VocabularyView()
-        case .history:
-            LookupHistoryView()
         }
     }
 }
 
 private enum LearningSection: String, CaseIterable, Identifiable {
-    case translate
-    case vocabulary
+    case today
+    case notebook
     case practice
-    case history
+    case translate
 
     var id: Self { self }
 
     var title: String {
         switch self {
-        case .practice: return "练习与工具"
+        case .today: return "今天"
+        case .notebook: return "词句本"
+        case .practice: return "练习"
         case .translate: return "翻译"
-        case .vocabulary: return "生词本"
-        case .history: return "历史"
         }
     }
 
     var systemImage: String {
         switch self {
+        case .today: return "sun.max"
+        case .notebook: return "bookmark.fill"
         case .practice: return "rectangle.on.rectangle"
         case .translate: return "character.bubble"
-        case .vocabulary: return "bookmark.fill"
-        case .history: return "clock.arrow.circlepath"
         }
     }
 }
 
-
-/// Uses the existing collections so practice and reading never diverge into separate data.
+/// 练习 (SPEC §7.2): the single-kind reviews with a scope, then the cloze
+/// cards, the growth report and the confusion map.
 private struct LearningPracticeView: View {
-    @ObservedObject var translationSettings: TranslationSettingsStore
-    @Query(filter: #Predicate<WordLookupRecord> { $0.isFavorite }) private var words: [WordLookupRecord]
-    @Query private var sentences: [TranslationFavoriteRecord]
+    @Environment(\.modelContext) private var modelContext
     /// Every lookup, not just favourites: repeated lookups are what the map reads.
     @Query private var lookups: [WordLookupRecord]
     @State private var confusion: ReadingConfusionMap?
-    @State private var reviewProgress = LearningDailyReviewProgress()
+    @State private var counts = LearningStore.TodayCounts()
 
     var body: some View {
-        let reviewInputs = words.map { WordReviewSnapshot.Input(id: $0.id, data: $0.reviewData) }
         LearningPage {
-            practiceHero
-            if let confusion {
-                LearningConfusionMapCard(confusion: confusion)
-            }
-            LearningSectionHeading(title: "练习与积累")
+            Text("单独练一种；今天要复习的内容在“今天”里。")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             VStack(spacing: 0) {
-                NavigationLink { SentencePracticeView() } label: {
-                    tool("原句练习卡", detail: "用收藏的原句回忆词语与表达", icon: "text.quote", tint: JerreaderTheme.accent)
+                NavigationLink { ReviewSessionView(mode: .words, showsIntro: true) } label: {
+                    tool("词语复习", detail: "到期 \(counts.dueWords) · 新 \(counts.newWords)，范围可选全部或某本书",
+                         icon: "rectangle.on.rectangle", tint: JerreaderTheme.accent)
                 }
+                .accessibilityIdentifier("practice-words")
                 toolDivider
-                NavigationLink { GrammarNotebookView(translationSettings: translationSettings) } label: {
-                    tool("语法知识库", detail: "整理解释、标签与原书出处", icon: "note.text", tint: JerreaderTheme.vermilion)
+                NavigationLink { ReviewSessionView(mode: .sentences, showsIntro: true) } label: {
+                    tool("句子与台词复习", detail: "到期 \(counts.dueSentences) · 新 \(counts.newSentences)，原句或漫画那一格",
+                         icon: "text.quote", tint: JerreaderTheme.jade)
                 }
+                .accessibilityIdentifier("practice-sentences")
+                toolDivider
+                NavigationLink { SentencePracticeView() } label: {
+                    tool("原句挖空", detail: "用收藏的原句回忆词语与表达", icon: "note.text", tint: JerreaderTheme.vermilion)
+                }
+                .accessibilityIdentifier("practice-cloze")
                 toolDivider
                 NavigationLink { ReadingGrowthView() } label: {
-                    tool("阅读成长报告", detail: "回顾本周阅读与复习记录", icon: "chart.bar", tint: JerreaderTheme.jade)
+                    tool("阅读成长报告", detail: "回顾本周阅读与复习记录", icon: "chart.bar", tint: JerreaderTheme.gold)
                 }
+                .accessibilityIdentifier("practice-growth")
             }
             .buttonStyle(LearningToolRowStyle())
             .clipShape(RoundedRectangle(cornerRadius: JerreaderRadius.card, style: .continuous))
             .jerreaderPaperCard(padding: 0, radius: JerreaderRadius.card)
+            if let confusion {
+                LearningConfusionMapCard(confusion: confusion)
+            }
         }
         // Rebuilt each time the page appears, so a review just finished shows up.
-        .task {
-            confusion = ReadingConfusionMapPolicy.build(ReadingCompanionSignals.from(lookups))
-        }
-        // The ring reads the same schedules as the review page, decoded away
-        // from the main actor; it runs again when a schedule changes.
-        .task(id: reviewInputs) {
-            let now = Date()
-            let calendar = Calendar.current
-            let worker = Task.detached(priority: .utility) {
-                let snapshot = try WordReviewSnapshot(inputs: reviewInputs, checkpoint: { try Task.checkCancellation() })
-                return LearningDailyReviewProgress(snapshot: snapshot, now: now, calendar: calendar)
-            }
-            let result = try? await withTaskCancellationHandler {
-                try await worker.value
-            } onCancel: { worker.cancel() }
-            guard !Task.isCancelled, let result else { return }
-            reviewProgress = result
-        }
+        .task { refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: .learningDataChanged)) { _ in refresh() }
     }
 
-    /// 今日练习: the ink hero card with today's ring, the two collections and
-    /// the white 开始复习 capsule.
-    private var practiceHero: some View {
-        VStack(alignment: .leading, spacing: JerreaderSpacing.md) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("今日练习")
-                    .font(.title2.weight(.bold))
-                    .foregroundStyle(Color.white)
-                    .lineLimit(2)
-                Text("从阅读中积累，每天巩固一点。")
-                    .font(.subheadline)
-                    .foregroundStyle(Color.white.opacity(0.75))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .center, spacing: JerreaderSpacing.lg) {
-                    reviewRing
-                    collectionCounts
-                }
-                VStack(alignment: .leading, spacing: JerreaderSpacing.md) {
-                    reviewRing
-                    collectionCounts
-                }
-            }
-
-            NavigationLink { WordReviewView() } label: {
-                JerreaderLabel(title: "开始复习", icon: "rectangle.on.rectangle")
-            }
-            .buttonStyle(LearningHeroButtonStyle())
-
-            Text("先回忆，再看释义；每组最多 10 个词。")
-                .font(.footnote)
-                .foregroundStyle(Color.white.opacity(0.7))
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(JerreaderSpacing.lg)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background { JerreaderHeroBackground() }
-    }
-
-    private var reviewRing: some View {
-        VStack(spacing: 6) {
-            LearningReviewRing(progress: reviewProgress)
-            Text("今日已复习")
-                .font(.caption)
-                .foregroundStyle(Color.white.opacity(0.72))
-                .lineLimit(1)
-                .accessibilityHidden(true)
-        }
-    }
-
-    private var collectionCounts: some View {
-        HStack(alignment: .top, spacing: JerreaderSpacing.lg) {
-            count("收藏词语", value: words.count, icon: "bookmark.fill")
-            count("原句收藏", value: sentences.count, icon: "text.quote")
-        }
-    }
-
-    private func count(_ label: String, value: Int, icon: String) -> some View {
-        JerreaderStatValue(
-            value: value,
-            label: label,
-            systemImage: icon,
-            tint: Color.white.opacity(0.8),
-            foreground: .white,
-            secondary: Color.white.opacity(0.72),
-            size: 28
-        )
-        .frame(minWidth: 64, alignment: .leading)
+    private func refresh() {
+        counts = LearningStore.todayCounts(in: modelContext)
+        confusion = ReadingConfusionMapPolicy.build(ReadingCompanionSignals.from(lookups))
     }
 
     private var toolDivider: some View {
@@ -280,6 +207,7 @@ private struct LearningPracticeView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(.headline).foregroundStyle(.primary)
                 Text(detail).font(.footnote).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }.frame(maxWidth: .infinity, alignment: .leading)
             JerreaderSymbol(name: "chevron.forward", size: 13).foregroundStyle(.tertiary)
         }

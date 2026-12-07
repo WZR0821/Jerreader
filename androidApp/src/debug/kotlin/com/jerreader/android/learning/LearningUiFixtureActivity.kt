@@ -10,19 +10,18 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.lifecycle.lifecycleScope
 import androidx.room.Room
-import androidx.room.withTransaction
 import com.jerreader.android.AppGraph
 import com.jerreader.android.data.*
 import com.jerreader.android.ui.*
 import com.jerreader.shared.domain.LanguageCode
-import com.jerreader.shared.lexical.WordExplanation
 import com.jerreader.shared.ui.JerreaderTheme
 import kotlinx.coroutines.launch
-import java.time.LocalDate
 
 /** Debug-only, unexported activity. Learning records exist only in memory. */
 class LearningUiFixtureActivity : ComponentActivity() {
     private var coverSelection: ((String) -> Unit)? = null
+    private var fixtureGraph: AppGraph? = null
+    private val cropNames = mutableListOf<String>()
     private val chooseCover = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
         val selected = coverSelection
         coverSelection = null
@@ -32,33 +31,33 @@ class LearningUiFixtureActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val db = Room.inMemoryDatabaseBuilder(this, JerreaderDatabase::class.java).build()
         val graph = AppGraph(application, db)
+        fixtureGraph = graph
+        openedSources.clear()
         lifecycleScope.launch {
-            if (!intent.getBooleanExtra("empty", false)) {
-                val now = System.currentTimeMillis()
-                db.bookDao().insert(BookEntity(id = "ui-book", title = "中日阅读练习", author = "Jerreader", language = "ja",
-                    publicationFileName = "ui-fixture-not-a-publication.epub", coverFileName = null, fingerprint = "ui-fixture",
-                    fileSize = 0, publicationLastModified = 0, importedAtEpochMillis = now, lastOpenedAtEpochMillis = null,
-                    locatorJson = null, preferencesJson = null,
-                    activityJson = ReadingActivity(mapOf(LocalDate.now().toString() to ReadingDay(1200.0, 4))).encode()))
-                db.withTransaction {
-                    repeat(intent.getIntExtra("wordCount", 1).coerceIn(1, 2000)) { index ->
-                        val term = if (index == 0) "食べる" else "単語${index + 1}"
-                        db.learningDao().upsertWord(WordLookupEntity("ui-word-$index", term, term, "たべる", LanguageCode.JAPANESE.tag, "一段动词", "吃",
-                            null, null, null, null, "毎朝、ご飯を食べる。", "ui-book", "中日阅读练习", "ui-fixture", 1, now - index, now - index, true, true))
+            // The lookup sheet and the AI pages run on their own: with the learning seed behind them,
+            // 食べる would already be in the notebook and the sheet would offer 取消收藏 first.
+            val seeded = !intent.getBooleanExtra("empty", false) &&
+                !intent.getBooleanExtra("contextual", false) && !intent.getBooleanExtra("aiModels", false)
+            if (seeded) {
+                // The books here are not publications: 回到原文 and 继续读 are answered by this hook and
+                // written to [openedSources] instead of starting a reader (see learningSourceOpener).
+                learningSourceOpener = { _, _, bookId, locator, region ->
+                    if (graph.repository.book(bookId) == null) {
+                        false
+                    } else {
+                        openedSources += LearningOpenedSource(bookId, locator, region)
+                        true
                     }
                 }
-                db.learningDao().upsertTranslationFavorite(TranslationFavoriteEntity("ui-sentence", "毎日、日本語の本を読む。", "每天读日语书。",
-                    LanguageCode.JAPANESE.tag, LanguageCode.CHINESE_SIMPLIFIED.tag, "ui-fixture", "ui-book", "中日阅读练习", null, now, now,
-                    """{"answer":"読む","prompt":"毎日、日本語の本を［____］。"}"""))
-                graph.learningRecords.saveGrammarNote(GrammarNoteEntity(title = "〜ながら：同时进行的动作", sentence = "音楽を聞きながら、本を読む。",
-                    explanation = "动词ます形去掉ます后接「ながら」，表示同一个人同时进行两个动作，重点通常在后面的动作。",
-                    language = "ja", tags = "同时进行，接续", bookId = "ui-book", bookTitle = "中日阅读练习"))
+                cropNames += LearningUiFixtureSeed.seed(
+                    graph, db, System.currentTimeMillis(), intent.getIntExtra("wordCount", 1).coerceIn(1, 2000)
+                )
             }
             setContent {
                 val density = LocalDensity.current
                 val large = intent.getBooleanExtra("large", false)
                 CompositionLocalProvider(LocalDensity provides Density(density.density, if (large) 1.5f else 1f)) {
-                    JerreaderTheme(dark = large) {
+                    JerreaderTheme(dark = large || intent.getBooleanExtra("dark", false)) {
                         JerreaderSystemBars()
                         if (intent.getBooleanExtra("contextual", false)) {
                             ContextualLookupSheet(
@@ -104,14 +103,35 @@ class LearningUiFixtureActivity : ComponentActivity() {
                                     // Show the date line, as the app and iOS do.
                                     utcOffsetMillisAt = { java.util.TimeZone.getDefault().getOffset(it) },
                                     onPickCover = { selected -> coverSelection = selected; chooseCover.launch(arrayOf("image/*")) })
-                            } else LearningScreen(graph, initialSection = "translate", bottomBar = bar)
+                            } else LearningScreen(
+                                graph,
+                                initialSection = intent.getStringExtra("section") ?: "today",
+                                onGoLibrary = { fixtureTab.value = AndroidAppTab.LIBRARY },
+                                bottomBar = bar
+                            )
                         }
                     }
                 }
             }
         }
     }
+
+    override fun onDestroy() {
+        learningSourceOpener = null
+        // The crops were written into the app's real learning_media folder: take them out again.
+        fixtureGraph?.let { graph -> cropNames.forEach { graph.learningMedia.delete(it) } }
+        cropNames.clear()
+        super.onDestroy()
+    }
+
+    companion object {
+        /** What 回到原文 and 继续读 asked the reader to open, oldest first; the tests read it. */
+        val openedSources = java.util.concurrent.CopyOnWriteArrayList<LearningOpenedSource>()
+    }
 }
+
+/** A request to open a book: the place (null: where the reader left off) and a comic balloon to outline. */
+data class LearningOpenedSource(val bookId: String, val locatorJson: String?, val regionJson: String?)
 
 private const val FIXTURE_AI_PREFERENCES = "fixture_ai_providers"
 

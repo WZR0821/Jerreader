@@ -146,6 +146,7 @@ enum WordLookupStore {
         // Looked up by key first: no other record holds `key` when this
         // one was found by its surface form or lemma.
         if existing.lookupKey != key {
+            WordEncounterStore.moveEncounters(from: existing.lookupKey, to: key, in: modelContext)
             existing.lookupKey = key
         }
         try save(modelContext)
@@ -158,10 +159,12 @@ enum WordLookupStore {
         in modelContext: ModelContext
     ) throws {
         record.isFavorite = isFavorite
+        var crops: Set<String> = []
         if !isFavorite, !record.isInHistory {
-            modelContext.delete(record)
+            delete(record, crops: &crops, in: modelContext)
         }
         try save(modelContext)
+        WordEncounterStore.releaseCrops(crops, in: modelContext)
     }
 
     /// Stars the record a translation card has already counted, found by
@@ -189,30 +192,43 @@ enum WordLookupStore {
         return true
     }
 
-    static func removeFromHistory(
-        _ record: WordLookupRecord,
-        in modelContext: ModelContext
-    ) throws {
-        if record.isFavorite {
-            record.isInHistory = false
-        } else {
-            modelContext.delete(record)
-        }
-        try save(modelContext)
+    /// The record with this lookup key, if any.
+    static func find(key: String, in modelContext: ModelContext) -> WordLookupRecord? {
+        var descriptor = FetchDescriptor<WordLookupRecord>(predicate: #Predicate { $0.lookupKey == key })
+        descriptor.fetchLimit = 1
+        return try? modelContext.fetch(descriptor).first
     }
 
-    static func clearHistory(
-        _ records: [WordLookupRecord],
+    static func removeFromHistory(
+        _ record: WordLookupRecord,
+        media: LearningMediaStore = .shared,
         in modelContext: ModelContext
     ) throws {
+        try clearHistory([record], media: media, in: modelContext)
+    }
+
+    /// A removed word takes its encounters and their crops with it (2.7.0);
+    /// a favorite only leaves the history, and keeps them.
+    static func clearHistory(
+        _ records: [WordLookupRecord],
+        media: LearningMediaStore = .shared,
+        in modelContext: ModelContext
+    ) throws {
+        var crops: Set<String> = []
         for record in records {
             if record.isFavorite {
                 record.isInHistory = false
             } else {
-                modelContext.delete(record)
+                delete(record, crops: &crops, in: modelContext)
             }
         }
         try save(modelContext)
+        WordEncounterStore.releaseCrops(crops, media: media, in: modelContext)
+    }
+
+    private static func delete(_ record: WordLookupRecord, crops: inout Set<String>, in modelContext: ModelContext) {
+        crops.formUnion(WordEncounterStore.stageDeleteAll(forLookupKey: record.lookupKey, in: modelContext))
+        modelContext.delete(record)
     }
 
     private static func save(_ modelContext: ModelContext) throws {

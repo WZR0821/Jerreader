@@ -10,7 +10,7 @@ struct JerreaderApp: App {
         do {
 #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("--jerreader-learning-ui-fixture") {
-                let schema = Schema(versionedSchema: JerreaderSchemaV2.self)
+                let schema = Schema(versionedSchema: JerreaderSchemaV3.self)
                 let container = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
                 if !ProcessInfo.processInfo.arguments.contains("--jerreader-learning-ui-empty") {
                     try LearningUIFixture.seed(container.mainContext)
@@ -20,11 +20,17 @@ struct JerreaderApp: App {
                 return
             }
 #endif
-            modelContainer = try ModelContainer(
-                for: Schema(versionedSchema: JerreaderSchemaV2.self),
+            let container = try ModelContainer(
+                for: Schema(versionedSchema: JerreaderSchemaV3.self),
                 migrationPlan: JerreaderMigrationPlan.self
             )
+            modelContainer = container
             storeErrorDescription = nil
+            // 2.7.0: the one-time fill of encounters from old words' sentences,
+            // after launch and in slices.
+            Task { @MainActor in
+                await WordEncounterBackfill.runIfNeeded(in: container.mainContext)
+            }
         } catch {
             modelContainer = nil
             storeErrorDescription = error.localizedDescription

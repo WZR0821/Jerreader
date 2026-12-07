@@ -1047,12 +1047,24 @@ final class PDFReaderViewController: UIViewController, PDFNavigatorDelegate,
         ocrRequestID = requestID
         onReaderActivityChange?("正在识别本页文字…")
         let languages = recognitionLanguages
+        let book = bookLanguage
         ocrTask = Task { @MainActor [weak self, weak pdfView, weak page] in
             guard let self else { return }
             do {
-                let observations = try await PDFPageTextRecognizer.recognize(
+                let recognized = try await PDFPageTextRecognizer.recognize(
                     cgImage: cgImage,
                     languages: languages
+                )
+                guard !Task.isCancelled, ocrRequestID == requestID else { return }
+                // 2.7.0 §3.2: a vertical page (vertical lines dominate, or
+                // little Japanese read while the ink stands in columns) is
+                // read again column by column the way comic text is read;
+                // horizontal pages keep Vision's lines. Runs off the main
+                // actor and stops between columns when this task is cancelled.
+                let observations = await PDFVerticalColumnReader.observations(
+                    for: cgImage,
+                    recognized: recognized,
+                    bookLanguage: book
                 )
                 guard !Task.isCancelled, ocrRequestID == requestID else { return }
 

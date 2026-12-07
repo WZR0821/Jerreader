@@ -53,7 +53,7 @@ struct SentencePracticeView: View {
                 .learningStagger(order: LearningStagger.order(of: sentence, in: sentences), active: staggerActive)
             }
         }
-        .navigationTitle("原句练习卡")
+        .navigationTitle("原句挖空")
         .task {
             try? await Task.sleep(for: LearningStagger.window)
             staggerActive = false

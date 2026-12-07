@@ -7,6 +7,19 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		F25B0000000000000000001F /* LearningOverviewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F25A0000000000000000001E /* LearningOverviewTests.swift */; };
+		F25B0000000000000000001E /* LearningReaderLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = F25A0000000000000000001D /* LearningReaderLink.swift */; };
+		F25B0000000000000000001D /* LearningTodayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F25A0000000000000000001C /* LearningTodayView.swift */; };
+		F25B0000000000000000001C /* LearningOverview.swift in Sources */ = {isa = PBXBuildFile; fileRef = F25A0000000000000000001B /* LearningOverview.swift */; };
+		F25B00000000000000000014 /* WordEncounterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F25A00000000000000000013 /* WordEncounterTests.swift */; };
+		EC27000000000000000000B2 /* PDFOCRSelectionParityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED27000000000000000000B2 /* PDFOCRSelectionParityTests.swift */; };
+		F25B0000000000000000001B /* WordEncounterBackfill.swift in Sources */ = {isa = PBXBuildFile; fileRef = F25A0000000000000000001A /* WordEncounterBackfill.swift */; };
+		F25B00000000000000000019 /* ReaderEncounterWriter.swift in Sources */ = {isa = PBXBuildFile; fileRef = F25A00000000000000000018 /* ReaderEncounterWriter.swift */; };
+		F25B00000000000000000017 /* LearningStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F25A00000000000000000016 /* LearningStore.swift */; };
+		F25B00000000000000000015 /* WordEncounterStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F25A00000000000000000014 /* WordEncounterStore.swift */; };
+		F25B00000000000000000013 /* LearningMediaStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F25A00000000000000000012 /* LearningMediaStore.swift */; };
+		F25B00000000000000000012 /* WordEncounterRules.swift in Sources */ = {isa = PBXBuildFile; fileRef = F25A00000000000000000011 /* WordEncounterRules.swift */; };
+		F25B00000000000000000011 /* WordEncounterRecord.swift in Sources */ = {isa = PBXBuildFile; fileRef = F25A00000000000000000010 /* WordEncounterRecord.swift */; };
 		F25B00000000000000000010 /* ScreenshotComicUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F25A0000000000000000000F /* ScreenshotComicUITests.swift */; };
 		F25B0000000000000000000F /* ScreenshotComicTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F25A0000000000000000000E /* ScreenshotComicTests.swift */; };
 		F25B0000000000000000000E /* ScreenshotComicImportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F25A0000000000000000000D /* ScreenshotComicImportView.swift */; };
@@ -57,7 +70,6 @@
 		A000000000000000000000F4 /* TranslateToolView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B000000000000000000000F4 /* TranslateToolView.swift */; };
 		A000000000000000000000F7 /* StandaloneTranslationWatchdog.swift in Sources */ = {isa = PBXBuildFile; fileRef = B000000000000000000000F7 /* StandaloneTranslationWatchdog.swift */; };
 		A0000000000000000000001A /* VocabularyView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000019 /* VocabularyView.swift */; };
-		A0000000000000000000001B /* LookupHistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000001A /* LookupHistoryView.swift */; };
 		A0000000000000000000001C /* WordRecordViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000001B /* WordRecordViews.swift */; };
 		A0000000000000000000001D /* WordLookupStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000001C /* WordLookupStoreTests.swift */; };
 		A0000000000000000000001E /* JerreaderTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000001D /* JerreaderTheme.swift */; };
@@ -72,6 +84,7 @@
 		EC1200000000000000000003 /* ReaderSelectionModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED1200000000000000000003 /* ReaderSelectionModels.swift */; };
 		EC1200000000000000000004 /* ReaderSentenceSegmentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED1200000000000000000004 /* ReaderSentenceSegmentation.swift */; };
 		EC1200000000000000000005 /* PDFTextSelection.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED1200000000000000000005 /* PDFTextSelection.swift */; };
+		EC27000000000000000000B1 /* PDFVerticalColumnReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED27000000000000000000B1 /* PDFVerticalColumnReader.swift */; };
 		EC1200000000000000000006 /* EPUBReaderScripts.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED1200000000000000000006 /* EPUBReaderScripts.swift */; };
 		EC1200000000000000000007 /* ReaderSearchModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED1200000000000000000007 /* ReaderSearchModel.swift */; };
 		EC1200000000000000000009 /* ReadingCompanion.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED1200000000000000000009 /* ReadingCompanion.swift */; };
@@ -183,6 +196,19 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		F25A0000000000000000001E /* LearningOverviewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LearningOverviewTests.swift; sourceTree = "<group>"; };
+		F25A0000000000000000001D /* LearningReaderLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LearningReaderLink.swift; sourceTree = "<group>"; };
+		F25A0000000000000000001C /* LearningTodayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LearningTodayView.swift; sourceTree = "<group>"; };
+		F25A0000000000000000001B /* LearningOverview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LearningOverview.swift; sourceTree = "<group>"; };
+		F25A00000000000000000013 /* WordEncounterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WordEncounterTests.swift; sourceTree = "<group>"; };
+		ED27000000000000000000B2 /* PDFOCRSelectionParityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PDFOCRSelectionParityTests.swift; sourceTree = "<group>"; };
+		F25A0000000000000000001A /* WordEncounterBackfill.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WordEncounterBackfill.swift; sourceTree = "<group>"; };
+		F25A00000000000000000018 /* ReaderEncounterWriter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderEncounterWriter.swift; sourceTree = "<group>"; };
+		F25A00000000000000000016 /* LearningStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LearningStore.swift; sourceTree = "<group>"; };
+		F25A00000000000000000014 /* WordEncounterStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WordEncounterStore.swift; sourceTree = "<group>"; };
+		F25A00000000000000000012 /* LearningMediaStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LearningMediaStore.swift; sourceTree = "<group>"; };
+		F25A00000000000000000011 /* WordEncounterRules.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WordEncounterRules.swift; sourceTree = "<group>"; };
+		F25A00000000000000000010 /* WordEncounterRecord.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WordEncounterRecord.swift; sourceTree = "<group>"; };
 		F25A0000000000000000000F /* ScreenshotComicUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenshotComicUITests.swift; sourceTree = "<group>"; };
 		F25A0000000000000000000E /* ScreenshotComicTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenshotComicTests.swift; sourceTree = "<group>"; };
 		F25A0000000000000000000D /* ScreenshotComicImportView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenshotComicImportView.swift; sourceTree = "<group>"; };
@@ -232,7 +258,6 @@
 		B000000000000000000000F4 /* TranslateToolView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranslateToolView.swift; sourceTree = "<group>"; };
 		B000000000000000000000F7 /* StandaloneTranslationWatchdog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StandaloneTranslationWatchdog.swift; sourceTree = "<group>"; };
 		B00000000000000000000019 /* VocabularyView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VocabularyView.swift; sourceTree = "<group>"; };
-		B0000000000000000000001A /* LookupHistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LookupHistoryView.swift; sourceTree = "<group>"; };
 		B0000000000000000000001B /* WordRecordViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WordRecordViews.swift; sourceTree = "<group>"; };
 		B0000000000000000000001C /* WordLookupStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WordLookupStoreTests.swift; sourceTree = "<group>"; };
 		B0000000000000000000001D /* JerreaderTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JerreaderTheme.swift; sourceTree = "<group>"; };
@@ -248,6 +273,7 @@
 		ED1200000000000000000003 /* ReaderSelectionModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderSelectionModels.swift; sourceTree = "<group>"; };
 		ED1200000000000000000004 /* ReaderSentenceSegmentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderSentenceSegmentation.swift; sourceTree = "<group>"; };
 		ED1200000000000000000005 /* PDFTextSelection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PDFTextSelection.swift; sourceTree = "<group>"; };
+		ED27000000000000000000B1 /* PDFVerticalColumnReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PDFVerticalColumnReader.swift; sourceTree = "<group>"; };
 		ED1200000000000000000006 /* EPUBReaderScripts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EPUBReaderScripts.swift; sourceTree = "<group>"; };
 		ED1200000000000000000007 /* ReaderSearchModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderSearchModel.swift; sourceTree = "<group>"; };
 		ED1200000000000000000009 /* ReadingCompanion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadingCompanion.swift; sourceTree = "<group>"; };
@@ -426,6 +452,7 @@
 		E00000000000000000000014 /* Models */ = {
 			isa = PBXGroup;
 			children = (
+				F25A00000000000000000010 /* WordEncounterRecord.swift */,
 				B00000000000000000000011 /* BookRecord.swift */,
 				B00000000000000000000037 /* BookFormat.swift */,
 				B00000000000000000000012 /* BookImportError.swift */,
@@ -470,6 +497,11 @@
 		E0000000000000000000001A /* Services */ = {
 			isa = PBXGroup;
 			children = (
+				F25A0000000000000000001A /* WordEncounterBackfill.swift */,
+				F25A00000000000000000018 /* ReaderEncounterWriter.swift */,
+				F25A00000000000000000016 /* LearningStore.swift */,
+				F25A00000000000000000014 /* WordEncounterStore.swift */,
+				F25A00000000000000000012 /* LearningMediaStore.swift */,
 				F25A0000000000000000000C /* ScreenshotComicImport.swift */,
 				F25A0000000000000000000A /* ScreenshotComicRules.swift */,
 				F25A00000000000000000004 /* ComicPageTranslationStore.swift */,
@@ -529,6 +561,10 @@
 		E0000000000000000000001D /* Learning */ = {
 			isa = PBXGroup;
 			children = (
+				F25A0000000000000000001B /* LearningOverview.swift */,
+				F25A0000000000000000001C /* LearningTodayView.swift */,
+				F25A0000000000000000001D /* LearningReaderLink.swift */,
+				F25A00000000000000000011 /* WordEncounterRules.swift */,
 				B0000000000000000000002C /* LearningHubView.swift */,
 				ED2100000000000000000002 /* ReadingProgressHints.swift */,
 				EB2000000000000000000007 /* LearningDesignViews.swift */,
@@ -552,7 +588,6 @@
 				B0000000000000000000D1C3 /* BundledDictionary.swift */,
 				B000000000000000000000F7 /* StandaloneTranslationWatchdog.swift */,
 				B00000000000000000000019 /* VocabularyView.swift */,
-				B0000000000000000000001A /* LookupHistoryView.swift */,
 				B0000000000000000000001B /* WordRecordViews.swift */,
 			);
 			path = Learning;
@@ -573,6 +608,7 @@
 				ED1200000000000000000003 /* ReaderSelectionModels.swift */,
 				ED1200000000000000000004 /* ReaderSentenceSegmentation.swift */,
 				ED1200000000000000000005 /* PDFTextSelection.swift */,
+				ED27000000000000000000B1 /* PDFVerticalColumnReader.swift */,
 				ED1200000000000000000006 /* EPUBReaderScripts.swift */,
 				ED1200000000000000000007 /* ReaderSearchModel.swift */,
 				ED120000000000000000000C /* ReaderCompanionModel.swift */,
@@ -614,6 +650,9 @@
 		E00000000000000000000018 /* JerreaderTests */ = {
 			isa = PBXGroup;
 			children = (
+				F25A00000000000000000013 /* WordEncounterTests.swift */,
+				ED27000000000000000000B2 /* PDFOCRSelectionParityTests.swift */,
+				F25A0000000000000000001E /* LearningOverviewTests.swift */,
 				F25A0000000000000000000E /* ScreenshotComicTests.swift */,
 				F25A00000000000000000009 /* ComicPageTranslationFlowTests.swift */,
 				F25A00000000000000000005 /* ComicPageTranslationTests.swift */,
@@ -799,6 +838,16 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				F25B0000000000000000001B /* WordEncounterBackfill.swift in Sources */,
+				F25B00000000000000000019 /* ReaderEncounterWriter.swift in Sources */,
+				F25B00000000000000000017 /* LearningStore.swift in Sources */,
+				F25B00000000000000000015 /* WordEncounterStore.swift in Sources */,
+				F25B00000000000000000013 /* LearningMediaStore.swift in Sources */,
+				F25B00000000000000000012 /* WordEncounterRules.swift in Sources */,
+				F25B0000000000000000001E /* LearningReaderLink.swift in Sources */,
+				F25B0000000000000000001D /* LearningTodayView.swift in Sources */,
+				F25B0000000000000000001C /* LearningOverview.swift in Sources */,
+				F25B00000000000000000011 /* WordEncounterRecord.swift in Sources */,
 				F25B0000000000000000000E /* ScreenshotComicImportView.swift in Sources */,
 				F25B0000000000000000000D /* ScreenshotComicImport.swift in Sources */,
 				F25B0000000000000000000C /* ComicWebtoonStrip.swift in Sources */,
@@ -874,6 +923,7 @@
 				EC1200000000000000000003 /* ReaderSelectionModels.swift in Sources */,
 				EC1200000000000000000004 /* ReaderSentenceSegmentation.swift in Sources */,
 				EC1200000000000000000005 /* PDFTextSelection.swift in Sources */,
+				EC27000000000000000000B1 /* PDFVerticalColumnReader.swift in Sources */,
 				EC1200000000000000000006 /* EPUBReaderScripts.swift in Sources */,
 				EC1200000000000000000007 /* ReaderSearchModel.swift in Sources */,
 				EC1200000000000000000009 /* ReadingCompanion.swift in Sources */,
@@ -922,7 +972,6 @@
 				A00000000000000000000103 /* JerreaderSchemas.swift in Sources */,
 				A000000000000000000000F7 /* StandaloneTranslationWatchdog.swift in Sources */,
 				A0000000000000000000001A /* VocabularyView.swift in Sources */,
-				A0000000000000000000001B /* LookupHistoryView.swift in Sources */,
 				A0000000000000000000001C /* WordRecordViews.swift in Sources */,
 				A0000000000000000000002C /* LearningHubView.swift in Sources */,
 				EA2000000000000000000007 /* LearningDesignViews.swift in Sources */,
@@ -933,6 +982,9 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				F25B00000000000000000014 /* WordEncounterTests.swift in Sources */,
+				EC27000000000000000000B2 /* PDFOCRSelectionParityTests.swift in Sources */,
+				F25B0000000000000000001F /* LearningOverviewTests.swift in Sources */,
 				F25B0000000000000000000F /* ScreenshotComicTests.swift in Sources */,
 				F25B0000000000000000000A /* ComicPageTranslationFlowTests.swift in Sources */,
 				F25B00000000000000000006 /* ComicPageTranslationTests.swift in Sources */,
@@ -1056,7 +1108,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 83;
+				CURRENT_PROJECT_VERSION = 84;
 				DEVELOPMENT_ASSET_PATHS = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -1064,7 +1116,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = "Jerreader";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.education";
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
-				MARKETING_VERSION = 2.6.1;
+				MARKETING_VERSION = 2.7.0;
 				OTHER_SWIFT_FLAGS = "$(inherited) -file-prefix-map \"$(SRCROOT)=.\" -debug-prefix-map \"$(SRCROOT)=.\"";
 				PRODUCT_BUNDLE_IDENTIFIER = com.raydon.Jerreader;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -1083,7 +1135,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 83;
+				CURRENT_PROJECT_VERSION = 84;
 				DEVELOPMENT_ASSET_PATHS = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -1091,7 +1143,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = "Jerreader";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.education";
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
-				MARKETING_VERSION = 2.6.1;
+				MARKETING_VERSION = 2.7.0;
 				OTHER_SWIFT_FLAGS = "$(inherited) -file-prefix-map \"$(SRCROOT)=.\" -debug-prefix-map \"$(SRCROOT)=.\"";
 				PRODUCT_BUNDLE_IDENTIFIER = com.raydon.Jerreader;
 				PRODUCT_NAME = "$(TARGET_NAME)";

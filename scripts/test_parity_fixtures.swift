@@ -18,6 +18,101 @@ private struct WordReviewFixture: Decodable {
     let cases: [Case]
 }
 
+private struct WordStatusFixture: Decodable {
+    struct StatusCase: Decodable {
+        let name: String
+        let step: Int
+        let answers: Int
+        let mark: String?
+        let status: String
+    }
+    struct DueCase: Decodable {
+        let name: String
+        let answers: Int
+        let paused: Bool
+        let mark: String?
+        let dueAtOffsetMs: Int64?
+        let due: Bool
+    }
+    struct AllowanceCase: Decodable { let name: String; let limit: Int; let introducedToday: Int; let allowance: Int }
+    struct RelookupCase: Decodable {
+        let name: String
+        let step: Int
+        let answers: Int
+        let mark: String?
+        let dueAtOffsetMs: Int64?
+        let previousLookupAt: String?
+        let now: String
+        let applied: Bool
+        let expectStep: Int
+        let expectDueNow: Bool
+        let expectMark: String?
+    }
+    struct Limits: Decodable { let words: Int; let newWords: Int; let sentences: Int; let newSentences: Int }
+    struct Introduced: Decodable { let words: Int; let sentences: Int }
+    struct SessionItem: Decodable {
+        let id: String
+        let kind: String
+        let bookId: String?
+        let answers: Int
+        let dueAtOffsetMs: Int64?
+        let createdAtMs: Int64
+        let mark: String?
+        let paused: Bool
+    }
+    struct SessionCase: Decodable {
+        let name: String
+        let limits: Limits
+        let introducedToday: Introduced
+        let bookOrder: [String]
+        let items: [SessionItem]
+        let expect: [String]
+    }
+    let nowMs: Int64
+    let status: [StatusCase]
+    let due: [DueCase]
+    let newAllowance: [AllowanceCase]
+    let relookupTimeZone: String
+    let relookup: [RelookupCase]
+    let session: [SessionCase]
+}
+
+private struct WordEncounterFixture: Decodable {
+    struct KeyCase: Decodable {
+        let name: String
+        let lookupKey: String
+        let bookId: String?
+        let pageIndex: Int?
+        let sentence: String
+        let key: String
+    }
+    struct PruneEntry: Decodable { let id: String; let lastSeenAtMs: Int64; let firstSeenAtMs: Int64 }
+    struct PruneCase: Decodable { let name: String; let cap: Int; let encounters: [PruneEntry]; let kept: [String] }
+    struct BestEntry: Decodable { let id: String; let bookId: String?; let lastSeenAtMs: Int64 }
+    struct BestCase: Decodable { let name: String; let bookId: String?; let encounters: [BestEntry]; let best: String? }
+    struct RotateEntry: Decodable { let id: String; let bookId: String?; let firstSeenAtMs: Int64 }
+    struct RotateCase: Decodable {
+        let name: String
+        let bookId: String?
+        let answers: Int
+        let encounters: [RotateEntry]
+        let pick: String?
+    }
+    struct BelongsCase: Decodable {
+        let name: String
+        let bookId: String
+        let legacySourceBookId: String?
+        let encounterBookIds: [String?]
+        let belongs: Bool
+    }
+    let cap: Int
+    let key: [KeyCase]
+    let prune: [PruneCase]
+    let best: [BestCase]
+    let belongs: [BelongsCase]
+    let rotate: [RotateCase]
+}
+
 private struct SentencePracticeFixture: Decodable {
     struct Expected: Decodable { let answer: String; let prompt: String }
     struct Case: Decodable { let name: String; let source: String; let answer: String; let expected: Expected? }
@@ -583,6 +678,133 @@ private func checkWordEligibility() throws {
     print("checked \(root.cases.count) word-eligibility cases")
 }
 
+/// 2.7.0 §2.2: vocabulary status and which words are due.
+private func checkWordStatus() throws {
+    let root = try load("word_status.json", as: WordStatusFixture.self)
+    let now = date(root.nowMs)
+    for testCase in root.status {
+        var state = WordReviewState()
+        state.step = testCase.step
+        state.mark = testCase.mark
+        state.answers = Array(
+            repeating: ReviewAnswer(at: Date(timeIntervalSince1970: 0), known: false),
+            count: testCase.answers
+        )
+        expect(VocabularyStatus.of(state).rawValue, testCase.status, testCase.name)
+    }
+    for testCase in root.due {
+        var state = WordReviewState()
+        state.paused = testCase.paused
+        state.mark = testCase.mark
+        state.answers = Array(
+            repeating: ReviewAnswer(at: Date(timeIntervalSince1970: 0), known: false),
+            count: testCase.answers
+        )
+        state.dueAt = testCase.dueAtOffsetMs.map { date(root.nowMs + $0) } ?? .distantPast
+        expect(state.isDue(at: now), testCase.due, testCase.name)
+    }
+    for testCase in root.newAllowance {
+        expect(
+            ReviewSessionRules.newAllowance(limit: testCase.limit, introducedToday: testCase.introducedToday),
+            testCase.allowance, testCase.name
+        )
+    }
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: root.relookupTimeZone) ?? .current
+    for testCase in root.relookup {
+        var state = WordReviewState()
+        state.step = testCase.step
+        state.mark = testCase.mark
+        state.answers = Array(
+            repeating: ReviewAnswer(at: Date(timeIntervalSince1970: 0), known: false),
+            count: testCase.answers
+        )
+        state.dueAt = testCase.dueAtOffsetMs.map { date(root.nowMs + $0) } ?? .distantPast
+        guard let at = isoDate(testCase.now, testCase.name) else { continue }
+        let previous = testCase.previousLookupAt.flatMap { isoDate($0, testCase.name) }
+        let applied = state.applyRelookup(previousLookupAt: previous, now: at, calendar: calendar)
+        expect(applied, testCase.applied, testCase.name + ": applied")
+        expect(state.step, testCase.expectStep, testCase.name + ": step")
+        expect(state.dueAt == at, testCase.expectDueNow, testCase.name + ": due now")
+        expect(state.mark, testCase.expectMark, testCase.name + ": mark")
+    }
+    for testCase in root.session {
+        let items = testCase.items.map { item -> ReviewSessionRules.Item in
+            var state = WordReviewState()
+            state.paused = item.paused
+            state.mark = item.mark
+            state.answers = Array(
+                repeating: ReviewAnswer(at: Date(timeIntervalSince1970: 0), known: false),
+                count: item.answers
+            )
+            state.dueAt = item.dueAtOffsetMs.map { date(root.nowMs + $0) } ?? .distantPast
+            return ReviewSessionRules.Item(
+                id: item.id, kind: item.kind == "word" ? .word : .sentence, bookID: item.bookId,
+                state: state, createdAt: date(item.createdAtMs)
+            )
+        }
+        let limits = ReviewSessionRules.Limits(
+            words: testCase.limits.words, newWords: testCase.limits.newWords,
+            sentences: testCase.limits.sentences, newSentences: testCase.limits.newSentences
+        )
+        let ids = ReviewSessionRules.session(
+            items: items, limits: limits,
+            introducedToday: (testCase.introducedToday.words, testCase.introducedToday.sentences),
+            bookOrder: testCase.bookOrder, now: now
+        )
+        expect(ids, testCase.expect, testCase.name)
+    }
+    if root.status.count < 10 || root.due.count < 9 || root.relookup.count < 7 || root.session.count < 5 {
+        fail("word status: word_status.json lost its cases")
+    }
+    print("checked \(root.status.count) status, \(root.due.count) due, \(root.newAllowance.count) allowance, \(root.relookup.count) relookup, \(root.session.count) session cases")
+}
+
+/// 2.7.0 §2.1: the encounter key, the 30-per-word cap, the best encounter and
+/// which words belong to a book.
+private func checkWordEncounter() throws {
+    let root = try load("word_encounter.json", as: WordEncounterFixture.self)
+    expect(WordEncounterRules.cap, root.cap, "encounter cap")
+    for testCase in root.key {
+        let key = WordEncounterRules.key(
+            lookupKey: testCase.lookupKey, bookID: testCase.bookId,
+            pageIndex: testCase.pageIndex, sentence: testCase.sentence
+        )
+        expect(key, testCase.key, testCase.name)
+    }
+    for testCase in root.prune {
+        let entries = testCase.encounters.map {
+            WordEncounterRules.Entry(id: $0.id, lastSeenAtMs: $0.lastSeenAtMs, firstSeenAtMs: $0.firstSeenAtMs)
+        }
+        expect(WordEncounterRules.pruned(entries, cap: testCase.cap), testCase.kept, testCase.name)
+    }
+    for testCase in root.best {
+        let entries = testCase.encounters.map {
+            WordEncounterRules.Entry(id: $0.id, bookID: $0.bookId, lastSeenAtMs: $0.lastSeenAtMs)
+        }
+        expect(WordEncounterRules.best(entries, bookID: testCase.bookId), testCase.best, testCase.name)
+    }
+    for testCase in root.belongs {
+        expect(
+            WordEncounterRules.belongs(
+                bookID: testCase.bookId, legacySourceBookID: testCase.legacySourceBookId,
+                encounterBookIDs: testCase.encounterBookIds
+            ),
+            testCase.belongs, testCase.name
+        )
+    }
+    for testCase in root.rotate {
+        let entries = testCase.encounters.map {
+            WordEncounterRules.Entry(id: $0.id, bookID: $0.bookId, firstSeenAtMs: $0.firstSeenAtMs)
+        }
+        expect(WordEncounterRules.rotate(entries, bookID: testCase.bookId, answers: testCase.answers), testCase.pick, testCase.name)
+    }
+    if root.key.count < 8 || root.prune.count < 6 || root.best.count < 5 || root.belongs.count < 4 {
+        fail("word encounter: word_encounter.json lost its cases")
+    }
+    print("checked \(root.key.count) key, \(root.prune.count) prune, \(root.best.count) best, \(root.belongs.count) belongs, \(root.rotate.count) rotate cases")
+}
+
 @main
 struct ParityFixtureTests {
     static func main() throws {
@@ -647,6 +869,8 @@ struct ParityFixtureTests {
         try checkLookupHint()
         try checkCompanionDot()
         try checkWordEligibility()
+        try checkWordStatus()
+        try checkWordEncounter()
 
         guard failures == 0 else {
             print("FAIL: \(failures) parity mismatch(es)")

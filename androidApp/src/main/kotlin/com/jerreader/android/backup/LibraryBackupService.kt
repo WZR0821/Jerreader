@@ -15,6 +15,9 @@ import com.jerreader.android.data.JerreaderDatabase
 import com.jerreader.android.data.ReadingAnnotationEntity
 import com.jerreader.android.data.ReadingBookmarkEntity
 import com.jerreader.android.data.TranslationFavoriteEntity
+import com.jerreader.android.data.WordEncounterEntity
+import com.jerreader.android.learning.LearningMediaStore
+import com.jerreader.shared.learning.WordEncounterRules
 import com.jerreader.android.learning.GrammarNoteCodec
 import com.jerreader.android.learning.ReadingActivity
 import com.jerreader.android.learning.ReadingDay
@@ -75,11 +78,13 @@ data class RestoreResult(
     val suggestedFolderUri: Uri? = null,
     val suggestedFolderName: String? = null,
     /** What became of the comics' 改字, 误标 and directions (2.2.2); empty for a backup without them. */
-    val comicStates: ComicStateRestoreReport = ComicStateRestoreReport()
+    val comicStates: ComicStateRestoreReport = ComicStateRestoreReport(),
+    /** Where words were met (2.7.0); 0 for a backup without them. */
+    val encounters: Int = 0
 ) {
     val isEmpty: Boolean
         get() = grammarNotes == 0 && books == 0 && bookmarks == 0 && annotations == 0 &&
-            words == 0 && translationFavorites == 0 && !restoredSettings && comicStates.restoredBooks == 0
+            words == 0 && translationFavorites == 0 && encounters == 0 && !restoredSettings && comicStates.restoredBooks == 0
 }
 
 /**
@@ -100,7 +105,9 @@ class LibraryBackupService(
     private val directoryStore: BackupDirectoryStore,
     private val policyStore: BackupPolicyStore,
     /** Where the comics' learned states are read and merged (2.2.2); null leaves them out. */
-    private val comicStates: ComicBookStateStore? = null
+    private val comicStates: ComicBookStateStore? = null,
+    /** Where the comic crops of encounters and saved translations live (2.7.0); null leaves them out. */
+    private val learningMedia: LearningMediaStore? = null
 ) {
     /** One archive operation at a time: two writers would fight over pruning. */
     private val lock = Mutex()
@@ -211,6 +218,15 @@ class LibraryBackupService(
 
     // MARK: - Writing
 
+    /** Writes one archive to [output] without the folder, the name or the pruning: what [backup] puts in a file. */
+    internal suspend fun writeArchiveTo(
+        output: java.io.OutputStream,
+        scopes: Set<LibraryBackupScope>,
+        nowEpochMillis: Long = System.currentTimeMillis()
+    ) = withContext(Dispatchers.IO) {
+        ZipOutputStream(output.buffered()).use { zip -> writeArchive(zip, scopes, nowEpochMillis) }
+    }
+
     private suspend fun writeArchive(
         zip: ZipOutputStream,
         scopes: Set<LibraryBackupScope>,
@@ -256,13 +272,26 @@ class LibraryBackupService(
 
         if (LibraryBackupScope.LEARNING in scopes) {
             val dao = database.learningDao()
+            val favoriteRows = dao.allTranslationFavorites()
+            val encounterRows = dao.allEncounters()
             zip.writeJson(
                 ENTRY_LEARNING,
                 JSONObject()
                     .put("grammarNotes", JSONArray(dao.allGrammarNotes().map(GrammarNoteCodec::encode)))
                     .put("words", JSONArray(dao.allWords().map(::wordJson)))
-                    .put("favorites", JSONArray(dao.allTranslationFavorites().map(::favoriteJson)))
+                    .put("favorites", JSONArray(favoriteRows.map(::favoriteJson)))
+                    .put("encounters", JSONArray(encounterRows.map(::encounterJson)))
             )
+            // Only the crops a record names; a name that is not a plain file name never reaches the archive.
+            val store = learningMedia
+            if (store != null) {
+                (encounterRows.mapNotNull { it.cropFileName } + favoriteRows.mapNotNull { it.cropFileName })
+                    .distinct()
+                    .forEach { name ->
+                        val file = store.file(name)?.takeIf { it.isFile } ?: return@forEach
+                        zip.writeFile("$DIRECTORY_LEARNING_MEDIA$name", file)
+                    }
+            }
         }
 
         if (LibraryBackupScope.SETTINGS in scopes) {
@@ -341,6 +370,7 @@ class LibraryBackupService(
         var words = 0
         var grammarNotes = 0
         var favorites = 0
+        var encounterCount = 0
         var restoredSettings = false
         var skipped = 0
         var inheritedProfile: LibraryBackupProfile? = null
@@ -350,6 +380,7 @@ class LibraryBackupService(
         // without its file, and zip entries arrive in whatever order they were
         // written.
         val stagedFiles = mutableMapOf<String, File>()
+        val stagedMedia = mutableMapOf<String, File>()
         val stagingDirectory = File(context.cacheDir, "backup-restore-${System.nanoTime()}")
         stagingDirectory.mkdirs()
         val createdFiles = mutableListOf<File>()
@@ -405,6 +436,14 @@ class LibraryBackupService(
                             comicStateUnreadable = comicStateText == null
                         }
 
+                        name.startsWith(DIRECTORY_LEARNING_MEDIA) -> {
+                            val mediaName = name.removePrefix(DIRECTORY_LEARNING_MEDIA)
+                            requireArchiveFileName(mediaName)
+                            val staged = File(stagingDirectory, "media-${stagedMedia.size}")
+                            staged.outputStream().use { output -> zip.copyTo(output) }
+                            stagedMedia[mediaName] = staged
+                        }
+
                         name.startsWith(DIRECTORY_PUBLICATIONS) ||
                             name.startsWith(DIRECTORY_COVERS) -> {
                             val relativeName = name.removePrefix(DIRECTORY_PUBLICATIONS).removePrefix(DIRECTORY_COVERS)
@@ -445,6 +484,16 @@ class LibraryBackupService(
                     skipped += (bookmarkRows.size - insertedBookmarks) +
                         (annotationRows.size - insertedAnnotations)
                 }
+                // The id a book of the archive has here: an existing copy of the
+                // same file keeps its own id, so the records follow it (2.7.0).
+                val bookIdMap: Map<String, String> = if (pendingBooks.isEmpty()) emptyMap() else {
+                    val existing = database.bookDao().allBooks()
+                    pendingBooks.associate { book ->
+                        book.id to (existing.firstOrNull { it.fingerprint == book.fingerprint || it.id == book.id ||
+                            (book.sourceFingerprint.isNotBlank() && it.sourceFingerprint == book.sourceFingerprint) }?.id ?: book.id)
+                    }
+                }
+                fun mapped(bookId: String?) = bookId?.let { bookIdMap[it] ?: it }
                 pendingLearning?.let { payload ->
                     val dao = database.learningDao()
                     grammarNotes = dao.insertGrammarNotesIgnoringExisting(payload.optJSONArray("grammarNotes")
@@ -452,19 +501,73 @@ class LibraryBackupService(
                     val wordRows = payload.optJSONArray("words")
                         .toObjectList()
                         .map(::wordEntity)
+                        .map { it.copy(sourceBookId = mapped(it.sourceBookId)) }
                     val favoriteRows = payload.optJSONArray("favorites")
                         .toObjectList()
                         .map(::favoriteEntity)
+                        .map { it.copy(bookId = mapped(it.bookId)) }
+                    val encounterRows = payload.optJSONArray("encounters")
+                        .toObjectList()
+                        .map(::encounterEntity)
+                        .map {
+                            val bookId = mapped(it.bookId)
+                            it.copy(
+                                bookId = bookId,
+                                encounterKey = WordEncounterRules.key(it.lookupKey, bookId, it.pageIndex, it.sentence)
+                            )
+                        }
+                    // A crop whose file the archive does not carry is dropped from its record.
+                    fun withCrop(name: String?) = name?.takeIf { stagedMedia.containsKey(it) }
+                    val checkedFavorites = favoriteRows.map { it.copy(cropFileName = withCrop(it.cropFileName)) }
+                    val checkedEncounters = encounterRows.map { it.copy(cropFileName = withCrop(it.cropFileName)) }
                     val insertedWords = dao
                         .insertWordsIgnoringExisting(wordRows)
                         .count { it >= 0 }
-                    val insertedFavorites = dao
-                        .insertTranslationFavoritesIgnoringExisting(favoriteRows)
-                        .count { it >= 0 }
+                    val favoriteResults = dao.insertTranslationFavoritesIgnoringExisting(checkedFavorites)
+                    val insertedFavorites = favoriteResults.count { it >= 0 }
+                    // The keys were worked out again for the ids the books have here; places that now
+                    // share one key become one (counts added, times widened, empty fields filled), and
+                    // one already in the database takes the archive's in the same way (spec 7.1.5).
+                    var insertedEncounters = 0
+                    val encounterCrops = mutableListOf<String>()
+                    checkedEncounters.groupBy { it.encounterKey }.values.forEach { group ->
+                        val ordered = group.sortedWith(compareBy({ it.firstSeenAtEpochMillis }, { it.id }))
+                        val merged = ordered.reduce(::mergeEncounters)
+                        val existing = dao.encounterByKey(merged.encounterKey)
+                        when {
+                            existing == null -> if (dao.insertEncountersIgnoringExisting(listOf(merged)).first() >= 0) {
+                                insertedEncounters++
+                                merged.cropFileName?.let(encounterCrops::add)
+                            }
+                            ordered.any { it.id == existing.id } -> Unit
+                            else -> {
+                                val combined = mergeEncounters(existing, merged).copy(id = existing.id)
+                                dao.upsertEncounter(combined)
+                                insertedEncounters++
+                                if (existing.cropFileName == null) combined.cropFileName?.let(encounterCrops::add)
+                            }
+                        }
+                    }
                     words = insertedWords
                     favorites = insertedFavorites
+                    encounterCount = insertedEncounters
                     skipped += (wordRows.size - insertedWords) +
-                        (favoriteRows.size - insertedFavorites)
+                        (favoriteRows.size - insertedFavorites) + maxOf(0, encounterRows.size - insertedEncounters)
+                    // Copy the crops of the rows that went in; a crop already here is left alone.
+                    val store = learningMedia
+                    if (store != null) {
+                        val inserted = checkedFavorites.filterIndexed { i, _ -> favoriteResults[i] >= 0 }.mapNotNull { it.cropFileName } +
+                            encounterCrops
+                        inserted.distinct().forEach { name ->
+                            val target = store.file(name) ?: return@forEach
+                            val source = stagedMedia[name] ?: return@forEach
+                            if (!target.exists()) {
+                                target.parentFile?.mkdirs()
+                                createdFiles.add(target)
+                                source.copyTo(target, overwrite = false)
+                            }
+                        }
+                    }
                 }
                 if (pendingBooks.isNotEmpty()) {
                     val existing = database.bookDao().allBooks()
@@ -566,7 +669,8 @@ class LibraryBackupService(
             adoptedFolderName = adoptedFolderName,
             suggestedFolderUri = suggestedFolderUri,
             suggestedFolderName = suggestedFolderName,
-            comicStates = comicReport
+            comicStates = comicReport,
+            encounters = encounterCount
         )
     }
 
@@ -686,6 +790,7 @@ class LibraryBackupService(
         const val ENTRY_SETTINGS = "settings/preferences.json"
         const val DIRECTORY_PUBLICATIONS = "library/publications/"
         const val DIRECTORY_COVERS = "library/covers/"
+        const val DIRECTORY_LEARNING_MEDIA = "learning/media/"
     }
 }
 
@@ -899,6 +1004,65 @@ private fun favoriteJson(record: TranslationFavoriteEntity) = JSONObject()
     .put("locatorJson", record.locatorJson)
     .put("createdAtEpochMillis", record.createdAtEpochMillis)
     .put("updatedAtEpochMillis", record.updatedAtEpochMillis)
+    .put("reviewJson", record.reviewJson)
+    .put("sourceKind", record.sourceKind)
+    .put("pageIndex", record.pageIndex)
+    .put("regionJson", record.regionJson)
+    .put("cropFileName", record.cropFileName)
+
+private fun encounterJson(record: WordEncounterEntity) = JSONObject()
+    .put("id", record.id)
+    .put("encounterKey", record.encounterKey)
+    .put("lookupKey", record.lookupKey)
+    .put("bookId", record.bookId)
+    .put("bookTitle", record.bookTitle)
+    .put("sourceKind", record.sourceKind)
+    .put("isSoundEffect", record.isSoundEffect)
+    .put("surface", record.surface)
+    .put("sentence", record.sentence)
+    .put("translation", record.translation)
+    .put("locatorJson", record.locatorJson)
+    .put("pageIndex", record.pageIndex)
+    .put("regionJson", record.regionJson)
+    .put("cropFileName", record.cropFileName)
+    .put("firstSeenAtEpochMillis", record.firstSeenAtEpochMillis)
+    .put("lastSeenAtEpochMillis", record.lastSeenAtEpochMillis)
+    .put("seenCount", record.seenCount)
+
+/** Two records of one place: counts added, the times widened, empty fields filled from the other. */
+private fun mergeEncounters(a: WordEncounterEntity, b: WordEncounterEntity) = a.copy(
+    bookTitle = a.bookTitle ?: b.bookTitle,
+    isSoundEffect = a.isSoundEffect || b.isSoundEffect,
+    surface = a.surface ?: b.surface,
+    sentence = a.sentence ?: b.sentence,
+    translation = a.translation ?: b.translation,
+    locatorJson = a.locatorJson ?: b.locatorJson,
+    regionJson = a.regionJson ?: b.regionJson,
+    cropFileName = a.cropFileName ?: b.cropFileName,
+    firstSeenAtEpochMillis = minOf(a.firstSeenAtEpochMillis, b.firstSeenAtEpochMillis),
+    lastSeenAtEpochMillis = maxOf(a.lastSeenAtEpochMillis, b.lastSeenAtEpochMillis),
+    seenCount = a.seenCount + b.seenCount
+)
+
+private fun encounterEntity(json: JSONObject) = WordEncounterEntity(
+    id = json.getString("id"),
+    encounterKey = json.optString("encounterKey"),
+    lookupKey = json.getString("lookupKey"),
+    bookId = json.optStringOrNull("bookId"),
+    bookTitle = json.optStringOrNull("bookTitle"),
+    sourceKind = json.optStringOrNull("sourceKind") ?: "book",
+    isSoundEffect = json.optBoolean("isSoundEffect"),
+    surface = json.optStringOrNull("surface"),
+    sentence = json.optStringOrNull("sentence"),
+    translation = json.optStringOrNull("translation"),
+    locatorJson = json.optStringOrNull("locatorJson"),
+    pageIndex = if (json.isNull("pageIndex") || !json.has("pageIndex")) null else json.optInt("pageIndex"),
+    regionJson = json.optStringOrNull("regionJson"),
+    cropFileName = json.optStringOrNull("cropFileName"),
+    firstSeenAtEpochMillis = json.optLong("firstSeenAtEpochMillis"),
+    lastSeenAtEpochMillis = json.optLong("lastSeenAtEpochMillis"),
+    seenCount = json.optInt("seenCount", 1)
+)
 
 private fun favoriteEntity(json: JSONObject) = TranslationFavoriteEntity(
     practiceJson = json.optStringOrNull("practiceJson"),
@@ -912,7 +1076,12 @@ private fun favoriteEntity(json: JSONObject) = TranslationFavoriteEntity(
     bookTitle = json.optStringOrNull("bookTitle"),
     locatorJson = json.optStringOrNull("locatorJson"),
     createdAtEpochMillis = json.optLong("createdAtEpochMillis"),
-    updatedAtEpochMillis = json.optLong("updatedAtEpochMillis")
+    updatedAtEpochMillis = json.optLong("updatedAtEpochMillis"),
+    reviewJson = json.optStringOrNull("reviewJson"),
+    sourceKind = json.optStringOrNull("sourceKind") ?: "book",
+    pageIndex = if (json.isNull("pageIndex") || !json.has("pageIndex")) null else json.optInt("pageIndex"),
+    regionJson = json.optStringOrNull("regionJson"),
+    cropFileName = json.optStringOrNull("cropFileName")
 )
 
 // MARK: - Small helpers

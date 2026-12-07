@@ -104,6 +104,7 @@ import com.jerreader.shared.library.ReaderTextOrientation
 import com.jerreader.shared.domain.LanguageCode
 import com.jerreader.shared.lexical.WordAnalysis
 import com.jerreader.shared.lexical.WordExplanation
+import com.jerreader.android.learning.EncounterInput
 import com.jerreader.android.learning.LearningRecordRepository
 import com.jerreader.shared.translation.ContextExplanationService
 import com.jerreader.shared.translation.ReaderCrossPageTranslationResolver
@@ -357,7 +358,9 @@ class ReaderActivity : AppCompatActivity() {
         val word: String,
         val count: Int,
         val hint: String?,
-        val inVocabulary: Boolean
+        val inVocabulary: Boolean,
+        /** 上次见 (2.7.0): another place the word was met, for the line under the card's translation. */
+        val previous: PreviousEncounterLine? = null
     )
     private var lookupTally by mutableStateOf<LookupTally?>(null)
     /** The one-word translation card whose lookup is already recorded, so a redraw does not count it again. */
@@ -2659,15 +2662,9 @@ class ReaderActivity : AppCompatActivity() {
                     lookup = androidx.compose.runtime.remember { com.jerreader.android.lexical.DefaultLexicalLookupService(offline = graph.offlineDictionary) },
                     explanationService = (graph.translationService as? ContextExplanationService)
                         .takeIf { graph.translationSettings.isAIFeatureConfigured() },
-                    onRecord = { value ->
-                        val counted = LearningRecordRepository.sheetLookupCounts(
-                            value,
-                            translationCountedLookupKey.takeIf { lookupSheetFromTranslationCard }
-                        )
-                        // Once written, later records from this sheet count as usual (2.1.0 §8).
-                        graph.learningRecords.recordLookup(value, book?.id, book?.title, counted = counted)
-                            .also { lookupSheetFromTranslationCard = false }
-                    },
+                    onRecord = { value -> recordSheetLookup(value).record },
+                    // 2.7.0: the hint line also says 已排进今天的复习 when 再查反馈 applied.
+                    recordWithFeedback = { value -> recordSheetLookup(value) },
                     onAnalysis = { snapshot, result -> graph.learningRecords.updateContextualAnalysis(snapshot, result) },
                     onFavorite = { snapshot, favorite -> graph.learningRecords.setContextualFavorite(snapshot.lookupKey, favorite) },
                     onDismiss = {
@@ -2838,8 +2835,10 @@ class ReaderActivity : AppCompatActivity() {
                         onDrag = ::dragFloatingCard,
                         onDraggingChange = { floatingCardDragging = it },
                         onOpenSettings = ::openTranslationSettings,
-                        // The caption's 第 N 次查 (2.5.0).
-                        lookupHint = translatedWordTally?.hint
+                        // The caption's 第 N 次查 (2.5.0); under the translation the hint's
+                        // rest, 上次见 and, on a card wide enough, 加入生词本 (2.7.0).
+                        lookupHint = translatedWordTally?.hint,
+                        previousEncounterRow = previousEncounterRowOf(translatedWordTally)
                     )
                 }
             } else if (lookup != null) {
@@ -2855,6 +2854,7 @@ class ReaderActivity : AppCompatActivity() {
                                 lookup.analysis.surfaceForm, lookup.analysis.sentenceContext, lookup.analysis.language)
                         },
                         lookupHint = lookupWordTally?.hint,
+                        previousEncounterRow = previousEncounterRowOf(lookupWordTally),
                         addToVocabularyIsPrimary = lookupWordTally?.let { LookupHintPolicy.addToVocabularyIsPrimary(it.count) } ?: false,
                         onCopy = ::copyToClipboard,
                         onFavorite = { explanation ->
@@ -2869,7 +2869,8 @@ class ReaderActivity : AppCompatActivity() {
                                         explanation = explanation,
                                         sourceBookId = book?.id,
                                         sourceBookTitle = book?.title,
-                                        favorite = true
+                                        favorite = true,
+                                        encounter = bookEncounter(explanation.sentenceContext, explanation.definitions.firstOrNull(), explanation.surfaceForm)
                                     )
                                 }
                             }
@@ -3223,7 +3224,10 @@ class ReaderActivity : AppCompatActivity() {
         val key = LearningRecordRepository.wordKey(explanation)
         lifecycleScope.launch {
             try {
-                lookupTally = recordLookupTally(explanation, explanation.surfaceForm)
+                lookupTally = recordLookupTally(
+                    explanation, explanation.surfaceForm,
+                    encounter = bookEncounter(explanation.sentenceContext, explanation.definitions.firstOrNull(), explanation.surfaceForm)
+                )
                 recordedReaderLookupKey = key
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -3234,28 +3238,95 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     /**
+     * The lookup sheet's record of [value] (2.1.0 §8): not counted a second
+     * time when the card of the same word already counted it; once written,
+     * later records from the sheet count as usual.
+     */
+    private suspend fun recordSheetLookup(value: WordExplanation): LearningRecordRepository.RecordedLookup {
+        val counted = LearningRecordRepository.sheetLookupCounts(
+            value,
+            translationCountedLookupKey.takeIf { lookupSheetFromTranslationCard }
+        )
+        return graph.learningRecords.recordLookupWithFeedback(
+            value, book?.id, book?.title, counted = counted,
+            encounter = if (counted) bookEncounter(value.sentenceContext, value.definitions.firstOrNull(), value.surfaceForm) else null
+        ).also { lookupSheetFromTranslationCard = false }
+    }
+
+    /**
      * Records one lookup of [explanation] and works out 第 N 次查 · 上次 …
      * (2.1.0 §8), with the comic reader's card through the same repository call.
      */
     private suspend fun recordLookupTally(
         explanation: WordExplanation,
         word: String,
-        favorite: Boolean = false
+        favorite: Boolean = false,
+        encounter: EncounterInput? = null
     ): LookupTally {
         val counted = graph.learningRecords.recordCountedLookup(
             explanation = explanation,
             sourceBookId = book?.id,
             sourceBookTitle = book?.title,
-            favorite = favorite
+            favorite = favorite,
+            encounter = encounter
         )
         return LookupTally(
             key = counted.key,
             word = word,
             count = counted.count,
             hint = counted.hint,
-            inVocabulary = counted.isFavorite
+            inVocabulary = counted.isFavorite,
+            previous = previousEncounterOf(counted.key, encounter)
         )
     }
+
+    /**
+     * 上次见 (2.7.0): the word's newest place other than [own], the one just
+     * written for this card; read after that write. Failing only loses the line.
+     */
+    private suspend fun previousEncounterOf(key: String, own: EncounterInput?): PreviousEncounterLine? = try {
+        PreviousEncounterLine.of(
+            graph.learningRecords.encounters(key),
+            own?.let { PreviousEncounterLine.ownKey(key, it.bookId, it.pageIndex, it.sentence) }
+        )
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
+
+    /** The 上次见 line of a word card: a tap opens the word's detail in 学习 (2.7.0). */
+    @androidx.compose.runtime.Composable
+    private fun previousEncounterRowOf(tally: LookupTally?): (@androidx.compose.runtime.Composable () -> Unit)? {
+        val line = tally?.previous ?: return null
+        return {
+            val crop = androidx.compose.runtime.remember(line.cropFileName) {
+                graph.learningRecords.cropFile(line.cropFileName)
+            }
+            PreviousEncounterRow(line = line, cropFile = crop, onClick = { openLearningWord(line.lookupKey) })
+        }
+    }
+
+    /**
+     * 上次见 opens the word in 学习 on top of the book, so back returns to
+     * the page (2.7.0): [MainActivity] reads the key and shows its detail.
+     */
+    private fun openLearningWord(lookupKey: String) {
+        startActivity(
+            Intent(this, MainActivity::class.java)
+                .putExtra(MainActivity.EXTRA_OPEN_LEARNING_WORD, lookupKey)
+        )
+    }
+
+    /** Where a word was met in this book (2.7.0 spec 2.1): [sentence], the card's [translation] and the page's locator. */
+    private fun bookEncounter(sentence: String?, translation: String?, surface: String?): EncounterInput = EncounterInput(
+        bookId = book?.id,
+        bookTitle = book?.title,
+        sentence = sentence?.trim()?.takeIf { it.isNotEmpty() },
+        translation = translation,
+        surface = surface?.trim()?.takeIf { it.isNotEmpty() },
+        locatorJson = currentTranslationLocatorJson?.takeIf { currentTranslationState != null } ?: latestLocatorJson
+    )
 
     /**
      * A translation card of a single word counts as one lookup of it, once
@@ -3270,17 +3341,20 @@ class ReaderActivity : AppCompatActivity() {
         val deferred = kotlinx.coroutines.CompletableDeferred<LookupTally?>()
         translatedWordCountDeferred = word to deferred
         val language = translationSourceLanguage(state) ?: LanguageCode.ENGLISH
+        // The card's sentence goes with the word (2.7.0): the dictionary reads it, and the encounter keeps it.
+        val sentence = LearningRecordRepository.sentenceAround(word, state.context, language)
+        val encounter = bookEncounter(sentence, state.result.translatedText.takeIf { it.isNotBlank() }, word)
         lifecycleScope.launch {
             try {
                 val explanation = withContext(Dispatchers.IO) {
                     graph.lexicalLookupService.lookup(
                         word = word,
-                        sentenceContext = null,
+                        sentenceContext = sentence,
                         language = language,
                         candidates = emptyList()
                     )
                 }
-                val tally = recordLookupTally(explanation, word)
+                val tally = recordLookupTally(explanation, word, encounter = encounter)
                 deferred.complete(tally)
                 if (currentTranslationState?.sourceText?.trim() == word) {
                     lookupTally = tally
@@ -3613,16 +3687,23 @@ class ReaderActivity : AppCompatActivity() {
                 if (tally != null) {
                     ownDeferred?.complete(tally)
                     graph.learningRecords.setWordFavorite(tally.key, true)
-                    if (lookupTally?.key == tally.key) lookupTally = tally.copy(inVocabulary = true)
+                    if (lookupTally?.key == tally.key) {
+                        // The card's hint now carries the word's status (2.7.0).
+                        val hint = tally.hint?.takeIf { !tally.inVocabulary }
+                            ?.let { graph.learningRecords.hintWithStatus(tally.key, it) } ?: tally.hint
+                        lookupTally = tally.copy(inVocabulary = true, hint = hint)
+                    }
                     if (currentTranslationState?.sourceText?.trim() == word) isCurrentWordInVocabulary = true
                     readerAlertMessage = vocabularyAddedMessage(word)
                     return@launch
                 }
                 val language = translationSourceLanguage(state) ?: LanguageCode.ENGLISH
+                val sentence = LearningRecordRepository.sentenceAround(
+                    word, (state as? TranslationCardState.Success)?.context, language)
                 val explanation = runCatching {
                     withContext(Dispatchers.IO) { graph.lexicalLookupService.lookup(
                         word = word,
-                        sentenceContext = null,
+                        sentenceContext = sentence,
                         language = language,
                         candidates = emptyList()
                     ) }
@@ -3635,6 +3716,7 @@ class ReaderActivity : AppCompatActivity() {
                         reading = null,
                         language = language,
                         partOfSpeech = null,
+                        sentenceContext = sentence,
                         definitions = listOf(translation.translatedText),
                         usageNote = "从阅读正文加入；释义来自本次译文。",
                         providerIdentifier = translation.providerIdentifier
@@ -3648,7 +3730,10 @@ class ReaderActivity : AppCompatActivity() {
                     readerAlertMessage = VOCABULARY_FAILED
                     return@launch
                 }
-                val counted = recordLookupTally(explanation, word, favorite = true)
+                val counted = recordLookupTally(
+                    explanation, word, favorite = true,
+                    encounter = bookEncounter(sentence, finishedTranslation(word)?.translatedText, word)
+                )
                 ownDeferred?.complete(counted)
                 // The card's word is counted now: its 第 N 次查 shows, and its 查词
                 // does not count the word again.

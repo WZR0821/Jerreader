@@ -1,0 +1,1036 @@
+package com.jerreader.android.ui
+
+import android.content.Context
+import android.content.Intent
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.jerreader.android.AppGraph
+import com.jerreader.android.learning.EncounterSummary
+import com.jerreader.shared.learning.VocabularyStatus
+import com.jerreader.shared.ui.JerreaderEmptyState
+import com.jerreader.shared.ui.JerreaderGlyph
+import com.jerreader.shared.ui.JerreaderIcon
+import com.jerreader.shared.ui.JerreaderKindDot
+import com.jerreader.shared.ui.JerreaderLearningDayHeading
+import com.jerreader.shared.ui.JerreaderLearningType
+import com.jerreader.shared.ui.JerreaderPillOption
+import com.jerreader.shared.ui.JerreaderPillPicker
+import com.jerreader.shared.ui.JerreaderRadius
+import com.jerreader.shared.ui.JerreaderRecordCard
+import com.jerreader.shared.ui.JerreaderSearchField
+import com.jerreader.shared.ui.JerreaderToolbarIconButton
+import com.jerreader.shared.ui.jerreaderPalette
+import com.jerreader.shared.ui.jerreaderSerifFamily
+import com.jerreader.shared.ui.jerreaderTabularDigits
+import com.jerreader.shared.ui.plainSecondary
+import com.jerreader.shared.ui.plainTertiary
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+private enum class NotebookSegment(val title: String, val tag: String) {
+    WORDS("词语", "notebook-segment-words"),
+    SENTENCES("句子与台词", "notebook-segment-sentences"),
+    GRAMMAR("语法", "notebook-segment-grammar")
+}
+
+/**
+ * 学习 › 词句本 (SPEC 7.2), the Android twin of iOS `VocabularyView`: 词语｜句子与台词｜语法, a shelf strip of
+ * books, a status bar and one filter menu (全部／已忽略／最近查过／拟声词, 最近查过 being the old 历史).
+ *
+ * [initialStatus] opens 词语 filtered to that status (the status counts of 今天 jump here); [bookIdRequest]
+ * selects a book on the shelf. Both are applied on entry and again whenever they change. [onOpenWord] gets a
+ * word's lookupKey; [onStartReview] is 练这本 (the caller opens the review group of that book).
+ */
+@Composable
+fun LearningNotebookScreen(
+    graph: AppGraph,
+    initialStatus: VocabularyStatus? = null,
+    onOpenWord: (String) -> Unit,
+    onStartReview: (bookId: String?, bookTitle: String?) -> Unit,
+    bookIdRequest: String? = null
+) {
+    var segment by rememberSaveable { mutableStateOf(NotebookSegment.WORDS) }
+    var bookId by rememberSaveable { mutableStateOf(bookIdRequest) }
+    var status by rememberSaveable { mutableStateOf(initialStatus?.takeIf { it != VocabularyStatus.IGNORED }) }
+    var menu by rememberSaveable {
+        mutableStateOf(if (initialStatus == VocabularyStatus.IGNORED) NotebookWordMenuFilter.IGNORED else NotebookWordMenuFilter.NONE)
+    }
+    var sentenceSource by rememberSaveable { mutableStateOf(NotebookSentenceSource.ALL) }
+    var search by rememberSaveable { mutableStateOf("") }
+    // A later request replaces the selection; the first one is the initial value above (and survives rotation).
+    var lastStatusRequest by remember { mutableStateOf(initialStatus) }
+    LaunchedEffect(initialStatus) {
+        if (initialStatus != lastStatusRequest) {
+            lastStatusRequest = initialStatus
+            if (initialStatus != null) {
+                segment = NotebookSegment.WORDS
+                if (initialStatus == VocabularyStatus.IGNORED) {
+                    menu = NotebookWordMenuFilter.IGNORED
+                    status = null
+                } else {
+                    menu = NotebookWordMenuFilter.NONE
+                    status = initialStatus
+                }
+            }
+        }
+    }
+    var lastBookRequest by remember { mutableStateOf(bookIdRequest) }
+    LaunchedEffect(bookIdRequest) {
+        if (bookIdRequest != lastBookRequest) {
+            lastBookRequest = bookIdRequest
+            if (bookIdRequest != null) bookId = bookIdRequest
+        }
+    }
+
+    // Every source starts as null: the notebook is built only once all four have really emitted, so a first,
+    // empty value can neither build an empty shelf nor make the selected book look gone.
+    val loadedWords by remember(graph) { graph.learningRecords.observeWords() }.collectAsStateWithLifecycle(null)
+    val loadedEncounters by remember(graph) { graph.learningRecords.observeEncounters() }.collectAsStateWithLifecycle(null)
+    val loadedFavorites by remember(graph) { graph.learningRecords.observeTranslationFavorites() }.collectAsStateWithLifecycle(null)
+    val loadedBooks by remember(graph) { graph.database.bookDao().observeAll() }.collectAsStateWithLifecycle(null)
+    val words = loadedWords.orEmpty()
+    val encounters = loadedEncounters.orEmpty()
+    val favorites = loadedFavorites.orEmpty()
+    val books = loadedBooks.orEmpty()
+    val ready = loadedWords != null && loadedEncounters != null && loadedFavorites != null && loadedBooks != null
+    val now = rememberNotebookNow()
+    val shelfIds = remember(books) { books.map { it.id }.toSet() }
+    val loaded by produceState<NotebookData?>(null, loadedWords, loadedEncounters, loadedFavorites, loadedBooks, now) {
+        if (!ready) return@produceState
+        val titles = books.associate { it.id to it.title }
+        value = withContext(Dispatchers.Default) { buildNotebookData(words, encounters, favorites, titles, now) }
+    }
+    val data = loaded ?: NotebookData()
+    // A selected book that left the shelf, and has nothing in the notebook, is dropped.
+    LaunchedEffect(loaded, loadedBooks) {
+        val id = bookId
+        if (id != null && loaded != null && loadedBooks != null && data.shelf.none { it.bookId == id } && id !in shelfIds) bookId = null
+    }
+    val canPracticeBook by produceState(false, bookId, loaded, books) {
+        val id = bookId
+        value = id != null && graph.learningRecords.reviewSession(id, books.map { it.id }).isNotEmpty()
+    }
+
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+    val palette = jerreaderPalette
+    var notice by remember { mutableStateOf<String?>(null) }
+    var confirmingClear by remember { mutableStateOf(false) }
+
+    val openSource: (String, String?, String?) -> Unit = { id, locator, region ->
+        scope.launch {
+            if (!openLearningSource(context, graph, id, locator, region)) notice = "这本书已不在书架上。"
+        }
+    }
+    val onExport: (NotebookExportFormat) -> Unit = { format ->
+        val contexts = encounters.groupBy { it.lookupKey }.mapValues { (_, list) -> EncounterSummary.of(list).best?.sentence }
+        val text = NotebookExport.text(words, contexts, favorites, format)
+        scope.launch { shareNotebookExport(context, text, format) }
+    }
+    val canExport = data.words.any { it.isFavorite } || data.sentences.isNotEmpty()
+    val coverOf = remember(books) { books.associate { it.id to it.coverFileName } }
+    val titleOf = remember(books) { books.associate { it.id to it.title } }
+
+    LearningCollectionTypography {
+        Column(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                JerreaderPillPicker(
+                    options = NotebookSegment.entries.map { JerreaderPillOption(it, it.title, testTag = it.tag) },
+                    selected = segment,
+                    onSelect = {
+                        if (it != segment) {
+                            segment = it
+                            search = ""
+                        }
+                    },
+                    modifier = Modifier.widthIn(max = 720.dp).padding(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 4.dp)
+                )
+            }
+            if (segment == NotebookSegment.GRAMMAR) {
+                GrammarNotebookScreen(graph)
+            } else if (loaded == null) {
+                Box(Modifier.fillMaxSize())
+            } else {
+                val shelfSection: LazyListScope.() -> Unit = {
+                    notebookShelfItems(
+                        graph = graph,
+                        shelf = data.shelf,
+                        coverOf = coverOf,
+                        selectedBookId = bookId,
+                        onSelectBook = { bookId = it },
+                        canPractice = canPracticeBook,
+                        onPractice = { entry -> onStartReview(entry.bookId, entry.title) },
+                        onContinue = { entry -> openSource(entry.bookId, null, null) }
+                    )
+                }
+                if (segment == NotebookSegment.WORDS) {
+                    NotebookWordsList(
+                        graph = graph,
+                        data = data,
+                        query = NotebookWordQuery(bookId, status, menu, search),
+                        search = search,
+                        onSearch = { search = it },
+                        menu = menu,
+                        onMenu = { menu = it },
+                        status = status,
+                        onStatus = { status = it },
+                        shelfSection = shelfSection,
+                        canExport = canExport,
+                        onExport = onExport,
+                        onOpenWord = onOpenWord,
+                        onAskClearHistory = {
+                            confirmingClear = true
+                            // A warning tick as the question appears, as on iOS.
+                            haptics.performHapticFeedback(HapticFeedbackType.Reject)
+                        },
+                        onContinueSelected = { id -> openSource(id, null, null) },
+                        selectedBookId = bookId,
+                        nowMillis = now
+                    )
+                } else {
+                    NotebookSentencesList(
+                        graph = graph,
+                        data = data,
+                        bookId = bookId,
+                        source = sentenceSource,
+                        onSource = { sentenceSource = it },
+                        search = search,
+                        onSearch = { search = it },
+                        shelfSection = shelfSection,
+                        shelfIds = shelfIds,
+                        canExport = canExport,
+                        onExport = onExport,
+                        onOpenSource = openSource,
+                        bookTitleOf = titleOf
+                    )
+                }
+            }
+        }
+        notice?.let { message ->
+            AlertDialog(
+                onDismissRequest = { notice = null },
+                title = { Text("无法打开") },
+                text = { Text(message) },
+                confirmButton = { TextButton(onClick = { notice = null }) { Text("好") } }
+            )
+        }
+        if (confirmingClear) {
+            AlertDialog(
+                onDismissRequest = { confirmingClear = false },
+                title = { Text("清空查词历史？") },
+                text = { Text("未收藏的记录会被删除；已收藏词条仍会保留在词句本中。") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        confirmingClear = false
+                        graph.applicationScope.launch { graph.learningRecords.clearHistory() }
+                    }) { Text("清空历史", color = palette.vermilion) }
+                },
+                dismissButton = { TextButton(onClick = { confirmingClear = false }) { Text("取消") } }
+            )
+        }
+    }
+}
+
+// region 词语
+
+@Composable
+private fun NotebookWordsList(
+    graph: AppGraph,
+    data: NotebookData,
+    query: NotebookWordQuery,
+    search: String,
+    onSearch: (String) -> Unit,
+    menu: NotebookWordMenuFilter,
+    onMenu: (NotebookWordMenuFilter) -> Unit,
+    status: VocabularyStatus?,
+    onStatus: (VocabularyStatus?) -> Unit,
+    shelfSection: LazyListScope.() -> Unit,
+    canExport: Boolean,
+    onExport: (NotebookExportFormat) -> Unit,
+    onOpenWord: (String) -> Unit,
+    onAskClearHistory: () -> Unit,
+    onContinueSelected: (String) -> Unit,
+    selectedBookId: String?,
+    nowMillis: Long
+) {
+    val palette = jerreaderPalette
+    val rows = remember(data, query) { NotebookWordFilter.apply(data.words, query) }
+    val counts = remember(data, query.bookId) { NotebookWordFilter.statusCounts(data.words, query.bookId) }
+    val days = remember(rows, menu, nowMillis) {
+        if (menu == NotebookWordMenuFilter.RECENT) notebookHistoryDays(rows, nowMillis) else emptyList()
+    }
+    // iOS `Color.secondary.opacity(0.4)`.
+    val quiet = palette.secondaryText.copy(alpha = palette.secondaryText.alpha * 0.4f)
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        LazyColumn(
+            modifier = Modifier.widthIn(max = 960.dp).fillMaxSize().testTag("notebook-words"),
+            contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)
+        ) {
+            shelfSection()
+            item(key = "controls", contentType = "controls") {
+                var filterOpen by remember { mutableStateOf(false) }
+                NotebookControlsRow {
+                    JerreaderSearchField(
+                        value = search,
+                        onValueChange = onSearch,
+                        placeholder = "搜索词语、原文或译文",
+                        modifier = Modifier.weight(1f).testTag("notebook-search")
+                    )
+                    Box {
+                        JerreaderToolbarIconButton(
+                            icon = JerreaderIcon.SLIDERS,
+                            label = "筛选：${menu.title}",
+                            onClick = { filterOpen = true },
+                            modifier = Modifier.testTag("notebook-filter-menu"),
+                            tint = if (menu == NotebookWordMenuFilter.NONE) palette.accent else palette.vermilion
+                        )
+                        NotebookMenu(expanded = filterOpen, onDismiss = { filterOpen = false }) {
+                            NotebookWordMenuFilter.entries.forEach { filter ->
+                                NotebookMenuItem(filter.title, selected = menu == filter) {
+                                    filterOpen = false
+                                    onMenu(filter)
+                                }
+                            }
+                            if (menu == NotebookWordMenuFilter.RECENT) {
+                                NotebookMenuItem("清空历史", destructive = true) {
+                                    filterOpen = false
+                                    onAskClearHistory()
+                                }
+                            }
+                        }
+                    }
+                    NotebookExportButton(enabled = canExport, onExport = onExport)
+                }
+            }
+            if (menu == NotebookWordMenuFilter.NONE || menu == NotebookWordMenuFilter.SOUND_EFFECT) {
+                item(key = "status-bar", contentType = "status-bar") {
+                    NotebookStatusBar(counts = counts, selected = status, onSelect = onStatus)
+                }
+            }
+            if (rows.isEmpty()) {
+                item(key = "empty", contentType = "empty") {
+                    NotebookWordsEmpty(
+                        bookSelected = selectedBookId != null && search.isEmpty() && menu == NotebookWordMenuFilter.NONE && status == null,
+                        search = search,
+                        menu = menu,
+                        status = status,
+                        onContinue = { selectedBookId?.let(onContinueSelected) }
+                    )
+                }
+            } else if (menu == NotebookWordMenuFilter.RECENT) {
+                days.forEach { day ->
+                    item(key = "day:${day.date}", contentType = "day") { JerreaderLearningDayHeading(day.title) }
+                    items(day.items, key = { "word:${it.lookupKey}" }, contentType = { "word" }) { word ->
+                        NotebookWordCard(
+                            graph = graph,
+                            item = word,
+                            showsStatus = word.isFavorite,
+                            dotTint = if (word.isFavorite) palette.accent else quiet,
+                            recent = true,
+                            onOpen = { onOpenWord(word.lookupKey) }
+                        )
+                    }
+                }
+            } else {
+                items(rows, key = { "word:${it.lookupKey}" }, contentType = { "word" }) { word ->
+                    NotebookWordCard(
+                        graph = graph,
+                        item = word,
+                        showsStatus = word.isFavorite,
+                        dotTint = null,
+                        recent = false,
+                        onOpen = { onOpenWord(word.lookupKey) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NotebookWordsEmpty(
+    bookSelected: Boolean,
+    search: String,
+    menu: NotebookWordMenuFilter,
+    status: VocabularyStatus?,
+    onContinue: () -> Unit
+) {
+    if (bookSelected) {
+        Column(
+            Modifier.fillMaxWidth().padding(vertical = 40.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text("这本还没有收下的词句", style = JerreaderLearningType.headline, modifier = Modifier.testTag("notebook-empty-book"))
+            NotebookOutlineButton("继续读", onContinue, Modifier.testTag("notebook-empty-continue"))
+        }
+    } else {
+        val searching = search.isNotEmpty()
+        val title = if (searching) "没有匹配内容" else when (menu) {
+            NotebookWordMenuFilter.RECENT -> "还没有查词记录"
+            NotebookWordMenuFilter.IGNORED -> "没有忽略的词"
+            NotebookWordMenuFilter.SOUND_EFFECT -> "没有拟声词"
+            NotebookWordMenuFilter.NONE -> if (status == null) "词语还是空的" else "这一类还没有词"
+        }
+        val message = if (searching) "请尝试搜索其他词语、读音、释义、原句或书名。" else when (menu) {
+            NotebookWordMenuFilter.RECENT -> "在“翻译”的词语模式或阅读中查词后，结果会自动保存在这里。"
+            NotebookWordMenuFilter.IGNORED -> "在词条详情里选择“忽略这个词”，它就不再进入复习。"
+            NotebookWordMenuFilter.SOUND_EFFECT -> "在漫画里点拟声词，查到的词会出现在这里。"
+            NotebookWordMenuFilter.NONE -> "在书或漫画的卡片里点“加入生词本”，词就会出现在这里。"
+        }
+        JerreaderEmptyState(
+            title = title,
+            message = message,
+            icon = if (searching) JerreaderIcon.SEARCH else JerreaderIcon.BOOKMARK_OUTLINE,
+            modifier = Modifier.padding(vertical = 40.dp)
+        )
+    }
+}
+
+/** 新词｜学习中｜熟悉｜已掌握 with their counts; a tap selects, a second tap clears. */
+@Composable
+private fun NotebookStatusBar(
+    counts: Map<VocabularyStatus, Int>,
+    selected: VocabularyStatus?,
+    onSelect: (VocabularyStatus?) -> Unit
+) {
+    val palette = jerreaderPalette
+    val shape = RoundedCornerShape(JerreaderRadius.control)
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        learningStatusBarOrder.forEach { item ->
+            val isSelected = selected == item
+            val number = counts[item] ?: 0
+            val tint = item.tint()
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 52.dp)
+                    .clip(shape)
+                    .background(if (isSelected) tint.copy(alpha = tint.alpha * 0.16f) else palette.mutedSurface, shape)
+                    .then(if (isSelected) Modifier.border(1.5.dp, tint, shape) else Modifier)
+                    .clickable(role = Role.Button) { onSelect(if (isSelected) null else item) }
+                    .semantics { contentDescription = "${item.title} $number"; this.selected = isSelected }
+                    .testTag("notebook-status-${item.storageId}"),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    text = "$number",
+                    style = JerreaderLearningType.title3.copy(fontWeight = FontWeight.Bold).jerreaderTabularDigits(),
+                    color = tint
+                )
+                Text(
+                    text = item.title,
+                    style = JerreaderLearningType.caption,
+                    color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.plainSecondary
+                )
+            }
+        }
+    }
+}
+
+/**
+ * A word of 词语: the word, its status chip (only for a word in the notebook), reading, meaning,
+ * 在 X 本书里见过 Y 次, and the crop thumbnail when an encounter has one. A long press opens the row's menu.
+ */
+@Composable
+private fun NotebookWordCard(
+    graph: AppGraph,
+    item: NotebookWordItem,
+    showsStatus: Boolean,
+    dotTint: Color?,
+    recent: Boolean,
+    onOpen: () -> Unit
+) {
+    var menuOpen by remember(item.lookupKey) { mutableStateOf(false) }
+    val secondary = MaterialTheme.colorScheme.plainSecondary
+    Box(Modifier.testTag("notebook-word-${item.lookupKey}")) {
+        JerreaderRecordCard(onClick = onOpen, onLongClick = { menuOpen = true }) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (dotTint != null) JerreaderKindDot(dotTint)
+                        Text(
+                            text = item.surface,
+                            modifier = Modifier.weight(1f, fill = false),
+                            style = JerreaderLearningType.title2.copy(
+                                fontFamily = jerreaderSerifFamily(item.surface),
+                                fontWeight = FontWeight.Bold
+                            ),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (showsStatus) LearningStatusChip(item.status)
+                    }
+                    item.reading?.takeIf(String::isNotBlank)?.let {
+                        Text(it, style = JerreaderLearningType.subheadline, color = secondary)
+                    }
+                    if (item.definition.isNotBlank()) {
+                        Text(item.definition, style = JerreaderLearningType.body, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    learningSeenLine(item.bookCount, item.seenTotal)?.let {
+                        Text(it, style = JerreaderLearningType.caption, color = secondary, modifier = Modifier.testTag("notebook-seen-line"))
+                    }
+                }
+                item.cropFileName?.let { crop -> LearningCropImage(graph, crop, thumbnail = true) }
+            }
+        }
+        NotebookMenu(expanded = menuOpen, onDismiss = { menuOpen = false }) {
+            if (recent) {
+                NotebookMenuItem(if (item.isFavorite) "取消收藏" else "收藏") {
+                    menuOpen = false
+                    graph.applicationScope.launch { graph.learningRecords.setWordFavorite(item.lookupKey, !item.isFavorite) }
+                }
+                NotebookMenuItem("删除查词记录", destructive = true) {
+                    menuOpen = false
+                    graph.applicationScope.launch { graph.learningRecords.removeFromHistory(item.lookupKey) }
+                }
+            } else {
+                NotebookMenuItem("取消收藏", destructive = true) {
+                    menuOpen = false
+                    graph.applicationScope.launch { graph.learningRecords.setWordFavorite(item.lookupKey, false) }
+                }
+            }
+        }
+    }
+}
+
+// endregion
+
+// region 句子与台词
+
+@Composable
+private fun NotebookSentencesList(
+    graph: AppGraph,
+    data: NotebookData,
+    bookId: String?,
+    source: NotebookSentenceSource,
+    onSource: (NotebookSentenceSource) -> Unit,
+    search: String,
+    onSearch: (String) -> Unit,
+    shelfSection: LazyListScope.() -> Unit,
+    shelfIds: Set<String>,
+    canExport: Boolean,
+    onExport: (NotebookExportFormat) -> Unit,
+    onOpenSource: (bookId: String, locatorJson: String?, regionJson: String?) -> Unit,
+    bookTitleOf: Map<String, String>
+) {
+    val palette = jerreaderPalette
+    val rows = remember(data, bookId, source, search) { NotebookSentenceFilter.apply(data.sentences, bookId, source, search) }
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        LazyColumn(
+            modifier = Modifier.widthIn(max = 960.dp).fillMaxSize().testTag("notebook-sentences"),
+            contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)
+        ) {
+            shelfSection()
+            item(key = "controls", contentType = "controls") {
+                var sourceOpen by remember { mutableStateOf(false) }
+                NotebookControlsRow {
+                    JerreaderSearchField(
+                        value = search,
+                        onValueChange = onSearch,
+                        placeholder = "搜索原文、译文或书名",
+                        modifier = Modifier.weight(1f).testTag("notebook-search")
+                    )
+                    Box {
+                        JerreaderToolbarIconButton(
+                            icon = JerreaderIcon.SLIDERS,
+                            label = "来源：${source.title}",
+                            onClick = { sourceOpen = true },
+                            modifier = Modifier.testTag("notebook-source-menu"),
+                            tint = if (source == NotebookSentenceSource.ALL) palette.accent else palette.vermilion
+                        )
+                        NotebookMenu(expanded = sourceOpen, onDismiss = { sourceOpen = false }) {
+                            NotebookSentenceSource.entries.forEach { choice ->
+                                NotebookMenuItem(choice.title, selected = source == choice) {
+                                    sourceOpen = false
+                                    onSource(choice)
+                                }
+                            }
+                        }
+                    }
+                    NotebookExportButton(enabled = canExport, onExport = onExport)
+                }
+            }
+            if (rows.isEmpty()) {
+                item(key = "empty", contentType = "empty") {
+                    if (bookId != null && search.isEmpty() && source == NotebookSentenceSource.ALL) {
+                        Text(
+                            "这本还没有收下的词句",
+                            Modifier.fillMaxWidth().padding(vertical = 40.dp).testTag("notebook-empty-book"),
+                            style = JerreaderLearningType.headline,
+                            textAlign = TextAlign.Center
+                        )
+                    } else {
+                        val searching = search.isNotEmpty()
+                        JerreaderEmptyState(
+                            title = if (searching) "没有匹配内容" else "还没有收藏的句子",
+                            message = if (searching) "请尝试搜索其他原文、译文或书名。"
+                            else "阅读中在译文卡片的“更多”里点“收藏译文”，原句或漫画台词就会出现在这里。",
+                            icon = if (searching) JerreaderIcon.SEARCH else JerreaderIcon.SENTENCES,
+                            modifier = Modifier.padding(vertical = 40.dp)
+                        )
+                    }
+                }
+            } else {
+                items(rows, key = { "sentence:${it.favoriteKey}" }, contentType = { "sentence" }) { sentence ->
+                    NotebookSentenceCard(
+                        graph = graph,
+                        item = sentence,
+                        canOpen = notebookCanOpen(sentence.bookId, sentence.locatorJson, shelfIds),
+                        bookTitle = sentence.bookTitle ?: sentence.bookId?.let { bookTitleOf[it] },
+                        onOpen = {
+                            sentence.bookId?.let { onOpenSource(it, sentence.locatorJson, sentence.regionJson) }
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** A sentence or line of 句子与台词: its crop thumbnail, the text, the translation, the book and 回到原文. */
+@Composable
+private fun NotebookSentenceCard(
+    graph: AppGraph,
+    item: NotebookSentenceItem,
+    canOpen: Boolean,
+    bookTitle: String?,
+    onOpen: () -> Unit
+) {
+    var menuOpen by remember(item.favoriteKey) { mutableStateOf(false) }
+    val secondary = MaterialTheme.colorScheme.plainSecondary
+    val tertiary = MaterialTheme.colorScheme.plainTertiary
+    Box(Modifier.testTag("notebook-sentence-${item.favoriteKey}")) {
+        JerreaderRecordCard(onLongClick = { menuOpen = true }) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
+                item.cropFileName?.let { crop -> LearningCropImage(graph, crop, thumbnail = true) }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = item.sourceText,
+                        style = JerreaderLearningType.body.copy(
+                            fontFamily = jerreaderSerifFamily(item.sourceText),
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = item.translatedText,
+                        style = JerreaderLearningType.subheadline,
+                        color = secondary,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (!bookTitle.isNullOrBlank()) {
+                            Row(
+                                Modifier.weight(1f),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                JerreaderGlyph(JerreaderIcon.BOOK_CLOSED, tertiary, Modifier.size(13.dp))
+                                Text(
+                                    text = bookTitle,
+                                    style = JerreaderLearningType.caption,
+                                    color = tertiary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        } else {
+                            Spacer(Modifier.weight(1f))
+                        }
+                        if (canOpen) {
+                            NotebookOutlineButton(
+                                text = "回到原文",
+                                onClick = onOpen,
+                                modifier = Modifier.testTag("notebook-open-source"),
+                                minHeight = 34.dp
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        NotebookMenu(expanded = menuOpen, onDismiss = { menuOpen = false }) {
+            NotebookMenuItem("取消收藏", destructive = true) {
+                menuOpen = false
+                graph.applicationScope.launch { graph.learningRecords.deleteTranslationFavorite(item.favoriteKey) }
+            }
+        }
+    }
+}
+
+// endregion
+
+// region 书架条和这本书的一行
+
+/** 全部 and a cover for each book with words or sentences, by recent activity; then 《书名》 48 词 · 7 句 · 待复习 6. */
+private fun LazyListScope.notebookShelfItems(
+    graph: AppGraph,
+    shelf: List<NotebookShelfEntry>,
+    coverOf: Map<String, String?>,
+    selectedBookId: String?,
+    onSelectBook: (String?) -> Unit,
+    canPractice: Boolean,
+    onPractice: (NotebookShelfEntry) -> Unit,
+    onContinue: (NotebookShelfEntry) -> Unit
+) {
+    if (shelf.isNotEmpty()) {
+        item(key = "shelf", contentType = "shelf") {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                item(key = "all") {
+                    NotebookShelfChip(
+                        graph = graph,
+                        title = "全部",
+                        count = null,
+                        coverFileName = null,
+                        showsCover = false,
+                        selected = selectedBookId == null,
+                        tag = "notebook-shelf-all",
+                        description = "全部书籍",
+                        onClick = { onSelectBook(null) }
+                    )
+                }
+                items(shelf, key = { it.bookId }) { entry ->
+                    NotebookShelfChip(
+                        graph = graph,
+                        title = entry.title,
+                        count = entry.count,
+                        coverFileName = coverOf[entry.bookId],
+                        showsCover = true,
+                        selected = selectedBookId == entry.bookId,
+                        tag = "notebook-shelf-${entry.bookId}",
+                        description = "${entry.title}，${entry.count} 条",
+                        onClick = { onSelectBook(entry.bookId) }
+                    )
+                }
+            }
+        }
+    }
+    val entry = shelf.firstOrNull { it.bookId == selectedBookId }
+    if (entry != null) {
+        item(key = "book-line", contentType = "book-line") {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 4.dp)
+                    .background(jerreaderPalette.mutedSurface, RoundedCornerShape(JerreaderRadius.control))
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = entry.summaryLine,
+                    style = JerreaderLearningType.subheadline.copy(fontWeight = FontWeight.SemiBold),
+                    modifier = Modifier.testTag("notebook-book-line")
+                )
+                LearningActions {
+                    NotebookOutlineButton(
+                        text = "练这本",
+                        onClick = { onPractice(entry) },
+                        modifier = Modifier.testTag("notebook-practice-book"),
+                        enabled = canPractice
+                    )
+                    NotebookOutlineButton(
+                        text = "继续读",
+                        onClick = { onContinue(entry) },
+                        modifier = Modifier.testTag("notebook-continue-book")
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NotebookShelfChip(
+    graph: AppGraph,
+    title: String,
+    count: Int?,
+    coverFileName: String?,
+    showsCover: Boolean,
+    selected: Boolean,
+    tag: String,
+    description: String,
+    onClick: () -> Unit
+) {
+    val palette = jerreaderPalette
+    val shape = RoundedCornerShape(6.dp)
+    Column(
+        modifier = Modifier
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(top = 6.dp)
+            .semantics { contentDescription = description; this.selected = selected }
+            .testTag(tag),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Box {
+            Box(
+                Modifier
+                    .size(44.dp, 62.dp)
+                    .clip(shape)
+                    .background(palette.mutedSurface, shape)
+                    .border(
+                        width = if (selected) 2.5.dp else 0.5.dp,
+                        color = if (selected) palette.accent else palette.line,
+                        shape = shape
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                if (showsCover) {
+                    LearningBookCover(graph, coverFileName, width = 44.dp)
+                } else {
+                    Text("全部", style = JerreaderLearningType.footnote.copy(fontWeight = FontWeight.SemiBold))
+                }
+            }
+            if (count != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = 6.dp, y = (-6).dp)
+                        .defaultMinSize(minWidth = 18.dp, minHeight = 18.dp)
+                        .background(palette.accent, CircleShape)
+                        .padding(horizontal = 5.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "$count",
+                        style = JerreaderLearningType.caption2.copy(fontWeight = FontWeight.Bold).jerreaderTabularDigits(),
+                        color = palette.onAccent,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+        Text(
+            text = title,
+            modifier = Modifier.width(58.dp),
+            style = JerreaderLearningType.caption2,
+            color = if (selected) palette.accent else MaterialTheme.colorScheme.plainSecondary,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+// endregion
+
+// region 共同的部分
+
+@Composable
+private fun NotebookControlsRow(content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 20.dp, top = 4.dp, end = 20.dp, bottom = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        content = content
+    )
+}
+
+@Composable
+private fun NotebookExportButton(enabled: Boolean, onExport: (NotebookExportFormat) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        JerreaderToolbarIconButton(
+            icon = JerreaderIcon.SHARE,
+            label = "导出生词与译文收藏",
+            onClick = { open = true },
+            modifier = Modifier.testTag("notebook-export-menu"),
+            enabled = enabled
+        )
+        NotebookMenu(expanded = open, onDismiss = { open = false }) {
+            NotebookExportFormat.entries.forEach { format ->
+                NotebookMenuItem(format.menuTitle, icon = format.icon()) {
+                    open = false
+                    onExport(format)
+                }
+            }
+        }
+    }
+}
+
+private fun NotebookExportFormat.icon(): JerreaderIcon = when (this) {
+    NotebookExportFormat.CSV -> JerreaderIcon.GRID
+    NotebookExportFormat.MARKDOWN -> JerreaderIcon.DOC_PLAIN
+    NotebookExportFormat.ANKI_TSV -> JerreaderIcon.REVIEW
+}
+
+/** An outlined capsule: 继续读, 练这本, 回到原文. */
+@Composable
+internal fun NotebookOutlineButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    minHeight: androidx.compose.ui.unit.Dp = 40.dp
+) {
+    val accent = jerreaderPalette.accent
+    Box(
+        modifier = modifier
+            .alpha(if (enabled) 1f else 0.4f)
+            .heightIn(min = minHeight)
+            .border(1.dp, accent.copy(alpha = 0.55f), CircleShape)
+            .clip(CircleShape)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = text,
+            style = JerreaderLearningType.subheadline.copy(fontWeight = FontWeight.SemiBold),
+            color = accent,
+            maxLines = 1
+        )
+    }
+}
+
+/** The notebook's menus, drawn like the translator's: raised paper with a hairline and no Material shadow. */
+@Composable
+internal fun NotebookMenu(
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val palette = jerreaderPalette
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(JerreaderRadius.control),
+        containerColor = palette.raisedPaper,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+        border = BorderStroke(0.75.dp, palette.line),
+        content = content
+    )
+}
+
+/** One menu entry in body text; the chosen one carries a check, destructive ones are vermilion. */
+@Composable
+internal fun NotebookMenuItem(
+    title: String,
+    icon: JerreaderIcon? = null,
+    selected: Boolean = false,
+    destructive: Boolean = false,
+    onClick: () -> Unit
+) {
+    val palette = jerreaderPalette
+    val tint = if (destructive) palette.vermilion else MaterialTheme.colorScheme.onSurface
+    DropdownMenuItem(
+        text = { Text(title, style = JerreaderLearningType.body, color = tint) },
+        onClick = onClick,
+        leadingIcon = when {
+            icon != null -> ({ JerreaderGlyph(icon, tint, Modifier.size(17.dp)) })
+            selected -> ({ JerreaderGlyph(JerreaderIcon.CHECK, tint, Modifier.size(15.dp)) })
+            else -> null
+        }
+    )
+}
+
+/** A clock that only ticks once a minute: due counts never need finer resolution. */
+@Composable
+private fun rememberNotebookNow(): Long {
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(60_000)
+            now = System.currentTimeMillis()
+        }
+    }
+    return now
+}
+
+private suspend fun shareNotebookExport(context: Context, text: String, format: NotebookExportFormat) {
+    val file = withContext(Dispatchers.IO) {
+        File(context.cacheDir, "jerreader-learning-${System.currentTimeMillis()}.${format.extension}")
+            .apply { writeText(text, Charsets.UTF_8) }
+    }
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    withContext(Dispatchers.Main.immediate) {
+        context.startActivity(
+            Intent.createChooser(
+                Intent(Intent.ACTION_SEND)
+                    .setType(format.mimeType)
+                    .putExtra(Intent.EXTRA_SUBJECT, "Jerreader 学习导出·${format.title}")
+                    .putExtra(Intent.EXTRA_STREAM, uri)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+                "导出学习记录"
+            )
+        )
+    }
+}
+
+// endregion

@@ -119,6 +119,8 @@ final class EPUBReaderViewModel {
     @ObservationIgnored fileprivate var applePageJob: ReaderApplePageJob?
     /// 「第 N 次查 · 上次 MM-dd」 over a one-word card's translation (2.1.0 §8).
     private(set) var currentLookupHint: String?
+    /// 上次见 (2.7.0): another place the card's word was met, for the line under its translation.
+    private(set) var cardPreviousEncounter: ReaderPreviousEncounter?
     /// How often the one word of this card has been looked up, this card included.
     private(set) var currentLookupCount = 0
     /// 「本章还剩约 N 分钟」 under the progress row (2.1.0 §9); nil shows nothing.
@@ -142,6 +144,9 @@ final class EPUBReaderViewModel {
     private(set) var isPDFPaperModeEnabled: Bool
 
     private let initialLocatorJSON: String?
+    /// 回到原文 from a comic's word or line (2.7.0): the balloon to outline for
+    /// about a second once its page is on screen.
+    private let initialFlashRegion: LearningRegion?
     let book: BookRecord
     let translationSettings: TranslationSettingsStore
     static let maxTranslationCharacterCount = 2_000
@@ -319,6 +324,9 @@ final class EPUBReaderViewModel {
     /// The lookup key of the word `recordedLookupCardID`'s card counted,
     /// once its lookup has been recorded.
     @ObservationIgnored private var countedCardLookupKey: String?
+    /// The card's lookup hint before the status and the review note (2.7.0).
+    @ObservationIgnored private var currentLookupBaseHint: String?
+    @ObservationIgnored private var currentLookupRelooked = false
     /// The card's own dictionary lookup of its word, which 加入生词本 waits
     /// for so the word is counted once.
     @ObservationIgnored private var cardLookupTask: (cardID: UUID, task: Task<Void, Never>)?
@@ -342,6 +350,7 @@ final class EPUBReaderViewModel {
             OfflineFirstLexicalLookupService(),
         translationSettings: TranslationSettingsStore? = nil,
         initialLocatorJSON: String? = nil,
+        flashRegion: LearningRegion? = nil,
         publicationService: (any ReaderPublicationOpening)? = nil,
         loadTiming: ReaderLoadTiming = .standard,
         translationTiming: ReaderTranslationTiming = .standard,
@@ -352,6 +361,7 @@ final class EPUBReaderViewModel {
             }
     ) {
         self.initialLocatorJSON = initialLocatorJSON
+        self.initialFlashRegion = flashRegion
         self.book = book
         // Read before this open's first saved location overwrites it.
         previousOpenedAt = book.lastOpenedAt
@@ -815,6 +825,9 @@ final class EPUBReaderViewModel {
             }
             if let comic = controller as? ComicReaderViewController {
                 connectComicPageTranslation(comic)
+                if let region = initialFlashRegion {
+                    comic.flashLearningRegion(region.rect)
+                }
             }
             if let notice = (controller as? ComicReaderViewController)?.stateOpeningNotice {
                 showComicStateNotice(notice)
@@ -1869,7 +1882,7 @@ final class EPUBReaderViewModel {
             )
             refreshFavoriteState(for: result, request: request)
             refreshVocabularyState(for: request)
-            recordCardLookupIfNeeded(for: request)
+            recordCardLookupIfNeeded(for: request, translation: result.translatedText)
             if comicRetranslationRequestID == requestID {
                 // 重新翻译 on a comic card (2.5.0): the page shows and keeps it too.
                 comicRetranslationRequestID = nil
@@ -1906,13 +1919,33 @@ final class EPUBReaderViewModel {
         guard case let .success(request, result, _) = translationState else { return }
         let newValue = !isCurrentTranslationFavorite
         do {
+            var comic: TranslationFavoriteStore.ComicPlace?
+            var place: ComicLearningPlace?
+            if isComicBook, let controller = comicController, let found = controller.presentedLearningPlace {
+                place = found
+                comic = .init(pageIndex: found.pageIndex, regionJSON: found.regionJSON)
+            }
             isCurrentTranslationFavorite = try translationFavorites.setFavorite(
                 newValue,
                 bookID: book.id,
                 bookTitle: book.title,
                 locatorJSON: request.locatorJSON,
-                result: result
+                result: result,
+                comic: comic
             )
+            // A collected comic line keeps its picture (2.7.0 §2.4), cut in the
+            // background; failing only loses the picture.
+            if newValue, let place, let controller = comicController {
+                let bookID = book.id
+                let store = translationFavorites
+                Task { @MainActor [weak controller] in
+                    guard let jpeg = await controller?.learningCropJPEG(for: place) else {
+                        Self.lookupLog.notice("A favorite's learning crop could not be made.")
+                        return
+                    }
+                    store.attachCrop(jpeg, bookID: bookID, result: result)
+                }
+            }
         } catch {
             readerAlertMessage = "暂时无法保存译文收藏，请稍后重试。"
         }
@@ -1937,7 +1970,8 @@ final class EPUBReaderViewModel {
         isAddingCurrentSelectionToVocabulary = true
         let requestID = request.id
         let cardID = translationCardID
-        let context = request.contextText ?? request.sourceText
+        let encounter = encounterContext(for: request, translation: result.translatedText, surface: term)
+        let context = encounter.sentence ?? request.contextText ?? request.sourceText
         vocabularyLookupTask = Task { @MainActor [weak self] in
             guard let self else { return }
             defer {
@@ -1959,6 +1993,13 @@ final class EPUBReaderViewModel {
             if let counted = self.cardCountedLookup {
                 do {
                     if try WordLookupStore.setFavorite(true, forKey: counted.key, in: self.modelContext) {
+                        // The word is collected now: its place gets its crop, and the
+                        // card's count stays as it was.
+                        ReaderEncounterWriter.write(
+                            encounter, lookupKey: counted.key, countsSighting: false, wantsCrop: true,
+                            in: self.modelContext
+                        )
+                        self.refreshHintAfterCollecting(key: counted.key)
                         self.isCurrentSelectionInVocabulary = true
                         self.readerAlertMessage = "“\(term)”已加入生词本。"
                         return
@@ -1997,7 +2038,7 @@ final class EPUBReaderViewModel {
             do {
                 // The card's own lookup counted nothing: this is the
                 // card's one lookup, and its 查词 does not count it again.
-                let record = try self.recordCardLookup(explanation, cardID: cardID)
+                let record = try self.recordCardLookup(explanation, cardID: cardID, encounter: encounter)
                 if !record.isFavorite {
                     try WordLookupStore.setFavorite(
                         true,
@@ -2005,12 +2046,24 @@ final class EPUBReaderViewModel {
                         in: self.modelContext
                     )
                 }
+                ReaderEncounterWriter.write(
+                    encounter, lookupKey: record.lookupKey, countsSighting: false, wantsCrop: true,
+                    in: self.modelContext
+                )
+                self.refreshHintAfterCollecting(key: record.lookupKey)
                 self.isCurrentSelectionInVocabulary = true
                 self.readerAlertMessage = "“\(term)”已加入生词本。"
             } catch {
                 self.readerAlertMessage = "暂时无法加入生词本，请稍后重试。"
             }
         }
+    }
+
+    /// The word was collected from this card: its hint shows the status now.
+    private func refreshHintAfterCollecting(key: String) {
+        guard let record = WordLookupStore.find(key: key, in: modelContext) else { return }
+        currentLookupHint = lookupHint(record: record)
+        refreshPreviousEncounter(key: key)
     }
 
     func expandTranslationAcrossPage() {
@@ -2675,7 +2728,7 @@ final class EPUBReaderViewModel {
             translationState = .success(request: request, result: result, source: .cache)
             refreshFavoriteState(for: result, request: request)
             refreshVocabularyState(for: request)
-            recordCardLookupIfNeeded(for: request)
+            recordCardLookupIfNeeded(for: request, translation: result.translatedText)
             return
         }
 
@@ -2736,7 +2789,7 @@ final class EPUBReaderViewModel {
             )
             refreshFavoriteState(for: result, request: request)
             refreshVocabularyState(for: request)
-            recordCardLookupIfNeeded(for: request)
+            recordCardLookupIfNeeded(for: request, translation: result.translatedText)
             return
         }
 
@@ -3255,6 +3308,9 @@ final class EPUBReaderViewModel {
         // Another card, or none: 原文修订 ends; its draft stays (2.6.0).
         comicSourceRevision = nil
         currentLookupHint = nil
+        cardPreviousEncounter = nil
+        currentLookupBaseHint = nil
+        currentLookupRelooked = false
         currentLookupCount = 0
         cardAI.reset()
         translationThrottle?.throttle.cancel()
@@ -3281,7 +3337,7 @@ final class EPUBReaderViewModel {
     /// word up first, without its sentence, so the card counts it under the
     /// key 查词 uses (the lemma when the dictionary knows it). A lookup that
     /// fails counts nothing.
-    private func recordCardLookupIfNeeded(for request: ReaderTranslationRequest) {
+    private func recordCardLookupIfNeeded(for request: ReaderTranslationRequest, translation: String?) {
         guard recordedLookupCardID != translationCardID else { return }
         guard let language = request.sourceLanguage,
               let term = ReaderVocabularyCandidate.term(
@@ -3296,6 +3352,9 @@ final class EPUBReaderViewModel {
         let cardID = translationCardID
         recordedLookupCardID = cardID
         countedCardLookupKey = nil
+        // Where the card's text is, taken now: the card may move on before the
+        // dictionary answers.
+        let encounter = encounterContext(for: request, translation: translation, surface: term)
         let service = lexicalLookupService
         // Not cancelled by the next card: the lookup counts either way, and
         // only the card that asked shows the count.
@@ -3313,7 +3372,7 @@ final class EPUBReaderViewModel {
             }
             guard let self, !self.isClosed else { return }
             do {
-                try self.recordCardLookup(explanation, cardID: cardID)
+                try self.recordCardLookup(explanation, cardID: cardID, encounter: encounter)
             } catch {
                 Self.lookupLog.notice("A translation card's word lookup could not be saved.")
             }
@@ -3325,22 +3384,96 @@ final class EPUBReaderViewModel {
     /// first. While that card is still on screen it shows 第 N 次查, and its
     /// 查词 does not count the word again.
     @discardableResult
-    private func recordCardLookup(_ explanation: WordExplanation, cardID: UUID) throws -> WordLookupRecord {
-        let previous = WordLookupStore.previousLookup(for: explanation, in: modelContext)
+    private func recordCardLookup(
+        _ explanation: WordExplanation,
+        cardID: UUID,
+        encounter: ReaderEncounterContext
+    ) throws -> WordLookupRecord {
+        // The card's sentence goes with the word (2.7.0 §1.2), and where it
+        // was met is written as an encounter.
+        let contextual = explanation.withSentenceContext(encounter.sentence ?? explanation.sentenceContext)
+        let previous = WordLookupStore.previousLookup(for: contextual, in: modelContext)
         let record = try WordLookupStore.record(
-            explanation,
+            contextual,
             sourceBookID: book.id,
             sourceBookTitle: book.title,
             in: modelContext
         )
+        let relooked = LearningStore.applyRelookup(
+            to: record, previousLookupAt: previous?.date, in: modelContext
+        )
+        ReaderEncounterWriter.write(
+            encounter, lookupKey: record.lookupKey, wantsCrop: record.isFavorite, in: modelContext
+        )
         guard translationCardID == cardID, recordedLookupCardID == cardID else { return record }
         countedCardLookupKey = WordLookupRecord.makeLookupKey(for: explanation)
         currentLookupCount = record.lookupCount
-        currentLookupHint = LookupHintPolicy.hint(
+        currentLookupBaseHint = LookupHintPolicy.hint(
             lookupCount: record.lookupCount,
             previousLookupAt: previous?.date
         )
+        currentLookupRelooked = relooked
+        currentLookupHint = lookupHint(record: record)
+        refreshPreviousEncounter(key: record.lookupKey)
         return record
+    }
+
+    /// 上次见: the word's latest encounter other than the card's own place.
+    private func refreshPreviousEncounter(key: String) {
+        guard let place = cardEncounterContext else { cardPreviousEncounter = nil; return }
+        let own = WordEncounterRules.key(
+            lookupKey: key, bookID: place.bookID?.uuidString, pageIndex: place.pageIndex, sentence: place.sentence
+        )
+        let others = WordEncounterStore.encounters(for: key, in: modelContext).filter { $0.encounterKey != own }
+        cardPreviousEncounter = others.first.map { ReaderPreviousEncounter($0) }
+    }
+
+    /// 第 N 次查 · 上次 …, with the word's status when it is in 词句本 and a note
+    /// when looking it up again put it into today's review (2.7.0 §1.2, §7.1).
+    private func lookupHint(record: WordLookupRecord) -> String? {
+        guard var text = currentLookupBaseHint else { return nil }
+        if record.isFavorite { text += " · " + LearningStore.status(of: record).title }
+        if currentLookupRelooked { text += " · 已排进今天的复习" }
+        return text
+    }
+
+    /// Where the card's text was met, for the encounter and the favorite
+    /// (2.7.0 §2.1): a book's sentence and location; a comic's balloon with its
+    /// page, region and a way to cut the crop from the original page.
+    private func encounterContext(
+        for request: ReaderTranslationRequest,
+        translation: String?,
+        surface: String?
+    ) -> ReaderEncounterContext {
+        if isComicBook, let controller = comicController, let place = controller.presentedLearningPlace {
+            return ReaderEncounterContext(
+                bookID: book.id,
+                bookTitle: book.title,
+                sourceKind: .comic,
+                sentence: request.sourceText,
+                surface: surface,
+                translation: translation,
+                locatorJSON: request.locatorJSON,
+                pageIndex: place.pageIndex,
+                regionJSON: place.regionJSON,
+                makeCrop: { [weak controller] in await controller?.learningCropJPEG(for: place) }
+            )
+        }
+        return ReaderEncounterContext(
+            bookID: book.id,
+            bookTitle: book.title,
+            sourceKind: .book,
+            sentence: request.contextText ?? request.sourceText,
+            surface: surface,
+            translation: translation,
+            locatorJSON: request.locatorJSON
+        )
+    }
+
+    /// The context of the card on screen, for the lookup page its 查词 opens.
+    var cardEncounterContext: ReaderEncounterContext? {
+        guard shortTapLookup == nil, case let .success(request, result, _) = translationState else { return nil }
+        return encounterContext(for: request, translation: result.translatedText, surface: nil)
     }
 
     private static let lookupLog = Logger(
@@ -4459,6 +4592,12 @@ extension EPUBReaderViewModel {
         comicSoundLookupPendingRequestID = request.id
         let lookupWord = MangaTextPolicy.soundEffectLookupForm(request.sourceText)
         let context = request.contextText ?? request.sourceText
+        // The balloon the sound effect is in, taken before the dictionary answers.
+        let encounter: ReaderEncounterContext = {
+            var context = encounterContext(for: request, translation: nil, surface: lookupWord)
+            context.isSoundEffect = true
+            return context
+        }()
         comicSoundLookupTask = Task { [weak self] in
             // Only query the local dictionaries so a miss falls back to full
             // translation immediately instead of waiting on online Wiktionary
@@ -4511,12 +4650,23 @@ extension EPUBReaderViewModel {
                     sentenceContext: context
                 )
             }
-            _ = try? WordLookupStore.record(
+            let previous = WordLookupStore.previousLookup(for: explanation, in: self.modelContext)
+            if let record = try? WordLookupStore.record(
                 explanation,
                 sourceBookID: self.book.id,
                 sourceBookTitle: self.book.title,
                 in: self.modelContext
-            )
+            ) {
+                LearningStore.applyRelookup(to: record, previousLookupAt: previous?.date, in: self.modelContext)
+                ReaderEncounterWriter.write(
+                    encounter, lookupKey: record.lookupKey, wantsCrop: record.isFavorite, in: self.modelContext
+                )
+                // This card has counted its word: 加入生词本 only stars it (2.7.0).
+                self.recordedLookupCardID = self.translationCardID
+                self.countedCardLookupKey = record.lookupKey
+                self.currentLookupCount = record.lookupCount
+                self.isCurrentSelectionInVocabulary = record.isFavorite
+            }
             let headword = explanation.lemma ?? explanation.surfaceForm
             self.comicSoundLookup = ReaderComicSoundLookup(
                 requestID: request.id,
@@ -4541,6 +4691,7 @@ extension EPUBReaderViewModel {
                 isFromCache: true
             )
             self.translationState = .success(request: request, result: result, source: .cache)
+            if let key = self.countedCardLookupKey { self.refreshPreviousEncounter(key: key) }
         }
     }
 
@@ -5358,5 +5509,25 @@ extension EPUBReaderViewModel {
             pageTranslationConfiguration = nil
         }
         job.continuation.resume(with: result)
+    }
+}
+
+
+/// The other place a card's word was met (SPEC §7.2 上次见): its sentence cut to
+/// 20 characters, the book, and a comic's crop for a thumbnail.
+struct ReaderPreviousEncounter: Equatable {
+    var lookupKey: String
+    var snippet: String
+    var bookTitle: String?
+    var cropFileName: String?
+
+    @MainActor
+    init(_ record: WordEncounterRecord) {
+        lookupKey = record.lookupKey
+        let text = (record.sentence ?? "").replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        snippet = text.count > 20 ? String(text.prefix(20)) + "…" : text
+        bookTitle = record.bookTitle
+        cropFileName = record.cropFileName
     }
 }

@@ -20,7 +20,7 @@ class ContextualLookupRecordTest {
             }
         } as LearningDao
         var clock = 1L
-        val repository = LearningRecordRepository(dao) { clock++ }
+        val repository = LearningRecordRepository(dao, now = { clock++ })
         val word = WordExplanation("食べた", "食べる", "たべる", LanguageCode.JAPANESE, "动词",
             listOf("吃"), sentenceContext = "パンを食べた。", providerIdentifier = "mock-offline")
         var saved = repository.recordLookup(word, "book-a", favorite = true)

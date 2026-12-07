@@ -600,6 +600,7 @@ private func makeStreamingReaderModel(
         ReadingBookmarkRecord.self,
         ReadingAnnotationRecord.self,
         WordLookupRecord.self,
+        WordEncounterRecord.self,
         configurations: ModelConfiguration(isStoredInMemoryOnly: true)
     )
     let book = BookRecord(
@@ -1831,6 +1832,7 @@ final class AIReaderCardTests: XCTestCase {
             ReadingBookmarkRecord.self,
             ReadingAnnotationRecord.self,
             WordLookupRecord.self,
+            WordEncounterRecord.self,
             configurations: ModelConfiguration(isStoredInMemoryOnly: true)
         )
         let context = container.mainContext

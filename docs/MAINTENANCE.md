@@ -2,6 +2,8 @@
 
 > 这里是开发过程中的维护记录和开发说明，2026-11-18 从 README 原样移到本文件，按日期记的条目保留原样。其中指向 `dist/` 的安装包和验收页链接只在维护者本机有效（`dist/` 不进仓库），公开的安装包请到 [Releases](https://github.com/WZR0821/Jerreader/releases) 下载。功能介绍、下载和使用说明见 [项目首页](../README.md)。
 
+2026-12-07：**双端 2.7.0（84）构建、验收与打包完成。** 用户 12-07 要求按 12-05 的学习页重构思路优化学习板块、完善学习闭环（重点是把小说和漫画的内容融入学习），并参照漫画的汉字识别优化 PDF 识字。学习页改成今天｜词句本｜练习｜翻译四个页签；词有了新词、学习中、熟悉、已掌握（及已忽略）的状态，由复习间隔推出；每个词记出处（小说原句和位置，漫画页码、气泡区域和裁图，旧数据首次启动回填）；“新”和“到期”分开、每日额度（词 10、句 5）；阅读器里再查词句本里的词，当天第一次会降一级、排进今天的复习；复习卡用出处做正面、可「回到原文」「继续读」。iOS SwiftData 升到 V3、安卓 Room 升到 10。PDF 识字：两端点按选行规则合成同一套（`shared/parity/pdf_ocr_selection.json`）；iOS 竖排扫描页按漫画几何逐列识字，安卓竖排在 ML Kit 整页结果上按字符位置重建列（逐列重识的第一版实测更差，已弃用）。所有代码写完后被同一台 Mac 上另一个工程的模拟器挡了约 8 小时才构建，其间做了静态核对，用户同意后带例外并存运行。验证：iOS 主机回归 16 组、单元测试 499 项、界面测试 72 项（71 过、iPad 外壳 1 项跳过）；Android shared 212 项、App 单元 479 项、模拟器回归 80 项、界面 29 组、注音和真书各 1 项、Release 冒烟都通过（`full` 加冒烟超过设备阶段 30 分钟期限，拆成 `regression`／`ui`／`ruby` 三次跑，期限不变）。交付 [未签名 IPA](../dist/iOS/Jerreader-2.7.0-build84-20261207-182848-unsigned.ipa) 和 [Release APK](../dist/Android/Jerreader-Android-2.7.0-build84-20261207-191433-release.apk)。详见 [2.7.0 维护记录](RELEASE_2.7.0_2026-12-07.md)。未真机验证。
+
 2026-12-06：**双端 2.6.1（83）构建、验收与打包完成。** 用户 12-05 晚反馈“编辑原文的选项还是没有”：2.6.0 的原文修订只做在漫画卡上。2.6.1 给书籍卡（EPUB、PDF、扫描版 PDF、书里的图片）加了「原文 → 注音／修订」，修订只对这一次翻译有效、不记进书里；第一轮验证查出竖排旁的窄卡头部放不下「原文」，改成卡宽不到 256 时「原文」进「更多」、修订走系统对话框（两端共用 `TranslationCardHeaderMetrics.sourceToggleLeastCardWidth`）。增量构建，第三轮验证：iOS 主机回归全部阶段、单元测试 465 项、界面测试 56 项（a/b/c/s1/s2 五组）都通过；Android Release 构建（含单元测试）、模拟器回归 72 项、界面 16 组、真书 1 项和 Release 冒烟都通过。交付 [未签名 IPA](../dist/iOS/Jerreader-2.6.1-build83-20261206-025442-unsigned.ipa) 和 [Release APK](../dist/Android/Jerreader-Android-2.6.1-build83-20261206-185739-release.apk)。详见 [2.6.1 维护记录](RELEASE_2.6.1_2026-12-05.md)。界面 s0 组（外壳、设置、备份）没跑；未真机验证。
 
 2026-12-05：**双端 2.6.0（82）构建、验收与打包完成。** 用户要求的五件事：截图成册（多张截图排成一本漫画或接到已有一本，含竖向条漫）、气泡内原文漏识（最重要）、画面旁非正文误识、弹窗加回原文修订、弹窗视觉重做。识字按“先整页检测文字块、再识字”重写了块的来源（封闭气泡＋整页无框字簇、几何判断像不像字、多列旁白合并、页边小字和页码类排除），Swift 先改、Kotlin 照清单移植，`shared/parity/manga_text.json` 两端对拍，另用 126 页真实页的同一份分析输入验证 Kotlin 与 Swift 逐块一致（`MangaTextRealPageParityTest`，默认跳过）。用本机 5 本漫画、126 页人工标注真值评测：整页召回 62.0%→90.2%，点按块对字对 87.8%→90.3%，正文误判为非正文 0 处。截图成册规则进 `shared/parity/screenshot_comic.json`；阅读方式加第三项“竖向条漫”（存储值 `comic-webtoon`）。验证：iOS 主机回归 16 组、单元测试 465 项（0 跳过）、界面测试 61 项（60 过、iPad 外壳 1 项跳过；首轮 3 项失败查明是测试写法，改测试后重跑通过）；Android shared 185 项、App 单元 391 项、模拟器回归 72 项、界面 15 组、真书 1 项和 Release 冒烟都通过。交付 [未签名 IPA](../dist/iOS/Jerreader-2.6.0-build82-20261205-203602-unsigned.ipa) 和 [Release APK](../dist/Android/Jerreader-Android-2.6.0-build82-20261205-202530-release.apk)。详见 [2.6.0 维护记录](RELEASE_2.6.0_2026-12-05.md)。未真机验证；识字数字来自 Mac 的系统识字。
@@ -46,7 +48,22 @@
 
 Jerreader 是一款面向中、英、日阅读与学习的 iOS 和 Android 电子书阅读器。它支持 EPUB、PDF、DOCX 和 TXT，以原文阅读为主，查词和简体中文翻译按需显示，不把译文插入原文。
 
-## 当前源码：双端 2.6.1（83）
+## 当前源码：双端 2.7.0（84）
+
+2.7.0 把学习页改成四个页签并把小说和漫画的内容带进学习（出处、词汇状态、再查反馈、复习卡用出处做正面、回到原文），同时优化 PDF 识字，见 [RELEASE_2.7.0_2026-12-07.md](RELEASE_2.7.0_2026-12-07.md)，规格 [SPEC_2.7.0.md](SPEC_2.7.0.md)（第 7 节优先）、设计稿 [LEARNING_DESIGN_2.7.0.md](LEARNING_DESIGN_2.7.0.md)。下面 2.6.1 及更早的说明仍然适用。
+
+### 2.7.0 速查
+
+- **共用夹具**（`shared/parity/`）：`word_status.json`（词汇状态、到期、新词额度、复习组、再查反馈）、`word_encounter.json`（出处去重键、上限、最佳出处、归属、轮换）、`pdf_ocr_selection.json`（PDF 识字点按选行，23 例）。iOS 由 `scripts/test_parity_fixtures.swift`、`scripts/test_learning_features.swift` 和单元测试跑，安卓由 `ParityFixturesTest` 跑。
+- **iOS 新文件**：数据 `Core/Models/WordEncounterRecord.swift`、`Data/Services/{WordEncounterStore,LearningStore,LearningMediaStore,ReaderEncounterWriter,WordEncounterBackfill}.swift`、规则 `Features/Learning/WordEncounterRules.swift`；界面 `Features/Learning/{LearningOverview,LearningTodayView,LearningReaderLink}.swift`（`LookupHistoryView.swift` 已删，历史并进词句本）；PDF 竖排 `Features/Reader/PDFVerticalColumnReader.swift`。`JerreaderSchemas.swift` 里 V2 冻结、V3 加 `WordEncounterRecord`。
+- **iOS 新测试类**：`WordEncounterTests`、`LearningOverviewTests`、`PDFOCRSelectionParityTests`；界面测试 `JerreaderLearningUITests`（在 `JerreaderSelectionUITests.swift` 里）整组重写。启动参数 `--jerreader-learning-ui-open`、`--jerreader-fixture-shorter` 给界面测试用，学习页种子数据在 `LearningUIFixture.seed`。
+- **安卓新文件**：共享 `shared/.../learning/{VocabularyStatus,WordEncounterRules,ReviewSessionRules}.kt`、`shared/.../pdf/{PdfOcrTextSelector,PdfVerticalColumnGeometry,PdfVerticalColumnReading,PdfVerticalOcrRepair}.kt`；App `learning/LearningMediaStore.kt`、`comic/ComicCrop.kt`、`ui/{LearningTodayScreen,LearningOverview,LearningNotebook,LearningNotebookModels,LearningReviewSession,LearningReaderLink}.kt`、`reader/{PdfOcrLines,PdfColumnLines,PdfVerticalOcrPage,PdfVerticalColumnReader,PreviousEncounterLine,PreviousEncounterRow}.kt`；Room `10.json`（`androidApp/schemas/`）。`WordReviewScreen.kt` 已删。`PdfVerticalColumnReader`（逐列重识）不再被调用，留作对照。
+- **安卓新测试类**：主机测试 `ParityFixturesTest`（新增三份夹具）、`Sha256Test`、`PdfVerticalOcrRepairTest`、`PdfVerticalColumnTest`；单元测试 `EncounterRepositoryTest`、`ComicCropTest`、`LookupFeedbackTest`、`PreviousEncounterLineTest`、`PdfOcrLinesTest`、`PdfColumnLinesTest`、`LearningOverviewTest`、`LearningNotebookModelsTest`、`LearningReviewSessionLogicTest`；设备测试 `LearningMigrationTest`、`LearningBackupRoundTripTest`、`LearningUiParityTest`（界面，种子数据在 debug 源集的 `LearningUiFixtureSeed.kt`）、`PdfVerticalColumnEvalTest`。`EncounterRepositoryTest` 用的 `FakeLearningDao` 是 Proxy 实现，仓库以后加 DAO 调用要同步补它。
+- **安卓设备测试范围**：`JERREADER_ANDROID_VALIDATION_SCOPE` 除 `full`、`ui`、`ruby` 外新增 `data`（只跑迁移和备份往返两个设备类）和 `pdf`（只跑竖排识字评测，4 项；另有一项录制 ML Kit 结果的 `@Ignore` 测试，手动跑）；`full` 已包含这两类。`safe_ios_validation.py` 的白名单同步加了 `data`、`pdf`。竖排评测的页面和精简真值在 `androidApp/src/androidTest/assets/pdf-eval/`（4 张灰度合成页，约 1.3 MB），打分门槛见 `PdfVerticalColumnEvalTest`。
+- **PDF 评测资产**：iOS 的评测工具、合成页、真值和每轮结果，安卓的离线分析和录制数据，都在本机评测目录（不在仓库）；iOS 点按选行规则是从那里的评测副本移进 `PDFTextSelection.swift` 的。重做评测要重新合成页面（自写日文段落，不用受版权保护的书）。
+- **改学习数据结构时**：iOS 要改 `JerreaderSchemas.swift`（新版本、冻结旧版）并加迁移测试；安卓要升 Room 版本、写 `MIGRATION_x_y`、导出 schema，再补 `LearningMigrationTest`；两端的备份（`LibraryBackupService`）和 `FakeLearningDao` 一起改。
+
+### 2.6.1（83）
 
 2.6.1 给书籍阅读器的翻译卡片补上「原文 → 注音／修订」（2.6.0 只做在漫画卡上），竖排窄卡的「原文」改放「更多」，见 [RELEASE_2.6.1_2026-12-05.md](RELEASE_2.6.1_2026-12-05.md)。下面 2.6.0 的说明仍然适用。
 
@@ -231,7 +248,7 @@ Jerreader/
   Core/Services/    可替换服务协议
   Data/Services/    Readium 打开、Apple 翻译、真实词典、缓存、Mock 与本地存储
   Features/Library/ 本地书架与导入界面
-  Features/Learning/翻译、词典详情、生词本、历史、收藏与导出界面
+  Features/Learning/今天、词句本、练习、翻译、词典详情、复习与导出界面
   Features/Reader/  Readium 阅读器、进度、目录、搜索、书签、设置与翻译覆盖层
   Resources/        资源目录
 JerreaderTests/    单元测试

@@ -245,6 +245,8 @@ final class WordLookupStoreTests: XCTestCase {
         let configuration = ModelConfiguration(isStoredInMemoryOnly: true)
         return try ModelContainer(
             for: WordLookupRecord.self,
+            WordEncounterRecord.self,
+            TranslationFavoriteRecord.self,
             configurations: configuration
         )
     }

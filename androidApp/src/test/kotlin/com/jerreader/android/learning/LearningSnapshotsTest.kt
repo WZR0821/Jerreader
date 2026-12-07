@@ -13,7 +13,8 @@ class LearningSnapshotsTest {
         val input = (0 until 1500).map { "word-$it" to (it % 17).toString() }
         val snapshot = WordReviewSnapshot.create(input) { raw ->
             decodes++
-            WordReviewState(dueAt = raw!!.toLong(), paused = raw == "3")
+            // Answered once, so that its dueAt counts: a word never answered is new, not due.
+            WordReviewState(dueAt = raw!!.toLong(), paused = raw == "3", answers = listOf(ReviewAnswer(0, true)))
         }
         assertEquals(1500, decodes)
         val due = snapshot.dueKeys(4)
@@ -26,10 +27,19 @@ class LearningSnapshotsTest {
 
     @Test fun revisedReviewDataReplacesOldPauseAndSchedule() {
         val before = WordReviewSnapshot.create(listOf("word" to WordReviewCodec.encode(WordReviewState(paused = true))))
-        val after = WordReviewSnapshot.create(listOf("word" to WordReviewCodec.encode(WordReviewState(dueAt = 12))))
+        val after = WordReviewSnapshot.create(listOf("word" to WordReviewCodec.encode(
+            WordReviewState(dueAt = 12, answers = listOf(ReviewAnswer(0, true))))))
         assertTrue(before.dueKeys(12).isEmpty())
         assertTrue(after.dueKeys(11).isEmpty())
         assertEquals(listOf("word"), after.dueKeys(12))
+    }
+
+    @Test fun aWordNeverAnsweredIsNewAndNotDue() {
+        val snapshot = WordReviewSnapshot.create(listOf(
+            "new" to WordReviewCodec.encode(WordReviewState(dueAt = 5)),
+            "answered" to WordReviewCodec.encode(WordReviewState(dueAt = 5, answers = listOf(ReviewAnswer(0, false))))))
+        assertTrue(snapshot.states.getValue("new").isNew)
+        assertEquals(listOf("answered"), snapshot.dueKeys(5))
     }
 
     @Test fun cancelledSnapshotStopsBeforeDecodingRemainingRecords() {

@@ -1,0 +1,629 @@
+{
+  "note": "2.7.0 词汇状态和复习队列 (docs/SPEC_2.7.0.md §2.2). status(step, answers, mark): mark 'ignored' -> ignored; mark 'known' -> known; any other mark is ignored; no answers -> new; step >= 4 -> known; step >= 2 -> familiar; otherwise learning (step clamped to 0...5). isDue(answers, paused, mark, dueAt, now): answered at least once, not paused, no 'known'/'ignored' mark, and dueAt <= now; an item never answered is NEW, never due (it enters review only through the daily new allowance). newAllowance(limit, introducedToday) = max(0, limit - introducedToday); introducedToday = items whose first answer fell on today's local date. relookup: a word in 词句本 looked up again in a reader; applies only when it has answers and its previous lookup was on an earlier local day than now (or never) in the given time zone: step = max(step - 1, 0), dueAt = now, a 'known' mark is cleared, an 'ignored' mark stays and nothing else changes; otherwise unchanged. session: words due by isDue (dueAt ascending, then id ascending) then new words (never answered, not paused, no 'known'/'ignored' mark; createdAt descending, then id descending) up to newAllowance(limits.newWords, introducedToday.words), capped at limits.words in total; the same for sentences with limits.newSentences / limits.sentences; then grouped by book in the order of `bookOrder` (items whose book is not listed, or null, come last, in one group), within a group words before sentences, keeping the selection order. iOS (host-test parity-fixtures) and Android shared VocabularyStatusRules / ReviewSessionRules (ParityFixturesTest) run every case.",
+  "nowMs": 1780000000000,
+  "status": [
+    {
+      "name": "never reviewed is new",
+      "step": 0,
+      "answers": 0,
+      "mark": null,
+      "status": "new"
+    },
+    {
+      "name": "never reviewed with a stale step is still new",
+      "step": 3,
+      "answers": 0,
+      "mark": null,
+      "status": "new"
+    },
+    {
+      "name": "answered once, ladder bottom, is learning",
+      "step": 0,
+      "answers": 1,
+      "mark": null,
+      "status": "learning"
+    },
+    {
+      "name": "step 1 is learning",
+      "step": 1,
+      "answers": 2,
+      "mark": null,
+      "status": "learning"
+    },
+    {
+      "name": "step 2 is familiar",
+      "step": 2,
+      "answers": 2,
+      "mark": null,
+      "status": "familiar"
+    },
+    {
+      "name": "step 3 is familiar",
+      "step": 3,
+      "answers": 5,
+      "mark": null,
+      "status": "familiar"
+    },
+    {
+      "name": "step 4 (next interval 30 days) is known",
+      "step": 4,
+      "answers": 4,
+      "mark": null,
+      "status": "known"
+    },
+    {
+      "name": "top of the ladder is known",
+      "step": 5,
+      "answers": 9,
+      "mark": null,
+      "status": "known"
+    },
+    {
+      "name": "marked known wins over a low step",
+      "step": 0,
+      "answers": 0,
+      "mark": "known",
+      "status": "known"
+    },
+    {
+      "name": "marked ignored wins over everything",
+      "step": 5,
+      "answers": 9,
+      "mark": "ignored",
+      "status": "ignored"
+    },
+    {
+      "name": "an unknown mark value is treated as no mark",
+      "step": 2,
+      "answers": 3,
+      "mark": "later",
+      "status": "familiar"
+    },
+    {
+      "name": "a negative step is clamped to the bottom",
+      "step": -2,
+      "answers": 1,
+      "mark": null,
+      "status": "learning"
+    }
+  ],
+  "due": [
+    {
+      "name": "due in the past is due",
+      "paused": false,
+      "mark": null,
+      "dueAtOffsetMs": -1,
+      "due": true,
+      "answers": 1
+    },
+    {
+      "name": "due exactly now is due",
+      "paused": false,
+      "mark": null,
+      "dueAtOffsetMs": 0,
+      "due": true,
+      "answers": 1
+    },
+    {
+      "name": "due later is not due",
+      "paused": false,
+      "mark": null,
+      "dueAtOffsetMs": 1,
+      "due": false,
+      "answers": 1
+    },
+    {
+      "name": "paused is never due",
+      "paused": true,
+      "mark": null,
+      "dueAtOffsetMs": -86400000,
+      "due": false,
+      "answers": 1
+    },
+    {
+      "name": "marked known leaves the queue",
+      "paused": false,
+      "mark": "known",
+      "dueAtOffsetMs": -86400000,
+      "due": false,
+      "answers": 1
+    },
+    {
+      "name": "marked ignored leaves the queue",
+      "paused": false,
+      "mark": "ignored",
+      "dueAtOffsetMs": -86400000,
+      "due": false,
+      "answers": 1
+    },
+    {
+      "name": "never answered is new, not due",
+      "answers": 0,
+      "paused": false,
+      "mark": null,
+      "dueAtOffsetMs": null,
+      "due": false
+    },
+    {
+      "name": "never answered with a past dueAt is still not due",
+      "answers": 0,
+      "paused": false,
+      "mark": null,
+      "dueAtOffsetMs": -86400000,
+      "due": false
+    },
+    {
+      "name": "answered with no stored dueAt (dueAt 0 / distant past) is due",
+      "answers": 2,
+      "paused": false,
+      "mark": null,
+      "dueAtOffsetMs": null,
+      "due": true
+    }
+  ],
+  "newAllowance": [
+    {
+      "name": "nothing introduced yet",
+      "limit": 10,
+      "introducedToday": 0,
+      "allowance": 10
+    },
+    {
+      "name": "some introduced",
+      "limit": 10,
+      "introducedToday": 7,
+      "allowance": 3
+    },
+    {
+      "name": "limit reached",
+      "limit": 5,
+      "introducedToday": 5,
+      "allowance": 0
+    },
+    {
+      "name": "over the limit never goes negative",
+      "limit": 5,
+      "introducedToday": 9,
+      "allowance": 0
+    }
+  ],
+  "relookupTimeZone": "Asia/Tokyo",
+  "relookup": [
+    {
+      "name": "answered word looked up again on a later day steps down and is due now",
+      "step": 3,
+      "answers": 4,
+      "mark": null,
+      "dueAtOffsetMs": 432000000,
+      "previousLookupAt": "2026-05-27T10:00:00+09:00",
+      "now": "2026-05-28T08:00:00+09:00",
+      "applied": true,
+      "expectStep": 2,
+      "expectDueNow": true,
+      "expectMark": null
+    },
+    {
+      "name": "the bottom step stays at zero",
+      "step": 0,
+      "answers": 1,
+      "mark": null,
+      "dueAtOffsetMs": 86400000,
+      "previousLookupAt": "2026-05-20T10:00:00+09:00",
+      "now": "2026-05-28T08:00:00+09:00",
+      "applied": true,
+      "expectStep": 0,
+      "expectDueNow": true,
+      "expectMark": null
+    },
+    {
+      "name": "a known mark is cleared",
+      "step": 5,
+      "answers": 9,
+      "mark": "known",
+      "dueAtOffsetMs": 2592000000,
+      "previousLookupAt": null,
+      "now": "2026-05-28T08:00:00+09:00",
+      "applied": true,
+      "expectStep": 4,
+      "expectDueNow": true,
+      "expectMark": null
+    },
+    {
+      "name": "an ignored word is left alone",
+      "step": 2,
+      "answers": 3,
+      "mark": "ignored",
+      "dueAtOffsetMs": 86400000,
+      "previousLookupAt": "2026-05-01T10:00:00+09:00",
+      "now": "2026-05-28T08:00:00+09:00",
+      "applied": false,
+      "expectStep": 2,
+      "expectDueNow": false,
+      "expectMark": "ignored"
+    },
+    {
+      "name": "a second lookup the same day changes nothing",
+      "step": 3,
+      "answers": 4,
+      "mark": null,
+      "dueAtOffsetMs": 432000000,
+      "previousLookupAt": "2026-05-28T07:00:00+09:00",
+      "now": "2026-05-28T23:00:00+09:00",
+      "applied": false,
+      "expectStep": 3,
+      "expectDueNow": false,
+      "expectMark": null
+    },
+    {
+      "name": "a never answered (new) word stays new",
+      "step": 0,
+      "answers": 0,
+      "mark": null,
+      "dueAtOffsetMs": null,
+      "previousLookupAt": "2026-05-01T10:00:00+09:00",
+      "now": "2026-05-28T08:00:00+09:00",
+      "applied": false,
+      "expectStep": 0,
+      "expectDueNow": false,
+      "expectMark": null
+    },
+    {
+      "name": "days are compared in the given time zone",
+      "step": 2,
+      "answers": 2,
+      "mark": null,
+      "dueAtOffsetMs": 259200000,
+      "previousLookupAt": "2026-05-27T16:00:00+00:00",
+      "now": "2026-05-28T08:00:00+09:00",
+      "applied": false,
+      "expectStep": 2,
+      "expectDueNow": false,
+      "expectMark": null
+    }
+  ],
+  "session": [
+    {
+      "name": "due before new, groups by book order, words before sentences",
+      "limits": {
+        "words": 10,
+        "newWords": 10,
+        "sentences": 5,
+        "newSentences": 5
+      },
+      "introducedToday": {
+        "words": 0,
+        "sentences": 0
+      },
+      "bookOrder": [
+        "b1",
+        "b2"
+      ],
+      "items": [
+        {
+          "id": "w1",
+          "kind": "word",
+          "bookId": "b2",
+          "answers": 1,
+          "dueAtOffsetMs": -259200000,
+          "createdAtMs": 0,
+          "mark": null,
+          "paused": false
+        },
+        {
+          "id": "w2",
+          "kind": "word",
+          "bookId": "b1",
+          "answers": 1,
+          "dueAtOffsetMs": -86400000,
+          "createdAtMs": 0,
+          "mark": null,
+          "paused": false
+        },
+        {
+          "id": "s1",
+          "kind": "sentence",
+          "bookId": "b1",
+          "answers": 1,
+          "dueAtOffsetMs": -172800000,
+          "createdAtMs": 0,
+          "mark": null,
+          "paused": false
+        },
+        {
+          "id": "w3",
+          "kind": "word",
+          "bookId": "b1",
+          "answers": 0,
+          "dueAtOffsetMs": null,
+          "createdAtMs": 5,
+          "mark": null,
+          "paused": false
+        },
+        {
+          "id": "w4",
+          "kind": "word",
+          "bookId": "b2",
+          "answers": 0,
+          "dueAtOffsetMs": null,
+          "createdAtMs": 9,
+          "mark": null,
+          "paused": false
+        },
+        {
+          "id": "s2",
+          "kind": "sentence",
+          "bookId": null,
+          "answers": 0,
+          "dueAtOffsetMs": null,
+          "createdAtMs": 1,
+          "mark": null,
+          "paused": false
+        }
+      ],
+      "expect": [
+        "w2",
+        "w3",
+        "s1",
+        "w1",
+        "w4",
+        "s2"
+      ]
+    },
+    {
+      "name": "new allowance shrinks with what was introduced today; newest new first",
+      "limits": {
+        "words": 10,
+        "newWords": 3,
+        "sentences": 5,
+        "newSentences": 5
+      },
+      "introducedToday": {
+        "words": 2,
+        "sentences": 0
+      },
+      "bookOrder": [
+        "b1"
+      ],
+      "items": [
+        {
+          "id": "n1",
+          "kind": "word",
+          "bookId": "b1",
+          "answers": 0,
+          "dueAtOffsetMs": null,
+          "createdAtMs": 1,
+          "mark": null,
+          "paused": false
+        },
+        {
+          "id": "n2",
+          "kind": "word",
+          "bookId": "b1",
+          "answers": 0,
+          "dueAtOffsetMs": null,
+          "createdAtMs": 3,
+          "mark": null,
+          "paused": false
+        },
+        {
+          "id": "n3",
+          "kind": "word",
+          "bookId": "b1",
+          "answers": 0,
+          "dueAtOffsetMs": null,
+          "createdAtMs": 2,
+          "mark": null,
+          "paused": false
+        }
+      ],
+      "expect": [
+        "n2"
+      ]
+    },
+    {
+      "name": "the total cap keeps due first",
+      "limits": {
+        "words": 2,
+        "newWords": 10,
+        "sentences": 1,
+        "newSentences": 5
+      },
+      "introducedToday": {
+        "words": 0,
+        "sentences": 0
+      },
+      "bookOrder": [],
+      "items": [
+        {
+          "id": "w1",
+          "kind": "word",
+          "bookId": "x",
+          "answers": 1,
+          "dueAtOffsetMs": -86400000,
+          "createdAtMs": 0,
+          "mark": null,
+          "paused": false
+        },
+        {
+          "id": "w2",
+          "kind": "word",
+          "bookId": "x",
+          "answers": 1,
+          "dueAtOffsetMs": -172800000,
+          "createdAtMs": 0,
+          "mark": null,
+          "paused": false
+        },
+        {
+          "id": "w3",
+          "kind": "word",
+          "bookId": "x",
+          "answers": 1,
+          "dueAtOffsetMs": -259200000,
+          "createdAtMs": 0,
+          "mark": null,
+          "paused": false
+        },
+        {
+          "id": "n1",
+          "kind": "word",
+          "bookId": "x",
+          "answers": 0,
+          "dueAtOffsetMs": null,
+          "createdAtMs": 9,
+          "mark": null,
+          "paused": false
+        },
+        {
+          "id": "s1",
+          "kind": "sentence",
+          "bookId": "x",
+          "answers": 0,
+          "dueAtOffsetMs": null,
+          "createdAtMs": 1,
+          "mark": null,
+          "paused": false
+        },
+        {
+          "id": "s2",
+          "kind": "sentence",
+          "bookId": "x",
+          "answers": 1,
+          "dueAtOffsetMs": -86400000,
+          "createdAtMs": 0,
+          "mark": null,
+          "paused": false
+        }
+      ],
+      "expect": [
+        "w3",
+        "w2",
+        "s2"
+      ]
+    },
+    {
+      "name": "paused, marked and not-yet-due items stay out",
+      "limits": {
+        "words": 10,
+        "newWords": 10,
+        "sentences": 5,
+        "newSentences": 5
+      },
+      "introducedToday": {
+        "words": 0,
+        "sentences": 0
+      },
+      "bookOrder": [
+        "b"
+      ],
+      "items": [
+        {
+          "id": "p",
+          "kind": "word",
+          "bookId": "b",
+          "answers": 1,
+          "dueAtOffsetMs": -86400000,
+          "createdAtMs": 0,
+          "mark": null,
+          "paused": true
+        },
+        {
+          "id": "k",
+          "kind": "word",
+          "bookId": "b",
+          "answers": 1,
+          "dueAtOffsetMs": -86400000,
+          "createdAtMs": 0,
+          "mark": "known",
+          "paused": false
+        },
+        {
+          "id": "i",
+          "kind": "word",
+          "bookId": "b",
+          "answers": 0,
+          "dueAtOffsetMs": null,
+          "createdAtMs": 4,
+          "mark": "ignored",
+          "paused": false
+        },
+        {
+          "id": "f",
+          "kind": "word",
+          "bookId": "b",
+          "answers": 1,
+          "dueAtOffsetMs": 86400000,
+          "createdAtMs": 0,
+          "mark": null,
+          "paused": false
+        },
+        {
+          "id": "ok",
+          "kind": "word",
+          "bookId": "b",
+          "answers": 1,
+          "dueAtOffsetMs": 0,
+          "createdAtMs": 0,
+          "mark": null,
+          "paused": false
+        }
+      ],
+      "expect": [
+        "ok"
+      ]
+    },
+    {
+      "name": "equal due times fall back to id; unknown books are one last group",
+      "limits": {
+        "words": 10,
+        "newWords": 10,
+        "sentences": 5,
+        "newSentences": 5
+      },
+      "introducedToday": {
+        "words": 0,
+        "sentences": 0
+      },
+      "bookOrder": [
+        "b"
+      ],
+      "items": [
+        {
+          "id": "z",
+          "kind": "word",
+          "bookId": "q",
+          "answers": 1,
+          "dueAtOffsetMs": -86400000,
+          "createdAtMs": 0,
+          "mark": null,
+          "paused": false
+        },
+        {
+          "id": "a",
+          "kind": "word",
+          "bookId": null,
+          "answers": 1,
+          "dueAtOffsetMs": -86400000,
+          "createdAtMs": 0,
+          "mark": null,
+          "paused": false
+        },
+        {
+          "id": "m",
+          "kind": "word",
+          "bookId": "b",
+          "answers": 1,
+          "dueAtOffsetMs": -86400000,
+          "createdAtMs": 0,
+          "mark": null,
+          "paused": false
+        }
+      ],
+      "expect": [
+        "m",
+        "a",
+        "z"
+      ]
+    }
+  ]
+}

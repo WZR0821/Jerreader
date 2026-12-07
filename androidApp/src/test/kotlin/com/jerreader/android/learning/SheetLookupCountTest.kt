@@ -25,7 +25,7 @@ class SheetLookupCountTest {
         }
     } as LearningDao
     private var clock = 100L
-    private val repository = LearningRecordRepository(dao) { clock }
+    private val repository = LearningRecordRepository(dao, now = { clock })
     private val word = WordExplanation("食べた", "食べる", "たべる", LanguageCode.JAPANESE, "动词",
         listOf("吃"), sentenceContext = null, providerIdentifier = "mock-offline")
 

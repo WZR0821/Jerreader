@@ -99,11 +99,12 @@ struct AppGuideView: View {
             GuideItem(title: "阅读设置与选区色", detail: "每本书可独立保存字体、字号、背景、左右边距、行距、段距、翻页模式和选区颜色。浅色、护眼、冷灰、深色会自动采用适配的选区色；自定义背景可另选选区色。设置 → 默认阅读排版可决定新书样式，并用开关持续同步或立即应用到现有全部书籍。", systemImage: "textformat.size", tint: SettingsTint.reading)
             GuideItem(title: "目录、进度与书签", detail: "阅读器顶部的目录按钮集中提供章节目录、全文搜索、书签和批注；底部进度条可直接拖到整本书的任意位置。", systemImage: "list.bullet.rectangle", tint: SettingsTint.reading)
             GuideItem(title: "悬浮译文", detail: "译文框会与完整选区留出安全距离，框内则按实际译文收紧，不会为了段落模式强行留出大块空白；长译文达到高度上限后可在框内上下滑动。原版竖排时优先放在原文左侧或右侧；也可拖动顶部手柄手动调整。", systemImage: "rectangle.inset.filled.and.person.filled", tint: SettingsTint.translation)
+            GuideItem(title: "学习页的四个页签", detail: "“学习”分今天、词句本、练习、翻译四页，打开先到“今天”。今天：一个“开始复习”按钮，环形进度是今天已复习 ÷（已复习＋到期＋今天还能新学的），下面列出在读的书和漫画，可“继续读”或“练这本”，也能看到最近收下的词。词句本：分词语、句子与台词、语法三段，顶部的书架条点一本书就只看那本书；词语按新词、学习中、熟悉、已掌握分组，右侧筛选里有已忽略、最近查过（原来的“历史”）和拟声词；每个词记着它在哪几本书里出现过，详情里可标为已掌握、忽略，也能左滑删掉识错的出处。练习：词语复习、句子与台词复习（范围可选全部或某本书）、原句挖空、阅读成长报告和困惑地图。翻译：独立翻译页，用法不变。复习卡的正面是你读到那个词的原句或漫画那一格，翻面后点“回到原文”回到书里，漫画会翻到那一页并框出那个气泡。", systemImage: "rectangle.on.rectangle", tint: JerreaderTheme.jade)
             GuideItem(title: "词典与生词本", detail: "“学习 → 翻译”的词语模式已合并词典功能。翻译日语或英语词语后，会继续显示词典形、读音、词性、释义和例句，自动记入历史，并可直接收藏到生词本。阅读正文中长按完整词语，翻译后也可直接加入。", systemImage: "character.book.closed.fill", tint: JerreaderTheme.jade)
             GuideItem(title: "独立翻译", detail: "“学习 → 翻译”提供词语和句子两种模式。原文可自动识别或手动选择中文、英语、日语，译文也可在三种语言间选择；页面顶部可单独选择 Apple 系统翻译、AI 大模型或 AI 代理，不会改动阅读器的翻译设置。词语模式会补充词典详情；日语原文或译文可开启“日语注音”，读音在本机生成，不改写原书。", systemImage: "character.bubble.fill", tint: SettingsTint.translation)
             GuideItem(title: "日语学习增强", detail: "日语词条会显示词典形、假名、词性、常见活用和例句；配置 AI 后可结合书中原句继续分析词语的语法角色与语境义。", systemImage: "text.book.closed.fill", tint: JerreaderTheme.jade)
             GuideItem(title: "AI 解读", detail: "译文浮窗“更多 → AI 解读”打开解读面板，先回答“读懂这段”，也可切换“语境词义”“省略与指代”“日语语法”，分析句意、关键词在此处的含义、省略的主语与指代，以及句子主干、助词和活用等语法点；需要先设置 AI 大模型或 AI 代理。", systemImage: "text.line.magnify", tint: SettingsTint.models)
-            GuideItem(title: "学习内容导出", detail: "在“学习 → 生词本”右上角选择 CSV、Markdown 或 Anki TSV，导出到“文件”或其他 App。", systemImage: "square.and.arrow.up", tint: JerreaderTheme.jade)
+            GuideItem(title: "学习内容导出", detail: "在“学习 → 词句本”搜索框右侧的导出按钮里选择 CSV、Markdown 或 Anki TSV，导出到“文件”或其他 App。", systemImage: "square.and.arrow.up", tint: JerreaderTheme.jade)
             GuideItem(title: "书籍管理与统计", detail: "书架上的“继续阅读”卡片一点即可回到上次打开的书；“阅读统计”汇总累计阅读时长、已开始的书和平均进度。每本书的更多菜单可更换封面，修改书名、作者、语言、系列、文件夹和标签。顶部批量整理可一次处理多本书，文件夹卡片可快速筛选。", systemImage: "chart.bar.doc.horizontal", tint: SettingsTint.backup)
             GuideItem(title: "离线能力", detail: "阅读、书架与已缓存的查询结果可离线使用；新翻译是否离线取决于所选服务和语言包。", systemImage: "wifi.slash", tint: SettingsTint.guide)
         } header: {

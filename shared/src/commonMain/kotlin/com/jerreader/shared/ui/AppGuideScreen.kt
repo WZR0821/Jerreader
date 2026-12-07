@@ -218,8 +218,13 @@ private fun FeatureSection(modifier: Modifier = Modifier) {
             JerreaderIcon.TRANSLATION_BUBBLE_FILLED, GuideTint.translation
         )
         GuideItem(
-            "查词与生词本",
-            "“学习”栏包含翻译、生词本、练习与工具和历史四部分；词典查询合并在翻译的“词语”模式里，译出一个词的同时会补充词典形、读音、词性和释义。阅读时长按一个词，从菜单选“查词”也可直接加入生词本。",
+            "学习页的四个页签",
+            "“学习”分今天、词句本、练习、翻译四页，打开先到“今天”。今天：一个“开始复习”按钮，环形进度是今天已复习 ÷（已复习＋到期＋今天还能新学的），下面列出在读的书和漫画，可“继续读”或“练这本”，也能看到最近收下的词。词句本：分词语、句子与台词、语法三段，顶部的书架条点一本书就只看那本书；词语按新词、学习中、熟悉、已掌握分组，右侧筛选里有已忽略、最近查过（原来的“历史”）和拟声词；每个词记着它在哪几本书里出现过，详情里可标为已掌握、忽略，也能左滑删掉识错的出处。练习：词语复习、句子与台词复习（范围可选全部或某本书）、原句挖空、阅读成长报告和困惑地图。翻译：独立翻译页，用法不变。复习卡的正面是你读到那个词的原句或漫画那一格，翻面后点“回到原文”回到书里，漫画会翻到那一页并框出那个气泡。",
+            JerreaderIcon.DICTIONARY, GuideTint.learning
+        )
+        GuideItem(
+            "词典与生词本",
+            "“学习 → 翻译”的词语模式已合并词典功能。翻译日语或英语词语后，会继续显示词典形、读音、词性、释义和例句，自动记入历史，并可直接收藏到生词本。阅读正文中长按完整词语，翻译后也可直接加入。",
             JerreaderIcon.DICTIONARY, GuideTint.learning
         )
         GuideItem(
@@ -237,7 +242,7 @@ private fun FeatureSection(modifier: Modifier = Modifier) {
             "译文浮窗“更多 → AI 解读”打开解读面板，先回答“读懂这段”，也可切换“语境词义”“省略与指代”“日语语法”，分析句意、关键词在此处的含义、省略的主语与指代，以及句子主干、助词和活用等语法点；需要先设置 AI 大模型或 AI 代理。",
             JerreaderIcon.SEARCH, GuideTint.models
         )
-        GuideItem("学习内容导出", "在“学习”页选择 CSV、Markdown 或 Anki TSV，分享导出到其他应用。", JerreaderIcon.SHARE, GuideTint.learning)
+        GuideItem("学习内容导出", "在“学习 → 词句本”页的导出按钮里选择 CSV、Markdown 或 Anki TSV，分享导出到其他应用。", JerreaderIcon.SHARE, GuideTint.learning)
         GuideItem(
             "书籍管理与统计",
             "书架上的“继续阅读”卡片一点即可回到上次打开的书；“阅读统计”汇总累计阅读时长、已开始的书和平均进度。每本书的更多菜单可更换封面，修改书名、作者、语言、系列、文件夹和标签。顶部批量整理可一次处理多本书，文件夹卡片可快速筛选。",

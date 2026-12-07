@@ -5,9 +5,17 @@ import SwiftData
 @MainActor
 final class TranslationFavoriteStore {
     private let modelContext: ModelContext
+    private let media: LearningMediaStore
 
-    init(modelContext: ModelContext) {
+    init(modelContext: ModelContext, media: LearningMediaStore = .shared) {
         self.modelContext = modelContext
+        self.media = media
+    }
+
+    /// The comic balloon a favorite sentence was saved from (2.7.0 §2.3).
+    struct ComicPlace: Equatable, Sendable {
+        var pageIndex: Int
+        var regionJSON: String?
     }
 
     func isFavorite(
@@ -31,7 +39,8 @@ final class TranslationFavoriteStore {
         bookID: UUID,
         bookTitle: String,
         locatorJSON: String?,
-        result: TranslationResult
+        result: TranslationResult,
+        comic: ComicPlace? = nil
     ) throws -> Bool {
         let key = Self.favoriteKey(
             bookID: bookID,
@@ -47,10 +56,14 @@ final class TranslationFavoriteStore {
                 record.providerIdentifier = result.providerIdentifier
                 record.bookTitle = bookTitle
                 record.locatorJSON = locatorJSON
+                if let comic {
+                    record.sourceKindRawValue = LearningSourceKind.comic.rawValue
+                    record.pageIndex = comic.pageIndex
+                    record.regionJSON = comic.regionJSON ?? record.regionJSON
+                }
                 record.updatedAt = Date()
             } else {
-                modelContext.insert(
-                    TranslationFavoriteRecord(
+                let created = TranslationFavoriteRecord(
                         favoriteKey: key,
                         sourceText: result.sourceText,
                         translatedText: result.translatedText,
@@ -60,15 +73,53 @@ final class TranslationFavoriteStore {
                         bookID: bookID,
                         bookTitle: bookTitle,
                         locatorJSON: locatorJSON
-                    )
                 )
+                if let comic {
+                    created.sourceKindRawValue = LearningSourceKind.comic.rawValue
+                    created.pageIndex = comic.pageIndex
+                    created.regionJSON = comic.regionJSON
+                }
+                modelContext.insert(created)
             }
         } else if let record = record(for: key) {
+            let crop = record.cropFileName
             modelContext.delete(record)
+            try modelContext.save()
+            if let crop { WordEncounterStore.releaseCrops([crop], media: media, in: modelContext) }
+            return isFavorite
         }
 
         try modelContext.save()
         return isFavorite
+    }
+
+    /// Removes a favorite sentence and its crop.
+    func delete(_ record: TranslationFavoriteRecord) throws {
+        let crop = record.cropFileName
+        modelContext.delete(record)
+        try modelContext.save()
+        if let crop { WordEncounterStore.releaseCrops([crop], media: media, in: modelContext) }
+    }
+
+    /// Gives a comic favorite saved without a crop its crop, made in the
+    /// background (2.7.0 §2.4). Failing only logs: the favorite is saved.
+    func attachCrop(_ jpeg: Data, bookID: UUID, result: TranslationResult) {
+        let key = Self.favoriteKey(
+            bookID: bookID,
+            sourceText: result.sourceText,
+            sourceLanguage: result.sourceLanguage,
+            targetLanguage: result.targetLanguage
+        )
+        guard let record = record(for: key), record.cropFileName == nil,
+              let name = try? media.write(jpeg)
+        else { return }
+        record.cropFileName = name
+        do {
+            try modelContext.save()
+        } catch {
+            modelContext.rollback()
+            media.delete(name)
+        }
     }
 
     nonisolated static func favoriteKey(

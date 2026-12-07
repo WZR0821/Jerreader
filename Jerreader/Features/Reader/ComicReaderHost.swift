@@ -2267,6 +2267,27 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         }
     }
 
+    /// 回到原文 (2.7.0): outlines a balloon of the page now on screen for
+    /// about a second, once the page has been drawn (it may still be loading
+    /// when the reader has only just opened).
+    func flashLearningRegion(_ unitRegion: CGRect) {
+        flashTask?.cancel()
+        let page = currentIndex
+        flashTask = Task { [weak self] in
+            for _ in 0 ..< 30 {
+                try? await Task.sleep(for: .milliseconds(100))
+                guard !Task.isCancelled, let self else { return }
+                if let pageView = self.pageView(for: page), pageView.image != nil {
+                    pageView.overlay.selection = unitRegion
+                    try? await Task.sleep(for: .milliseconds(1_000))
+                    guard !Task.isCancelled else { return }
+                    pageView.overlay.selection = nil
+                    return
+                }
+            }
+        }
+    }
+
     private func showActivity(_ message: String) {
         noticeTask?.cancel()
         activeNotice = message
@@ -2365,6 +2386,28 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
     /// The reading on the card, for the card's own row.
     var presentedText: String? {
         presented?.block.text
+    }
+
+    /// Where the card's block is on its page, for the learning records (2.7.0).
+    var presentedLearningPlace: ComicLearningPlace? {
+        presented.map { ComicLearningPlace(pageIndex: $0.page, bounds: $0.block.bounds) }
+    }
+
+    /// The crop of a block's place for the learning records (2.7.0 §2.4): cut
+    /// from the page's original image, never the erased one, off the main
+    /// thread. Nil when the page cannot be read.
+    func learningCropJPEG(for place: ComicLearningPlace) async -> Data? {
+        let loaded: UIImage?
+        if let cached = images[place.pageIndex] {
+            loaded = cached
+        } else {
+            loaded = await pageImage(place.pageIndex)
+        }
+        guard let cgImage = loaded?.cgImage else { return nil }
+        let bounds = place.bounds
+        return await Task.detached(priority: .utility) {
+            LearningMediaStore.cropJPEG(from: cgImage, blockBounds: bounds)
+        }.value
     }
 
     var presentedIsSoundEffect: Bool {

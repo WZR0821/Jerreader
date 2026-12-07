@@ -1510,7 +1510,8 @@ enum MangaTextLocator {
         _ analysis: MangaPageAnalysis,
         ids: [Int32],
         detectsFurigana: Bool,
-        allowsVertical: Bool = true
+        allowsVertical: Bool = true,
+        forcesVertical: Bool = false
     ) -> MangaGlyphLayout {
         let all = ids.map { ($0, analysis.inkBlobs[Int($0)]) }
         let sized = all.filter { $0.1.area >= 4 }
@@ -1525,7 +1526,10 @@ enum MangaTextLocator {
         let isVertical: Bool
         if !allowsVertical {
             isVertical = false
-        } else if large.count <= 1 {
+        } else if forcesVertical || large.count <= 1 {
+            // 2.7.0: a scanned PDF page already judged vertical as a whole
+            // (`PDFVerticalColumnReader`) takes its columns and furigana
+            // by the rules below without judging the direction again.
             isVertical = true
         } else {
             let minX = large.map(\.1.minX).min() ?? 0

@@ -158,43 +158,76 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Matches the iOS learning hub: manual lookup is no longer its own tab, it is
- * the word mode of the translate page, so one entry point both translates a
- * term and shows its dictionary entry.
+ * The iOS learning hub's four pages (2.7.0): 今天｜词句本｜练习｜翻译. Manual lookup is no longer its
+ * own tab, it is the word mode of the translate page, so one entry point both translates a term and
+ * shows its dictionary entry. The old 历史 page is a filter of 词句本.
  */
 private enum class LearningTab(val title: String) {
-    TRANSLATE("翻译"),
-    VOCABULARY("生词本"),
-    PRACTICE("练习与工具"),
-    HISTORY("历史")
-}
-
-/** [menuTitle] and [icon] are the iOS export menu's (`tablecells` and `rectangle.stack` have no Android glyph). */
-private enum class LearningExportFormat(
-    val title: String,
-    val mimeType: String,
-    val menuTitle: String,
-    val icon: JerreaderIcon
-) {
-    CSV("CSV", "text/csv", "CSV 表格", JerreaderIcon.GRID),
-    MARKDOWN("Markdown", "text/markdown", "Markdown 笔记", JerreaderIcon.DOC_PLAIN),
-    ANKI_TSV("Anki TSV", "text/tab-separated-values", "Anki 制卡文件", JerreaderIcon.REVIEW)
+    TODAY("今天"),
+    NOTEBOOK("词句本"),
+    PRACTICE("练习"),
+    TRANSLATE("翻译")
 }
 
 /** iOS stops the section bar's type at xLarge, so the bar stays 72 tall. */
 private const val LEARNING_BAR_FONT_SCALE_CAP = 1.15f
 
+/**
+ * The learning hub (2.7.0): 今天｜词句本｜练习｜翻译.
+ *
+ * [initialSection] "translate" opens 翻译, anything else 今天. [initialWordKey] (the reader's 上次见)
+ * opens 词句本 with that word's detail; that detail has no 回到原文, as the reader is already
+ * open under it. [onGoLibrary] is 今天's 去书架.
+ */
 @Composable
-fun LearningScreen(graph: AppGraph, initialSection: String = "practice", bottomBar: @Composable () -> Unit) {
+fun LearningScreen(
+    graph: AppGraph,
+    initialSection: String = "practice",
+    initialWordKey: String? = null,
+    onGoLibrary: () -> Unit = {},
+    bottomBar: @Composable () -> Unit
+) {
     val sectionStates = rememberSaveableStateHolder()
     var studyTool by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedSentence by rememberSaveable { mutableStateOf<String?>(null) }
-    var selectedWordKey by rememberSaveable { mutableStateOf<String?>(null) }
-    val toolTitles = linkedMapOf("review" to "生词复习", "sentences" to "原句练习卡", "grammar" to "语法知识库", "growth" to "阅读成长报告")
-    var tab by rememberSaveable { mutableStateOf(if (initialSection == "translate") LearningTab.TRANSLATE else LearningTab.PRACTICE) }
-    BackHandler(enabled = studyTool != null || selectedWordKey != null) {
-        if (selectedWordKey != null) selectedWordKey = null
-        else if (studyTool == "sentences" && selectedSentence != null) selectedSentence = null else studyTool = null
+    var selectedWordKey by rememberSaveable { mutableStateOf(initialWordKey) }
+    var detailFromReader by rememberSaveable { mutableStateOf(initialWordKey != null) }
+    // The review screen being shown, as the pieces of its request (all null: none).
+    var reviewMode by rememberSaveable { mutableStateOf<String?>(null) }
+    var reviewBookId by rememberSaveable { mutableStateOf<String?>(null) }
+    var reviewBookTitle by rememberSaveable { mutableStateOf<String?>(null) }
+    var reviewIntro by rememberSaveable { mutableStateOf(false) }
+    val toolTitles = linkedMapOf("cloze" to "原句挖空", "growth" to "阅读成长报告")
+    var tab by rememberSaveable {
+        mutableStateOf(
+            when {
+                initialWordKey != null -> LearningTab.NOTEBOOK
+                initialSection == "translate" -> LearningTab.TRANSLATE
+                else -> LearningTab.TODAY
+            }
+        )
+    }
+    fun openWord(key: String) {
+        selectedWordKey = key
+        detailFromReader = false
+    }
+    fun closeWord() {
+        selectedWordKey = null
+        detailFromReader = false
+    }
+    fun openReview(mode: ReviewMode, bookId: String?, bookTitle: String?, showsIntro: Boolean) {
+        reviewMode = mode.name
+        reviewBookId = bookId
+        reviewBookTitle = bookTitle
+        reviewIntro = showsIntro
+    }
+    BackHandler(enabled = studyTool != null || selectedWordKey != null || reviewMode != null) {
+        when {
+            selectedWordKey != null -> closeWord()
+            reviewMode != null -> reviewMode = null
+            studyTool == "cloze" && selectedSentence != null -> selectedSentence = null
+            else -> studyTool = null
+        }
     }
     val words by remember(graph) { graph.learningRecords.observeWords() }
         .collectAsStateWithLifecycle(initialValue = emptyList())
@@ -208,25 +241,33 @@ fun LearningScreen(graph: AppGraph, initialSection: String = "practice", bottomB
             )
         }
     }
-    // The 今日练习 ring reads the same schedules the review page does.
-    val reviewInputs = remember(words) {
-        words.filter(WordLookupEntity::isFavorite).map { it.lookupKey to it.reviewJson }
+    // 练习's two review rows say what is due; only worked out while that page is the one shown.
+    val reviewCounts by produceState<LearningRecordRepository.ReviewCounts?>(null, words, translationFavorites, tab) {
+        if (tab == LearningTab.PRACTICE) {
+            value = withContext(Dispatchers.Default) { graph.learningRecords.reviewCounts() }
+        }
     }
-    val context = LocalContext.current
-    val exportScope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
+    val shownWordKey = selectedWordKey
+    val shownReviewMode = reviewMode
     Scaffold(
         // The hub and its tools sit on the canvas, as on iOS.
         modifier = Modifier.jerreaderCanvasBackground(),
         containerColor = Color.Transparent,
         topBar = {
-            if (selectedWordKey != null) {
-                JerreaderNavigationBar("词条详情", "学习", { selectedWordKey = null })
+            if (shownWordKey != null) {
+                JerreaderNavigationBar("词条详情", "学习", { closeWord() })
+            } else if (shownReviewMode != null) {
+                JerreaderNavigationBar(
+                    title = reviewScreenTitle(shownReviewMode, reviewBookTitle),
+                    backTitle = "学习",
+                    onBack = { reviewMode = null }
+                )
             } else if (studyTool != null) {
                 JerreaderNavigationBar(
-                    title = if (studyTool == "sentences" && selectedSentence != null) "原句自测" else toolTitles[studyTool].orEmpty(),
-                    backTitle = if (studyTool == "sentences" && selectedSentence != null) "原句练习卡" else "学习",
-                    onBack = { if (studyTool == "sentences" && selectedSentence != null) selectedSentence = null else studyTool = null })
+                    title = if (studyTool == "cloze" && selectedSentence != null) "原句自测" else toolTitles[studyTool].orEmpty(),
+                    backTitle = if (studyTool == "cloze" && selectedSentence != null) "原句挖空" else "学习",
+                    onBack = { if (studyTool == "cloze" && selectedSentence != null) selectedSentence = null else studyTool = null })
             } else Box(Modifier.fillMaxWidth().statusBarsPadding().height(44.dp).padding(horizontal = 20.dp)) {
                 val barSize = with(LocalDensity.current) { 17.dp.toSp() }
                 Text("学习", fontSize = barSize, fontWeight = FontWeight.SemiBold,
@@ -235,20 +276,38 @@ fun LearningScreen(graph: AppGraph, initialSection: String = "practice", bottomB
         },
         bottomBar = bottomBar
     ) { padding ->
-        if (selectedWordKey != null) {
+        if (shownWordKey != null) {
             Box(Modifier.fillMaxSize().padding(padding)) {
-                val selected = words.firstOrNull { it.lookupKey == selectedWordKey }
-                if (selected != null) WordRecordDetailScreen(selected, graph.learningRecords) { favorite ->
-                    graph.learningRecords.setWordFavorite(selected.lookupKey, favorite)
-                    if (!favorite && !selected.isInHistory) selectedWordKey = null
-                } else Text("词条已不可用，请返回学习列表。", Modifier.padding(20.dp))
+                val selected = words.firstOrNull { it.lookupKey == shownWordKey }
+                if (selected != null) WordRecordDetailScreen(
+                    record = selected,
+                    repository = graph.learningRecords,
+                    graph = graph,
+                    showOpenSource = !detailFromReader,
+                    onFavorite = { favorite ->
+                        graph.learningRecords.setWordFavorite(selected.lookupKey, favorite)
+                        if (!favorite && !selected.isInHistory) closeWord()
+                    }
+                ) else Text("词条已不可用，请返回学习列表。", Modifier.padding(20.dp))
+            }
+        } else if (shownReviewMode != null) {
+            Box(Modifier.fillMaxSize().padding(padding)) {
+                val mode = ReviewMode.entries.firstOrNull { it.name == shownReviewMode } ?: ReviewMode.MIXED
+                // A new request (another book, another scope) starts a fresh session.
+                androidx.compose.runtime.key(shownReviewMode, reviewBookId, reviewIntro) {
+                    ReviewSessionScreen(
+                        graph = graph,
+                        mode = mode,
+                        bookId = reviewBookId,
+                        bookTitle = reviewBookTitle,
+                        showsIntro = reviewIntro
+                    )
+                }
             }
         } else if (studyTool != null) {
             Box(Modifier.fillMaxSize().padding(padding)) {
                 when (studyTool) {
-                    "review" -> WordReviewScreen(words, graph.learningRecords, graph.speechService)
-                    "sentences" -> SentencePracticeScreen(translationFavorites, graph.learningRecords, selectedSentence) { selectedSentence = it }
-                    "grammar" -> GrammarNotebookScreen(graph)
+                    "cloze" -> SentencePracticeScreen(translationFavorites, graph.learningRecords, selectedSentence) { selectedSentence = it }
                     "growth" -> ReadingGrowthScreen(graph)
                 }
             }
@@ -291,12 +350,32 @@ fun LearningScreen(graph: AppGraph, initialSection: String = "practice", bottomB
                 ) { section ->
                     sectionStates.SaveableStateProvider(section.name) {
                         when (section) {
+                            LearningTab.TODAY -> LearningTodayScreen(
+                                graph = graph,
+                                onStartReview = { bookId, bookTitle -> openReview(ReviewMode.MIXED, bookId, bookTitle, false) },
+                                onOpenWord = { openWord(it) },
+                                onOpenNotebook = {
+                                    focusManager.clearFocus()
+                                    tab = LearningTab.NOTEBOOK
+                                },
+                                onGoLibrary = onGoLibrary
+                            )
+                            LearningTab.NOTEBOOK -> LearningNotebookScreen(
+                                graph = graph,
+                                onOpenWord = { openWord(it) },
+                                onStartReview = { bookId, bookTitle -> openReview(ReviewMode.MIXED, bookId, bookTitle, false) }
+                            )
                             LearningTab.PRACTICE -> LearningPracticeScreen(
-                                wordCount = words.count { it.isFavorite },
-                                sentenceCount = translationFavorites.size,
+                                counts = reviewCounts,
                                 confusion = confusion,
-                                reviewInputs = reviewInputs,
-                                onOpen = { studyTool = it }
+                                onOpen = { tool ->
+                                    when (tool) {
+                                        LearningPracticeTool.REVIEW_WORDS -> openReview(ReviewMode.WORDS, null, null, true)
+                                        LearningPracticeTool.REVIEW_SENTENCES -> openReview(ReviewMode.SENTENCES, null, null, true)
+                                        LearningPracticeTool.CLOZE -> studyTool = "cloze"
+                                        LearningPracticeTool.GROWTH -> studyTool = "growth"
+                                    }
+                                }
                             )
                             LearningTab.TRANSLATE -> {
                                 // As on iOS: the hint shows whenever the active AI
@@ -307,77 +386,21 @@ fun LearningScreen(graph: AppGraph, initialSection: String = "practice", bottomB
                                     showsChatGPTPlanIndicator = aiProviders.active.kind.usesAccountSignIn
                                 )
                             }
-                            LearningTab.VOCABULARY -> VocabularySection(
-                                words = words.filter(WordLookupEntity::isFavorite),
-                                translations = translationFavorites,
-                                onOpenWord = { selectedWordKey = it.lookupKey },
-                                onToggleWord = { key, favorite ->
-                                    graph.applicationScope.launch {
-                                        graph.learningRecords.setWordFavorite(key, favorite)
-                                    }
-                                },
-                                onDeleteTranslation = { key ->
-                                    graph.applicationScope.launch {
-                                        graph.learningRecords.deleteTranslationFavorite(key)
-                                    }
-                                },
-                                onExport = { format ->
-                                    val text = buildLearningExport(words, translationFavorites, format)
-                                    exportScope.launch {
-                                        val file = withContext(Dispatchers.IO) {
-                                            val extension = when (format) {
-                                                LearningExportFormat.CSV -> "csv"
-                                                LearningExportFormat.MARKDOWN -> "md"
-                                                LearningExportFormat.ANKI_TSV -> "tsv"
-                                            }
-                                            File(
-                                                context.cacheDir,
-                                                "jerreader-learning-${System.currentTimeMillis()}.$extension"
-                                            ).apply { writeText(text, Charsets.UTF_8) }
-                                        }
-                                        val uri = FileProvider.getUriForFile(
-                                            context,
-                                            "${context.packageName}.fileprovider",
-                                            file
-                                        )
-                                        withContext(Dispatchers.Main.immediate) {
-                                            context.startActivity(
-                                                Intent.createChooser(
-                                                    Intent(Intent.ACTION_SEND)
-                                                        .setType(format.mimeType)
-                                                        .putExtra(
-                                                            Intent.EXTRA_SUBJECT,
-                                                            "Jerreader 学习导出·${format.title}"
-                                                        )
-                                                        .putExtra(Intent.EXTRA_STREAM, uri)
-                                                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
-                                                    "导出学习记录"
-                                                )
-                                            )
-                                        }
-                                    }
-                                }
-                            )
-                            LearningTab.HISTORY -> HistorySection(
-                                records = words.filter(WordLookupEntity::isInHistory),
-                                onOpenWord = { selectedWordKey = it.lookupKey },
-                                onFavorite = { key, favorite ->
-                                    graph.applicationScope.launch {
-                                        graph.learningRecords.setWordFavorite(key, favorite)
-                                    }
-                                },
-                                onDelete = { key ->
-                                    graph.applicationScope.launch { graph.learningRecords.removeFromHistory(key) }
-                                },
-                                onClear = {
-                                    graph.applicationScope.launch { graph.learningRecords.clearHistory() }
-                                }
-                            )
                         }
                     }
                 }
             }
         }
+    }
+}
+
+/** The navigation bar title of a review screen: 复习, 词语复习, 句子与台词复习, or 练这本 for one book. */
+private fun reviewScreenTitle(modeName: String, bookTitle: String?): String {
+    if (bookTitle != null) return "练这本"
+    return when (ReviewMode.entries.firstOrNull { it.name == modeName } ?: ReviewMode.MIXED) {
+        ReviewMode.MIXED -> "复习"
+        ReviewMode.WORDS -> "词语复习"
+        ReviewMode.SENTENCES -> "句子与台词复习"
     }
 }
 
@@ -398,10 +421,10 @@ private fun LearningSectionBar(
         Box(modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             JerreaderPillPicker(
                 options = listOf(
-                    JerreaderPillOption(LearningTab.TRANSLATE, LearningTab.TRANSLATE.title, JerreaderIcon.SPEECH_BUBBLE),
-                    JerreaderPillOption(LearningTab.VOCABULARY, LearningTab.VOCABULARY.title, JerreaderIcon.BOOKMARK_FILLED),
+                    JerreaderPillOption(LearningTab.TODAY, LearningTab.TODAY.title, JerreaderIcon.CHECKLIST),
+                    JerreaderPillOption(LearningTab.NOTEBOOK, LearningTab.NOTEBOOK.title, JerreaderIcon.BOOKMARK_FILLED),
                     JerreaderPillOption(LearningTab.PRACTICE, LearningTab.PRACTICE.title, JerreaderIcon.REVIEW),
-                    JerreaderPillOption(LearningTab.HISTORY, LearningTab.HISTORY.title, JerreaderIcon.CLOCK)
+                    JerreaderPillOption(LearningTab.TRANSLATE, LearningTab.TRANSLATE.title, JerreaderIcon.SPEECH_BUBBLE)
                 ),
                 selected = selected,
                 onSelect = onSelect,
@@ -1230,542 +1253,6 @@ private fun sourceChoiceName(choice: TranslationSourceChoice): String = when (ch
     // iOS names it like the target menu does (TranslationSourceLanguageChoice.title).
     TranslationSourceChoice.CHINESE_SIMPLIFIED -> "简体中文"
 }
-
-/**
- * iOS `WordRecordRow` in a list card, with the list's disclosure chevron. On
- * Android the row's swipe actions are a long-press menu.
- */
-@Composable
-private fun LearningWordCollectionCard(
-    record: WordLookupEntity,
-    now: Long,
-    onOpen: () -> Unit,
-    onFavorite: () -> Unit,
-    modifier: Modifier = Modifier,
-    onDelete: (() -> Unit)? = null,
-    dotTint: Color? = null
-) {
-    var menuOpen by remember(record.lookupKey) { mutableStateOf(false) }
-    Box(modifier) {
-        JerreaderRecordCard(onClick = onOpen, onLongClick = { menuOpen = true }) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                JerreaderWordRecordRow(
-                    surfaceForm = record.surfaceForm,
-                    lemma = record.lemma,
-                    reading = record.reading,
-                    definitions = record.definitionsText.split(LearningRecordRepository.DEFINITION_SEPARATOR).joinToString("；"),
-                    languageName = languageTagName(record.language),
-                    partOfSpeech = record.partOfSpeech,
-                    trailingNote = JerreaderRelativeTime.format(record.lastLookedUpAtEpochMillis, now),
-                    modifier = Modifier.weight(1f),
-                    isFavorite = record.isFavorite,
-                    dotTint = dotTint
-                )
-                JerreaderGlyph(JerreaderIcon.CHEVRON_FORWARD, MaterialTheme.colorScheme.plainTertiary, Modifier.size(13.dp))
-            }
-        }
-        LearningMenu(expanded = menuOpen, onDismiss = { menuOpen = false }) {
-            LearningMenuItem(if (record.isFavorite) "取消收藏" else "收藏") {
-                menuOpen = false
-                onFavorite()
-            }
-            if (onDelete != null) {
-                LearningMenuItem("删除查词记录", destructive = true) {
-                    menuOpen = false
-                    onDelete()
-                }
-            }
-        }
-    }
-}
-
-/** 生词本: the list, 收藏还是空的 and 没有匹配内容 cross-fade as on iOS. */
-private enum class LearningListState { RESULTS, EMPTY, NO_RESULTS }
-
-@Composable
-private fun VocabularySection(
-    words: List<WordLookupEntity>,
-    translations: List<TranslationFavoriteEntity>,
-    onOpenWord: (WordLookupEntity) -> Unit,
-    onToggleWord: (String, Boolean) -> Unit,
-    onDeleteTranslation: (String) -> Unit,
-    onExport: (LearningExportFormat) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    var search by rememberSaveable { mutableStateOf("") }
-    val term = search.trim()
-    val visibleWords = remember(words, term) { if (term.isEmpty()) words else words.filter { record ->
-        record.surfaceForm.contains(term, ignoreCase = true) ||
-            record.lemma?.contains(term, ignoreCase = true) == true ||
-            record.reading?.contains(term, ignoreCase = true) == true ||
-            record.definitionsText.contains(term, ignoreCase = true)
-    } }
-    val visibleTranslations = remember(translations, term) { if (term.isEmpty()) translations else translations.filter { record ->
-        record.sourceText.contains(term, ignoreCase = true) ||
-            record.translatedText.contains(term, ignoreCase = true) ||
-            record.bookTitle?.contains(term, ignoreCase = true) == true
-    } }
-    val now = rememberNowMillis()
-    val stagger = rememberLearningStaggerWindow()
-    var exportMenuOpen by remember { mutableStateOf(false) }
-    val state = when {
-        visibleWords.isNotEmpty() || visibleTranslations.isNotEmpty() -> LearningListState.RESULTS
-        term.isEmpty() -> LearningListState.EMPTY
-        else -> LearningListState.NO_RESULTS
-    }
-    LearningCollectionTypography {
-    Column(modifier.fillMaxSize()) {
-        JerreaderCollectionControls {
-            JerreaderSearchField(
-                value = search,
-                onValueChange = { search = it },
-                placeholder = "搜索词语、原文或译文",
-                modifier = Modifier.weight(1f)
-            )
-            JerreaderCountBadge(count = words.size + translations.size, noun = "收藏")
-            Box {
-                JerreaderToolbarIconButton(
-                    icon = JerreaderIcon.SHARE,
-                    label = "导出生词与译文收藏",
-                    enabled = words.isNotEmpty() || translations.isNotEmpty(),
-                    onClick = { exportMenuOpen = true }
-                )
-                LearningMenu(expanded = exportMenuOpen, onDismiss = { exportMenuOpen = false }) {
-                    LearningExportFormat.entries.forEach { format ->
-                        LearningMenuItem(format.menuTitle, icon = format.icon) {
-                            exportMenuOpen = false
-                            onExport(format)
-                        }
-                    }
-                }
-            }
-        }
-        AnimatedContent(
-            targetState = state,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            transitionSpec = { learningStateTransition() },
-            label = "vocabulary-state"
-        ) { shown ->
-            when (shown) {
-                LearningListState.EMPTY -> LearningEmptyList(
-                    title = "收藏还是空的",
-                    message = "在翻译的词语模式收藏词典结果，或在阅读中的译文浮窗“更多”里收藏译文，内容就会出现在这里。",
-                    icon = JerreaderIcon.BOOKMARK_OUTLINE
-                )
-                LearningListState.NO_RESULTS -> LearningEmptyList(
-                    title = "没有匹配内容",
-                    message = "请尝试搜索其他词语、原文、译文或书名。",
-                    icon = JerreaderIcon.SEARCH
-                )
-                LearningListState.RESULTS -> LearningRecordList {
-                    if (visibleWords.isNotEmpty()) {
-                        item(key = "heading:words", contentType = "heading") {
-                            JerreaderLearningListHeading(
-                                title = "收藏词语",
-                                detail = "词条收藏保存在本机，清空查词历史不会删除它们。"
-                            )
-                        }
-                        itemsIndexed(
-                            visibleWords,
-                            key = { _, record -> "word:${record.lookupKey}" },
-                            contentType = { _, _ -> "word" }
-                        ) { index, record ->
-                            LearningWordCollectionCard(
-                                record = record,
-                                now = now,
-                                onOpen = { onOpenWord(record) },
-                                onFavorite = { onToggleWord(record.lookupKey, false) },
-                                modifier = Modifier.learningStagger(index, stagger)
-                            )
-                        }
-                    }
-                    if (visibleTranslations.isNotEmpty()) {
-                        item(key = "heading:translations", contentType = "heading") {
-                            JerreaderLearningListHeading(
-                                title = "收藏译文",
-                                detail = "阅读中在译文浮窗左上角“更多”里点“收藏译文”即可保存。"
-                            )
-                        }
-                        // The translations continue the words' stagger.
-                        val offset = min(visibleWords.size, LEARNING_STAGGER_ROWS)
-                        itemsIndexed(
-                            visibleTranslations,
-                            key = { _, favorite -> "translation:${favorite.favoriteKey}" },
-                            contentType = { _, _ -> "translation" }
-                        ) { index, favorite ->
-                            var menuOpen by remember(favorite.favoriteKey) { mutableStateOf(false) }
-                            Box(Modifier.learningStagger(index + offset, stagger)) {
-                                JerreaderRecordCard(onLongClick = { menuOpen = true }) {
-                                    JerreaderTranslationFavoriteRow(
-                                        languagePair = "${languageTagName(favorite.sourceLanguage)} → ${languageTagName(favorite.targetLanguage)}",
-                                        translatedText = favorite.translatedText,
-                                        sourceText = favorite.sourceText,
-                                        bookTitle = favorite.bookTitle,
-                                        trailingNote = java.text.SimpleDateFormat("M月d日", java.util.Locale.SIMPLIFIED_CHINESE)
-                                            .format(java.util.Date(favorite.updatedAtEpochMillis))
-                                    )
-                                }
-                                LearningMenu(expanded = menuOpen, onDismiss = { menuOpen = false }) {
-                                    LearningMenuItem("取消收藏", destructive = true) {
-                                        menuOpen = false
-                                        onDeleteTranslation(favorite.favoriteKey)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    }
-}
-
-/** The list and the empty states cross-fade, the new one settling from 99% at its top. */
-private fun learningStateTransition(): ContentTransform {
-    val origin = TransformOrigin(0.5f, 0f)
-    return ContentTransform(
-        fadeIn(JerreaderLearningMotion.stateChange()) +
-            scaleIn(JerreaderLearningMotion.stateChange(), initialScale = 0.99f, transformOrigin = origin),
-        fadeOut(JerreaderLearningMotion.stateChange()) +
-            scaleOut(JerreaderLearningMotion.stateChange(), targetScale = 0.99f, transformOrigin = origin),
-        0f,
-        SizeTransform(clip = false)
-    )
-}
-
-/** The iOS plain list of record cards: top content margin 8, at most 960 wide. */
-@Composable
-private fun LearningRecordList(modifier: Modifier = Modifier, content: LazyListScope.() -> Unit) {
-    Box(modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        LazyColumn(
-            modifier = Modifier.widthIn(max = 960.dp).fillMaxSize(),
-            contentPadding = PaddingValues(top = 8.dp),
-            content = content
-        )
-    }
-}
-
-/** An empty state centred in the room left under the controls; it scrolls when large text needs more. */
-@Composable
-private fun LearningEmptyList(title: String, message: String, icon: JerreaderIcon, modifier: Modifier = Modifier) {
-    BoxWithConstraints(modifier.fillMaxSize()) {
-        val least = if (constraints.hasBoundedHeight) maxHeight else 0.dp
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .heightIn(min = least),
-            contentAlignment = Alignment.Center
-        ) {
-            JerreaderEmptyState(title = title, message = message, icon = icon)
-        }
-    }
-}
-
-/**
- * The learning lists' menus, drawn like the translator's: raised paper with a
- * hairline and no Material shadow.
- */
-@Composable
-private fun LearningMenu(
-    expanded: Boolean,
-    onDismiss: () -> Unit,
-    modifier: Modifier = Modifier,
-    content: @Composable ColumnScope.() -> Unit
-) {
-    val palette = jerreaderPalette
-    DropdownMenu(
-        expanded = expanded,
-        onDismissRequest = onDismiss,
-        modifier = modifier,
-        shape = RoundedCornerShape(JerreaderRadius.control),
-        containerColor = palette.raisedPaper,
-        tonalElevation = 0.dp,
-        shadowElevation = 0.dp,
-        border = BorderStroke(0.75.dp, palette.line),
-        content = content
-    )
-}
-
-/** One menu entry in body text; destructive ones are vermilion, as iOS draws them. */
-@Composable
-private fun LearningMenuItem(
-    title: String,
-    modifier: Modifier = Modifier,
-    icon: JerreaderIcon? = null,
-    destructive: Boolean = false,
-    onClick: () -> Unit
-) {
-    val palette = jerreaderPalette
-    val tint = if (destructive) palette.vermilion else MaterialTheme.colorScheme.onSurface
-    DropdownMenuItem(
-        text = { Text(title, style = JerreaderLearningType.body, color = tint) },
-        onClick = onClick,
-        modifier = modifier,
-        leadingIcon = if (icon != null) {
-            { JerreaderGlyph(icon, tint, Modifier.size(17.dp)) }
-        } else {
-            null
-        }
-    )
-}
-
-/**
- * A clock that only ticks once a minute. The relative-time labels never need
- * finer resolution than that, and recomposing a whole list every frame to
- * redraw "3 分钟前" would be pure waste.
- */
-@Composable
-private fun rememberNowMillis(): Long {
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            kotlinx.coroutines.delay(60_000)
-            now = System.currentTimeMillis()
-        }
-    }
-    return now
-}
-
-private fun buildLearningExport(
-    words: List<WordLookupEntity>,
-    translations: List<TranslationFavoriteEntity>,
-    format: LearningExportFormat
-): String = when (format) {
-    LearningExportFormat.MARKDOWN -> buildString {
-    appendLine("# Jerreader 学习记录")
-    appendLine()
-    appendLine("## 生词")
-    words.filter(WordLookupEntity::isFavorite).forEach { record ->
-        appendLine("- ${record.lemma ?: record.surfaceForm}：${record.definitionsText.replace(LearningRecordRepository.DEFINITION_SEPARATOR, "；")}")
-        record.sentenceContext?.let { appendLine("  - 语境：$it") }
-        record.aiAnalysis?.let { appendLine("  - AI 解析：$it") }
-    }
-    appendLine()
-    appendLine("## 收藏译文")
-    translations.forEach { record ->
-        appendLine("- 原文：${record.sourceText}")
-        appendLine("  - 译文：${record.translatedText}")
-    }
-    }
-    LearningExportFormat.CSV -> buildString {
-        appendLine("type,front,back,reading,context,book")
-        words.filter(WordLookupEntity::isFavorite).forEach { record ->
-            appendLine(
-                listOf(
-                    "word",
-                    record.lemma ?: record.surfaceForm,
-                    record.definitionsText.replace(LearningRecordRepository.DEFINITION_SEPARATOR, "；"),
-                    record.reading.orEmpty(),
-                    record.sentenceContext.orEmpty(),
-                    record.sourceBookTitle.orEmpty()
-                ).joinToString(",", transform = ::csvField)
-            )
-        }
-        translations.forEach { record ->
-            appendLine(
-                listOf("translation", record.sourceText, record.translatedText, "", "", record.bookTitle.orEmpty())
-                    .joinToString(",", transform = ::csvField)
-            )
-        }
-    }
-    LearningExportFormat.ANKI_TSV -> buildString {
-        words.filter(WordLookupEntity::isFavorite).forEach { record ->
-            appendLine(
-                listOf(
-                    record.lemma ?: record.surfaceForm,
-                    record.definitionsText.replace(LearningRecordRepository.DEFINITION_SEPARATOR, "；"),
-                    record.reading.orEmpty(),
-                    "Jerreader 生词"
-                ).joinToString("\t", transform = ::tsvField)
-            )
-        }
-        translations.forEach { record ->
-            appendLine(
-                listOf(record.sourceText, record.translatedText, "", "Jerreader 译文收藏")
-                    .joinToString("\t", transform = ::tsvField)
-            )
-        }
-    }
-}
-
-private fun csvField(value: String): String = "\"${value.replace("\"", "\"\"")}\""
-private fun tsvField(value: String): String = value.replace(Regex("[\\t\\r\\n]+"), " ")
-
-/**
- * iOS `LookupHistoryView`: the newest lookups grouped by day under accent
- * eyebrows, each row with a kind dot (saved, looked up again, looked up once).
- */
-@Composable
-private fun HistorySection(
-    records: List<WordLookupEntity>,
-    onOpenWord: (WordLookupEntity) -> Unit,
-    onFavorite: (String, Boolean) -> Unit,
-    onDelete: (String) -> Unit,
-    onClear: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    var search by rememberSaveable { mutableStateOf("") }
-    val term = search.trim()
-    val visibleRecords = remember(records, term) { if (term.isEmpty()) records else records.filter { record ->
-        record.surfaceForm.contains(term, ignoreCase = true) ||
-            record.lemma?.contains(term, ignoreCase = true) == true ||
-            record.reading?.contains(term, ignoreCase = true) == true ||
-            record.definitionsText.contains(term, ignoreCase = true) ||
-            record.sentenceContext?.contains(term, ignoreCase = true) == true
-    } }
-    val palette = jerreaderPalette
-    val haptics = LocalHapticFeedback.current
-    val now = rememberNowMillis()
-    val stagger = rememberLearningStaggerWindow()
-    val days = remember(visibleRecords, now) { historyDays(visibleRecords, now) }
-    var confirmingClear by remember { mutableStateOf(false) }
-    // iOS `Color.secondary.opacity(0.4)`.
-    val quiet = palette.secondaryText.copy(alpha = palette.secondaryText.alpha * 0.4f)
-    val state = when {
-        visibleRecords.isNotEmpty() -> LearningListState.RESULTS
-        term.isEmpty() -> LearningListState.EMPTY
-        else -> LearningListState.NO_RESULTS
-    }
-    LearningCollectionTypography {
-    Column(modifier.fillMaxSize()) {
-        JerreaderCollectionControls {
-            JerreaderSearchField(
-                value = search,
-                onValueChange = { search = it },
-                placeholder = "搜索查词历史",
-                modifier = Modifier.weight(1f)
-            )
-            JerreaderCountBadge(count = records.size, noun = "记录")
-            JerreaderToolbarIconButton(
-                icon = JerreaderIcon.TRASH,
-                label = "清空查词历史",
-                enabled = records.isNotEmpty(),
-                tint = palette.vermilion,
-                onClick = {
-                    confirmingClear = true
-                    // A warning tick as the question appears, as on iOS.
-                    haptics.performHapticFeedback(HapticFeedbackType.Reject)
-                }
-            )
-        }
-        AnimatedContent(
-            targetState = state,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            transitionSpec = { learningStateTransition() },
-            label = "history-state"
-        ) { shown ->
-            when (shown) {
-                LearningListState.EMPTY -> LearningEmptyList(
-                    title = "还没有查词记录",
-                    message = "在“翻译”的词语模式完成一次词典查询后，结果会自动保存在这里。",
-                    icon = JerreaderIcon.CLOCK
-                )
-                LearningListState.NO_RESULTS -> LearningEmptyList(
-                    title = "没有匹配记录",
-                    message = "请尝试其他词语、读音、释义或上下文。",
-                    icon = JerreaderIcon.SEARCH
-                )
-                LearningListState.RESULTS -> LearningRecordList {
-                    item(key = "heading", contentType = "heading") {
-                        Column(
-                            modifier = Modifier.padding(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 2.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            JerreaderLearningSectionHeading(
-                                title = "最近查询",
-                                detail = "共 ${records.size} 个词条，按最近查询时间排列。"
-                            )
-                            JerreaderLearningLegend(
-                                listOf("已收藏" to palette.accent, "多次查询" to palette.vermilion, "查过一次" to quiet)
-                            )
-                        }
-                    }
-                    days.forEach { day ->
-                        item(key = "day:${day.date.toEpochDay()}:${day.start}", contentType = "day") {
-                            JerreaderLearningDayHeading(day.title)
-                        }
-                        itemsIndexed(
-                            day.records,
-                            key = { _, record -> "history:${record.lookupKey}" },
-                            contentType = { _, _ -> "history" }
-                        ) { index, record ->
-                            LearningWordCollectionCard(
-                                record = record,
-                                now = now,
-                                onOpen = { onOpenWord(record) },
-                                onFavorite = { onFavorite(record.lookupKey, !record.isFavorite) },
-                                modifier = Modifier.learningStagger(day.start + index, stagger),
-                                onDelete = { onDelete(record.lookupKey) },
-                                dotTint = when {
-                                    record.isFavorite -> palette.accent
-                                    record.lookupCount >= 2 -> palette.vermilion
-                                    else -> quiet
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-    if (confirmingClear) {
-        AlertDialog(
-            onDismissRequest = { confirmingClear = false },
-            title = { Text("清空查词历史？") },
-            text = { Text("未收藏的记录会被删除；已收藏词条仍会保留在生词本中。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmingClear = false
-                    onClear()
-                }) { Text("清空历史", color = palette.vermilion) }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmingClear = false }) { Text("取消") }
-            }
-        )
-    }
-    }
-}
-
-/** One day of 历史: a run of the newest-first records, from index [start]. */
-private class HistoryDay(
-    val date: LocalDate,
-    val title: String,
-    val start: Int,
-    val records: List<WordLookupEntity>
-)
-
-/** Records by the day they were last looked up. They are newest first, so each day is one run. */
-private fun historyDays(records: List<WordLookupEntity>, now: Long): List<HistoryDay> {
-    val zone = ZoneId.systemDefault()
-    val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-    fun dayOf(record: WordLookupEntity): LocalDate =
-        Instant.ofEpochMilli(record.lastLookedUpAtEpochMillis).atZone(zone).toLocalDate()
-    val days = mutableListOf<HistoryDay>()
-    var start = 0
-    while (start < records.size) {
-        val date = dayOf(records[start])
-        var end = start + 1
-        while (end < records.size && dayOf(records[end]) == date) end++
-        days += HistoryDay(date, historyDayTitle(date, today), start, records.subList(start, end))
-        start = end
-    }
-    return days
-}
-
-/** 今天, 昨天, 11月3日, or 2025年11月3日 for an earlier year. */
-private fun historyDayTitle(day: LocalDate, today: LocalDate): String = when {
-    day == today -> "今天"
-    day == today.minusDays(1) -> "昨天"
-    day.year == today.year -> "${day.monthValue}月${day.dayOfMonth}日"
-    else -> "${day.year}年${day.monthValue}月${day.dayOfMonth}日"
-}
-
-/** The record tables store a BCP-47 tag; iOS shows the language's own name. */
-private fun languageTagName(tag: String): String =
-    LanguageCode.fromTag(tag)?.let(::languageName) ?: tag
 
 private fun languageName(language: LanguageCode): String = when (language) {
     LanguageCode.CHINESE_SIMPLIFIED -> "简体中文"

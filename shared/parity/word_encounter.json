@@ -1,0 +1,442 @@
+{
+  "note": "2.7.0 出处 (docs/SPEC_2.7.0.md §2.1). key: lowercase hex SHA-256 of UTF-8 \"lookupKey|bookId|pageIndex|sentence\" with null bookId/pageIndex as empty, sentence NFC-normalized and every white-space character (Swift Character.isWhitespace / Kotlin Char.isWhitespace, incl. U+3000 and line breaks) removed. prune: keep `cap` encounters; the first encounter (smallest (firstSeenAt, id)) is always kept, and among the rest the smallest (lastSeenAt, firstSeenAt, id) are removed first; `kept` lists the remaining ids sorted ascending. best: in the filter book if any, else all; the greatest (lastSeenAt, id). belongs: any encounter in the book, or the word's legacy sourceBookId. iOS WordEncounterRules (host-test parity-fixtures) and Android shared WordEncounterRules (ParityFixturesTest) run every case. rotate (review card source): the word's encounters, restricted to the filter book if it has any there, sorted by (firstSeenAt, id) ascending; pick index answers mod count; none when there are no encounters. surface (the word as written in that sentence) is stored but is not part of the key.",
+  "cap": 30,
+  "key": [
+    {
+      "name": "sentence as captured",
+      "lookupKey": "ja|食べる",
+      "bookId": "book-1",
+      "pageIndex": null,
+      "sentence": "昨日、ご飯を食べました。",
+      "key": "41e7397a977547a9709f1b9194bc34aa9110e7e277ba8136424500ee8c2d0e54"
+    },
+    {
+      "name": "white space and line breaks are dropped",
+      "lookupKey": "ja|食べる",
+      "bookId": "book-1",
+      "pageIndex": null,
+      "sentence": "  昨日、ご飯を\n食べました。 ",
+      "key": "41e7397a977547a9709f1b9194bc34aa9110e7e277ba8136424500ee8c2d0e54"
+    },
+    {
+      "name": "ideographic space is dropped",
+      "lookupKey": "ja|食べる",
+      "bookId": "book-1",
+      "pageIndex": null,
+      "sentence": "昨日、ご飯を　食べました。",
+      "key": "41e7397a977547a9709f1b9194bc34aa9110e7e277ba8136424500ee8c2d0e54"
+    },
+    {
+      "name": "another book is another encounter",
+      "lookupKey": "ja|食べる",
+      "bookId": "book-2",
+      "pageIndex": null,
+      "sentence": "昨日、ご飯を食べました。",
+      "key": "087774b1ea9cc538a70633d9a9db330bb093716e0f335ca9238dec2a6617fb17"
+    },
+    {
+      "name": "comic page is part of the key",
+      "lookupKey": "ja|ドキドキ",
+      "bookId": "comic-1",
+      "pageIndex": 12,
+      "sentence": "ドキドキ",
+      "key": "3de88314ebfb3575b386d3acd9e22ffcf00b6259ee21dbae3da85ff27918fc10"
+    },
+    {
+      "name": "page 0 is not the same as no page",
+      "lookupKey": "ja|ドキドキ",
+      "bookId": "comic-1",
+      "pageIndex": 0,
+      "sentence": "ドキドキ",
+      "key": "db4f263957acd24f5ce2ef9cce4e7599ce4d46c12bfe222de6c266caa66759a3"
+    },
+    {
+      "name": "no book, no page, no sentence",
+      "lookupKey": "ja|ドキドキ",
+      "bookId": null,
+      "pageIndex": null,
+      "sentence": "",
+      "key": "3520415653ff775322fa274b5b5135289e64ecd915c5bc6e79d78c37df315279"
+    },
+    {
+      "name": "english keeps its case and spaces between words are dropped",
+      "lookupKey": "en|read",
+      "bookId": "book-3",
+      "pageIndex": null,
+      "sentence": "I read the book.",
+      "key": "ef71c1c80cab3ff4e91cec0b5787f4f644f6db02428ed0620585662772b8f766"
+    },
+    {
+      "name": "decomposed kana are composed first (NFC)",
+      "lookupKey": "ja|が",
+      "bookId": "book-1",
+      "pageIndex": null,
+      "sentence": "がん",
+      "key": "768b1d1110d8cd1b8fc83c8235557c02635689d96e944362cdbcb7068526c409"
+    },
+    {
+      "name": "composed kana give the same key",
+      "lookupKey": "ja|が",
+      "bookId": "book-1",
+      "pageIndex": null,
+      "sentence": "がん",
+      "key": "768b1d1110d8cd1b8fc83c8235557c02635689d96e944362cdbcb7068526c409"
+    }
+  ],
+  "prune": [
+    {
+      "name": "under the cap nothing is removed",
+      "cap": 3,
+      "encounters": [
+        {
+          "id": "a",
+          "lastSeenAtMs": 3,
+          "firstSeenAtMs": 1
+        },
+        {
+          "id": "b",
+          "lastSeenAtMs": 2,
+          "firstSeenAtMs": 1
+        }
+      ],
+      "kept": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "name": "over the cap the least recently seen go",
+      "cap": 2,
+      "encounters": [
+        {
+          "id": "a",
+          "lastSeenAtMs": 9,
+          "firstSeenAtMs": 1
+        },
+        {
+          "id": "b",
+          "lastSeenAtMs": 5,
+          "firstSeenAtMs": 2
+        },
+        {
+          "id": "c",
+          "lastSeenAtMs": 3,
+          "firstSeenAtMs": 3
+        }
+      ],
+      "kept": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "name": "the first encounter stays even when it was seen least recently",
+      "cap": 2,
+      "encounters": [
+        {
+          "id": "a",
+          "lastSeenAtMs": 1,
+          "firstSeenAtMs": 1
+        },
+        {
+          "id": "b",
+          "lastSeenAtMs": 5,
+          "firstSeenAtMs": 2
+        },
+        {
+          "id": "c",
+          "lastSeenAtMs": 3,
+          "firstSeenAtMs": 3
+        }
+      ],
+      "kept": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "name": "ties on last seen remove the earlier first seen",
+      "cap": 2,
+      "encounters": [
+        {
+          "id": "f",
+          "lastSeenAtMs": 1,
+          "firstSeenAtMs": 1
+        },
+        {
+          "id": "a",
+          "lastSeenAtMs": 4,
+          "firstSeenAtMs": 2
+        },
+        {
+          "id": "b",
+          "lastSeenAtMs": 4,
+          "firstSeenAtMs": 3
+        }
+      ],
+      "kept": [
+        "b",
+        "f"
+      ]
+    },
+    {
+      "name": "ties on both remove the smaller id; first-encounter ties go to the smaller id",
+      "cap": 2,
+      "encounters": [
+        {
+          "id": "a",
+          "lastSeenAtMs": 4,
+          "firstSeenAtMs": 2
+        },
+        {
+          "id": "b",
+          "lastSeenAtMs": 4,
+          "firstSeenAtMs": 2
+        },
+        {
+          "id": "c",
+          "lastSeenAtMs": 4,
+          "firstSeenAtMs": 2
+        }
+      ],
+      "kept": [
+        "a",
+        "c"
+      ]
+    },
+    {
+      "name": "a cap of one keeps only the first encounter",
+      "cap": 1,
+      "encounters": [
+        {
+          "id": "x",
+          "lastSeenAtMs": 9,
+          "firstSeenAtMs": 5
+        },
+        {
+          "id": "y",
+          "lastSeenAtMs": 1,
+          "firstSeenAtMs": 1
+        }
+      ],
+      "kept": [
+        "y"
+      ]
+    }
+  ],
+  "best": [
+    {
+      "name": "most recently seen wins",
+      "bookId": null,
+      "encounters": [
+        {
+          "id": "a",
+          "bookId": "x",
+          "lastSeenAtMs": 1
+        },
+        {
+          "id": "b",
+          "bookId": "y",
+          "lastSeenAtMs": 9
+        }
+      ],
+      "best": "b"
+    },
+    {
+      "name": "a book filter prefers that book even if older",
+      "bookId": "x",
+      "encounters": [
+        {
+          "id": "a",
+          "bookId": "x",
+          "lastSeenAtMs": 1
+        },
+        {
+          "id": "b",
+          "bookId": "y",
+          "lastSeenAtMs": 9
+        }
+      ],
+      "best": "a"
+    },
+    {
+      "name": "a book filter with no match falls back to the most recent",
+      "bookId": "z",
+      "encounters": [
+        {
+          "id": "a",
+          "bookId": "x",
+          "lastSeenAtMs": 1
+        },
+        {
+          "id": "b",
+          "bookId": "y",
+          "lastSeenAtMs": 9
+        }
+      ],
+      "best": "b"
+    },
+    {
+      "name": "no encounters gives none",
+      "bookId": null,
+      "encounters": [],
+      "best": null
+    },
+    {
+      "name": "ties keep the greater id",
+      "bookId": null,
+      "encounters": [
+        {
+          "id": "a",
+          "bookId": "x",
+          "lastSeenAtMs": 5
+        },
+        {
+          "id": "b",
+          "bookId": "x",
+          "lastSeenAtMs": 5
+        }
+      ],
+      "best": "b"
+    }
+  ],
+  "belongs": [
+    {
+      "name": "an encounter in the book",
+      "bookId": "x",
+      "legacySourceBookId": null,
+      "encounterBookIds": [
+        "y",
+        "x"
+      ],
+      "belongs": true
+    },
+    {
+      "name": "only the legacy source book",
+      "bookId": "x",
+      "legacySourceBookId": "x",
+      "encounterBookIds": [],
+      "belongs": true
+    },
+    {
+      "name": "neither",
+      "bookId": "x",
+      "legacySourceBookId": "y",
+      "encounterBookIds": [
+        "z"
+      ],
+      "belongs": false
+    },
+    {
+      "name": "no book information at all",
+      "bookId": "x",
+      "legacySourceBookId": null,
+      "encounterBookIds": [],
+      "belongs": false
+    }
+  ],
+  "rotate": [
+    {
+      "name": "no answers picks the first encounter",
+      "bookId": null,
+      "answers": 0,
+      "encounters": [
+        {
+          "id": "b",
+          "bookId": "x",
+          "firstSeenAtMs": 2
+        },
+        {
+          "id": "a",
+          "bookId": "x",
+          "firstSeenAtMs": 1
+        }
+      ],
+      "pick": "a"
+    },
+    {
+      "name": "answers rotate through the encounters",
+      "bookId": null,
+      "answers": 3,
+      "encounters": [
+        {
+          "id": "a",
+          "bookId": "x",
+          "firstSeenAtMs": 1
+        },
+        {
+          "id": "b",
+          "bookId": "y",
+          "firstSeenAtMs": 2
+        }
+      ],
+      "pick": "b"
+    },
+    {
+      "name": "a book filter rotates only inside that book",
+      "bookId": "y",
+      "answers": 4,
+      "encounters": [
+        {
+          "id": "a",
+          "bookId": "x",
+          "firstSeenAtMs": 1
+        },
+        {
+          "id": "b",
+          "bookId": "y",
+          "firstSeenAtMs": 2
+        },
+        {
+          "id": "c",
+          "bookId": "y",
+          "firstSeenAtMs": 3
+        }
+      ],
+      "pick": "b"
+    },
+    {
+      "name": "a book filter with nothing there rotates over all",
+      "bookId": "z",
+      "answers": 1,
+      "encounters": [
+        {
+          "id": "a",
+          "bookId": "x",
+          "firstSeenAtMs": 1
+        },
+        {
+          "id": "b",
+          "bookId": "y",
+          "firstSeenAtMs": 2
+        }
+      ],
+      "pick": "b"
+    },
+    {
+      "name": "no encounters gives none",
+      "bookId": null,
+      "answers": 2,
+      "encounters": [],
+      "pick": null
+    },
+    {
+      "name": "equal first-seen times order by id",
+      "bookId": null,
+      "answers": 1,
+      "encounters": [
+        {
+          "id": "b",
+          "bookId": "x",
+          "firstSeenAtMs": 1
+        },
+        {
+          "id": "a",
+          "bookId": "x",
+          "firstSeenAtMs": 1
+        }
+      ],
+      "pick": "b"
+    }
+  ]
+}

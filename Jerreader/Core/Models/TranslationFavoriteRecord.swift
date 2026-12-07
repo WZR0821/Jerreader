@@ -16,6 +16,14 @@ final class TranslationFavoriteRecord: Identifiable {
     var createdAt: Date
     var updatedAt: Date
     var practiceData: Data?
+    /// The same `WordReviewState` JSON as a word's; nil: never reviewed, due now (2.7.0).
+    var reviewData: Data?
+    /// `LearningSourceKind` raw value: "book" or "comic".
+    var sourceKindRawValue: String = LearningSourceKind.book.rawValue
+    var pageIndex: Int?
+    var regionJSON: String?
+    /// A file in `LearningMediaStore.directory`, never a path.
+    var cropFileName: String?
 
     init(
         id: UUID = UUID(),
@@ -47,6 +55,10 @@ final class TranslationFavoriteRecord: Identifiable {
 
     var sourceLanguage: LanguageCode? {
         LanguageCode(rawValue: sourceLanguageRawValue)
+    }
+
+    var sourceKind: LearningSourceKind {
+        LearningSourceKind(rawValue: sourceKindRawValue) ?? .book
     }
 
     var targetLanguage: LanguageCode? {

@@ -17,7 +17,6 @@ class LearningUiParityTest {
     private val fontScaleManaged: Boolean
         get() = InstrumentationRegistry.getArguments().getString("jerreaderFontScaleManaged") == "true"
     @org.junit.After fun resetFontScale() { if (!fontScaleManaged) setSystemFontScale(false) }
-    private val titles = listOf("生词复习", "原句练习卡", "语法知识库", "阅读成长报告")
     private fun find(text: String, last: Boolean = false): AccessibilityNodeInfo? {
         // A new LazyColumn item can render before the accessibility cache is
         // invalidated. Always query the current tree when looking for results.
@@ -50,12 +49,143 @@ class LearningUiParityTest {
         collect(instrumentation.uiAutomation.rootInActiveWindow)
         error("Missing visible UI: $text; visible: ${visible.joinToString(" | ")}")
     }
-    private fun tap(text: String, last: Boolean = false) {
-        var node: AccessibilityNodeInfo? = waitFor(text, last)
+    /**
+     * Compose reports `selected` as isSelected on a Role.Tab node and as isChecked on any other role, and the
+     * text can sit on a child of the node that carries the state (the old hub test walked up as well).
+     */
+    private fun isOn(start: AccessibilityNodeInfo): Boolean {
+        var node: AccessibilityNodeInfo? = start
+        while (node != null) {
+            if (node.isSelected || node.isChecked) return true
+            node = node.parent
+        }
+        return false
+    }
+    private fun tap(text: String, last: Boolean = false) = tapNode(waitFor(text, last))
+    private fun tapNode(start: AccessibilityNodeInfo) {
+        var node: AccessibilityNodeInfo? = start
         while (node != null && !node.isClickable) node = node.parent
-        check(node?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) { "Cannot tap $text" }
+        check(node?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) { "Cannot tap ${start.text ?: start.contentDescription}" }
         instrumentation.waitForIdleSync()
         SystemClock.sleep(300)
+    }
+    private fun boundsOf(node: AccessibilityNodeInfo): android.graphics.Rect =
+        android.graphics.Rect().also { node.getBoundsInScreen(it) }
+    /** Every node whose text has [text] as a line (or, [partial], contains it) or whose description is it, top to bottom. */
+    private fun findAll(text: String, partial: Boolean = false): List<AccessibilityNodeInfo> {
+        if (android.os.Build.VERSION.SDK_INT >= 33) instrumentation.uiAutomation.clearCache()
+        val found = mutableListOf<AccessibilityNodeInfo>()
+        fun search(node: AccessibilityNodeInfo?) {
+            if (node == null) return
+            val own = node.text?.toString()
+            val description = node.contentDescription?.toString()
+            val hit = if (partial) own?.contains(text) == true || description?.contains(text) == true
+            else own?.lineSequence()?.any { it == text } == true || description == text
+            if (hit) found += node
+            for (i in 0 until node.childCount) search(node.getChild(i))
+        }
+        search(instrumentation.uiAutomation.rootInActiveWindow)
+        return found.sortedBy { boundsOf(it).top }
+    }
+    private fun waitForContaining(text: String): AccessibilityNodeInfo {
+        val end = SystemClock.uptimeMillis() + 20_000
+        while (SystemClock.uptimeMillis() < end) {
+            instrumentation.waitForIdleSync()
+            findAll(text, partial = true).firstOrNull()?.let { return it }
+            SystemClock.sleep(200)
+        }
+        capture("android-failure")
+        error("Missing visible UI containing: $text")
+    }
+    private fun waitGone(text: String) {
+        val end = SystemClock.uptimeMillis() + 8_000
+        while (SystemClock.uptimeMillis() < end) {
+            instrumentation.waitForIdleSync()
+            if (findAll(text).isEmpty()) return
+            SystemClock.sleep(200)
+        }
+        capture("android-failure")
+        error("Still visible: $text")
+    }
+    /** The control (or one of the three levels above its text) is disabled. */
+    private fun isDisabled(text: String): Boolean {
+        var node: AccessibilityNodeInfo? = waitFor(text)
+        var depth = 0
+        while (node != null && depth < 4) {
+            if (!node.isEnabled) return true
+            node = node.parent
+            depth++
+        }
+        return false
+    }
+    private fun drag(fromX: Float, fromY: Float, toX: Float, toY: Float) {
+        val down = SystemClock.uptimeMillis()
+        fun send(action: Int, x: Float, y: Float) {
+            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0)
+            try { check(instrumentation.uiAutomation.injectInputEvent(event, true)) } finally { event.recycle() }
+        }
+        send(MotionEvent.ACTION_DOWN, fromX, fromY)
+        repeat(12) { step ->
+            SystemClock.sleep(25)
+            send(MotionEvent.ACTION_MOVE, fromX + (toX - fromX) * (step + 1) / 12, fromY + (toY - fromY) * (step + 1) / 12)
+        }
+        send(MotionEvent.ACTION_UP, toX, toY)
+        settleScreen()
+    }
+    /** Slides the row that holds [node] to the left, as a finger does to reach its 删除. */
+    private fun swipeLeftOn(node: AccessibilityNodeInfo) {
+        // The finger goes down inside the row: 92% of the screen width lands on the card's padding, past the
+        // row's right edge, and nothing slides.
+        val bounds = boundsOf(node)
+        val screen = boundsOf(checkNotNull(instrumentation.uiAutomation.rootInActiveWindow))
+        drag(bounds.right - bounds.width() * .1f, bounds.exactCenterY(), screen.left + screen.width() * .08f, bounds.exactCenterY())
+    }
+    private fun scrollToTop() {
+        val screen = boundsOf(checkNotNull(instrumentation.uiAutomation.rootInActiveWindow))
+        repeat(8) { drag(screen.exactCenterX(), screen.top + screen.height() * .40f, screen.exactCenterX(), screen.top + screen.height() * .80f) }
+    }
+    /** Every line of text and description seen while the page is dragged [rounds] times: a list only shows what is on screen. */
+    private fun textsWhileScrolling(rounds: Int = 6): Set<String> {
+        val seen = linkedSetOf<String>()
+        fun collect(node: AccessibilityNodeInfo?) {
+            if (node == null) return
+            node.text?.toString()?.lineSequence()?.forEach { seen += it }
+            node.contentDescription?.toString()?.let { seen += it }
+            for (i in 0 until node.childCount) collect(node.getChild(i))
+        }
+        repeat(rounds) {
+            if (android.os.Build.VERSION.SDK_INT >= 33) instrumentation.uiAutomation.clearCache()
+            collect(instrumentation.uiAutomation.rootInActiveWindow)
+            scrollForward()
+        }
+        return seen
+    }
+    private fun windowHeightDp(): Float =
+        boundsOf(checkNotNull(instrumentation.uiAutomation.rootInActiveWindow)).height() / instrumentation.targetContext.resources.displayMetrics.density
+    /** What 回到原文 and 继续读 asked the reader to open: the fixture answers instead of starting a reader (learningSourceOpener). */
+    private fun waitForOpened(count: Int): LearningOpenedSource {
+        val end = SystemClock.uptimeMillis() + 10_000
+        while (SystemClock.uptimeMillis() < end) {
+            if (LearningUiFixtureActivity.openedSources.size >= count) return LearningUiFixtureActivity.openedSources[count - 1]
+            SystemClock.sleep(100)
+        }
+        capture("android-failure")
+        error("The reader was not asked to open the source (request $count)")
+    }
+    private fun waitEnabled(text: String) {
+        val end = SystemClock.uptimeMillis() + 10_000
+        while (SystemClock.uptimeMillis() < end) {
+            if (!isDisabled(text)) return
+            SystemClock.sleep(200)
+        }
+        error("Still disabled: $text")
+    }
+    /** Taps the 回到原文 under the card that shows [text]. */
+    private fun openSourceNear(text: String) {
+        waitFor("回到原文") // the button waits for the shelf to load
+        val anchorTop = boundsOf(waitFor(text)).top
+        val button = findAll("回到原文").firstOrNull { boundsOf(it).top >= anchorTop }
+        tapNode(checkNotNull(button) { "No 回到原文 under $text" })
     }
     private fun back() {
         val now = SystemClock.uptimeMillis()
@@ -156,10 +286,18 @@ class LearningUiParityTest {
         android.os.ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { it.readBytes() }
         instrumentation.waitForIdleSync()
     }
-    private fun launch(empty: Boolean = false, large: Boolean = false): ActivityScenario<LearningUiFixtureActivity> {
+    /**
+     * The learning fixture (LearningUiFixtureSeed, the same data as iOS `LearningUIFixture`). [large] is the
+     * 1.5 system font with the dark theme; [dark] is the dark theme at the normal size.
+     */
+    private fun launch(
+        empty: Boolean = false, large: Boolean = false, dark: Boolean = false,
+        section: String = "today", wordCount: Int = 1
+    ): ActivityScenario<LearningUiFixtureActivity> {
         setSystemFontScale(large)
         return ActivityScenario.launch<LearningUiFixtureActivity>(Intent(instrumentation.targetContext, LearningUiFixtureActivity::class.java)
-            .putExtra("empty", empty).putExtra("large", large)).also { scenario ->
+            .putExtra("empty", empty).putExtra("large", large).putExtra("dark", dark)
+            .putExtra("section", section).putExtra("wordCount", wordCount)).also { scenario ->
             scenario.onActivity { assertEquals(if (large) 1.5f else 1f, it.resources.configuration.fontScale, 0.01f) }
         }
     }
@@ -221,7 +359,7 @@ class LearningUiParityTest {
             tap("取消"); settleScreen(); check(find("先选择文件格式") == null)
             // Back to 书籍, which the next launch remembers.
             tap("书籍"); waitFor("把下一本书放进来")
-            tap("学习"); waitFor("今日练习"); capture("android-main-practice")
+            tap("学习"); waitFor("今天"); waitFor("去书架"); capture("android-main-today")
             tap("翻译"); waitFor("词语"); capture("android-main-learning"); assertOneScreen("服务")
             setInput("practice draft")
             tap("设置"); waitFor("默认阅读排版"); capture("android-settings"); assertOneScreen("默认阅读排版", last = "Jerry Wong")
@@ -259,7 +397,7 @@ class LearningUiParityTest {
             capture("android-offline-resources-lower")
             back(); back(); reveal("Jerry Wong"); capture("android-about")
             tap("学习"); waitFor("practice draft")
-            tap("生词本"); tap("翻译"); waitFor("practice draft"); capture("android-draft-restored")
+            tap("词句本"); tap("翻译"); waitFor("practice draft"); capture("android-draft-restored")
         }
     }
 
@@ -350,7 +488,7 @@ class LearningUiParityTest {
     }
 
     @Test fun japaneseAndChineseLookupWorkWithoutNetwork() {
-        launch(empty = true).use {
+        launch(empty = true, section = "translate").use {
             tap("自动识别"); tap("日语"); tap("词语"); setInput("食べる"); tap("翻译", last = true)
             // 2.2.3: the bundled JMdict answers first, one sense a line.
             waitFor("吃；食用（to eat）")
@@ -366,7 +504,7 @@ class LearningUiParityTest {
     }
 
     @Test fun bundledDictionaryFindsNonCoreWordsAndHandlesMisses() {
-        launch(empty = true).use {
+        launch(empty = true, section = "translate").use {
             tap("词语"); tap("自动识别"); tap("日语")
             // 2.2.3: JMdict, ahead of the Wiktionary lexicon, has this word.
             setInput("曖昧"); tap("翻译", last = true); waitFor("含糊；模糊不清（vague; ambiguous; unclear）"); waitFor("清空")
@@ -374,87 +512,416 @@ class LearningUiParityTest {
         }
     }
 
-    @Test fun japaneseLearningWorkflow() {
+    // MARK: 学习页 (2.7.0, SPEC §5). The seed is LearningUiFixtureSeed: the same data as iOS LearningUIFixture, whose
+    // numbers these tests expect too: 开始复习 · 5, 到期 1 · 新 4, 词句本 8 · 已掌握 1, and 新词 2 / 学习中 1 / 熟悉 1 / 已掌握 1.
+
+    @Test fun fourTabsOpenOnTodayWithItsNumbers() {
         launch().use {
-            waitFor("词语"); check(find("日语 → 中文") == null); check(find("中文 → 日语") == null); capture("android-learning-hub")
-            tap("生词本"); waitFor("食べる"); capture("android-vocabulary")
-            tap("食べる"); waitFor("词条详情"); waitFor("查询上下文"); capture("android-word-detail")
-            tap("复制"); waitFor("词条内容已复制到剪贴板。"); tap("好")
-            tap("已收藏"); waitFor("收藏"); tap("收藏"); waitFor("已收藏"); back()
-            tap("历史"); waitFor("食べる"); capture("android-history")
-            longPress("食べる"); waitFor("取消收藏"); waitFor("删除查词记录"); back()
-            tap("翻译"); waitFor("词语")
-            tap("书架"); waitFor("所有书籍"); waitFor("中日阅读练习"); capture("android-library-populated")
-            tap("中日阅读练习的更多操作"); tap("编辑书籍信息"); waitFor("管理书籍"); waitFor("更换封面"); capture("android-book-editor")
-            tap("更换封面"); waitForFolderPicker(); capture("android-cover-picker"); back()
-            waitFor("管理书籍"); check(find("撤销新封面") == null); waitFor("中日阅读练习")
-            tap("取消"); tap("学习")
-            tap("练习与工具"); waitFor("今日练习"); capture("android-practice")
-            tap("开始复习"); waitFor("今日复习"); tap("开始复习"); tap("显示释义")
-            waitFor("たべる"); capture("android-review-answer"); tap("认识"); waitFor("本组复习完成"); back()
-            openTool(titles[1]); capture("android-sentences")
-            tap("开始练习 · 可编辑"); tap("显示答案与译文"); waitFor("每天读日语书。"); capture("android-sentence-answer"); back(); back()
-            openTool(titles[2]); waitFor("〜ながら：同时进行的动作"); capture("android-grammar"); tap("编辑")
-            waitFor("日语"); waitFor("音楽を聞きながら、本を読む。")
-            tap("日语"); waitFor("英语"); back(); waitFor("保存语法")
-            capture("android-grammar-editor"); tap("取消"); tap("删除"); waitFor("删除这条语法收藏？"); tap("取消"); waitFor("〜ながら：同时进行的动作"); back()
-            openTool(titles[3]); waitFor("记录并显示成长报告"); waitFor("20.0 分钟"); capture("android-growth"); back()
-            check(find("离线学习包") == null)
+            waitFor("开始复习 · 5")
+            var previousX = -1
+            for (title in listOf("今天", "词句本", "练习", "翻译")) {
+                val centerX = boundsOf(waitFor(title)).centerX()
+                assertTrue("tab $title is after the tab before it", centerX > previousX)
+                previousX = centerX
+            }
+            assertTrue("今天 is the page it opens on", isOn(waitFor("今天")))
+            assertNull(find("生词本")); assertNull(find("历史"))
+            waitFor("到期 1 · 新 4")
+            waitFor("今天已复习 0 张，共 5 张")
+            waitFor("中日阅读练习"); waitFor("漫画练习")
+            waitFor("待复习 1 · 词句 6"); waitFor("待复习 0 · 词句 2")
+            assertEquals("继续读 and 练这本 on each of the two books", 2, findAll("继续读").size)
+            assertEquals(2, findAll("练这本").size)
+            waitFor("新收 4")
+            assertTrue("nothing was looked up in two places yet", findAll("查过多次", partial = true).isEmpty())
+            waitFor("词句本 8 · 已掌握 1")
+            assertNull("the two kind buttons moved to 练习", find("词语 1"))
+            capture("android-today")
         }
     }
-    @Test fun emptyLearningPages() { pageStates(empty = true, prefix = "android-empty") }
-    @Test fun largeDarkLearningPages() { pageStates(large = true, prefix = "android-large-dark") }
+
+    @Test fun todayFitsOneScreen() {
+        launch().use {
+            waitFor("开始复习 · 5"); waitFor("词句本 8 · 已掌握 1")
+            // A window of about 932 dp holds 今天 without scrolling; a shorter one may scroll.
+            if (windowHeightDp() >= 850f) assertOneScreen("开始复习 · 5", last = "词句本 8 · 已掌握 1")
+            capture("android-today-one-screen")
+        }
+    }
+
+    @Test fun todayReviewGroupRunsFromTheSourceToTheEnd() {
+        launch().use {
+            tap("开始复习 · 5")
+            // The book opened last comes first: its due word, its new word, then its sentence; the comic after.
+            waitFor("食べる")
+            waitFor("毎朝、ご飯を食べる。"); waitFor("中日阅读练习")
+            waitFor("本组已完成 0 / 5")
+            capture("android-review-word-front")
+            tap("显示释义")
+            waitFor("たべる"); waitFor("每天早上吃饭。"); waitFor("回到原文")
+            capture("android-review-word-back")
+            tap("认识")
+
+            waitFor("躊躇う"); tap("显示释义"); tap("模糊")
+
+            waitFor("毎日、日本語の本を読む。")
+            tap("显示译文"); waitFor("每天读日语书。"); capture("android-review-sentence-back")
+            tap("认识")
+
+            waitFor("ドキドキ"); waitFor("漫画裁图")
+            tap("显示释义"); tap("认识")
+
+            waitFor("漫画裁图")
+            assertNull("the front has no text beside the crop", find("胸が高鳴る…！"))
+            tap("显示译文"); waitFor("识字原文"); waitFor("心怦怦直跳……！")
+            tap("不认识")
+
+            waitFor("本组 5 张 · 认识 3 · 模糊 1 · 不认识 1")
+            waitFor("继续读《中日阅读练习》")
+            assertNull("nothing more to review today", find("再来一组"))
+            capture("android-review-end")
+            back()
+            waitFor("今天的做完了")
+            assertTrue(isDisabled("今天的做完了"))
+            waitFor("今天已复习 5 张，共 5 张")
+        }
+    }
+
+    @Test fun practiceOnlyThisBookAndOpeningTheSource() {
+        launch().use {
+            waitFor("开始复习 · 5")
+            // The books are listed by when they were opened: the comic is the second row.
+            tapNode(findAll("练这本")[1])
+            waitFor("《漫画练习》")
+            waitFor("ドキドキ")
+            assertNull("only this book's cards", find("食べる"))
+            waitFor("本组已完成 0 / 2")
+            waitFor("漫画裁图")
+            capture("android-review-comic-word")
+            tap("显示释义"); waitFor("识字原文")
+            tap("回到原文")
+            val opened = waitForOpened(1)
+            assertEquals("ui-comic", opened.bookId)
+            assertTrue(opened.locatorJson, opened.locatorJson?.contains("page-3.jpg") == true)
+            assertTrue("the balloon to outline: ${opened.regionJson}", opened.regionJson?.contains("\"x\":0.12") == true)
+            tap("认识")
+            waitFor("漫画裁图"); tap("显示译文"); tap("认识")
+            waitFor("本组 2 张 · 认识 2 · 模糊 0 · 不认识 0")
+            waitFor("继续读《漫画练习》")
+        }
+    }
+
+    @Test fun notebookSegmentsStatusBarAndFilters() {
+        launch().use {
+            tap("词句本")
+            waitFor("词语"); waitFor("句子与台词"); waitFor("语法")
+            // The status bar, with its numbers.
+            waitFor("新词 2"); waitFor("学习中 1"); waitFor("熟悉 1"); waitFor("已掌握 1")
+            val shown = textsWhileScrolling()
+            assertTrue("食べる is in the list", "食べる" in shown)
+            assertTrue("躊躇う was met three times in one book", "在 1 本书里见过 3 次" in shown)
+            assertFalse("已忽略 is not in the list", "猫" in shown)
+            assertFalse("a word only in the history is not in the notebook", "図書館" in shown)
+            scrollToTop()
+            capture("android-notebook-words")
+
+            tap("新词 2")
+            waitFor("躊躇う"); waitFor("ドキドキ")
+            assertNull(find("食べる"))
+            assertTrue("新词 is the picked status", isOn(waitFor("新词 2")))
+            capture("android-notebook-status-new")
+            tap("新词 2")
+            reveal("食べる"); scrollToTop()
+
+            // 拟声词, 已忽略, 最近查过.
+            tap("筛选：全部"); tap("拟声词")
+            waitFor("ドキドキ"); assertNull(find("躊躇う")); assertNull(find("食べる"))
+            capture("android-notebook-sound-effects")
+            tap("筛选：拟声词"); tap("已忽略")
+            waitFor("猫"); assertNull(find("食べる"))
+            assertNull("the status bar is for the notebook's own states", find("新词 2"))
+            tap("筛选：已忽略"); tap("最近查过")
+            reveal("図書館")
+            capture("android-notebook-recent")
+            scrollToTop()
+            tap("筛选：最近查过"); tap("全部", last = true)
+            waitFor("新词 2")
+
+            // 句子与台词 and its 来源 menu.
+            tap("句子与台词")
+            waitFor("毎日、日本語の本を読む。")
+            reveal("胸が高鳴る…！")
+            assertTrue("the line has its crop beside it", find("裁图") != null)
+            capture("android-notebook-sentences")
+            scrollToTop()
+            tap("来源：全部"); tap("漫画台词")
+            waitFor("胸が高鳴る…！"); assertNull(find("毎日、日本語の本を読む。"))
+            tap("来源：漫画台词"); tap("小说原句")
+            waitFor("毎日、日本語の本を読む。"); assertNull(find("胸が高鳴る…！"))
+            tap("来源：小说原句"); tap("全部", last = true)
+            waitFor("胸が高鳴る…！")
+
+            // 语法, moved here from 练习与工具.
+            tap("语法")
+            waitFor("〜ながら：同时进行的动作")
+            capture("android-notebook-grammar")
+        }
+    }
+
+    @Test fun shelfStripFiltersToOneBookAndOpensItsReview() {
+        launch().use {
+            tap("词句本")
+            waitFor("全部书籍")
+            val comicCover = waitFor("漫画练习，2 条")
+            val bookCover = waitFor("中日阅读练习，6 条")
+            assertTrue("the book read last is first", boundsOf(bookCover).left < boundsOf(comicCover).left)
+            tap("漫画练习，2 条")
+            waitFor("《漫画练习》 1 词 · 1 句 · 待复习 0")
+            waitFor("ドキドキ"); assertNull(find("食べる"))
+            waitFor("新词 1")
+            assertTrue("a row with a crop shows its thumbnail", find("裁图") != null)
+            capture("android-notebook-book")
+            tap("中日阅读练习，6 条")
+            waitFor("《中日阅读练习》 5 词 · 1 句 · 待复习 1")
+            waitEnabled("练这本")
+            tap("练这本")
+            waitFor("《中日阅读练习》")
+            waitFor("食べる")
+            waitFor("本组已完成 0 / 3")
+            back()
+            waitFor("《中日阅读练习》 5 词 · 1 句 · 待复习 1")
+            tap("继续读")
+            val opened = waitForOpened(1)
+            assertEquals("ui-book", opened.bookId)
+            assertNull("继续读 opens where the reader left off", opened.locatorJson)
+            tap("全部书籍")
+            waitGone("《中日阅读练习》 5 词 · 1 句 · 待复习 1")
+        }
+    }
+
+    @Test fun sentenceRowOpensTheSourceAtItsPlaceAndPage() {
+        launch().use {
+            tap("词句本"); tap("句子与台词")
+            // The book's sentence was saved after the comic's line, so it is the first row.
+            reveal("毎日、日本語の本を読む。")
+            openSourceNear("毎日、日本語の本を読む。")
+            val book = waitForOpened(1)
+            assertEquals("ui-book", book.bookId)
+            assertTrue(book.locatorJson, book.locatorJson?.contains("fixture-chapter.xhtml") == true)
+            reveal("胸が高鳴る…！")
+            openSourceNear("胸が高鳴る…！")
+            val comic = waitForOpened(2)
+            assertEquals("ui-comic", comic.bookId)
+            assertTrue(comic.locatorJson, comic.locatorJson?.contains("page-3.jpg") == true)
+            assertTrue(comic.regionJson, comic.regionJson?.contains("\"x\":0.12") == true)
+        }
+    }
+
+    @Test fun wordDetailMarksStatusListsSourcesAndOpensThem() {
+        launch().use {
+            tap("词句本")
+            reveal("躊躇う"); tap("躊躇う")
+            waitFor("词条详情")
+            waitFor("新词")
+            capture("android-word-detail")
+
+            // 标为已掌握 changes the status; 恢复自动 undoes it.
+            tap("状态")
+            waitFor("忽略这个词")
+            assertNull("no mark yet", find("恢复自动"))
+            tap("标为已掌握")
+            waitFor("已掌握")
+            tap("状态")
+            waitFor("恢复自动")
+            assertNull(find("标为已掌握"))
+            tap("恢复自动")
+            waitFor("新词")
+
+            // 出处: newest first, the oldest tagged 初见.
+            reveal("在 1 本书里见过 3 次")
+            assertEquals("only the oldest source is 初见", 1, findAll("初见").size)
+            val newest = waitFor("躊躇わず走り出した。")
+            val oldest = waitFor("彼は躊躇うことなく扉を開けた。")
+            assertTrue("the latest source is first", boundsOf(newest).top < boundsOf(oldest).top)
+            capture("android-word-sources")
+
+            // 回到原文 on the first source.
+            waitFor("回到原文")
+            tapNode(checkNotNull(findAll("回到原文").firstOrNull()) { "No 回到原文 on a source" })
+            val opened = waitForOpened(1)
+            assertEquals("ui-book", opened.bookId)
+
+            // Slide a source left to delete it.
+            reveal("躊躇わず走り出した。")
+            swipeLeftOn(waitFor("躊躇わず走り出した。"))
+            waitGone("躊躇わず走り出した。")
+            waitFor("在 1 本书里见过 2 次")
+            waitFor("彼は躊躇うことなく扉を開けた。")
+            capture("android-word-source-deleted")
+        }
+    }
+
+    @Test fun comicWordDetailShowsItsCropAndSoundEffectTag() {
+        launch().use {
+            tap("词句本")
+            reveal("ドキドキ"); tap("ドキドキ")
+            waitFor("词条详情")
+            reveal("漫画裁图")
+            val crop = boundsOf(waitFor("漫画裁图"))
+            val density = instrumentation.targetContext.resources.displayMetrics.density
+            assertTrue("a crop is at most 180 dp tall: ${crop.height()} px", crop.height() <= 180 * density + 1)
+            waitFor("拟声词"); waitFor("初见")
+            capture("android-word-detail-comic")
+            tap("回到原文")
+            val opened = waitForOpened(1)
+            assertEquals("ui-comic", opened.bookId)
+            assertTrue(opened.locatorJson, opened.locatorJson?.contains("page-3.jpg") == true)
+            assertTrue(opened.regionJson, opened.regionJson?.contains("\"x\":0.12") == true)
+        }
+    }
+
+    @Test fun wordDetailKeepsItsCopyAndFavoriteActions() {
+        launch().use {
+            tap("词句本")
+            reveal("食べる"); tap("食べる")
+            waitFor("词条详情"); waitFor("查询上下文")
+            tap("复制"); waitFor("词条内容已复制到剪贴板。"); tap("好")
+            tap("已收藏"); waitFor("收藏"); tap("收藏"); waitFor("已收藏")
+            back()
+            // Back keeps the list where it was (食べる in view), as iOS does; the status bar is above it.
+            waitFor("食べる")
+            scrollToTop()
+            waitFor("新词 2")
+        }
+    }
+
+    @Test fun practicePageListsTheTwoReviewsClozeAndTheReport() {
+        launch().use {
+            tap("练习")
+            waitFor("词语复习"); waitFor("句子与台词复习"); waitFor("原句挖空"); waitFor("阅读成长报告")
+            assertNull("the grammar notebook moved to 词句本", find("语法知识库"))
+            waitForContaining("到期 1 · 新 2")
+            capture("android-practice")
+
+            // 句子与台词复习 with a scope.
+            tap("句子与台词复习")
+            waitFor("本组 2 张")
+            capture("android-review-intro")
+            tap("范围：全部"); tap("漫画练习")
+            waitFor("本组 1 张")
+            tap("范围：漫画练习"); tap("全部", last = true)
+            waitFor("本组 2 张")
+            tap("开始复习")
+            waitFor("毎日、日本語の本を読む。"); waitFor("中日阅读练习")
+            tap("显示译文"); waitFor("每天读日语书。")
+            capture("android-review-sentence-back")
+            tap("认识")
+            waitFor("漫画裁图")
+            tap("显示译文"); tap("认识")
+            waitFor("本组 2 张 · 认识 2 · 模糊 0 · 不认识 0")
+            back()
+
+            // 词语复习, then the cloze cards and the report.
+            tap("词语复习")
+            waitFor("本组 3 张"); waitFor("管理复习")
+            back()
+            tap("原句挖空")
+            tap("开始练习 · 可编辑"); tap("显示答案与译文"); waitFor("每天读日语书。")
+            capture("android-sentence-cloze-answer")
+            back(); back()
+            tap("阅读成长报告")
+            waitFor("记录并显示成长报告"); waitFor("20.0 分钟")
+            capture("android-growth")
+            back()
+            assertNull(find("离线学习包"))
+        }
+    }
+
+    @Test fun grammarNotebookEditsAndDeletes() {
+        launch().use {
+            tap("词句本"); tap("语法")
+            waitFor("〜ながら：同时进行的动作"); capture("android-grammar")
+            tap("编辑")
+            waitFor("日语"); waitFor("音楽を聞きながら、本を読む。")
+            tap("日语"); waitFor("英语"); back(); waitFor("保存语法")
+            capture("android-grammar-editor")
+            tap("取消"); tap("删除"); waitFor("删除这条语法收藏？"); tap("取消")
+            waitFor("〜ながら：同时进行的动作")
+        }
+    }
+
+    @Test fun libraryListsTheFixtureBooksAndEditsOne() {
+        launch().use {
+            // The fixture's 42% progress adds 继续阅读 and 阅读统计 above the grid, so the book's title is below the fold.
+            tap("书架"); waitFor("所有书籍"); reveal("中日阅读练习"); capture("android-library-populated")
+            reveal("中日阅读练习的更多操作"); tap("中日阅读练习的更多操作"); tap("编辑书籍信息"); waitFor("管理书籍"); waitFor("更换封面"); capture("android-book-editor")
+            tap("更换封面"); waitForFolderPicker(); capture("android-cover-picker"); back()
+            waitFor("管理书籍"); check(find("撤销新封面") == null); waitFor("中日阅读练习")
+            tap("取消")
+        }
+    }
+
+    @Test fun emptyLearningPages() {
+        launch(empty = true).use {
+            waitFor("去书架")
+            waitFor("在书或漫画里点一句话，在卡片上加入生词本或收藏，这里就会有今天要复习的内容。")
+            assertTrue("an empty page has no review button", findAll("开始复习", partial = true).isEmpty())
+            capture("android-empty-today")
+            tap("词句本"); waitFor("词语还是空的"); capture("android-empty-notebook")
+            tap("句子与台词"); waitFor("还没有收藏的句子")
+            tap("语法"); waitFor("还没有语法收藏。")
+            tap("练习"); waitFor("词语复习"); capture("android-empty-practice")
+            tap("词语复习")
+            waitFor("现在没有到期的，也没有新的可学。")
+            assertTrue("nothing to begin", isDisabled("开始复习"))
+            capture("android-empty-review")
+            back()
+            tap("今天"); tap("去书架")
+            waitFor("把下一本书放进来")
+        }
+    }
+
+    @Test fun darkLearningPages() { appearancePages(large = false, dark = true, prefix = "android-dark") }
+    @Test fun largeDarkLearningPages() { appearancePages(large = true, dark = true, prefix = "android-large-dark") }
+
+    /** One screenshot of each learning page and a review card, in the dark theme and at the large system font. */
+    private fun appearancePages(large: Boolean, dark: Boolean, prefix: String) {
+        launch(large = large, dark = dark).use {
+            waitFor("开始复习 · 5"); capture("$prefix-today")
+            tap("词句本"); waitFor("新词 2"); capture("$prefix-notebook")
+            tap("练习"); waitFor("词语复习"); capture("$prefix-practice")
+            tap("词句本"); reveal("躊躇う"); tap("躊躇う")
+            waitFor("词条详情"); reveal("在 1 本书里见过 3 次"); capture("$prefix-detail")
+            back()
+            tap("今天"); tap("开始复习 · 5")
+            waitFor("食べる"); capture("$prefix-review")
+            tap("显示释义"); waitFor("たべる"); capture("$prefix-review-back")
+        }
+    }
+
     @Test fun thousandLearningRecordsRemainSearchableAndScrollable() {
-        setSystemFontScale(false)
-        ActivityScenario.launch<LearningUiFixtureActivity>(Intent(instrumentation.targetContext, LearningUiFixtureActivity::class.java)
-            .putExtra("wordCount", 1000)).use {
-            tap("生词本"); waitFor("食べる"); waitFor("日语"); capture("android-vocabulary-large-data")
-            waitFor("导出生词与译文收藏")
+        launch(wordCount = 1000).use {
+            tap("词句本"); waitFor("导出生词与译文收藏")
+            reveal("食べる"); capture("android-vocabulary-large-data")
             tap("食べる"); waitFor("词条详情"); waitFor("已收藏"); waitFor("复制"); back()
+            scrollToTop()
             setInput("単語1000"); waitForRecord("単語1000")
             tap("単語1000", last = true); waitFor("词条详情"); back(); waitForRecord("単語1000")
             assertNull("Returning from a detail must preserve the active search", find("食べる"))
             setInput("未收录xyz"); waitFor("没有匹配内容")
-            tap("历史"); waitFor("食べる"); waitFor("日语"); capture("android-history-large-data")
-            waitFor("清空查词历史")
-            longPress("食べる"); waitFor("删除查词记录"); back()
-            setInput("単語1000"); waitForRecord("単語1000")
-            setInput(""); waitForRecord("食べる")
-            val before = android.graphics.Rect().also { waitFor("搜索查词历史").getBoundsInScreen(it) }
-            scrollForward()
-            val after = android.graphics.Rect().also { waitFor("搜索查词历史").getBoundsInScreen(it) }
-            assertEquals("Search controls must stay fixed while records scroll", before, after)
-            openTool(titles[0]); waitFor("当前待复习：1000 个")
-            tap("开始复习"); tap("显示释义"); tap("认识"); waitFor("本组已完成 1 个")
-            capture("android-review-large-data")
-        }
-    }
-    private fun openTool(title: String) {
-        var tab: AccessibilityNodeInfo? = waitFor("练习与工具")
-        var selected = false
-        while (tab != null) {
-            if (tab.isSelected) { selected = true; break }
-            tab = tab.parent
-        }
-        // Android omits ACTION_CLICK on an already selected accessibility tab.
-        // Returning from a tool already leaves the hub on this section.
-        if (!selected) tap("练习与工具")
-        val action = if (title == "生词复习") "开始复习" else title
-        reveal(action); tap(action); waitFor(title)
-    }
-
-    private fun pageStates(empty: Boolean = false, large: Boolean = false, prefix: String) {
-        launch(empty, large).use {
-            tap("练习与工具"); waitFor("今日练习"); capture("$prefix-practice")
-            tap("生词本"); capture("$prefix-vocabulary")
-            tap("历史"); capture("$prefix-history")
-            tap("翻译")
-            titles.forEachIndexed { index, title ->
-                openTool(title)
-                if (index == 0) waitFor("今日复习")
-                if (index == 3) waitFor("阅读天数")
-                capture("$prefix-$index"); back()
+            // The list still scrolls through the large set.
+            setInput("単語"); waitForRecord("単語2")
+            repeat(10) { scrollForward() }
+            val numbers = findAll("単語", partial = true).mapNotNull { node ->
+                node.text?.toString()?.lineSequence()?.firstOrNull { it.startsWith("単語") }?.removePrefix("単語")?.toIntOrNull()
             }
+            assertTrue("Scrolling must reach later records: $numbers", numbers.any { it >= 6 })
+            // 今天 counts the group (at most 10 words and 5 sentences) however many words wait.
+            tap("今天")
+            tapNode(waitForContaining("开始复习 · "))
+            waitFor("食べる"); tap("显示释义"); tap("认识")
+            waitForContaining("本组已完成 1 / ")
+            capture("android-review-large-data")
         }
     }
 

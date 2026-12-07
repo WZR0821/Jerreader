@@ -17,6 +17,42 @@ struct WordReviewState: Codable, Equatable, Sendable {
     var dueAt: Date = .distantPast
     var paused = false
     var answers: [ReviewAnswer] = []
+    /// "known" or "ignored" (2.7.0): set by hand, leaves the review queue.
+    /// Absent in older data, which means no mark.
+    var mark: String? = nil
+
+    static let markKnown = "known"
+    static let markIgnored = "ignored"
+
+    /// Neither paused nor marked known or ignored: the word can be in a review queue.
+    var isInQueue: Bool {
+        !paused && mark != Self.markKnown && mark != Self.markIgnored
+    }
+
+    /// Never answered: NEW, not due. It enters review only through the daily new
+    /// allowance (2.7.0 §7.1).
+    var isNew: Bool { answers.isEmpty }
+
+    /// Answered at least once, in the queue, and due by `now` (fixture `due`).
+    func isDue(at now: Date) -> Bool {
+        !answers.isEmpty && isInQueue && dueAt <= now
+    }
+
+    /// A word in 词句本 looked up again in a reader (fixture `relookup`): applies only
+    /// when it has answers, is not marked ignored, and its previous lookup was on an
+    /// earlier local day than `now` (or never). Steps down one level, due now, and a
+    /// "known" mark is cleared. Returns whether it applied.
+    @discardableResult
+    mutating func applyRelookup(previousLookupAt: Date?, now: Date, calendar: Calendar) -> Bool {
+        guard !answers.isEmpty, mark != Self.markIgnored else { return false }
+        if let previousLookupAt, calendar.startOfDay(for: previousLookupAt) >= calendar.startOfDay(for: now) {
+            return false
+        }
+        step = max(step - 1, 0)
+        dueAt = now
+        if mark == Self.markKnown { mark = nil }
+        return true
+    }
 
     mutating func grade(_ grade: ReviewGrade, at now: Date, bookID: UUID? = nil) {
         let days = [1, 3, 7, 14, 30, 60]
@@ -41,6 +77,35 @@ struct WordReviewState: Codable, Equatable, Sendable {
 
     static func decode(_ data: Data?) -> Self {
         data.flatMap { try? JSONDecoder().decode(Self.self, from: $0) } ?? Self()
+    }
+}
+
+/// How well a word is known (2.7.0), computed from its review state:
+/// shared/parity/word_status.json.
+enum VocabularyStatus: String, CaseIterable, Sendable {
+    case new, learning, familiar, known, ignored
+
+    var title: String {
+        switch self {
+        case .new: return "新词"
+        case .learning: return "学习中"
+        case .familiar: return "熟悉"
+        case .known: return "已掌握"
+        case .ignored: return "已忽略"
+        }
+    }
+
+    static func of(_ state: WordReviewState) -> VocabularyStatus {
+        switch state.mark {
+        case WordReviewState.markIgnored: return .ignored
+        case WordReviewState.markKnown: return .known
+        default: break
+        }
+        if state.answers.isEmpty { return .new }
+        let step = min(max(state.step, 0), 5)
+        if step >= 4 { return .known }
+        if step >= 2 { return .familiar }
+        return .learning
     }
 }
 
@@ -75,10 +140,98 @@ struct WordReviewSnapshot: Sendable {
         }.map(\.element.id)
     }
 
+    /// What the review page works through: the due words, then new ones up to
+    /// today's allowance (2.7.0 §7.1). `newestFirst` lists the inputs the way new
+    /// words should be taken (the newest first).
+    func reviewQueue(
+        at date: Date,
+        calendar: Calendar = .current,
+        limits: ReviewSessionRules.Limits = .init(),
+        newestFirst: [UUID]
+    ) -> [UUID] {
+        let introduced = ReviewSessionRules.introducedToday(Array(states.values), now: date, calendar: calendar)
+        let allowance = ReviewSessionRules.newAllowance(limit: limits.newWords, introducedToday: introduced)
+        let fresh = newestFirst.filter { id in
+            guard let state = states[id] else { return false }
+            return state.isNew && state.isInQueue
+        }.prefix(allowance)
+        return dueIDs(at: date) + fresh
+    }
+
     func dueIDs(at date: Date) -> [UUID] {
         orderedIDs.filter { id in
             guard let state = states[id] else { return false }
-            return !state.paused && state.dueAt <= date
+            return state.isDue(at: date)
         }
+    }
+}
+
+/// The daily new allowance and the review group (2.7.0 §7.1, fixture
+/// `newAllowance` and `session`).
+enum ReviewSessionRules {
+    struct Limits: Equatable, Sendable {
+        var words = 10
+        var newWords = 10
+        var sentences = 5
+        var newSentences = 5
+    }
+
+    enum Kind: String, Sendable { case word, sentence }
+
+    struct Item: Sendable {
+        var id: String
+        var kind: Kind
+        var bookID: String?
+        var state: WordReviewState
+        var createdAt: Date
+    }
+
+    static func newAllowance(limit: Int, introducedToday: Int) -> Int {
+        max(0, limit - introducedToday)
+    }
+
+    /// How many of `states` were first answered on today's local date.
+    static func introducedToday(_ states: [WordReviewState], now: Date, calendar: Calendar) -> Int {
+        let start = calendar.startOfDay(for: now)
+        let end = calendar.date(byAdding: .day, value: 1, to: start) ?? start.addingTimeInterval(86_400)
+        return states.filter { state in
+            guard let first = state.answers.first?.at else { return false }
+            return first >= start && first < end
+        }.count
+    }
+
+    /// Due items (dueAt, id) then new ones (createdAt desc, id desc, up to the
+    /// allowance), capped at the limit, for words and then sentences; grouped by
+    /// book in `bookOrder` (unlisted or no book last), words before sentences,
+    /// keeping the selection order. Returns item ids.
+    static func session(
+        items: [Item],
+        limits: Limits = Limits(),
+        introducedToday: (words: Int, sentences: Int),
+        bookOrder: [String],
+        now: Date
+    ) -> [String] {
+        func select(_ kind: Kind, limit: Int, newLimit: Int, introduced: Int) -> [Item] {
+            let pool = items.filter { $0.kind == kind }
+            let due = pool.filter { $0.state.isDue(at: now) }.sorted {
+                $0.state.dueAt == $1.state.dueAt ? $0.id < $1.id : $0.state.dueAt < $1.state.dueAt
+            }
+            let fresh = pool.filter { $0.state.isNew && $0.state.isInQueue }.sorted {
+                $0.createdAt == $1.createdAt ? $0.id > $1.id : $0.createdAt > $1.createdAt
+            }.prefix(newAllowance(limit: newLimit, introducedToday: introduced))
+            return Array((due + fresh).prefix(max(limit, 0)))
+        }
+        let words = select(.word, limit: limits.words, newLimit: limits.newWords, introduced: introducedToday.words)
+        let sentences = select(.sentence, limit: limits.sentences, newLimit: limits.newSentences, introduced: introducedToday.sentences)
+        let rank = Dictionary(bookOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        func group(_ item: Item) -> Int {
+            item.bookID.flatMap { rank[$0] } ?? bookOrder.count
+        }
+        var result: [String] = []
+        for index in 0 ... bookOrder.count {
+            result += words.filter { group($0) == index }.map(\.id)
+            result += sentences.filter { group($0) == index }.map(\.id)
+        }
+        return result
     }
 }

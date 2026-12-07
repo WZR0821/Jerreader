@@ -15,6 +15,13 @@ import io
 import safe_ios_validation as guard
 
 ROOT = Path(__file__).resolve().parent.parent
+# The 2.7.0 data-layer classes. Scope "data" runs only these (JERREADER_ANDROID_VALIDATION_SCOPE=data).
+DATA_CLASSES = ["learning.LearningMigrationTest", "backup.LearningBackupRoundTripTest"]
+# 2.7.0 SPEC 3.2 (2026-12-07): vertical scanned PDF pages by columns (ML Kit's pass rebuilt from its
+# characters) with the real ML Kit model, on four synthetic pages (4 tests; a fifth, recording, is
+# @Ignore'd and run by hand). Logs CER and tap numbers to logcat, tag PdfVerticalEval.
+# Scope "pdf" runs only this (JERREADER_ANDROID_VALIDATION_SCOPE=pdf).
+PDF_CLASSES = ["reader.PdfVerticalColumnEvalTest"]
 REGRESSION_CLASSES = [
     "library.LibraryMilestoneOneTest", "library.DocumentImportTest",
     "reader.ReadiumPublicationIntegrityTest", "reader.ReaderTapTranslationTest",
@@ -23,6 +30,9 @@ REGRESSION_CLASSES = [
     "backup.BackupInheritanceTest",
     # 2.2.2: comic 改字/误标/方向 restored onto the book with the same content.
     "backup.ComicStateBackupRestoreTest",
+    # 2026-12-07, 2.7.0 §2.5–2.6: Room 9 -> 10 on a database built from 9.json,
+    # and the encounters, crops and saved-sentence reviews through a backup.
+    *DATA_CLASSES,
     "translation.AIProviderSettingsStoreTest",
     # 2026-11-16: these were in androidTest from the start but never listed, so
     # no device run had executed them.
@@ -51,13 +61,30 @@ REGRESSION_CLASSES = [
     # planned), and pictures added after the page read keep position,
     # bookmarks, 原文修订 and 这不是字 on their pages; picked files unchanged.
     "library.ScreenshotComicImportTest",
+    *PDF_CLASSES,
     # 2026-11-21: 2.0.1's PDF fixes on a generated text PDF (last: it closes
     # the reader mid-OCR, and a crash there would end the run).
     "reader.ReaderPdfTapTranslationTest",
 ]
 UI_CLASSES = [
-    "learning.LearningUiParityTest#japaneseLearningWorkflow",
+    # 2026-12-07, 2.7.0 学习页 (SPEC §5): the four tabs on the learning seed, one task per
+    # test as the other UI tasks; the same data and numbers as iOS JerreaderLearningUITests.
+    # japaneseLearningWorkflow was split into these.
+    "learning.LearningUiParityTest#fourTabsOpenOnTodayWithItsNumbers",
+    "learning.LearningUiParityTest#todayFitsOneScreen",
+    "learning.LearningUiParityTest#todayReviewGroupRunsFromTheSourceToTheEnd",
+    "learning.LearningUiParityTest#practiceOnlyThisBookAndOpeningTheSource",
+    "learning.LearningUiParityTest#notebookSegmentsStatusBarAndFilters",
+    "learning.LearningUiParityTest#shelfStripFiltersToOneBookAndOpensItsReview",
+    "learning.LearningUiParityTest#sentenceRowOpensTheSourceAtItsPlaceAndPage",
+    "learning.LearningUiParityTest#wordDetailMarksStatusListsSourcesAndOpensThem",
+    "learning.LearningUiParityTest#comicWordDetailShowsItsCropAndSoundEffectTag",
+    "learning.LearningUiParityTest#wordDetailKeepsItsCopyAndFavoriteActions",
+    "learning.LearningUiParityTest#practicePageListsTheTwoReviewsClozeAndTheReport",
+    "learning.LearningUiParityTest#grammarNotebookEditsAndDeletes",
+    "learning.LearningUiParityTest#libraryListsTheFixtureBooksAndEditsOne",
     "learning.LearningUiParityTest#emptyLearningPages",
+    "learning.LearningUiParityTest#darkLearningPages",
     "learning.LearningUiParityTest#largeDarkLearningPages",
     "learning.LearningUiParityTest#primaryTabsAndLocalModels",
     "learning.LearningUiParityTest#aiModelsProvidersAndModels",
@@ -255,7 +282,7 @@ def verify_release_components(logcat):
 
 def main():
     destination, output_arg, scope = sys.argv[1:]
-    if scope not in ("full", "ui", "ruby"): raise RuntimeError("Unexpected Android validation scope")
+    if scope not in ("full", "ui", "ruby", "data", "pdf", "regression"): raise RuntimeError("Unexpected Android validation scope")
     match = re.fullmatch(r"platform=Android,serial=(emulator-5580),avd=([A-Za-z0-9_-]+)", destination)
     if not match or os.environ.get("JERREADER_ALLOW_SIMULATOR") != "1":
         raise RuntimeError("Missing approved single emulator destination")
@@ -367,7 +394,12 @@ def main():
                 (output / "instrumentation.txt").write_text("\n".join(reports))
                 print(report, flush=True)
                 verify_report(report, minimum_tests=minimum)
-            if scope == "full": instrument(REGRESSION_CLASSES, "regression", 17)
+            # "regression" is the regression set alone. Since 2.7.0 (80 tests, 29 UI tasks) "full" with the
+            # Release smoke needs about 31 minutes, past the 30-minute device stage; the stage limit stays and
+            # the set runs as "regression" + "ui" (with the Release smoke) + "ruby" (with the real book).
+            if scope in ("full", "regression"): instrument(REGRESSION_CLASSES, "regression", 17 + len(DATA_CLASSES))
+            if scope == "data": instrument(DATA_CLASSES, "data", len(DATA_CLASSES))
+            if scope == "pdf": instrument(PDF_CLASSES, "pdf", 4)
             if scope == "ruby":
                 # Only the furigana selection checks: the synthetic book here,
                 # the real one below when it is given.
@@ -376,15 +408,15 @@ def main():
             # Global font changes can restart System UI while UiAutomation is
             # attached. Prepare each size outside instrumentation, then run
             # each reviewed UI task once in its own fresh process, serially.
-            for index, test_class in enumerate(UI_CLASSES if scope != "ruby" else []):
+            for index, test_class in enumerate(UI_CLASSES if scope not in ("ruby", "data", "pdf", "regression") else []):
                 font = "1.5" if test_class.endswith(LARGE_FONT_UI_CLASSES) else "1.0"
                 command(["shell", "settings", "put", "system", "font_scale", font])
                 time.sleep(2)
                 print("Prepared UI task %s with system font scale %s" % (index + 1, font), flush=True)
                 instrument([test_class], "ui-" + str(index + 1), 1, managed_font=True)
                 preserve_screenshots(command, output, "ui-" + str(index + 1))
-            if scope != "ruby":
-                verify_report("\n".join(reports), minimum_tests=len(UI_CLASSES) + (17 if scope == "full" else 0))
+            if scope not in ("ruby", "data", "pdf", "regression"):
+                verify_report("\n".join(reports), minimum_tests=len(UI_CLASSES) + (17 + len(DATA_CLASSES) if scope == "full" else 0))
             if real_ruby_book:
                 command(["push", str(real_ruby_book), REAL_RUBY_DEVICE_PATH], timeout=180)
                 try:

@@ -123,6 +123,8 @@ struct LibraryBackupService: @unchecked Sendable {
     private static let defaultsPath = "defaults.json"
     private static let booksPrefix = "Books/"
     private static let coversPrefix = "Covers/"
+    private static let learningMediaPrefix = "LearningMedia/"
+    private static let maximumLearningMediaBytes: UInt64 = 8 * 1_024 * 1_024
     private static let maximumMetadataBytes: UInt64 = 32 * 1_024 * 1_024
     private static let maximumPublicationBytes: UInt64 = 300 * 1_024 * 1_024
     private static let maximumCoverBytes: UInt64 = 32 * 1_024 * 1_024
@@ -135,17 +137,21 @@ struct LibraryBackupService: @unchecked Sendable {
     /// Where the comics' learned states are read and merged (2.2.2); by
     /// default the one beside the library.
     private let injectedComicStates: ComicBookStateStore?
+    /// Where the comic crops of encounters and favorites live (2.7.0).
+    private let media: LearningMediaStore
 
     private var fileManager: FileManager { .default }
 
     init(
         rootDirectoryURL: URL? = nil,
         defaults: UserDefaults = .standard,
-        comicStates: ComicBookStateStore? = nil
+        comicStates: ComicBookStateStore? = nil,
+        media: LearningMediaStore = .shared
     ) {
         self.rootDirectoryURL = rootDirectoryURL
         self.defaults = defaults
         self.injectedComicStates = comicStates
+        self.media = media
     }
 
     // MARK: - Export
@@ -268,6 +274,29 @@ struct LibraryBackupService: @unchecked Sendable {
             }
         }
 
+        // Only the crops that exist and are referenced go in (2.7.0 §2.6).
+        var learningMedia: [String] = []
+        if options.includes(.learning) {
+            var seen = Set<String>()
+            func keep(_ name: String?) -> String? {
+                guard let name else { return nil }
+                guard LearningMediaStore.isValid(name),
+                      fileManager.isReadableFile(atPath: media.url(for: name).path)
+                else { return nil }
+                if seen.insert(name).inserted { learningMedia.append(name) }
+                return name
+            }
+            for index in payload.records.favorites.indices {
+                payload.records.favorites[index].cropFileName = keep(payload.records.favorites[index].cropFileName)
+            }
+            if var encounters = payload.records.encounters {
+                for index in encounters.indices {
+                    encounters[index].cropFileName = keep(encounters[index].cropFileName)
+                }
+                payload.records.encounters = encounters
+            }
+        }
+
         let parent = destinationURL.deletingLastPathComponent()
         let stagingURL = parent.appendingPathComponent(
             ".\(destinationURL.lastPathComponent).\(UUID().uuidString).partial"
@@ -306,6 +335,9 @@ struct LibraryBackupService: @unchecked Sendable {
             // one restores a backup without it as before.
             if let comicStates {
                 try await add(data: comicStates, at: ComicStateBackup.entryPath, to: archive)
+            }
+            for name in learningMedia {
+                try await addFile(at: media.url(for: name), path: Self.learningMediaPrefix + name, to: archive)
             }
             if options.includes(.library) {
                 for book in payload.records.books {
@@ -531,11 +563,31 @@ struct LibraryBackupService: @unchecked Sendable {
                 }
             }
 
+            var cropFiles = Set<String>()
             let restored = try Self.merge(
                 records: records,
                 scopes: scopes,
-                into: context
+                into: context,
+                cropFiles: &cropFiles
             )
+            // The crops the new records refer to; one that cannot be copied
+            // only loses its picture.
+            let missingCrops = await restoreLearningMedia(
+                cropFiles,
+                from: inspected.archive,
+                stagingRoot: stagingRoot,
+                movedURLs: &movedURLs
+            )
+            if !missingCrops.isEmpty {
+                for record in try context.fetch(FetchDescriptor<WordEncounterRecord>())
+                where record.cropFileName.map(missingCrops.contains) == true {
+                    record.cropFileName = nil
+                }
+                for record in try context.fetch(FetchDescriptor<TranslationFavoriteRecord>())
+                where record.cropFileName.map(missingCrops.contains) == true {
+                    record.cropFileName = nil
+                }
+            }
             try context.save()
 
             // After the books are in, so each record finds its book; a bad
@@ -593,6 +645,39 @@ struct LibraryBackupService: @unchecked Sendable {
             }
             throw LibraryBackupError.storageUnavailable
         }
+    }
+
+    /// Copies crop files from the archive into the learning media directory.
+    /// Returns the names that could not be copied.
+    private func restoreLearningMedia(
+        _ names: Set<String>,
+        from archive: Archive,
+        stagingRoot: URL,
+        movedURLs: inout [URL]
+    ) async -> Set<String> {
+        var missing = Set<String>()
+        for name in names.sorted() {
+            guard LearningMediaStore.isValid(name) else { missing.insert(name); continue }
+            if fileManager.fileExists(atPath: media.url(for: name).path) { continue }
+            let staged = stagingRoot.appendingPathComponent("media-" + name, isDirectory: false)
+            do {
+                try await extractValidated(
+                    path: Self.learningMediaPrefix + name,
+                    from: archive,
+                    to: staged,
+                    maximumBytes: Self.maximumLearningMediaBytes,
+                    expectedSHA256: nil,
+                    expectedSize: nil
+                )
+                try fileManager.createDirectory(at: media.directory, withIntermediateDirectories: true)
+                try fileManager.moveItem(at: staged, to: media.url(for: name))
+                movedURLs.append(media.url(for: name))
+            } catch {
+                try? fileManager.removeItem(at: staged)
+                missing.insert(name)
+            }
+        }
+        return missing
     }
 
     /// Merges the archive's comic records into the books they belong to,
@@ -712,6 +797,7 @@ struct LibraryBackupService: @unchecked Sendable {
             + records.annotations.count
             + records.favorites.count
             + records.words.count
+            + (records.encounters ?? []).count
         guard totalCount <= maximumRecordCount else {
             throw LibraryBackupError.archiveUnreadable
         }
@@ -750,6 +836,7 @@ struct LibraryBackupService: @unchecked Sendable {
         }
         if !scopes.contains(.learning),
            !records.favorites.isEmpty || !records.words.isEmpty || !(records.grammarNotes ?? []).isEmpty
+            || !(records.encounters ?? []).isEmpty
         {
             throw LibraryBackupError.archiveUnreadable
         }

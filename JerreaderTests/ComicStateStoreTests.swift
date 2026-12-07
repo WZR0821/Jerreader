@@ -677,6 +677,7 @@ final class ComicStateStoreTests: XCTestCase {
             ReadingAnnotationRecord.self,
             TranslationFavoriteRecord.self,
             WordLookupRecord.self,
+            WordEncounterRecord.self,
             GrammarNoteRecord.self,
             configurations: ModelConfiguration(isStoredInMemoryOnly: true)
         )

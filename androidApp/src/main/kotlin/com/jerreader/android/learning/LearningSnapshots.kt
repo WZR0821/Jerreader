@@ -9,9 +9,8 @@ data class WordReviewSnapshot(
     val states: Map<String, WordReviewState>,
     val orderedKeys: List<String>
 ) {
-    fun dueKeys(now: Long) = orderedKeys.filter { key ->
-        states.getValue(key).let { !it.paused && it.dueAt <= now }
-    }
+    /** Answered before and due: a never-answered word is new, not due (2.7.0); the review group adds new words by its daily allowance. */
+    fun dueKeys(now: Long) = orderedKeys.filter { key -> states.getValue(key).isDue(now) }
 
     companion object {
         fun create(inputs: List<Pair<String, String?>>, checkpoint: () -> Unit = {},

@@ -166,7 +166,7 @@ struct LearningDailyReviewProgress: Equatable, Sendable {
         for state in snapshot.states.values {
             // Answers are appended in time order, so the last one is the latest.
             let reviewedToday = (state.answers.last?.at ?? .distantPast) >= start
-            let due = !state.paused && state.dueAt <= now
+            let due = state.isDue(at: now)
             if reviewedToday { reviewed += 1 }
             if reviewedToday || due { goal += 1 }
         }

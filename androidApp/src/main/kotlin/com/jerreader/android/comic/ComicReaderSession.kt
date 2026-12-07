@@ -13,10 +13,13 @@ import androidx.compose.ui.geometry.Offset
 import com.jerreader.android.AppGraph
 import com.jerreader.android.data.GrammarNoteEntity
 import com.jerreader.android.data.ReadingBookmarkEntity
+import com.jerreader.android.data.SOURCE_COMIC
 import com.jerreader.android.data.grammarNoteTitle
+import com.jerreader.android.learning.EncounterInput
 import com.jerreader.android.library.PublicationIntegrity
 import com.jerreader.android.library.PublicationSnapshot
 import com.jerreader.android.reader.PdfLocatorFormat
+import com.jerreader.android.reader.PreviousEncounterLine
 import com.jerreader.android.reader.ReaderAIActions
 import com.jerreader.android.reader.ReaderLensExplanation
 import com.jerreader.android.reader.TranslationCardStreaming
@@ -166,7 +169,13 @@ class ComicReaderSession(
     private val scope: CoroutineScope,
     private val initialLocatorJson: String? = null,
     /** 拟声词 look up here only, never on the network (2.2.2 §6.5). */
-    private val localLookup: ComicLocalLookup = ComicLocalLookup.offline(graph.offlineDictionary)
+    private val localLookup: ComicLocalLookup = ComicLocalLookup.offline(graph.offlineDictionary),
+    /**
+     * 回到原文 (2.7.0): the balloon to outline for about a second once the
+     * opening page is shown, as `{"x":..,"y":..,"w":..,"h":..}` relative to
+     * the page ([ComicCrop.regionJson]); null or a bad one outlines nothing.
+     */
+    private val flashRegionJson: String? = null
 ) {
     var loadState by mutableStateOf<ComicLoadState>(ComicLoadState.Loading)
         private set
@@ -373,6 +382,13 @@ class ComicReaderSession(
 
     /** 第 N 次查 · 上次 … of a one-word card (2.1.0 §8), with the id of the card it belongs to. */
     var lookupHint by mutableStateOf<Pair<Long, String>?>(null)
+        private set
+    /** The card whose word is in the notebook (2.7.0): 加入生词本 on the card then reads 已加入生词本. */
+    var vocabularyCardId by mutableStateOf<Long?>(null)
+        private set
+
+    /** 上次见 (2.7.0) of a one-word card: another place its word was met, with the id of the card it belongs to. */
+    var previousEncounter by mutableStateOf<Pair<Long, PreviousEncounterLine>?>(null)
         private set
     /** The card whose word is counted and its record's key: 加入生词本 then only stars it. */
     private var countedLookup: Pair<Long, String>? = null
@@ -636,6 +652,25 @@ class ComicReaderSession(
         loadState = ComicLoadState.Ready(opened.pageCount)
         if (initialLocatorJson == null) {
             saveProgress(immediate = true)
+        }
+        flashRegionJson?.let { flashLearningRegion(it, currentPage) }
+    }
+
+    /**
+     * 回到原文 (2.7.0): once [page] is decoded, outlines the balloon
+     * [regionJson] names for about a second, in the selection style the page
+     * draws a located balloon with ([flash]). A region that is not one does nothing.
+     */
+    private fun flashLearningRegion(regionJson: String, page: Int) {
+        val region = ComicCrop.region(regionJson)?.takeIf { it.isPlausibleOnPage } ?: return
+        flashJob?.cancel()
+        flashJob = scope.launch {
+            // The outline is drawn over the picture: wait until the page has one.
+            runCatching { bitmap(page) }
+            delay(FLASH_REGION_SETTLE_MILLIS)
+            flash = page to region
+            delay(FLASH_REGION_MILLIS)
+            if (flash?.second == region) flash = null
         }
     }
 
@@ -1503,9 +1538,15 @@ class ComicReaderSession(
                     scope.launch {
                         runCatching {
                             graph.learningRecords.recordLookup(
-                                explanation = hit.explanation,
+                                explanation = hit.explanation.copy(sentenceContext = target.block.text),
                                 sourceBookId = bookId,
-                                sourceBookTitle = title.ifEmpty { null }
+                                sourceBookTitle = title.ifEmpty { null },
+                                encounter = comicEncounter(
+                                    target,
+                                    sentence = target.block.text,
+                                    translation = hit.result.translatedText,
+                                    soundEffect = true
+                                )
                             )
                         }
                     }
@@ -1743,12 +1784,18 @@ class ComicReaderSession(
         scope.launch {
             try {
                 if (willBeFavorite) {
+                    // A comic line keeps its page, its place on the page and a picture of it (2.7.0).
+                    val crop = if (current.hasLocation) makeCrop(current) else null
                     graph.learningRecords.saveTranslationFavorite(
                         sourceText = current.block.text,
                         result = result,
                         bookId = bookId,
                         bookTitle = title.ifEmpty { null },
-                        locatorJson = locator
+                        locatorJson = locator,
+                        sourceKind = SOURCE_COMIC,
+                        pageIndex = current.page,
+                        regionJson = if (current.hasLocation) ComicCrop.regionJson(current.block.bounds) else null,
+                        cropFileName = crop
                     )
                 } else {
                     graph.learningRecords.deleteTranslationFavorite(
@@ -1784,8 +1831,20 @@ class ComicReaderSession(
                 // lookup, and if it counted the word, only star that record, as iOS.
                 cardLookup?.takeIf { it.first == current.id }?.second?.join()
                 val countedKey = countedLookup?.takeIf { it.first == current.id }?.second
+                val sentence = encounterSentence(current, word)
                 if (countedKey != null) {
                     graph.learningRecords.setWordFavorite(countedKey, true)
+                    // The card's hint carries the word's status now (2.7.0).
+                    lookupHint?.takeIf { it.first == current.id }?.let { shown ->
+                        val withStatus = graph.learningRecords.hintWithStatus(countedKey, shown.second)
+                        if (card?.id == current.id) lookupHint = current.id to withStatus
+                    }
+                    // The picture is made now that the word is kept (spec 7.1.6).
+                    graph.learningRecords.collectEncounterCrop(
+                        countedKey,
+                        comicEncounter(current, sentence, cardTranslation(current), current.block.isSoundEffect, word, collect = true)
+                    )
+                    if (card?.id == current.id) vocabularyCardId = current.id
                     alertMessage = vocabularyAddedMessage(word)
                     return@launch
                 }
@@ -1794,7 +1853,7 @@ class ComicReaderSession(
                     withContext(Dispatchers.IO) {
                         graph.lexicalLookupService.lookup(
                             word = word,
-                            sentenceContext = current.context,
+                            sentenceContext = sentence,
                             language = current.sourceLanguage
                         )
                     }
@@ -1807,6 +1866,7 @@ class ComicReaderSession(
                             reading = null,
                             language = current.sourceLanguage,
                             partOfSpeech = null,
+                            sentenceContext = sentence,
                             definitions = listOf(success.result.translatedText),
                             usageNote = "从漫画阅读加入；释义来自本次译文。",
                             providerIdentifier = success.result.providerIdentifier
@@ -1819,23 +1879,28 @@ class ComicReaderSession(
                 if (existingLookup == null) {
                     // The card's own lookup counted nothing: this is its one
                     // lookup, and it shows 第 N 次查 · 上次 … (iOS `recordCardLookup`).
+                    val encounter = comicEncounter(current, sentence, cardTranslation(current), current.block.isSoundEffect, word, collect = true)
                     val counted = graph.learningRecords.recordCountedLookup(
                         explanation = explanation,
                         sourceBookId = bookId,
                         sourceBookTitle = title.ifEmpty { null },
-                        favorite = true
+                        favorite = true,
+                        encounter = encounter
                     )
                     countedLookup = current.id to counted.key
                     if (card?.id == current.id) lookupHint = counted.hint?.let { current.id to it }
+                    showPreviousEncounter(current.id, counted.key, encounter)
                 } else {
                     graph.learningRecords.recordLookup(
                         explanation = explanation,
                         sourceBookId = bookId,
                         sourceBookTitle = title.ifEmpty { null },
                         favorite = true,
-                        counted = false
+                        counted = false,
+                        encounter = comicEncounter(current, sentence, cardTranslation(current), current.soundLookup != null, word, collect = true)
                     )
                 }
+                if (card?.id == current.id) vocabularyCardId = current.id
                 alertMessage = vocabularyAddedMessage(word)
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -1856,18 +1921,26 @@ class ComicReaderSession(
         val language = success.result.sourceLanguage
         val text = success.sourceText
         val word = VocabularyCandidatePolicy.term(text, VocabularyCandidatePolicy.judgedLanguage(text, language)) ?: return
+        val shown = card?.takeIf { it.id == cardId }
+        val sentence = shown?.let { encounterSentence(it, word) }
         val job = scope.launch {
             try {
                 val explanation = withContext(Dispatchers.IO) {
-                    graph.lexicalLookupService.lookup(word = word, sentenceContext = null, language = language)
+                    graph.lexicalLookupService.lookup(word = word, sentenceContext = sentence, language = language)
+                }
+                val encounter = shown?.let {
+                    comicEncounter(it, sentence, success.result.translatedText.takeIf(String::isNotBlank), it.block.isSoundEffect, word)
                 }
                 val counted = graph.learningRecords.recordCountedLookup(
                     explanation = explanation,
                     sourceBookId = bookId,
-                    sourceBookTitle = title.ifEmpty { null }
+                    sourceBookTitle = title.ifEmpty { null },
+                    encounter = encounter
                 )
                 countedLookup = cardId to counted.key
                 if (card?.id == cardId) lookupHint = counted.hint?.let { cardId to it }
+                if (counted.isFavorite && card?.id == cardId) vocabularyCardId = cardId
+                showPreviousEncounter(cardId, counted.key, encounter)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -1875,6 +1948,97 @@ class ComicReaderSession(
             }
         }
         cardLookup = cardId to job
+    }
+
+    /**
+     * 上次见 (2.7.0): the word's newest place other than [own], the one just
+     * written for this card, read after that write. Failing only loses the line.
+     */
+    private suspend fun showPreviousEncounter(cardId: Long, key: String, own: EncounterInput?) {
+        val line = try {
+            PreviousEncounterLine.of(
+                graph.learningRecords.encounters(key),
+                own?.let { PreviousEncounterLine.ownKey(key, it.bookId, it.pageIndex, it.sentence) }
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+        if (card?.id == cardId) previousEncounter = line?.let { cardId to it }
+    }
+
+    /**
+     * The line a card's word is kept with (2.7.0 spec 2.1): the bubble's own text, with a
+     * revised block's revision; when the bubble is only the word itself, the lines around it.
+     */
+    private fun encounterSentence(card: ComicCardState, word: String): String? {
+        val text = card.block.text.trim()
+        if (card.block.isSoundEffect || card.soundLookup != null) return text.ifEmpty { null }
+        return if (text == word) card.context?.trim()?.takeIf { it.isNotEmpty() } ?: text.ifEmpty { null } else text.ifEmpty { null }
+    }
+
+    private fun cardTranslation(card: ComicCardState): String? =
+        (card.translationState as? TranslationCardState.Success)?.takeIf { !it.isStreaming }
+            ?.result?.translatedText?.takeIf(String::isNotBlank)
+
+    /** Where this card's word was met: the page, its place on it and a picture of it (spec 2.1, 2.4). */
+    private fun comicEncounter(
+        card: ComicCardState,
+        sentence: String?,
+        translation: String?,
+        soundEffect: Boolean = false,
+        surface: String? = null,
+        /** The word is being collected: only then the place keeps a picture (spec 7.1.6). */
+        collect: Boolean = false
+    ): EncounterInput {
+        val count = (loadState as? ComicLoadState.Ready)?.pageCount ?: 1
+        return EncounterInput(
+            bookId = bookId,
+            bookTitle = title.ifEmpty { null },
+            sentence = sentence,
+            translation = translation,
+            locatorJson = pageLocatorJson(card.page, count),
+            sourceKind = SOURCE_COMIC,
+            isSoundEffect = soundEffect,
+            surface = surface ?: card.block.text.trim().takeIf { it.isNotEmpty() },
+            pageIndex = card.page,
+            regionJson = if (card.hasLocation) ComicCrop.regionJson(card.block.bounds) else null,
+            cropMaker = if (collect && card.hasLocation) ({ makeCrop(card) }) else null
+        )
+    }
+
+    /**
+     * The block's picture from the original page, stored under `learning_media`;
+     * null, and only logged, when it could not be made (spec 2.4).
+     */
+    private suspend fun makeCrop(card: ComicCardState): String? = try {
+        val page = bitmap(card.page)
+        val bytes = page?.let { withContext(Dispatchers.Default) { ComicCrop.jpeg(it, card.block.bounds) } }
+        bytes?.let { withContext(Dispatchers.IO) { graph.learningMedia.write(it) } }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (e: Exception) {
+        Log.w(ComicTapTrace.TAG, "A comic crop could not be saved", e)
+        null
+    }
+
+    /**
+     * The encounter the card's 查词 sheet records when it counts a lookup of its own
+     * (spec 1.2): the sheet's sentence, else the card's bubble; null once the card is gone.
+     */
+    fun sheetEncounter(cardId: Long?, sentence: String?, surface: String? = null, collect: Boolean = false): EncounterInput? {
+        val shown = card?.takeIf { it.id == cardId } ?: return null
+        val line = sentence?.trim()?.takeIf { it.isNotEmpty() } ?: shown.block.text.trim().ifEmpty { null }
+        return comicEncounter(shown, line, cardTranslation(shown), shown.soundLookup != null || shown.block.isSoundEffect, surface, collect)
+    }
+
+    /** The 查词 sheet's word was just kept: its place on this card gets its picture (spec 7.1.6). */
+    fun collectedFromSheet(cardId: Long?, lookupKey: String, sentence: String?, surface: String?) {
+        val encounter = sheetEncounter(cardId, sentence, surface, collect = true) ?: return
+        scope.launch {
+            runCatching { graph.learningRecords.collectEncounterCrop(lookupKey, encounter) }
+        }
     }
 
     /** The word card [cardId] counted, which its 查词 sheet does not count again (2.1.0 §8). */
@@ -2376,6 +2540,10 @@ class ComicReaderSession(
 
         /** 这里没认出字 with its 手输 (2.6.0): long enough to reach the button. */
         private const val MISSED_NOTICE_MILLIS = 5_000L
+
+        /** 回到原文 (2.7.0): how long the balloon's outline stays, after the page has settled. */
+        private const val FLASH_REGION_MILLIS = 1_000L
+        private const val FLASH_REGION_SETTLE_MILLIS = 250L
         private const val TOAST_MILLIS = 2_000L
         private const val VOCABULARY_FAILED = "暂时无法加入生词本，请稍后重试。"
 
