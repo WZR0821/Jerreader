@@ -877,13 +877,11 @@ struct TranslateToolView: View {
         if let result {
             if japaneseFuriganaEnabled, result.sourceLanguage == .japanese {
                 Text("原文注音").font(.caption).foregroundStyle(.secondary)
-                JapaneseFuriganaText(text: result.sourceText)
-                    .accessibilityIdentifier("japanese-source-furigana")
+                JapaneseFuriganaText(text: result.sourceText, identifier: "japanese-source-furigana")
             }
             if japaneseFuriganaEnabled, targetLanguage == .japanese {
-                JapaneseFuriganaText(text: result.translatedText)
+                JapaneseFuriganaText(text: result.translatedText, identifier: "standalone-translation-result")
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityIdentifier("standalone-translation-result")
             } else {
                 Text(result.translatedText)
                     .font(.body)
@@ -1426,82 +1424,374 @@ struct TranslateToolView: View {
     }
 }
 
-struct JapaneseFuriganaText: UIViewRepresentable {
+/// Japanese with its readings over the kanji (日语注音): a
+/// `JerreaderParagraphText` with furigana, at most 19pt.
+struct JapaneseFuriganaText: View {
     let text: String
+    var identifier: String? = nil
 
-    func makeUIView(context: Context) -> UITextView {
-        let textView = UITextView()
-        textView.backgroundColor = .clear
-        textView.isEditable = false
-        textView.isSelectable = true
-        textView.isScrollEnabled = false
-        textView.textContainerInset = .zero
-        textView.textContainer.lineFragmentPadding = 0
-        textView.adjustsFontForContentSizeCategory = false
-        textView.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        textView.accessibilityLabel = text
-        return textView
+    var body: some View {
+        JerreaderParagraphText(
+            text: text,
+            furigana: true,
+            language: .japanese,
+            maximumPointSize: 19,
+            accessibilityText: text,
+            identifier: identifier
+        )
+    }
+}
+
+// MARK: - Paragraphs set by UIKit (2.8.0)
+
+/// A paragraph of the translate card (and the translator's 日语注音) set by
+/// UIKit, so that it reads like a printed page and can still be picked
+/// apart:
+/// - Chinese and Japanese are justified to both edges (a paragraph's last
+///   line keeps its natural end), and no line gives its last characters
+///   away to spare the next line a lone one: the system's push-out left
+///   some first lines short of the edge. Latin text keeps a ragged edge,
+///   as justified across a card's width it opens wide gaps.
+/// - A long press selects any part of it (拷贝, 查询, 翻译, 共享). An
+///   update that changes nothing keeps the selection.
+/// - With furigana every line is equally tall, with a band over it for
+///   the readings, so a reading never touches the line above.
+/// - While a model streams it, an accent dot pulses after the last
+///   character (2.6.0), still with Reduce Motion.
+struct JerreaderParagraphText: UIViewRepresentable {
+    let text: String
+    var furigana = false
+    /// Sets the text in the language's glyphs and line breaks; none: the
+    /// system's.
+    var language: LanguageCode? = nil
+    var isStreaming = false
+    /// The largest size the body style grows to, in points; none: no limit.
+    var maximumPointSize: CGFloat? = nil
+    var lineSpacing: CGFloat = 5
+    /// What VoiceOver reads (and UI tests find it by); none: the text.
+    var accessibilityText: String? = nil
+    var identifier: String? = nil
+
+    final class Coordinator {
+        var shown: Shown?
     }
 
-    func updateUIView(_ textView: UITextView, context: Context) {
-        textView.attributedText = attributedText
-        textView.accessibilityLabel = text
+    struct Shown: Equatable {
+        let text: String
+        let furigana: Bool
+        let language: LanguageCode?
+        let isStreaming: Bool
+        let pointSize: CGFloat
+        let lineSpacing: CGFloat
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    func makeUIView(context: Context) -> JerreaderParagraphTextView {
+        JerreaderParagraphTextView()
+    }
+
+    func updateUIView(_ view: JerreaderParagraphTextView, context: Context) {
+        let font = JerreaderParagraphLayout.font(
+            for: context.environment.dynamicTypeSize,
+            maximumPointSize: maximumPointSize
+        )
+        let shown = Shown(
+            text: text,
+            furigana: furigana,
+            language: language,
+            isStreaming: isStreaming,
+            pointSize: font.pointSize,
+            lineSpacing: lineSpacing
+        )
+        if context.coordinator.shown != shown {
+            context.coordinator.shown = shown
+            view.attributedText = JerreaderParagraphLayout.attributedText(
+                text,
+                font: font,
+                furigana: furigana,
+                language: language,
+                lineSpacing: lineSpacing,
+                reservesStreamingDot: isStreaming
+            )
+            view.dotFont = font
+            view.setNeedsLayout()
+        }
+        view.pulsesDot = !context.environment.accessibilityReduceMotion
+        view.showsStreamingDot = isStreaming
+        view.tintColor = UIColor(JerreaderTheme.accent)
+        view.dotColor = UIColor(JerreaderTheme.accent)
+        view.accessibilityLabel = accessibilityText ?? text
+        view.accessibilityIdentifier = identifier
     }
 
     func sizeThatFits(
         _ proposal: ProposedViewSize,
-        uiView: UITextView,
+        uiView: JerreaderParagraphTextView,
         context: Context
     ) -> CGSize? {
-        guard let width = proposal.width else { return nil }
+        guard let width = proposal.width, width.isFinite else { return nil }
         let fittingSize = uiView.sizeThatFits(
             CGSize(width: width, height: .greatestFiniteMagnitude)
         )
         return CGSize(width: width, height: ceil(fittingSize.height))
     }
+}
 
-    private var attributedText: NSAttributedString {
-        let bodyFont = UIFontMetrics(forTextStyle: .body).scaledFont(
-            for: .systemFont(ofSize: 17), maximumPointSize: 19
-        )
-        let paragraphStyle = NSMutableParagraphStyle()
-        paragraphStyle.lineSpacing = max(5, bodyFont.pointSize * 0.28)
-        paragraphStyle.paragraphSpacing = 3
+/// How `JerreaderParagraphText` sets its text (2.8.0); unit tests measure it.
+enum JerreaderParagraphLayout {
+    /// The readings' size against the text's, as before 2.8.0.
+    static let rubySizeFactor: CGFloat = 0.48
+    /// Room under the band of readings, above the line before it.
+    static let rubyClearance: CGFloat = 2
+    /// Between two lines of furigana text, under the next line's band.
+    static let furiganaLineSpacing: CGFloat = 2
+    static let streamingDotSize: CGFloat = 6
 
-        let output = NSMutableAttributedString()
-        for segment in JapaneseFuriganaFormatter.segments(for: text) {
-            let attributedSegment = NSMutableAttributedString(
-                string: segment.text,
-                attributes: [
-                    .font: bodyFont,
-                    .foregroundColor: UIColor.label,
-                    .paragraphStyle: paragraphStyle,
-                ]
-            )
-            if let reading = segment.reading, !reading.isEmpty {
-                let rubyString = reading as CFString
-                var rubyText = [Unmanaged<CFString>?](
-                    repeating: nil,
-                    count: 4
-                )
-                rubyText[Int(CTRubyPosition.before.rawValue)] =
-                    Unmanaged.passUnretained(rubyString)
-                let annotation = CTRubyAnnotationCreate(
-                    .auto,
-                    .auto,
-                    0.48,
-                    &rubyText
-                )
-                attributedSegment.addAttribute(
-                    NSAttributedString.Key(
-                        kCTRubyAnnotationAttributeName as String
-                    ),
-                    value: annotation,
-                    range: NSRange(location: 0, length: attributedSegment.length)
-                )
+    /// The body style at the given Dynamic Type size (17pt at the default
+    /// size), held at `maximumPointSize` when there is one.
+    static func font(for size: DynamicTypeSize, maximumPointSize: CGFloat?) -> UIFont {
+        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(size))
+        let metrics = UIFontMetrics(forTextStyle: .body)
+        let base = UIFont.systemFont(ofSize: 17)
+        if let maximumPointSize {
+            return metrics.scaledFont(for: base, maximumPointSize: maximumPointSize, compatibleWith: traits)
+        }
+        return metrics.scaledFont(for: base, compatibleWith: traits)
+    }
+
+    /// The band over each line that holds the readings.
+    static func rubyBand(for font: UIFont) -> CGFloat {
+        ceil(font.lineHeight * rubySizeFactor) + rubyClearance
+    }
+
+    /// The height of every line of furigana text: the line and its band.
+    static func furiganaLineHeight(for font: UIFont) -> CGFloat {
+        ceil(font.lineHeight + rubyBand(for: font))
+    }
+
+    /// Whether the text is mostly Chinese, Japanese or Korean, which is
+    /// justified: it has at least as many kanji, kana and hangul as Latin
+    /// words, so 「DeepSeek 翻译的中文」 is and an English sentence with one
+    /// kanji in it is not. Digits, punctuation and spaces do not count.
+    static func isMostlyCJK(_ text: String) -> Bool {
+        var cjk = 0
+        var words = 0
+        var inWord = false
+        for scalar in text.unicodeScalars {
+            switch scalar.value {
+            case 0x3040 ... 0x30FF, 0x31F0 ... 0x31FF, 0x3400 ... 0x4DBF, 0x4E00 ... 0x9FFF,
+                 0xF900 ... 0xFAFF, 0xFF66 ... 0xFF9F, 0xAC00 ... 0xD7AF, 0x20000 ... 0x3134F:
+                cjk += 1
+                inWord = false
+            default:
+                if scalar.properties.isAlphabetic {
+                    if !inWord { words += 1 }
+                    inWord = true
+                } else {
+                    inWord = false
+                }
             }
-            output.append(attributedSegment)
+        }
+        return cjk > 0 && cjk >= words
+    }
+
+    static func paragraphStyle(
+        font: UIFont,
+        furigana: Bool,
+        justified: Bool,
+        lineSpacing: CGFloat
+    ) -> NSParagraphStyle {
+        let style = NSMutableParagraphStyle()
+        if justified {
+            style.alignment = .justified
+            style.lineBreakStrategy = []
+        } else {
+            style.alignment = .natural
+        }
+        if furigana {
+            // Every line as tall: the extra height goes over the text, so
+            // each line, the first one too, has the band for its readings.
+            let height = furiganaLineHeight(for: font)
+            style.minimumLineHeight = height
+            style.maximumLineHeight = height
+            style.lineSpacing = furiganaLineSpacing
+            style.paragraphSpacing = 3
+        } else {
+            style.lineSpacing = lineSpacing
+        }
+        return style
+    }
+
+    static func attributedText(
+        _ text: String,
+        font: UIFont,
+        furigana: Bool,
+        language: LanguageCode?,
+        lineSpacing: CGFloat,
+        reservesStreamingDot: Bool
+    ) -> NSAttributedString {
+        let style = paragraphStyle(
+            font: font,
+            furigana: furigana,
+            justified: isMostlyCJK(text),
+            lineSpacing: lineSpacing
+        )
+        var attributes: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: UIColor.label,
+            .paragraphStyle: style,
+        ]
+        if let language {
+            attributes[NSAttributedString.Key(kCTLanguageAttributeName as String)] = language.rawValue
+        }
+        let output = NSMutableAttributedString()
+        if furigana {
+            for segment in JapaneseFuriganaFormatter.segments(for: text) {
+                let piece = NSMutableAttributedString(string: segment.text, attributes: attributes)
+                if let reading = segment.reading, !reading.isEmpty {
+                    piece.addAttribute(
+                        NSAttributedString.Key(kCTRubyAnnotationAttributeName as String),
+                        value: rubyAnnotation(reading),
+                        range: NSRange(location: 0, length: piece.length)
+                    )
+                }
+                output.append(piece)
+            }
+        } else {
+            output.append(NSAttributedString(string: text, attributes: attributes))
+        }
+        if reservesStreamingDot {
+            // A thin space and a clear 6pt mark where the dot is drawn.
+            output.append(NSAttributedString(string: "\u{2009}", attributes: attributes))
+            let mark = NSTextAttachment()
+            mark.image = clearMark
+            mark.bounds = CGRect(x: 0, y: 0, width: streamingDotSize, height: streamingDotSize)
+            let reserved = NSMutableAttributedString(attachment: mark)
+            reserved.addAttributes(attributes, range: NSRange(location: 0, length: reserved.length))
+            output.append(reserved)
         }
         return output
+    }
+
+    private static func rubyAnnotation(_ reading: String) -> CTRubyAnnotation {
+        let rubyString = reading as CFString
+        var rubyText = [Unmanaged<CFString>?](repeating: nil, count: 4)
+        rubyText[Int(CTRubyPosition.before.rawValue)] = Unmanaged.passUnretained(rubyString)
+        // The annotation copies the reading; it has to live until then.
+        return withExtendedLifetime(rubyString) {
+            CTRubyAnnotationCreate(.auto, .auto, rubySizeFactor, &rubyText)
+        }
+    }
+
+    private static let clearMark = UIGraphicsImageRenderer(
+        size: CGSize(width: streamingDotSize, height: streamingDotSize)
+    ).image { _ in }
+}
+
+/// The text view behind `JerreaderParagraphText`: read-only, selectable,
+/// sized by its text, with the streaming dot over the clear mark the text
+/// ends in while it streams.
+final class JerreaderParagraphTextView: UITextView {
+    var dotFont = UIFont.preferredFont(forTextStyle: .body)
+    var dotColor: UIColor = .tintColor {
+        didSet { dot.backgroundColor = dotColor }
+    }
+    var pulsesDot = true {
+        didSet { if pulsesDot != oldValue { updateDotAnimation() } }
+    }
+    var showsStreamingDot = false {
+        didSet {
+            if showsStreamingDot != oldValue {
+                setNeedsLayout()
+                updateDotAnimation()
+            }
+        }
+    }
+
+    private let dot = UIView()
+
+    convenience init() {
+        self.init(frame: .zero, textContainer: nil)
+    }
+
+    override init(frame: CGRect, textContainer: NSTextContainer?) {
+        super.init(frame: frame, textContainer: textContainer)
+        backgroundColor = .clear
+        isEditable = false
+        isSelectable = true
+        isScrollEnabled = false
+        textContainerInset = .zero
+        self.textContainer.lineFragmentPadding = 0
+        adjustsFontForContentSizeCategory = false
+        dataDetectorTypes = []
+        // A long press selects; it does not pick the text up to drag.
+        textDragInteraction?.isEnabled = false
+        setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        dot.isUserInteractionEnabled = false
+        dot.isHidden = true
+        dot.layer.cornerRadius = JerreaderParagraphLayout.streamingDotSize / 2
+        dot.backgroundColor = dotColor
+        dot.isAccessibilityElement = false
+        addSubview(dot)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    /// The label carries the text; the value would read it a second time.
+    override var accessibilityValue: String? {
+        get { nil }
+        set {}
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        placeDot()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        updateDotAnimation()
+    }
+
+    /// Over the clear mark at the end of the text, sitting on the baseline.
+    private func placeDot() {
+        guard showsStreamingDot,
+              let start = position(from: endOfDocument, offset: -1),
+              let range = textRange(from: start, to: endOfDocument),
+              let mark = selectionRects(for: range).map(\.rect).first(where: { !$0.isEmpty && $0.minX.isFinite })
+        else {
+            dot.isHidden = true
+            return
+        }
+        let size = JerreaderParagraphLayout.streamingDotSize
+        let baseline = mark.minY + dotFont.ascender
+        dot.frame = CGRect(x: mark.midX - size / 2, y: baseline - size, width: size, height: size)
+        dot.isHidden = false
+        bringSubviewToFront(dot)
+    }
+
+    /// 0.35 → 1 → 0.35, 0.9s each way, eased in and out; still and whole
+    /// with Reduce Motion.
+    private func updateDotAnimation() {
+        dot.layer.removeAnimation(forKey: "pulse")
+        guard showsStreamingDot, pulsesDot, window != nil else {
+            dot.layer.opacity = 1
+            return
+        }
+        let pulse = CABasicAnimation(keyPath: "opacity")
+        pulse.fromValue = 0.35
+        pulse.toValue = 1
+        pulse.duration = 0.9
+        pulse.autoreverses = true
+        pulse.repeatCount = .infinity
+        pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        pulse.isRemovedOnCompletion = false
+        dot.layer.add(pulse, forKey: "pulse")
     }
 }

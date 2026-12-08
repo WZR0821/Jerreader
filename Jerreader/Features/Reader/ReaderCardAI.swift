@@ -1167,7 +1167,7 @@ private struct ReaderAISentContentSheet: View {
                 .padding(.vertical, JerreaderSpacing.md)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .background(JerreaderCanvasBackground())
+            .jerreaderSheetBackground()
             .navigationTitle("发送给模型的内容")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -1204,7 +1204,7 @@ private struct ReaderAIFullTextSheet: View {
                     .padding(.horizontal, JerreaderSpacing.lg)
                     .padding(.vertical, JerreaderSpacing.md)
             }
-            .background(JerreaderCanvasBackground())
+            .jerreaderSheetBackground()
             .navigationTitle(content.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -1250,12 +1250,15 @@ struct ReaderCardAIToastView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 11)
             .frame(minHeight: 42)
-            .background(JerreaderTheme.paper, in: Capsule())
-            .overlay {
-                Capsule()
-                    .strokeBorder(JerreaderTheme.line, lineWidth: 0.75)
+            .jerreaderGlass(in: Capsule()) { notice in
+                notice
+                    .background(JerreaderTheme.paper, in: Capsule())
+                    .overlay {
+                        Capsule()
+                            .strokeBorder(JerreaderTheme.line, lineWidth: 0.75)
+                    }
+                    .jerreaderElevation(.raised, cornerRadius: 21)
             }
-            .jerreaderElevation(.raised, cornerRadius: 21)
             .padding(.horizontal, JerreaderSpacing.xl)
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("card-ai-toast")

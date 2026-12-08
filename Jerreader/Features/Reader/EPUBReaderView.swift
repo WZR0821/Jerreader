@@ -442,29 +442,78 @@ struct EPUBReaderScreen: View {
 
     /// Close, the book and chapter, then 目录, 书签, AI and Aa. 44pt tall: the
     /// title block is capped at xxxLarge so the bar does not crowd the page.
+    /// Before iOS 26 the bar is a strip of the page colour over the bar
+    /// material. From iOS 26 (2.8.0) two glass capsules float over the page:
+    /// close with the title on the left, the buttons on the right.
+    @ViewBuilder
     private var topChromeBar: some View {
+        if JerreaderGlass.isActive {
+            HStack(spacing: 8) {
+                HStack(spacing: 0) {
+                    closeChromeButton
+                    chromeTitle
+                        .padding(.leading, 2)
+                        .padding(.trailing, 16)
+                }
+                .jerreaderGlass(in: Capsule())
+
+                Spacer(minLength: 4)
+
+                chromeTrailingButtons
+                    .padding(.horizontal, 2)
+                    .jerreaderGlass(in: Capsule())
+            }
+            .jerreaderGlassContainer(spacing: 8)
+            .padding(.horizontal, 10)
+            .frame(maxWidth: 780)
+            .frame(maxWidth: .infinity)
+        } else {
+            HStack(spacing: 0) {
+                closeChromeButton
+                chromeTitle
+                    .padding(.leading, 4)
+                Spacer(minLength: 4)
+                chromeTrailingButtons
+            }
+            .padding(.horizontal, 6)
+            .frame(maxWidth: 780)
+            .frame(maxWidth: .infinity)
+            .background {
+                ReaderBarSurface(
+                    pageColor: readerBackground,
+                    opacity: ReaderInterfaceDefaults.backgroundOpacity(topBarTransparency),
+                    edge: .top
+                )
+            }
+        }
+    }
+
+    private var closeChromeButton: some View {
+        chromeButton(systemImage: "xmark") {
+            model.flushProgress()
+            dismiss()
+        }
+        .accessibilityLabel("关闭阅读器")
+    }
+
+    /// The book and the chapter, one line each.
+    private var chromeTitle: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(model.book.title)
+                .font(.headline)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+            Text(model.chapterTitle)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+    }
+
+    /// 目录, 书签, AI (整页翻译 on a comic) and Aa.
+    private var chromeTrailingButtons: some View {
         HStack(spacing: 0) {
-            chromeButton(systemImage: "xmark") {
-                model.flushProgress()
-                dismiss()
-            }
-            .accessibilityLabel("关闭阅读器")
-
-            VStack(alignment: .leading, spacing: 1) {
-                Text(model.book.title)
-                    .font(.headline)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                Text(model.chapterTitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-            .padding(.leading, 4)
-
-            Spacer(minLength: 4)
-
             chromeButton(systemImage: "list.bullet") {
                 navigationSection = model.isComicBook ? .bookmarks : .contents
                 isShowingNavigation = true
@@ -524,21 +573,40 @@ struct EPUBReaderScreen: View {
             }
             .accessibilityLabel("阅读设置")
         }
-        .padding(.horizontal, 6)
-        .frame(maxWidth: 780)
-        .frame(maxWidth: .infinity)
-        .background {
-            ReaderBarSurface(
-                pageColor: readerBackground,
-                opacity: ReaderInterfaceDefaults.backgroundOpacity(topBarTransparency),
-                edge: .top
-            )
+    }
+
+    /// The bottom bar. Before iOS 26 a strip of the page colour; from iOS 26
+    /// (2.8.0) one glass panel floating over the page.
+    @ViewBuilder
+    private var bottomChromeBar: some View {
+        if JerreaderGlass.isActive {
+            bottomChromeContent
+                .padding(.horizontal, 12)
+                .padding(.top, 4)
+                .padding(.bottom, 2)
+                .jerreaderGlass(in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+                .padding(.horizontal, 10)
+                .frame(maxWidth: 660)
+                .frame(maxWidth: .infinity)
+        } else {
+            bottomChromeContent
+                .padding(.horizontal, 12)
+                .padding(.top, 2)
+                .frame(maxWidth: 660)
+                .frame(maxWidth: .infinity)
+                .background {
+                    ReaderBarSurface(
+                        pageColor: readerBackground,
+                        opacity: ReaderInterfaceDefaults.backgroundOpacity(bottomBarTransparency),
+                        edge: .bottom
+                    )
+                }
         }
     }
 
     /// Three rows: the chapter and the percentage, the progress slider, then
     /// the page buttons around the filled 轻点翻译 circle.
-    private var bottomChromeBar: some View {
+    private var bottomChromeContent: some View {
         VStack(spacing: 0) {
             if showsReadingProgress {
                 // One compact row, as in 1.7.0: the bars stay small so the page
@@ -668,17 +736,6 @@ struct EPUBReaderScreen: View {
                     .accessibilityLabel("下一章")
                 }
             }
-        }
-        .padding(.horizontal, 12)
-        .padding(.top, 2)
-        .frame(maxWidth: 660)
-        .frame(maxWidth: .infinity)
-        .background {
-            ReaderBarSurface(
-                pageColor: readerBackground,
-                opacity: ReaderInterfaceDefaults.backgroundOpacity(bottomBarTransparency),
-                edge: .bottom
-            )
         }
     }
 
@@ -839,12 +896,15 @@ struct EPUBReaderScreen: View {
                 JerreaderSymbol(name: "character.bubble.fill", size: 18)
                     .foregroundStyle(JerreaderTheme.accent)
                     .frame(width: 44, height: 44)
-                    .background(JerreaderTheme.paper, in: Circle())
-                    .overlay {
-                        Circle()
-                            .strokeBorder(JerreaderTheme.accent.opacity(0.28), lineWidth: 1)
+                    .jerreaderGlass(in: Circle(), interactive: true) { indicator in
+                        indicator
+                            .background(JerreaderTheme.paper, in: Circle())
+                            .overlay {
+                                Circle()
+                                    .strokeBorder(JerreaderTheme.accent.opacity(0.28), lineWidth: 1)
+                            }
+                            .jerreaderElevation(.card, cornerRadius: 22)
                     }
-                    .jerreaderElevation(.card, cornerRadius: 22)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(
@@ -893,12 +953,15 @@ struct EPUBReaderScreen: View {
             }
             .padding(.horizontal, 16)
             .frame(minHeight: 42)
-            .background(JerreaderTheme.paper, in: Capsule())
-            .overlay {
-                Capsule()
-                    .strokeBorder(JerreaderTheme.line, lineWidth: 0.75)
+            .jerreaderGlass(in: Capsule()) { notice in
+                notice
+                    .background(JerreaderTheme.paper, in: Capsule())
+                    .overlay {
+                        Capsule()
+                            .strokeBorder(JerreaderTheme.line, lineWidth: 0.75)
+                    }
+                    .jerreaderElevation(.raised, cornerRadius: 21)
             }
-            .jerreaderElevation(.raised, cornerRadius: 21)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("comic-state-notice")
 
@@ -932,12 +995,15 @@ struct EPUBReaderScreen: View {
             }
             .padding(.horizontal, 16)
             .frame(minHeight: 42)
-            .background(JerreaderTheme.paper, in: Capsule())
-            .overlay {
-                Capsule()
-                    .strokeBorder(JerreaderTheme.line, lineWidth: 0.75)
+            .jerreaderGlass(in: Capsule()) { notice in
+                notice
+                    .background(JerreaderTheme.paper, in: Capsule())
+                    .overlay {
+                        Capsule()
+                            .strokeBorder(JerreaderTheme.line, lineWidth: 0.75)
+                    }
+                    .jerreaderElevation(.raised, cornerRadius: 21)
             }
-            .jerreaderElevation(.raised, cornerRadius: 21)
 
             Spacer()
         }
@@ -1035,12 +1101,15 @@ struct EPUBReaderScreen: View {
             .padding(.leading, 16)
             .padding(.trailing, 8)
             .frame(minHeight: 42)
-            .background(JerreaderTheme.paper, in: Capsule())
-            .overlay {
-                Capsule()
-                    .strokeBorder(JerreaderTheme.line, lineWidth: 0.75)
+            .jerreaderGlass(in: Capsule()) { notice in
+                notice
+                    .background(JerreaderTheme.paper, in: Capsule())
+                    .overlay {
+                        Capsule()
+                            .strokeBorder(JerreaderTheme.line, lineWidth: 0.75)
+                    }
+                    .jerreaderElevation(.raised, cornerRadius: 21)
             }
-            .jerreaderElevation(.raised, cornerRadius: 21)
             .accessibilityElement(children: .contain)
 
             Spacer(minLength: 0)
@@ -1062,12 +1131,15 @@ struct EPUBReaderScreen: View {
             }
             .padding(.horizontal, 16)
             .frame(minHeight: 42)
-            .background(JerreaderTheme.paper, in: Capsule())
-            .overlay {
-                Capsule()
-                    .strokeBorder(JerreaderTheme.line, lineWidth: 0.75)
+            .jerreaderGlass(in: Capsule()) { notice in
+                notice
+                    .background(JerreaderTheme.paper, in: Capsule())
+                    .overlay {
+                        Capsule()
+                            .strokeBorder(JerreaderTheme.line, lineWidth: 0.75)
+                    }
+                    .jerreaderElevation(.raised, cornerRadius: 21)
             }
-            .jerreaderElevation(.raised, cornerRadius: 21)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("comic-page-translate-failure")
 
@@ -1101,12 +1173,15 @@ struct EPUBReaderScreen: View {
             }
             .padding(.horizontal, 16)
             .frame(minHeight: 42)
-            .background(JerreaderTheme.paper, in: Capsule())
-            .overlay {
-                Capsule()
-                    .strokeBorder(JerreaderTheme.line, lineWidth: 0.75)
+            .jerreaderGlass(in: Capsule()) { notice in
+                notice
+                    .background(JerreaderTheme.paper, in: Capsule())
+                    .overlay {
+                        Capsule()
+                            .strokeBorder(JerreaderTheme.line, lineWidth: 0.75)
+                    }
+                    .jerreaderElevation(.raised, cornerRadius: 21)
             }
-            .jerreaderElevation(.raised, cornerRadius: 21)
 
             Spacer()
         }
@@ -1647,51 +1722,13 @@ private struct TranslationTextHeightKey: PreferenceKey {
     }
 }
 
-/// The card's translation, 17pt with 5pt between lines (2.6.0: unchanged).
-/// While a model streams it a 6pt accent dot follows the last character,
-/// its opacity going 0.35 ↔ 1 every 0.9s (steady with Reduce Motion); the
-/// finished translation is the plain text, so it lays out exactly as it
-/// did in 2.5.0. One view either way, so the text never cross-fades with
-/// itself when the stream completes.
-private struct ReaderCardTranslationText: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let text: String
-    let isStreaming: Bool
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !isStreaming || reduceMotion)) { context in
-            line(dotOpacity: reduceMotion ? 1 : Self.dotOpacity(at: context.date))
-                .font(.body)
-                .lineSpacing(5)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private func line(dotOpacity: Double) -> Text {
-        guard isStreaming else { return Text(text) }
-        return Text(text)
-            + Text(verbatim: "\u{2009}")
-            + Text(Image(systemName: "circle.fill"))
-                .font(.system(size: 6))
-                .foregroundStyle(JerreaderTheme.accent.opacity(dotOpacity))
-    }
-
-    /// 0.35 → 1 → 0.35, 0.9s each way, eased in and out.
-    private static func dotOpacity(at date: Date) -> Double {
-        let cycle = date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.8) / 0.9
-        let progress = cycle <= 1 ? cycle : 2 - cycle
-        let eased = progress * progress * (3 - 2 * progress)
-        return 0.35 + 0.65 * eased
-    }
-}
-
 /// The translate card's header widths (2.6.1).
 enum ReaderCardHeaderMetrics {
     /// The narrowest card whose header holds 原文, once a book's card got it
-    /// too: the grabber clears the widest capsule (60) by 4 and the caption
-    /// keeps 60. Narrower — the side card beside a vertical column, 144 to
-    /// 220 — 原文 is first in 更多 and 修订 types in the dialog. Android
+    /// too: 原文 (at most 60) on the left and 更多 and 关闭 (88) on the
+    /// right keep clear of the centred grabber (2.8.0). Narrower — the side
+    /// card beside a vertical column, 144 to 220 — 原文 is first in 更多,
+    /// 更多 sits on the left and 修订 types in the dialog. Android
     /// `TranslationCardHeaderMetrics.sourceToggleLeastCardWidth` is the same.
     static let sourceToggleLeastCardWidth: CGFloat = 256
 }
@@ -1726,7 +1763,8 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
     /// The word 上次见 opened (2.7.0): its lookup key.
     @State private var previousEncounterWord: String?
 
-    /// The header (更多, the caption, 关闭), reserved above the scrolling text.
+    /// The header (原文, the grabber, 更多 and 关闭), reserved above the
+    /// scrolling text.
     private static var headerHeight: CGFloat { 44 }
 
     // 2.2.3: the card shows only the translation, under a header with 更多 on
@@ -1741,6 +1779,8 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
     // over paper that is raisedPaper in dark mode. A comic card adds 原文
     // beside 关闭: it opens the reading under the translation, with 注音
     // and 修订 (原文修订 in the card).
+    //
+    // 2.8.0: the header is 原文 | grabber | 更多 关闭; the caption heads 更多.
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: JerreaderRadius.card, style: .continuous)
         let dark = colorScheme == .dark
@@ -1952,8 +1992,9 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
     /// The scroll position of the 原文 section.
     private static var sourceSectionID: String { "comic-source-section" }
 
-    /// 原文 beside 关闭 on a comic's card (2.6.0), and on a book's (2.6.1):
-    /// opens and closes the 原文 section; ⌄ while closed, ⌃ while open. A
+    /// 原文 on a comic's card (2.6.0), and on a book's (2.6.1); on the left
+    /// of the header since 2.8.0, beside 关闭 before: opens and closes the
+    /// 原文 section; ⌄ while closed, ⌃ while open. A
     /// 28pt capsule in a 44pt hit area, as the icon buttons; it never makes
     /// the card taller.
     @ViewBuilder
@@ -1998,17 +2039,18 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
         return TranslationOutputPolicy.displayText(streaming.text)
     }
 
-    /// 更多 on the left and 关闭 on the right over a drag zone that fills the
-    /// header, with the caption between them (2.5.0); a 36×5 grabber at the
-    /// top centre shows the card can be moved. The buttons sit on top of the
-    /// drag zone and the caption lets touches through to it, so the hit
-    /// targets cannot overlap whatever the card's width (the side card can be
-    /// 144pt wide). The header keeps its 44pt: the caption is one line.
+    /// 2.8.0: the header holds only what is pressed: 原文 on the left, the
+    /// grabber in the middle, 更多 and 关闭 on the right, over a drag zone
+    /// that fills it; what the card is about (direction, who translated,
+    /// 第 N 次查) heads 更多 instead of a caption. Empty room lets touches
+    /// through to the drag zone. A card too narrow for 原文 (the side card,
+    /// 144–220pt) has it in 更多, and 更多 takes its place on the left, so
+    /// the grabber keeps clear of both buttons. The header keeps its 44pt.
     ///
     /// 2.6.0 (DESIGN_2.0 §9.8): the header is the card's 签条, washed with
     /// `bandTone` over the paper; its words stop growing at xLarge so they
-    /// stay clear of the grabber. A comic card's caption says the same as a
-    /// book card's (no reading); 原文 sits before 关闭.
+    /// stay clear of the grabber. Android's header is the same
+    /// (shared/.../ui/TranslationCard.kt).
     private var overlayHeader: some View {
         let tone = bandTone
         return ZStack {
@@ -2019,17 +2061,20 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
             dragHandle
 
             HStack(spacing: 0) {
-                translationActionsMenu
-                cardCaption
-                    .padding(.horizontal, 4)
-                    .frame(maxWidth: .infinity)
-                    // A caption that cannot shrink any further is cut at
-                    // the buttons, never drawn under them.
-                    .clipped()
-                sourceToggle
+                if usesCompactHeader {
+                    translationActionsMenu
+                } else {
+                    sourceToggle
+                }
+                Spacer(minLength: 0)
+                if !usesCompactHeader {
+                    translationActionsMenu
+                }
                 closeButton
             }
             .padding(.horizontal, 2)
+
+            cardCaption
         }
         .frame(height: Self.headerHeight)
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
@@ -2037,11 +2082,10 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
             reduceMotion ? JerreaderMotion.reduced : JerreaderMotion.stateChange,
             value: tone
         )
-        .overlay(alignment: .top) {
+        .overlay {
             Capsule(style: .continuous)
-                .fill(Color.primary.opacity(colorScheme == .dark ? 0.4 : 0.2))
+                .fill(Color.primary.opacity(colorScheme == .dark ? 0.4 : 0.22))
                 .frame(width: 36, height: 5)
-                .padding(.top, 6)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
@@ -2054,113 +2098,17 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
         return isFailure ? .failure : .standard
     }
 
-    /// One part of the caption; a lower `priority` is cut first.
+    /// One line of what the card is about, at the top of 更多 (2.8.0).
     private struct CaptionPart {
-        /// The direction in the accent (DESIGN_2.0 §9.8), 翻译未完成 after
-        /// a failure, the rest in the secondary colour.
-        enum Style {
-            case direction
-            case failure
-            case secondary
-        }
-
         let text: String
-        /// 日→中: shown instead of `text` when the card is too narrow for it.
-        var shortText: String? = nil
         let spoken: String
-        let priority: Double
-        var style: Style = .secondary
+        let systemImage: String
     }
 
-    /// The caption's line, as Android's `TranslationCardCaption`: the most
-    /// important part is measured first and gets the room it needs, each
-    /// next one what is left, ending in "…"; a part left less than
-    /// `leastWidth` is left out instead of showing as a lone " · ". The
-    /// direction takes its short form when even it does not fit. Subviews:
-    /// one text per part, then one short text per index in `shortened`;
-    /// the ones not shown are placed out of sight (the caller clips).
-    private struct CardCaptionLayout: Layout {
-        let priorities: [Double]
-        let shortened: [Int]
-        /// Room for the separator rule and about two characters of the 12pt caption.
-        /// (Computed: the card view is generic, which allows no stored
-        /// static properties in the types nested in it.)
-        static var leastWidth: CGFloat { 36 }
-
-        private struct Choice {
-            let subview: Int
-            let size: CGSize
-        }
-
-        private func choices(width: CGFloat, subviews: Subviews) -> [Int: Choice] {
-            var remaining = width
-            var chosen: [Int: Choice] = [:]
-            let order = priorities.indices.sorted { left, right in
-                priorities[left] != priorities[right]
-                    ? priorities[left] > priorities[right]
-                    : left < right
-            }
-            for part in order where part < subviews.count {
-                guard remaining >= Self.leastWidth || chosen.isEmpty else { continue }
-                var subview = part
-                if let shortAt = shortened.firstIndex(of: part),
-                   priorities.count + shortAt < subviews.count,
-                   subviews[part].sizeThatFits(.unspecified).width > remaining
-                {
-                    subview = priorities.count + shortAt
-                }
-                let size = subviews[subview].sizeThatFits(
-                    ProposedViewSize(width: max(remaining, 0), height: nil)
-                )
-                chosen[part] = Choice(subview: subview, size: size)
-                remaining -= size.width
-            }
-            return chosen
-        }
-
-        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-            let chosen = choices(width: proposal.width ?? .infinity, subviews: subviews)
-            return CGSize(
-                width: chosen.values.reduce(0) { $0 + $1.size.width },
-                height: chosen.values.map(\.size.height).max() ?? 0
-            )
-        }
-
-        func placeSubviews(
-            in bounds: CGRect,
-            proposal: ProposedViewSize,
-            subviews: Subviews,
-            cache: inout ()
-        ) {
-            let chosen = choices(width: bounds.width, subviews: subviews)
-            var shown = Set<Int>()
-            var x = bounds.minX
-            for part in priorities.indices {
-                guard let choice = chosen[part] else { continue }
-                subviews[choice.subview].place(
-                    at: CGPoint(x: x, y: bounds.midY),
-                    anchor: .leading,
-                    proposal: ProposedViewSize(choice.size)
-                )
-                shown.insert(choice.subview)
-                x += choice.size.width
-            }
-            for index in subviews.indices where !shown.contains(index) {
-                subviews[index].place(
-                    at: CGPoint(x: bounds.minX - 10_000, y: bounds.midY),
-                    anchor: .leading,
-                    proposal: .zero
-                )
-            }
-        }
-    }
-
-    /// What the card is about, in one caption line between 更多 and 关闭
-    /// (2.5.0; the first lines of 更多 before): the direction (翻译未完成
-    /// after a failure, 拟声词｜词典 on a sound effect, 输入原文 for 手输),
-    /// who translated, and a word's 第 N 次查. It never wraps and never makes
-    /// the card taller: a narrow card cuts who translated first, then the
-    /// count. Android's caption is the same
+    /// What the card is about (2.8.0: at the top of 更多; a caption line
+    /// in the header from 2.5.0): the direction (翻译未完成 after a
+    /// failure, 拟声词 and 词典 on a sound effect, 输入原文 for 手输), who
+    /// translated, and a word's 第 N 次查. Android's menu heads the same
     /// (shared/.../ui/TranslationCard.kt).
     private var captionParts: [CaptionPart] {
         var parts: [CaptionPart] = []
@@ -2168,118 +2116,69 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
         if model.translationState == .idle,
            model.comicSourceRevision?.kind == .typedEntry
         {
-            return [CaptionPart(text: "输入原文", spoken: "输入原文", priority: 3, style: .direction)]
+            return [CaptionPart(text: "输入原文", spoken: "输入原文", systemImage: "keyboard")]
         }
         if model.isComicSoundCard {
-            // The 拟声词 tag is in the 原文 section; the caption says what the card is.
+            // The 拟声词 tag is in the 原文 section; this says what the card is.
             return [
-                CaptionPart(text: "拟声词", spoken: "拟声词", priority: 3, style: .direction),
-                CaptionPart(text: "词典", spoken: "词典", priority: 1),
+                CaptionPart(text: "拟声词", spoken: "拟声词", systemImage: "waveform"),
+                CaptionPart(text: "词典", spoken: "词典", systemImage: "character.book.closed"),
             ]
         }
         if let direction = eyebrowText {
             parts.append(
                 CaptionPart(
                     text: direction,
-                    shortText: shortEyebrowText,
                     spoken: spokenEyebrowText ?? direction,
-                    priority: 3,
-                    style: isFailure ? .failure : .direction
+                    systemImage: isFailure ? "exclamationmark.circle" : "translate"
                 )
             )
         }
-        // A comic's reading is not in the caption since 2.6.0: 原文 beside
-        // 关闭 opens it under the translation.
-        if !model.isComicSoundCard,
-           let name = model.translationAnswerSource?.modelName
-               .trimmingCharacters(in: .whitespacesAndNewlines),
-           !name.isEmpty
+        if let name = model.translationAnswerSource?.modelName
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+            !name.isEmpty
         {
-            parts.append(CaptionPart(text: name, spoken: "来源：\(name)", priority: 0))
+            parts.append(CaptionPart(text: "来源：\(name)", spoken: "来源：\(name)", systemImage: "cpu"))
         }
         if let count = model.currentLookupHint
             .flatMap({ $0.components(separatedBy: " · ").first })?
             .trimmingCharacters(in: .whitespacesAndNewlines),
-           !count.isEmpty
+            !count.isEmpty
         {
-            parts.append(CaptionPart(text: count, spoken: count, priority: 2))
+            parts.append(CaptionPart(text: count, spoken: count, systemImage: "clock.arrow.circlepath"))
         }
         return parts
     }
 
+    /// What the card is about for VoiceOver, which does not open 更多 to
+    /// find it: one element at the grabber that reads every part. It is
+    /// not drawn and lets touches through to the drag zone.
     @ViewBuilder
     private var cardCaption: some View {
         let parts = captionParts
-        if parts.isEmpty {
+        if !parts.isEmpty {
             Color.clear
-                .frame(height: 1)
+                .frame(width: 36, height: 20)
                 .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        } else {
-            // Each part, then the short forms (the direction's 日→中) of the
-            // parts that have one; CardCaptionLayout shows one of the two.
-            let shortened = parts.indices.filter { parts[$0].shortText != nil }
-            CardCaptionLayout(
-                priorities: parts.map(\.priority),
-                shortened: shortened
-            ) {
-                ForEach(Array(parts.enumerated()), id: \.offset) { index, part in
-                    captionPartView(part.text, style: part.style, separated: index > 0)
-                }
-                ForEach(shortened, id: \.self) { index in
-                    captionPartView(parts[index].shortText ?? "", style: parts[index].style, separated: index > 0)
-                }
-            }
-            .clipped()
-            .allowsHitTesting(false)
-            // The parts left out are parked out of sight, and an element
-            // made of the texts would span them too: VoiceOver gets one
-            // element with the caption's own frame, which reads every part.
-            .accessibilityHidden(true)
-            .overlay {
-                Color.clear
-                    .allowsHitTesting(false)
-                    .accessibilityElement()
-                    .accessibilityLabel(parts.map(\.spoken).joined(separator: "，"))
-                    .accessibilityIdentifier("translation-card-caption")
-            }
+                .accessibilityElement()
+                .accessibilityLabel(parts.map(\.spoken).joined(separator: "，"))
+                .accessibilityIdentifier("translation-card-caption")
         }
     }
 
-    /// One part of the caption (2.6.0): 12pt, the direction semibold in the
-    /// accent (翻译未完成 in the primary colour behind a vermilion mark), the
-    /// rest regular in the secondary colour; after the first, a 0.5×10
-    /// rule with 6pt either side stands for the old " · ".
-    private func captionPartView(_ text: String, style: CaptionPart.Style, separated: Bool) -> some View {
-        HStack(spacing: 0) {
-            if separated {
-                Rectangle()
-                    .fill(Color.primary.opacity(0.15))
-                    .frame(width: 0.5, height: 10)
-                    .padding(.horizontal, 6)
-            }
-            switch style {
-            case .direction:
-                Text(text)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(JerreaderTheme.accent)
-            case .failure:
-                HStack(spacing: 3) {
-                    Image(systemName: "exclamationmark.circle.fill")
-                        .font(.caption)
-                        .foregroundStyle(JerreaderTheme.vermilion)
-                    Text(text)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.primary)
+    /// The top of 更多: what the card is about, one line a part, not
+    /// pressable.
+    @ViewBuilder
+    private var cardCaptionMenuSection: some View {
+        let parts = captionParts
+        if !parts.isEmpty {
+            Section {
+                ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
+                    Label(part.text, systemImage: part.systemImage)
+                        .accessibilityLabel(part.spoken)
                 }
-            case .secondary:
-                Text(text)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
         }
-        .lineLimit(1)
-        .truncationMode(.tail)
     }
 
     private var dragHandle: some View {
@@ -2306,11 +2205,13 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
     /// entries on a book's card, down from seventeen): a comic's own group;
     /// 收藏译文, 复制译文, 朗读; AI 解读, 划线与笔记, 加入生词本 and, for a
     /// sentence a page edge cut, 扩展跨页句段; 日语注音, after a failure the
-    /// other source languages and 翻译设置, then 重新翻译. What the card is
-    /// about is its caption instead. Android's menu has the same groups,
+    /// other source languages and 翻译设置, then 重新翻译. Above them, since
+    /// 2.8.0, what the card is about. Android's menu has the same groups,
     /// entries and words.
     private var translationActionsMenu: some View {
         Menu {
+            cardCaptionMenuSection
+
             // 2.6.1: a card too narrow for 原文 in the header has it here.
             if usesCompactHeader, offersSourceSection, model.cardSourceText != nil {
                 Section {
@@ -2559,8 +2460,8 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
     }
 
     /// The language direction, as the result reports it once it is in: the
-    /// first part of the caption (自动识别 → … while the source language
-    /// is not known yet), as Android's.
+    /// first line at the top of 更多 (自动识别 → … while the source
+    /// language is not known yet), as Android's.
     private var eyebrowText: String? {
         if model.isComicSoundCard {
             return "拟声词 · 词典"
@@ -2580,34 +2481,6 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
     private func directionText(from source: LanguageCode?, to target: LanguageCode) -> String {
         let from = source?.displayName ?? "自动识别"
         return "\(from) → \(target.displayName)"
-    }
-
-    /// The direction one character a side (日→中, 自动→中), for a card too
-    /// narrow for the full one (DESIGN_2.0 §9.4), as Android's. VoiceOver
-    /// still reads the full direction.
-    private var shortEyebrowText: String? {
-        guard !model.isComicSoundCard else { return nil }
-        switch model.translationState {
-        case let .loading(request):
-            return shortDirectionText(from: request.sourceLanguage, to: request.targetLanguage)
-        case let .success(_, result, _):
-            return shortDirectionText(from: result.sourceLanguage, to: result.targetLanguage)
-        case .idle, .failure:
-            return nil
-        }
-    }
-
-    private func shortDirectionText(from source: LanguageCode?, to target: LanguageCode) -> String {
-        let from = source.map(Self.shortLanguageName) ?? "自动"
-        return "\(from)→\(Self.shortLanguageName(target))"
-    }
-
-    nonisolated private static func shortLanguageName(_ language: LanguageCode) -> String {
-        switch language {
-        case .japanese: return "日"
-        case .english: return "英"
-        case .simplifiedChinese: return "中"
-        }
     }
 
     /// The direction as VoiceOver reads it: 「日语译为简体中文」, as Android's.
@@ -2872,7 +2745,13 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
                 } else {
                     // 2.6.0: while a model streams it, an accent dot pulses
                     // after the last character; it goes with the stream.
-                    ReaderCardTranslationText(text: text, isStreaming: isStreaming)
+                    // 2.8.0: justified, and a long press selects any part.
+                    JerreaderParagraphText(
+                        text: text,
+                        language: model.translationState.request?.targetLanguage,
+                        isStreaming: isStreaming,
+                        accessibilityText: "译文：\(text)"
+                    )
                 }
                 // 日语注音 from 更多: the original with its readings, under
                 // the translation (2.2.3: the translation comes first).
@@ -2885,8 +2764,7 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
                     Text("原文注音")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
-                    JapaneseFuriganaText(text: request.sourceText)
-                        .accessibilityIdentifier("japanese-source-furigana")
+                    JapaneseFuriganaText(text: request.sourceText, identifier: "japanese-source-furigana")
                 }
             }
             cardLearningRows
@@ -2898,7 +2776,7 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
     // MARK: 学习 (2.7.0)
 
     /// What a word's card says about learning: the rest of 第 N 次查 · 上次 … ·
-    /// 状态 · 已排进今天的复习 (the caption holds 第 N 次查), 上次见, and 加入生词本.
+    /// 状态 · 已排进今天的复习 (更多 heads with 第 N 次查), 上次见, and 加入生词本.
     @ViewBuilder
     private var cardLearningRows: some View {
         if let tail = lookupHintTail {
@@ -3171,7 +3049,7 @@ private struct ReaderAnnotationEditor: View {
                 }
             }
             .scrollContentBackground(.hidden)
-            .background(JerreaderCanvasBackground())
+            .jerreaderSheetBackground()
             .navigationTitle("划线与笔记")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -3223,7 +3101,7 @@ private struct ReaderContextExplanationSheet: View {
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .background(JerreaderCanvasBackground())
+            .jerreaderSheetBackground()
             .navigationTitle(activeLensMode == nil ? "AI 句子结构分析" : "AI 解读")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -3491,7 +3369,7 @@ private struct ReaderNavigationSheet: View {
                         .opacity.combined(with: .scale(scale: 0.99, anchor: .top))
                     )
             }
-            .background(JerreaderCanvasBackground())
+            .jerreaderSheetBackground()
             .navigationTitle("阅读导航")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

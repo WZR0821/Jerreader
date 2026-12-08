@@ -4,19 +4,22 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
- * The translate card's header (2.2.3), the same on iOS: 更多 on the left and
- * 关闭 on the right, each a 28dp circle in a 44dp target, and a 36×5 grabber
- * centred across the card. Everything between the two buttons is the drag
- * zone. Since 2.5.0 a one-line caption (the direction, who translated, a
- * word's lookup count) sits between the buttons, so the grabber moved from
- * the header's middle to [grabberTop] from its top edge. Since 2.6.0 a
- * comic's card has 原文 before 关闭 as well, in the same 44.
+ * The translate card's header, the same on iOS. 2.2.3: 更多 on the left and
+ * 关闭 on the right, each a 28dp circle in a 44dp target, a 36×5 grabber
+ * centred across the card, everything between the buttons the drag zone.
+ * 2.5.0 put a one-line caption between the buttons (the direction, who
+ * translated, a word's lookup count), 2.6.0 gave a comic's card 原文 before
+ * 关闭 and 2.6.1 a book's card too.
  *
- * The grabber is centred on the card rather than placed in a row, so it keeps
- * to the card's middle at every width. It is drawn under the buttons, so the
- * one thing that can go wrong is a card so narrow that a button covers it:
- * the narrowest card there is, the side card beside a vertical column, must
- * still leave the grabber clear with room to spare.
+ * 2.8.0: the header holds only what is pressed. A card wide enough
+ * ([headerHoldsSourceToggle]) has 原文 on the left, the grabber in the middle
+ * and 更多 and 关闭 on the right; a narrower one (the side card beside a
+ * vertical column, 144 to 220) has 更多 on the left, the grabber in the
+ * middle and 关闭 on the right, with 原文 first in 更多. What the caption
+ * said is at the top of 更多 instead. The grabber is centred both ways in
+ * the 44dp header, and drawn under the buttons, so the one thing that can go
+ * wrong is a card so narrow that a button covers it: the narrowest card there
+ * is must still leave it clear with room to spare.
  */
 object TranslationCardHeaderMetrics {
     /** The header's height, as the old header's. */
@@ -37,17 +40,11 @@ object TranslationCardHeaderMetrics {
     val grabberWidth: Dp = 36.dp
     val grabberHeight: Dp = 5.dp
 
-    /** Between the header's top edge and the grabber (2.5.0; iOS `.padding(.top, 6)`). */
-    val grabberTop: Dp = 6.dp
-
-    /** Between the caption and each button's target (2.5.0). */
-    val captionInset: Dp = 4.dp
-
     /**
-     * The caption's one line at the default text size (2.6.0: 12sp, iOS
-     * caption; it was labelSmall, caption2, 13 high).
+     * The semantics-only node TalkBack finds the caption at (2.8.0), over the
+     * grabber: it draws nothing and takes no touch (iOS: 36 × 20).
      */
-    val captionLineHeight: Dp = 16.dp
+    val captionNodeHeight: Dp = 20.dp
 
     /** 原文 before 关闭 on a comic's card (2.6.0): a capsule this high in a 44 target. */
     val sourceToggleHeight: Dp = 28.dp
@@ -95,40 +92,36 @@ object TranslationCardHeaderMetrics {
     /** The narrowest card: the side card beside a vertical column (iOS 144pt). */
     val narrowestCard: Dp = 144.dp
 
-    /** The span between the two buttons' targets, all of it drag zone. */
+    /** The span between the narrow header's two buttons' targets, all of it drag zone. */
     fun dragSpan(cardWidth: Dp): Dp = cardWidth - horizontalPadding * 2 - buttonHitSize * 2
 
     /**
      * Whether the centred grabber clears both buttons' targets with [gap] to
-     * spare on each side. The buttons sit symmetrically, so this is the same
-     * on both sides.
+     * spare on each side in the narrow header: 更多 on the left and 关闭 on
+     * the right, one 44 target each, so it is the same on both sides.
      */
     fun grabberClearsButtons(cardWidth: Dp, gap: Dp = 0.dp): Boolean =
         dragSpan(cardWidth) >= grabberWidth + gap * 2
 
-    /** The room the caption has between the buttons; it cuts its text to fit, never wraps. */
-    fun captionSpan(cardWidth: Dp): Dp = dragSpan(cardWidth) - captionInset * 2
-
-    /** Where the grabber ends: above the caption's line, centred in the header, with [gap] to spare. */
-    fun grabberClearsCaption(gap: Dp = 0.dp, lineHeight: Dp = captionLineHeight): Boolean =
-        grabberTop + grabberHeight + gap <= (height - lineHeight) / 2
-
     /**
-     * Whether the centred grabber clears 原文 ([toggleWidth] wide, next to
-     * 关闭) with [gap] to spare: the toggle makes the right side the nearer.
+     * Whether the centred grabber clears the wide header's pieces with [gap]
+     * to spare: 原文 ([toggleWidth] wide, at most [sourceToggleMaxWidth]) on
+     * the left, and 更多 and 关闭, two 44 targets, on the right.
      */
-    fun grabberClearsSourceToggle(cardWidth: Dp, gap: Dp = 0.dp, toggleWidth: Dp = sourceToggleMaxWidth): Boolean =
-        cardWidth / 2 + grabberWidth / 2 + gap <= cardWidth - horizontalPadding - buttonHitSize - toggleWidth
-
-    /** The caption's room on a comic's card, beside 原文. */
-    fun comicCaptionSpan(cardWidth: Dp, toggleWidth: Dp = sourceToggleMaxWidth): Dp =
-        captionSpan(cardWidth) - toggleWidth
+    fun grabberClearsSourceToggle(cardWidth: Dp, gap: Dp = 0.dp, toggleWidth: Dp = sourceToggleMaxWidth): Boolean {
+        val grabberLeft = cardWidth / 2 - grabberWidth / 2
+        val grabberRight = cardWidth / 2 + grabberWidth / 2
+        val toggleRight = horizontalPadding + toggleWidth
+        val buttonsLeft = cardWidth - horizontalPadding - buttonHitSize * 2
+        return toggleRight + gap <= grabberLeft && grabberRight + gap <= buttonsLeft
+    }
 
     /**
      * The narrowest card whose header holds 原文 (2.6.1, when a book's card
-     * got it too): the grabber clears the widest capsule by 4 and the caption
-     * keeps its 60. Narrower — the side card beside a vertical column, 144 to
-     * 220 — 原文 is in 更多 instead, and 修订 types in a dialog. iOS
+     * got it too), and the grabber clears the widest capsule and the two
+     * buttons with room to spare. Narrower — the side card beside a vertical
+     * column, 144 to 220 — 原文 is first in 更多 instead, 更多 takes its place
+     * on the left, and 修订 types in a dialog. iOS
      * `ReaderTranslationOverlay.sourceToggleLeastCardWidth` is the same.
      */
     val sourceToggleLeastCardWidth: Dp = 256.dp

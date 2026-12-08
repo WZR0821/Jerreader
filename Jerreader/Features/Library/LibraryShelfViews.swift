@@ -1061,12 +1061,16 @@ struct LibraryShelfToastView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 11)
             .frame(minHeight: 42)
-            .background(JerreaderTheme.paper, in: Capsule())
-            .overlay {
-                Capsule()
-                    .strokeBorder(JerreaderTheme.line, lineWidth: 0.75)
+            // 2.8.0: glass from iOS 26, as the reader's notices.
+            .jerreaderGlass(in: Capsule()) { notice in
+                notice
+                    .background(JerreaderTheme.paper, in: Capsule())
+                    .overlay {
+                        Capsule()
+                            .strokeBorder(JerreaderTheme.line, lineWidth: 0.75)
+                    }
+                    .jerreaderElevation(.raised, cornerRadius: 21)
             }
-            .jerreaderElevation(.raised, cornerRadius: 21)
             .padding(.horizontal, JerreaderSpacing.xl)
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("library-toast")

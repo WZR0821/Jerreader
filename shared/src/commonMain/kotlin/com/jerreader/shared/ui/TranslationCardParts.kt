@@ -42,11 +42,8 @@ import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.appendInlineContent
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -87,10 +84,6 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.Placeholder
-import androidx.compose.ui.text.PlaceholderVerticalAlign
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.intl.LocaleList
@@ -247,16 +240,17 @@ internal fun cardLocale(language: LanguageCode?): LocaleList? = when (language) 
  * The translation in the card's body (17sp on a 25.5 line), with an accent
  * ink dot after the last character while it is still being written (2.6.0):
  * it pulses 0.35↔1 over 0.9 s and fades out in 0.18 s once the text is
- * whole; with reduced motion it stays still. TalkBack reads 译文：….
+ * whole; with reduced motion it stays still. TalkBack reads 译文：…. 2.8.0:
+ * Chinese and Japanese are justified to both edges and a long press selects
+ * any part ([CardParagraphText]); [language] is the translation's.
  */
 @Composable
 fun TranslationCardText(
     text: String,
     isStreaming: Boolean,
     modifier: Modifier = Modifier,
-    style: TextStyle = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.5.sp)
+    language: LanguageCode? = null
 ) {
-    val accent = jerreaderPalette.accent
     val reduceMotion = LocalJerreaderReduceMotion.current
     val presence by animateFloatAsState(
         targetValue = if (isStreaming) 1f else 0f,
@@ -275,40 +269,15 @@ fun TranslationCardText(
         )
     }
     val showsDot = isStreaming || presence > 0f
-    val shown = remember(text, showsDot) {
-        buildAnnotatedString {
-            append(text)
-            if (showsDot) appendInlineContent(INK_DOT_ID, "​")
-        }
-    }
-    val inline = if (showsDot) {
-        mapOf(
-            INK_DOT_ID to InlineTextContent(
-                Placeholder(width = 9.sp, height = 6.sp, placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter)
-            ) {
-                Canvas(Modifier.fillMaxSize()) {
-                    val radius = size.height / 2f
-                    drawCircle(
-                        color = accent,
-                        radius = radius,
-                        center = Offset(size.width - radius, size.height / 2f),
-                        alpha = (pulse.value * presence).coerceIn(0f, 1f)
-                    )
-                }
-            }
-        )
-    } else {
-        emptyMap()
-    }
-    Text(
-        text = shown,
-        modifier = modifier.semantics { contentDescription = "译文：$text" },
-        style = style,
-        inlineContent = inline
+    CardParagraphText(
+        text = text,
+        language = language,
+        accessibilityText = "译文：$text",
+        modifier = modifier,
+        // Read where the dot is drawn, so a pulse redraws the dot and nothing else.
+        inkDotAlpha = if (showsDot) ({ (pulse.value * presence).coerceIn(0f, 1f) }) else null
     )
 }
-
-private const val INK_DOT_ID = "translation-ink-dot"
 
 /**
  * While the translation loads (2.6.0): two skeleton lines the shape of a
@@ -769,8 +738,9 @@ private fun TranslationCardSourceTitle(source: TranslationCardSource, editor: Tr
 
 /**
  * The reading (17sp on a 25.5 line, as the translation), selectable, in its
- * language's glyphs (Japanese when it is not known, a comic's default); with
- * 注音 on, [TranslationCardSource.furigana] instead. TalkBack reads 原文：….
+ * language's glyphs (Japanese when it is not known, a comic's default),
+ * justified as the translation is (2.8.0, [CardParagraphText]); with 注音 on,
+ * [TranslationCardSource.furigana] instead. TalkBack reads 原文：….
  */
 @Composable
 private fun TranslationCardSourceReading(source: TranslationCardSource) {
@@ -779,20 +749,13 @@ private fun TranslationCardSourceReading(source: TranslationCardSource) {
     if (source.showsFurigana && source.offersFurigana && furigana != null) {
         Box(Modifier.fillMaxWidth().testTag("translation-card-source-furigana")) { furigana() }
     } else {
-        SelectionContainer {
-            Text(
-                text = text,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("translation-card-source-text")
-                    .semantics { contentDescription = "原文：$text" },
-                style = MaterialTheme.typography.bodyLarge.copy(
-                    lineHeight = 25.5.sp,
-                    localeList = cardLocale(source.language ?: LanguageCode.JAPANESE)
-                ),
-                color = MaterialTheme.colorScheme.onSurface
-            )
-        }
+        CardParagraphText(
+            text = text,
+            // Japanese when it is not known, a comic's default.
+            language = source.language ?: LanguageCode.JAPANESE,
+            accessibilityText = "原文：$text",
+            modifier = Modifier.fillMaxWidth().testTag("translation-card-source-text")
+        )
     }
 }
 

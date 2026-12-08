@@ -10,6 +10,8 @@
 
 所有命令从仓库根目录执行。需要完整 Xcode；如果 `xcode-select -p` 返回 Command Line Tools，给当前终端设置 `DEVELOPER_DIR`，指向已安装 Xcode 的 `Contents/Developer`，不修改全局设置。
 
+2.8.0 起发布包用 Xcode 26.3（iOS 26.2 SDK）编译；它和 Xcode 16.2 并存，靠 `DEVELOPER_DIR` 指向要用的那一个，不改全局设置。回归在两台模拟器上各跑一遍：iOS 26.3（`Jerreader QA iOS 26`，看液态玻璃）和 iOS 18.2（证明旧系统外观不变）。真书界面测试要把书放进该模拟器上本应用的 `tmp/JerreaderUITestBook.epub`，新建的模拟器要先放一次。
+
 ```sh
 # 只检查项目、Xcode、资源、冲突进程和模拟器状态，不构建、不启动设备
 scripts/safe_xcodebuild.sh doctor

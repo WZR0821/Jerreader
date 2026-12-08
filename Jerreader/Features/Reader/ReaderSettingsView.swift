@@ -168,7 +168,9 @@ struct ReaderSettingsView: View {
     private var interfaceSection: some View {
         ReaderSettingsCard(
             "阅读界面",
-            footer: "只调整控制栏背景，按钮保持清晰。日语注音仅显示在翻译卡片中；这些选项对所有书生效。"
+            footer: JerreaderGlass.isActive
+                ? "日语注音仅显示在翻译卡片中；这些选项对所有书生效。"
+                : "只调整控制栏背景，按钮保持清晰。日语注音仅显示在翻译卡片中；这些选项对所有书生效。"
         ) {
             // A pill picker like the sheet's other choices; the UI tests find
             // each option by its readerLayout-<mode> identifier.
@@ -199,13 +201,17 @@ struct ReaderSettingsView: View {
                     .readerSettingsRow()
             }
 
-            ReaderSettingsDivider()
-            transparencySlider("顶部栏透明度", value: $topTransparency)
-                .readerSettingsRow()
+            // From iOS 26 the bars are glass, which keeps the page readable
+            // under it by itself (2.8.0). The stored values stay for iOS 18.
+            if !JerreaderGlass.isActive {
+                ReaderSettingsDivider()
+                transparencySlider("顶部栏透明度", value: $topTransparency)
+                    .readerSettingsRow()
 
-            ReaderSettingsDivider()
-            transparencySlider("底部栏透明度", value: $bottomTransparency)
-                .readerSettingsRow()
+                ReaderSettingsDivider()
+                transparencySlider("底部栏透明度", value: $bottomTransparency)
+                    .readerSettingsRow()
+            }
 
             ReaderSettingsDivider()
             Toggle("日语注音", isOn: $japaneseFuriganaEnabled)

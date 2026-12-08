@@ -139,7 +139,7 @@ private struct ReaderCompanionSheet: View {
                 .frame(maxWidth: 720)
                 .frame(maxWidth: .infinity)
             }
-            .background(JerreaderCanvasBackground())
+            .jerreaderSheetBackground()
             .navigationTitle("\(companion.mode.title)伴读")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -228,7 +228,7 @@ private struct ReaderChapterClosureSheet: View {
                     .frame(maxWidth: .infinity)
                 }
             }
-            .background(JerreaderCanvasBackground())
+            .jerreaderSheetBackground()
             .navigationTitle("\(companion.closurePlan?.estimatedSeconds ?? 90) 秒章节闭环")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

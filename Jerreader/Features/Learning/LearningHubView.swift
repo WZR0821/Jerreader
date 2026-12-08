@@ -22,35 +22,54 @@ struct LearningHubView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                sectionPicker
-                    .padding(.horizontal, JerreaderTheme.pagePadding)
-                    .padding(.top, 8)
-                    .padding(.bottom, 12)
-                    .frame(maxWidth: 680)
-                    .frame(maxWidth: .infinity)
-                    .overlay(alignment: .bottom) {
+            page
+                .background(JerreaderCanvasBackground())
+                .navigationTitle("学习")
+                .navigationBarTitleDisplayMode(.inline)
+        }
+        .tint(JerreaderTheme.accent)
+        .environment(\.learningTranslationSettings, translationSettings)
+    }
+
+    /// The section picker stands above the section. Before iOS 26 a hairline
+    /// runs under it; from iOS 26 (2.8.0) its track is glass and there is no
+    /// hairline. It does not float over the section as a safe-area bar: the
+    /// section would then run under it, and the one-screen pages (翻译) are
+    /// measured from the space below it (run 20261207-223838: 52 points short
+    /// and scrolling).
+    private var page: some View {
+        VStack(spacing: 0) {
+            pickerBar(glass: JerreaderGlass.isActive)
+                .overlay(alignment: .bottom) {
+                    if !JerreaderGlass.isActive {
                         Rectangle()
                             .fill(JerreaderTheme.line)
                             .frame(height: 0.5)
                     }
-
-                ZStack(alignment: .top) {
-                    sectionContent
-                        .id(section)
-                        .transition(sectionTransition)
                 }
-                .animation(
-                    JerreaderMotion.choose(JerreaderMotion.stateChange, reduceMotion: reduceMotion),
-                    value: section
-                )
-            }
-            .background(JerreaderCanvasBackground())
-            .navigationTitle("学习")
-            .navigationBarTitleDisplayMode(.inline)
+            sections
         }
-        .tint(JerreaderTheme.accent)
-        .environment(\.learningTranslationSettings, translationSettings)
+    }
+
+    private func pickerBar(glass: Bool) -> some View {
+        sectionPicker(glass: glass)
+            .padding(.horizontal, JerreaderTheme.pagePadding)
+            .padding(.top, 8)
+            .padding(.bottom, 12)
+            .frame(maxWidth: 680)
+            .frame(maxWidth: .infinity)
+    }
+
+    private var sections: some View {
+        ZStack(alignment: .top) {
+            sectionContent
+                .id(section)
+                .transition(sectionTransition)
+        }
+        .animation(
+            JerreaderMotion.choose(JerreaderMotion.stateChange, reduceMotion: reduceMotion),
+            value: section
+        )
     }
 
     /// The new section fades in and settles from a hair smaller; with Reduce
@@ -77,7 +96,7 @@ struct LearningHubView: View {
 
     /// The pill picker slides its capsule with the selection curve, ticks and
     /// bounces the new icon; it already gives the selection haptic.
-    private var sectionPicker: some View {
+    private func sectionPicker(glass: Bool) -> some View {
         JerreaderPillPicker(
             options: LearningSection.allCases.map { candidate in
                 JerreaderPillPicker<LearningSection>.Option(
@@ -88,7 +107,8 @@ struct LearningHubView: View {
             },
             selection: sectionSelection,
             layout: .stacked,
-            minHeight: 44
+            minHeight: 44,
+            glassTrack: glass
         )
         // The bar stays one height: its labels stop growing at xLarge.
         .dynamicTypeSize(...DynamicTypeSize.xLarge)

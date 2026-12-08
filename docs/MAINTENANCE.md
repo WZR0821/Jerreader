@@ -2,6 +2,8 @@
 
 > 这里是开发过程中的维护记录和开发说明，2026-11-18 从 README 原样移到本文件，按日期记的条目保留原样。其中指向 `dist/` 的安装包和验收页链接只在维护者本机有效（`dist/` 不进仓库），公开的安装包请到 [Releases](https://github.com/WZR0821/Jerreader/releases) 下载。功能介绍、下载和使用说明见 [项目首页](../README.md)。
 
+2026-12-08：**双端 2.8.0（86）构建、验收与打包完成。** 用户 12-07 要求把 iOS 26 的液态玻璃做进 Jerreader（Xcode 26.3 编译，规则“纸归内容，玻璃归控件”，Android 外观不动），当晚又要求改译文卡三处（右边对齐、日语注音贴到上一行、签条信息太多），两端同步、整轮回归后发布。用户中途强调译文卡长按选部分文字不能丢，iOS 译文改用可选不可编辑的 UITextView。回归中查出 iOS 26 网页引擎的两处差异（注音空白处长按选词、`<body>` 决定整页书写方向）和三项 iOS 26 界面测试的问题（标签栏收小、半高弹层叠放、表单行懒加载，外观测试的根因是调试版独有的空首选外观），均已处理。另一个工程的构建和模拟器挡了约 6 小时，用户同意后并存运行。验证：iOS 单元 504 项（iOS 26.3、18.2 各一轮）、界面 75 项（两轮，iPad 外壳 1 项跳过）、主机回归；Android shared 222 项、App 单元 479 项、lint、模拟器回归 80 项、界面 29 项、注音和真书各 1 项、Release 冒烟。交付 [未签名 IPA](../dist/iOS/Jerreader-2.8.0-build86-20261208-122909-unsigned.ipa) 和 [Release APK](../dist/Android/Jerreader-Android-2.8.0-build86-20261208-104424-release.apk)。详见 [2.8.0 维护记录](RELEASE_2.8.0_2026-12-08.md)。未真机验证。
+
 2026-12-07：**双端 2.7.0（84）构建、验收与打包完成。** 用户 12-07 要求按 12-05 的学习页重构思路优化学习板块、完善学习闭环（重点是把小说和漫画的内容融入学习），并参照漫画的汉字识别优化 PDF 识字。学习页改成今天｜词句本｜练习｜翻译四个页签；词有了新词、学习中、熟悉、已掌握（及已忽略）的状态，由复习间隔推出；每个词记出处（小说原句和位置，漫画页码、气泡区域和裁图，旧数据首次启动回填）；“新”和“到期”分开、每日额度（词 10、句 5）；阅读器里再查词句本里的词，当天第一次会降一级、排进今天的复习；复习卡用出处做正面、可「回到原文」「继续读」。iOS SwiftData 升到 V3、安卓 Room 升到 10。PDF 识字：两端点按选行规则合成同一套（`shared/parity/pdf_ocr_selection.json`）；iOS 竖排扫描页按漫画几何逐列识字，安卓竖排在 ML Kit 整页结果上按字符位置重建列（逐列重识的第一版实测更差，已弃用）。所有代码写完后被同一台 Mac 上另一个工程的模拟器挡了约 8 小时才构建，其间做了静态核对，用户同意后带例外并存运行。验证：iOS 主机回归 16 组、单元测试 499 项、界面测试 72 项（71 过、iPad 外壳 1 项跳过）；Android shared 212 项、App 单元 479 项、模拟器回归 80 项、界面 29 组、注音和真书各 1 项、Release 冒烟都通过（`full` 加冒烟超过设备阶段 30 分钟期限，拆成 `regression`／`ui`／`ruby` 三次跑，期限不变）。交付 [未签名 IPA](../dist/iOS/Jerreader-2.7.0-build84-20261207-182848-unsigned.ipa) 和 [Release APK](../dist/Android/Jerreader-Android-2.7.0-build84-20261207-191433-release.apk)。详见 [2.7.0 维护记录](RELEASE_2.7.0_2026-12-07.md)。未真机验证。
 
 2026-12-06：**双端 2.6.1（83）构建、验收与打包完成。** 用户 12-05 晚反馈“编辑原文的选项还是没有”：2.6.0 的原文修订只做在漫画卡上。2.6.1 给书籍卡（EPUB、PDF、扫描版 PDF、书里的图片）加了「原文 → 注音／修订」，修订只对这一次翻译有效、不记进书里；第一轮验证查出竖排旁的窄卡头部放不下「原文」，改成卡宽不到 256 时「原文」进「更多」、修订走系统对话框（两端共用 `TranslationCardHeaderMetrics.sourceToggleLeastCardWidth`）。增量构建，第三轮验证：iOS 主机回归全部阶段、单元测试 465 项、界面测试 56 项（a/b/c/s1/s2 五组）都通过；Android Release 构建（含单元测试）、模拟器回归 72 项、界面 16 组、真书 1 项和 Release 冒烟都通过。交付 [未签名 IPA](../dist/iOS/Jerreader-2.6.1-build83-20261206-025442-unsigned.ipa) 和 [Release APK](../dist/Android/Jerreader-Android-2.6.1-build83-20261206-185739-release.apk)。详见 [2.6.1 维护记录](RELEASE_2.6.1_2026-12-05.md)。界面 s0 组（外壳、设置、备份）没跑；未真机验证。
@@ -48,7 +50,21 @@
 
 Jerreader 是一款面向中、英、日阅读与学习的 iOS 和 Android 电子书阅读器。它支持 EPUB、PDF、DOCX 和 TXT，以原文阅读为主，查词和简体中文翻译按需显示，不把译文插入原文。
 
-## 当前源码：双端 2.7.0（84）
+## 当前源码：双端 2.8.0（86）
+
+2.8.0 用 Xcode 26.3 编译，iOS 26 上换成液态玻璃（Android 外观不变），并改了译文卡的签条、中日文两端对齐和日语注音的行高，见 [RELEASE_2.8.0_2026-12-08.md](RELEASE_2.8.0_2026-12-08.md)，规格 [SPEC_2.8.0.md](SPEC_2.8.0.md)，设计规则 [DESIGN_2.0.md](DESIGN_2.0.md) 第 10 节。下面 2.7.0 及更早的说明仍然适用。
+
+### 2.8.0 速查
+
+- **玻璃入口**：都在 `App/JerreaderDesignSystem.swift` 末尾（`JerreaderGlass.isActive`、`.jerreaderGlass(in:)` 等），包在 `#if compiler(>=6.2)` 里，运行时再判 `#available(iOS 26, *)`。iOS 18 和 Xcode 16.2 编出的包走原来的纸面样式。整体退回旧外观：Info.plist 加 `UIDesignRequiresCompatibility = YES`。
+- **学习页分段条不能用 `safeAreaBar`**：用了翻译页会多扣 52 pt、能滚，一屏测试挂。
+- **译文卡正文**：iOS 是 `JerreaderParagraphText`（`Features/Learning/TranslateToolView.swift` 末尾，UITextView 包装，可选不可编辑，长按选任意一段）；中日文两端对齐、`lineBreakStrategy = []`，注音每行固定行高加注音带（`JerreaderParagraphLayout`）。界面测试里它是 `textViews`，不是 `staticTexts`。单测 `JerreaderTests/ParagraphTextLayoutTests.swift`。安卓是 `shared/.../ui/CardParagraphText.kt`（expect）和 `androidMain/.../CardParagraphText.android.kt`（TextView，`BREAK_STRATEGY_SIMPLE`，API 35+ 逐字对齐；Compose 1.12 的 `TextAlign.Justify` 只拉空格，中日文没用）；注音行高是 `JapaneseFuriganaText.kt` 的 `FuriganaLineHeightSpan`。中日文判定两端同一规则：CJK 字数不少于拉丁单词数。
+- **签条**：iOS `EPUBReaderView.overlayHeader`（原文｜拖动条｜更多·关闭，窄卡：更多｜条｜关闭）、说明在 `captionParts`，进「更多」第一组；安卓 `TranslationCard.kt` 的 `cardCaptionParts`，测试 `TranslationCardCaptionTests`。拟声词卡不显示第几次查，两端一致。
+- **APK 标记**：`scripts/package_release_apk.py` 多查 `InkDotSpan`、`FuriganaLineHeightSpan` 两个类名。
+- **iOS 26 上写测试要注意**：标签栏往下滚后收成小圆钮、进下一页可能还收着（停在顶部往下拉不算，要真的往上滚才展开）；从一个半高弹层再开一个时，后开的同样高度盖住前一个，被盖住的那个不在无障碍树里；`Form` 的行要滚到屏幕上才有无障碍元素；`confirmationDialog` 变成从按钮弹出的玻璃小框。网页里：`caretRangeFromPoint` 在注音词的空白处可能返回整个文档，整页书写方向按 `<body>` 定。
+- **调试版和发行版的外观**：`JerreaderApp` 里给学习页测试夹具用的 `preferredColorScheme` 只在带夹具参数时才挂；挂一个 `nil` 会让 iOS 26 上的「跟随系统」不跟系统变。
+
+## 双端 2.7.0（84）
 
 2.7.0 把学习页改成四个页签并把小说和漫画的内容带进学习（出处、词汇状态、再查反馈、复习卡用出处做正面、回到原文），同时优化 PDF 识字，见 [RELEASE_2.7.0_2026-12-07.md](RELEASE_2.7.0_2026-12-07.md)，规格 [SPEC_2.7.0.md](SPEC_2.7.0.md)（第 7 节优先）、设计稿 [LEARNING_DESIGN_2.7.0.md](LEARNING_DESIGN_2.7.0.md)。下面 2.6.1 及更早的说明仍然适用。
 
@@ -220,7 +236,7 @@ App 自己的处理还有两处不一样，不影响代理怎么写：
 
 ## 打开与运行
 
-1. 安装带 iOS 18 SDK 的完整 Xcode（Xcode 16 或更高版本）。
+1. 安装 Xcode 26.3（iOS 26.2 SDK）。2.8.0 起发布包用它编译，iOS 26 上才有液态玻璃；部署目标仍是 iOS 18.0。Xcode 26 编译真机包也要装 iOS 平台组件（`xcodebuild -downloadPlatform iOS`），否则直接报 “iOS 26.2 is not installed”。玻璃代码包在 `#if compiler(>=6.2)` 里，Xcode 16.2 仍能编译和测试，只是没有玻璃。
 2. 用 Xcode 打开 `Jerreader.xcodeproj`。
 3. 等待 Swift Package Manager 获取项目锁定的 Readium 提交 `3d8bcdc`。
 4. 本机默认只做 generic iOS device 未签名构建，不启动模拟器。无论手动构建还是交给 AI 编程助手，都要从仓库根目录使用保护脚本：

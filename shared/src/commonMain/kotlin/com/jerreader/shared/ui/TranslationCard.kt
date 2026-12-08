@@ -42,8 +42,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -55,11 +53,9 @@ import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.jerreader.shared.domain.LanguageCode
 import com.jerreader.shared.learning.VocabularyCandidatePolicy
 import com.jerreader.shared.translation.ReaderCrossPageTranslationResolver
@@ -146,10 +142,12 @@ private val CardMinimumHeight = 88.dp
 
 /**
  * The floating translation (2.2.3), as iOS `ReaderTranslationOverlay`: a
- * 44dp header with 更多 on the left, a one-line caption in the middle (2.5.0:
- * the direction, who translated, a word's 第 N 次查) under a grabber, and 关闭
- * on the right, then only the translation. What can be done — 收藏, 朗读,
- * AI 解读, 划线与笔记, 加入生词本… — is in the 更多 menu; AI 解读 opens its
+ * 44dp header, then only the translation. 2.8.0: the header holds only what
+ * is pressed, 原文 on the left, a grabber in the middle, 更多 and 关闭 on the
+ * right (a card too narrow for 原文 has 更多 on the left, with 原文 first in
+ * it); what the card is about (the direction, who translated, a word's 第 N
+ * 次查, 拟声词 · 词典, 输入原文) heads 更多, in full. What can be done — 收藏,
+ * 朗读, AI 解读, 划线与笔记, 加入生词本… — is in the 更多 menu; AI 解读 opens its
  * own sheet, as iOS `ReaderContextExplanationSheet`, and what a comic opens
  * from there (让 AI 看图) shows under the translation. The source sentence is
  * already highlighted on the page, so the card does not repeat it. Like iOS's
@@ -157,13 +155,13 @@ private val CardMinimumHeight = 88.dp
  *
  * 2.6.0 (CARD_REDESIGN): the header is a band washed with the accent (6%, 10%
  * on dark; vermilion after a failure, deeper while the reading is revised)
- * over the paper of the body, and the caption names the direction in the
- * accent. A comic's card ([source]) keeps that caption and gets 原文 before
- * 关闭, which opens a section under the translation with the reading, 注音 and
+ * over the paper of the body. A card with a reading ([source]) has 原文,
+ * which opens a section under the translation with the reading, 注音 and
  * 修订; 修订 edits the reading in that section ([sourceEditor]). Loading is a
  * skeleton, a failure offers ↻ 重新翻译 right under its message, and a
- * translation still being written ends in a pulsing ink dot. The result is
- * exactly as tall as in 2.5.0.
+ * translation still being written ends in a pulsing ink dot. 2.8.0: the
+ * translation and 原文 are text views that justify Chinese and Japanese to
+ * both edges and select any part on a long press ([CardParagraphText]).
  *
  * The caller draws the paper, border and shadow around it
  * ([TranslationCardSurface]). Nothing in here animates its size, because the
@@ -218,7 +216,7 @@ fun TranslationCard(
     loadingDetail: String = "正在安全请求所选 AI 服务",
     /** The line over [loadingDetail]; a comic sound effect says 正在查询词典… (2.2.2 §6.5), as on iOS. */
     loadingTitle: String = "正在翻译…",
-    /** 「第 N 次查 · 上次 MM-dd」 of one word (2.1.0 §8); the caption shows its 第 N 次查 (2.5.0). */
+    /** 「第 N 次查 · 上次 MM-dd」 of one word (2.1.0 §8); 更多 shows its 第 N 次查 (2.8.0). */
     lookupHint: String? = null,
     /**
      * 上次见 (2.7.0): the line under a word's finished translation that opens
@@ -227,14 +225,14 @@ fun TranslationCard(
      */
     previousEncounterRow: (@Composable () -> Unit)? = null,
     /**
-     * The caption's first part in place of the direction (a comic sound
-     * effect's 拟声词 · 词典); such a card names no translator.
+     * The first part of 更多's heading in place of the direction (a comic
+     * sound effect's 拟声词 · 词典, one row each); such a card names no translator.
      */
     directionOverride: String? = null,
     /**
      * What a comic read off the page (2.6.0): 原文 before 关闭 opens it under
      * the translation, with 注音 and 修订. It replaced 2.5.0's 原文：… in the
-     * caption, which now says what a book card's does. Null on a book's card.
+     * caption (2.8.0: the head of 更多). Null on a book's card.
      */
     source: TranslationCardSource? = null,
     /**
@@ -309,12 +307,15 @@ fun TranslationCard(
                 ?: ReaderCrossPageTranslationResolver.touchesPageEdge(state.sourceText, passageContext, activeSourceLanguage)
             )
     }
-    val caption = captionParts(
+    // 输入原文 (手输) has no translation yet: the 原文 section alone.
+    val showsPhase = !(sourceEditor?.isManualEntry == true && state.sourceText.isBlank())
+    val caption = cardCaptionParts(
         state = state,
         requestSource = requestSourceLanguage,
         requestTarget = requestTargetLanguage,
         directionOverride = directionOverride,
-        lookupHint = lookupHint
+        lookupHint = lookupHint,
+        isTypedEntry = !showsPhase
     )
     // 2.7.0: 加入生词本 is on a word's card itself; only a card too narrow for
     // it (the header's [TranslationCardHeaderMetrics.headerHoldsSourceToggle])
@@ -353,8 +354,6 @@ fun TranslationCard(
         state is TranslationCardState.Failure -> CardBandTone.FAILURE
         else -> CardBandTone.NORMAL
     }
-    // 输入原文 (手输) has no translation yet: the 原文 section alone.
-    val showsPhase = !(sourceEditor?.isManualEntry == true && state.sourceText.isBlank())
     // The 原文 section while it is open or in 修订.
     val shownSource = source?.takeIf { it.isExpanded || sourceEditor != null }
         ?: sourceEditor?.let { editor -> TranslationCardSource(text = "", language = editor.language, isExpanded = true) }
@@ -389,7 +388,7 @@ fun TranslationCard(
         Column(modifier = Modifier.fillMaxWidth().heightIn(min = CardMinimumHeight)) {
             TranslationCardHeader(
                 menuGroups = menuGroups,
-                caption = caption,
+                captionParts = caption,
                 tone = tone,
                 source = source,
                 onDismiss = onDismiss,
@@ -440,25 +439,31 @@ private fun bandColor(tone: CardBandTone, palette: JerreaderColors): Color {
 }
 
 /**
- * 更多 on the left and 关闭 on the right over a drag zone that fills the
- * header, the caption between them (2.5.0) and the grabber at the top
- * centre. The buttons take their taps; a touch anywhere else in the header,
- * the caption included, reaches the drag zone, so the targets cannot overlap
- * however narrow the card is ([TranslationCardHeaderMetrics]).
+ * The header (2.8.0): 原文 on the left, a grabber in the middle, 更多 and 关闭
+ * on the right, over a drag zone that fills it. Everything the caption said
+ * since 2.5.0 (the direction, who translated, a word's lookup count) is the
+ * first group of 更多 ([captionGroup]), visible as soon as it opens; TalkBack
+ * hears it from one node over the grabber, which draws nothing and takes no
+ * touch. The buttons take their taps; a touch anywhere else in the header
+ * reaches the drag zone, so the targets cannot overlap however narrow the
+ * card is ([TranslationCardHeaderMetrics]).
+ *
+ * A card narrower than [TranslationCardHeaderMetrics.sourceToggleLeastCardWidth]
+ * (the side card beside a vertical column) has 更多 where 原文 would be, on
+ * the left, with 原文 first among its entries ([sourceMenuEntry]), so the
+ * grabber clears one 44 target on each side; a wider one with no reading has
+ * nothing on the left.
  *
  * 2.6.0: the header is a band of [tone]'s colour, which changes with the
- * same spring as the body. A comic's card with a reading ([source]) has 原文
- * before 关闭 ([TranslationCardSourceToggle]), in the same 44dp; its caption
- * is a book card's. 2.6.1: a book's card has it too; a card narrower than
- * [TranslationCardHeaderMetrics.sourceToggleLeastCardWidth] has it first in
- * 更多 instead ([sourceMenuEntry]). Its text stops growing at
+ * same spring as the body. A card with a reading ([source]) has 原文
+ * ([TranslationCardSourceToggle]) in the same 44dp. Its text stops growing at
  * [TranslationCardHeaderMetrics.TEXT_SCALE_CAP], so the band keeps its 44dp
  * and its grabber.
  */
 @Composable
 private fun TranslationCardHeader(
     menuGroups: List<TranslationMenuGroup>,
-    caption: List<CaptionPart>,
+    captionParts: List<CardCaptionPart>,
     tone: CardBandTone,
     source: TranslationCardSource?,
     onDismiss: () -> Unit,
@@ -486,14 +491,13 @@ private fun TranslationCardHeader(
                 .height(metrics.height)
                 .drawBehind { drawRect(band) }
         ) {
-            // 2.6.1: a card too narrow for 原文 in the header (the side card
-            // beside a vertical column) offers it first in 更多.
             val reading = source?.takeIf { it.hasReading }
-            val sourceInHeader = reading != null && metrics.headerHoldsSourceToggle(maxWidth)
-            val groups = if (reading != null && !sourceInHeader) {
-                listOf(TranslationMenuGroup(listOf(sourceMenuEntry(reading)))) + menuGroups
-            } else {
-                menuGroups
+            val wide = metrics.headerHoldsSourceToggle(maxWidth)
+            // 2.6.1: a card too narrow for 原文 in the header offers it first in 更多.
+            val groups = buildList<TranslationMenuGroup> {
+                captionGroup(captionParts)?.let { add(it) }
+                if (reading != null && !wide) add(TranslationMenuGroup(listOf(sourceMenuEntry(reading))))
+                addAll(menuGroups)
             }
             if (onDrag != null) {
                 Box(
@@ -516,12 +520,12 @@ private fun TranslationCardHeader(
                         }
                         .semantics { contentDescription = "移动翻译浮窗" }
                 )
-                // The 36×5 grabber that shows the card can be moved, at the top
-                // since the caption took the middle (2.5.0).
+                // The 36×5 grabber that shows the card can be moved, centred
+                // both ways in the header (2.8.0; the caption no longer needs
+                // the middle).
                 Box(
                     modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = metrics.grabberTop)
+                        .align(Alignment.Center)
                         .size(width = metrics.grabberWidth, height = metrics.grabberHeight)
                         .background(
                             MaterialTheme.colorScheme.onSurface.copy(
@@ -531,33 +535,47 @@ private fun TranslationCardHeader(
                         )
                 )
             }
+            // What the card is about, for TalkBack, which does not open 更多 to
+            // find it: one node at the grabber that draws nothing and has no
+            // pointer input, so a drag through it reaches the drag zone.
+            if (captionParts.isNotEmpty()) {
+                val spoken = captionSpoken(captionParts)
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(width = metrics.grabberWidth, height = metrics.captionNodeHeight)
+                        .testTag("translation-card-caption")
+                        .clearAndSetSemantics { contentDescription = spoken }
+                )
+            }
             Row(
                 modifier = Modifier
                     .matchParentSize()
                     .padding(horizontal = metrics.horizontalPadding),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box {
-                    TranslationCardIconButton(
-                        icon = JerreaderIcon.MORE,
-                        label = "更多翻译操作",
-                        onClick = { menuExpanded = true },
-                        tag = "translation-card-more"
-                    )
-                    DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                        TranslationCardMenu(groups = groups, onDone = { menuExpanded = false })
+                val moreButton = @Composable {
+                    Box {
+                        TranslationCardIconButton(
+                            icon = JerreaderIcon.MORE,
+                            label = "更多翻译操作",
+                            onClick = { menuExpanded = true },
+                            tag = "translation-card-more"
+                        )
+                        DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                            TranslationCardMenu(groups = groups, onDone = { menuExpanded = false })
+                        }
                     }
                 }
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = metrics.captionInset),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (caption.isNotEmpty()) TranslationCardCaption(caption)
-                }
-                if (reading != null && sourceInHeader) {
-                    TranslationCardSourceToggle(isExpanded = reading.isExpanded, onToggle = reading.onToggleExpanded)
+                if (wide) {
+                    if (reading != null) {
+                        TranslationCardSourceToggle(isExpanded = reading.isExpanded, onToggle = reading.onToggleExpanded)
+                    }
+                    Spacer(Modifier.weight(1f))
+                    moreButton()
+                } else {
+                    moreButton()
+                    Spacer(Modifier.weight(1f))
                 }
                 TranslationCardIconButton(
                     icon = JerreaderIcon.CLOSE,
@@ -660,7 +678,8 @@ private fun TranslationCardBody(
                         } else {
                             TranslationCardText(
                                 text = state.result.translatedText,
-                                isStreaming = state.isStreaming
+                                isStreaming = state.isStreaming,
+                                language = state.result.targetLanguage
                             )
                         }
                         // 2.7.0: the hint's rest, 上次见 and 加入生词本, once the whole
@@ -691,170 +710,61 @@ private fun TranslationCardBody(
 private const val SourceSectionScrollKey = "translation-card-source-scroll"
 
 /**
- * One part of the caption: what shows, what TalkBack reads, and a [priority];
- * a lower one is cut first. [short] (the direction's 日→中) shows instead of
- * [text] when there is not room for all of [text]; TalkBack still reads [spoken].
+ * One line of what the card is about (2.8.0): [text] as 更多 shows it, in
+ * full, and [spoken] as TalkBack reads it (the direction 「日语 → 简体中文」
+ * is read 「日语译为简体中文」).
  */
-private class CaptionPart(
-    val text: String,
-    val spoken: String,
-    val priority: Int,
-    val short: String? = null,
-    val kind: CaptionKind = CaptionKind.SECONDARY
-)
+internal class CardCaptionPart(val text: String, val spoken: String)
 
 /**
- * How a caption part is drawn (2.6.0): the direction in the accent and
- * semibold (the card's one accent on a book's card), 翻译未完成 semibold in
- * the text colour after a vermilion mark, the rest in the secondary colour.
+ * The caption's parts (2.5.0 as a line in the header, since 2.8.0 the first
+ * group of 更多), as iOS `captionParts`: the direction (翻译未完成 after a
+ * failure, the pieces of [directionOverride] on a comic's sound effect,
+ * 输入原文 for 手输 before anything is translated), who translated once the
+ * whole translation is in, and a word's 第 N 次查 out of [lookupHint]. A
+ * comic's reading is in its 原文 section since 2.6.0 ([TranslationCardSource]).
  */
-private enum class CaptionKind { DIRECTION, FAILURE, SECONDARY }
-
-/**
- * The caption between 更多 and 关闭 (2.5.0), as iOS `cardCaption`: its parts
- * on one line. It never wraps and never makes the header taller: room goes
- * to the parts by priority, so a narrow card cuts who translated first, then
- * the lookup count, each ending in "…"; a part left too little room to show
- * anything is left out. The direction itself, when even it does not fit, is
- * shortened to 「日→中」 rather than cut. TalkBack reads the whole caption as
- * one line, the direction as 「日语译为简体中文」.
- *
- * 2.6.0: 12sp (iOS caption) on a 16 line; the direction in the accent and
- * semibold, the rest in the secondary colour, each part after the first
- * behind a hairline (1px × 10, the text colour at 15%, 6 either side)
- * instead of " · ", which goes with the part it stands before.
- */
-@Composable
-private fun TranslationCardCaption(parts: List<CaptionPart>, modifier: Modifier = Modifier) {
-    val spoken = parts.joinToString("，") { it.spoken }
-    // The parts with a short form have it as one more child after all the
-    // parts, in this order; it is measured only when the long one cannot fit.
-    val shortened: List<Int> = parts.indices.filter { parts[it].short != null }
-    Layout(
-        content = {
-            parts.forEachIndexed { index, part ->
-                TranslationCardCaptionPart(part, part.text, leading = index == 0)
-            }
-            shortened.forEach { index ->
-                TranslationCardCaptionPart(parts[index], parts[index].short.orEmpty(), leading = index == 0)
-            }
-        },
-        modifier = modifier
-            .testTag("translation-card-caption")
-            .clearAndSetSemantics { contentDescription = spoken }
-    ) { measurables, constraints ->
-        val available = if (constraints.hasBoundedWidth) constraints.maxWidth else Int.MAX_VALUE
-        val least = CaptionLeastPartWidth.roundToPx()
-        val placeables = arrayOfNulls<Placeable>(parts.size)
-        var remaining = available
-        // The most important part is measured first and gets the room it
-        // needs; each next one gets what is left.
-        parts.indices.sortedByDescending { parts[it].priority }.forEach { index ->
-            if (remaining < least) return@forEach
-            val shortAt = shortened.indexOf(index)
-            val measurable = if (
-                shortAt >= 0 && measurables[index].maxIntrinsicWidth(Constraints.Infinity) > remaining
-            ) {
-                measurables[parts.size + shortAt]
-            } else {
-                measurables[index]
-            }
-            val placeable = measurable.measure(Constraints(maxWidth = remaining))
-            placeables[index] = placeable
-            remaining -= placeable.width
-        }
-        val width = placeables.sumOf { it?.width ?: 0 }
-            .coerceIn(constraints.minWidth, maxOf(constraints.minWidth, constraints.maxWidth))
-        val height = (placeables.maxOfOrNull { it?.height ?: 0 } ?: 0)
-            .coerceIn(constraints.minHeight, maxOf(constraints.minHeight, constraints.maxHeight))
-        layout(width, height) {
-            var x = 0
-            placeables.forEach { placeable ->
-                if (placeable != null) {
-                    placeable.placeRelative(x, (height - placeable.height) / 2)
-                    x += placeable.width
-                }
-            }
-        }
-    }
-}
-
-/** One part of the caption, after its hairline unless it is the first. */
-@Composable
-private fun TranslationCardCaptionPart(part: CaptionPart, text: String, leading: Boolean) {
-    val palette = jerreaderPalette
-    val style = MaterialTheme.typography.labelMedium.copy(lineHeight = 16.sp)
-    val separator = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f)
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        if (!leading) {
-            Spacer(
-                Modifier
-                    .padding(horizontal = 6.dp)
-                    .size(width = 1.dp, height = 10.dp)
-                    .drawBehind {
-                        drawLine(
-                            separator,
-                            start = androidx.compose.ui.geometry.Offset(size.width / 2f, 0f),
-                            end = androidx.compose.ui.geometry.Offset(size.width / 2f, size.height),
-                            strokeWidth = 1f
-                        )
-                    }
-            )
-        }
-        if (part.kind == CaptionKind.FAILURE) {
-            TranslationFailureMark()
-            Spacer(Modifier.size(width = 4.dp, height = 1.dp))
-        }
-        Text(
-            text = text,
-            style = style,
-            fontWeight = if (part.kind == CaptionKind.SECONDARY) FontWeight.Normal else FontWeight.SemiBold,
-            color = when (part.kind) {
-                CaptionKind.DIRECTION -> palette.accent
-                CaptionKind.FAILURE -> MaterialTheme.colorScheme.onSurface
-                CaptionKind.SECONDARY -> palette.secondaryText
-            },
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
-/**
- * Less room than this and a caption part is left out rather than shown as a
- * sliver: room for the hairline and about two characters, so a narrow card
- * never ends in a lone separator (iOS `CardCaptionLayout.leastWidth`).
- */
-private val CaptionLeastPartWidth = 36.dp
-
-/**
- * The caption's parts (2.5.0), as iOS `captionParts`: the direction (翻译未完成
- * after a failure, or [directionOverride]), who translated once the whole
- * translation is in, and a word's 第 N 次查 out of [lookupHint]. A comic's
- * reading is in its 原文 section since 2.6.0 ([TranslationCardSource]).
- */
-private fun captionParts(
+internal fun cardCaptionParts(
     state: TranslationCardState,
     requestSource: LanguageCode?,
     requestTarget: LanguageCode?,
     directionOverride: String?,
-    lookupHint: String?
-): List<CaptionPart> = buildList {
-    if (directionOverride != null) {
-        add(CaptionPart(directionOverride, directionOverride, priority = 3, kind = CaptionKind.DIRECTION))
-    } else {
-        directionPart(state, requestSource, requestTarget)?.let { add(it) }
-    }
-    if (directionOverride == null) {
-        val finished = (state as? TranslationCardState.Success)?.takeUnless { it.isStreaming }
-        finished?.result?.answerSource?.modelName?.trim()?.takeIf(String::isNotEmpty)?.let { name ->
-            add(CaptionPart(name, "来源：$name", priority = 0))
+    lookupHint: String?,
+    isTypedEntry: Boolean = false
+): List<CardCaptionPart> {
+    if (isTypedEntry) return listOf(CardCaptionPart("输入原文", "输入原文"))
+    return buildList {
+        if (directionOverride != null) {
+            // 「拟声词 · 词典」: one row each, and nothing else (as iOS: the
+            // sound card says only what it is).
+            directionOverride.split(" · ").map(String::trim).filter(String::isNotEmpty).forEach { piece ->
+                add(CardCaptionPart(piece, piece))
+            }
+            return@buildList
+        } else {
+            directionPart(state, requestSource, requestTarget)?.let { add(it) }
+            val finished = (state as? TranslationCardState.Success)?.takeUnless { it.isStreaming }
+            finished?.result?.answerSource?.modelName?.trim()?.takeIf(String::isNotEmpty)?.let { name ->
+                add(CardCaptionPart("来源：$name", "来源：$name"))
+            }
+        }
+        lookupHint?.substringBefore(" · ")?.trim()?.takeIf(String::isNotEmpty)?.let { count ->
+            add(CardCaptionPart(count, count))
         }
     }
-    lookupHint?.substringBefore(" · ")?.trim()?.takeIf(String::isNotEmpty)?.let { count ->
-        add(CaptionPart(count, count, priority = 2))
-    }
 }
+
+/** What TalkBack reads from the node over the grabber: every part, one line. */
+internal fun captionSpoken(parts: List<CardCaptionPart>): String = parts.joinToString("，") { it.spoken }
+
+/**
+ * The first group of 更多 (2.8.0): one line a part, full text, not pressable;
+ * null when the card has nothing to say yet.
+ */
+private fun captionGroup(parts: List<CardCaptionPart>): TranslationMenuGroup? =
+    parts.takeIf { it.isNotEmpty() }?.let { shown ->
+        TranslationMenuGroup(shown.map { TranslationMenuEntry.Note(it.text, maxLines = 2, spokenText = it.spoken) })
+    }
 
 /**
  * What a word's [hint] says after its 第 N 次查 (2.7.0, as iOS `lookupHintTail`):
@@ -1048,8 +958,8 @@ private fun TranslationCardMenuItem(action: TranslationMenuEntry.Action, onDone:
  *   加入生词本 and, for a sentence a page edge cut, 扩展跨页句段;
  * - 日语注音, after a failure the other source languages and 翻译设置, then 重新翻译.
  *
- * What the card is about (the direction, who translated, the lookup count, a
- * comic's reading) is its caption instead. 句子结构, 读懂这段, 省略与指代 and
+ * What the card is about (the direction, who translated, the lookup count) is
+ * the group above them (2.8.0). 句子结构, 读懂这段, 省略与指代 and
  * AI 阅读透镜 became AI 解读, which opens the explanation sheet; 直译对照,
  * 追问, 语境查词 / 修改词语 and 查看翻译来源 are gone.
  */
@@ -1242,42 +1152,20 @@ private fun directionPart(
     state: TranslationCardState,
     requestSource: LanguageCode?,
     requestTarget: LanguageCode?
-): CaptionPart? = when (state) {
+): CardCaptionPart? = when (state) {
     is TranslationCardState.Loading -> requestTarget?.let { target ->
-        CaptionPart(
-            directionText(requestSource, target),
-            spokenDirection(requestSource, target),
-            priority = 3,
-            short = shortDirectionText(requestSource, target),
-            kind = CaptionKind.DIRECTION
-        )
+        CardCaptionPart(directionText(requestSource, target), spokenDirection(requestSource, target))
     }
-    is TranslationCardState.Success -> CaptionPart(
+    is TranslationCardState.Success -> CardCaptionPart(
         directionText(state.result.sourceLanguage, state.result.targetLanguage),
-        spokenDirection(state.result.sourceLanguage, state.result.targetLanguage),
-        priority = 3,
-        short = shortDirectionText(state.result.sourceLanguage, state.result.targetLanguage),
-        kind = CaptionKind.DIRECTION
+        spokenDirection(state.result.sourceLanguage, state.result.targetLanguage)
     )
-    is TranslationCardState.Failure -> CaptionPart("翻译未完成", "翻译未完成", priority = 3, kind = CaptionKind.FAILURE)
+    is TranslationCardState.Failure -> CardCaptionPart("翻译未完成", "翻译未完成")
 }
 
 private fun directionText(source: LanguageCode?, target: LanguageCode): String {
     val from = source?.let(::languageName) ?: "自动识别"
     return "$from → ${languageName(target)}"
-}
-
-/** The direction in a card too narrow for [directionText]: 「日→中」 (自动→中 before the source is known). */
-private fun shortDirectionText(source: LanguageCode?, target: LanguageCode): String {
-    val from = source?.let(::shortLanguageName) ?: "自动"
-    return "$from→${shortLanguageName(target)}"
-}
-
-/** One character a language, for [shortDirectionText]: 日, 英, 中. */
-private fun shortLanguageName(language: LanguageCode): String = when (language) {
-    LanguageCode.JAPANESE -> "日"
-    LanguageCode.ENGLISH -> "英"
-    LanguageCode.CHINESE_SIMPLIFIED -> "中"
 }
 
 private fun spokenDirection(source: LanguageCode?, target: LanguageCode): String =

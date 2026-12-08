@@ -143,7 +143,7 @@ extension JerreaderMotion {
 /// A one-off bounce of an icon, for a bookmark or star that was just set.
 /// The app's icons are drawn images rather than SF Symbols, so this scales
 /// the view instead of using a symbol effect.
-private struct JerreaderBounceModifier<Trigger: Equatable>: ViewModifier {
+private struct JerreaderBounceModifier<Trigger: Equatable & Sendable>: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let trigger: Trigger
 
@@ -173,7 +173,7 @@ extension View {
         modifier(JerreaderElevationModifier(level: level, cornerRadius: cornerRadius, tint: tint))
     }
 
-    func jerreaderBounce<Trigger: Equatable>(trigger: Trigger) -> some View {
+    func jerreaderBounce<Trigger: Equatable & Sendable>(trigger: Trigger) -> some View {
         modifier(JerreaderBounceModifier(trigger: trigger))
     }
 
@@ -360,6 +360,9 @@ struct JerreaderPillPicker<Value: Hashable>: View {
     @Binding var selection: Value
     var layout: Layout = .inline
     var minHeight: CGFloat = 36
+    /// The track is glass from iOS 26 (2.8.0). Only for a picker that floats
+    /// above a page as its bar; a picker inside a card keeps the muted track.
+    var glassTrack = false
 
     var body: some View {
         HStack(spacing: 4) {
@@ -368,7 +371,7 @@ struct JerreaderPillPicker<Value: Hashable>: View {
             }
         }
         .padding(4)
-        .background(JerreaderTheme.mutedSurface, in: Capsule())
+        .jerreaderCapsuleTrack(glass: glassTrack, fallback: JerreaderTheme.mutedSurface)
         .sensoryFeedback(.selection, trigger: selection)
     }
 
@@ -649,5 +652,123 @@ struct JerreaderGeneratedCover: View {
             .padding(compact ? 10 : 16)
         }
         .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Liquid Glass (2.8.0)
+
+/// iOS 26 Liquid Glass. The rule (docs/SPEC_2.8.0.md): paper for content,
+/// glass for the controls that float above it. Every iOS 26 check lives in
+/// this section; the rest of the app asks these helpers. On iOS 18, when built
+/// with an SDK older than iOS 26, or with `UIDesignRequiresCompatibility` set,
+/// everything draws as it did before 2.8.0.
+enum JerreaderGlass {
+    /// The system draws Liquid Glass.
+    static var isActive: Bool {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            return Bundle.main.object(forInfoDictionaryKey: "UIDesignRequiresCompatibility") as? Bool != true
+        }
+        #endif
+        return false
+    }
+}
+
+extension View {
+    /// The tab bar's background: `color` before iOS 26. From iOS 26 the bar is
+    /// the system's floating glass, and a background would only cover it.
+    @ViewBuilder
+    func jerreaderTabBarBackground(_ color: Color) -> some View {
+        if JerreaderGlass.isActive {
+            self
+        } else {
+            toolbarBackground(color, for: .tabBar)
+                .toolbarBackground(.visible, for: .tabBar)
+        }
+    }
+
+    /// From iOS 26 the tab bar shrinks while a page scrolls down, as in the
+    /// system apps. Pages that fit one screen never scroll, so they keep it whole.
+    @ViewBuilder
+    func jerreaderTabBarMinimizesOnScroll() -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *), JerreaderGlass.isActive {
+            tabBarMinimizeBehavior(.onScrollDown)
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
+
+    /// The background of a sheet that opens at half height: the canvas before
+    /// iOS 26. From iOS 26 a half-height sheet is glass, which turns opaque by
+    /// itself as the sheet is pulled to full height; a canvas would cover it.
+    @ViewBuilder
+    func jerreaderSheetBackground() -> some View {
+        if JerreaderGlass.isActive {
+            self
+        } else {
+            background(JerreaderCanvasBackground())
+        }
+    }
+
+    /// Glass in `shape` from iOS 26; before, whatever `otherwise` draws. For
+    /// the controls that float over a page: the reader's bars, its notices.
+    /// `interactive` lets the glass answer a touch, for a shape that is one
+    /// button; a group of buttons leaves it off and each button shows its own
+    /// press.
+    @ViewBuilder
+    func jerreaderGlass<S: Shape, Fallback: View>(
+        in shape: S,
+        interactive: Bool = false,
+        @ViewBuilder otherwise: (Self) -> Fallback
+    ) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *), JerreaderGlass.isActive {
+            glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+        } else {
+            otherwise(self)
+        }
+        #else
+        otherwise(self)
+        #endif
+    }
+
+    /// Glass in `shape` from iOS 26; before iOS 26 nothing is drawn.
+    func jerreaderGlass<S: Shape>(in shape: S, interactive: Bool = false) -> some View {
+        jerreaderGlass(in: shape, interactive: interactive) { $0 }
+    }
+
+    /// Draws the glass shapes inside as one group from iOS 26, as Apple asks
+    /// for neighbouring glass: they render together and blend where they come
+    /// within `spacing` of each other.
+    @ViewBuilder
+    func jerreaderGlassContainer(spacing: CGFloat) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *), JerreaderGlass.isActive {
+            GlassEffectContainer(spacing: spacing) { self }
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
+
+    /// A capsule track behind a row of controls: glass from iOS 26 when
+    /// `glass` is set, otherwise `fallback`.
+    @ViewBuilder
+    func jerreaderCapsuleTrack(glass: Bool, fallback: Color) -> some View {
+        #if compiler(>=6.2)
+        if glass, #available(iOS 26.0, *), JerreaderGlass.isActive {
+            glassEffect(.regular, in: Capsule())
+        } else {
+            background(fallback, in: Capsule())
+        }
+        #else
+        background(fallback, in: Capsule())
+        #endif
     }
 }

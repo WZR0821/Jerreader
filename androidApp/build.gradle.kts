@@ -28,8 +28,8 @@ android {
         applicationId = "com.jerreader.android"
         minSdk = 24
         targetSdk = 36
-        versionCode = 84
-        versionName = "2.7.0"
+        versionCode = 86
+        versionName = "2.8.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

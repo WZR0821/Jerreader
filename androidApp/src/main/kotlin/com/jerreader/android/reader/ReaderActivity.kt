@@ -2780,7 +2780,8 @@ class ReaderActivity : AppCompatActivity() {
                             // 2.6.0: the same ink dot while the text streams in as the comic card (it reads 译文：…).
                             else com.jerreader.shared.ui.TranslationCardText(
                                 text = success.result.translatedText,
-                                isStreaming = success.isStreaming
+                                isStreaming = success.isStreaming,
+                                language = success.result.targetLanguage
                             )
                             // Not while 原文 is open: its 注音 reads the passage there.
                             if (interfacePreferences.japaneseFuriganaEnabled && success.result.sourceLanguage == LanguageCode.JAPANESE &&

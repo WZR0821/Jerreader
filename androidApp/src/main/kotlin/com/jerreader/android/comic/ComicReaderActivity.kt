@@ -2160,7 +2160,8 @@ private fun ComicFloatingTranslationLayer(
                             // With the ink dot while it is still being written (2.6.0).
                             TranslationCardText(
                                 text = success.result.translatedText,
-                                isStreaming = success.isStreaming
+                                isStreaming = success.isStreaming,
+                                language = success.result.targetLanguage
                             )
                         }
                         // With 日语注音 on, the source's furigana under the translation (2.2.3).

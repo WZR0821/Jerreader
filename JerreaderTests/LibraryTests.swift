@@ -1089,13 +1089,18 @@ final class LibraryTests: XCTestCase {
         let verticalFixtureRaw = try await webView.evaluateJavaScript(
             """
             (() => {
-              // ReadiumCSS sets the writing mode with !important; only an
-              // inline !important wins over it (a plain inline value left
-              // this half horizontal before 2.5.0, unnoticed).
-              const root = document.documentElement.style;
-              root.setProperty('writing-mode', 'vertical-rl', 'important');
-              root.setProperty('-webkit-writing-mode', 'vertical-rl', 'important');
-              root.setProperty('text-orientation', 'mixed', 'important');
+              // The horizontal policy pins the writing mode with an inline
+              // !important on both html and body; only an inline !important
+              // wins over it (a plain inline value left this half horizontal
+              // before 2.5.0, unnoticed). Both are flipped: WebKit in iOS 26
+              // takes the root's writing mode from body, so flipping html
+              // alone now reads back horizontal (2.8.0).
+              for (const element of [document.documentElement, document.body]) {
+                const style = element.style;
+                style.setProperty('writing-mode', 'vertical-rl', 'important');
+                style.setProperty('-webkit-writing-mode', 'vertical-rl', 'important');
+                style.setProperty('text-orientation', 'mixed', 'important');
+              }
               void document.documentElement.offsetHeight;
               \(rubyHelpers)
               const ruby = jerreaderTestPickRuby();

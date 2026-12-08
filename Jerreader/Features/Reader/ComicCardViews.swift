@@ -415,17 +415,16 @@ struct ReaderComicSourceSection<Editor: View>: View {
     @ViewBuilder
     private var reading: some View {
         if showsFurigana, offersFurigana {
-            JapaneseFuriganaText(text: source)
-                .accessibilityIdentifier("translation-card-source-furigana")
+            JapaneseFuriganaText(text: source, identifier: "translation-card-source-furigana")
         } else {
-            Text(source)
-                .font(.body)
-                .lineSpacing(3)
-                .typesettingLanguage(ReaderCardTypesetting.language(language), isEnabled: language != nil)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityLabel("原文：\(source)")
-                .accessibilityIdentifier("translation-card-source-text")
+            // 2.8.0: justified, and a long press selects any part.
+            JerreaderParagraphText(
+                text: source,
+                language: language,
+                lineSpacing: 3,
+                accessibilityText: "原文：\(source)",
+                identifier: "translation-card-source-text"
+            )
         }
     }
 

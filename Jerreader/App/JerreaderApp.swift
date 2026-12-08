@@ -52,7 +52,7 @@ struct JerreaderApp: App {
                     .modelContainer(modelContainer)
                     .dynamicTypeSize(...DynamicTypeSize.xLarge)
 #if DEBUG
-                    .preferredColorScheme(learningFixtureColorScheme)
+                    .modifier(LearningFixtureColorScheme(scheme: learningFixtureColorScheme))
 #endif
             } else {
                 DataStoreRecoveryView(
@@ -63,6 +63,24 @@ struct JerreaderApp: App {
         }
     }
 }
+
+#if DEBUG
+/// Holds the learning UI fixture to its light or dark scheme. Any other launch
+/// gets no `preferredColorScheme` at all, as in a release build. On iOS 26 the
+/// debug build with a `nil` there stayed light when the system went dark
+/// under 跟随系统 (2.8.0, `testAppearanceModeFollowsOrHoldsAgainstTheSystem`).
+private struct LearningFixtureColorScheme: ViewModifier {
+    let scheme: ColorScheme?
+
+    func body(content: Content) -> some View {
+        if let scheme {
+            content.preferredColorScheme(scheme)
+        } else {
+            content
+        }
+    }
+}
+#endif
 
 private struct DataStoreRecoveryView: View {
     let detail: String

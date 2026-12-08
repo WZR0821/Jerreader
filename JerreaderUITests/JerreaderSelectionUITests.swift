@@ -121,6 +121,20 @@ final class JerreaderLearningUITests: XCTestCase {
         app.navigationBars.buttons.firstMatch.tap()
     }
 
+    /// A secondary page keeps the tab bar. iOS 26 minimizes it once a page
+    /// has been scrolled down (only the current tab shows, as a small round
+    /// button) and can keep it so on the next page until the next scroll up;
+    /// a pull down at the top only bounces and does not count, so the page is
+    /// scrolled down a little and back up first (2.8.0).
+    private func assertTabBarStays(on page: String) {
+        let learning = app.tabBars.buttons["学习"]
+        for _ in 0..<2 where !learning.exists {
+            app.swipeUp()
+            app.swipeDown()
+        }
+        XCTAssertTrue(learning.exists, "\(page): the tab bar is gone")
+    }
+
     private func openMenu(_ identifier: String, choose title: String) {
         let menu = element(identifier)
         XCTAssertTrue(menu.waitForExistence(timeout: 5), identifier)
@@ -547,6 +561,9 @@ final class JerreaderLearningUITests: XCTestCase {
     }
 
     func testSettingsSecondaryPages() {
+        // Six pages with a dozen screenshots took 110–119 s on iOS 26, and
+        // its minimized tab bar adds a scroll on some pages (2.8.0).
+        executionTimeAllowance = 240
         launch(empty: true, standalone: true)
         let draftInput = app.descendants(matching: .any).matching(identifier: "standalone-translation-input").firstMatch
         XCTAssertTrue(draftInput.waitForExistence(timeout: 5))
@@ -565,7 +582,7 @@ final class JerreaderLearningUITests: XCTestCase {
             let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", label)).firstMatch
             XCTAssertTrue(row.waitForExistence(timeout: 5)); row.tap()
             XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 5))
-            XCTAssertTrue(app.tabBars.buttons["学习"].exists)
+            assertTabBarStays(on: name)
             capture("ios-settings-" + name)
             if name == "theme" { assertThemePage() }
             if name == "reader" {
@@ -1363,14 +1380,20 @@ final class JerreaderSelectionUITests: XCTestCase {
         XCTAssertTrue(
             app.buttons["逐页"].exists || app.buttons["滚动"].exists
         )
-        let topOpacity = app.sliders["顶部栏透明度"]
-        revealReaderSetting(topOpacity, in: app)
-        XCTAssertTrue(topOpacity.waitForExistence(timeout: 5))
-        topOpacity.adjust(toNormalizedSliderPosition: 0.35)
-        let bottomOpacity = app.sliders["底部栏透明度"]
-        revealReaderSetting(bottomOpacity, in: app)
-        XCTAssertTrue(bottomOpacity.waitForExistence(timeout: 5))
-        bottomOpacity.adjust(toNormalizedSliderPosition: 0.75)
+        // From iOS 26 the bars are glass and the two sliders are gone (2.8.0).
+        if #available(iOS 26.0, *) {
+            XCTAssertFalse(app.sliders["顶部栏透明度"].exists)
+            XCTAssertFalse(app.sliders["底部栏透明度"].exists)
+        } else {
+            let topOpacity = app.sliders["顶部栏透明度"]
+            revealReaderSetting(topOpacity, in: app)
+            XCTAssertTrue(topOpacity.waitForExistence(timeout: 5))
+            topOpacity.adjust(toNormalizedSliderPosition: 0.35)
+            let bottomOpacity = app.sliders["底部栏透明度"]
+            revealReaderSetting(bottomOpacity, in: app)
+            XCTAssertTrue(bottomOpacity.waitForExistence(timeout: 5))
+            bottomOpacity.adjust(toNormalizedSliderPosition: 0.75)
+        }
         let immersion = app.switches["隐藏状态栏"]
         revealReaderSetting(immersion, in: app)
         XCTAssertTrue(immersion.exists)
@@ -1459,6 +1482,31 @@ final class JerreaderSelectionUITests: XCTestCase {
         )
         XCTAssertTrue(managementMenus.firstMatch.waitForExistence(timeout: 5))
         XCTAssertGreaterThan(managementMenus.count, 0)
+
+        // 2.8.0: 删除 asks first. Kept for the check of where a confirmation
+        // dialog appears from iOS 26 (a popover there, an action sheet
+        // before); 取消, or a tap outside where it has none, keeps the book.
+        managementMenus.firstMatch.tap()
+        let delete = app.buttons["删除"]
+        XCTAssertTrue(delete.waitForExistence(timeout: 3), "the book's menu offers 删除")
+        delete.tap()
+        let confirmDelete = app.buttons["删除本地副本"]
+        XCTAssertTrue(confirmDelete.waitForExistence(timeout: 5), "删除 asks first")
+        Thread.sleep(forTimeInterval: 0.6)
+        let deleteDialog = XCTAttachment(screenshot: app.screenshot())
+        deleteDialog.name = "library-delete-confirmation"
+        deleteDialog.lifetime = .keepAlways
+        add(deleteDialog)
+        let cancelDelete = app.buttons["取消"]
+        if cancelDelete.exists, cancelDelete.isHittable {
+            cancelDelete.tap()
+        } else {
+            app.navigationBars["书架"].coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.5)).tap()
+        }
+        let dialogClosed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: confirmDelete)
+        XCTAssertEqual(XCTWaiter.wait(for: [dialogClosed], timeout: 5), .completed, "the dialog closes")
+        XCTAssertTrue(managementMenus.firstMatch.waitForExistence(timeout: 5), "取消 keeps the book")
+
         managementMenus.firstMatch.tap()
         XCTAssertTrue(app.buttons["编辑书籍信息"].waitForExistence(timeout: 3))
         app.buttons["编辑书籍信息"].tap()
@@ -1557,7 +1605,7 @@ final class JerreaderSelectionUITests: XCTestCase {
             XCTAssertTrue(text.exists)
             let tappedTextFrame = text.frame
             tapVisibleControlByCoordinate(text, in: app)
-            let result = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Mock 翻译结果")).firstMatch
+            let result = app.textViews.matching(NSPredicate(format: "label CONTAINS %@", "Mock 翻译结果")).firstMatch
             XCTAssertTrue(result.waitForExistence(timeout: 15), "Offline Mock must finish through the real tap pipeline")
             let card = app.descendants(matching: .any).matching(identifier: "translation-card-diagnostic").firstMatch
             let original = app.otherElements["translation-source-diagnostic"]
@@ -2227,6 +2275,90 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
         app.terminate()
     }
 
+    /// 2.8.0: the bars over each reading theme, for looking at: from iOS 26
+    /// they are glass with the page showing through, before the solid bars.
+    /// The immersive layout with its bars called back, then the standard
+    /// one, in 浅色, 护眼 and 深色; the test leaves 浅色 and 标准 on.
+    func testBarsOverEachReadingTheme() {
+        executionTimeAllowance = 240
+        app = XCUIApplication()
+        app.launchArguments = [
+            "--jerreader-sample-book-ui-test", "--jerreader-sample-text-ui-test",
+            "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
+            "-ApplePersistenceIgnoreState", "YES",
+        ]
+        app.launch()
+        XCTAssertTrue(readerSettings.waitForExistence(timeout: 60), "The sample book must open")
+
+        for theme in ["护眼", "深色", "浅色"] {
+            chooseTheme(theme)
+            chooseLayout("沉浸")
+            XCTAssertTrue(revealTop.waitForExistence(timeout: 6), "the immersive layout starts without bars")
+            tapStrip(revealTop, dy: 0.8)
+            waitUntilGone(revealTop, timeout: 3, "the top strip brings the bars back")
+            attach("reader-glass-\(theme)-immersive")
+            // The bars hide again on their own; chooseLayout then calls
+            // them back before it taps 阅读设置 (a tap while they fade out
+            // would miss).
+            XCTAssertTrue(revealTop.waitForExistence(timeout: 9), "the bars hide again on their own")
+            chooseLayout("标准")
+            attach("reader-glass-\(theme)-standard")
+        }
+        app.terminate()
+    }
+
+    /// Picks a reading theme in 阅读设置 (its swatch reads 「<theme>背景」).
+    private func chooseTheme(_ title: String) {
+        XCTAssertTrue(readerSettings.waitForExistence(timeout: 10))
+        if revealTop.exists {
+            tapStrip(revealTop, dy: 0.8)
+            waitUntilGone(revealTop, timeout: 3, "the bars come back before 阅读设置")
+        }
+        openReaderSettings()
+        let sheet = app.navigationBars["阅读与翻译"]
+        XCTAssertTrue(sheet.waitForExistence(timeout: 5))
+        let swatch = app.buttons["\(title)背景"]
+        for _ in 0 ..< 4 where !swatch.isHittable {
+            app.swipeUp()
+        }
+        XCTAssertTrue(swatch.isHittable, "the \(title) swatch must be reachable")
+        swatch.tap()
+        sheet.buttons["完成"].tap()
+        waitUntilGone(sheet, timeout: 5, "the settings sheet closes")
+    }
+
+    /// 阅读导航 opens at half height over the page. From iOS 26 (2.8.0) the
+    /// sheet is the system's glass with the page showing through it; before,
+    /// the canvas. The screenshots are for looking at; the test only checks
+    /// that the sheet opens at half height and closes.
+    func testHalfHeightNavigationSheet() {
+        app = XCUIApplication()
+        app.launchArguments = [
+            "--jerreader-sample-book-ui-test", "--jerreader-sample-text-ui-test",
+            "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
+            "-ApplePersistenceIgnoreState", "YES",
+        ]
+        app.launch()
+        XCTAssertTrue(readerSettings.waitForExistence(timeout: 60), "The sample book must open")
+        if revealTop.exists {
+            tapStrip(revealTop, dy: 0.8)
+            waitUntilGone(revealTop, timeout: 3, "the bars come back before 阅读导航")
+        }
+        let open = app.buttons["目录与阅读导航"]
+        XCTAssertTrue(open.waitForExistence(timeout: 5))
+        open.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let sheet = app.navigationBars["阅读导航"]
+        XCTAssertTrue(sheet.waitForExistence(timeout: 5))
+        XCTAssertGreaterThan(sheet.frame.minY, app.windows.firstMatch.frame.height / 3,
+                             "阅读导航 opens at half height")
+        attach("reader-navigation-half-sheet")
+        // Pulled down by its title bar, which does not scroll.
+        let grip = sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        grip.press(forDuration: 0.05, thenDragTo: grip.withOffset(CGVector(dx: 0, dy: 500)))
+        waitUntilGone(sheet, timeout: 5, "阅读导航 closes")
+        app.terminate()
+    }
+
     /// Opens 阅读设置 and returns its navigation bar.
     private func openSettingsSheet() -> XCUIElement {
         XCTAssertTrue(readerSettings.waitForExistence(timeout: 10))
@@ -2284,7 +2416,7 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
     }
 
     private var mockTranslation: XCUIElement {
-        app.staticTexts
+        app.textViews
             .matching(NSPredicate(format: "label CONTAINS %@", "Mock 翻译结果"))
             .firstMatch
     }
@@ -2381,6 +2513,7 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
 
         openCardMenu("the card has 更多")
         XCTAssertTrue(app.buttons["重新翻译"].waitForExistence(timeout: 3), "the card's 更多 opens")
+        assertMenuHeadsWithTheCaption("translation", mentions: ["Mock"])
         attach("card-menu-open")
         for removed in Self.entriesTakenOutOfTheCardMenu {
             XCTAssertFalse(app.buttons[removed].exists, "更多 still offers \(removed)")
@@ -2408,6 +2541,38 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
             app.descendants(matching: .any).matching(identifier: "card-ai-result").firstMatch.exists,
             "an AI answer opened on the card"
         )
+        app.terminate()
+    }
+
+    /// 2.8.0: the card's text is set by UIKit to justify it, and a long
+    /// press still selects part of it: a word, with the edit menu's 拷贝.
+    /// The opened 原文 does the same. The card stays where it is.
+    func testCardTextSelectsPartOfItself() {
+        executionTimeAllowance = 180
+        launchSampleTextWithMockTranslation()
+        translateASentence()
+        XCTAssertTrue(mockTranslation.waitForExistence(timeout: 5), "the card is open")
+        let textFrame = settledFrame(of: mockTranslation)
+        let copy = app.descendants(matching: .any).matching(NSPredicate(
+            format: "label IN %@", ["拷贝", "Copy", "复制"]
+        )).firstMatch
+
+        mockTranslation.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.25)).press(forDuration: 1.2)
+        XCTAssertTrue(copy.waitForExistence(timeout: 5), "a long press on the translation offers 拷贝")
+        attach("card-translation-selection")
+        XCTAssertEqual(mockTranslation.frame.minY, textFrame.minY, accuracy: 2, "the long press moved the card")
+        XCTAssertTrue(app.buttons["关闭翻译"].exists, "the long press closed the card")
+
+        // A tap elsewhere in the translation puts the selection away.
+        mockTranslation.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)).tap()
+        let toggle = cardElement("translation-card-source-toggle")
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5), "a book's card offers 原文")
+        toggle.tap()
+        let reading = cardElement("translation-card-source-text")
+        XCTAssertTrue(reading.waitForExistence(timeout: 5), "原文 opens the passage")
+        reading.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.25)).press(forDuration: 1.2)
+        XCTAssertTrue(copy.waitForExistence(timeout: 5), "a long press on 原文 offers 拷贝")
+        attach("card-source-selection")
         app.terminate()
     }
 
@@ -2565,9 +2730,11 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
         return page
     }
 
-    /// 2.5.0: the caption sits in the header between 更多 and 关闭, on one
-    /// line in the buttons' row, and names the direction (and each of
-    /// `mentions`); the header keeps its 44 points.
+    /// 2.8.0: the header holds 原文 on the left and 更多 and 关闭 on the
+    /// right (更多 on the left of a side card, which has 原文 in 更多),
+    /// all in one row; what the card is about heads 更多, and VoiceOver
+    /// reads it from one element at the grabber, which names the direction
+    /// (and each of `mentions`) and is not in the way of the buttons.
     private func assertCaptionFitsTheHeader(_ step: String, mentions: [String] = []) {
         let caption = app.descendants(matching: .any)
             .matching(identifier: "translation-card-caption").firstMatch
@@ -2578,11 +2745,19 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
             return
         }
         let frame = caption.frame
-        print("CARD-CAPTION \(step): \(caption.label) \(frame), 更多 \(more.frame), 关闭 \(close.frame)")
-        XCTAssertGreaterThanOrEqual(frame.minX, more.frame.maxX - 1, "\(step): the caption \(frame) runs under 更多")
-        XCTAssertLessThanOrEqual(frame.maxX, close.frame.minX + 1, "\(step): the caption \(frame) runs under 关闭")
-        XCTAssertLessThan(frame.height, 22, "\(step): the caption \(frame) takes more than one line")
-        XCTAssertEqual(frame.midY, more.frame.midY, accuracy: 4, "\(step): the caption is not in the buttons' row")
+        let source = app.descendants(matching: .any)
+            .matching(identifier: "translation-card-source-toggle").firstMatch
+        print("CARD-HEADER \(step): \(caption.label) \(frame), 更多 \(more.frame), 关闭 \(close.frame), 原文 \(source.exists ? "\(source.frame)" : "-")")
+        XCTAssertLessThan(more.frame.midX, close.frame.midX, "\(step): 更多 \(more.frame) is not left of 关闭 \(close.frame)")
+        XCTAssertEqual(more.frame.midY, close.frame.midY, accuracy: 1, "\(step): 更多 and 关闭 are not on one row")
+        XCTAssertFalse(frame.intersects(more.frame), "\(step): the caption element \(frame) is over 更多")
+        XCTAssertFalse(frame.intersects(close.frame), "\(step): the caption element \(frame) is over 关闭")
+        XCTAssertEqual(frame.midY, more.frame.midY, accuracy: 4, "\(step): the caption element is not in the header")
+        if source.exists {
+            XCTAssertLessThan(source.frame.maxX, frame.minX + 1, "\(step): 原文 \(source.frame) is not left of the grabber")
+            XCTAssertGreaterThan(more.frame.minX, frame.maxX - 1, "\(step): 更多 \(more.frame) is not right of the grabber")
+            XCTAssertEqual(source.frame.midY, more.frame.midY, accuracy: 1, "\(step): 原文 is not in the buttons' row")
+        }
         XCTAssertTrue(caption.label.contains("译为"), "\(step): the caption \(caption.label) has no direction")
         for part in mentions {
             // Who translated shows once the streamed translation is whole.
@@ -2591,6 +2766,19 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
                 Thread.sleep(forTimeInterval: 0.2)
             }
             XCTAssertTrue(caption.label.contains(part), "\(step): the caption \(caption.label) lacks \(part)")
+        }
+    }
+
+    /// 2.8.0: 更多 opens with what the card is about, above its actions.
+    private func assertMenuHeadsWithTheCaption(_ step: String, mentions: [String] = []) {
+        let direction = app.descendants(matching: .any).matching(NSPredicate(
+            format: "label CONTAINS %@ OR label CONTAINS %@", "译为", "→"
+        )).firstMatch
+        XCTAssertTrue(direction.waitForExistence(timeout: 3), "\(step): 更多 does not name the direction")
+        for part in mentions {
+            let mention = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "label CONTAINS %@", "来源：\(part)")).firstMatch
+            XCTAssertTrue(mention.exists, "\(step): 更多 does not name who translated (\(part))")
         }
     }
 
@@ -3200,7 +3388,12 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
 
         let editor = app.navigationBars["划线与笔记"]
         XCTAssertTrue(editor.waitForExistence(timeout: 5), "编辑 opens the editor at once")
-        XCTAssertTrue(panel.exists, "the panel stays open under the editor")
+        // iOS 26 stacks the editor over the panel at the same height and
+        // leaves the covered panel out of the accessibility tree (2.8.0);
+        // that the panel stayed open is checked once the editor closes.
+        if #unavailable(iOS 26) {
+            XCTAssertTrue(panel.exists, "the panel stays open under the editor")
+        }
         attach("annotation-editor-over-navigation")
 
         // At the panel's half height the delete button is below the screen,
@@ -3209,17 +3402,19 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
         // always pull the sheet up (run 20261122-023903), so the form just
         // under the title is dragged up, which grows the sheet or scrolls
         // it, until the button is on screen.
+        // iOS 26 builds the form's rows only as they come on screen, so the
+        // button may not exist until the form has been dragged up (2.8.0).
         let delete = app.buttons["删除划线与笔记"]
-        XCTAssertTrue(delete.waitForExistence(timeout: 3), "编辑 opens the form of the saved highlight, which can delete it")
         let screen = app.windows.firstMatch.frame
         let origin = app.coordinate(withNormalizedOffset: .zero)
-        for _ in 0 ..< 4 where delete.frame.maxY > screen.maxY - 24 {
+        for _ in 0 ..< 4 where !(delete.exists && delete.frame.maxY <= screen.maxY - 24) {
             origin.withOffset(CGVector(dx: screen.midX, dy: editor.frame.maxY + 36))
                 .press(forDuration: 0.05, thenDragTo: origin.withOffset(
                     CGVector(dx: screen.midX, dy: screen.minY + 90)))
             Thread.sleep(forTimeInterval: 0.8)
         }
         attach("annotation-editor-full-height")
+        XCTAssertTrue(delete.waitForExistence(timeout: 3), "编辑 opens the form of the saved highlight, which can delete it")
         XCTAssertLessThanOrEqual(delete.frame.maxY, screen.maxY - 24, "the delete button is on screen")
         delete.tap()
         waitUntilGone(editor, timeout: 5, "删除 closes the editor")
@@ -3568,7 +3763,7 @@ final class JerreaderRubyRegionUITests: XCTestCase {
         name: String
     ) {
         let label = "quick \(name)"
-        let card = app.staticTexts
+        let card = app.textViews
             .matching(NSPredicate(format: "label CONTAINS %@", "Mock 翻译结果"))
             .firstMatch
         for attempt in 1 ... 2 {
@@ -4041,12 +4236,12 @@ final class JerreaderComicPageTranslationUITests: XCTestCase {
         // the page was translated into (the Mock's page answer), not a new
         // translation of the block (which would read Mock 翻译结果).
         page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        let card = app.staticTexts
+        let card = app.textViews
             .matching(NSPredicate(format: "label CONTAINS %@", "Mock 译文"))
             .firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 20), "the card shows the page's translation")
         XCTAssertFalse(
-            app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Mock 翻译结果")).firstMatch.exists,
+            app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Mock 翻译结果")).firstMatch.exists,
             "no new request for a translated block"
         )
         attach("comic-page-translate-card")

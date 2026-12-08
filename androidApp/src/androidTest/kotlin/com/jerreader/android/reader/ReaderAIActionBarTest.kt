@@ -358,10 +358,10 @@ class ReaderAIActionBarTest {
     }
 
     /**
-     * 2.5.0: the caption sits in the header between 更多 and 关闭, on one
-     * line in the buttons' row, and names the direction (and each of
-     * [mentions]). TalkBack reads it as one node whose description starts
-     * with the direction, 「…译为…」.
+     * 2.8.0: the caption is one node over the grabber (it was a line between
+     * the buttons from 2.5.0): inside the header's row, clear of 更多 and
+     * 关闭 on both sides (so the grabber is too), one line high, and TalkBack
+     * reads it from the direction, 「…译为…」 (and each of [mentions]).
      */
     private suspend fun assertCaptionFitsTheHeader(step: String, mentions: List<String> = emptyList()) {
         val density = instrumentation.targetContext.resources.displayMetrics.density
@@ -373,8 +373,12 @@ class ReaderAIActionBarTest {
         val close = Rect().also { bounds ->
             waitForNode("关闭翻译, $step") { it.says("关闭翻译") }.getBoundsInScreen(bounds)
         }
-        assertTrue("$step: the caption ($caption) runs under 更多 ($more)", caption.left >= more.right - 1)
-        assertTrue("$step: the caption ($caption) runs under 关闭 ($close)", caption.right <= close.left + 1)
+        for ((name, button) in listOf("更多" to more, "关闭" to close)) {
+            assertTrue(
+                "$step: the caption ($caption) runs into $name ($button)",
+                caption.right <= button.left + 1 || caption.left >= button.right - 1
+            )
+        }
         assertTrue("$step: the caption ($caption) takes more than one line", caption.height() < 22f * density)
         assertTrue(
             "$step: the caption ($caption) is not in the buttons' row ($more)",
@@ -418,7 +422,7 @@ class ReaderAIActionBarTest {
      * The side card beside a vertical column is narrow (§4, 144–220), and its
      * 2.2.3 header must still fit it: 更多 on the left and 关闭 on the right,
      * apart, inside the card's width, with room for the 36dp grabber and the
-     * caption (2.5.0) between them.
+     * caption's node (2.8.0) between them.
      */
     private suspend fun assertHeaderFitsTheCard(activity: ReaderActivity, step: String) {
         val (card, _, _) = settledCard(activity, step)
@@ -435,10 +439,17 @@ class ReaderAIActionBarTest {
             "$step: the header ($more … $close) is wider than the card (${card.width()} px)",
             close.right - more.left <= card.width() + 2f
         )
-        assertTrue(
-            "$step: no room for the grabber between 更多 ($more) and 关闭 ($close)",
-            close.left - more.right >= 36f * density - 1f
-        )
+        // 2.8.0: a card too narrow for 原文 has 更多 on the left and 关闭 on
+        // the right, with the 36dp grabber between them; a wider one has both
+        // on the right, side by side. Either way the buttons are 44dp targets.
+        assertTrue("$step: 更多 ($more) is not a 44dp target", more.width() >= 44f * density - 1f)
+        assertTrue("$step: 关闭 ($close) is not a 44dp target", close.width() >= 44f * density - 1f)
+        if (close.left - more.right > 2f * density) {
+            assertTrue(
+                "$step: no room for the grabber between 更多 ($more) and 关闭 ($close)",
+                close.left - more.right >= 36f * density - 1f
+            )
+        }
     }
 
     /**

@@ -994,6 +994,22 @@ extension EPUBReaderViewController {
           consider(node.childNodes[caret.startOffset - 1]);
           consider(node.childNodes[caret.startOffset]);
         }
+        // WebKit in iOS 26 hits the paragraph there, with the caret at the
+        // document itself, so neither names the ruby: take a ruby of the hit
+        // block whose box holds the point (across the line, one line wider
+        // on each side, so the reading over the room counts too).
+        if (!rubies.length && hit.querySelectorAll) {
+          for (const ruby of Array.from(hit.querySelectorAll('ruby')).slice(0, 400)) {
+            const vertical = isVertical(ruby);
+            const holds = Array.from(ruby.getClientRects()).some((rect) =>
+              rect.width > 0.5 && rect.height > 0.5 && (vertical
+                ? y >= rect.top - 0.5 && y <= rect.bottom + 0.5 &&
+                  x >= rect.left - rect.width && x <= rect.right + rect.width
+                : x >= rect.left - 0.5 && x <= rect.right + 0.5 &&
+                  y >= rect.top - rect.height && y <= rect.bottom + rect.height));
+            if (holds) consider(ruby);
+          }
+        }
         rubies.sort((a, b) => a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1);
         let nearest = null;
         for (const ruby of rubies) {

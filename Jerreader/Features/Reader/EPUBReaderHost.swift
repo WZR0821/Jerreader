@@ -2578,7 +2578,7 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
                         vertical: rendersVerticalText
                     )
                 )
-                guard let snapshot = EPUBSelectionSnapshot(javaScriptValue: rawValue) else {
+                guard let snapshot = EPUBSelectionSnapshot(javaScriptValue: rawValue as Any) else {
 #if DEBUG
                     updateSelectionUITestDiagnostic(
                         "point fallback rejected raw=\(String(describing: rawValue)) "

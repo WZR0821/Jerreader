@@ -161,7 +161,10 @@ def main():
                # 2.7.0: the learning loop (今天 page, 练这本, 再查反馈).
                'learning_today': '今天的做完了'.encode(), 'practice_book': '练这本'.encode(),
                'relookup_feedback': ' · 已排进今天的复习'.encode(),
-               'bundled_dictionaries': '日汉 / 日英词典：JMdict 常用词'.encode()}
+               'bundled_dictionaries': '日汉 / 日英词典：JMdict 常用词'.encode(),
+               # 2.8.0: the card's paragraphs as a TextView (justified, the
+               # ink dot as a span) and furigana lines of one height.
+               'card_paragraph': 'InkDotSpan'.encode(), 'furigana_band': 'FuriganaLineHeightSpan'.encode()}
     found = set()
     dex_data = []
     with zipfile.ZipFile(source) as archive:

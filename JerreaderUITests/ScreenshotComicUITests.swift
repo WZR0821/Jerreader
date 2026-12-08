@@ -36,7 +36,7 @@ final class JerreaderScreenshotComicUITests: XCTestCase {
         let page = strip.descendants(matching: .any).matching(identifier: "comic-page").firstMatch
         XCTAssertTrue(page.waitForExistence(timeout: 20), "the strip's pages are comic pages")
         page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        let translation = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Mock 翻译结果")).firstMatch
+        let translation = app.textViews.matching(NSPredicate(format: "label CONTAINS %@", "Mock 翻译结果")).firstMatch
         XCTAssertTrue(translation.waitForExistence(timeout: 30), "a tap on a balloon opens the card")
         // 2.6.0: the original is folded under 原文 in the card's header.
         let toggle = app.descendants(matching: .any).matching(identifier: "translation-card-source-toggle").firstMatch
@@ -44,7 +44,7 @@ final class JerreaderScreenshotComicUITests: XCTestCase {
         toggle.tap()
         let source = app.descendants(matching: .any).matching(identifier: "translation-card-source-section").firstMatch
         XCTAssertTrue(source.waitForExistence(timeout: 10), "原文 opens the original")
-        let reading = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "テストです")).firstMatch
+        let reading = app.textViews.matching(NSPredicate(format: "label CONTAINS %@", "テストです")).firstMatch
         XCTAssertTrue(reading.waitForExistence(timeout: 10), "the card shows what the balloon reads")
         let revise = app.descendants(matching: .any).matching(identifier: "translation-card-source-revise").firstMatch
         XCTAssertTrue(revise.exists, "原文 offers 修订")

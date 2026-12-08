@@ -74,6 +74,7 @@ struct ContentView: View {
                 .tag(AppTab.settings)
         }
         .tabViewStyle(.sidebarAdaptable)
+        .jerreaderTabBarMinimizesOnScroll()
         .tint(JerreaderTheme.accent(for: themeColor))
         .background(JerreaderCanvasBackground())
         .sensoryFeedback(.selection, trigger: selectedTab)
@@ -113,16 +114,16 @@ struct ContentView: View {
 }
 
 private extension View {
-    /// The same surface on every tab: the canvas behind the page and a
-    /// canvas-coloured tab bar. A tab bar background only takes effect when it
-    /// is set on a tab's content, not on the TabView itself.
+    /// The same surface on every tab: the canvas behind the page and, before
+    /// iOS 26, a canvas-coloured tab bar; from iOS 26 the system's floating
+    /// glass bar. A tab bar background only takes effect when it is set on a
+    /// tab's content, not on the TabView itself.
     @MainActor
     func jerreaderTabSurface(_ themeColor: JerreaderThemeColorChoice) -> some View {
         background {
             JerreaderCanvasBackground()
         }
-        .toolbarBackground(JerreaderTheme.canvas(for: themeColor), for: .tabBar)
-        .toolbarBackground(.visible, for: .tabBar)
+        .jerreaderTabBarBackground(JerreaderTheme.canvas(for: themeColor))
     }
 }
 

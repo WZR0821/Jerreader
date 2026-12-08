@@ -176,7 +176,6 @@ extension EPUBImportService {
         guard let readiumURL = FileURL(url: cbzURL),
               case let .success(.container(asset)) = await assetRetriever.retrieve(url: readiumURL)
         else { return nil }
-        defer { asset.container.close() }
         let entries = asset.container.entries
         let target = entries.first(where: { $0.string.caseInsensitiveCompare("ComicInfo.xml") == .orderedSame })
             ?? entries.first(where: {

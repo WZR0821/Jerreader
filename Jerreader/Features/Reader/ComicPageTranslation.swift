@@ -678,7 +678,6 @@ enum ComicPageTileRenderer {
         case .simplifiedChinese: tokenizer.setLanguage(.simplifiedChinese)
         case .japanese: tokenizer.setLanguage(.japanese)
         case .english: tokenizer.setLanguage(.english)
-        default: break
         }
         tokenizer.string = text
         var breaks = Set<Int>()
