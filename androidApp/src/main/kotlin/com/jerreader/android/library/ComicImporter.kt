@@ -329,7 +329,7 @@ class ComicImporter(
 
     private suspend fun openPublication(file: File): Publication? {
         val asset = readium.assetRetriever.retrieve(file).getOrNull() ?: return null
-        return readium.publicationOpener.open(asset, allowUserInteraction = false).getOrNull()
+        return readium.openPublication(asset = asset, allowUserInteraction = false).getOrNull()
     }
 
     /** A CBZ written into staging and checked page by page (2.2.2). */

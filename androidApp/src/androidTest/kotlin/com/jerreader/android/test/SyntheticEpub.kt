@@ -29,8 +29,13 @@ fun createSyntheticEpub(
     // A sentence whose ruby gives each kanji its own reading, the first one
     // longer than its kanji (玄 くろう, 人 と), so the line has blank room
     // between the two kanji, for the long-press test. Off by default too.
-    rubyRoomSentence: Boolean = false
+    rubyRoomSentence: Boolean = false,
+    // A Calibre-style `style` attribute on the root <html> element, for the
+    // Readium root-style normalization regression test. Off by default so the
+    // other fixtures keep their exact layout.
+    rootStyleAttribute: String? = null
 ) {
+    val rootStyle = rootStyleAttribute?.let { value -> " style=\"${value.replace("\"", "&quot;")}\"" } ?: ""
     val filler = (1..fillerParagraphs).joinToString("") { "<p>这是让第一章超过一屏的填充段落，第 $it 段。</p>" }
     val ruby = if (!rubySentence) "" else
         "<p id=\"ruby-sentence\">彼は<ruby id=\"ruby-door\">扉<rt id=\"ruby-door-reading\">とびら</rt></ruby>を" +
@@ -117,7 +122,7 @@ fun createSyntheticEpub(
             "EPUB/chapter-one.xhtml",
             """
                 <?xml version="1.0" encoding="UTF-8"?>
-                <html xmlns="http://www.w3.org/1999/xhtml" lang="zh-CN">
+                <html xmlns="http://www.w3.org/1999/xhtml" lang="zh-CN"$rootStyle>
                   <head><title>第一章</title></head>
                   <body>
                     <h1>第一章</h1>
@@ -132,7 +137,7 @@ fun createSyntheticEpub(
             "EPUB/chapter-two.xhtml",
             """
                 <?xml version="1.0" encoding="UTF-8"?>
-                <html xmlns="http://www.w3.org/1999/xhtml" lang="zh-CN">
+                <html xmlns="http://www.w3.org/1999/xhtml" lang="zh-CN"$rootStyle>
                   <head><title>第二章</title></head>
                   <body><h1>第二章</h1><p>用于验收目录跳转和 Locator 恢复。</p></body>
                 </html>
