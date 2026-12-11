@@ -1283,8 +1283,8 @@ class ReaderActivity : AppCompatActivity() {
             showError("无法读取该出版物文件。")
             return
         }
-        val openedPublication = graph.readium.publicationOpener.open(
-            asset,
+        val openedPublication = graph.readium.openPublication(
+            asset = asset,
             allowUserInteraction = false
         ).getOrElse { error ->
             showError("无法打开该出版物，请确认文件未损坏。")

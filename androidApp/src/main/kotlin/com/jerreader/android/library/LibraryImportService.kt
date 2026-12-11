@@ -121,8 +121,8 @@ class LibraryImportService(
             val asset = readium.assetRetriever.retrieve(staged.file).getOrElse {
                 throw LibraryImportException.InvalidEpub
             }
-            val publication = readium.publicationOpener.open(
-                asset,
+            val publication = readium.openPublication(
+                asset = asset,
                 allowUserInteraction = false
             ).getOrElse {
                 throw LibraryImportException.InvalidEpub
