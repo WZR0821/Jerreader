@@ -7,6 +7,8 @@ struct LearningHubView: View {
     @ObservedObject var translationSettings: TranslationSettingsStore
     @State private var section: LearningSection = .today
     @State private var translationDraft: TranslationToolDraft
+    /// 2.10.0 (R3): a tap on the review reminder lands on 今天 and pushes the review.
+    @State private var reminderReview = false
 
     init(translationSettings: TranslationSettingsStore) {
         self.translationSettings = translationSettings
@@ -26,9 +28,18 @@ struct LearningHubView: View {
                 .background(JerreaderCanvasBackground())
                 .navigationTitle("学习")
                 .navigationBarTitleDisplayMode(.inline)
+                .navigationDestination(isPresented: $reminderReview) {
+                    ReviewSessionView(mode: .mixed, bookID: nil, bookTitle: nil, showsIntro: false)
+                }
         }
         .tint(JerreaderTheme.accent)
         .environment(\.learningTranslationSettings, translationSettings)
+        // Each time the page appears; the automation keeps to one run a day itself.
+        .task { LearningServices.shared.automation?.onLearningPageOpened() }
+        .onReceive(NotificationCenter.default.publisher(for: .reviewReminderOpened)) { _ in
+            section = .today
+            reminderReview = true
+        }
     }
 
     /// The section picker stands above the section. Before iOS 26 a hairline
@@ -174,6 +185,11 @@ private struct LearningPracticeView: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             VStack(spacing: 0) {
+                NavigationLink { QuizSetupView() } label: {
+                    tool("一键出题", detail: "按来源、类型、级别和状态选范围，出一组题", icon: "questionmark.bubble", tint: JerreaderTheme.accent)
+                }
+                .accessibilityIdentifier("practice-quiz")
+                toolDivider
                 NavigationLink { ReviewSessionView(mode: .words, showsIntro: true) } label: {
                     tool("词语复习", detail: "到期 \(counts.dueWords) · 新 \(counts.newWords)，范围可选全部或某本书",
                          icon: "rectangle.on.rectangle", tint: JerreaderTheme.accent)

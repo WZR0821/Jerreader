@@ -1,3 +1,4 @@
+import com.android.build.api.artifact.SingleArtifact
 import java.util.Properties
 
 plugins {
@@ -28,9 +29,14 @@ android {
         applicationId = "com.jerreader.android"
         minSdk = 24
         targetSdk = 36
-        versionCode = 86
-        versionName = "2.8.0"
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        versionCode = 93
+        versionName = "2.11.1"
+        // Prints JERREADER_TEST_STAMP (see JerreaderTestRunner) so the safe entry can tell a stale test package.
+        testInstrumentationRunner = "com.jerreader.android.test.JerreaderTestRunner"
+        // 2.10.0 R2 build stamp: scripts/safe_ios_validation.py passes -Pjerreader.buildStamp; a build run by hand says "dev".
+        // A non-constant initialiser, so a new stamp does not change what the Kotlin compiler sees of BuildConfig.
+        val buildStamp = providers.gradleProperty("jerreader.buildStamp").orElse("dev").get()
+        buildConfigField("String", "BUILD_STAMP", "String.valueOf(\"$buildStamp\")")
     }
 
     signingConfigs {
@@ -87,11 +93,19 @@ android {
 
     // Both native apps ship the same original Japanese–Chinese vocabulary.
     sourceSets.getByName("main").assets.srcDir(rootProject.file("shared/dictionaries"))
+    // 2.10.0: the tap-word and JLPT tables (ja_lexicon.tsv, zh_words.txt, jlpt_levels.tsv) are read from shared/data;
+    // there is no second copy under androidApp/src/main/assets.
+    sourceSets.getByName("main").assets.srcDir(rootProject.file("shared/data"))
     // The exported Room schemas: the migration test builds the version it migrates from out of them.
     sourceSets.getByName("androidTest").assets.srcDir("$projectDir/schemas")
+    // The shared parity fixtures: the tap-word cases (tap_word_units.json) run against the reader's present segmentation on the device.
+    sourceSets.getByName("androidTest").assets.srcDir(rootProject.file("shared/parity"))
 
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        // 2.10.0 R5: store native libraries compressed. ONNX Runtime alone is 36 MB uncompressed per ABI;
+        // the APK is side-loaded, so a smaller file matters more than skipping extraction at install.
+        jniLibs.useLegacyPackaging = true
     }
 
     testOptions {
@@ -101,6 +115,46 @@ android {
 
 ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
+}
+
+// 2.10.0 R2 (R1-导入-4): the debug source set holds test-only components (the import fixture provider, the UI
+// fixture activities). They must not be in what is delivered: the merged Release manifest is checked on every
+// build, and the merged Debug manifest must still hold them, which proves the probe strings match a real manifest.
+abstract class CheckMergedManifest : DefaultTask() {
+    @get:InputFile
+    abstract val manifest: RegularFileProperty
+
+    @get:Input
+    abstract val expectFixtures: Property<Boolean>
+
+    @TaskAction
+    fun verifyManifest() {
+        val text = manifest.get().asFile.readText()
+        val probes = listOf("ImportFixtureProvider", "com.jerreader.android.importfixtures", "LearningUiFixtureActivity", "GlassFixtureActivity")
+        val found = probes.filter { it in text }
+        if (expectFixtures.get()) {
+            check(found.size == probes.size) { "The merged debug manifest should hold every test fixture, but lacks ${probes - found.toSet()}; the Release check cannot be trusted." }
+        } else {
+            check(found.isEmpty()) { "The merged Release manifest holds test-only components: $found" }
+        }
+        logger.lifecycle("${path}: ${if (expectFixtures.get()) "debug manifest holds all ${probes.size} fixture entries" else "release manifest holds none of ${probes.size} fixture entries"}")
+    }
+}
+
+androidComponents {
+    onVariants { variant ->
+        val name = variant.name
+        if (name != "debug" && name != "release") return@onVariants
+        val capital = name.replaceFirstChar { it.uppercase() }
+        val guard = tasks.register<CheckMergedManifest>("check${capital}MergedManifest") {
+            manifest.set(variant.artifacts.get(SingleArtifact.MERGED_MANIFEST))
+            expectFixtures.set(name == "debug")
+        }
+        // Both checks run in the standard build (the Debug unit tests and the Debug assemble, which the entry's
+        // default build runs) and in a delivery (assembleRelease): the Release manifest merge is cheap.
+        tasks.matching { it.name == "testDebugUnitTest" || it.name == "assembleDebug" || it.name == "assemble$capital" }
+            .configureEach { dependsOn(guard) }
+    }
 }
 
 dependencies {
@@ -135,6 +189,8 @@ dependencies {
     implementation(libs.mlkit.text.recognition.chinese)
     implementation(libs.mlkit.text.recognition.japanese)
     implementation(libs.mlkit.translate)
+    // 2.10.0 R5 photo scan: the UVDoc flattening model (library/photoscan/OnnxFlattenModel.kt).
+    implementation(libs.onnxruntime.android)
 
     ksp(libs.androidx.room.compiler)
 

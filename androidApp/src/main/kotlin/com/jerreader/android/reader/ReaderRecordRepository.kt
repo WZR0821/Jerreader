@@ -147,7 +147,9 @@ class ReaderRecordRepository(
         .distinct()
         .firstNotNullOfOrNull { text -> dao.annotation(annotationKey(bookId, locatorJson, text)) }
 
-    private fun annotationKey(bookId: String, locatorJson: String, selectedText: String): String {
+}
+
+    internal fun annotationKey(bookId: String, locatorJson: String, selectedText: String): String {
         val canonical = listOf(
             bookId.trim(),
             normalize(locatorJson),
@@ -161,4 +163,3 @@ class ReaderRecordRepository(
     private fun normalize(value: String): String = Normalizer
         .normalize(value.trim(), Normalizer.Form.NFC)
         .replace(Regex("[\\t\\r\\n ]+"), " ")
-}

@@ -781,7 +781,7 @@ object AIRequestTuning {
     ) {
         // DeepSeek reasons at high effort by default. A translation turns it
         // off; an explanation keeps it at low effort.
-        if (kind == AIProviderKind.DEEPSEEK && model in listOf("deepseek-flash", "deepseek-v4-pro")) {
+        if (kind == AIProviderKind.DEEPSEEK && model in listOf("deepseek-flash", "deepseek-v4-flash", "deepseek-v4-pro")) {
             if (style == AIAPIStyle.RESPONSES) {
                 body.put("reasoning", effortLevel(if (quick) "none" else "low"))
             } else {

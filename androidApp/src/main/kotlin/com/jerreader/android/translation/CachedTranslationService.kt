@@ -1,5 +1,6 @@
 package com.jerreader.android.translation
 
+import com.jerreader.android.learning.ReadSentenceRecorder
 import com.jerreader.shared.translation.AIActionRequest
 import com.jerreader.shared.translation.AIActionResult
 import com.jerreader.shared.translation.AIAnswerSource
@@ -36,12 +37,18 @@ class CachedTranslationService internal constructor(
      * The badge of a cached translation (the request and the overridden
      * mode, if any) or of a cached explanation; the cache keeps no badges.
      */
-    private val cachedAnswerSource: (TranslationProviderMode?, TranslationRequest?, ContextExplanationRequest?) -> AIAnswerSource?
+    private val cachedAnswerSource: (TranslationProviderMode?, TranslationRequest?, ContextExplanationRequest?) -> AIAnswerSource?,
+    /**
+     * 读过的句子 (2.10.0): hears of every translation this service gives for a request that came from a reader
+     * ([TranslationRequest.reading]), cached or new; the one place all of them pass.
+     */
+    private val readSentences: ReadSentenceRecorder? = null
 ) : StreamingTranslationService, StreamingContextExplanationService, AIReadingActionService {
     constructor(
         delegate: TranslationService,
         cache: TranslationCacheRepository,
-        settings: AndroidTranslationSettingsStore
+        settings: AndroidTranslationSettingsStore,
+        readSentences: ReadSentenceRecorder? = null
     ) : this(
         delegate = delegate,
         cache = cache,
@@ -55,7 +62,8 @@ class CachedTranslationService internal constructor(
                 explanation != null -> configured.cachedExplanationSource(explanation)
                 else -> null
             }
-        }
+        },
+        readSentences = readSentences
     )
 
     override val identifier: String = "cached-${delegate.identifier}"
@@ -74,14 +82,14 @@ class CachedTranslationService internal constructor(
     ): TranslationResult {
         val namespace = translationNamespace(translationNamespaceBase(override))
         if (!request.ignoreCache) {
-            cachedTranslation(request, namespace, override)?.let { return it }
+            cachedTranslation(request, namespace, override)?.let { return shown(request, it) }
         }
         val translated = when {
             override == null -> delegate.translate(request)
             delegate is ConfiguredTranslationService -> delegate.translate(request, override)
             else -> delegate.translate(request)
         }
-        return kept(request, namespace, translated)
+        return shown(request, kept(request, namespace, translated))
     }
 
     override suspend fun translateStreaming(
@@ -90,9 +98,19 @@ class CachedTranslationService internal constructor(
     ): TranslationResult {
         val namespace = translationNamespace(translationNamespaceBase(null))
         if (!request.ignoreCache) {
-            cachedTranslation(request, namespace, override = null)?.let { return it }
+            cachedTranslation(request, namespace, override = null)?.let { return shown(request, it) }
         }
-        return kept(request, namespace, delegate.translateShowingPartials(request, onPartial))
+        return shown(request, kept(request, namespace, delegate.translateShowingPartials(request, onPartial)))
+    }
+
+    /** A translation a reader is shown, whole: passed on to 读过的句子 (never fails the translation). */
+    private fun shown(request: TranslationRequest, result: TranslationResult): TranslationResult {
+        try {
+            readSentences?.record(request, result)
+        } catch (_: Exception) {
+            // Recording must never break a translation.
+        }
+        return result
     }
 
     override suspend fun explain(request: ContextExplanationRequest): ContextExplanationResult =

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Jerreader" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:navigationBarColor">#F4F6F8</item>
+        <item name="android:statusBarColor">#F4F6F8</item>
+        <item name="android:windowBackground">@color/jerreader_window_background</item>
+        <!-- The system splash (Android 12+): the canvas colour behind the app icon, light and dark. -->
+        <item name="android:windowSplashScreenBackground">@color/jerreader_window_background</item>
+    </style>
+</resources>

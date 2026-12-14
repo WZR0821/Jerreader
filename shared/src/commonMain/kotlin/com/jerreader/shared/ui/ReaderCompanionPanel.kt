@@ -112,7 +112,7 @@ fun ReaderCompanionPanel(
             text = "90 秒章节闭环 · $closureChapterTitle",
             onClick = onStartClosure,
             modifier = Modifier.jerreaderReveal(order = 2).testTag("start_chapter_closure"),
-            icon = JerreaderIcon.CLOCK
+            icon = JerreaderIcon.TIMER
         )
     }
 }

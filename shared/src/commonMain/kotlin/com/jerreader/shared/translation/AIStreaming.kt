@@ -2,9 +2,20 @@ package com.jerreader.shared.translation
 
 import com.jerreader.shared.domain.LanguageCode
 
-/** The tokens one answer took, as far as the provider said (2.1.0); null where it did not. */
-data class AIUsage(val inputTokens: Int? = null, val outputTokens: Int? = null) {
-    val isEmpty: Boolean get() = inputTokens == null && outputTokens == null
+/**
+ * The tokens one answer took, as far as the provider said (2.1.0); null where it did not.
+ * Since 2.9.0 [inputTokens] counts every input token, cached ones included, with
+ * [cachedInputTokens] the cache-read part of it; [outputTokens] counts every output token,
+ * reasoning included, with [reasoningTokens] that part. See shared/parity/ai_usage.json.
+ */
+data class AIUsage(
+    val inputTokens: Int? = null,
+    val outputTokens: Int? = null,
+    val cachedInputTokens: Int? = null,
+    val reasoningTokens: Int? = null
+) {
+    val isEmpty: Boolean
+        get() = inputTokens == null && outputTokens == null && cachedInputTokens == null && reasoningTokens == null
 }
 
 /**

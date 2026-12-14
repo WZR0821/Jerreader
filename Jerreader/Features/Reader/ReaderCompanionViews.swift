@@ -198,7 +198,7 @@ private struct ReaderChapterClosureSheet: View {
                                         .accessibilityHidden(true)
                                     Text(prompt.title)
                                         .font(.headline)
-                                        .foregroundStyle(JerreaderTheme.accent)
+                                        .foregroundStyle(.primary)
                                 }
                                 Text(prompt.prompt)
                                     .font(.body)

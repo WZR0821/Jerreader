@@ -858,7 +858,9 @@ internal fun LibraryBookTile(
     modifier: Modifier = Modifier,
     coverContent: (@Composable (LibraryBook) -> Unit)? = null,
     /** 从原 EPUB 重新生成 (2.2.2), for a comic made from an EPUB; null hides it. */
-    onRegenerateComic: (() -> Unit)? = null
+    onRegenerateComic: (() -> Unit)? = null,
+    /** The chip under the author, when it is not the file format: 截图 / 拍照 for a comic made on the device (iOS: the same chip). */
+    formatLabel: String? = null
 ) {
     val colors = jerreaderPalette
     val haptics = LocalHapticFeedback.current
@@ -1016,7 +1018,7 @@ internal fun LibraryBookTile(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = libraryFormatLabel(book.sourceFormat),
+                text = formatLabel ?: libraryFormatLabel(book.sourceFormat),
                 modifier = Modifier
                     .padding(top = 6.dp)
                     .background(colors.accentFill, CircleShape)
@@ -1332,7 +1334,10 @@ internal fun Modifier.librarySectionEnter(kind: LibraryShelfKind, isEnabled: Boo
 internal fun LibraryShelfKindPicker(
     selected: LibraryShelfKind,
     onSelect: (LibraryShelfKind) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    // Glass only outside the shelf grid: the grid is the glass source, and a surface
+    // inside the layer it shows records itself (RenderNode loop, stack overflow).
+    glass: Boolean = false
 ) {
     JerreaderPillPicker(
         options = LibraryShelfKind.entries.map { kind ->
@@ -1347,7 +1352,9 @@ internal fun LibraryShelfKindPicker(
         onSelect = onSelect,
         modifier = modifier
             .widthIn(max = 420.dp)
-            .semantics { contentDescription = "书架分区" }
+            .semantics { contentDescription = "书架分区" },
+        // 2.10.0 (A2): iOS's `glassTrack: true`, the switch at the top of the shelf is glass.
+        glass = glass
     )
 }
 
@@ -1367,18 +1374,25 @@ internal fun LibraryShelfSearchHintButton(text: String, onClick: () -> Unit, mod
 
 // region Shared building blocks used by other screens
 
-/** Icon-only toolbar action, like the library's ⌄ / ↑↓ / ＋ buttons. */
+/**
+ * Icon-only toolbar action, like the library's ⌄ / ↑↓ / ＋ buttons.
+ * [glass] false draws no background of its own: the button then sits inside a
+ * [LibraryToolbarCapsule] (2.10.0: iOS 26 merges the trailing ＋ ··· into one glass capsule).
+ */
 @Composable
 fun LibraryToolbarButton(
     icon: JerreaderIcon,
     onClick: () -> Unit,
     enabled: Boolean = true,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    glass: Boolean = true
 ) {
+    // 2.9.0: a glass round button over the shelf (the canvas is what shows through).
     Box(
         modifier = modifier
-            .size(44.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .then(if (glass) Modifier.size(44.dp) else Modifier.size(width = 44.dp, height = 43.dp))
+            .then(if (glass) Modifier.glassSurface(CircleShape, GlassRole.Pill, jerreaderPalette.paper) else Modifier)
+            .clip(CircleShape)
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
@@ -1391,6 +1405,27 @@ fun LibraryToolbarButton(
             },
             modifier = Modifier.size(22.dp)
         )
+    }
+}
+
+/**
+ * 2.10.0: one glass capsule, 96 x 43, holding two bare [LibraryToolbarButton]s (glass = false)
+ * whose centres are 52 apart: the iOS 26 trailing toolbar group of the library.
+ */
+@Composable
+fun LibraryToolbarCapsule(
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    Row(
+        modifier = modifier
+            .width(96.dp)
+            .height(43.dp)
+            .glassSurface(CircleShape, GlassRole.Pill, jerreaderPalette.paper),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        content()
     }
 }
 

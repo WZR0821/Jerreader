@@ -113,6 +113,8 @@ struct ReviewAnswer: Codable, Equatable, Sendable {
     var at: Date
     var known: Bool
     var bookID: UUID? = nil
+    var reviewGrade: String? = nil
+    var quizAnswerID: UUID? = nil
 }
 
 /// Immutable values can be prepared away from SwiftData and the main actor.

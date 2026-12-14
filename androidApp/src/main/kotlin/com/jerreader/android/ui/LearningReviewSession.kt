@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.MaterialTheme
@@ -67,8 +68,9 @@ import com.jerreader.shared.ui.jerreaderPalette
 import com.jerreader.shared.ui.jerreaderQuoteBar
 import com.jerreader.shared.ui.jerreaderSerifFamily
 import com.jerreader.shared.ui.plainSecondary
-import java.text.DateFormat
+import java.text.SimpleDateFormat
 import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -291,9 +293,8 @@ fun ReviewSessionScreen(
                 val now = System.currentTimeMillis()
                 when (val subject = card.subject) {
                     is ReviewSubject.Word -> {
-                        val fresh = repository.lookupRecord(subject.word.lookupKey) ?: subject.word
-                        val state = WordReviewCodec.decode(fresh.reviewJson).grade(grade, now, card.bookId)
-                        repository.saveReview(subject.word.lookupKey, state)
+                        // 2.10.0: the next due time comes from FSRS (the repository decides); the record keeps the answer as before.
+                        repository.gradeWord(subject.word.lookupKey, grade, now, card.bookId)
                     }
                     is ReviewSubject.Sentence -> repository.gradeFavorite(subject.favorite.favoriteKey, grade, now)
                 }
@@ -413,7 +414,8 @@ fun ReviewSessionScreen(
                         style = JerreaderLearningType.subheadline,
                         color = secondary
                     )
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    // iOS's Menu row is 44 tall (the tap target): 范围 sits 42-43 below the blurb and above the count.
+                    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             "范围",
                             Modifier.weight(1f),
@@ -425,7 +427,8 @@ fun ReviewSessionScreen(
                             description = "范围",
                             label = { id -> if (id == null) "全部" else bookTitles[id] ?: "全部" },
                             onSelect = { scopeBookId = it },
-                            modifier = Modifier.testTag("review-scope")
+                            modifier = Modifier.testTag("review-scope"),
+                            showsChevron = false
                         )
                     }
                     Text(
@@ -522,7 +525,7 @@ private fun manageStatusText(state: WordReviewState): String = when {
     state.paused -> "已暂停"
     state.mark != null -> VocabularyStatusRules.of(state).title
     state.answers.isEmpty() -> "新词"
-    else -> "下次：${DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(state.dueAt))}"
+    else -> "下次：${SimpleDateFormat("yyyy年M月d日 H:mm", Locale.CHINA).format(Date(state.dueAt))}"
 }
 
 /** One card of the group: the progress, the front, then 显示释义／显示译文 or the back with the three grades. */

@@ -52,13 +52,36 @@ struct ComicVisionAIService: Sendable {
 
     let configuration: DirectAITranslationConfiguration
     private let client: any BackendTranslationHTTPClient
+    private let usageRecorder: any AIUsageRecording
 
     init(
         configuration: DirectAITranslationConfiguration,
-        client: any BackendTranslationHTTPClient = URLSessionBackendTranslationHTTPClient()
+        client: any BackendTranslationHTTPClient = URLSessionBackendTranslationHTTPClient(),
+        usageRecorder: any AIUsageRecording = AIUsageRecorder.shared
     ) {
         self.configuration = configuration
         self.client = client
+        self.usageRecorder = usageRecorder
+    }
+
+    /// Counts the request that went out (2.9.0), under 看图识字. The picture
+    /// is not text: only the instruction and the question are estimated, when
+    /// the service reports no usage.
+    private func recordRequest(
+        reported: AIUsage?,
+        prompt: (system: String, question: String),
+        received: String,
+        succeeded: Bool
+    ) {
+        usageRecorder.record(AIUsageRecord.make(
+            feature: .vision,
+            providerID: configuration.usageProviderID,
+            model: configuration.model,
+            reported: reported,
+            inputText: prompt.system + prompt.question,
+            outputText: received,
+            succeeded: succeeded
+        ))
     }
 
     /// Whether pictures can go to this model: not a ChatGPT plan, whose
@@ -95,25 +118,39 @@ struct ComicVisionAIService: Sendable {
         do {
             (data, response) = try await client.data(for: request)
         } catch is CancellationError {
+            recordRequest(reported: nil, prompt: prompt, received: "", succeeded: false)
             throw CancellationError()
         } catch {
+            recordRequest(reported: nil, prompt: prompt, received: "", succeeded: false)
             throw ComicVisionError.failed
         }
-        switch response.statusCode {
-        case 200 ..< 300:
-            break
-        case 401, 403:
-            throw ComicVisionError.authenticationFailed
-        case 404:
-            throw ComicVisionError.notFound
-        case 400, 413, 415, 422:
-            throw ComicVisionError.imageRejected
-        default:
-            throw ComicVisionError.failed
+        guard (200 ..< 300).contains(response.statusCode) else {
+            usageRecorder.record(AIUsageRecord.refused(
+                feature: .vision, providerID: configuration.usageProviderID, model: configuration.model
+            ))
+            switch response.statusCode {
+            case 401, 403:
+                throw ComicVisionError.authenticationFailed
+            case 404:
+                throw ComicVisionError.notFound
+            case 400, 413, 415, 422:
+                throw ComicVisionError.imageRejected
+            default:
+                throw ComicVisionError.failed
+            }
         }
+        // A whole (not streamed) answer: its usage is in the body.
+        let usage = AIUsageAccumulator.usage(inBody: data, format: AIStreamFormat(configuration.style))
         guard let text = Self.answerText(from: data, style: configuration.style),
               let answer = Self.parse(text)
-        else { throw ComicVisionError.unreadableAnswer }
+        else {
+            recordRequest(
+                reported: usage, prompt: prompt,
+                received: Self.answerText(from: data, style: configuration.style) ?? "", succeeded: false
+            )
+            throw ComicVisionError.unreadableAnswer
+        }
+        recordRequest(reported: usage, prompt: prompt, received: text, succeeded: true)
         return answer
     }
 

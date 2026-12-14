@@ -1,6 +1,7 @@
 package com.jerreader.android.ui
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -24,7 +25,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -53,6 +59,7 @@ object LearningPracticeTool {
     const val REVIEW_SENTENCES = "review-sentences"
     const val CLOZE = "cloze"
     const val GROWTH = "growth"
+    const val QUIZ = "quiz"
 }
 
 /**
@@ -73,6 +80,12 @@ fun LearningPracticeScreen(
         item(key = "tools") {
             val shape = RoundedCornerShape(JerreaderRadius.card)
             Column(Modifier.fillMaxWidth().jerreaderPaperCard(shape).clip(shape)) {
+                PracticeToolRow(
+                    "一键出题", "按来源、类型、级别和状态选范围，出一组题", JerreaderIcon.SPARKLES, palette.accent,
+                    { onOpen(LearningPracticeTool.QUIZ) }, Modifier.testTag("practice-quiz"),
+                    customIcon = { QuestionBubbleGlyph(it, Modifier.size(20.dp)) }
+                )
+                PracticeToolDivider()
                 PracticeToolRow(
                     "词语复习",
                     counts?.let { "到期 ${it.dueWords} · 新 ${it.newWords}，范围可选全部或某本书" } ?: "范围可选全部或某本书",
@@ -191,7 +204,8 @@ private fun PracticeToolRow(
     icon: JerreaderIcon,
     tint: Color,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    customIcon: (@Composable (Color) -> Unit)? = null
 ) {
     val palette = jerreaderPalette
     val interaction = remember { MutableInteractionSource() }
@@ -213,7 +227,15 @@ private fun PracticeToolRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        JerreaderIconTile(icon, tint = tint, size = 40.dp)
+        if (customIcon == null) {
+            JerreaderIconTile(icon, tint = tint, size = 40.dp)
+        } else {
+            // Same tile as JerreaderIconTile (tint at 14%, radius 0.28 of the side) around a glyph the shared set lacks.
+            Box(
+                Modifier.size(40.dp).background(tint.copy(alpha = 0.14f), RoundedCornerShape(40.dp * 0.28f)),
+                contentAlignment = Alignment.Center
+            ) { customIcon(tint) }
+        }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(text = title, style = JerreaderLearningType.headline)
             Text(text = detail, style = JerreaderLearningType.footnote, color = MaterialTheme.colorScheme.plainSecondary)
@@ -232,4 +254,38 @@ private fun PracticeToolDivider(modifier: Modifier = Modifier) {
             .height(0.5.dp)
             .background(jerreaderPalette.line)
     )
+}
+
+/** iOS `questionmark.bubble`: a speech bubble with its tail at the bottom left and a question mark inside. */
+@Composable
+private fun QuestionBubbleGlyph(tint: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val u = size.minDimension / 24f
+        val stroke = Stroke(width = 1.65f * u, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val bubble = Path().apply {
+            moveTo(7.5f * u, 3f * u)
+            lineTo(16.5f * u, 3f * u)
+            quadraticBezierTo(21f * u, 3f * u, 21f * u, 7.5f * u)
+            lineTo(21f * u, 12.5f * u)
+            quadraticBezierTo(21f * u, 17f * u, 16.5f * u, 17f * u)
+            lineTo(11f * u, 17f * u)
+            lineTo(7f * u, 20.8f * u)
+            lineTo(7f * u, 17f * u)
+            quadraticBezierTo(3f * u, 17f * u, 3f * u, 12.5f * u)
+            lineTo(3f * u, 7.5f * u)
+            quadraticBezierTo(3f * u, 3f * u, 7.5f * u, 3f * u)
+            close()
+        }
+        drawPath(bubble, tint, style = stroke)
+        // The "?" of the shared QUESTION glyph, scaled to 55% and centred in the bubble.
+        fun x(v: Float) = (12f + (v - 12f) * 0.55f) * u
+        fun y(v: Float) = (10f + (v - 11f) * 0.55f) * u
+        val mark = Path().apply {
+            moveTo(x(9f), y(8f))
+            cubicTo(x(9f), y(4f), x(17f), y(5f), x(15f), y(10f))
+            cubicTo(x(14f), y(12f), x(12f), y(11f), x(12f), y(14f))
+        }
+        drawPath(mark, tint, style = stroke)
+        drawLine(tint, Offset(x(12f), y(18f)), Offset(x(12f), y(18.1f)), strokeWidth = stroke.width, cap = StrokeCap.Round)
+    }
 }

@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 2.10.0: 后台学习任务的“仅 Wi-Fi”要看当前网络是不是计量网络。 -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- 2.10.0: 每日复习提醒. 通知权限（Android 13+）到用户打开提醒时才申请；开机后重新安排闹钟。 -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Keeps the process alive while the ChatGPT sign-in page is open in the browser. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
 
@@ -16,9 +21,11 @@
     <application
         android:name=".JerreaderApplication"
         android:allowBackup="false"
+        android:enableOnBackInvokedCallback="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="false"
         android:icon="@mipmap/ic_launcher"
+        android:largeHeap="true"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
@@ -42,6 +49,16 @@
             android:name=".comic.ComicReaderActivity"
             android:configChanges="keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
             android:exported="false" />
+        <receiver
+            android:name=".learning.ReviewReminderReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.jerreader.android.REVIEW_REMINDER" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -85,7 +102,25 @@
                 <data android:pathPattern=".*\\.mobi" />
                 <data android:pathPattern=".*\\.cbz" />
             </intent-filter>
-            <!-- "分享到读鼠" from a browser, mail client or cloud drive. -->
+            <!--
+                EPUB, DOCX and CBZ are ZIP files, and many file managers and
+                chat apps hand them over as a ZIP: matched on the extension
+                too (2.10.0 §2.5). The importer checks the file's first bytes.
+            -->
+            <intent-filter android:priority="-1">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/x-zip-compressed" />
+                <data android:host="*" />
+                <data android:pathPattern=".*\\.epub" />
+                <data android:pathPattern=".*\\.docx" />
+                <data android:pathPattern=".*\\.cbz" />
+            </intent-filter>
+            <!-- "分享到读鼠" from a browser, mail client or cloud drive: every format's own type. -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -93,6 +128,10 @@
                 <data android:mimeType="application/pdf" />
                 <data android:mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.document" />
                 <data android:mimeType="text/plain" />
+                <data android:mimeType="application/vnd.amazon.mobi8-ebook" />
+                <data android:mimeType="application/x-mobipocket-ebook" />
+                <data android:mimeType="application/vnd.comicbook+zip" />
+                <data android:mimeType="application/x-cbz" />
             </intent-filter>
         </activity>
         <!-- ChatGPT 套餐: the wait for Sign in with ChatGPT, and the way back from the browser. -->

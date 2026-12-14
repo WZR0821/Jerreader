@@ -136,4 +136,47 @@ class ScreenshotComicPlanningTest {
         assertTrue(ComicReadingDirection.RIGHT_TO_LEFT.readsRightToLeft("en"))
         assertFalse(ComicReadingDirection.LEFT_TO_RIGHT.readsRightToLeft("ja"))
     }
+
+    @Test
+    fun photoPagesSayPageAndOnlyMarkRepeats() {
+        val photo = ScreenshotComicSource.PHOTO
+        val plain = item()
+        val black = item(blank = ScreenshotBlankKind.BLACK)
+        val solid = item(blank = ScreenshotBlankKind.SOLID)
+        val similar = item(duplicate = ScreenshotDuplicate.SIMILAR, duplicateOf = 0)
+        val nearBook = item(duplicate = ScreenshotDuplicate.SIMILAR, duplicateOfExisting = 1)
+
+        // Photos come out as 疑似→可能重复; a repeat still goes in, black and blank do not.
+        assertEquals("可能重复", ScreenshotComicPlanning.mark(similar, photo))
+        assertEquals("疑似重复", ScreenshotComicPlanning.mark(similar))
+        assertTrue(ScreenshotComicPlanning.includedByDefault(similar))
+        assertFalse(ScreenshotComicPlanning.includedByDefault(black))
+        assertEquals("这一页几乎全黑", ScreenshotComicPlanning.explanation(black, photo))
+        assertEquals("这一页是空白，没有内容", ScreenshotComicPlanning.explanation(solid, photo))
+        assertEquals("可能重复：和前面一页很像", ScreenshotComicPlanning.explanation(similar, photo))
+        assertEquals("可能重复：和书里第 2 页很像", ScreenshotComicPlanning.explanation(nearBook, photo))
+        assertNull(ScreenshotComicPlanning.explanation(plain, photo))
+
+        val items = listOf(plain, black, solid, similar)
+        assertEquals(
+            listOf(
+                "共 4 页，收入 2 页。长按拖动调整顺序，点一下切换收与不收。",
+                "2 页几乎全黑或是空白，默认不收。",
+                "1 页可能重复，请自己决定收不收。"
+            ),
+            ScreenshotComicPlanning.summary(items, items.map(ScreenshotComicPlanning::includedByDefault), photo)
+        )
+    }
+
+    @Test
+    fun photoComicsHaveTheirOwnTitleNotesAndNoWebtoon() {
+        val millis = 1_796_904_000_000L
+        assertEquals("拍照漫画 2026-12-10", ScreenshotComicPlanning.defaultTitle(millis, utc, ScreenshotComicSource.PHOTO))
+        assertEquals("拍照漫画 2026-12-10", ScreenshotComicPlanning.title(" ", millis, utc, ScreenshotComicSource.PHOTO))
+        assertEquals("我的漫画", ScreenshotComicPlanning.title("我的漫画", millis, utc, ScreenshotComicSource.PHOTO))
+        assertEquals("Jerreader 拍照漫画 ", ScreenshotComicPlanning.notesPrefix(ScreenshotComicSource.PHOTO))
+        assertEquals(ScreenshotComicPlanning.NOTES_PREFIX, ScreenshotComicPlanning.notesPrefix(ScreenshotComicSource.SCREENSHOT))
+        assertFalse(ScreenshotComicPlanning.photoDirections.any { it.isWebtoon })
+        assertEquals(2, ScreenshotComicPlanning.photoDirections.size)
+    }
 }

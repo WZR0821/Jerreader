@@ -12,7 +12,6 @@ import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -43,7 +42,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -62,11 +65,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -77,9 +83,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
@@ -115,24 +124,21 @@ private val BarSliderHeight = 26.dp
 private val BarThumbSlop = 14.dp
 
 /**
- * How much of the page colour a bar carries. iOS lays the page colour at 78%
- * over the system bar material, which Android does not have, so the bar is the
- * page colour at 92% instead; the user's 透明度 multiplies it as on iOS.
- */
-private const val BarPageColorAlpha = 0.92f
-
-/**
  * JerreaderMotion.stateChange for enter/exit transitions and content size
  * changes, which take a FiniteAnimationSpec.
  */
-internal fun <T> readerTransitionSpec(): FiniteAnimationSpec<T> =
-    (JerreaderMotion.stateChange<T>() as? FiniteAnimationSpec<T>) ?: spring(dampingRatio = 0.85f, stiffness = 500f)
+internal fun <T> readerTransitionSpec(): FiniteAnimationSpec<T> = JerreaderMotion.stateChange<T>()
 
 /**
  * The reader's top bar, matching iOS `topChromeBar`: close, the book over its
- * chapter, then 目录, the bookmark, the AI companion and 阅读设置, on the
- * page colour with a hairline towards the page. [topInset] is the status-bar
- * height the bar paints behind, so the colour runs to the top edge.
+ * chapter, then the bookmark, the AI companion and 阅读设置, on the page colour
+ * with a hairline towards the page. [topInset] is the status-bar height the bar
+ * paints behind, so the colour runs to the top edge.
+ *
+ * 2.9.0: the title (the book over its chapter, and a small ⌄ after the book's
+ * name) is the button that opens 目录与阅读导航 ([onTableOfContents]); the
+ * 目录 button on the right is gone. TalkBack hears [tableOfContentsLabel], with
+ * the book and chapter as its value.
  */
 @Composable
 fun ReaderTopChrome(
@@ -147,6 +153,8 @@ fun ReaderTopChrome(
     modifier: Modifier = Modifier,
     transparency: Float = .15f,
     topInset: Dp = 0.dp,
+    /** What TalkBack calls the title button: 目录与阅读导航 (a comic's: 书签列表). */
+    tableOfContentsLabel: String = "目录与阅读导航",
     onCompanion: (() -> Unit)? = null,
     hasCompanionUpdate: Boolean = false,
     onInteraction: () -> Unit = {},
@@ -167,20 +175,26 @@ fun ReaderTopChrome(
         if (isBookmarked && awaitingBookmark) bookmarkAdds += 1
         awaitingBookmark = false
     }
-    ReaderBarSurface(
-        pageColor = pageColor,
-        transparency = transparency,
-        edgeIsTop = true,
-        maxContentWidth = 780.dp,
-        modifier = modifier
-    ) {
+    // 2.10.0: two floating glass capsules like iOS 26 (44 high, 10 from the sides, the
+    // title end and the buttons end apart), not one full-width strip. The bar itself
+    // is transparent; only the capsules are glass over the page.
+    val barOpacity = ReaderInterfaceDefaults.backgroundOpacity(transparency)
+    Box(modifier.fillMaxWidth().readerEdgeFade(pageColor, top = true), contentAlignment = Alignment.TopCenter) {
         Row(
             modifier = Modifier
+                .widthIn(max = 780.dp)
                 .fillMaxWidth()
-                .padding(top = topInset)
-                .padding(horizontal = 6.dp),
+                .padding(top = topInset, start = 10.dp, end = 10.dp, bottom = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
+            ReaderGlassCapsule(
+                pageColor = pageColor,
+                opacity = barOpacity,
+                shape = RoundedCornerShape(22.dp),
+                modifier = Modifier.weight(1f, fill = false).widthIn(max = 215.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
             ReaderBarIconButton(
                 icon = JerreaderIcon.CLOSE,
                 label = "关闭阅读器",
@@ -189,35 +203,27 @@ fun ReaderTopChrome(
                     onClose()
                 }
             )
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(start = 4.dp, end = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(1.dp)
-            ) {
-                Text(
-                    text = bookTitle,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = chapterTitle,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = jerreaderPalette.secondaryText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            ReaderBarIconButton(
-                icon = JerreaderIcon.TABLE_OF_CONTENTS,
-                label = "目录与阅读导航",
-                onClick = {
+            ReaderTitleButton(
+                bookTitle = bookTitle,
+                chapterTitle = chapterTitle,
+                label = tableOfContentsLabel,
+                onOpen = {
                     onInteraction()
                     onTableOfContents()
-                }
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 2.dp, end = 14.dp)
             )
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+            ReaderGlassCapsule(
+                pageColor = pageColor,
+                opacity = barOpacity,
+                shape = RoundedCornerShape(22.dp)
+            ) {
+                Row(Modifier.padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             // Bookmarking is a one-tap, frequently repeated action whose state
             // is worth showing continuously. Adding one bounces the glyph with
             // a success haptic; removing one gives a light tap.
@@ -271,6 +277,8 @@ fun ReaderTopChrome(
                     onAppearance()
                 }
             )
+                }
+            }
         }
     }
 }
@@ -320,7 +328,8 @@ fun ReaderBottomChrome(
      * 原图／译文 of a comic page 整页翻译 translated (2.5.0), between the
      * page buttons where books have 轻点翻译; null shows nothing.
      */
-    pageTranslationToggle: ReaderPageTranslationToggle? = null
+    pageTranslationToggle: ReaderPageTranslationToggle? = null,
+    onSelectBox: (() -> Unit)? = null
 ) {
     var scrubbedProgress by remember { mutableStateOf<Double?>(null) }
     var scrubStart by remember { mutableStateOf<Double?>(null) }
@@ -334,17 +343,20 @@ fun ReaderBottomChrome(
             pendingSeek = null
         }
     }
-    ReaderBarSurface(
+    // 2.10.0: a floating panel with 30dp corners (iOS's continuous 26 reads about as wide as a
+    // round 30; the A2 shots had a round 26 looking tighter), 10 in from the sides and above the
+    // navigation bar, as iOS 26 draws it; the strip that ran to the screen edge is gone.
+    Box(modifier.fillMaxWidth().readerEdgeFade(pageColor, top = false).padding(horizontal = 10.dp).padding(bottom = bottomInset), contentAlignment = Alignment.BottomCenter) {
+      ReaderGlassCapsule(
         pageColor = pageColor,
-        transparency = transparency,
-        edgeIsTop = false,
-        maxContentWidth = 660.dp,
-        modifier = modifier
-    ) {
+        opacity = ReaderInterfaceDefaults.backgroundOpacity(transparency),
+        shape = RoundedCornerShape(30.dp),
+        modifier = Modifier.widthIn(max = 660.dp).fillMaxWidth()
+      ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = bottomInset)
+                .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 2.dp)
         ) {
             if (showProgress) {
                 val scrubbing = scrubbedProgress
@@ -432,6 +444,16 @@ fun ReaderBottomChrome(
                         onPreviousPage()
                     }
                 )
+                if (onSelectBox != null) {
+                    ReaderPageButton(
+                        icon = JerreaderIcon.CROP,
+                        label = "框选识字",
+                        onClick = {
+                            onInteraction()
+                            onSelectBox()
+                        }
+                    )
+                }
                 if (showQuickTranslationToggle) {
                     ReaderTranslateToggle(
                         isOn = isQuickTranslationEnabled,
@@ -469,6 +491,7 @@ fun ReaderBottomChrome(
                 }
             }
         }
+    }
     }
 }
 
@@ -606,41 +629,121 @@ private val LoadingGlyphEasing = CubicBezierEasing(0.42f, 0f, 0.58f, 1f)
 private fun clampedProgress(value: Double): Double = if (value.isFinite()) value.coerceIn(0.0, 1.0) else 0.0
 
 /**
- * The background of a bar: the page colour at [BarPageColorAlpha] times the
- * user's opacity, with a 0.5dp `line` hairline along the edge that faces the
- * page. It only draws, so the bar's measured frame never changes, and it is
- * not part of the accessibility tree.
+ * 栏下渐隐 (2.10.0): a veil of the page colour behind a floating bar, strongest at
+ * the screen edge and gone 16dp past the bar, so the capsules read against text
+ * running under them. iOS draws 42% / 22% (strong / weak); here one 32% at
+ * the edge, never more than half the page colour (spec 3.5). It only paints
+ * behind the content and takes no layout space.
+ */
+private const val READER_EDGE_FADE_ALPHA = 0.32f
+
+private fun Modifier.readerEdgeFade(pageColor: Color, top: Boolean): Modifier = drawBehind {
+    val tail = 16.dp.toPx()
+    val colors = listOf(pageColor.copy(alpha = READER_EDGE_FADE_ALPHA), pageColor.copy(alpha = 0f))
+    if (top) {
+        val bottom = size.height + tail
+        drawRect(Brush.verticalGradient(colors, startY = 0f, endY = bottom), size = androidx.compose.ui.geometry.Size(size.width, bottom))
+    } else {
+        val topY = -tail
+        drawRect(
+            Brush.verticalGradient(colors.reversed(), startY = topY, endY = size.height),
+            topLeft = androidx.compose.ui.geometry.Offset(0f, topY),
+            size = androidx.compose.ui.geometry.Size(size.width, size.height - topY)
+        )
+    }
+}
+
+/**
+ * The background of a bar (2.9.0): glass in the page colour ([GlassRole.Bar]),
+ * with the user's opacity on top and the old 0.5dp `line` hairline along the
+ * edge that faces the page. In the book reader nothing is recorded behind it
+ * (the page is a WebView), so it is the page colour at 0.88 instead of the
+ * 0.92 it was; in the comic reader it blurs the page. It only draws, so the
+ * bar's measured frame never changes, and it is not part of the accessibility
+ * tree.
  */
 @Composable
-private fun ReaderBarSurface(
+private fun ReaderGlassCapsule(
     pageColor: Color,
-    transparency: Float,
-    edgeIsTop: Boolean,
-    maxContentWidth: Dp,
+    opacity: Float,
+    shape: Shape,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
-    val line = jerreaderPalette.line
-    val opacity = ReaderInterfaceDefaults.backgroundOpacity(transparency)
+    val dark = pageColor.luminance() < 0.5f
     Box(
         modifier = modifier
-            .fillMaxWidth()
-            .drawBehind {
-                drawRect(pageColor.copy(alpha = pageColor.alpha * BarPageColorAlpha * opacity))
-                val hairline = 0.5.dp.toPx()
-                drawRect(
-                    color = line.copy(alpha = line.alpha * opacity),
-                    topLeft = Offset(0f, if (edgeIsTop) size.height - hairline else 0f),
-                    size = Size(size.width, hairline)
-                )
-            },
-        contentAlignment = Alignment.TopCenter
+            .then(
+                // 2.10.0 D1: outside only, so the bar's own glass shows no square panel of shadow.
+                if (dark) Modifier else Modifier.jerreaderOutsideShadow(JerreaderGlassShadow.BAR, shape)
+            )
+            .glassSurface(shape, GlassRole.Pill, pageColor, opacity)
+    ) { content() }
+}
+
+/**
+ * The title of the top bar as a button (2.9.0): the book's name with a small ⌄
+ * after it, over the chapter, in a 44dp-high target. Pressing washes it as the
+ * bar's icon buttons are (8%). It opens 目录与阅读导航; TalkBack reads [label]
+ * with the book and chapter as the value, so the button is found by what it
+ * does and the title is still heard.
+ */
+@Composable
+private fun ReaderTitleButton(
+    bookTitle: String,
+    chapterTitle: String,
+    label: String,
+    onOpen: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val primary = MaterialTheme.colorScheme.onSurface
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val wash by animateColorAsState(
+        targetValue = primary.copy(alpha = if (pressed) 0.08f else 0f),
+        animationSpec = if (pressed) JerreaderMotion.press() else JerreaderMotion.stateChange(),
+        label = "readerTitleWash"
+    )
+    val value = if (chapterTitle.isBlank()) bookTitle else "$bookTitle，$chapterTitle"
+    Box(
+        modifier = modifier
+            .testTag("reader_title_button")
+            .heightIn(min = BarHitSize)
+            .clip(RoundedCornerShape(10.dp))
+            .drawBehind { drawRect(wash) }
+            .clickable(interactionSource = source, indication = null, role = Role.Button, onClick = onOpen)
+            .clearAndSetSemantics {
+                contentDescription = label
+                stateDescription = value
+                role = Role.Button
+                onClick(label = null) {
+                    onOpen()
+                    true
+                }
+            }
+            .padding(horizontal = 4.dp),
+        contentAlignment = Alignment.CenterStart
     ) {
-        Box(
-            Modifier
-                .widthIn(max = maxContentWidth)
-                .fillMaxWidth()
-        ) { content() }
+        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = bookTitle,
+                    modifier = Modifier.weight(1f, fill = false),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                JerreaderGlyph(JerreaderIcon.CHEVRON_DOWN, jerreaderPalette.secondaryText, Modifier.size(10.dp))
+            }
+            Text(
+                text = chapterTitle,
+                style = MaterialTheme.typography.labelMedium,
+                color = jerreaderPalette.secondaryText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
@@ -1097,12 +1200,11 @@ private fun ReaderProgressSlider(
 /** A toast of the reader (iOS `ReaderCardAIToast`); [id] tells two equal texts apart. */
 data class ReaderToast(val text: String, val id: Long)
 
-/** The capsule of iOS `ReaderCardAIToastView` and `readerActivityIndicator`. */
-private fun Modifier.readerNoticeCapsule(paper: Color, line: Color): Modifier = this
+/** The capsule of iOS `ReaderCardAIToastView` and `readerActivityIndicator`; glass since 2.9.0. */
+private fun Modifier.readerNoticeCapsule(paper: Color): Modifier = this
     .padding(horizontal = JerreaderSpacing.xl)
     .jerreaderElevation(JerreaderElevation.RAISED, CircleShape)
-    .background(paper, CircleShape)
-    .border(0.75.dp, line, CircleShape)
+    .glassSurface(CircleShape, GlassRole.Pill, paper)
     .heightIn(min = 42.dp)
 
 /**
@@ -1114,7 +1216,7 @@ fun ReaderCardToast(text: String, modifier: Modifier = Modifier) {
     val colors = jerreaderPalette
     Box(
         modifier = modifier
-            .readerNoticeCapsule(colors.paper, colors.line)
+            .readerNoticeCapsule(colors.paper)
             .padding(horizontal = 16.dp, vertical = 11.dp)
             .semantics { liveRegion = LiveRegionMode.Polite },
         contentAlignment = Alignment.Center
@@ -1153,7 +1255,7 @@ fun ReaderActivityPill(text: String, modifier: Modifier = Modifier) {
     val colors = jerreaderPalette
     Row(
         modifier = modifier
-            .readerNoticeCapsule(colors.paper, colors.line)
+            .readerNoticeCapsule(colors.paper)
             .padding(horizontal = 16.dp)
             .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1176,7 +1278,7 @@ fun ReaderActivityPill(text: String, modifier: Modifier = Modifier) {
 /** iOS `readerAlertMessage`: 阅读器提示 with 好. */
 @Composable
 fun ReaderAlert(message: String, onDismiss: () -> Unit) {
-    AlertDialog(
+    JerreaderAlertDialog(
         onDismissRequest = onDismiss,
         confirmButton = { TextButton(onClick = onDismiss) { Text("好") } },
         title = { Text("阅读器提示") },

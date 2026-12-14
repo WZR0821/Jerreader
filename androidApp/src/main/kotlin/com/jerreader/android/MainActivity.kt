@@ -3,6 +3,7 @@ package com.jerreader.android
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.PickVisualMediaRequest
@@ -50,9 +51,18 @@ import com.jerreader.android.settings.AppThemeChoice
 import com.jerreader.android.reader.encodeStoredReaderPreferences
 import com.jerreader.shared.library.LibraryBook
 import com.jerreader.shared.library.LibraryImportChoice
+import com.jerreader.shared.library.LibraryImportRequest
 import com.jerreader.shared.library.LibraryShelfKind
+import com.jerreader.android.library.FolderFile
+import com.jerreader.android.library.ImportFolderScreen
+import com.jerreader.android.library.ImportFolderViewModel
 import com.jerreader.android.library.ScreenshotComicImportScreen
 import com.jerreader.android.library.ScreenshotComicImportViewModel
+import com.jerreader.android.library.photoscan.PhotoScanCapture
+import com.jerreader.android.library.photoscan.PhotoScanScreen
+import com.jerreader.android.library.photoscan.PhotoScanSession
+import com.jerreader.android.library.photoscan.PhotoScanViewModel
+import com.jerreader.shared.ui.PhotoScanImportActions
 import com.jerreader.shared.ui.JerreaderLibraryApp
 import com.jerreader.shared.ui.JerreaderTheme
 import android.net.Uri
@@ -100,15 +110,121 @@ class MainActivity : ComponentActivity() {
             screenshotImport.begin(uris)
         }
 
+    /**
+     * 拍照扫描 (2.10.0 R5): the photos, 校对照片 and 调整边框, from the camera or the album to the hand-over to
+     * 截图成册 (above) that writes the comic. The session lives in this view model and only until the batch is
+     * written or given up.
+     */
+    private val photoScan by viewModels<PhotoScanViewModel> {
+        PhotoScanViewModel.factory { newPhotoScanSession() }
+    }
+
+    /**
+     * 从相册选择: the system photo picker, up to 100 photos, no media permission. (The limit is the picker's own
+     * maximum; where the picker is missing the system's file chooser has none and the view model keeps the first 100.)
+     */
+    private val choosePhotoScanPhotos =
+        registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(PhotoScanViewModel.MAX_PHOTOS)) { uris ->
+            photoScan.addPhotos(uris)
+        }
+
+    /** 拍照: the system camera writes one picture to [pendingPhotoCapture]; it comes back as a page and 继续拍 asks again. */
+    private var pendingPhotoCapture: java.io.File? = null
+    private val takePhotoScanPicture =
+        registerForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
+            val file = pendingPhotoCapture
+            pendingPhotoCapture = null
+            if (file != null) {
+                if (taken && file.length() > 0) photoScan.addCaptured(file) else file.delete()
+            }
+        }
+
+    private fun startPhotoScanCapture() {
+        val (file, uri) = PhotoScanCapture.newTarget(this)
+        pendingPhotoCapture = file
+        val launched = runCatching { takePhotoScanPicture.launch(uri) }.isSuccess
+        if (!launched) {
+            pendingPhotoCapture = null
+            file.delete()
+        }
+    }
+
+    private fun startPhotoScanAlbum() {
+        runCatching {
+            choosePhotoScanPhotos.launch(
+                PickVisualMediaRequest.Builder().setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly).build()
+            )
+        }
+    }
+
+    private fun newPhotoScanSession(): PhotoScanSession = com.jerreader.android.library.photoscan.newPhotoScanSession(this, graph)
+
     // The section and format the pick in progress was started for (2.5.0)
     // live in the view model's saved state: turning the phone or the system
     // ending the app while the picker is open keeps them.
     private val choosePublication =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             val request = viewModel.takePendingImport()
-            if (uri == null) return@registerForActivityResult
-            if (request != null) viewModel.importPicked(uri, request) else viewModel.importPublication(uri)
+            if (uri == null || request == null) return@registerForActivityResult
+            // A wrong file is answered on the import page, which stays; a right one closes it (R2, R1-导入-1).
+            viewModel.importFromPicker(uri, request)
         }
+
+    // 从文件夹里找 (2.10.0 §2.5): the folder the user grants once (the read
+    // permission is kept and the choice remembered), its files listed by the
+    // app, and a pick from that list going the way a pick from the system
+    // picker does.
+    private val importFolder by viewModels<ImportFolderViewModel> {
+        ImportFolderViewModel.factory(applicationContext.contentResolver)
+    }
+    private val chooseImportFolder =
+        registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+            val request = viewModel.takePendingImport() ?: return@registerForActivityResult
+            if (uri == null) return@registerForActivityResult
+            val previous = graph.appSettings.importFolderUri()?.toUri()
+            val kept = runCatching {
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }.isSuccess
+            // A provider that cannot keep the permission still works for this
+            // visit; only a kept one is remembered for the next.
+            graph.appSettings.updateImportFolderUri(if (kept) uri.toString() else null)
+            if (previous != null && previous != uri) {
+                runCatching {
+                    contentResolver.releasePersistableUriPermission(previous, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+            }
+            importFolder.open(uri, request)
+        }
+
+    private fun beginImportFromFolder(request: LibraryImportRequest) {
+        val saved = graph.appSettings.importFolderUri()?.toUri()
+        val usable = saved != null && contentResolver.persistedUriPermissions.any {
+            it.uri == saved && it.isReadPermission
+        }
+        if (usable) {
+            importFolder.open(checkNotNull(saved), request)
+        } else {
+            viewModel.beginPendingImport(request)
+            runCatching { chooseImportFolder.launch(null) }
+        }
+    }
+
+    private fun pickFromFolder(file: FolderFile) {
+        val request = importFolder.request ?: return
+        val generation = importFolder.generation
+        val uri = importFolder.fileUri(file) ?: return
+        lifecycleScope.launch {
+            val problem = viewModel.checkPicked(uri, request)
+            if (generation != importFolder.generation) return@launch
+            if (problem != null) {
+                // Said on the list, which stays for another pick.
+                importFolder.problem = problem
+            } else {
+                importFolder.close()
+                viewModel.importPicked(uri, request)
+            }
+        }
+    }
 
     /** The comic whose original EPUB is being picked for 从原 EPUB 重新生成 (2.2.2). */
     private var pendingComicRepairBookId: String? = null
@@ -138,6 +254,17 @@ class MainActivity : ComponentActivity() {
         learningWordRequests++
     }
 
+    /** The 复习提醒 notification's tap (2.10.0): 学习 opens straight on the review. */
+    private var learningReviewRequested by mutableStateOf(false)
+
+    private fun requestReview(intent: Intent?) {
+        if (intent?.getBooleanExtra(com.jerreader.android.learning.ReviewReminderScheduler.EXTRA_OPEN_REVIEW, false) != true) return
+        intent.removeExtra(com.jerreader.android.learning.ReviewReminderScheduler.EXTRA_OPEN_REVIEW)
+        learningReviewRequested = true
+        learningWordKey = null
+        learningWordRequests++
+    }
+
     private var pendingCoverBookId: String? = null
     private var pendingCoverSelection: ((Uri) -> Unit)? = null
     private val chooseCover =
@@ -153,8 +280,32 @@ class MainActivity : ComponentActivity() {
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // 2.10.0 (A6): edge to edge on every API level (35 forces it), so the shelf's glass
+        // title, the floating tab bar and the reader draw under the system bars the same way.
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        requestHighestRefreshRate()
+        // 2.10.0 比例归一 debug switch: `am start -n ... --ez jerreader_normalize_density false`
+        // lays the interface out at the system density, for comparing; debug builds only.
+        if (BuildConfig.DEBUG && intent?.hasExtra("jerreader_normalize_density") == true) {
+            com.jerreader.shared.ui.JerreaderInterfaceScale.enabled =
+                intent.getBooleanExtra("jerreader_normalize_density", true)
+        }
         requestLearningWord(intent)
+        requestReview(intent)
+        // A camera run the system ended this app during: its picture still comes back to the launcher above.
+        savedInstanceState?.getString(STATE_PENDING_PHOTO_CAPTURE)?.let { pendingPhotoCapture = java.io.File(it) }
+        if (savedInstanceState == null) {
+            // Pictures and batch folders a killed app left behind (nothing is kept between launches).
+            PhotoScanCapture.clearStale(this)
+            PhotoScanSession.cleanupLeftovers(this)
+        }
+        // Debug builds only (UI tests): the pictures in that folder are taken as an album pick, by file name.
+        if (BuildConfig.DEBUG && savedInstanceState == null) {
+            photoScan.fixtureMagnifierOnFirstCorner = intent.getBooleanExtra(EXTRA_PHOTO_FRAME_MAGNIFIER, false)
+            photoScan.fixtureFakeAiQuad = intent.getBooleanExtra(EXTRA_PHOTO_SCAN_FAKE_AI_QUAD, false)
+            intent.getStringExtra(EXTRA_PHOTO_IMPORT_DIR)?.takeIf { it.isNotBlank() }?.let { photoScan.importDirectory(java.io.File(it)) }
+        }
 
         // Automatic backup runs off the app's own scope so rotating the screen
         // or leaving the library cannot cancel an archive halfway through, and
@@ -166,7 +317,13 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 // 截图成册 done: the shelf says so, and a new comic opens.
-                launch { screenshotImport.finished.collect { viewModel.screenshotComicFinished(it) } }
+                launch {
+                    screenshotImport.finished.collect {
+                        viewModel.screenshotComicFinished(it)
+                        // A comic made from photos: the batch's temporary folder goes.
+                        photoScan.importFinished()
+                    }
+                }
                 viewModel.events.collect { event ->
                     when (event) {
                         is LibraryEvent.OpenBook -> openBook(event.bookId)
@@ -182,6 +339,7 @@ class MainActivity : ComponentActivity() {
             val appPreferences by graph.appSettings.preferences.collectAsStateWithLifecycle()
             // 截图漫画 on the shelf (2.6.0): marked on the cover, never 从原 EPUB 重新生成.
             val screenshotComicIds by graph.screenshotComicRecords.ids.collectAsStateWithLifecycle()
+            val screenshotComicSources by graph.screenshotComicRecords.sources.collectAsStateWithLifecycle()
             val opensTranslationSettings = intent.getBooleanExtra(EXTRA_OPEN_SETTINGS, false)
             var selectedTab by rememberSaveable {
                 mutableStateOf(
@@ -265,6 +423,13 @@ class MainActivity : ComponentActivity() {
                                 choosePublication.launch(mimeTypes.toTypedArray())
                             }
                         },
+                        onImportFromFolder = { request -> beginImportFromFolder(request) },
+                        photoScan = PhotoScanImportActions(
+                            canTakePhoto = PhotoScanCapture.hasCamera(this@MainActivity),
+                            onTakePhoto = ::startPhotoScanCapture,
+                            onChooseFromAlbum = ::startPhotoScanAlbum
+                        ),
+                        onClearImportProblem = viewModel::clearImportProblem,
                         onImportPhotos = {
                             runCatching {
                                 chooseScreenshotPhotos.launch(
@@ -317,8 +482,12 @@ class MainActivity : ComponentActivity() {
                                 tags = tags
                             )
                         },
-                        coverContent = { book ->
-                            AndroidBookCover(book, isScreenshotComic = book.id.lowercase() in screenshotComicIds)
+                        coverContent = { book -> AndroidBookCover(book) },
+                        // 截图 / 拍照 for a comic made on the device, in the chip under the author (iOS: the same chip).
+                        formatLabel = { book ->
+                            screenshotComicSources[book.id.lowercase()]?.let { source ->
+                                if (source == com.jerreader.android.library.ScreenshotComicSource.PHOTO) "拍照" else "截图"
+                            }
                         },
                         bottomBar = bottomBar,
                         // 从原 EPUB 重新生成 (2.2.2): only a comic made from an EPUB.
@@ -351,7 +520,12 @@ class MainActivity : ComponentActivity() {
                         com.jerreader.android.ui.LearningScreen(
                             graph = graph,
                             initialWordKey = learningWordKey,
+                            openReview = learningReviewRequested,
                             onGoLibrary = { selectedTab = AndroidAppTab.LIBRARY },
+                            onOpenAISettings = {
+                                settingsRoute = com.jerreader.android.ui.SettingsRoute.TRANSLATION_AI_MODELS
+                                selectedTab = AndroidAppTab.SETTINGS
+                            },
                             bottomBar = bottomBar
                         )
                     }
@@ -406,8 +580,38 @@ class MainActivity : ComponentActivity() {
                     )
                 } }
                 libraryPrompt?.let { prompt -> LibraryPromptDialog(prompt) }
+                // 拍照扫描 (2.10.0 R5): 校对照片 and 调整边框 over the shelf; 继续 hands the pages to 截图成册 below,
+                // which draws over it and brings the user back to it when cancelled.
+                PhotoScanScreen(
+                    model = photoScan,
+                    onContinue = {
+                        photoScan.takePagesForImport()?.let { pages ->
+                            screenshotImport.beginPhoto(pages) { photoScan.importCancelled() }
+                        }
+                    },
+                    onTakePhoto = ::startPhotoScanCapture,
+                    onChooseFromAlbum = ::startPhotoScanAlbum,
+                    canTakePhoto = PhotoScanCapture.hasCamera(this@MainActivity)
+                )
                 // 截图成册 (2.6.0) over everything while it runs.
                 ScreenshotComicImportScreen(screenshotImport)
+                // 从文件夹里找 (2.10.0 §2.5) over the shelf while its list is open.
+                ImportFolderScreen(
+                    model = importFolder,
+                    onChangeFolder = {
+                        importFolder.request?.let(viewModel::beginPendingImport)
+                        runCatching { chooseImportFolder.launch(null) }
+                    },
+                    onForget = {
+                        val tree = importFolder.treeUri
+                        importFolder.close()
+                        graph.appSettings.updateImportFolderUri(null)
+                        if (tree != null) runCatching {
+                            contentResolver.releasePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                    },
+                    onPick = ::pickFromFolder
+                )
             }
         }
         handleIncomingPublication(intent)
@@ -417,7 +621,7 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun LibraryPromptDialog(prompt: LibraryPrompt) {
         when (prompt) {
-            is LibraryPrompt.OpenOriginalLayout -> androidx.compose.material3.AlertDialog(
+            is LibraryPrompt.OpenOriginalLayout -> com.jerreader.shared.ui.JerreaderAlertDialog(
                 onDismissRequest = viewModel::dismissPrompt,
                 title = { Text(prompt.title) },
                 text = { Text(prompt.message) },
@@ -430,7 +634,7 @@ class MainActivity : ComponentActivity() {
                     androidx.compose.material3.TextButton(onClick = viewModel::dismissPrompt) { Text("取消") }
                 }
             )
-            is LibraryPrompt.ConfirmComicRepair -> androidx.compose.material3.AlertDialog(
+            is LibraryPrompt.ConfirmComicRepair -> com.jerreader.shared.ui.JerreaderAlertDialog(
                 // Dismissing is 取消: the new copy is deleted.
                 onDismissRequest = { viewModel.cancelComicRepair(prompt) },
                 title = { Text(prompt.title) },
@@ -446,7 +650,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             )
-            is LibraryPrompt.Notice -> androidx.compose.material3.AlertDialog(
+            is LibraryPrompt.Notice -> com.jerreader.shared.ui.JerreaderAlertDialog(
                 onDismissRequest = viewModel::dismissPrompt,
                 title = { Text(prompt.title) },
                 text = { Text(prompt.message) },
@@ -455,6 +659,30 @@ class MainActivity : ComponentActivity() {
                 }
             )
         }
+    }
+
+    /**
+     * 2.10.0 (A6): ask for the display's fastest mode at the screen's own size, so scrolling
+     * on a 90 or 120 Hz panel is not held at 60 by the system's default choice. Android 11+
+     * also gets the frame-rate hint for the window's surface.
+     */
+    @Suppress("DEPRECATION")
+    private fun requestHighestRefreshRate() {
+        runCatching {
+            val display = (if (android.os.Build.VERSION.SDK_INT >= 30) display else windowManager.defaultDisplay) ?: return
+            val current = display.mode
+            val best = display.supportedModes
+                .filter { it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight }
+                .maxByOrNull { it.refreshRate } ?: return
+            if (best.refreshRate > current.refreshRate + 1f) {
+                window.attributes = window.attributes.also { it.preferredDisplayModeId = best.modeId }
+            }
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        pendingPhotoCapture?.let { outState.putString(STATE_PENDING_PHOTO_CAPTURE, it.path) }
     }
 
     override fun onResume() {
@@ -468,6 +696,7 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         if (intent.getBooleanExtra(EXTRA_OPEN_SETTINGS, false)) translationSettingsRequests++
         requestLearningWord(intent)
+        requestReview(intent)
         handleIncomingPublication(intent)
     }
 
@@ -522,7 +751,7 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun AndroidBookCover(book: LibraryBook, isScreenshotComic: Boolean = false) {
+    private fun AndroidBookCover(book: LibraryBook) {
         val fileName = book.coverFileName
         val cover by produceState<Pair<String?, android.graphics.Bitmap?>?>(null, fileName) {
             val bitmap = fileName?.let { com.jerreader.android.library.BookCoverCache.load(graph.publicationStore.resolveCover(it)) }
@@ -540,20 +769,6 @@ class MainActivity : ComponentActivity() {
                 )
             } else {
                 com.jerreader.shared.ui.JerreaderBookPlaceholder(book)
-            }
-            if (isScreenshotComic) {
-                // 截图漫画 (2.6.0): a small mark on the cover's corner.
-                Text(
-                    "截图",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White,
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(5.dp)
-                        .background(Color.Black.copy(alpha = 0.58f), androidx.compose.foundation.shape.RoundedCornerShape(5.dp))
-                        .padding(horizontal = 5.dp, vertical = 1.dp)
-                        .semantics { contentDescription = "截图漫画" }
-                )
             }
         }
     }
@@ -588,5 +803,25 @@ class MainActivity : ComponentActivity() {
 
         /** String extra: a word's `lookupKey`; 学习 opens on that word's detail (2.7.0, the reader card's 上次见). */
         const val EXTRA_OPEN_LEARNING_WORD = "com.jerreader.android.OPEN_LEARNING_WORD"
+
+        /**
+         * String extra, debug builds only (2.10.0 R5 UI tests): a folder of pictures that opens 校对照片 at once,
+         * taken as an album pick in file-name order. Release builds ignore it.
+         */
+        const val EXTRA_PHOTO_IMPORT_DIR = "jerreader.photoImportDir"
+
+        /**
+         * Boolean extra, debug builds only (screenshot fixture, the counterpart of iOS `--jerreader-photo-frame-magnifier`):
+         * 调整边框 opens with its magnifier up on the first corner, as a finger held there would show it.
+         */
+        const val EXTRA_PHOTO_FRAME_MAGNIFIER = "jerreader.photoFrameMagnifier"
+
+        /**
+         * Boolean extra, debug builds only (screenshot fixture, the counterpart of iOS `--jerreader-photo-scan-fake-ai-quad`):
+         * the first page has an AI suggestion, its automatic frame drawn 3% in, so 调整边框 shows “AI 建议”.
+         */
+        const val EXTRA_PHOTO_SCAN_FAKE_AI_QUAD = "jerreader.photoScanFakeAiQuad"
+
+        private const val STATE_PENDING_PHOTO_CAPTURE = "photoScan.pendingCapture"
     }
 }

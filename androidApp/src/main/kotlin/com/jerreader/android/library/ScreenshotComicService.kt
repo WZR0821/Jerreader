@@ -92,7 +92,9 @@ class ScreenshotAnalysis(
     /** The bands the comic kept from earlier batches; empty for a new comic. */
     val knownBands: List<ScreenshotSizeBands>,
     /** The comic's pages as they were compared, in order; empty for a new comic. */
-    val existingPages: List<ScreenshotComicPage>
+    val existingPages: List<ScreenshotComicPage>,
+    /** 截图 or 拍照 (2.10.0): photo pages are not cut, not joined as a webtoon and never dropped by themselves. */
+    val source: ScreenshotComicSource = ScreenshotComicSource.SCREENSHOT
 ) {
     /** Lets go of the grid's small copies. */
     fun release() {
@@ -172,6 +174,23 @@ class ScreenshotComicService(
         }
     }
 
+    /**
+     * 拍照导入 (2.10.0): the pages [PhotoScanSession.orderedOutputFiles] gives (already
+     * flattened PNGs, in the order they go in) as picks. Nothing is sorted
+     * or read from the files' metadata; the files are only read.
+     */
+    fun photoPicks(files: List<File>): List<ScreenshotPick> {
+        if (files.size > ScreenshotComicPlanning.MAX_PICTURES) throw ScreenshotComicException.TooMany
+        return files.mapIndexed { index, file ->
+            ScreenshotPick(
+                uri = Uri.fromFile(file),
+                fileName = file.name,
+                captureTimeMillis = null,
+                selectionIndex = index
+            )
+        }
+    }
+
     /** The screenshot comics pictures can be added to, last read first. */
     suspend fun targets(): List<ScreenshotComicTarget.Existing> = withContext(Dispatchers.IO) {
         val ids = records.ids.value
@@ -215,12 +234,19 @@ class ScreenshotComicService(
     suspend fun analyze(
         picks: List<ScreenshotPick>,
         target: ScreenshotComicTarget,
+        source: ScreenshotComicSource = ScreenshotComicSource.SCREENSHOT,
         progress: (Int, Int) -> Unit
     ): ScreenshotAnalysis = withContext(Dispatchers.IO) {
         if (picks.size > ScreenshotComicPlanning.MAX_PICTURES) throw ScreenshotComicException.TooMany
-        val order = ScreenshotComicRules.sortOrder(
-            picks.map { ScreenshotSortItem(it.fileName, it.captureTimeMillis, it.selectionIndex) }
-        )
+        val photo = source == ScreenshotComicSource.PHOTO
+        // Photos come in the order the review page set; screenshots are sorted.
+        val order = if (photo) {
+            picks.indices.toList()
+        } else {
+            ScreenshotComicRules.sortOrder(
+                picks.map { ScreenshotSortItem(it.fileName, it.captureTimeMillis, it.selectionIndex) }
+            )
+        }
         val sorted = order.map { picks[it] }
         var existingPages: List<ScreenshotComicPage> = emptyList()
         var knownBands: List<ScreenshotSizeBands> = emptyList()
@@ -241,16 +267,27 @@ class ScreenshotComicService(
                 pictures += readPicture(pick)
             }
             progress(sorted.size, sorted.size)
-            val batch = ScreenshotComicRules.analyzeBatch(
-                pictures.map { it.signature },
-                existingPages.map { it.fingerprint },
-                knownBands
-            )
-            ScreenshotAnalysis(target, pictures, batch, knownBands, existingPages)
+            val batch = if (photo) {
+                ScreenshotComicRules.analyzePhotoBatch(pictures.map { it.signature }, existingPages.map { it.fingerprint })
+            } else {
+                ScreenshotComicRules.analyzeBatch(
+                    pictures.map { it.signature },
+                    existingPages.map { it.fingerprint },
+                    knownBands
+                )
+            }
+            ScreenshotAnalysis(target, pictures, batch, knownBands, existingPages, source)
         } catch (error: Throwable) {
             pictures.forEach { it.thumbnail?.recycle() }
             throw error
         }
+    }
+
+    internal suspend fun updated(original: ScreenshotAnalysis, picks: List<ScreenshotPick>): ScreenshotAnalysis = withContext(Dispatchers.IO) {
+        val known = original.pictures.associateBy { it.pick }
+        val pictures = picks.map { known[it] ?: readPicture(it) }
+        val batch = ScreenshotComicRules.analyzePhotoBatch(pictures.map { it.signature }, original.existingPages.map { it.fingerprint })
+        ScreenshotAnalysis(original.target, pictures, batch, original.knownBands, original.existingPages, original.source)
     }
 
     private suspend fun readPicture(pick: ScreenshotPick): ScreenshotPicture {
@@ -267,13 +304,14 @@ class ScreenshotComicService(
      * A picture at full size (half or less only past [MAX_PICTURE_PIXELS],
      * the same each time it is read), turned as EXIF asks.
      */
-    private suspend fun decodePicture(pick: ScreenshotPick): Bitmap? = withContext(Dispatchers.IO) {
+    internal val editDir: File get() = context.cacheDir
+    internal suspend fun decodePicture(pick: ScreenshotPick, maxPixels: Long = MAX_PICTURE_PIXELS): Bitmap? = withContext(Dispatchers.IO) {
         val resolver = context.contentResolver
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         runCatching { resolver.openInputStream(pick.uri)?.use { BitmapFactory.decodeStream(it, null, bounds) } }
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withContext null
         var sample = 1
-        while ((bounds.outWidth / sample).toLong() * (bounds.outHeight / sample) > MAX_PICTURE_PIXELS) sample *= 2
+        while ((bounds.outWidth / sample).toLong() * (bounds.outHeight / sample) > maxPixels) sample *= 2
         val decoded = runCatching {
             resolver.openInputStream(pick.uri)?.use { stream ->
                 BitmapFactory.decodeStream(
@@ -374,7 +412,10 @@ class ScreenshotComicService(
         previous: ScreenshotSignature?
     ): List<List<ScreenshotPiece>> {
         val items = order.map { analysis.batch.items[it] }
-        if (!direction.isWebtoon) return ScreenshotComicPlanning.pagePieces(items.map { it.box })
+        if (!direction.isWebtoon || analysis.source == ScreenshotComicSource.PHOTO) return ScreenshotComicPlanning.pagePieces(order.map { index ->
+            val p = analysis.pictures[index].signature
+            ScreenshotBox.full(p.width, p.height)
+        })
         val plan = ScreenshotComicRules.planWebtoon(
             order.map { analysis.pictures[it].signature },
             items.map { it.unifiedBox },
@@ -489,7 +530,7 @@ class ScreenshotComicService(
                 language,
                 direction,
                 pages.size,
-                ScreenshotComicPlanning.NOTES_PREFIX + UUID.randomUUID()
+                ScreenshotComicPlanning.notesPrefix(analysis.source) + UUID.randomUUID()
             ) { index ->
                 progress(index, pages.size)
                 val page = renderPage(pages[index], order, sources)
@@ -530,7 +571,8 @@ class ScreenshotComicService(
                 bands = ScreenshotComicRecord.mergeBands(emptyList(), analysis.batch.bands),
                 pages = written.pageFingerprints.zip(fingerprints) { sha, print -> ScreenshotComicPage(sha, print) },
                 createdAtMillis = time,
-                updatedAtMillis = time
+                updatedAtMillis = time,
+                source = analysis.source
             )
             check(records.save(id, record)) { "无法保存截图漫画记录。" }
             recorded = true
@@ -591,6 +633,8 @@ class ScreenshotComicService(
         val currentPage = ComicPageRemap.pageIndex(book.locatorJson, oldCount) ?: 0
         val insertAt = ScreenshotComicPlanning.insertionIndex(position, currentPage, oldCount)
         val direction = effectiveDirection(book)
+        // The comic keeps what it was made of; photo pages added to a screenshot comic do not change that.
+        val comicSource = records.record(book.id)?.source ?: ScreenshotComicSource.SCREENSHOT
 
         val (written, fingerprints, newPageCount) = ComicArchive.open(file).use { zip ->
             val entries = ComicArchive.pageEntries(zip)
@@ -598,7 +642,7 @@ class ScreenshotComicService(
             fun oldBytes(index: Int): ByteArray =
                 zip.getInputStream(zip.getEntry(entries[index])).use { it.readBytes() }
             // 竖向条漫: the first added picture is compared with the page it follows.
-            val previous = if (direction.isWebtoon && insertAt > 0) {
+            val previous = if (direction.isWebtoon && analysis.source != ScreenshotComicSource.PHOTO && insertAt > 0) {
                 decodePage(oldBytes(insertAt - 1))?.let { bitmap ->
                     try {
                         signature(bitmap)
@@ -621,7 +665,7 @@ class ScreenshotComicService(
                     book.language,
                     direction,
                     sources.size,
-                    ScreenshotComicPlanning.NOTES_PREFIX + UUID.randomUUID()
+                    ScreenshotComicPlanning.notesPrefix(comicSource) + UUID.randomUUID()
                 ) { index ->
                     progress(index, sources.size)
                     when (val source = sources[index]) {
@@ -677,23 +721,28 @@ class ScreenshotComicService(
             mappedRecords = 0,
             unmappedRecords = 0
         )
-        val result = try {
-            repair.apply(plan)
-        } catch (error: ComicRepairException.SwitchFailed) {
-            throw ScreenshotComicException.SwitchFailed
-        }
         val previousRecord = records.record(book.id)
         val time = now()
-        // A record not saved is measured again from the pages next time.
-        records.save(
+        if (!records.save(
             book.id,
             ScreenshotComicRecord(
                 bands = ScreenshotComicRecord.mergeBands(analysis.knownBands, analysis.batch.bands),
                 pages = written.pageFingerprints.zip(fingerprints) { sha, print -> ScreenshotComicPage(sha, print) },
                 createdAtMillis = previousRecord?.createdAtMillis ?: time,
-                updatedAtMillis = time
+                updatedAtMillis = time,
+                source = previousRecord?.source ?: ScreenshotComicSource.SCREENSHOT
             )
-        )
+        )) {
+            repair.discard(plan)
+            throw ScreenshotComicException.SwitchFailed
+        }
+        val result = try {
+            repair.apply(plan)
+        } catch (error: Throwable) {
+            if (previousRecord == null) records.remove(book.id) else records.save(book.id, previousRecord)
+            if (error is ComicRepairException.SwitchFailed) throw ScreenshotComicException.SwitchFailed
+            throw error
+        }
         val updated = repository.book(book.id) ?: book
         return ScreenshotAppendResult(
             book = updated,

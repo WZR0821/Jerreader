@@ -238,6 +238,30 @@ struct NotebookWordItem: Identifiable, Equatable {
     var haystack: String
     /// When it was last met in each book, for the shelf's order.
     var bookActivity: [UUID: Date] = [:]
+    /// 2.10.0 (R3 第一组补齐): `N3`, `CET4` …, and whether 整理 put the word in; filled by the list, for the filters.
+    var levelLabel: String?
+    var fromAI = false
+}
+
+/// 来源 filter of 词语 (the same four as Android): collected by hand, put in by 整理, or only looked up.
+enum NotebookWordSource: String, CaseIterable, Identifiable {
+    case all, favorite, ai, lookedUp
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .all: return "全部"
+        case .favorite: return "收藏"
+        case .ai: return "AI 整理"
+        case .lookedUp: return "查过"
+        }
+    }
+
+    var next: NotebookWordSource {
+        let all = Self.allCases
+        return all[((all.firstIndex(of: self) ?? 0) + 1) % all.count]
+    }
 }
 
 /// The menu on the right of 词语's status bar.
@@ -262,6 +286,9 @@ struct NotebookWordQuery: Equatable {
     var status: VocabularyStatus?
     var menu: NotebookWordMenuFilter = .none
     var search = ""
+    /// 2.10.0: `N3`, `CET4` …; nil is every level.
+    var level: String?
+    var source: NotebookWordSource = .all
 }
 
 enum NotebookWordFilter {
@@ -283,6 +310,13 @@ enum NotebookWordFilter {
                 guard item.isFavorite, item.status != .ignored else { return false }
                 return query.status.map { item.status == $0 } ?? true
             }
+        }
+        if let level = query.level { result = result.filter { $0.levelLabel == level } }
+        switch query.source {
+        case .all: break
+        case .favorite: result = result.filter { $0.isFavorite && !$0.fromAI }
+        case .ai: result = result.filter(\.fromAI)
+        case .lookedUp: result = result.filter(\.isInHistory)
         }
         if !term.isEmpty {
             result = result.filter { $0.haystack.localizedCaseInsensitiveContains(term) }

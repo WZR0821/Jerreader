@@ -59,6 +59,10 @@ struct LearningActions<Content: View>: View {
 struct LearningActionStyle: ButtonStyle {
     enum Kind { case plain, filled, tinted }
     var kind: Kind = .plain
+    /// A filled button as glass washed with the accent, from iOS 26 (2.9.0:
+    /// the main button of 今天, 开始复习). Before iOS 26 it is the filled
+    /// capsule; the size is the same either way.
+    var glass = false
     @Environment(\.isEnabled) private var enabled
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -67,14 +71,18 @@ struct LearningActionStyle: ButtonStyle {
         let destructive = configuration.role == .destructive
         let tint = destructive ? JerreaderTheme.vermilion : JerreaderTheme.accent
         let pressed = configuration.isPressed
+        let drawsGlass = glass && kind == .filled && JerreaderGlass.isActive
         return configuration.label
             .font(font)
             .foregroundStyle(kind == .filled ? JerreaderTheme.onPrimaryAction : tint)
             .padding(.horizontal, kind == .plain ? 0 : 18)
             .padding(.vertical, 8)
             .frame(minHeight: 44)
+            .jerreaderGlassProminent(in: Capsule(), tint: tint, isEnabled: drawsGlass) { $0 }
             .background {
                 switch kind {
+                case .filled where drawsGlass:
+                    Color.clear
                 case .filled:
                     Capsule()
                         .fill(tint)

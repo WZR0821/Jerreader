@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
@@ -29,6 +30,9 @@ class LearningUiFixtureActivity : ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // The application's background warmup also installs a process-wide usage sink.
+        // Finish that one first, so the fixture retains the in-memory sink it installs.
+        (application as com.jerreader.android.JerreaderApplication).graph
         val db = Room.inMemoryDatabaseBuilder(this, JerreaderDatabase::class.java).build()
         val graph = AppGraph(application, db)
         fixtureGraph = graph
@@ -38,6 +42,16 @@ class LearningUiFixtureActivity : ComponentActivity() {
             // 食べる would already be in the notebook and the sheet would offer 取消收藏 first.
             val seeded = !intent.getBooleanExtra("empty", false) &&
                 !intent.getBooleanExtra("contextual", false) && !intent.getBooleanExtra("aiModels", false)
+            if (intent.getBooleanExtra("cachePractice", false)) {
+                val cache = TranslationCacheEntity("t", "雨がやんだ。", "JAPANESE", "CHINESE_SIMPLIFIED",
+                    "offline", "雨停了。", "offline", 100, 200)
+                db.translationCacheDao().upsert(cache)
+                if (intent.getBooleanExtra("cachePaging", false)) {
+                    for (index in 1..5) db.translationCacheDao().upsert(cache.copy(cacheKey = "page$index",
+                        normalizedSourceText = "雨がやんだ。$index", translatedText = "雨停了。$index", lastAccessedAtEpochMillis = 200L - index))
+                }
+                db.translationCacheDao().upsert(cache.copy(cacheKey = "e", translatedText = "讲解", serviceNamespace = "offline|explain|v1", lastAccessedAtEpochMillis = 300))
+            }
             if (seeded) {
                 // The books here are not publications: 回到原文 and 继续读 are answered by this hook and
                 // written to [openedSources] instead of starting a reader (see learningSourceOpener).
@@ -96,10 +110,24 @@ class LearningUiFixtureActivity : ComponentActivity() {
                             val bar: @androidx.compose.runtime.Composable () -> Unit = {
                                 AppNavigationBar(fixtureTab.value) { if (it != AndroidAppTab.SETTINGS) fixtureTab.value = it }
                             }
+                            // 2.10.0 R2 (R1-导入-1): stands in for the view model's answer to a file the system picker
+                            // returned. The first pick is the wrong file (the page must stay and say why), the second a
+                            // good one (the page closes); changing the format clears the reason, as the app does.
+                            var importPicks by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
+                            var importProblem by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+                            var importPageClosings by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
                             if (fixtureTab.value == AndroidAppTab.LIBRARY) {
                                 com.jerreader.shared.ui.JerreaderLibraryApp(
-                                    state = com.jerreader.shared.ui.LibraryUiState(books = shelf, isLoading = false),
-                                    onImport = { _, _ -> }, onOpenBook = {}, onDeleteBook = {}, bottomBar = bar,
+                                    state = com.jerreader.shared.ui.LibraryUiState(
+                                        books = shelf, isLoading = false,
+                                        importProblem = importProblem, importPageClosings = importPageClosings
+                                    ),
+                                    onImport = { _, _ ->
+                                        if (importPicks++ == 0) importProblem = com.jerreader.shared.library.ImportFileCheck.mismatchMessage("epub")
+                                        else { importProblem = null; importPageClosings++ }
+                                    },
+                                    onClearImportProblem = { importProblem = null },
+                                    onOpenBook = {}, onDeleteBook = {}, bottomBar = bar,
                                     // Show the date line, as the app and iOS do.
                                     utcOffsetMillisAt = { java.util.TimeZone.getDefault().getOffset(it) },
                                     onPickCover = { selected -> coverSelection = selected; chooseCover.launch(arrayOf("image/*")) })

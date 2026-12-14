@@ -113,8 +113,18 @@ class ComicPublicationIntegrityTest {
                 // both read the page from the library copy.
                 onMain { session.tap(1, Offset(0.5f, 0.5f), ComicTapZone.MIDDLE, SystemClock.uptimeMillis()) }
                 delay(1_500)
-                onMain { session.box(1, ComicUnitRect(0.2, 0.2, 0.5, 0.5)) }
-                delay(1_500)
+                // Release in the same dispatch as down. The blank page has no
+                // selectable text, so the pending path must submit one exact box.
+                val rect = ComicUnitRect(0.2, 0.2, 0.5, 0.5)
+                onMain {
+                    session.pressText(1, Offset(0.2f, 0.2f))
+                    session.endPress(Offset(0.7f, 0.7f), rect)
+                }
+                kotlinx.coroutines.withTimeout(30_000) {
+                    while (onMain { session.noticeTypingTarget?.bounds != rect && session.card?.block?.bounds != rect }) {
+                        delay(100)
+                    }
+                }
                 onMain { session.pause() }
             }
             awaitClosedCheck()

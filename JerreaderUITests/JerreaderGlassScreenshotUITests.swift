@@ -1,0 +1,305 @@
+import UIKit
+import XCTest
+
+/// 2.9.0: Liquid Glass everywhere (docs/SPEC_2.9.0.md section 6.1), for
+/// looking at. Nothing here asserts how glass looks; each test walks to a
+/// screen and keeps its frame as an attachment (`lifetime = .keepAlways`),
+/// named `<light|dark>-<screen>`:
+///
+/// - the reader's bars over the text, shown and put away (immersive layout),
+///   the translation card over the text with 原文 and the 语言 row open, and
+///   the reading navigation the title opens;
+/// - the shelf with its 继续阅读 card, 学习 › 今天, 设置 › AI 大模型 and the
+///   用量 page.
+///
+/// Light and dark each; the card once more with no wash of paper colour under
+/// its text, to compare how readable it is (`--jerreader-glass-card-tint=0`).
+/// Every test leaves the standard layout and the light paper on.
+@MainActor
+final class JerreaderGlassScreenshotUITests: XCTestCase {
+    private var app: XCUIApplication!
+
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+    }
+
+    override func tearDown() {
+        XCUIDevice.shared.appearance = .light
+    }
+
+    // MARK: Reader
+
+    func testReaderBarsAndCardOnLightPaper() {
+        executionTimeAllowance = 300
+        launchReader()
+        // A test that failed on 深色 paper leaves it on for the next launch.
+        choosePaper("浅色")
+        walkReader(prefix: "light")
+    }
+
+    func testReaderBarsAndCardOnDarkPaper() {
+        executionTimeAllowance = 300
+        launchReader()
+        choosePaper("深色")
+        walkReader(prefix: "dark")
+        choosePaper("浅色")
+        app.terminate()
+    }
+
+    /// The card with no wash of paper colour under its text, light and dark
+    /// paper, next to `*-card-translation` (a wash of 25%).
+    func testCardWithoutAWashUnderItsText() {
+        executionTimeAllowance = 300
+        launchReader(extra: ["--jerreader-glass-card-tint=0"])
+        choosePaper("浅色")
+        translateASentence()
+        attach("light-card-no-wash")
+        closeTranslation()
+        choosePaper("深色")
+        translateASentence()
+        attach("dark-card-no-wash")
+        closeTranslation()
+        choosePaper("浅色")
+        app.terminate()
+    }
+
+    private func walkReader(prefix: String) {
+        chooseLayout("沉浸")
+        XCTAssertTrue(revealTop.waitForExistence(timeout: 8), "the immersive layout starts without bars")
+        attach("\(prefix)-reader-bars-away")
+
+        tapStrip(revealTop, dy: 0.8)
+        waitUntilGone(revealTop, timeout: 3, "the top strip brings the bars back")
+        attach("\(prefix)-reader-bars-shown")
+
+        // The card over the text, then 原文 and the 语言 row.
+        translateASentence()
+        attach("\(prefix)-card-translation")
+        let toggle = cardElement("translation-card-source-toggle")
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5), "a book's card offers 原文")
+        toggle.tap()
+        XCTAssertTrue(
+            cardElement("translation-card-source-language").waitForExistence(timeout: 5),
+            "原文 holds the 语言 row"
+        )
+        Thread.sleep(forTimeInterval: 0.6)
+        attach("\(prefix)-card-source-language")
+        closeTranslation()
+
+        chooseLayout("标准")
+        attach("\(prefix)-reader-standard")
+
+        // 阅读导航 from the title. In 标准 the bars stay; 沉浸 takes them
+        // away 4 s after the last touch, which the screenshots above outlast.
+        let title = app.buttons["reader-title-button"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5), "the title is a button")
+        title.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let sheet = app.navigationBars["阅读导航"]
+        XCTAssertTrue(sheet.waitForExistence(timeout: 5), "the title opens 阅读导航")
+        Thread.sleep(forTimeInterval: 1.0)
+        attach("\(prefix)-reader-navigation")
+        let grip = sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        grip.press(forDuration: 0.05, thenDragTo: grip.withOffset(CGVector(dx: 0, dy: 500)))
+        waitUntilGone(sheet, timeout: 5, "阅读导航 closes")
+    }
+
+    // MARK: Shelf, 学习, 设置
+
+    func testShelfWithItsContinueBarLight() {
+        executionTimeAllowance = 240
+        shelfAfterReading(prefix: "light")
+    }
+
+    func testShelfWithItsContinueBarDark() {
+        executionTimeAllowance = 240
+        XCUIDevice.shared.appearance = .dark
+        shelfAfterReading(prefix: "dark")
+    }
+
+    private func shelfAfterReading(prefix: String) {
+        launchReader()
+        let close = app.buttons["关闭阅读器"]
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        close.tap()
+        waitUntilGone(readerSettings, timeout: 8, "关闭阅读器 returns to the shelf")
+        let hero = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "继续阅读，")).firstMatch
+        XCTAssertTrue(hero.waitForExistence(timeout: 8), "the shelf shows the book just read")
+        Thread.sleep(forTimeInterval: 1.5)
+        attach("\(prefix)-shelf")
+        // 2.10.0: no bar over the tab bar any more; the card on the shelf is
+        // the only 继续阅读, and the tab bar is the same on every tab.
+        XCTAssertFalse(
+            app.descendants(matching: .any).matching(identifier: "library-continue-accessory").firstMatch.exists,
+            "the tab bar carries no 继续阅读 bar"
+        )
+        app.terminate()
+    }
+
+    func testLearningAndSettingsLight() {
+        executionTimeAllowance = 240
+        learningAndSettings(prefix: "light", dark: false)
+    }
+
+    func testLearningAndSettingsDark() {
+        executionTimeAllowance = 240
+        learningAndSettings(prefix: "dark", dark: true)
+    }
+
+    private func learningAndSettings(prefix: String, dark: Bool) {
+        // 学习 › 今天 on the learning fixture.
+        app = XCUIApplication()
+        app.launchArguments = [
+            "--jerreader-learning-ui-fixture", "--jerreader-learning-ui-open",
+            "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-ApplePersistenceIgnoreState", "YES",
+        ] + (dark ? ["--jerreader-learning-ui-dark"] : [])
+        app.launch()
+        XCTAssertTrue(app.navigationBars["学习"].waitForExistence(timeout: 20))
+        XCTAssertTrue(
+            cardElement("today-start-review").waitForExistence(timeout: 10), "今天 has 开始复习"
+        )
+        Thread.sleep(forTimeInterval: 1.0)
+        attach("\(prefix)-learning-today")
+        app.terminate()
+
+        // 设置 › AI 大模型 and 用量, with one counted request.
+        app = XCUIApplication()
+        app.launchArguments = [
+            "--jerreader-learning-ui-fixture", "--jerreader-learning-ui-empty",
+            "--jerreader-standalone-translator-ui-test", "--jerreader-usage-ui-fixture",
+            "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-ApplePersistenceIgnoreState", "YES",
+        ] + (dark ? ["--jerreader-learning-ui-dark"] : [])
+        app.launch()
+        XCTAssertTrue(app.navigationBars["学习"].waitForExistence(timeout: 20))
+        app.tabBars.buttons["设置"].tap()
+        XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 0.8)
+        attach("\(prefix)-settings-home")
+        let link = cardElement("aiModelsSettingsLink")
+        XCTAssertTrue(link.waitForExistence(timeout: 5))
+        link.tap()
+        XCTAssertTrue(app.navigationBars["AI 大模型"].waitForExistence(timeout: 5))
+        let line = cardElement("usageSummaryLine")
+        XCTAssertTrue(line.waitForExistence(timeout: 5))
+        wait(
+            for: [expectation(for: NSPredicate(format: "label == %@", "今天 1.2 万 tokens · 本月 1.2 万"), evaluatedWith: line)],
+            timeout: 15
+        )
+        Thread.sleep(forTimeInterval: 0.8)
+        attach("\(prefix)-settings-ai-models")
+        cardElement("usageSummaryRow").tap()
+        XCTAssertTrue(app.navigationBars["用量"].waitForExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 0.8)
+        attach("\(prefix)-usage-page")
+        app.terminate()
+    }
+
+    // MARK: Driving the reader (as JerreaderReaderLayoutUITests does)
+
+    private func launchReader(extra: [String] = []) {
+        app = XCUIApplication()
+        app.launchArguments = [
+            "--jerreader-sample-book-ui-test", "--jerreader-sample-text-ui-test",
+            "--jerreader-mock-translation-ui-test",
+            "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
+            "-ApplePersistenceIgnoreState", "YES",
+        ] + extra
+        app.launch()
+        XCTAssertTrue(readerSettings.waitForExistence(timeout: 60), "The sample book must open")
+        chooseLayout("标准")
+    }
+
+    private var readerSettings: XCUIElement { app.buttons["阅读设置"] }
+    private var revealTop: XCUIElement { app.buttons["reader-reveal-top"] }
+
+    private func cardElement(_ identifier: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: identifier).firstMatch
+    }
+
+    private var mockTranslation: XCUIElement {
+        app.textViews.matching(NSPredicate(format: "label CONTAINS %@", "Mock 翻译结果")).firstMatch
+    }
+
+    private func tapStrip(_ strip: XCUIElement, dy: CGFloat) {
+        strip.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: dy)).tap()
+    }
+
+    private func openReaderSettings() {
+        readerSettings.tapReaderChrome(in: app, revealingWith: revealTop)
+    }
+
+    private func waitUntilGone(_ element: XCUIElement, timeout: TimeInterval, _ message: String) {
+        // AX may spend an entire polling interval obtaining one real-book snapshot.
+        // Read its final state before deciding that the sheet failed to close.
+        XCTAssertTrue(element.waitForNonExistence(timeout: timeout) || !element.exists, message)
+    }
+
+    private func attach(_ name: String) {
+        Thread.sleep(forTimeInterval: 0.8)
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    private func chooseLayout(_ title: String) {
+        XCTAssertTrue(readerSettings.waitForExistence(timeout: 10))
+        openReaderSettings()
+        let sheet = app.navigationBars["阅读与翻译"]
+        XCTAssertTrue(sheet.waitForExistence(timeout: 5))
+        let segment = app.buttons[title == "沉浸" ? "readerLayout-immersive" : "readerLayout-standard"]
+        for _ in 0 ..< 4 {
+            if segment.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(segment.isHittable, "界面布局 must be reachable")
+        segment.tap()
+        XCTAssertTrue(segment.isSelected)
+        sheet.buttons["完成"].tap()
+        waitUntilGone(sheet, timeout: 5, "the settings sheet closes")
+    }
+
+    private func nudgeSheetUp() {
+        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.74))
+        let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.50))
+        from.press(forDuration: 0.05, thenDragTo: to)
+    }
+
+    private func choosePaper(_ title: String) {
+        XCTAssertTrue(readerSettings.waitForExistence(timeout: 10))
+        openReaderSettings()
+        let sheet = app.navigationBars["阅读与翻译"]
+        XCTAssertTrue(sheet.waitForExistence(timeout: 5))
+        let swatch = app.buttons["\(title)背景"]
+        var nudges = 0
+        while nudges < 14, !swatch.isHittable {
+            nudgeSheetUp()
+            nudges += 1
+        }
+        XCTAssertTrue(swatch.isHittable, "the \(title) paper must be reachable")
+        swatch.tap()
+        XCTAssertTrue(swatch.isSelected, "\(title) must become the paper")
+        sheet.buttons["完成"].tap()
+        waitUntilGone(sheet, timeout: 5, "the settings sheet closes")
+    }
+
+    private func translateASentence() {
+        let page = app.webViews.firstMatch
+        XCTAssertTrue(page.waitForExistence(timeout: 20), "the page must be showing")
+        let points: [(CGFloat, CGFloat)] = [
+            (0.50, 0.30), (0.46, 0.36), (0.54, 0.24), (0.42, 0.42), (0.58, 0.33), (0.38, 0.27),
+        ]
+        for (x, y) in points {
+            page.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).tap()
+            if mockTranslation.waitForExistence(timeout: 6) { break }
+        }
+        XCTAssertTrue(mockTranslation.exists, "a tap on a sentence must translate it")
+        Thread.sleep(forTimeInterval: 0.6)
+    }
+
+    private func closeTranslation() {
+        let close = app.buttons["关闭翻译"]
+        XCTAssertTrue(close.waitForExistence(timeout: 5), "the card has 关闭翻译")
+        close.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        waitUntilGone(mockTranslation, timeout: 5, "关闭翻译 puts the card away")
+    }
+}

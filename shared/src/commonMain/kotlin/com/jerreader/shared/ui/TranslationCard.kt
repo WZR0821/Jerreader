@@ -4,7 +4,6 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -29,11 +28,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,7 +40,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -135,7 +134,7 @@ sealed interface TranslationMenuEntry {
 }
 
 /** The entries between two dividers of the menu, under an optional [heading]. */
-private class TranslationMenuGroup(val entries: List<TranslationMenuEntry>, val heading: String? = null)
+internal class TranslationMenuGroup(val entries: List<TranslationMenuEntry>, val heading: String? = null)
 
 /** iOS `ReaderTranslationOverlay`: 88 since 2.2.3, with no action row under the text. */
 private val CardMinimumHeight = 88.dp
@@ -208,6 +207,13 @@ fun TranslationCard(
     isRetryCoolingDown: Boolean = false,
     onDrag: ((Float, Float) -> Unit)? = null,
     onDraggingChange: ((Boolean) -> Unit)? = null,
+    /**
+     * The finger let go of the header after a drag (2.10.0): how far it moved
+     * in that drag and how fast it was moving when it let go, in dp and dp per
+     * second, x then y. The caller decides whether that throws the window
+     * away ([com.jerreader.shared.library.ReaderWindowDismissal]).
+     */
+    onDragEnd: ((Float, Float, Float, Float) -> Unit)? = null,
     translationContent: (@Composable (TranslationCardState.Success) -> Unit)? = null,
     japaneseFuriganaEnabled: Boolean = false,
     onToggleFurigana: (() -> Unit)? = null,
@@ -275,7 +281,18 @@ fun TranslationCard(
      * first or last line (a recognised PDF page): that decides 扩展跨页句段
      * instead of the text. Null: judged from the text and its context.
      */
-    pageEdgeOverride: Boolean? = null
+    pageEdgeOverride: Boolean? = null,
+    /**
+     * 2.10.0 操作行: a fixed row under the body that does not scroll (划线 and
+     * 拷贝 of a long press's window, as iOS `ReaderWindowActionRow`).
+     */
+    footer: (@Composable () -> Unit)? = null,
+    /**
+     * 2.10.0: lets the window's placement read how tall the body would be
+     * with no limit, from the body's scroll state (see [TranslationCardScrollProbe]).
+     */
+    scrollProbe: TranslationCardScrollProbe? = null,
+    practice: (@Composable (TranslationResult) -> Unit)? = null
 ) {
     val success = state as? TranslationCardState.Success
     // A translation still being written cannot be starred, copied or asked
@@ -393,7 +410,8 @@ fun TranslationCard(
                 source = source,
                 onDismiss = onDismiss,
                 onDrag = onDrag,
-                onDraggingChange = onDraggingChange
+                onDraggingChange = onDraggingChange,
+                onDragEnd = onDragEnd
             )
             TranslationCardBody(
                 state = state,
@@ -418,21 +436,38 @@ fun TranslationCard(
                 },
                 // The header keeps its 44dp; the body scrolls in what is
                 // left, so a long card fills its maximum.
+                scrollProbe = scrollProbe,
                 modifier = if (boundedHeight) Modifier.weight(1f, fill = false) else Modifier
             )
+            if (finished != null && onFavorite != null) practice?.invoke(finished.result)
+            footer?.invoke()
         }
     }
 }
 
-/** The header band's colour (2.6.0): the accent, vermilion after a failure, a deeper accent in 修订. */
-private enum class CardBandTone { NORMAL, FAILURE, EDITING }
+/**
+ * The body's scroll state, for the window's placement (2.10.0): a body that
+ * scrolls knows how much more it holds than it shows, so the placement can
+ * tell the height the text needs from one measurement at a limit
+ * (`measured height + maxValue`) instead of measuring twice.
+ */
+class TranslationCardScrollProbe {
+    var state: androidx.compose.foundation.ScrollState? = null
 
-private fun bandColor(tone: CardBandTone, palette: JerreaderColors): Color {
+    /** What the body holds beyond what it shows, in pixels; 0 when it fits or nothing was composed. */
+    val hiddenPx: Int get() = state?.maxValue ?: 0
+}
+
+/** The header band's colour (2.6.0): the accent, vermilion after a failure, a deeper accent in 修订. */
+internal enum class CardBandTone { NORMAL, FAILURE, EDITING }
+
+internal fun bandColor(tone: CardBandTone, palette: JerreaderColors): Color {
     val metrics = TranslationCardHeaderMetrics
     // Multiplied with the colour's own alpha, never replacing it (2.5.0 review, item 1).
     fun Color.washed(light: Float, dark: Float) = copy(alpha = alpha * if (palette.isDark) dark else light)
     return when (tone) {
-        CardBandTone.NORMAL -> palette.accent.washed(metrics.BAND_ALPHA_LIGHT, metrics.BAND_ALPHA_DARK)
+        // 2.10.0: as iOS, the header is the body's own colour, one block; only 修订 and a failure tint it.
+        CardBandTone.NORMAL -> Color.Transparent
         CardBandTone.FAILURE -> palette.vermilion.washed(metrics.ERROR_BAND_ALPHA_LIGHT, metrics.ERROR_BAND_ALPHA_DARK)
         CardBandTone.EDITING -> palette.accent.washed(metrics.BAND_ALPHA_EDITING_LIGHT, metrics.BAND_ALPHA_EDITING_DARK)
     }
@@ -469,13 +504,12 @@ private fun TranslationCardHeader(
     onDismiss: () -> Unit,
     onDrag: ((Float, Float) -> Unit)?,
     onDraggingChange: ((Boolean) -> Unit)?,
+    onDragEnd: ((Float, Float, Float, Float) -> Unit)?,
     modifier: Modifier = Modifier
 ) {
     val metrics = TranslationCardHeaderMetrics
     val palette = jerreaderPalette
     val reduceMotion = LocalJerreaderReduceMotion.current
-    val dragHandler by rememberUpdatedState(onDrag)
-    val draggingHandler by rememberUpdatedState(onDraggingChange)
     var menuExpanded by remember { mutableStateOf(false) }
     val band by animateColorAsState(
         targetValue = bandColor(tone, palette),
@@ -500,25 +534,12 @@ private fun TranslationCardHeader(
                 addAll(menuGroups)
             }
             if (onDrag != null) {
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .pointerInput(Unit) {
-                            try {
-                                detectDragGestures(
-                                    onDragStart = { draggingHandler?.invoke(true) },
-                                    onDragEnd = { draggingHandler?.invoke(false) },
-                                    onDragCancel = { draggingHandler?.invoke(false) }
-                                ) { change, amount ->
-                                    change.consume()
-                                    dragHandler?.invoke(amount.x, amount.y)
-                                }
-                            } finally {
-                                // Leaving mid-drag must not keep the shadow off.
-                                draggingHandler?.invoke(false)
-                            }
-                        }
-                        .semantics { contentDescription = "移动翻译浮窗" }
+                WindowDragZone(
+                    label = "移动翻译浮窗",
+                    onDrag = onDrag,
+                    onDraggingChange = onDraggingChange,
+                    onDragEnd = onDragEnd,
+                    modifier = Modifier.matchParentSize()
                 )
                 // The 36×5 grabber that shows the card can be moved, centred
                 // both ways in the header (2.8.0; the caption no longer needs
@@ -551,7 +572,13 @@ private fun TranslationCardHeader(
             Row(
                 modifier = Modifier
                     .matchParentSize()
-                    .padding(horizontal = metrics.horizontalPadding),
+                    // 2.9.0: 原文 reaches to the card's edge (its capsule is
+                    // inset 10 inside its target); the narrow header's 更多
+                    // keeps the 2.
+                    .padding(
+                        start = if (wide) 0.dp else metrics.horizontalPadding,
+                        end = metrics.horizontalPadding
+                    ),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val moreButton = @Composable {
@@ -569,7 +596,11 @@ private fun TranslationCardHeader(
                 }
                 if (wide) {
                     if (reading != null) {
-                        TranslationCardSourceToggle(isExpanded = reading.isExpanded, onToggle = reading.onToggleExpanded)
+                        TranslationCardSourceToggle(
+                            isExpanded = reading.isExpanded,
+                            onToggle = reading.onToggleExpanded,
+                            leadingInset = metrics.sourceToggleVisualInset
+                        )
                     }
                     Spacer(Modifier.weight(1f))
                     moreButton()
@@ -581,7 +612,8 @@ private fun TranslationCardHeader(
                     icon = JerreaderIcon.CLOSE,
                     label = "关闭翻译",
                     onClick = onDismiss,
-                    tag = "translation-card-close"
+                    tag = "translation-card-close",
+                    circle = metrics.closeCircle
                 )
             }
         }
@@ -626,7 +658,8 @@ private fun TranslationCardBody(
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
     showsPhase: Boolean = true,
-    sourceSection: (@Composable () -> Unit)? = null
+    sourceSection: (@Composable () -> Unit)? = null,
+    scrollProbe: TranslationCardScrollProbe? = null
 ) {
     val phase = phaseIdentity(state)
     val openingPhase = remember { phase }
@@ -634,9 +667,11 @@ private fun TranslationCardBody(
     // A new phase starts at the top again, as when the whole body was keyed;
     // not while 原文 is open, which keeps its place (and 修订 its field) in view.
     val scrollState = key(if (sourceSection != null) SourceSectionScrollKey else phase) { rememberScrollState() }
+    if (scrollProbe != null) SideEffect { scrollProbe.state = scrollState }
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .windowFootFade(scrollState)
             .verticalScroll(scrollState)
             .padding(start = JerreaderSpacing.md, end = JerreaderSpacing.md, top = 2.dp, bottom = 14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -828,13 +863,14 @@ private fun TranslationCardLearningRows(
  * 44dp target. Pressing shrinks it to 0.9.
  */
 @Composable
-private fun TranslationCardIconButton(
+internal fun TranslationCardIconButton(
     icon: JerreaderIcon,
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     /** The test tag, the same as the iOS accessibility identifier (2.6.0). */
-    tag: String? = null
+    tag: String? = null,
+    circle: Dp = TranslationCardHeaderMetrics.buttonCircle
 ) {
     val metrics = TranslationCardHeaderMetrics
     val wash = MaterialTheme.colorScheme.onSurface
@@ -855,7 +891,7 @@ private fun TranslationCardIconButton(
     ) {
         Box(
             modifier = Modifier
-                .size(metrics.buttonCircle)
+                .size(circle)
                 .jerreaderPressScale(source, pressedScale = 0.9f)
                 .drawBehind { drawCircle(fill) },
             contentAlignment = Alignment.Center
@@ -867,7 +903,7 @@ private fun TranslationCardIconButton(
 
 /** The groups of 更多翻译操作, with a divider between each two. */
 @Composable
-private fun TranslationCardMenu(groups: List<TranslationMenuGroup>, onDone: () -> Unit) {
+internal fun TranslationCardMenu(groups: List<TranslationMenuGroup>, onDone: () -> Unit) {
     val line = jerreaderPalette.line
     groups.forEachIndexed { index, group ->
         if (index > 0) JerreaderDivider(color = line)
@@ -1115,7 +1151,7 @@ private fun translationMenuGroups(
                     }
                 }
             }
-            add(TranslationMenuEntry.Action("翻译设置", JerreaderIcon.GEAR, run = onOpenSettings))
+            add(TranslationMenuEntry.Action("翻译设置", JerreaderIcon.GEAR_OUTLINE, run = onOpenSettings))
         }
         // iOS `canRetryTranslation`: a whole translation or a failure that
         // asking again can help, never while it loads, nor in the 5 seconds
@@ -1176,8 +1212,31 @@ private fun spokenDirection(source: LanguageCode?, target: LanguageCode): String
     }
 
 /** The iOS `LanguageCode.displayName`. */
-private fun languageName(language: LanguageCode): String = when (language) {
-    LanguageCode.JAPANESE -> "日语"
-    LanguageCode.ENGLISH -> "英语"
-    LanguageCode.CHINESE_SIMPLIFIED -> "简体中文"
-}
+private fun languageName(language: LanguageCode): String = TranslationCardLanguagePolicy.name(language)
+
+
+/**
+ * 底部渐隐 (2.10.0, as iOS `ReaderWindowFootFade`): while there is more below
+ * what the body shows, its last 22dp fade out, so a line cut by the window's
+ * edge reads as "more below" and not as a clipped last line. Nothing fades
+ * once the end is in view.
+ */
+internal fun Modifier.windowFootFade(scrollState: androidx.compose.foundation.ScrollState): Modifier =
+    this
+        .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+        .drawWithContent {
+            drawContent()
+            if (scrollState.canScrollForward) {
+                val fade = 22.dp.toPx().coerceAtMost(size.height)
+                drawRect(
+                    brush = androidx.compose.ui.graphics.Brush.verticalGradient(
+                        colors = listOf(Color.Black, Color.Transparent),
+                        startY = size.height - fade,
+                        endY = size.height
+                    ),
+                    topLeft = androidx.compose.ui.geometry.Offset(0f, size.height - fade),
+                    size = androidx.compose.ui.geometry.Size(size.width, fade),
+                    blendMode = androidx.compose.ui.graphics.BlendMode.DstIn
+                )
+            }
+        }

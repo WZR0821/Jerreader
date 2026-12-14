@@ -123,11 +123,22 @@ private fun BundledDictionariesCard() {
         BundledDictionaryRow(BundledJapaneseDictionary.TITLE, BundledJapaneseDictionary.ATTRIBUTION) {
             context.openLink(BundledJapaneseDictionary.LICENSE)
         }
+        // 2.10.0 (A2): as on iOS, the data licences' credits sit here and not on the settings home.
+        BundledDictionaryRow(JLPT_CREDIT, null, caption = true) { context.openLink(BundledJapaneseDictionary.LICENSE) }
+        BundledDictionaryRow(TAP_WORD_CREDIT, null, caption = true) {}
     }
 }
 
+private const val JLPT_CREDIT = "JLPT 词表：yomitan-jlpt-vocab（stephenmk），基于 Jonathan Waller 的 JLPT Resources，按 CC BY-SA 4.0 提供。"
+private const val TAP_WORD_CREDIT = "点词切分数据：派生自 JMdict（© Electronic Dictionary Research and Development Group，CC BY-SA 4.0）和 ECDICT（MIT）。"
+
 @Composable
-private fun BundledDictionaryRow(title: String, detail: String?, onClick: () -> Unit) {
+private fun BundledDictionaryRow(
+    title: String,
+    detail: String?,
+    caption: Boolean = false,
+    onClick: () -> Unit
+) {
     val interaction = remember { MutableInteractionSource() }
     Row(
         modifier = Modifier
@@ -141,7 +152,11 @@ private fun BundledDictionaryRow(title: String, detail: String?, onClick: () -> 
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(title, style = JerreaderLearningType.subheadline.copy(fontWeight = FontWeight.SemiBold))
+            if (caption) {
+                Text(title, style = JerreaderLearningType.caption, color = MaterialTheme.colorScheme.plainSecondary)
+            } else {
+                Text(title, style = JerreaderLearningType.subheadline.copy(fontWeight = FontWeight.SemiBold))
+            }
             detail?.let {
                 Text(it, style = JerreaderLearningType.caption, color = MaterialTheme.colorScheme.plainSecondary)
             }

@@ -7,7 +7,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.*
 
-enum class JerreaderIcon { CLOSE, TABLE_OF_CONTENTS, BOOKMARK_OUTLINE, BOOKMARK_FILLED, TEXT_FORMAT, CHEVRON_LEFT, CHEVRON_RIGHT, CHEVRON_FORWARD, CHEVRON_DOWN, CHEVRON_UP_DOWN, CHEVRON_DOUBLE_LEFT, CHEVRON_DOUBLE_RIGHT, SPEECH_BUBBLE, SPEECH_BUBBLE_FILLED, MORE, MORE_CIRCLE, TREND, GRID, CLOCK, PLUS, SORT, CHECKLIST, SEARCH, INFO, SLIDERS, PALETTE, QUESTION, SHIELD, EXTERNAL_DRIVE, HAND, BOOKS, DICTIONARY, GEAR, STAR_OUTLINE, STAR_FILLED, DOWNLOAD, RESTORE, LOCK, SWAP, COPY, WARNING, CHECK_CIRCLE, TRASH, SHARE, REVIEW, SENTENCES, NOTE, CHART, CHECK, FOLDER, PHOTO, PHOTO_FILLED, PENCIL, CLOSE_CIRCLE, EYE, BOOK_CLOSED, TRANSLATION_BUBBLE_FILLED, DOC_PDF, DOC_WORD, DOC_PLAIN, PALETTE_FILLED, SPARKLES, EXTERNAL_DRIVE_FILLED, HAND_FILLED, SPEAKER, STOP, CHEVRON_UP, ARROW_CLOCKWISE, ARROW_TRIANGLE_CIRCLEPATH, STAR_SLASH, HIGHLIGHTER, PENCIL_LINE, NOTE_BADGE_PLUS, RECTANGLE_SPLIT, TEXT_LINE_MAGNIFY, LIGHTBULB, ARROW_UTURN_LEFT, TEXT_ALIGN_LEFT, SPARKLE_MAGNIFYINGGLASS, CROP, BUBBLE_LEFT_AND_RIGHT, HOURGLASS, QUOTE_OPENING }
+enum class JerreaderIcon { CLOSE, TABLE_OF_CONTENTS, BOOKMARK_OUTLINE, BOOKMARK_FILLED, TEXT_FORMAT, CHEVRON_LEFT, CHEVRON_RIGHT, CHEVRON_FORWARD, CHEVRON_DOWN, CHEVRON_UP_DOWN, CHEVRON_DOUBLE_LEFT, CHEVRON_DOUBLE_RIGHT, SPEECH_BUBBLE, SPEECH_BUBBLE_FILLED, MORE, MORE_CIRCLE, TREND, GRID, CLOCK, PLUS, SORT, CHECKLIST, SEARCH, INFO, SLIDERS, PALETTE, QUESTION, SHIELD, EXTERNAL_DRIVE, HAND, BOOKS, DICTIONARY, GEAR, STAR_OUTLINE, STAR_FILLED, DOWNLOAD, RESTORE, LOCK, SWAP, COPY, WARNING, CHECK_CIRCLE, TRASH, SHARE, REVIEW, SENTENCES, NOTE, CHART, CHECK, FOLDER, PHOTO, PHOTO_FILLED, PENCIL, CLOSE_CIRCLE, EYE, BOOK_CLOSED, TRANSLATION_BUBBLE_FILLED, DOC_PDF, DOC_WORD, DOC_PLAIN, PALETTE_FILLED, SPARKLES, EXTERNAL_DRIVE_FILLED, HAND_FILLED, SPEAKER, STOP, CHEVRON_UP, ARROW_CLOCKWISE, ARROW_TRIANGLE_CIRCLEPATH, STAR_SLASH, HIGHLIGHTER, PENCIL_LINE, NOTE_BADGE_PLUS, RECTANGLE_SPLIT, TEXT_LINE_MAGNIFY, LIGHTBULB, ARROW_UTURN_LEFT, TEXT_ALIGN_LEFT, SPARKLE_MAGNIFYINGGLASS, CROP, BUBBLE_LEFT_AND_RIGHT, HOURGLASS, QUOTE_OPENING, EYE_SLASH, ARROW_RIGHT, ARROW_UP, ARROW_UP_RIGHT, CIRCLE_LEFTHALF_FILLED, TEXTFORMAT_SIZE_SMALLER, SUN_MAX, TIMER, FUNNEL, BOLT_HORIZONTAL_CIRCLE, PERSON_CROP_CIRCLE_BADGE_CHECKMARK, ARROW_FORWARD_CIRCLE, GEAR_OUTLINE, BOOKS_OUTLINE, CHECK_CIRCLE_FILLED, CLOSE_CIRCLE_FILLED, ARROW_CLOCKWISE_CIRCLE }
 
 private data class IconPath(val path: Path, val filled: Boolean)
 private val iconPaths: Map<JerreaderIcon, List<IconPath>> = mapOf(
@@ -939,6 +939,7 @@ private val iconPaths: Map<JerreaderIcon, List<IconPath>> = mapOf(
             close()
             moveTo(14.3f, 6f)
             lineTo(18f, 9.7f)
+            fillType = PathFillType.EvenOdd
         }, false),
     ),
     JerreaderIcon.CLOSE_CIRCLE to listOf(
@@ -953,6 +954,7 @@ private val iconPaths: Map<JerreaderIcon, List<IconPath>> = mapOf(
             lineTo(14.7f, 14.7f)
             moveTo(14.7f, 9.3f)
             lineTo(9.3f, 14.7f)
+            fillType = PathFillType.EvenOdd
         }, false),
     ),
     JerreaderIcon.EYE to listOf(
@@ -969,6 +971,7 @@ private val iconPaths: Map<JerreaderIcon, List<IconPath>> = mapOf(
             cubicTo(9f, 10.34f, 10.34f, 9f, 12f, 9f)
             cubicTo(13.66f, 9f, 15f, 10.34f, 15f, 12f)
             close()
+            fillType = PathFillType.EvenOdd
         }, false),
     ),
     JerreaderIcon.BOOK_CLOSED to listOf(
@@ -1312,6 +1315,7 @@ private val iconPaths: Map<JerreaderIcon, List<IconPath>> = mapOf(
             quadraticTo(18.7f, 12f, 16.5f, 15.2f)
             moveTo(19f, 6.2f)
             quadraticTo(22.2f, 12f, 19f, 17.8f)
+            fillType = PathFillType.EvenOdd
         }, false),
     ),
     JerreaderIcon.STOP to listOf(
@@ -1329,13 +1333,12 @@ private val iconPaths: Map<JerreaderIcon, List<IconPath>> = mapOf(
             fillType = PathFillType.EvenOdd
         }, true),
     ),
-    // The SF Symbols of the translation card's 更多 menu and its answers,
-    // drawn in the same 24-point stroke (2.2.3 parity with iOS).
     JerreaderIcon.CHEVRON_UP to listOf(
         IconPath(Path().apply {
             moveTo(5f, 15f)
             lineTo(12f, 8f)
             lineTo(19f, 15f)
+            fillType = PathFillType.EvenOdd
         }, false),
     ),
     JerreaderIcon.ARROW_CLOCKWISE to listOf(
@@ -1347,6 +1350,7 @@ private val iconPaths: Map<JerreaderIcon, List<IconPath>> = mapOf(
             moveTo(22f, 4f)
             lineTo(22f, 11f)
             lineTo(15f, 11f)
+            fillType = PathFillType.EvenOdd
         }, false),
     ),
     JerreaderIcon.ARROW_TRIANGLE_CIRCLEPATH to listOf(
@@ -1357,6 +1361,7 @@ private val iconPaths: Map<JerreaderIcon, List<IconPath>> = mapOf(
             moveTo(19.4f, 13.6f)
             cubicTo(18.6f, 17.1f, 15.6f, 19.5f, 12f, 19.5f)
             cubicTo(8.6f, 19.5f, 5.7f, 17.3f, 4.8f, 14.4f)
+            fillType = PathFillType.EvenOdd
         }, false),
         IconPath(Path().apply {
             moveTo(16.6f, 9.4f)
@@ -1385,6 +1390,7 @@ private val iconPaths: Map<JerreaderIcon, List<IconPath>> = mapOf(
             close()
             moveTo(3f, 3f)
             lineTo(21f, 21f)
+            fillType = PathFillType.EvenOdd
         }, false),
     ),
     JerreaderIcon.HIGHLIGHTER to listOf(
@@ -1399,6 +1405,7 @@ private val iconPaths: Map<JerreaderIcon, List<IconPath>> = mapOf(
             lineTo(10.5f, 17.5f)
             moveTo(14f, 22f)
             lineTo(21f, 22f)
+            fillType = PathFillType.EvenOdd
         }, false),
     ),
     JerreaderIcon.PENCIL_LINE to listOf(
@@ -1413,6 +1420,7 @@ private val iconPaths: Map<JerreaderIcon, List<IconPath>> = mapOf(
             lineTo(18f, 7.7f)
             moveTo(3f, 21.5f)
             lineTo(21f, 21.5f)
+            fillType = PathFillType.EvenOdd
         }, false),
     ),
     JerreaderIcon.NOTE_BADGE_PLUS to listOf(
@@ -1435,6 +1443,7 @@ private val iconPaths: Map<JerreaderIcon, List<IconPath>> = mapOf(
             lineTo(19f, 8.5f)
             moveTo(15.5f, 5f)
             lineTo(22.5f, 5f)
+            fillType = PathFillType.EvenOdd
         }, false),
     ),
     JerreaderIcon.RECTANGLE_SPLIT to listOf(
@@ -1451,6 +1460,7 @@ private val iconPaths: Map<JerreaderIcon, List<IconPath>> = mapOf(
             close()
             moveTo(12f, 5f)
             lineTo(12f, 19f)
+            fillType = PathFillType.EvenOdd
         }, false),
     ),
     JerreaderIcon.TEXT_LINE_MAGNIFY to listOf(
@@ -1469,6 +1479,7 @@ private val iconPaths: Map<JerreaderIcon, List<IconPath>> = mapOf(
             close()
             moveTo(17.9f, 17.9f)
             lineTo(21.5f, 21.5f)
+            fillType = PathFillType.EvenOdd
         }, false),
     ),
     JerreaderIcon.LIGHTBULB to listOf(
@@ -1483,6 +1494,7 @@ private val iconPaths: Map<JerreaderIcon, List<IconPath>> = mapOf(
             lineTo(14.5f, 19.5f)
             moveTo(10.5f, 22f)
             lineTo(13.5f, 22f)
+            fillType = PathFillType.EvenOdd
         }, false),
     ),
     JerreaderIcon.ARROW_UTURN_LEFT to listOf(
@@ -1495,6 +1507,7 @@ private val iconPaths: Map<JerreaderIcon, List<IconPath>> = mapOf(
             moveTo(8.5f, 4.5f)
             lineTo(4f, 9f)
             lineTo(8.5f, 13.5f)
+            fillType = PathFillType.EvenOdd
         }, false),
     ),
     JerreaderIcon.TEXT_ALIGN_LEFT to listOf(
@@ -1507,6 +1520,7 @@ private val iconPaths: Map<JerreaderIcon, List<IconPath>> = mapOf(
             lineTo(21f, 15f)
             moveTo(3f, 20f)
             lineTo(13f, 20f)
+            fillType = PathFillType.EvenOdd
         }, false),
     ),
     JerreaderIcon.SPARKLE_MAGNIFYINGGLASS to listOf(
@@ -1519,6 +1533,7 @@ private val iconPaths: Map<JerreaderIcon, List<IconPath>> = mapOf(
             close()
             moveTo(15f, 15f)
             lineTo(21f, 21f)
+            fillType = PathFillType.EvenOdd
         }, false),
         IconPath(Path().apply {
             moveTo(10f, 6.3f)
@@ -1538,6 +1553,7 @@ private val iconPaths: Map<JerreaderIcon, List<IconPath>> = mapOf(
             moveTo(2f, 6f)
             lineTo(18f, 6f)
             lineTo(18f, 22f)
+            fillType = PathFillType.EvenOdd
         }, false),
     ),
     JerreaderIcon.BUBBLE_LEFT_AND_RIGHT to listOf(
@@ -1566,6 +1582,7 @@ private val iconPaths: Map<JerreaderIcon, List<IconPath>> = mapOf(
             lineTo(11f, 17f)
             quadraticTo(9f, 17f, 9f, 15f)
             lineTo(9f, 14.5f)
+            fillType = PathFillType.EvenOdd
         }, false),
     ),
     JerreaderIcon.HOURGLASS to listOf(
@@ -1584,6 +1601,7 @@ private val iconPaths: Map<JerreaderIcon, List<IconPath>> = mapOf(
             cubicTo(17f, 9f, 12f, 10f, 12f, 12f)
             cubicTo(12f, 14f, 17f, 15f, 17f, 18f)
             lineTo(17f, 22f)
+            fillType = PathFillType.EvenOdd
         }, false),
     ),
     JerreaderIcon.QUOTE_OPENING to listOf(
@@ -1606,6 +1624,365 @@ private val iconPaths: Map<JerreaderIcon, List<IconPath>> = mapOf(
             close()
             fillType = PathFillType.EvenOdd
         }, true),
+    ),
+    JerreaderIcon.EYE_SLASH to listOf(
+        IconPath(Path().apply {
+            moveTo(2.2f, 12f)
+            cubicTo(4.2f, 7.4f, 7.8f, 5f, 12f, 5f)
+            cubicTo(16.2f, 5f, 19.8f, 7.4f, 21.8f, 12f)
+            cubicTo(19.8f, 16.6f, 16.2f, 19f, 12f, 19f)
+            cubicTo(7.8f, 19f, 4.2f, 16.6f, 2.2f, 12f)
+            close()
+            moveTo(15f, 12f)
+            cubicTo(15f, 13.66f, 13.66f, 15f, 12f, 15f)
+            cubicTo(10.34f, 15f, 9f, 13.66f, 9f, 12f)
+            cubicTo(9f, 10.34f, 10.34f, 9f, 12f, 9f)
+            cubicTo(13.66f, 9f, 15f, 10.34f, 15f, 12f)
+            close()
+            fillType = PathFillType.EvenOdd
+        }, false),
+        IconPath(Path().apply {
+            moveTo(4f, 4f)
+            lineTo(20f, 20f)
+            fillType = PathFillType.EvenOdd
+        }, false),
+    ),
+    JerreaderIcon.ARROW_RIGHT to listOf(
+        IconPath(Path().apply {
+            moveTo(4f, 12f)
+            lineTo(20f, 12f)
+            moveTo(14f, 6f)
+            lineTo(20f, 12f)
+            lineTo(14f, 18f)
+            fillType = PathFillType.EvenOdd
+        }, false),
+    ),
+    JerreaderIcon.ARROW_UP to listOf(
+        IconPath(Path().apply {
+            moveTo(12f, 20f)
+            lineTo(12f, 4f)
+            moveTo(6f, 10f)
+            lineTo(12f, 4f)
+            lineTo(18f, 10f)
+            fillType = PathFillType.EvenOdd
+        }, false),
+    ),
+    JerreaderIcon.ARROW_UP_RIGHT to listOf(
+        IconPath(Path().apply {
+            moveTo(6f, 18f)
+            lineTo(18f, 6f)
+            moveTo(8f, 6f)
+            lineTo(18f, 6f)
+            lineTo(18f, 16f)
+            fillType = PathFillType.EvenOdd
+        }, false),
+    ),
+    JerreaderIcon.CIRCLE_LEFTHALF_FILLED to listOf(
+        IconPath(Path().apply {
+            moveTo(12f, 3f)
+            cubicTo(16.971f, 3f, 21f, 7.029f, 21f, 12f)
+            cubicTo(21f, 16.971f, 16.971f, 21f, 12f, 21f)
+            cubicTo(7.029f, 21f, 3f, 16.971f, 3f, 12f)
+            cubicTo(3f, 7.029f, 7.029f, 3f, 12f, 3f)
+            close()
+            fillType = PathFillType.EvenOdd
+        }, false),
+        IconPath(Path().apply {
+            moveTo(12f, 3f)
+            cubicTo(7.03f, 3f, 3f, 7.03f, 3f, 12f)
+            cubicTo(3f, 16.97f, 7.03f, 21f, 12f, 21f)
+            close()
+            fillType = PathFillType.EvenOdd
+        }, true),
+    ),
+    JerreaderIcon.TEXTFORMAT_SIZE_SMALLER to listOf(
+        IconPath(Path().apply {
+            moveTo(12f, 4f)
+            lineTo(12f, 18.5f)
+            quadraticTo(12f, 20f, 10.5f, 20f)
+            moveTo(6.5f, 9f)
+            lineTo(4f, 15.5f)
+            moveTo(17.5f, 9f)
+            lineTo(20f, 15.5f)
+            fillType = PathFillType.EvenOdd
+        }, false),
+    ),
+    JerreaderIcon.SUN_MAX to listOf(
+        IconPath(Path().apply {
+            moveTo(12f, 8f)
+            cubicTo(14.209f, 8f, 16f, 9.791f, 16f, 12f)
+            cubicTo(16f, 14.209f, 14.209f, 16f, 12f, 16f)
+            cubicTo(9.791f, 16f, 8f, 14.209f, 8f, 12f)
+            cubicTo(8f, 9.791f, 9.791f, 8f, 12f, 8f)
+            close()
+            fillType = PathFillType.EvenOdd
+        }, false),
+        IconPath(Path().apply {
+            moveTo(12f, 2.5f)
+            lineTo(12f, 4.5f)
+            moveTo(12f, 19.5f)
+            lineTo(12f, 21.5f)
+            moveTo(2.5f, 12f)
+            lineTo(4.5f, 12f)
+            moveTo(19.5f, 12f)
+            lineTo(21.5f, 12f)
+            moveTo(5.3f, 5.3f)
+            lineTo(6.7f, 6.7f)
+            moveTo(17.3f, 17.3f)
+            lineTo(18.7f, 18.7f)
+            moveTo(5.3f, 18.7f)
+            lineTo(6.7f, 17.3f)
+            moveTo(17.3f, 6.7f)
+            lineTo(18.7f, 5.3f)
+            fillType = PathFillType.EvenOdd
+        }, false),
+    ),
+    JerreaderIcon.TIMER to listOf(
+        IconPath(Path().apply {
+            moveTo(12f, 6.0f)
+            cubicTo(16.142f, 6.0f, 19.5f, 9.358f, 19.5f, 13.5f)
+            cubicTo(19.5f, 17.642f, 16.142f, 21.0f, 12f, 21.0f)
+            cubicTo(7.858f, 21.0f, 4.5f, 17.642f, 4.5f, 13.5f)
+            cubicTo(4.5f, 9.358f, 7.858f, 6.0f, 12f, 6.0f)
+            close()
+            fillType = PathFillType.EvenOdd
+        }, false),
+        IconPath(Path().apply {
+            moveTo(10f, 2.8f)
+            lineTo(14f, 2.8f)
+            moveTo(12f, 2.8f)
+            lineTo(12f, 6f)
+            moveTo(12f, 13.5f)
+            lineTo(15f, 10.5f)
+            fillType = PathFillType.EvenOdd
+        }, false),
+    ),
+    JerreaderIcon.FUNNEL to listOf(
+        IconPath(Path().apply {
+            moveTo(3.5f, 5f)
+            lineTo(20.5f, 5f)
+            lineTo(14f, 12.5f)
+            lineTo(14f, 19f)
+            lineTo(10f, 17f)
+            lineTo(10f, 12.5f)
+            close()
+            fillType = PathFillType.EvenOdd
+        }, false),
+    ),
+    JerreaderIcon.BOLT_HORIZONTAL_CIRCLE to listOf(
+        IconPath(Path().apply {
+            moveTo(12f, 3f)
+            cubicTo(16.971f, 3f, 21f, 7.029f, 21f, 12f)
+            cubicTo(21f, 16.971f, 16.971f, 21f, 12f, 21f)
+            cubicTo(7.029f, 21f, 3f, 16.971f, 3f, 12f)
+            cubicTo(3f, 7.029f, 7.029f, 3f, 12f, 3f)
+            close()
+            fillType = PathFillType.EvenOdd
+        }, false),
+        IconPath(Path().apply {
+            moveTo(7f, 13.8f)
+            lineTo(11.2f, 8.6f)
+            lineTo(11.2f, 11.4f)
+            lineTo(17f, 10.2f)
+            lineTo(12.8f, 15.4f)
+            lineTo(12.8f, 12.6f)
+            close()
+            fillType = PathFillType.EvenOdd
+        }, false),
+    ),
+    JerreaderIcon.PERSON_CROP_CIRCLE_BADGE_CHECKMARK to listOf(
+        IconPath(Path().apply {
+            moveTo(11f, 3.5f)
+            cubicTo(15.695f, 3.5f, 19.5f, 7.305f, 19.5f, 12f)
+            cubicTo(19.5f, 16.695f, 15.695f, 20.5f, 11f, 20.5f)
+            cubicTo(6.305f, 20.5f, 2.5f, 16.695f, 2.5f, 12f)
+            cubicTo(2.5f, 7.305f, 6.305f, 3.5f, 11f, 3.5f)
+            close()
+            fillType = PathFillType.EvenOdd
+        }, false),
+        IconPath(Path().apply {
+            moveTo(11f, 7.0f)
+            cubicTo(12.326f, 7.0f, 13.4f, 8.074f, 13.4f, 9.4f)
+            cubicTo(13.4f, 10.726f, 12.326f, 11.8f, 11f, 11.8f)
+            cubicTo(9.674f, 11.8f, 8.6f, 10.726f, 8.6f, 9.4f)
+            cubicTo(8.6f, 8.074f, 9.674f, 7.0f, 11f, 7.0f)
+            close()
+            fillType = PathFillType.EvenOdd
+        }, false),
+        IconPath(Path().apply {
+            moveTo(5.4f, 17.8f)
+            cubicTo(6.2f, 15.2f, 8.4f, 14f, 11f, 14f)
+            cubicTo(13.6f, 14f, 15.8f, 15.2f, 16.6f, 17.8f)
+            fillType = PathFillType.EvenOdd
+        }, false),
+        IconPath(Path().apply {
+            moveTo(16.6f, 18.6f)
+            lineTo(18.6f, 20.6f)
+            lineTo(22f, 16.6f)
+            fillType = PathFillType.EvenOdd
+        }, false),
+    ),
+    JerreaderIcon.ARROW_FORWARD_CIRCLE to listOf(
+        IconPath(Path().apply {
+            moveTo(12f, 3f)
+            cubicTo(16.971f, 3f, 21f, 7.029f, 21f, 12f)
+            cubicTo(21f, 16.971f, 16.971f, 21f, 12f, 21f)
+            cubicTo(7.029f, 21f, 3f, 16.971f, 3f, 12f)
+            cubicTo(3f, 7.029f, 7.029f, 3f, 12f, 3f)
+            close()
+            fillType = PathFillType.EvenOdd
+        }, false),
+        IconPath(Path().apply {
+            moveTo(8f, 12f)
+            lineTo(16f, 12f)
+            moveTo(12.5f, 8.5f)
+            lineTo(16f, 12f)
+            lineTo(12.5f, 15.5f)
+            fillType = PathFillType.EvenOdd
+        }, false),
+    ),
+    JerreaderIcon.GEAR_OUTLINE to listOf(
+        IconPath(Path().apply {
+            moveTo(12.0f, 3.1f)
+            lineTo(13.436f, 1.094f)
+            lineTo(14.847f, 1.375f)
+            lineTo(15.406f, 3.777f)
+            lineTo(16.45f, 4.292f)
+            lineTo(18.696f, 3.273f)
+            lineTo(19.778f, 4.222f)
+            lineTo(19.061f, 6.582f)
+            lineTo(19.708f, 7.55f)
+            lineTo(22.163f, 7.79f)
+            lineTo(22.625f, 9.153f)
+            lineTo(20.824f, 10.838f)
+            lineTo(20.9f, 12.0f)
+            lineTo(22.906f, 13.436f)
+            lineTo(22.625f, 14.847f)
+            lineTo(20.223f, 15.406f)
+            lineTo(19.708f, 16.45f)
+            lineTo(20.727f, 18.696f)
+            lineTo(19.778f, 19.778f)
+            lineTo(17.418f, 19.061f)
+            lineTo(16.45f, 19.708f)
+            lineTo(16.21f, 22.163f)
+            lineTo(14.847f, 22.625f)
+            lineTo(13.162f, 20.824f)
+            lineTo(12.0f, 20.9f)
+            lineTo(10.564f, 22.906f)
+            lineTo(9.153f, 22.625f)
+            lineTo(8.594f, 20.223f)
+            lineTo(7.55f, 19.708f)
+            lineTo(5.304f, 20.727f)
+            lineTo(4.222f, 19.778f)
+            lineTo(4.939f, 17.418f)
+            lineTo(4.292f, 16.45f)
+            lineTo(1.837f, 16.21f)
+            lineTo(1.375f, 14.847f)
+            lineTo(3.176f, 13.162f)
+            lineTo(3.1f, 12.0f)
+            lineTo(1.094f, 10.564f)
+            lineTo(1.375f, 9.153f)
+            lineTo(3.777f, 8.594f)
+            lineTo(4.292f, 7.55f)
+            lineTo(3.273f, 5.304f)
+            lineTo(4.222f, 4.222f)
+            lineTo(6.582f, 4.939f)
+            lineTo(7.55f, 4.292f)
+            lineTo(7.79f, 1.837f)
+            lineTo(9.153f, 1.375f)
+            lineTo(10.838f, 3.176f)
+            close()
+            moveTo(16f, 12f)
+            cubicTo(16f, 14.20914f, 14.20914f, 16f, 12f, 16f)
+            cubicTo(9.79086f, 16f, 8f, 14.20914f, 8f, 12f)
+            cubicTo(8f, 9.79086f, 9.79086f, 8f, 12f, 8f)
+            cubicTo(14.20914f, 8f, 16f, 9.79086f, 16f, 12f)
+            close()
+            fillType = PathFillType.EvenOdd
+        }, false),
+    ),
+    JerreaderIcon.BOOKS_OUTLINE to listOf(
+        IconPath(Path().apply {
+            moveTo(2.5f, 3.5f)
+            lineTo(6.5f, 3.5f)
+            lineTo(6.5f, 21.5f)
+            lineTo(2.5f, 21.5f)
+            close()
+            moveTo(8.5f, 1.5f)
+            lineTo(13f, 1.5f)
+            lineTo(13f, 21.5f)
+            lineTo(8.5f, 21.5f)
+            close()
+            moveTo(15f, 4.5f)
+            lineTo(18.5f, 3.5f)
+            lineTo(23f, 20.5f)
+            lineTo(19.5f, 21.5f)
+            close()
+            fillType = PathFillType.EvenOdd
+        }, false),
+    ),
+    JerreaderIcon.CHECK_CIRCLE_FILLED to listOf(
+        IconPath(Path().apply {
+            moveTo(22f, 12f)
+            cubicTo(22f, 17.523f, 17.523f, 22f, 12f, 22f)
+            cubicTo(6.477f, 22f, 2f, 17.523f, 2f, 12f)
+            cubicTo(2f, 6.477f, 6.477f, 2f, 12f, 2f)
+            cubicTo(17.523f, 2f, 22f, 6.477f, 22f, 12f)
+            close()
+            moveTo(7.2f, 12.5f)
+            lineTo(8.5f, 11.2f)
+            lineTo(10.6f, 13.3f)
+            lineTo(15.6f, 8.3f)
+            lineTo(16.9f, 9.6f)
+            lineTo(10.6f, 15.9f)
+            close()
+            fillType = PathFillType.EvenOdd
+        }, true),
+    ),
+    JerreaderIcon.CLOSE_CIRCLE_FILLED to listOf(
+        IconPath(Path().apply {
+            moveTo(22f, 12f)
+            cubicTo(22f, 17.523f, 17.523f, 22f, 12f, 22f)
+            cubicTo(6.477f, 22f, 2f, 17.523f, 2f, 12f)
+            cubicTo(2f, 6.477f, 6.477f, 2f, 12f, 2f)
+            cubicTo(17.523f, 2f, 22f, 6.477f, 22f, 12f)
+            close()
+            moveTo(15.783f, 9.56f)
+            lineTo(13.344f, 12f)
+            lineTo(15.783f, 14.44f)
+            lineTo(14.44f, 15.783f)
+            lineTo(12f, 13.344f)
+            lineTo(9.56f, 15.783f)
+            lineTo(8.217f, 14.44f)
+            lineTo(10.656f, 12f)
+            lineTo(8.217f, 9.56f)
+            lineTo(9.56f, 8.217f)
+            lineTo(12f, 10.656f)
+            lineTo(14.44f, 8.217f)
+            close()
+            fillType = PathFillType.EvenOdd
+        }, true),
+    ),
+    JerreaderIcon.ARROW_CLOCKWISE_CIRCLE to listOf(
+        IconPath(Path().apply {
+            moveTo(22f, 12f)
+            cubicTo(22f, 17.523f, 17.523f, 22f, 12f, 22f)
+            cubicTo(6.477f, 22f, 2f, 17.523f, 2f, 12f)
+            cubicTo(2f, 6.477f, 6.477f, 2f, 12f, 2f)
+            cubicTo(17.523f, 2f, 22f, 6.477f, 22f, 12f)
+            close()
+            fillType = PathFillType.EvenOdd
+        }, false),
+        IconPath(Path().apply {
+            moveTo(14.957f, 8.476f)
+            cubicTo(16.984f, 10.177f, 17.161f, 13.232f, 15.346f, 15.157f)
+            cubicTo(13.53f, 17.081f, 10.47f, 17.081f, 8.654f, 15.157f)
+            cubicTo(6.839f, 13.232f, 7.016f, 10.177f, 9.043f, 8.476f)
+            moveTo(11.49f, 8.903f)
+            lineTo(10.269f, 7.448f)
+            lineTo(9.048f, 5.992f)
+            fillType = PathFillType.EvenOdd
+        }, false),
     ),
 )
 

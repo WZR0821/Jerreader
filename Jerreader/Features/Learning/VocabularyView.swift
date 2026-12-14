@@ -24,6 +24,13 @@ struct VocabularyView: View {
     @State private var bookID: UUID?
     @State private var status: VocabularyStatus?
     @State private var menuFilter: NotebookWordMenuFilter = .none
+    @State private var wordLevel: String?
+    @State private var wordSource: NotebookWordSource = .all
+    /// The list's level of each collected word, and the words 整理 put in (for the 级别 and 来源 filters).
+    @State private var levelByKey: [String: String] = [:]
+    @State private var checkedLevelKeys: Set<String> = []
+    @State private var organisedKeys: Set<String> = []
+    @State private var isConfirmingKnowAll = false
     @State private var sentenceSource: NotebookSentenceSource = .all
     @State private var searchText = ""
     @State private var canPracticeBook = false
@@ -40,7 +47,19 @@ struct VocabularyView: View {
     private var selectedEntry: NotebookShelfEntry? { data.shelf.first { $0.bookID == bookID } }
 
     private var wordQuery: NotebookWordQuery {
-        NotebookWordQuery(bookID: bookID, status: status, menu: menuFilter, search: searchText)
+        NotebookWordQuery(
+            bookID: bookID, status: status, menu: menuFilter, search: searchText, level: wordLevel, source: wordSource
+        )
+    }
+
+    /// The words with the level and 整理 facts the filters read.
+    private var leveledWords: [NotebookWordItem] {
+        data.words.map { item in
+            var item = item
+            item.levelLabel = levelByKey[item.lookupKey]
+            item.fromAI = organisedKeys.contains(item.lookupKey)
+            return item
+        }
     }
 
     var body: some View {
@@ -70,6 +89,7 @@ struct VocabularyView: View {
             staggerActive = false
         }
         .onAppear { reload() }
+        .task(id: data.words.map(\.lookupKey)) { await loadLevelFacts() }
         .onReceive(NotificationCenter.default.publisher(for: .learningDataChanged)) { _ in reload() }
         .onChange(of: bookID) { _, _ in refreshPractice() }
         .onChange(of: segment) { _, _ in searchText = "" }
@@ -77,6 +97,12 @@ struct VocabularyView: View {
             Alert(title: Text(item.title), message: Text(item.message), dismissButton: .default(Text("好")))
         }
         .sensoryFeedback(trigger: isConfirmingClear) { old, new in !old && new ? SensoryFeedback.warning : nil }
+        .confirmationDialog("这些词都已经认识？", isPresented: $isConfirmingKnowAll, titleVisibility: .visible) {
+            Button("标为已掌握", action: markListedWordsKnown)
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("当前筛选出的 \(NotebookWordFilter.apply(leveledWords, wordQuery).count) 个词会标为“已掌握”，不再进入复习。可以在词条里恢复。")
+        }
         .confirmationDialog("清空查词历史？", isPresented: $isConfirmingClear, titleVisibility: .visible) {
             Button("清空历史", role: .destructive, action: clearHistory)
             Button("取消", role: .cancel) {}
@@ -100,6 +126,37 @@ struct VocabularyView: View {
         data = NotebookDataBuilder.build(in: modelContext)
         if let bookID, !data.shelf.contains(where: { $0.bookID == bookID }) { self.bookID = nil }
         refreshPractice()
+    }
+
+    /// 级别 of the collected words (the 整理 item's level, else the bundled lists') and which words 整理 put in.
+    private func loadLevelFacts() async {
+        let items = (try? modelContext.fetch(FetchDescriptor<LearningItemRecord>(predicate: #Predicate { $0.kind == "word" }))) ?? []
+        var organised = Set<String>()
+        var levels = levelByKey
+        for item in items {
+            guard let key = item.lookupKey else { continue }
+            if item.status == "accepted" { organised.insert(key) }
+            if let level = item.level, !level.isEmpty { levels[key] = level; checkedLevelKeys.insert(key) }
+        }
+        organisedKeys = organised
+        for word in data.words where word.isFavorite && !checkedLevelKeys.contains(word.lookupKey) {
+            if Task.isCancelled { return }
+            guard let record = WordLookupStore.find(key: word.lookupKey, in: modelContext) else { continue }
+            let info = await BundledLearningLexicon().wordInfo(language: record.languageRawValue, canonical: record.lemma ?? record.surfaceForm)
+            if let level = info.level { levels[word.lookupKey] = level }
+            checkedLevelKeys.insert(word.lookupKey)
+        }
+        levelByKey = levels
+    }
+
+    /// 这些我都认识: the listed words (this filter, this book) become 已掌握.
+    private func markListedWordsKnown() {
+        let keys = NotebookWordFilter.apply(leveledWords, wordQuery).map(\.lookupKey)
+        for key in keys {
+            guard let word = WordLookupStore.find(key: key, in: modelContext) else { continue }
+            try? LearningStore.setMark(WordReviewState.markKnown, for: word, in: modelContext)
+        }
+        LearningChange.post()
     }
 
     private func refreshPractice() {
@@ -217,7 +274,7 @@ struct VocabularyView: View {
     // MARK: 词语
 
     private var wordsList: some View {
-        let items = NotebookWordFilter.apply(data.words, wordQuery)
+        let items = NotebookWordFilter.apply(leveledWords, wordQuery)
         let counts = NotebookWordFilter.statusCounts(data.words, bookID: bookID)
         return List {
             shelfStrip
@@ -229,15 +286,28 @@ struct VocabularyView: View {
                         ForEach(NotebookWordMenuFilter.allCases) { filter in
                             Button { menuFilter = filter } label: { menuLabel(filter.title, selected: menuFilter == filter) }
                         }
+                        Divider()
+                        Button { wordLevel = NotebookLevelCycle.next(after: wordLevel) } label: {
+                            menuLabel(NotebookLevelCycle.menuTitle(wordLevel), selected: wordLevel != nil)
+                        }
+                        .accessibilityIdentifier("notebook-level-menu")
+                        Button { wordSource = wordSource.next } label: {
+                            menuLabel("来源：\(wordSource.title)（点一下换）", selected: wordSource != .all)
+                        }
+                        .accessibilityIdentifier("notebook-source-word-menu")
+                        if menuFilter != .recent, !items.isEmpty {
+                            Button("这些我都认识（\(items.count)）") { isConfirmingKnowAll = true }
+                                .accessibilityIdentifier("notebook-know-all")
+                        }
                         if menuFilter == .recent {
-                            Divider()
                             Button("清空历史", role: .destructive) { isConfirmingClear = true }
                         }
                     } label: {
                         LearningToolbarIcon(
                             systemImage: "line.3.horizontal.decrease.circle",
                             accessibilityLabel: "筛选：\(menuFilter.title)",
-                            tint: menuFilter == .none ? JerreaderTheme.accent : JerreaderTheme.vermilion
+                            tint: menuFilter == .none && wordLevel == nil && wordSource == .all
+                                ? JerreaderTheme.accent : JerreaderTheme.vermilion
                         )
                     }
                     .accessibilityIdentifier("notebook-filter-menu")
@@ -592,6 +662,10 @@ struct NotebookWordRow: View {
     let item: NotebookWordItem
     var showsStatus: Bool
     var dotTint: Color?
+    @Environment(\.modelContext) private var modelContext
+    /// 2.10.0 (R3): the JLPT or exam level from the bundled lists, and the 中日同形异义 mark of an organised item.
+    @State private var level: String?
+    @State private var homograph = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -605,6 +679,12 @@ struct NotebookWordRow: View {
                         .font(.system(.title2, design: .serif, weight: .bold))
                     if showsStatus {
                         LearningChip(text: item.status.title, tint: item.status.tint)
+                    }
+                    if let level {
+                        LearningChip(text: level, tint: .secondary).accessibilityIdentifier("notebook-level-tag")
+                    }
+                    if homograph {
+                        LearningChip(text: "中日同形异义", tint: JerreaderTheme.vermilion).accessibilityIdentifier("notebook-homograph-tag")
                     }
                 }
                 if let reading = item.reading, !reading.isEmpty {
@@ -624,6 +704,19 @@ struct NotebookWordRow: View {
             }
         }
         .accessibilityElement(children: .combine)
+        .task(id: item.lookupKey) { await loadLevel() }
+    }
+
+    private func loadLevel() async {
+        let key = item.lookupKey
+        guard let word = WordLookupStore.find(key: key, in: modelContext) else { return }
+        let marked = (try? modelContext.fetch(FetchDescriptor<LearningItemRecord>(predicate: #Predicate { $0.lookupKey == key })))?.first
+        homograph = marked?.isHomograph ?? false
+        level = marked?.level
+        if level == nil {
+            let info = await BundledLearningLexicon().wordInfo(language: word.languageRawValue, canonical: word.lemma ?? word.surfaceForm)
+            level = info.level
+        }
     }
 }
 

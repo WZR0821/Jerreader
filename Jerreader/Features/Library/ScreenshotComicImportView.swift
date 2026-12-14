@@ -18,11 +18,24 @@ enum ScreenshotImportSource {
     case files([URL])
     /// A folder picked in “文件”: its pictures, by name.
     case folder(URL)
+    /// 拍照扫描 (2.10.0): the pages the scanner made (PNG), in reading order
+    /// (`PhotoScanSession.orderedOutputFiles()`). They are read where they
+    /// are, not copied, and not sorted again. `onWritten` runs once the comic
+    /// is on the shelf (the caller then deletes the batch's files); if the
+    /// flow is closed without writing it is not called, the pages stay for
+    /// the review page.
+    case photoPages([URL], onWritten: @MainActor () -> Void)
 }
 
 struct ScreenshotImportRequest: Identifiable {
     let id = UUID()
     let source: ScreenshotImportSource
+
+    /// What the comic will be made from.
+    var comicSource: ScreenshotComicSource {
+        if case .photoPages = source { return .photo }
+        return .screenshot
+    }
 }
 
 /// What 截图成册 did, for the shelf.
@@ -201,6 +214,20 @@ final class ScreenshotComicImportModel {
     var leftOut = 0
     var target: Target?
     var entries: [Entry] = []
+    var halves: [UUID: [Entry]] = [:]
+    var previous: [[Entry]] = []
+    var following: [[Entry]] = []
+    func commitEdit(_ replacement: [Entry]) {
+        previous.append(entries); following = []
+        if previous.count > 8 { previous.removeFirst() }
+        entries = replacement
+    }
+    func split(_ index: Int) {
+        guard let pair = halves[entries[index].id] else { return }
+        var result = entries
+        result.replaceSubrange(index...index, with: pair)
+        commitEdit(result)
+    }
     private(set) var direction: ComicReadingDirection = .rightToLeft
     /// Left empty for 截图漫画 yyyy-MM-dd.
     var title = ""
@@ -215,6 +242,9 @@ final class ScreenshotComicImportModel {
     @ObservationIgnored private var appendTarget: ScreenshotComicAppendTarget?
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var didStart = false
+    /// What the pictures are: photos the scanner cut, or screenshots.
+    private(set) var comicSource: ScreenshotComicSource = .screenshot
+    @ObservationIgnored private var photoWritten: (@MainActor () -> Void)?
     /// The reader picked a reading direction; a new language no longer changes it.
     @ObservationIgnored private var directionChosen = false
 
@@ -249,6 +279,10 @@ final class ScreenshotComicImportModel {
     func start(_ source: ScreenshotImportSource, asksForTarget: Bool) {
         guard !didStart else { return }
         didStart = true
+        if case let .photoPages(_, onWritten) = source {
+            comicSource = .photo
+            photoWritten = onWritten
+        }
         if !asksForTarget { target = .new }
         ScreenshotImportFiles.removeAll()
         task = Task { [weak self] in
@@ -295,6 +329,12 @@ final class ScreenshotComicImportModel {
                 let copy = try? ScreenshotImportFiles.adopt(url)
                 await take(copy.map { ScreenshotSourcePicture(fileURL: $0, fileName: name, selectionIndex: index) })
             }
+        case let .photoPages(urls, _):
+            total = urls.count
+            for (index, url) in urls.enumerated() {
+                if Task.isCancelled { return }
+                await take(ScreenshotSourcePicture(fileURL: url, fileName: url.lastPathComponent, selectionIndex: index))
+            }
         case let .folder(folder):
             let limit = Self.maximumPictures
             let copied = await Task.detached(priority: .userInitiated) {
@@ -316,7 +356,10 @@ final class ScreenshotComicImportModel {
             phase = .failed(total == 0 ? "这里没有图片。" : "选中的图片都读不出来。")
             return
         }
-        let order = ScreenshotComicRules.sortOrder(prepared.map(\.sortItem))
+        // Photo pages come in reading order already (the scanner put them so).
+        let order = comicSource == .photo
+            ? Array(prepared.indices)
+            : ScreenshotComicRules.sortOrder(prepared.map(\.sortItem))
         pictures = order.map { prepared[$0] }
         picturesReady = true
         advanceIfReady()
@@ -340,6 +383,7 @@ final class ScreenshotComicImportModel {
         phase = .analyzing
         let pictures = self.pictures
         let importer = self.importer
+        let mode: ScreenshotBatchMode = comicSource == .photo ? .photo : .screenshot
         task = Task { [weak self] in
             do {
                 var appendTarget: ScreenshotComicAppendTarget?
@@ -355,7 +399,7 @@ final class ScreenshotComicImportModel {
                 let existing = appendTarget?.pageFingerprints ?? []
                 let bands = appendTarget?.bands ?? []
                 let batch = await Task.detached(priority: .userInitiated) {
-                    ScreenshotComicRules.analyzeBatch(signatures, existing: existing, knownBands: bands)
+                    ScreenshotComicRules.analyzeBatch(signatures, existing: existing, knownBands: bands, mode: mode)
                 }.value
                 guard let self, !Task.isCancelled else { return }
                 self.show(batch, target: target, appendTarget: appendTarget, record: record)
@@ -382,14 +426,14 @@ final class ScreenshotComicImportModel {
                 picture: pictures[index],
                 included: item.kept,
                 flag: Self.flag(item, ids: ids),
-                box: item.box,
+                box: .full(width: pictures[index].pixelWidth, height: pictures[index].pixelHeight),
                 stripBox: item.unifiedBox
             )
         }
         self.appendTarget = appendTarget
         switch target {
         case .new:
-            direction = batch.suggestWebtoon ? .webtoon : .fallback(language: language)
+            direction = .fallback(language: language)
         case let .existing(book):
             let lastRead = book.lastReadLocatorJSON.flatMap {
                 ComicPageRemap.oldPageIndex(locatorJSON: $0, oldHrefs: appendTarget?.pageHrefs ?? [])
@@ -471,8 +515,9 @@ final class ScreenshotComicImportModel {
         }
         switch target {
         case .new:
+            let source = self.comicSource
             let title = self.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                ? ScreenshotComicMarker.defaultTitle()
+                ? (source == .photo ? ScreenshotComicMarker.defaultPhotoTitle() : ScreenshotComicMarker.defaultTitle())
                 : self.title.trimmingCharacters(in: .whitespacesAndNewlines)
             let language = self.language
             let direction = self.direction
@@ -484,6 +529,7 @@ final class ScreenshotComicImportModel {
                         title: title,
                         language: language,
                         direction: direction,
+                        source: source,
                         progress: progress
                     )
                     guard let self, !Task.isCancelled else {
@@ -501,6 +547,7 @@ final class ScreenshotComicImportModel {
                             title: title,
                             language: language,
                             direction: direction,
+                            source: source,
                             in: context
                         )
                     } catch {
@@ -511,6 +558,7 @@ final class ScreenshotComicImportModel {
                         throw error
                     }
                     ScreenshotImportFiles.removeAll()
+                    self.photoWritten?()
                     onFinish(.created(book))
                 } catch {
                     self?.writeFailed(error)
@@ -519,6 +567,7 @@ final class ScreenshotComicImportModel {
         case let .existing(book):
             guard let appendTarget, let appendInfo else { return }
             let insertAt = insertAfterCurrent ? appendInfo.lastReadPage.map { $0 + 1 } : nil
+            let source = self.comicSource
             task = Task { [weak self] in
                 do {
                     let result = try await importer.writeScreenshotComic(
@@ -527,6 +576,7 @@ final class ScreenshotComicImportModel {
                         title: book.title,
                         language: book.language,
                         direction: book.detectedDirection,
+                        source: source,
                         appendingTo: appendTarget,
                         insertAt: insertAt,
                         progress: progress
@@ -546,6 +596,7 @@ final class ScreenshotComicImportModel {
                     )
                     ScreenshotImportFiles.removeAll()
                     self.phase = .confirming
+                    self.photoWritten?()
                     onFinish(outcome)
                 } catch {
                     self?.writeFailed(error)
@@ -598,6 +649,7 @@ enum ScreenshotComicLibrary {
         title: String,
         language: String,
         direction: ComicReadingDirection,
+        source: ScreenshotComicSource = .screenshot,
         in context: ModelContext,
         store: ScreenshotComicStore = .shared
     ) throws -> BookRecord {
@@ -609,7 +661,7 @@ enum ScreenshotComicLibrary {
             sourceFormat: BookFormat.comic.rawValue,
             localFileName: result.archive.localFileName,
             coverFileName: result.archive.coverFileName,
-            fileFingerprint: ScreenshotComicMarker.newFingerprint(),
+            fileFingerprint: ScreenshotComicMarker.newFingerprint(source: source),
             readerFontSize: appearance.fontSize,
             readerTheme: appearance.theme.rawValue,
             readerScrollEnabled: appearance.readingMode.scrollEnabled,
@@ -621,14 +673,15 @@ enum ScreenshotComicLibrary {
             readerCustomSelectionColorHex: appearance.customSelectionColorHex,
             readerDetectedPublicationLayout: direction.rawValue
         )
+        guard store.save(result.record, for: record.id) else { throw BookImportError.persistenceFailed }
         context.insert(record)
         do {
             try context.save()
         } catch {
+            store.remove(record.id)
             context.rollback()
             throw BookImportError.persistenceFailed
         }
-        store.save(result.record, for: record.id)
         return record
     }
 
@@ -650,15 +703,20 @@ enum ScreenshotComicLibrary {
             await importer.discardComicRegeneration(plan)
             throw ScreenshotComicError.notScreenshotComic
         }
+        let previous = store.record(for: book.id)
+        guard store.save(result.record, for: book.id) else {
+            await importer.discardComicRegeneration(plan)
+            throw ScreenshotComicSwitchError()
+        }
         let stateResult: ComicStateCommitResult
         do {
             stateResult = try ComicRegenerationApplier.apply(plan, to: book, in: context, states: states)
         } catch {
             context.rollback()
+            if let previous { store.save(previous, for: book.id) } else { store.remove(book.id) }
             await importer.discardComicRegeneration(plan)
             throw ScreenshotComicSwitchError()
         }
-        store.save(result.record, for: book.id)
         // 整页翻译 is kept by page picture: the old pages keep theirs.
         await LibraryPendingFileCleanupStore.shared.enqueue(localFileName: plan.oldLocalFileName, coverFileName: nil)
         do {
@@ -695,11 +753,14 @@ struct ScreenshotComicImportView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var model = ScreenshotComicImportModel()
+    @State private var editingPages = false
     @State private var dragging: UUID?
     /// 「N 页 · 从右往左」 under each screenshot comic pictures may go to.
     @State private var bookDetails: [UUID: String] = [:]
 
     private var isBusy: Bool { model.phase == .writing || model.phase == .saving }
+    /// 拍照扫描 hands over pages; the words say 照片/页 instead of 截图/张.
+    private var isPhoto: Bool { request.comicSource == .photo }
 
     var body: some View {
         NavigationStack {
@@ -735,6 +796,7 @@ struct ScreenshotComicImportView: View {
         }
         .tint(JerreaderTheme.accent)
         .interactiveDismissDisabled(isBusy)
+        .sheet(isPresented: $editingPages) { PageEditorSheet(model: model) }
         .onAppear {
             bookDetails = Self.details(of: screenshotBooks)
             model.start(request.source, asksForTarget: !screenshotBooks.isEmpty)
@@ -746,8 +808,8 @@ struct ScreenshotComicImportView: View {
 
     private var navigationTitle: String {
         switch model.phase {
-        case .confirming, .writing, .saving: return "确认截图"
-        default: return model.target == nil ? "放到哪里" : "截图成册"
+        case .confirming, .writing, .saving: return isPhoto ? "确认照片" : "确认截图"
+        default: return model.target == nil ? "放到哪里" : (isPhoto ? "拍照成册" : "截图成册")
         }
     }
 
@@ -823,7 +885,7 @@ struct ScreenshotComicImportView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("放到哪里")
                         .font(.title2.weight(.bold))
-                    Text(model.total > 0 ? "选了 \(model.total) 张图片。" : "正在读取图片")
+                    Text(model.total > 0 ? (isPhoto ? "共 \(model.total) 页。" : "选了 \(model.total) 张图片。") : "正在读取图片")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
@@ -831,12 +893,12 @@ struct ScreenshotComicImportView: View {
                 Button {
                     model.choose(.new)
                 } label: {
-                    targetRow(title: "新建一本", detail: "排成一本新的截图漫画", icon: "PLUS")
+                    targetRow(title: "新建一本", detail: isPhoto ? "排成一本新的拍照漫画" : "排成一本新的截图漫画", icon: "PLUS")
                 }
                 .buttonStyle(JerreaderPressButtonStyle(pressedScale: 0.985))
                 .accessibilityIdentifier("screenshot-target-new")
 
-                Text("加到已有的截图漫画")
+                Text(isPhoto ? "加到已有的截图／拍照漫画" : "加到已有的截图漫画")
                     .font(.headline)
                     .padding(.top, JerreaderSpacing.xs)
                 ForEach(screenshotBooks, id: \.id) { book in
@@ -899,6 +961,18 @@ struct ScreenshotComicImportView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: JerreaderSpacing.lg) {
                 summary
+                if !model.entries.isEmpty || !model.previous.isEmpty {
+                    HStack {
+                        Button("编辑页面") { editingPages = true }.disabled(model.entries.isEmpty)
+                            .accessibilityIdentifier("picture-editor")
+                        Button("撤销编辑") {
+                            model.following.append(model.entries); model.entries = model.previous.removeLast()
+                        }.disabled(model.previous.isEmpty)
+                        Button("重做") {
+                            model.previous.append(model.entries); model.entries = model.following.removeLast()
+                        }.disabled(model.following.isEmpty)
+                    }.buttonStyle(.borderless)
+                }
                 notices
                 LazyVGrid(
                     columns: Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: 3),
@@ -924,7 +998,9 @@ struct ScreenshotComicImportView: View {
 
     private var summary: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("共 \(model.entries.count) 张，收入 \(model.includedCount) 张。")
+            Text(isPhoto
+                ? "共 \(model.entries.count) 页，收入 \(model.includedCount) 页。"
+                : "共 \(model.entries.count) 张，收入 \(model.includedCount) 张。")
                 .font(.headline)
                 .accessibilityIdentifier("screenshot-import-summary")
             Text("长按拖动调整顺序，点一下切换收与不收。")
@@ -981,7 +1057,8 @@ struct ScreenshotComicImportView: View {
                         .font(.caption.weight(.bold))
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
-                        .background(.thinMaterial, in: Capsule())
+                        // 2.9.0: a glass capsule from iOS 26, the thin material before.
+                        .jerreaderGlass(in: Capsule()) { $0.background(.thinMaterial, in: Capsule()) }
                 }
             }
             .frame(height: 150)
@@ -1031,7 +1108,7 @@ struct ScreenshotComicImportView: View {
             delegate: ScreenshotReorderDropDelegate(target: entry.id, model: model, dragging: $dragging)
         )
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("第 \(number) 张\(badge.map { "，\($0)" } ?? "")")
+        .accessibilityLabel("第 \(number) \(isPhoto ? "页" : "张")\(badge.map { "，\($0)" } ?? "")")
         .accessibilityValue(entry.included ? "收进书里" : "不收")
         .accessibilityHint("轻点切换收不收")
         .accessibilityAddTraits(.isButton)
@@ -1047,15 +1124,15 @@ struct ScreenshotComicImportView: View {
         case .none:
             return nil
         case .black:
-            return "这张是黑屏，可能是禁止截图的 App"
+            return isPhoto ? "这一页几乎全黑" : "这张是黑屏，可能是禁止截图的 App"
         case .blank:
-            return "这张是空白图，没有内容"
+            return isPhoto ? "这一页是空白，没有内容" : "这张是空白图，没有内容"
         case let .identical(_, page):
             if let page { return "书里已有这一页（第 \(page + 1) 页）" }
             return "和前面一张完全相同"
         case let .similar(_, page):
-            if let page { return "疑似重复：和书里第 \(page + 1) 页很像" }
-            return "疑似重复：和前面一张很像"
+            if let page { return "\(isPhoto ? "可能重复" : "疑似重复")：和书里第 \(page + 1) 页很像" }
+            return isPhoto ? "可能重复：和前面一页很像" : "疑似重复：和前面一张很像"
         }
     }
 
@@ -1073,7 +1150,8 @@ struct ScreenshotComicImportView: View {
                 Text("阅读方式")
                     .font(.subheadline.weight(.semibold))
                 JerreaderPillPicker(
-                    options: ComicReadingDirection.allCases.map { direction in
+                    // Photo pages are never cut into a strip, so no 条漫 for them.
+                    options: ComicReadingDirection.allCases.filter { !isPhoto || $0 != .webtoon }.map { direction in
                         JerreaderPillPicker<ComicReadingDirection>.Option(
                             value: direction,
                             title: direction.shortTitle,
@@ -1085,7 +1163,9 @@ struct ScreenshotComicImportView: View {
                         set: { model.chooseDirection($0) }
                     )
                 )
-                Text(model.direction == .webtoon
+                Text(isPhoto
+                    ? "每张照片按页面边框裁正，一页一张，不再裁边。"
+                    : model.direction == .webtoon
                     ? "竖向条漫：把截图上下拼成一条，去掉相邻截图重复的部分，再按空白处切页。"
                     : "每张截图一页，裁掉状态栏和黑边、白边。")
                     .font(.caption)
@@ -1096,7 +1176,7 @@ struct ScreenshotComicImportView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("书名")
                     .font(.subheadline.weight(.semibold))
-                TextField(ScreenshotComicMarker.defaultTitle(), text: $model.title)
+                TextField(isPhoto ? ScreenshotComicMarker.defaultPhotoTitle() : ScreenshotComicMarker.defaultTitle(), text: $model.title)
                     .textFieldStyle(.roundedBorder)
                     .submitLabel(.done)
                     .accessibilityIdentifier("screenshot-title")
@@ -1124,7 +1204,9 @@ struct ScreenshotComicImportView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("加到《\(info.book.title)》")
                     .font(.headline)
-                Text(info.webtoon
+                Text(isPhoto
+                    ? "每张照片一页，原有的页不变。"
+                    : info.webtoon
                     ? "这本是竖向条漫：新截图接在条漫后面，和前一页重复的部分会去掉，再按空白处切页。原有的页不变。"
                     : "每张截图一页，原有的页不变。")
                     .font(.caption)
@@ -1146,7 +1228,8 @@ struct ScreenshotComicImportView: View {
     /// The pictures are cut as one strip: the new comic reads as 竖向条漫,
     /// or the book they go to does.
     private var isStrip: Bool {
-        model.appendInfo?.webtoon ?? (model.direction == .webtoon)
+        if isPhoto { return false }
+        return model.appendInfo?.webtoon ?? (model.direction == .webtoon)
     }
 
     /// 正在生成漫画 (取消 goes back to this page and leaves no file), then
@@ -1385,3 +1468,289 @@ enum ScreenshotComicUITest {
     }
 }
 #endif
+
+// Documents selected in Files and Photos are immutable. Only lossless working copies
+// enter the confirmation list. Undo restores the entire list, including exclusions.
+struct PaperBend: PageMap {
+    let width, height, edge, gutter, spine: Double
+    func point(_ u: Double, _ v: Double) -> Pt {
+        let x = min(1, max(0, u)), y = min(1, max(0, v))
+        let d = (x - spine) / 0.18
+        let fold = exp(-d * d)
+        let wave = edge * 4 * x * (1 - x) + gutter * fold
+        let mappedX = x + gutter * 0.35 * d * fold * 4 * x * (1 - x)
+        return Pt(width * mappedX, height * (y + wave * 4 * y * (1 - y)))
+    }
+}
+
+struct PageDraft: Equatable, Sendable {
+    struct Stroke: Equatable, Sendable {
+        var path: [CGPoint]
+        var width: Double
+        var mode: Int
+    }
+    var light = 0.0, contrast = 1.0, edge = 0.0, gutter = 0.0, spine = 0.5
+    var joint = 0.0, rise = 0.0, scale = 1.0, angle = 0.0
+    var merge = false, swap = false, scan = false
+    var strokes: [Stroke] = []
+
+    func render(_ first: URL, next: URL?, preview: Bool) async throws -> CGImage {
+        func load(_ url: URL) throws -> CGImage {
+            let raw = PhotoScanImageIO.loadCGImage(url, maxLong: preview ? 960 : 3600)
+            guard let raw else { throw ScreenshotComicError.unreadablePicture("") }
+            return raw
+        }
+        var raw = try load(first)
+        if scan || edge != 0 || gutter != 0 {
+            var rgb = PhotoScanImageIO.rgbImage(from: raw)
+            if scan {
+                var options = ScanOptions()
+                options.splitSpreads = false
+                options.orientationOverride = 0
+                let result = await scanPhoto(rgb, options: options) { _ in [] }
+                guard let page = result.pages.first else { throw ScreenshotComicError.unreadablePicture("") }
+                rgb = page.image
+            }
+            if edge != 0 || gutter != 0 {
+                let mesh = PaperBend(width: Double(rgb.width), height: Double(rgb.height), edge: edge, gutter: gutter, spine: spine)
+                rgb = warpPage(rgb, map: mesh, outW: rgb.width, outH: rgb.height, sourceScale: 1)
+            }
+            guard let processed = PhotoScanImageIO.cgImage(page: rgb, gray: false) else { throw ScreenshotComicError.unreadablePicture("") }
+            raw = processed
+        }
+        if merge, let next {
+            var other = try load(next)
+            if swap { Swift.swap(&raw, &other) }
+            let h = raw.height, h2 = max(1, Int((Double(h) * scale).rounded()))
+            let w2 = max(1, Int((Double(other.width) * Double(h2) / Double(other.height)).rounded()))
+            let y = Int((rise * Double(h)).rounded())
+            let overlap = Int((joint * Double(min(raw.width, w2))).rounded())
+            let w = ReaderPracticeRules.joinedWidth(raw.width, w2, overlap: overlap)
+            let height = max(h, h2 + y) - min(0, y)
+            guard w > 0, w <= 16384, w * height <= 16_000_000 else { throw ScreenshotComicError.unreadablePicture("拼页尺寸过大") }
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1; format.opaque = true
+            let renderer = UIGraphicsImageRenderer(size: CGSize(width: w, height: height), format: format)
+            let combined = renderer.image { renderer in
+                let c = renderer.cgContext
+                c.setFillColor(UIColor.white.cgColor); c.fill(CGRect(x: 0, y: 0, width: w, height: height))
+                UIImage(cgImage: raw).draw(in: CGRect(x: 0, y: -min(0, y), width: raw.width, height: h))
+                c.translateBy(x: CGFloat(w) - CGFloat(w2) / 2, y: CGFloat(max(0, y)) + CGFloat(h2) / 2)
+                c.rotate(by: angle * .pi / 180)
+                UIImage(cgImage: other).draw(in: CGRect(x: -CGFloat(w2)/2, y: -CGFloat(h2)/2, width: CGFloat(w2), height: CGFloat(h2)))
+            }
+            guard let joined = combined.cgImage else { throw ScreenshotComicError.unreadablePicture("") }
+            raw = joined
+        }
+        try Task.checkCancellation()
+        let w = raw.width, h = raw.height
+        guard let original = ScreenshotComicPipeline.rgbaPixels(of: raw) else { throw ScreenshotComicError.unreadablePicture("") }
+        var pixels = original
+        if light != 0 || contrast != 1 {
+            let offset = 128.0 + light * 255.0
+            let lut: [UInt8] = (0...255).map { level in
+                let adjusted = (Double(level) - 128.0) * contrast + offset
+                return UInt8(clamping: Int(adjusted.rounded()))
+            }
+            for i in stride(from: 0, to: pixels.count, by: 4) {
+                for c in 0...2 { pixels[i+c] = lut[Int(pixels[i+c])] }
+            }
+        }
+        let base = pixels
+        for stroke in strokes {
+            let radius = max(1, Int(stroke.width * Double(min(w, h))))
+            var prev: CGPoint?
+            for point in stroke.path {
+                let last = prev ?? point
+                let steps = max(1, Int(ceil(hypot((last.x-point.x)*Double(w), (last.y-point.y)*Double(h)) / Double(radius))))
+                for step in 1...steps {
+                    let f = Double(step) / Double(steps)
+                    let x = min(w-1, max(0, Int((last.x + (point.x-last.x)*f)*Double(w))))
+                    let y = min(h-1, max(0, Int((last.y + (point.y-last.y)*f)*Double(h))))
+                    let sample = (y*w + max(0, x-radius-2))*4
+                    for j in max(0,y-radius)...min(h-1,y+radius) {
+                        for i in max(0,x-radius)...min(w-1,x+radius) where (i-x)*(i-x)+(j-y)*(j-y) <= radius*radius {
+                            let off = (j*w+i)*4
+                            for k in 0...2 {
+                                pixels[off+k] = stroke.mode == 2 ? base[off+k] : (stroke.mode == 1 ? base[sample+k] : 255)
+                            }
+                        }
+                    }
+                }
+                prev = point
+            }
+        }
+        guard let data = CGDataProvider(data: Data(pixels) as CFData),
+              let result = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 4*w,
+                                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+                                    provider: data, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+        else { throw ScreenshotComicError.unreadablePicture("") }
+        return result
+    }
+}
+
+private struct PageEditorSheet: View {
+    let model: ScreenshotComicImportModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var index = 0
+    @State private var draft = PageDraft()
+    @State private var past: [PageDraft] = []
+    @State private var future: [PageDraft] = []
+    @State private var picture: CGImage?
+    @State private var comparing = false
+    @State private var brush = 0
+    @State private var width = 0.018
+    @State private var path: [CGPoint] = []
+    @State private var busy = false
+    @State private var problem: String?
+    @State private var version = UUID()
+    private var hasNext: Bool { index+1 < model.entries.count }
+    private func edit(_ f: (inout PageDraft) -> Void) {
+        past.append(draft); future = []; f(&draft)
+        if past.count > 50 { past.removeFirst() }
+    }
+    private func slider(_ label: String, _ key: WritableKeyPath<PageDraft, Double>, _ bounds: ClosedRange<Double>) -> some View {
+        HStack {
+            Text(label)
+            Slider(value: Binding(get: { draft[keyPath: key] }, set: { draft[keyPath: key] = $0 }), in: bounds,
+                   onEditingChanged: { active in if active {
+                       past.append(draft); future = []
+                       if past.count > 50 { past.removeFirst() }
+                   } }).accessibilityLabel(label)
+            Text(String(format: "%.2f", draft[keyPath: key])).monospacedDigit()
+        }
+    }
+    private func select(_ i: Int) {
+        index = i; draft = PageDraft(); past = []; future = []; problem = nil; picture = nil; comparing = false; version = UUID()
+    }
+    var body: some View {
+        NavigationStack {
+            VStack {
+                HStack {
+                    Button("上一页") { select(index-1) }.disabled(index == 0)
+                    Spacer()
+                    Text("\(index+1) / \(model.entries.count)")
+                    Spacer()
+                    Button("下一页") { select(index+1) }.disabled(!hasNext)
+                }
+                canvas.frame(maxHeight: 340)
+                HStack {
+                    Button("撤销") { future.append(draft); draft = past.removeLast() }.disabled(past.isEmpty)
+                    Button("重做") { past.append(draft); draft = future.removeLast() }.disabled(future.isEmpty)
+                    Spacer()
+                    Button(comparing ? "看效果" : "看原图") { comparing.toggle() }
+                }
+                if let problem { Text(problem).foregroundStyle(.red).font(.caption) }
+                ScrollView {
+                    controls
+                }.accessibilityIdentifier("page-controls")
+            }.padding().disabled(busy).overlay { if busy { ProgressView("正在处理副本…") } }
+            .navigationTitle("编辑页面").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(busy) }
+                ToolbarItem(placement: .confirmationAction) { Button("应用") { apply(all: false) }.disabled(busy) }
+            }
+        }.interactiveDismissDisabled(busy)
+        .onChange(of: draft) { _, _ in version = UUID() }
+        .onChange(of: comparing) { _, _ in version = UUID() }
+        .task(id: version) {
+            let request = version
+            let first = model.entries[index].picture.source.fileURL
+            let second = hasNext ? model.entries[index+1].picture.source.fileURL : nil
+            let recipe = comparing ? PageDraft() : draft
+            do {
+                try await Task.sleep(for: .milliseconds(110))
+                let image = try await recipe.render(first, next: second, preview: true)
+                if request == version, !Task.isCancelled { picture = image; problem = nil }
+            } catch { if !Task.isCancelled { problem = error.localizedDescription } }
+        }
+    }
+    @ViewBuilder private var canvas: some View {
+        if let picture {
+            Image(decorative: picture, scale: 1).resizable().scaledToFit()
+                .overlay {
+                    GeometryReader { g in
+                        Color.clear.contentShape(Rectangle()).gesture(DragGesture(minimumDistance: 0)
+                            .onChanged { v in
+                                guard !comparing, g.size.width > 0, g.size.height > 0 else { return }
+                                path.append(CGPoint(x: min(1,max(0,v.location.x/g.size.width)), y: min(1,max(0,v.location.y/g.size.height))))
+                            }.onEnded { _ in
+                                if !path.isEmpty { edit { $0.strokes.append(.init(path: path, width: width, mode: brush)) }; path = [] }
+                            })
+                        if let p = path.last {
+                            Circle().stroke(.orange, lineWidth: 2).frame(width: width*2*min(g.size.width,g.size.height))
+                                .position(x: p.x*g.size.width, y: p.y*g.size.height).allowsHitTesting(false)
+                        }
+                    }
+                }
+        } else { ProgressView() }
+    }
+    @ViewBuilder private var controls: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Picker("画笔", selection: $brush) {
+                Text("消除").tag(0); Text("邻色").tag(1); Text("恢复").tag(2)
+            }.pickerStyle(.segmented)
+            HStack { Text("笔宽"); Slider(value: $width, in: 0.003...0.08).accessibilityLabel("笔宽") }
+            slider("亮度", \.light, -0.4...0.4)
+            slider("对比度", \.contrast, 0.5...1.8)
+            Toggle("扫描处理", isOn: Binding(get: { draft.scan }, set: { v in edit { $0.scan = v } }))
+            Button("对全部收入页应用扫描和明暗") { apply(all: true) }
+            DisclosureGroup("曲面展平") {
+                slider("纸边", \.edge, -0.09...0.09)
+                slider("书沟", \.gutter, -0.09...0.09)
+                slider("书脊位置", \.spine, 0...1)
+            }
+            if hasNext {
+                Toggle("和下一页拼合", isOn: Binding(get: { draft.merge }, set: { v in edit { $0.merge = v } }))
+                if draft.merge {
+                    Button("交换左右") { edit { $0.swap.toggle() } }
+                    slider("重叠 / 留缝", \.joint, -0.2...0.4)
+                    slider("上下对齐", \.rise, -0.25...0.25)
+                    slider("右页缩放", \.scale, 0.75...1.25)
+                    slider("右页角度", \.angle, -6...6)
+                }
+            }
+            if model.halves[model.entries[index].id] != nil {
+                Button("拆回两页") { model.split(index); dismiss() }
+            }
+            Button("重置调整") { edit { $0 = PageDraft() } }
+        }
+    }
+    private func apply(all: Bool) {
+        busy = true
+        let rows = model.entries
+        let location = index
+        var recipe = draft
+        if all {
+            recipe = PageDraft(light: draft.light, contrast: draft.contrast, scan: true)
+        }
+        Task {
+            defer { busy = false }
+            do {
+                var updated = rows
+                for i in rows.indices where (all ? rows[i].included : i == location) {
+                    let source = rows[i].picture.source
+                    let next = recipe.merge && i+1 < rows.count ? rows[i+1].picture.source.fileURL : nil
+                    let image = try await recipe.render(source.fileURL, next: next, preview: false)
+                    let temp = try ScreenshotImportFiles.makeFolder().appendingPathComponent("edit.png")
+                    let prepared = try await Task.detached(priority: .userInitiated) {
+                        guard PhotoScanImageIO.writePNG(image, to: temp) else { throw ScreenshotComicError.unreadablePicture("") }
+                        return try ScreenshotComicPipeline.prepare(ScreenshotSourcePicture(fileURL: temp, fileName: source.fileName,
+                            selectionIndex: source.selectionIndex, captureTimeMillis: source.captureTimeMillis))
+                    }.value
+                    let full = ScreenshotBox.full(width: prepared.pixelWidth, height: prepared.pixelHeight)
+                    updated[i] = .init(picture: prepared, included: rows[i].included, flag: .none, box: full, stripBox: full)
+                    if let halves = model.halves[rows[i].id] {
+                        model.halves[updated[i].id] = halves
+                    }
+                }
+                if recipe.merge && location+1 < rows.count {
+                    model.halves[updated[location].id] = [rows[location], rows[location+1]]
+                    updated.remove(at: location+1)
+                }
+                model.commitEdit(updated)
+                dismiss()
+            } catch { problem = "编辑未保存。" + error.localizedDescription }
+        }
+    }
+}

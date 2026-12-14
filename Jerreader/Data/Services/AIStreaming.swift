@@ -2,18 +2,7 @@ import Foundation
 
 // MARK: - Answers
 
-/// What a model said one answer cost, when the service said so.
-struct AIUsage: Equatable, Sendable {
-    var inputTokens: Int?
-    var outputTokens: Int?
-
-    init(inputTokens: Int? = nil, outputTokens: Int? = nil) {
-        self.inputTokens = inputTokens
-        self.outputTokens = outputTokens
-    }
-
-    var isEmpty: Bool { inputTokens == nil && outputTokens == nil }
-}
+// `AIUsage` is in AIUsage.swift (2.9.0).
 
 /// A whole answer of a model (2.1.0).
 struct AICompletion: Equatable, Sendable {
@@ -125,13 +114,7 @@ protocol AIActionService: Sendable {
 
 // MARK: - Server-Sent Events
 
-/// The four formats a model is called in directly.
-enum AIStreamFormat: Equatable, Sendable {
-    case responses
-    case chatCompletions
-    case anthropicMessages
-    case gemini
-
+extension AIStreamFormat {
     init(_ style: AIAPIStyle) {
         switch style {
         case .responses: self = .responses
@@ -161,7 +144,10 @@ struct AIStreamDecoder: Sendable {
     let format: AIStreamFormat
     /// The visible answer so far.
     private(set) var text = ""
-    private(set) var usage = AIUsage()
+    /// What the service reported so far (2.9.0): each field the last value
+    /// it reported.
+    private var usageReader = AIUsageAccumulator()
+    var usage: AIUsage { usageReader.usage }
     /// Set by the event that ends the stream; later lines are ignored.
     private(set) var outcome: AIStreamOutcome?
     private var eventName: String?
@@ -245,7 +231,7 @@ struct AIStreamDecoder: Sendable {
             let response = object["response"] as? [String: Any]
             let final = Self.outputText(of: response)
             if !final.isEmpty { finalText = final }
-            readUsage(response?["usage"], input: "input_tokens", output: "output_tokens")
+            usageReader.add(response?["usage"], format: .responses)
             if type == "response.completed" {
                 outcome = .completed
             } else {
@@ -253,6 +239,8 @@ struct AIStreamDecoder: Sendable {
                 outcome = .incomplete(reason: details?["reason"] as? String)
             }
         case "response.failed":
+            // A failed response may still say what it used (2.9.0).
+            usageReader.add((object["response"] as? [String: Any])?["usage"], format: .responses)
             let error = (object["response"] as? [String: Any])?["error"] as? [String: Any]
             outcome = .failed(code: Self.text(error?["code"]), message: error?["message"] as? String)
         case "error":
@@ -277,8 +265,8 @@ struct AIStreamDecoder: Sendable {
         }
         let choice = (object["choices"] as? [[String: Any]])?.first
         // The last chunk may carry the usage, at the top or in the choice.
-        readUsage(object["usage"], input: "prompt_tokens", output: "completion_tokens")
-        readUsage(choice?["usage"], input: "prompt_tokens", output: "completion_tokens")
+        usageReader.add(object["usage"], format: .chatCompletions)
+        usageReader.add(choice?["usage"], format: .chatCompletions)
         if let reason = choice?["finish_reason"] as? String { stopReason = reason }
         // `reasoning_content` and `reasoning_details` are thinking and stay out.
         return append(Self.chatText((choice?["delta"] as? [String: Any])?["content"]))
@@ -287,7 +275,7 @@ struct AIStreamDecoder: Sendable {
     private mutating func anthropic(_ object: [String: Any], eventName: String?) -> Bool {
         switch (object["type"] as? String) ?? eventName ?? "" {
         case "message_start":
-            readUsage((object["message"] as? [String: Any])?["usage"], input: "input_tokens", output: "output_tokens")
+            usageReader.add((object["message"] as? [String: Any])?["usage"], format: .anthropicMessages)
         case "content_block_start":
             let block = object["content_block"] as? [String: Any]
             guard (block?["type"] as? String) == "text" else { return false }
@@ -297,7 +285,7 @@ struct AIStreamDecoder: Sendable {
             guard (delta?["type"] as? String) == "text_delta" else { return false }
             return append(delta?["text"] as? String)
         case "message_delta":
-            readUsage(object["usage"], input: "input_tokens", output: "output_tokens")
+            usageReader.add(object["usage"], format: .anthropicMessages)
             if let reason = (object["delta"] as? [String: Any])?["stop_reason"] as? String { stopReason = reason }
         case "message_stop":
             outcome = stopReason == "max_tokens" ? .incomplete(reason: stopReason) : .completed
@@ -318,7 +306,7 @@ struct AIStreamDecoder: Sendable {
             )
             return false
         }
-        readUsage(object["usageMetadata"], input: "promptTokenCount", output: "candidatesTokenCount")
+        usageReader.add(object["usageMetadata"], format: .gemini)
         if let reason = (object["promptFeedback"] as? [String: Any])?["blockReason"] as? String {
             outcome = .incomplete(reason: reason)
             return false
@@ -338,12 +326,6 @@ struct AIStreamDecoder: Sendable {
         guard let delta, !delta.isEmpty else { return false }
         text += delta
         return true
-    }
-
-    private mutating func readUsage(_ value: Any?, input: String, output: String) {
-        guard let fields = value as? [String: Any] else { return }
-        if let tokens = fields[input] as? Int { usage.inputTokens = tokens }
-        if let tokens = fields[output] as? Int { usage.outputTokens = tokens }
     }
 
     /// A length or safety stop leaves the answer cut short.

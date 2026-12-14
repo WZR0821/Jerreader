@@ -1,6 +1,7 @@
 package com.jerreader.android.library
 
 import android.net.Uri
+import java.io.File
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -19,6 +20,17 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.animation.core.Animatable
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -72,6 +84,7 @@ import androidx.lifecycle.viewModelScope
 import com.jerreader.android.comic.ComicReadingDirection
 import com.jerreader.shared.library.LibraryBook
 import com.jerreader.shared.manga.ScreenshotBatchItem
+import com.jerreader.shared.ui.GlassBarTextButton
 import com.jerreader.shared.ui.JerreaderGlyph
 import com.jerreader.shared.ui.JerreaderIcon
 import com.jerreader.shared.ui.JerreaderPillOption
@@ -100,7 +113,7 @@ sealed interface ScreenshotImportFinish {
  * left behind.
  */
 class ScreenshotComicImportViewModel(
-    private val service: ScreenshotComicService,
+    internal val service: ScreenshotComicService,
     private val now: () -> Long = System::currentTimeMillis
 ) : ViewModel() {
     sealed interface Stage {
@@ -124,6 +137,10 @@ class ScreenshotComicImportViewModel(
     val items = mutableStateListOf<ScreenshotReviewItem>()
 
     // 新建一本
+    /** 截图 or 拍照 (2.10.0): what the pictures being put together are. */
+    var source by mutableStateOf(ScreenshotComicSource.SCREENSHOT)
+        private set
+
     var title by mutableStateOf("")
     var defaultTitle by mutableStateOf("")
         private set
@@ -133,6 +150,8 @@ class ScreenshotComicImportViewModel(
     var position by mutableStateOf(ScreenshotAppendPosition.END)
 
     private var picks: List<ScreenshotPick> = emptyList()
+    /** 拍照导入: what the review page wants done when the flow is left before anything is written. */
+    private var onPhotoCancelled: (() -> Unit)? = null
     private var job: Job? = null
     /** Counts runs, so the progress of one cancelled does not show over the next. */
     private var run = 0
@@ -146,11 +165,35 @@ class ScreenshotComicImportViewModel(
     /** Pictures came back from the photo picker or Files. */
     fun begin(uris: List<Uri>) {
         if (uris.isEmpty() || stage != Stage.Idle) return
+        start(ScreenshotComicSource.SCREENSHOT, uris.size, null) { service.readPicks(uris) }
+    }
+
+    /**
+     * 拍照导入 (2.10.0): [pages] are the review page's output files (flattened
+     * PNGs) in the order they go in; they are only read. Then the same steps
+     * as for screenshots: 放到哪里 (when there is a comic to add to), the
+     * confirmation page, writing. [onCancelled] runs once when the flow is
+     * left before anything is written (取消 on those pages, or the pages
+     * could not be read), so the review page can come back.
+     */
+    fun beginPhoto(pages: List<File>, onCancelled: () -> Unit = {}) {
+        if (pages.isEmpty() || stage != Stage.Idle) return
+        start(ScreenshotComicSource.PHOTO, pages.size, onCancelled) { service.photoPicks(pages) }
+    }
+
+    private fun start(
+        kind: ScreenshotComicSource,
+        total: Int,
+        onCancelled: (() -> Unit)?,
+        read: suspend () -> List<ScreenshotPick>
+    ) {
+        source = kind
+        onPhotoCancelled = onCancelled
         val current = ++run
-        stage = Stage.Reading(0, uris.size)
+        stage = Stage.Reading(0, total)
         job = viewModelScope.launch {
             try {
-                picks = service.readPicks(uris)
+                picks = read()
                 val targets = service.targets()
                 if (run != current) return@launch
                 if (targets.isEmpty()) {
@@ -183,7 +226,7 @@ class ScreenshotComicImportViewModel(
 
     private suspend fun analyze(target: ScreenshotComicTarget, current: Int) {
         stage = Stage.Reading(0, picks.size)
-        val result = service.analyze(picks, target) { done, total ->
+        val result = service.analyze(picks, target, source) { done, total ->
             if (run == current) stage = Stage.Reading(done, total)
         }
         if (run != current) {
@@ -197,13 +240,40 @@ class ScreenshotComicImportViewModel(
             items += ScreenshotReviewItem(index, ScreenshotComicPlanning.includedByDefault(item))
         }
         val time = now()
-        defaultTitle = ScreenshotComicPlanning.defaultTitle(time)
+        defaultTitle = ScreenshotComicPlanning.defaultTitle(time, source = source)
         title = ""
         language = (target as? ScreenshotComicTarget.Existing)?.language ?: ScreenshotComicPlanning.DEFAULT_LANGUAGE
         direction = (target as? ScreenshotComicTarget.Existing)?.direction
-            ?: ScreenshotComicPlanning.suggestedDirection(result.batch.suggestWebtoon, language)
+            ?: ScreenshotComicPlanning.suggestedDirection(false, language)
+        // 照片没有条漫。
+        if (source == ScreenshotComicSource.PHOTO && direction.isWebtoon) direction = ComicReadingDirection.fallback(language)
         position = ScreenshotAppendPosition.END
         stage = Stage.Reviewing
+    }
+
+    internal val edits = EditSession()
+    internal suspend fun commitPages(rows: List<Pair<ScreenshotPick, Boolean>>) {
+        val current = analysis ?: return
+        val replacement = service.updated(current, rows.map { it.first })
+        if (current !== analysis || stage != Stage.Reviewing) return
+        edits.previous.add(EditSnapshot(current, items.toList()))
+        if (edits.previous.size > 8) edits.previous.removeAt(0)
+        edits.following.clear()
+        analysis = replacement
+        items.clear()
+        items.addAll(rows.mapIndexed { i, row -> ScreenshotReviewItem(i, row.second) })
+    }
+
+    internal fun restoreEdit(undo: Boolean) {
+        val current = analysis ?: return
+        val from = if (undo) edits.previous else edits.following
+        val to = if (undo) edits.following else edits.previous
+        if (from.isEmpty()) return
+        to.add(EditSnapshot(current, items.toList()))
+        val result = from.removeAt(from.lastIndex)
+        analysis = result.analysis
+        items.clear()
+        items.addAll(result.items)
     }
 
     fun toggle(picture: Int) {
@@ -245,7 +315,7 @@ class ScreenshotComicImportViewModel(
                         service.create(
                             read,
                             order,
-                            ScreenshotComicPlanning.title(title, now()),
+                            ScreenshotComicPlanning.title(title, now(), source = read.source),
                             language,
                             direction,
                             progress
@@ -279,7 +349,7 @@ class ScreenshotComicImportViewModel(
         if (writing != null && analysis != null) {
             stage = Stage.Reviewing
         } else {
-            reset()
+            reset(cancelled = true)
         }
     }
 
@@ -289,20 +359,27 @@ class ScreenshotComicImportViewModel(
 
     private fun fail(error: Throwable, backToReview: Boolean) {
         errorMessage = error.message?.takeIf(String::isNotBlank) ?: "没有完成，请稍后重试。"
-        if (backToReview && analysis != null) stage = Stage.Reviewing else reset()
+        if (backToReview && analysis != null) stage = Stage.Reviewing else reset(cancelled = true)
     }
 
-    private fun reset() {
+    /** [cancelled]: left without writing anything, so 拍照导入's review page is told to come back. */
+    private fun reset(cancelled: Boolean = false) {
+        edits.close()
         analysis?.release()
         analysis = null
         items.clear()
         picks = emptyList()
         stage = Stage.Idle
+        val back = onPhotoCancelled
+        onPhotoCancelled = null
+        if (cancelled) back?.invoke()
     }
 
     override fun onCleared() {
+        onPhotoCancelled = null
         job?.cancel()
         analysis?.release()
+        edits.close()
         finishedChannel.close()
         super.onCleared()
     }
@@ -324,9 +401,9 @@ class ScreenshotComicImportViewModel(
 fun ScreenshotComicImportScreen(model: ScreenshotComicImportViewModel) {
     val stage = model.stage
     model.errorMessage?.let { message ->
-        AlertDialog(
+        com.jerreader.shared.ui.JerreaderAlertDialog(
             onDismissRequest = model::dismissError,
-            title = { Text("截图成册") },
+            title = { Text(if (model.source == ScreenshotComicSource.PHOTO) "拍照导入" else "截图成册") },
             text = { Text(message) },
             confirmButton = { TextButton(onClick = model::dismissError) { Text("好") } }
         )
@@ -334,19 +411,77 @@ fun ScreenshotComicImportScreen(model: ScreenshotComicImportViewModel) {
     if (stage == ScreenshotComicImportViewModel.Stage.Idle) return
     val colors = LocalJerreaderColors.current
     BackHandler(onBack = model::cancel)
+    // 2.10.0 (A2): iOS presents this as a large sheet (LibraryView `.sheet` with
+    // `.presentationDetents([.large])` and a visible grabber): the shelf (or 校对照片) stays
+    // behind it, dimmed, and a pull down cancels, except while it writes
+    // (`.interactiveDismissDisabled(isBusy)`). So it is a sheet here too, not a page over everything.
+    val busy = stage is ScreenshotComicImportViewModel.Stage.Writing
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val pull = remember { Animatable(0f) }
     Box(
         Modifier
             .fillMaxSize()
-            .background(colors.canvas)
+            .background(Color.Black.copy(alpha = 0.20f))
             // Touches stop here; the shelf underneath takes none.
             .pointerInput(Unit) { detectTapGestures { } }
-            .windowInsetsPadding(WindowInsets.safeDrawing)
             .testTag("screenshot-comic-import")
     ) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.statusBars)
+                .padding(top = 8.dp)
+                .offset { IntOffset(0, pull.value.roundToInt()) }
+                .clip(RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp))
+                .background(colors.canvas)
+                // Only drags nothing inside took (the grid and the form scroll their own)
+                // pull the sheet; past 120 it cancels, as a swipe down closes the iOS sheet.
+                .pointerInput(busy) {
+                    if (busy) return@pointerInput
+                    val dismissPx = 120.dp.toPx()
+                    detectVerticalDragGestures(
+                        onDragEnd = {
+                            scope.launch {
+                                if (pull.value > dismissPx) {
+                                    model.cancel()
+                                    pull.snapTo(0f)
+                                } else {
+                                    pull.animateTo(0f)
+                                }
+                            }
+                        },
+                        onDragCancel = { scope.launch { pull.animateTo(0f) } },
+                        onVerticalDrag = { change, dy ->
+                            change.consume()
+                            scope.launch { pull.snapTo((pull.value + dy).coerceAtLeast(0f)) }
+                        }
+                    )
+                }
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+        ) {
+            Box(Modifier.fillMaxWidth().height(12.dp)) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 6.dp)
+                        .size(width = 36.dp, height = 5.dp)
+                        .background(colors.secondaryText.copy(alpha = 0.35f), CircleShape)
+                )
+            }
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                ScreenshotImportStage(stage, model)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScreenshotImportStage(stage: ScreenshotComicImportViewModel.Stage, model: ScreenshotComicImportViewModel) {
         when (stage) {
             is ScreenshotComicImportViewModel.Stage.Reading -> ScreenshotProgressPage(
                 title = "正在读取图片",
-                detail = if (stage.total > 0) "第 ${minOf(stage.done + 1, stage.total)} / ${stage.total} 张" else "",
+                detail = if (stage.total > 0) "第 ${minOf(stage.done + 1, stage.total)} / ${stage.total} ${if (model.source == ScreenshotComicSource.PHOTO) "页" else "张"}" else "",
                 fraction = if (stage.total > 0) stage.done.toFloat() / stage.total else 0f,
                 onCancel = model::cancel
             )
@@ -363,24 +498,22 @@ fun ScreenshotComicImportScreen(model: ScreenshotComicImportViewModel) {
             }
             ScreenshotComicImportViewModel.Stage.Idle -> Unit
         }
-    }
 }
 
 @Composable
 private fun ScreenshotTopBar(title: String, onCancel: () -> Unit, action: String? = null, actionEnabled: Boolean = true, onAction: () -> Unit = {}) {
-    Box(Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
-        TextButton(onClick = onCancel, modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp)) {
-            Text("取消", style = MaterialTheme.typography.bodyLarge)
-        }
-        Text(title, modifier = Modifier.align(Alignment.Center), style = MaterialTheme.typography.titleMedium)
+    // 2.10.0 (A2): iOS 26's bar buttons are glass capsules (取消 at the start, 生成／加入 at the end).
+    Box(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 6.dp)) {
+        GlassBarTextButton(text = "取消", onClick = onCancel, modifier = Modifier.align(Alignment.CenterStart))
+        Text(title, modifier = Modifier.align(Alignment.Center), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
         if (action != null) {
-            TextButton(
+            GlassBarTextButton(
+                text = action,
                 onClick = onAction,
                 enabled = actionEnabled,
-                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp).testTag("screenshot-comic-confirm")
-            ) {
-                Text(action, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold))
-            }
+                emphasized = true,
+                modifier = Modifier.align(Alignment.CenterEnd).testTag("screenshot-comic-confirm")
+            )
         }
     }
 }
@@ -433,16 +566,20 @@ private fun ScreenshotTargetPage(
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text("选了 ${stage.count} 张图片。", style = MaterialTheme.typography.bodyMedium, color = colors.secondaryText)
+            Text(
+                if (model.source == ScreenshotComicSource.PHOTO) "共 ${stage.count} 页。" else "选了 ${stage.count} 张图片。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.secondaryText
+            )
             ScreenshotChoiceRow(
                 title = "新建一本",
-                detail = "排成一本新的截图漫画",
+                detail = if (model.source == ScreenshotComicSource.PHOTO) "排成一本新的拍照漫画" else "排成一本新的截图漫画",
                 icon = JerreaderIcon.PLUS,
                 tag = "screenshot-target-new",
                 onClick = { model.choose(ScreenshotComicTarget.New) }
             )
             Text(
-                "加到已有的截图漫画",
+                if (model.source == ScreenshotComicSource.PHOTO) "加到已有的截图／拍照漫画" else "加到已有的截图漫画",
                 style = MaterialTheme.typography.titleSmall,
                 modifier = Modifier.padding(top = 8.dp)
             )
@@ -492,6 +629,8 @@ private fun ScreenshotReviewPage(model: ScreenshotComicImportViewModel) {
     val colors = LocalJerreaderColors.current
     val target = read.target
     val gridState = rememberLazyGridState()
+    var editing by remember { mutableStateOf(false) }
+    if (editing && model.items.isNotEmpty()) PageEditor(model) { editing = false }
     var dragged by remember { mutableStateOf<Int?>(null) }
     var dragDelta by remember { mutableStateOf(Offset.Zero) }
 
@@ -503,7 +642,7 @@ private fun ScreenshotReviewPage(model: ScreenshotComicImportViewModel) {
 
     Column(Modifier.fillMaxSize()) {
         ScreenshotTopBar(
-            title = "确认截图",
+            title = if (model.source == ScreenshotComicSource.PHOTO) "确认照片" else "确认截图",
             onCancel = model::cancel,
             action = if (target is ScreenshotComicTarget.Existing) "加入" else "生成",
             actionEnabled = model.includedCount > 0,
@@ -574,19 +713,29 @@ private fun ScreenshotReviewPage(model: ScreenshotComicImportViewModel) {
                     )
                 }
         ) {
-            item(key = "settings", span = { GridItemSpan(maxLineSpan) }) {
-                ScreenshotReviewSettings(model, read)
+            item(key = "edit", span = { GridItemSpan(maxLineSpan) }) {
+                Row {
+                    TextButton({ editing = true }, enabled = model.items.isNotEmpty(), modifier = Modifier.testTag("picture-editor")) { Text("编辑页面") }
+                    TextButton({ model.restoreEdit(true) }, enabled = model.edits.previous.isNotEmpty()) { Text("撤销编辑") }
+                    TextButton({ model.restoreEdit(false) }, enabled = model.edits.following.isNotEmpty()) { Text("重做") }
+                }
             }
             item(key = "summary", span = { GridItemSpan(maxLineSpan) }) {
                 val lines = ScreenshotComicPlanning.summary(
                     model.items.map { read.batch.items[it.picture] },
-                    model.items.map { it.included }
+                    model.items.map { it.included },
+                    read.source
                 )
-                Column(Modifier.padding(top = 6.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                // iOS: the count line is a headline, the lines under it subheadlines in grey; it comes first.
+                Column(Modifier.padding(top = 6.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     lines.forEachIndexed { index, line ->
                         Text(
                             line,
-                            style = MaterialTheme.typography.bodySmall,
+                            style = if (index == 0) {
+                                MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+                            } else {
+                                MaterialTheme.typography.bodyMedium
+                            },
                             color = if (index == 0) MaterialTheme.colorScheme.onSurface else colors.secondaryText
                         )
                     }
@@ -598,6 +747,7 @@ private fun ScreenshotReviewPage(model: ScreenshotComicImportViewModel) {
                 ScreenshotTile(
                     picture = read.pictures[item.picture],
                     batchItem = read.batch.items[item.picture],
+                    source = read.source,
                     number = number,
                     included = item.included,
                     interactive = dragged == null,
@@ -617,6 +767,10 @@ private fun ScreenshotReviewPage(model: ScreenshotComicImportViewModel) {
                         Modifier.animateItem()
                     }
                 )
+            }
+            // 2.10.0 (A2): iOS lists the pages first and the settings after them (往下滚才见).
+            item(key = "settings", span = { GridItemSpan(maxLineSpan) }) {
+                Box(Modifier.padding(top = 8.dp)) { ScreenshotReviewSettings(model, read) }
             }
         }
     }
@@ -638,23 +792,10 @@ private fun ScreenshotReviewSettings(model: ScreenshotComicImportViewModel, read
     ) {
         when (val target = read.target) {
             ScreenshotComicTarget.New -> {
-                OutlinedTextField(
-                    value = model.title,
-                    onValueChange = { model.title = it },
-                    label = { Text("书名") },
-                    placeholder = { Text(model.defaultTitle) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("screenshot-comic-title")
-                )
-                Text("语言", style = MaterialTheme.typography.titleSmall)
-                JerreaderPillPicker(
-                    options = ScreenshotComicPlanning.languages.map { JerreaderPillOption(it.code, it.title) },
-                    selected = model.language,
-                    onSelect = { model.language = it }
-                )
+                // iOS: 阅读方式, 书名, 语言, each a semibold subheadline over its control.
                 Text("阅读方式", style = MaterialTheme.typography.titleSmall)
                 JerreaderPillPicker(
-                    options = ScreenshotComicPlanning.directions.map {
+                    options = (if (read.source == ScreenshotComicSource.PHOTO) ScreenshotComicPlanning.photoDirections else ScreenshotComicPlanning.directions).map {
                         JerreaderPillOption(it, it.shortTitle, testTag = "screenshot-direction-${it.storageValue}")
                     },
                     selected = model.direction,
@@ -662,6 +803,7 @@ private fun ScreenshotReviewSettings(model: ScreenshotComicImportViewModel, read
                 )
                 Text(
                     when {
+                        read.source == ScreenshotComicSource.PHOTO -> "每张照片按页面边框裁正，一页一张，不再裁边。"
                         model.direction.isWebtoon && read.batch.suggestWebtoon ->
                             "这批截图像是条漫（上下相接或很长），会去掉相邻截图重叠的部分，再重新切成页。"
                         model.direction.isWebtoon -> "竖向条漫：截图上下拼接，去掉重叠的部分，再重新切成页。"
@@ -670,11 +812,31 @@ private fun ScreenshotReviewSettings(model: ScreenshotComicImportViewModel, read
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.secondaryText
                 )
+                Text("书名", style = MaterialTheme.typography.titleSmall)
+                // No floating label: the grey placeholder is the default title, as iOS's rounded field.
+                OutlinedTextField(
+                    value = model.title,
+                    onValueChange = { model.title = it },
+                    placeholder = { Text(model.defaultTitle) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("screenshot-comic-title")
+                )
+                Text("语言", style = MaterialTheme.typography.titleSmall)
+                JerreaderPillPicker(
+                    options = ScreenshotComicPlanning.languages.map { JerreaderPillOption(it.code, it.title) },
+                    selected = model.language,
+                    onSelect = { model.language = it }
+                )
             }
             is ScreenshotComicTarget.Existing -> {
                 Text("加到《${target.title}》", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "现有 ${target.pageCount} 页 · ${target.direction.shortTitle}。原来的页不会改动。",
+                    if (read.source == ScreenshotComicSource.PHOTO) {
+                        "现有 ${target.pageCount} 页 · ${target.direction.shortTitle}。每张照片一页，原有的页不变。"
+                    } else {
+                        "现有 ${target.pageCount} 页 · ${target.direction.shortTitle}。原来的页不会改动。"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.secondaryText
                 )
@@ -701,6 +863,7 @@ private fun ScreenshotReviewSettings(model: ScreenshotComicImportViewModel, read
 private fun ScreenshotTile(
     picture: ScreenshotPicture,
     batchItem: ScreenshotBatchItem,
+    source: ScreenshotComicSource,
     number: Int,
     included: Boolean,
     interactive: Boolean,
@@ -710,18 +873,19 @@ private fun ScreenshotTile(
 ) {
     val colors = LocalJerreaderColors.current
     val shape = RoundedCornerShape(10.dp)
-    val mark = ScreenshotComicPlanning.mark(batchItem)
-    val explanation = ScreenshotComicPlanning.explanation(batchItem)
+    val mark = ScreenshotComicPlanning.mark(batchItem, source)
+    val explanation = ScreenshotComicPlanning.explanation(batchItem, source)
+    val unit = if (source == ScreenshotComicSource.PHOTO) "页" else "张"
     Box(
         modifier
-            .aspectRatio(0.62f)
+            // 2.10.0 (A2): iOS's cell is a 150-high grey rounded square with no outline.
+            .aspectRatio(0.82f)
             .clip(shape)
             .background(colors.mutedSurface)
-            .border(if (included) 1.5.dp else 0.75.dp, if (included) colors.accent else colors.line, shape)
             .clickable(enabled = interactive, role = Role.Checkbox, onClick = onToggle)
             .semantics {
                 contentDescription = buildString {
-                    append("第 $number 张，")
+                    append("第 $number $unit，")
                     append(if (included) "收入" else "不收")
                     explanation?.let { append("，").append(it) }
                 }
@@ -760,13 +924,13 @@ private fun ScreenshotTile(
         Text(
             "$number",
             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-            color = if (included) colors.onAccent else MaterialTheme.colorScheme.onSurface,
+            color = colors.onAccent,
             textAlign = TextAlign.Center,
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .padding(5.dp)
                 .widthIn(min = 20.dp)
-                .background(if (included) colors.accent else colors.paper, CircleShape)
+                .background(if (included) colors.accent else colors.secondaryText, CircleShape)
                 .padding(horizontal = 5.dp, vertical = 1.dp)
         )
         Box(
@@ -776,7 +940,7 @@ private fun ScreenshotTile(
                 .size(28.dp)
                 .clip(CircleShape)
                 .clickable(enabled = interactive, role = Role.Button, onClick = onRemove)
-                .semantics { contentDescription = "删除第 $number 张" },
+                .semantics { contentDescription = "删除第 $number $unit" },
             contentAlignment = Alignment.Center
         ) {
             Box(

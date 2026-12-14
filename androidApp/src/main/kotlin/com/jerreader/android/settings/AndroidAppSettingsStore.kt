@@ -46,7 +46,20 @@ data class AndroidAppPreferences(
      * more, and only a restored backup still sets it. It is still stored and
      * backed up, so backups keep their shape for older versions.
      */
-    val aiActionBarHidden: Boolean = false
+    val aiActionBarHidden: Boolean = false,
+    /**
+     * 本机模型展平 (2.10.0, 拍照导入): flatten curved pages with the bundled
+     * model. Key `photoScan.localModelFlatten`, as on iOS.
+     */
+    val photoScanLocalModelFlatten: Boolean = true,
+    /**
+     * 云端看图辅助 (2.10.0): when the automatic frame is unsure, a shrunken
+     * photo goes to the configured vision model for a suggested frame. Off by
+     * default; key `photoScan.cloudAssist`.
+     */
+    val photoScanCloudAssist: Boolean = false,
+    /** Whether the one-time explanation of what 云端看图辅助 sends was confirmed (`photoScan.cloudAssistDisclosed`). */
+    val photoScanCloudAssistDisclosed: Boolean = false
 )
 
 /** The range of 上下边距, the same as iOS `ReaderInterfaceDefaults.verticalMarginsRange`. */
@@ -152,6 +165,21 @@ class AndroidAppSettingsStore(context: Context) {
         mutablePreferences.value = mutablePreferences.value.copy(japaneseFuriganaEnabled = value)
     }
 
+    fun updatePhotoScanLocalModelFlatten(value: Boolean) {
+        storage.edit { putBoolean(KEY_PHOTO_LOCAL_MODEL, value) }
+        mutablePreferences.value = mutablePreferences.value.copy(photoScanLocalModelFlatten = value)
+    }
+
+    fun updatePhotoScanCloudAssist(value: Boolean) {
+        storage.edit { putBoolean(KEY_PHOTO_CLOUD_ASSIST, value) }
+        mutablePreferences.value = mutablePreferences.value.copy(photoScanCloudAssist = value)
+    }
+
+    fun updatePhotoScanCloudAssistDisclosed(value: Boolean) {
+        storage.edit { putBoolean(KEY_PHOTO_CLOUD_DISCLOSED, value) }
+        mutablePreferences.value = mutablePreferences.value.copy(photoScanCloudAssistDisclosed = value)
+    }
+
     fun updateAIActionBarHidden(value: Boolean) {
         storage.edit { putBoolean(KEY_AI_ACTION_BAR_HIDDEN, value) }
         mutablePreferences.value = mutablePreferences.value.copy(aiActionBarHidden = value)
@@ -189,6 +217,16 @@ class AndroidAppSettingsStore(context: Context) {
 
     fun updateLibraryShelfKind(kind: com.jerreader.shared.library.LibraryShelfKind) {
         storage.edit { putString(com.jerreader.shared.library.LibraryShelfKind.STORAGE_KEY, kind.storageValue) }
+    }
+
+    /**
+     * The folder 从文件夹里找 lists (2.10.0 §2.5): a tree URI the user granted
+     * once and the app keeps the read permission for. Not part of backups.
+     */
+    fun importFolderUri(): String? = storage.getString(KEY_IMPORT_FOLDER_URI, null)?.takeIf { it.isNotBlank() }
+
+    fun updateImportFolderUri(uri: String?) {
+        storage.edit { if (uri.isNullOrBlank()) remove(KEY_IMPORT_FOLDER_URI) else putString(KEY_IMPORT_FOLDER_URI, uri) }
     }
 
     fun updateApplyReaderDefaultsToExistingBooks(value: Boolean) {
@@ -321,7 +359,10 @@ class AndroidAppSettingsStore(context: Context) {
         verticalMargins = clampedVerticalMargins(storage.getFloat(KEY_VERTICAL_MARGINS, 1f)),
         appearanceMode = JerreaderAppearanceMode.fromStorage(storage.getString(KEY_APPEARANCE_MODE, null)),
         backdropGlow = storage.getBoolean(KEY_BACKDROP_GLOW, true),
-        aiActionBarHidden = storage.getBoolean(KEY_AI_ACTION_BAR_HIDDEN, false)
+        aiActionBarHidden = storage.getBoolean(KEY_AI_ACTION_BAR_HIDDEN, false),
+        photoScanLocalModelFlatten = storage.getBoolean(KEY_PHOTO_LOCAL_MODEL, true),
+        photoScanCloudAssist = storage.getBoolean(KEY_PHOTO_CLOUD_ASSIST, false),
+        photoScanCloudAssistDisclosed = storage.getBoolean(KEY_PHOTO_CLOUD_DISCLOSED, false)
     )
 
     private inline fun <reified T : Enum<T>> enumValue(raw: String?, default: T): T =
@@ -345,6 +386,7 @@ class AndroidAppSettingsStore(context: Context) {
         const val KEY_BOTTOM_TRANSPARENCY = "reader.bottomBarTransparency"
         const val KEY_FURIGANA = "translation.japaneseFuriganaEnabled"
         const val KEY_IMMERSIVE = "reader.immersiveReading"
+        const val KEY_IMPORT_FOLDER_URI = "library.importFolderUri"
         // Same key and raw values as iOS `ReaderInterfaceDefaults.layoutModeKey`.
         const val KEY_LAYOUT_MODE = "reader.layoutMode"
         const val KEY_APPLY_TO_EXISTING = "reader.applyDefaultsToExisting"
@@ -353,6 +395,10 @@ class AndroidAppSettingsStore(context: Context) {
         const val KEY_APPEARANCE_MODE = "app.appearanceMode"
         const val KEY_BACKDROP_GLOW = "app.backdropGlow"
         const val KEY_AI_ACTION_BAR_HIDDEN = "reader.aiActionBar.hidden"
+        // Same keys as iOS (2.10.0 拍照导入); not part of backups (the cloud switch stays a per-device choice).
+        const val KEY_PHOTO_LOCAL_MODEL = "photoScan.localModelFlatten"
+        const val KEY_PHOTO_CLOUD_ASSIST = "photoScan.cloudAssist"
+        const val KEY_PHOTO_CLOUD_DISCLOSED = "photoScan.cloudAssistDisclosed"
 
         // reader.chapterEnd.<book id>, as SPEC 2.1.0 §9 names it.
         fun chapterEndKey(bookId: String): String = "reader.chapterEnd.$bookId"

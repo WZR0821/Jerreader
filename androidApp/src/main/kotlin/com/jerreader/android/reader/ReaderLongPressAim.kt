@@ -45,6 +45,10 @@ internal class ReaderLongPressAim(private val enabled: () -> Boolean) : View.OnT
     private var gesture: Gesture? = null
     private var replaying = false
 
+    /** Where the last finger came down on a page WebView, in its pixels; null before any. */
+    var lastDownPoint: android.graphics.PointF? = null
+        private set
+
     /** Presses moved so far, for tests. */
     var aimedPresses = 0
         private set
@@ -85,6 +89,9 @@ internal class ReaderLongPressAim(private val enabled: () -> Boolean) : View.OnT
     override fun onTouch(view: View, event: MotionEvent): Boolean {
         if (replaying || view !is WebView) return false
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            // Where the last press began (the WebView's pixels): a vertical long press's window
+            // keeps clear of the column under it.
+            lastDownPoint = android.graphics.PointF(event.x, event.y)
             end()
             if (event.pointerCount == 1 && view.width > 0 && enabled()) start(view, event)
             return false

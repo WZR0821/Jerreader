@@ -1099,6 +1099,17 @@ final class ReaderServicesTests: XCTestCase {
     }
 
     func testQuickTranslationTapPolicySuppressesOnlyTapModePageTurns() {
+        func holds(_ x: CGFloat, _ proposed: CGFloat, rtl: Bool = true) -> Bool {
+            ReaderTapInteractionPolicy.preservesVerticalTap(
+                from: x, to: proposed, width: 440, maximum: 2070, rtl: rtl
+            )
+        }
+        XCTAssertTrue(holds(1630, 1760)) // UIKit's left-origin snap used to slip one page.
+        XCTAssertTrue(holds(1630, 1650))
+        XCTAssertTrue(holds(2070, 2200))
+        XCTAssertFalse(holds(1630, 1190)) // an explicit page turn
+        XCTAssertFalse(holds(1440, 1540)) // a locator between pages
+        XCTAssertFalse(holds(1320, 1450, rtl: false))
         XCTAssertTrue(
             ReaderTapInteractionPolicy.suppressesPageTurn(
                 quickSentenceTranslationEnabled: true,
@@ -3446,6 +3457,44 @@ final class ReaderServicesTests: XCTestCase {
             XCTAssertFalse(script.contains("vertical-rl"))
             XCTAssertFalse(script.contains("setTimeout"))
         }
+    }
+
+    func testReadingEdgeModesAndOldDisabledPreference() throws {
+        let name = "edge-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        XCTAssertEqual(ReaderEdgeMode.read(defaults), .blank)
+        defaults.set(true, forKey: "translation.quickSentenceDisablesTapPageTurns")
+        XCTAssertEqual(ReaderEdgeMode.read(defaults), .off)
+        for x in [10, 32, 70, 210, 335, 367, 392] {
+            XCTAssertFalse(ReaderEdgeMode.off.includes(x: CGFloat(x), width: 402))
+            XCTAssertEqual(ReaderEdgeMode.blank.includes(x: CGFloat(x), width: 402), [32, 367].contains(x))
+            XCTAssertEqual(ReaderEdgeMode.full.includes(x: CGFloat(x), width: 402), [32,70,335,367].contains(x))
+        }
+    }
+
+    func testFoldingChaptersWithSameNameRestoresCurrentAncestors() {
+        let items = [0,1,2,0,1].enumerated().map {
+            ReaderOutlineItem(title: "同名", link: Link(href: "a.xhtml#\($0.offset)"), depth: $0.element)
+        }
+        let folded = Set([items[0].id, items[1].id])
+        XCTAssertEqual(ReaderOutlineBuilder.rows(items, collapsed: folded).map(\.id), [items[0].id, items[3].id, items[4].id])
+        XCTAssertEqual(ReaderOutlineBuilder.ancestors(items, of: items[2].id), folded)
+        XCTAssertEqual(ReaderOutlineBuilder.ancestors(items, of: items[4].id), [items[3].id])
+    }
+
+    func testVerticalExpandedWindowRespectsFocusAfterReflow() {
+        let glyph = ReaderWindowPlacement.Rect(x: 164, y: 495, width: 17, height: 16)
+        var input = ReaderWindowPlacement.Input(screenWidth: 430, screenHeight: 932,
+            safe: .init(x: 0, y: 85, width: 430, height: 760), focus: glyph, selection: glyph,
+            vertical: true, contentHeight: 440, headerHeight: 44, lineHeight: 22, lockedSide: .left)
+        input.focus.x = 48
+        let initial = ReaderWindowPlacement.place(input)
+        let expanded = ReaderWindowLayout.raiseCap(initial, to: 760 * 0.82, input: input)
+        XCTAssertEqual(expanded.edge, .right)
+        XCTAssertEqual(expanded.frame.height, 440, accuracy: 1)
+        XCTAssertGreaterThanOrEqual(expanded.frame.minX, input.focus.maxX + 12)
+        XCTAssertLessThanOrEqual(expanded.frame.maxY, input.safe.maxY)
     }
 
     func testOutlineBuilderKeepsARealTableOfContents() {

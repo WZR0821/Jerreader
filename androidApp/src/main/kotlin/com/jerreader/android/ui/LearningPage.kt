@@ -4,6 +4,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -151,7 +152,8 @@ fun LearningCard(
     )
 }
 
-enum class LearningButtonKind { PLAIN, FILLED, TINTED }
+/** OUTLINE is iOS `LearningOutlineButtonStyle`: an accent 55% 1dp capsule outline, no fill (footnote semibold when compact). */
+enum class LearningButtonKind { PLAIN, FILLED, TINTED, OUTLINE }
 
 /** The iOS 4pt progress bar on its 14% track, growing with stateChange. */
 @Composable
@@ -327,6 +329,8 @@ fun LearningButton(
     val style = when (kind) {
         LearningButtonKind.FILLED -> JerreaderLearningType.headline
         LearningButtonKind.TINTED -> JerreaderLearningType.subheadline.copy(fontWeight = FontWeight.SemiBold)
+        LearningButtonKind.OUTLINE ->
+            (if (compact) JerreaderLearningType.footnote else JerreaderLearningType.subheadline).copy(fontWeight = FontWeight.SemiBold)
         LearningButtonKind.PLAIN -> JerreaderLearningType.body
     }
     val ground = when (kind) {
@@ -341,6 +345,7 @@ fun LearningButton(
                 CircleShape
             )
         LearningButtonKind.TINTED -> Modifier.background(color.copy(alpha = color.alpha * 0.12f), CircleShape)
+        LearningButtonKind.OUTLINE -> Modifier.border(1.dp, color.copy(alpha = color.alpha * 0.55f), CircleShape)
         LearningButtonKind.PLAIN -> Modifier
     }
     Row(
@@ -361,7 +366,14 @@ fun LearningButton(
                 onClick = onClick
             )
             .heightIn(min = height)
-            .padding(horizontal = if (capsule) 18.dp else 0.dp, vertical = 8.dp),
+            .padding(
+                horizontal = when {
+                    kind == LearningButtonKind.OUTLINE -> if (compact) 11.dp else 14.dp
+                    capsule -> 18.dp
+                    else -> 0.dp
+                },
+                vertical = if (kind == LearningButtonKind.OUTLINE) 0.dp else 8.dp
+            ),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
     ) {
@@ -427,7 +439,13 @@ internal fun <T> LearningMenuPicker(
     description: String,
     label: (T) -> String,
     onSelect: (T) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** iOS draws the up-down chevrons in some pickers (the growth report) and not in others (the review scope). */
+    showsChevron: Boolean = true,
+    /** The row's own height and side inset: iOS's Form picker is its label alone, flush to the card's padding. */
+    minHeight: Dp = 34.dp,
+    horizontalPadding: Dp = 12.dp,
+    chevronSize: Dp = 12.dp
 ) {
     val palette = jerreaderPalette
     var expanded by remember { mutableStateOf(false) }
@@ -450,8 +468,8 @@ internal fun <T> LearningMenuPicker(
                     onClick = { expanded = true }
                 )
                 .semantics { contentDescription = "$description：$current" }
-                .heightIn(min = 34.dp)
-                .padding(horizontal = 12.dp),
+                .heightIn(min = minHeight)
+                .padding(horizontal = horizontalPadding),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -463,7 +481,7 @@ internal fun <T> LearningMenuPicker(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            JerreaderGlyph(JerreaderIcon.CHEVRON_UP_DOWN, palette.accent, Modifier.size(12.dp))
+            if (showsChevron) JerreaderGlyph(JerreaderIcon.CHEVRON_UP_DOWN, palette.accent, Modifier.size(chevronSize))
         }
         DropdownMenu(
             expanded = expanded,

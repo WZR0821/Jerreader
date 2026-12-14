@@ -4,6 +4,8 @@ import com.jerreader.android.translation.chatgptplan.ChatGPTPlanCompletion
 import com.jerreader.android.translation.chatgptplan.ChatGPTPlanMessageContext
 import com.jerreader.android.translation.chatgptplan.ChatGPTPlanMessages
 import com.jerreader.android.translation.chatgptplan.ChatGPTPlanServiceFailure
+import com.jerreader.android.usage.AIUsageMeter
+import com.jerreader.android.usage.declaringAIFeature
 import com.jerreader.shared.domain.LanguageCode
 import com.jerreader.shared.translation.AIActionRequest
 import com.jerreader.shared.translation.AIActionResult
@@ -14,7 +16,7 @@ import com.jerreader.shared.translation.AIReadingAction
 import com.jerreader.shared.translation.AIReadingActionPolicy
 import com.jerreader.shared.translation.AIReadingActionService
 import com.jerreader.shared.translation.AIReadingLensPromptPolicy
-import com.jerreader.shared.translation.AIUsage
+import com.jerreader.shared.translation.AIFeature
 import com.jerreader.shared.translation.ContextExplanationRequest
 import com.jerreader.shared.translation.ContextExplanationResult
 import com.jerreader.shared.translation.MangaPageBatchAnswer
@@ -43,7 +45,6 @@ import com.jerreader.shared.translation.TranslationResult
 import com.jerreader.shared.translation.TranslationService
 import com.jerreader.shared.translation.renderedPrompt
 import com.jerreader.shared.translation.renderedGrammarPrompt
-import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
@@ -58,8 +59,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
-import org.json.JSONObject
 
 data class TranslationHttpResponse(val statusCode: Int, val body: String)
 
@@ -67,7 +66,9 @@ data class TranslationHttpResponse(val statusCode: Int, val body: String)
 internal data class PreparedRequest(
     val url: String,
     val headers: Map<String, String>,
-    val body: String
+    val body: String,
+    /** The text the request sends, for the usage estimate when the answer says nothing (2.9.0). */
+    val inputText: String = ""
 )
 
 fun interface TranslationHttpTransport {
@@ -171,9 +172,14 @@ class UrlConnectionTranslationTransport : TranslationHttpTransport {
 class ConfiguredTranslationService(
     private val settings: AndroidTranslationSettingsStore,
     private val onDeviceService: TranslationService = OnDeviceTranslationService(),
-    private val transport: TranslationHttpTransport = UrlConnectionTranslationTransport()
+    private val transport: TranslationHttpTransport = UrlConnectionTranslationTransport(),
+    /** Counts every request sent (2.9.0); the app's own sink gets the records. */
+    private val usageMeter: AIUsageMeter = AIUsageMeter()
 ) : StreamingTranslationService, StreamingContextExplanationService, AIReadingActionService, PageTranslationService {
     override val identifier: String = "configured-ai"
+
+    /** Sends the requests of models called directly and of the AI 代理, and counts them. */
+    private val runner = ModelRequestRunner(transport, usageMeter)
 
     /**
      * Requests paid by the ChatGPT plan, through its signed-in session. A
@@ -195,12 +201,12 @@ class ConfiguredTranslationService(
     suspend fun translate(
         request: TranslationRequest,
         override: StandaloneTranslationOverride?
-    ): TranslationResult {
+    ): TranslationResult = declaringAIFeature(AIFeature.TRANSLATE) {
         val text = TranslationInputPolicy.validate(request.text)
         val normalizedRequest = request.copy(text = text)
         val preferences = settings.preferences.value
         val mode = override?.providerMode ?: preferences.providerMode
-        return try {
+        try {
             translateUsing(mode, normalizedRequest, override?.promptTemplate)
         } catch (error: CancellationException) {
             throw error
@@ -221,10 +227,10 @@ class ConfiguredTranslationService(
     override suspend fun translateStreaming(
         request: TranslationRequest,
         onPartial: (String) -> Unit
-    ): TranslationResult {
+    ): TranslationResult = declaringAIFeature(AIFeature.TRANSLATE) {
         val normalizedRequest = request.copy(text = TranslationInputPolicy.validate(request.text))
         val preferences = settings.preferences.value
-        return try {
+        try {
             translateUsing(preferences.providerMode, normalizedRequest, null, onPartial)
         } catch (error: CancellationException) {
             throw error
@@ -286,28 +292,22 @@ class ConfiguredTranslationService(
                 ChatGPTPlanMessageContext.TRANSLATION,
                 onPartial
             )
-            plan != null -> ModelAnswer(
-                planText(configuration, plan, prompt, userContent, ChatGPTPlanMessageContext.TRANSLATION)
+            plan != null -> planText(configuration, plan, prompt, userContent, ChatGPTPlanMessageContext.TRANSLATION)
+            configuration.isProxy -> runner.text(
+                configuration,
+                AIProxyProtocol.translation(configuration, request.text, source, request.targetLanguage, prompt, context),
+                isExplanation = false
             )
-            configuration.isProxy -> ModelAnswer(
-                performTextRequest(
-                    configuration,
-                    AIProxyProtocol.translation(configuration, request.text, source, request.targetLanguage, prompt, context),
-                    isExplanation = false
-                )
-            )
-            onPartial != null -> performStreamingRequest(
+            onPartial != null -> runner.streaming(
                 configuration,
                 directRequest(configuration.requireDirect(), instructedMessages(prompt, userContent), quick = true, stream = true),
                 isExplanation = false,
                 onPartial = onPartial
             )
-            else -> ModelAnswer(
-                performTextRequest(
-                    configuration,
-                    directRequest(configuration.requireDirect(), userContent, prompt, quick = true),
-                    isExplanation = false
-                )
+            else -> runner.text(
+                configuration,
+                directRequest(configuration.requireDirect(), userContent, prompt, quick = true),
+                isExplanation = false
             )
         }
         return TranslationResult(
@@ -321,13 +321,13 @@ class ConfiguredTranslationService(
     }
 
     override suspend fun explain(request: ContextExplanationRequest): ContextExplanationResult =
-        explaining(request, onPartial = null)
+        declaringAIFeature(AIFeature.EXPLAIN) { explaining(request, onPartial = null) }
 
     /** [explain], shown while it arrives from a model called directly or the ChatGPT plan (2.1.0). */
     override suspend fun explainStreaming(
         request: ContextExplanationRequest,
         onPartial: (String) -> Unit
-    ): ContextExplanationResult = explaining(request, onPartial)
+    ): ContextExplanationResult = declaringAIFeature(AIFeature.EXPLAIN) { explaining(request, onPartial) }
 
     private suspend fun explaining(
         request: ContextExplanationRequest,
@@ -371,28 +371,22 @@ class ConfiguredTranslationService(
                 ChatGPTPlanMessageContext.EXPLANATION,
                 onPartial
             )
-            plan != null -> ModelAnswer(
-                planText(configuration, plan, prompt, userText, ChatGPTPlanMessageContext.EXPLANATION)
+            plan != null -> planText(configuration, plan, prompt, userText, ChatGPTPlanMessageContext.EXPLANATION)
+            configuration.isProxy -> runner.text(
+                configuration,
+                AIProxyProtocol.explanation(configuration, request, focused, source, prompt),
+                isExplanation = true
             )
-            configuration.isProxy -> ModelAnswer(
-                performTextRequest(
-                    configuration,
-                    AIProxyProtocol.explanation(configuration, request, focused, source, prompt),
-                    isExplanation = true
-                )
-            )
-            onPartial != null -> performStreamingRequest(
+            onPartial != null -> runner.streaming(
                 configuration,
                 directRequest(configuration.requireDirect(), instructedMessages(prompt, userText), quick = false, stream = true),
                 isExplanation = true,
                 onPartial = onPartial
             )
-            else -> ModelAnswer(
-                performTextRequest(
-                    configuration,
-                    directRequest(configuration.requireDirect(), userText, prompt, quick = false),
-                    isExplanation = true
-                )
+            else -> runner.text(
+                configuration,
+                directRequest(configuration.requireDirect(), userText, prompt, quick = false),
+                isExplanation = true
             )
         }
         return ContextExplanationResult(
@@ -408,7 +402,10 @@ class ConfiguredTranslationService(
      * material. 追问 sends the conversation so far as messages to a service
      * that takes several turns, and as one flattened text to the AI 代理.
      */
-    override suspend fun perform(request: AIActionRequest, onPartial: (String) -> Unit): AIActionResult {
+    override suspend fun perform(request: AIActionRequest, onPartial: (String) -> Unit): AIActionResult =
+        declaringAIFeature(AIFeature.ACTION) { performAction(request, onPartial) }
+
+    private suspend fun performAction(request: AIActionRequest, onPartial: (String) -> Unit): AIActionResult {
         val action = request.action
         require(action == AIReadingAction.LITERAL || action == AIReadingAction.FOLLOW_UP) {
             "${action.id} is answered by explain, not perform"
@@ -448,15 +445,13 @@ class ConfiguredTranslationService(
                 } else {
                     AIReadingActionPolicy.material(sourceText, request.translation, context)
                 }
-                ModelAnswer(
-                    performTextRequest(
-                        configuration,
-                        AIProxyProtocol.action(configuration, action.id, text, source, instruction),
-                        isExplanation = true
-                    )
+                runner.text(
+                    configuration,
+                    AIProxyProtocol.action(configuration, action.id, text, source, instruction),
+                    isExplanation = true
                 )
             }
-            else -> performStreamingRequest(
+            else -> runner.streaming(
                 configuration,
                 directRequest(configuration.requireDirect(), messages, quick = false, stream = true),
                 isExplanation = true,
@@ -495,6 +490,12 @@ class ConfiguredTranslationService(
      * plain text. The result's provider version is [pageTranslationIdentity].
      */
     override suspend fun translatePage(
+        input: MangaPageTranslationInput,
+        onPartial: ((List<MangaPageBlockTranslation>) -> Unit)?
+    ): MangaPageTranslationResult =
+        declaringAIFeature(AIFeature.PAGE_TRANSLATE) { translatingPage(input, onPartial) }
+
+    private suspend fun translatingPage(
         input: MangaPageTranslationInput,
         onPartial: ((List<MangaPageBlockTranslation>) -> Unit)?
     ): MangaPageTranslationResult {
@@ -550,7 +551,7 @@ class ConfiguredTranslationService(
 
     /**
      * One numbered request through the ChatGPT plan ([planStreaming]) or a
-     * model called directly ([performStreamingRequest]). Both refuse an
+     * model called directly ([ModelRequestRunner.streaming]). Both refuse an
      * answer that stopped early with [TranslationFailure.ServiceUnavailable];
      * when text had arrived it is kept here as a cut answer.
      */
@@ -576,7 +577,7 @@ class ConfiguredTranslationService(
                     showing
                 )
             } else {
-                performStreamingRequest(
+                runner.streaming(
                     configuration,
                     directRequest(
                         configuration.requireDirect(),
@@ -588,7 +589,7 @@ class ConfiguredTranslationService(
                     onPartial = showing
                 )
             }
-            MangaPageBatchAnswer(answer.text)
+            MangaPageBatchAnswer(answer.text, usage = answer.usage)
         } catch (error: CancellationException) {
             throw error
         } catch (error: TranslationFailure) {
@@ -651,7 +652,10 @@ class ConfiguredTranslationService(
      * Sends “Hello.” to one model, saved or not, and returns how long the
      * answer took in seconds. Throws the provider's reason when it fails.
      */
-    suspend fun testConnection(direct: DirectAIConfiguration): Double {
+    suspend fun testConnection(direct: DirectAIConfiguration): Double =
+        declaringAIFeature(AIFeature.TEST) { testingConnection(direct) }
+
+    private suspend fun testingConnection(direct: DirectAIConfiguration): Double {
         val preferences = settings.preferences.value.copy(
             providerMode = TranslationProviderMode.DIRECT_API,
             // One try, so the time shown is the time of one request.
@@ -673,7 +677,7 @@ class ConfiguredTranslationService(
         }
         val prepared = directRequest(direct, "Hello.", prompt, quick = true)
         val started = System.nanoTime()
-        performTextRequest(configuration, prepared, isExplanation = false)
+        runner.text(configuration, prepared, isExplanation = false)
         return (System.nanoTime() - started) / 1_000_000_000.0
     }
 
@@ -702,121 +706,6 @@ class ConfiguredTranslationService(
     }
 
     /**
-     * Sends [prepared], built once so that a retry is the same request, with
-     * the same idempotency key for the AI 代理.
-     */
-    private suspend fun performTextRequest(
-        configuration: TranslationServiceConfiguration,
-        prepared: PreparedRequest,
-        isExplanation: Boolean
-    ): String {
-        val attempts = if (configuration.preferences.automaticRetryEnabled) 2 else 1
-        var lastFailure: Throwable? = null
-        repeat(attempts) { attempt ->
-            try {
-                val response = transport.post(prepared.url, prepared.headers, prepared.body)
-                if (response.statusCode !in 200..299) {
-                    if (response.statusCode !in 500..599 || attempt == attempts - 1) {
-                        throw providerFailure(response)
-                    }
-                    lastFailure = providerFailure(response)
-                    return@repeat
-                }
-                val translated = parseTranslation(configuration, response.body, isExplanation).trim()
-                if (!TranslationInputPolicy.isVisiblyNonEmpty(translated)) {
-                    throw TranslationFailure.ServiceUnavailable
-                }
-                return translated
-            } catch (error: CancellationException) {
-                // A cancelled or timed-out request must reach the caller as
-                // that, not as 服务不可用.
-                throw error
-            } catch (error: TranslationFailure) {
-                throw error
-            } catch (error: IOException) {
-                // Cancelling closes the connection, so the read fails with an
-                // IOException; the caller must still see the cancellation.
-                currentCoroutineContext().ensureActive()
-                lastFailure = error
-                if (attempt == attempts - 1) throw TranslationFailure.ServiceUnavailable
-            } catch (_: Exception) {
-                currentCoroutineContext().ensureActive()
-                throw TranslationFailure.ServiceUnavailable
-            }
-        }
-        throw lastFailure ?: TranslationFailure.ServiceUnavailable
-    }
-
-    /**
-     * Sends a streamed [prepared] request and shows its text while it arrives
-     * (2.1.0). The answer counts only when the stream ends the way its format
-     * ends a whole answer: a stream cut off, stopped at a limit or refused
-     * fails, so its text was shown but is never returned or cached. A service
-     * that ignores `stream` and answers with one JSON body is read as before.
-     * Like [performTextRequest] it tries once more after a server error or a
-     * dropped connection, but only while no text has been shown.
-     */
-    private suspend fun performStreamingRequest(
-        configuration: TranslationServiceConfiguration,
-        prepared: PreparedRequest,
-        isExplanation: Boolean,
-        onPartial: (String) -> Unit
-    ): ModelAnswer {
-        val style = configuration.requireDirect().style
-        val attempts = if (configuration.preferences.automaticRetryEnabled) 2 else 1
-        repeat(attempts) { attempt ->
-            val isLastAttempt = attempt == attempts - 1
-            val reader = AIStreamReader(style, onPartial)
-            try {
-                val response = transport.postStreaming(prepared.url, prepared.headers, prepared.body, reader::line)
-                if (response.statusCode !in 200..299) {
-                    if (response.statusCode !in 500..599 || isLastAttempt) {
-                        throw providerFailure(response)
-                    }
-                    return@repeat
-                }
-                reader.plainResponse?.let { body ->
-                    val text = parseTranslation(configuration, body, isExplanation).trim()
-                    if (!TranslationInputPolicy.isVisiblyNonEmpty(text)) throw TranslationFailure.ServiceUnavailable
-                    return ModelAnswer(text)
-                }
-                when (val outcome = reader.decoder.finish()) {
-                    AIStreamOutcome.Completed -> {
-                        val text = reader.decoder.answer.trim()
-                        if (!TranslationInputPolicy.isVisiblyNonEmpty(text)) throw TranslationFailure.ServiceUnavailable
-                        return ModelAnswer(text, reader.decoder.usage)
-                    }
-                    is AIStreamOutcome.Failed -> throw TranslationFailure.ProviderRejected(streamFailureMessage(outcome))
-                        .withDetails(ProviderFailureDetails.of(null, outcome.code))
-                    // Stopped at the output limit or by a safety filter: what came is not the whole answer.
-                    is AIStreamOutcome.Incomplete -> throw TranslationFailure.ServiceUnavailable
-                    AIStreamOutcome.Interrupted -> throw IOException("The stream ended before its last event.")
-                }
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: TranslationFailure) {
-                throw error
-            } catch (error: IOException) {
-                // Cancelling closes the connection, so the read fails with an
-                // IOException: that is a cancellation, which must neither fail
-                // over to the fallback nor be retried.
-                currentCoroutineContext().ensureActive()
-                if (isLastAttempt || reader.hasShownText) throw TranslationFailure.ServiceUnavailable
-            } catch (_: Exception) {
-                currentCoroutineContext().ensureActive()
-                throw TranslationFailure.ServiceUnavailable
-            }
-        }
-        throw TranslationFailure.ServiceUnavailable
-    }
-
-    private fun streamFailureMessage(failure: AIStreamOutcome.Failed): String {
-        val reason = failure.message?.trim()?.takeIf(String::isNotEmpty)
-            ?: failure.code?.trim()?.takeIf(String::isNotEmpty)
-        return reason?.let { "翻译服务返回错误：$it" } ?: "翻译服务返回错误。"
-    }
-
-    /**
      * One answer paid by the ChatGPT plan. A usage limit, an ended sign-in or
      * a refusal stops at once and is never retried; passing failures are
      * retried like any provider's.
@@ -827,8 +716,13 @@ class ConfiguredTranslationService(
         instructions: String,
         input: String,
         context: ChatGPTPlanMessageContext
-    ): String = planRetrying(configuration, context, canRetry = { true }) { quick ->
-        planCompletion.complete(direct, instructions, input, quick)
+    ): ModelAnswer = planRetrying(configuration, context, canRetry = { true }) { quick ->
+        // Each try is a request of its own, counted as such (2.9.0).
+        usageMeter.track(usageTarget(direct), instructions + input) { counted ->
+            val text = planCompletion.complete(direct, instructions, input, quick, counted)
+            counted.succeeded = true
+            ModelAnswer(text, counted.usage)
+        }
     }
 
     /**
@@ -844,13 +738,17 @@ class ConfiguredTranslationService(
         onPartial: (String) -> Unit
     ): ModelAnswer {
         var hasShownText = false
-        val answer = planRetrying(configuration, context, canRetry = { !hasShownText }) { quick ->
-            planCompletion.completeStreaming(direct, instructions, input, quick) { text ->
-                hasShownText = true
-                onPartial(text)
+        return planRetrying(configuration, context, canRetry = { !hasShownText }) { quick ->
+            // Each try is a request of its own, counted as such (2.9.0).
+            usageMeter.track(usageTarget(direct), instructions + input.joinToString("") { it.second }) { counted ->
+                val answer = planCompletion.completeStreaming(direct, instructions, input, quick, counted) { text ->
+                    hasShownText = true
+                    onPartial(text)
+                }
+                counted.succeeded = true
+                ModelAnswer(answer.text, answer.usage)
             }
         }
-        return ModelAnswer(answer.text, answer.usage)
     }
 
     private suspend fun <T> planRetrying(
@@ -917,10 +815,6 @@ class ConfiguredTranslationService(
         }
     }
 
-    /** The AI 代理 gets the requests iOS sends; see [AIProxyProtocol]. */
-    private val TranslationServiceConfiguration.isProxy: Boolean
-        get() = preferences.providerMode == TranslationProviderMode.BACKEND_PROXY
-
     private fun TranslationServiceConfiguration.requireDirect(): DirectAIConfiguration =
         direct ?: throw TranslationFailure.AIModelNotReady
 
@@ -944,109 +838,6 @@ class ConfiguredTranslationService(
         stream: Boolean
     ): PreparedRequest = DirectAIRequests.prepared(direct, messages, quick, stream)
 
-    private fun parseTranslation(
-        configuration: TranslationServiceConfiguration,
-        body: String,
-        isExplanation: Boolean
-    ): String {
-        if (configuration.isProxy) {
-            return if (isExplanation) {
-                AIProxyProtocol.explanationText(body)
-            } else {
-                AIProxyProtocol.translatedText(body)
-            }
-        }
-        val json = JSONObject(body)
-        val style = configuration.direct?.style ?: throw TranslationFailure.AIModelNotReady
-        return when (style) {
-            AIAPIStyle.CHAT_COMPLETIONS -> {
-                val content = json.optJSONArray("choices")
-                    ?.optJSONObject(0)
-                    ?.optJSONObject("message")
-                    ?.opt("content")
-                when (content) {
-                    is String -> content
-                    // Some compatible services answer with a list of parts.
-                    is JSONArray -> joinedText(content)
-                    else -> ""
-                }
-            }
-
-            // A thinking block comes before the answer and has no text.
-            AIAPIStyle.ANTHROPIC_MESSAGES -> joinedText(json.optJSONArray("content"))
-
-            AIAPIStyle.GEMINI_NATIVE -> {
-                val candidates = json.optJSONArray("candidates")
-                buildString {
-                    repeat(candidates?.length() ?: 0) { index ->
-                        append(joinedText(candidates?.optJSONObject(index)?.optJSONObject("content")?.optJSONArray("parts")))
-                    }
-                }
-            }
-
-            AIAPIStyle.RESPONSES -> json.optString("output_text").ifBlank {
-                // A reasoning item without content can come before the message.
-                val output = json.optJSONArray("output") ?: return@ifBlank ""
-                buildString {
-                    repeat(output.length()) { index ->
-                        append(joinedText(output.optJSONObject(index)?.optJSONArray("content")))
-                    }
-                }
-            }
-        }
-    }
-
-    /** The `text` of every part that has one, joined. */
-    private fun joinedText(parts: JSONArray?): String = buildString {
-        repeat(parts?.length() ?: 0) { index ->
-            val part = parts?.optJSONObject(index) ?: return@repeat
-            if (part.opt("text") is String) append(part.optString("text"))
-        }
-    }
-
-    /**
-     * A refused request (2.5.0): the provider's own words for the reader, with
-     * its status and error code kept as [ProviderFailureDetails], so a key
-     * that does not work (401, 403), the settings (400, 404, 405, 415, 422)
-     * or a used-up balance, quota or rate (402, 429, `insufficient_quota`,
-     * `rate_limit_…`, `billing_…`) stop 「本次阅读一直开着」 as on iOS.
-     */
-    private fun providerFailure(response: TranslationHttpResponse): TranslationFailure.ProviderRejected =
-        TranslationFailure.ProviderRejected(providerErrorMessage(response))
-            .withDetails(ProviderFailureDetails.of(response.statusCode, providerErrorCode(response.body)))
-
-    /**
-     * The code a JSON error body names, iOS `AIProviderFailureKind.errorCode(fromBody:)`:
-     * `error.code` when it is a word (not a number), else `error.type`,
-     * `error.status`, or a top-level `code`.
-     */
-    private fun providerErrorCode(body: String): String? = runCatching {
-        val root = JSONObject(body)
-        fun word(value: Any?): String? = (value as? String)?.trim()?.takeIf { text ->
-            text.isNotEmpty() && !text.all(Char::isDigit)
-        }
-        val error = root.optJSONObject("error")
-        error?.let { word(it.opt("code")) ?: word(it.opt("type")) ?: word(it.opt("status")) } ?: word(root.opt("code"))
-    }.getOrNull()
-
-    /** Keeps [details] with this refusal; its text, which the reader sees, stays the same. */
-    private fun TranslationFailure.ProviderRejected.withDetails(details: ProviderFailureDetails): TranslationFailure.ProviderRejected =
-        apply { if (cause == null) initCause(details) }
-
-    private fun providerErrorMessage(response: TranslationHttpResponse): String {
-        val providerMessage = runCatching {
-            val error = JSONObject(response.body).opt("error")
-            when (error) {
-                is JSONObject -> error.optString("message")
-                is String -> error
-                else -> ""
-            }
-        }.getOrDefault("")
-        return providerMessage.takeIf(String::isNotBlank)
-            ?.let { "翻译服务返回错误：$it" }
-            ?: "翻译服务返回 HTTP ${response.statusCode}。"
-    }
-
     private fun providerIdentifier(configuration: TranslationServiceConfiguration): String =
         when (configuration.preferences.providerMode) {
             TranslationProviderMode.ON_DEVICE -> "Android 本机翻译"
@@ -1059,9 +850,6 @@ class ConfiguredTranslationService(
         text.any { it in '\u3400'..'\u9fff' } -> LanguageCode.CHINESE_SIMPLIFIED
         else -> LanguageCode.ENGLISH
     }
-
-    /** A checked, complete answer and what it cost, when the provider said. */
-    private data class ModelAnswer(val text: String, val usage: AIUsage? = null)
 
     private companion object {
         /** The pause before the ChatGPT plan's one retry. */

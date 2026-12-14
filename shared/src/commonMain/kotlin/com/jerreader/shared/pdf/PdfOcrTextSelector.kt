@@ -47,6 +47,24 @@ data class PdfOcrSelection(
 )
 
 /**
+ * Where a word tap landed on a recognized page (2.10.0 R1-窗口-5): the OCR line under the tap and the
+ * character in it ([offset], UTF-16 into [lineText]); the caller cuts the word with the tap segmentation and
+ * asks [boxOf] for the box of the characters it chose. [context] is the sentence the line belongs to.
+ */
+class PdfOcrWordProbe(
+    val lineText: String,
+    val offset: Int,
+    val vertical: Boolean,
+    val context: String?,
+    /** The language the line was read in: the one given, else detected from the line. */
+    val language: LanguageCode?,
+    private val boxes: (Int, Int) -> PdfOcrBox
+) {
+    /** The part of the line covered by `[start, end)` of [lineText], in unit page coordinates, origin top left. */
+    fun boxOf(start: Int, end: Int): PdfOcrBox = boxes(start, end)
+}
+
+/**
  * Kotlin port of iOS `PDFOCRTextSelector` (`PDFTextSelection.swift`): a tap
  * on a recognized scanned page picks the nearest line, drops ruby, finds the
  * lines that read together with it (vertical flow right to left, horizontal
@@ -137,6 +155,48 @@ object PdfOcrTextSelector {
             lineIndices = if (clippedIds.isEmpty()) listOf(target.id) else clippedIds,
             boxes = if (clippedBoxes.isEmpty()) listOf(target.box.toTopLeft()) else clippedBoxes
         )
+    }
+
+    /**
+     * The line and character under a word tap (2.10.0 R1-窗口-5): the nearest line as for [sentence], but only
+     * when the tap is in or just beside its box, and the character found the same way [sentence] finds its
+     * probe offset. Null when no line is that near.
+     */
+    fun word(
+        tapX: Double,
+        tapY: Double,
+        lines: List<PdfOcrLine>,
+        language: LanguageCode?,
+        paperMode: Boolean = false
+    ): PdfOcrWordProbe? {
+        val point = Point(tapX, 1 - tapY)
+        val usable = withoutRuby(recognizedLines(lines))
+        if (usable.isEmpty()) return null
+        val target = nearestLine(point, usable) ?: return null
+        if (!target.box.grown(0.018, 0.014).contains(point)) return null
+        val resolved = language ?: detectLanguage(target.text)
+        val vertical = isVerticalFlow(target, usable)
+        val text = repairedOcrText(target.text, resolved, vertical)
+        if (text.isEmpty()) return null
+        val relativePosition = if (vertical) {
+            (target.box.maxY - point.y) / max(target.box.height, 0.0001)
+        } else {
+            (point.x - target.box.minX) / max(target.box.width, 0.0001)
+        }
+        val clamped = min(max(relativePosition, 0.0), 0.999)
+        val offset = min(floor(text.length * clamped).toInt(), max(text.length - 1, 0))
+        val context = sentence(tapX, tapY, lines, language, paperMode)?.text
+        return PdfOcrWordProbe(text, offset, vertical, context, resolved) { start, end ->
+            val clipped = clippedBoundingBox(
+                lineBox = target.box,
+                lineStart = 0,
+                lineEnd = text.length,
+                selectedStart = start,
+                selectedEnd = end,
+                vertical = vertical
+            ) ?: target.box
+            clipped.toTopLeft()
+        }
     }
 
     fun paragraph(

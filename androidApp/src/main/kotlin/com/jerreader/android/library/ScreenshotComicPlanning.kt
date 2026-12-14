@@ -53,12 +53,28 @@ object ScreenshotComicPlanning {
         ComicReadingDirection.WEBTOON
     )
 
-    /** 截图漫画 yyyy-MM-dd, the day in [zone]. */
-    fun defaultTitle(epochMillis: Long, zone: TimeZone = TimeZone.getDefault()): String {
+    /** The ComicInfo.xml `<Notes>` of a 拍照导入 comic (2.10.0), before an ID of its own. */
+    const val NOTES_PREFIX_PHOTO = "Jerreader 拍照漫画 "
+
+    fun notesPrefix(source: ScreenshotComicSource): String =
+        if (source == ScreenshotComicSource.PHOTO) NOTES_PREFIX_PHOTO else NOTES_PREFIX
+
+    /** 照片模式只有两个阅读方向（没有条漫）。 */
+    val photoDirections = listOf(
+        ComicReadingDirection.RIGHT_TO_LEFT,
+        ComicReadingDirection.LEFT_TO_RIGHT
+    )
+
+    /** 截图漫画 yyyy-MM-dd (拍照漫画 for photos), the day in [zone]. */
+    fun defaultTitle(
+        epochMillis: Long,
+        zone: TimeZone = TimeZone.getDefault(),
+        source: ScreenshotComicSource = ScreenshotComicSource.SCREENSHOT
+    ): String {
         val calendar = Calendar.getInstance(zone, Locale.ROOT).apply { timeInMillis = epochMillis }
         return String.format(
             Locale.ROOT,
-            "截图漫画 %04d-%02d-%02d",
+            "${if (source == ScreenshotComicSource.PHOTO) "拍照漫画" else "截图漫画"} %04d-%02d-%02d",
             calendar.get(Calendar.YEAR),
             calendar.get(Calendar.MONTH) + 1,
             calendar.get(Calendar.DAY_OF_MONTH)
@@ -66,8 +82,12 @@ object ScreenshotComicPlanning {
     }
 
     /** The title typed, or the default when it is blank. */
-    fun title(typed: String, epochMillis: Long, zone: TimeZone = TimeZone.getDefault()): String =
-        typed.trim().ifEmpty { defaultTitle(epochMillis, zone) }
+    fun title(
+        typed: String,
+        epochMillis: Long,
+        zone: TimeZone = TimeZone.getDefault(),
+        source: ScreenshotComicSource = ScreenshotComicSource.SCREENSHOT
+    ): String = typed.trim().ifEmpty { defaultTitle(epochMillis, zone, source) }
 
     /**
      * The way the confirmation page starts with: 竖向条漫 when the batch
@@ -77,22 +97,30 @@ object ScreenshotComicPlanning {
     fun suggestedDirection(suggestWebtoon: Boolean, language: String?): ComicReadingDirection =
         if (suggestWebtoon) ComicReadingDirection.WEBTOON else ComicReadingDirection.fallback(language)
 
-    /** Black, blank and identical pictures start left out; everything else, similar ones too, goes in. */
+    /**
+     * Black, blank and identical pictures start left out; everything else, similar ones too, goes in.
+     * 照片（2.10.0）同：全黑和空白的页默认不收，“可能重复”的页照收（照片模式没有 IDENTICAL）。
+     */
     fun includedByDefault(item: ScreenshotBatchItem): Boolean = item.kept
 
     /** The short mark on a picture's tile; null for none. */
-    fun mark(item: ScreenshotBatchItem): String? = when {
+    fun mark(item: ScreenshotBatchItem, source: ScreenshotComicSource = ScreenshotComicSource.SCREENSHOT): String? = when {
         item.blank == ScreenshotBlankKind.BLACK -> "黑屏"
         item.blank == ScreenshotBlankKind.SOLID -> "空白"
         item.duplicate == ScreenshotDuplicate.IDENTICAL -> "重复"
-        item.duplicate == ScreenshotDuplicate.SIMILAR -> "疑似重复"
+        item.duplicate == ScreenshotDuplicate.SIMILAR -> if (source == ScreenshotComicSource.PHOTO) "可能重复" else "疑似重复"
         else -> null
     }
 
     /** What the mark means, said once above the pictures. */
-    fun explanation(item: ScreenshotBatchItem): String? = when {
+    fun explanation(item: ScreenshotBatchItem, source: ScreenshotComicSource = ScreenshotComicSource.SCREENSHOT): String? = when {
+        source == ScreenshotComicSource.PHOTO && item.blank == ScreenshotBlankKind.BLACK -> "这一页几乎全黑"
+        source == ScreenshotComicSource.PHOTO && item.blank == ScreenshotBlankKind.SOLID -> "这一页是空白，没有内容"
         item.blank == ScreenshotBlankKind.BLACK -> "这张是黑屏，可能是禁止截图的 App"
         item.blank == ScreenshotBlankKind.SOLID -> "这张是空白图，没有内容"
+        source == ScreenshotComicSource.PHOTO && item.duplicate == ScreenshotDuplicate.SIMILAR && item.duplicateOfExisting >= 0 ->
+            "可能重复：和书里第 ${item.duplicateOfExisting + 1} 页很像"
+        source == ScreenshotComicSource.PHOTO && item.duplicate == ScreenshotDuplicate.SIMILAR -> "可能重复：和前面一页很像"
         item.duplicate == ScreenshotDuplicate.IDENTICAL && item.duplicateOfExisting >= 0 ->
             "书里已有这一页（第 ${item.duplicateOfExisting + 1} 页）"
         item.duplicate == ScreenshotDuplicate.IDENTICAL -> "和前面一张完全相同"
@@ -106,8 +134,23 @@ object ScreenshotComicPlanning {
      * The lines above the grid: how many pictures go in and, per kind of
      * mark, how many and what was done with them.
      */
-    fun summary(items: List<ScreenshotBatchItem>, included: List<Boolean>): List<String> {
-        val lines = mutableListOf("共 ${items.size} 张，收入 ${included.count { it }} 张。长按拖动调整顺序，点一下切换收与不收。")
+    fun summary(
+        items: List<ScreenshotBatchItem>,
+        included: List<Boolean>,
+        source: ScreenshotComicSource = ScreenshotComicSource.SCREENSHOT
+    ): List<String> {
+        val photo = source == ScreenshotComicSource.PHOTO
+        val lines = mutableListOf(
+            "共 ${items.size} ${if (photo) "页" else "张"}，收入 ${included.count { it }} ${if (photo) "页" else "张"}。" +
+                "长按拖动调整顺序，点一下切换收与不收。"
+        )
+        if (photo) {
+            val dark = items.count { it.blank != ScreenshotBlankKind.NONE }
+            val repeated = items.count { it.blank == ScreenshotBlankKind.NONE && it.duplicate != ScreenshotDuplicate.NONE }
+            if (dark > 0) lines += "$dark 页几乎全黑或是空白，默认不收。"
+            if (repeated > 0) lines += "$repeated 页可能重复，请自己决定收不收。"
+            return lines
+        }
         val black = items.count { it.blank == ScreenshotBlankKind.BLACK }
         val solid = items.count { it.blank == ScreenshotBlankKind.SOLID }
         val identical = items.count { it.blank == ScreenshotBlankKind.NONE && it.duplicate == ScreenshotDuplicate.IDENTICAL }

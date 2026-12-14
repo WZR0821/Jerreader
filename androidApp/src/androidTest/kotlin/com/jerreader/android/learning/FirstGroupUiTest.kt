@@ -1,0 +1,231 @@
+package com.jerreader.android.learning
+
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.os.SystemClock
+import android.view.MotionEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.test.core.app.ActivityScenario
+import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Before
+import org.junit.Test
+
+/**
+ * 2.10.0 R3 第一组补齐 on the learning fixture (an empty database, no AI set up): 看演示 writes the demo, the Today card
+ * says 演示数据, 昨天读到的 offers its 8 items, 全部加入 puts them in the notebook, 语法 lists the grammar points in 语法点库,
+ * 词语 shows 中日同形异义 on 手紙, 清除演示 removes the demo quiz and preserves the accepted entries.
+ */
+class FirstGroupUiTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+
+    @Before fun resetTheDemoFlag() {
+        instrumentation.targetContext.getSharedPreferences("jerreader_learning_demo", Context.MODE_PRIVATE).edit().clear().commit()
+    }
+
+    private fun find(text: String): AccessibilityNodeInfo? {
+        if (android.os.Build.VERSION.SDK_INT >= 33) instrumentation.uiAutomation.clearCache()
+        var found: AccessibilityNodeInfo? = null
+        fun search(node: AccessibilityNodeInfo?) {
+            if (node == null || found != null) return
+            if (node.text?.toString()?.lineSequence()?.any { it == text } == true || node.contentDescription?.toString() == text) found = node
+            for (i in 0 until node.childCount) search(node.getChild(i))
+        }
+        search(instrumentation.uiAutomation.rootInActiveWindow)
+        return found
+    }
+
+    private fun waitFor(text: String): AccessibilityNodeInfo {
+        val end = SystemClock.uptimeMillis() + 20_000
+        while (SystemClock.uptimeMillis() < end) {
+            instrumentation.waitForIdleSync()
+            find(text)?.let { return it }
+            SystemClock.sleep(200)
+        }
+        capture("first-group-failure")
+        error("Missing visible UI: $text")
+    }
+
+    // The six words may have equal timestamps. 手紙 can land below the first LazyColumn viewport.
+    private fun verifyAcceptedWord() {
+        waitFor("新词")
+        repeat(4) {
+            if (find("手紙")?.isVisibleToUser == true && find("中日同形异义")?.isVisibleToUser == true) return
+            val automation = instrumentation.uiAutomation
+            val bounds = android.graphics.Rect()
+            checkNotNull(automation.rootInActiveWindow).getBoundsInScreen(bounds)
+            val down = SystemClock.uptimeMillis()
+            fun send(action: Int, fraction: Float) {
+                val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
+                    bounds.exactCenterX(), bounds.top + bounds.height() * fraction, 0)
+                try { check(automation.injectInputEvent(event, true)) } finally { event.recycle() }
+            }
+            send(MotionEvent.ACTION_DOWN, .72f)
+            for (step in 1..12) {
+                SystemClock.sleep(25)
+                send(MotionEvent.ACTION_MOVE, .72f - .02f * step)
+            }
+            send(MotionEvent.ACTION_UP, .48f)
+            instrumentation.waitForIdleSync()
+            automation.waitForIdle(300, 5_000)
+        }
+        waitFor("手紙")
+        waitFor("中日同形异义")
+    }
+
+    private fun waitGone(text: String) {
+        val end = SystemClock.uptimeMillis() + 20_000
+        while (find(text) != null) {
+            check(SystemClock.uptimeMillis() < end) { "still showing: $text" }
+            SystemClock.sleep(200)
+        }
+    }
+
+    private fun tap(text: String) {
+        var node: AccessibilityNodeInfo? = waitFor(text)
+        while (node != null && !node.isClickable) node = node.parent
+        check(node?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) { "Cannot tap $text" }
+        com.jerreader.android.test.recordControl(instrumentation, text)
+        instrumentation.waitForIdleSync()
+        SystemClock.sleep(300)
+    }
+
+    private fun capture(name: String) {
+        instrumentation.waitForIdleSync()
+        instrumentation.uiAutomation.waitForIdle(300, 5_000)
+        SystemClock.sleep(750)
+        val bitmap = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
+        val directory = File(instrumentation.targetContext.getExternalFilesDir(null), "learning-ui").apply { mkdirs() }
+        File(directory, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        bitmap.recycle()
+    }
+
+    @Test fun cacheGroupsAndLocalDemo() {
+        ActivityScenario.launch<LearningUiFixtureActivity>(Intent(instrumentation.targetContext, LearningUiFixtureActivity::class.java)
+            .putExtra("empty", true).putExtra("cachePractice", true).putExtra("cachePaging", true)).use {
+            tap("从翻译缓存出题 · 本机练习")
+            waitFor("雨停了。")
+            tap("看答案")
+            tap("模糊")
+            tap("下一题")
+            waitFor("雨停了。1")
+            fun editable(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+                if (node == null || node.isEditable) return node
+                for (i in 0 until node.childCount) editable(node.getChild(i))?.let { return it }
+                return null
+            }
+            waitFor("确认答案")
+            val answer = checkNotNull(editable(instrumentation.uiAutomation.rootInActiveWindow))
+            val input = android.os.Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "7")
+            }
+            check(answer.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, input))
+            waitFor("7")
+            tap("确认答案")
+            waitFor("与原句不同")
+            waitFor("雨がやんだ。1")
+            capture("cache-answered")
+            tap("完成")
+            tap("换一组")
+            waitFor("雨停了。5")
+            tap("看答案")
+            tap("不认识")
+            tap("看结果")
+            waitFor("本次结果")
+            capture("cache-next-results")
+            tap("返回")
+            tap("完成")
+            tap("使用说明")
+            tap("试一题")
+            tap("看答案")
+            check(find("加入复习") == null)
+            tap("完成")
+        }
+    }
+
+    @Test fun fromCacheToDueReview() {
+        ActivityScenario.launch<LearningUiFixtureActivity>(Intent(instrumentation.targetContext, LearningUiFixtureActivity::class.java)
+            .putExtra("empty", true).putExtra("cachePractice", true)).use {
+            tap("从翻译缓存出题 · 本机练习")
+            waitFor("雨停了。")
+            check(find("讲解") == null)
+            capture("cache-cloze")
+            tap("提示")
+            tap("提示")
+            tap("看答案")
+            tap("加入复习")
+            waitFor("已加入复习")
+            tap("认识")
+            capture("cache-enrolled")
+            tap("完成")
+            tap("今天复习 · 已译句 1")
+            tap("看答案")
+            tap("认识")
+            waitFor("已安排下次复习。")
+            tap("完成")
+            waitGone("今天复习 · 已译句 1")
+        }
+    }
+
+    private fun launchEmpty(): ActivityScenario<LearningUiFixtureActivity> =
+        ActivityScenario.launch(Intent(instrumentation.targetContext, LearningUiFixtureActivity::class.java).putExtra("empty", true))
+
+    @Test fun theDemoFromTheButtonToTheGrammarLibraryAndBack() {
+        launchEmpty().use {
+            waitFor("没有配置 AI？先看看整理出来是什么样")
+            capture("learning-today__s02-demo-offered__android")
+            tap("看演示")
+            waitFor("演示数据（自写样句）")
+            waitFor("昨天读到的")
+            waitFor("找到 6 个词、2 个语法点")
+            capture("learning-today-digest__s01__android")
+            // The questions of the demo set are ready for the quiz.
+            waitFor("有一组题备好了")
+            tap("全部加入")
+            waitGone("昨天读到的")
+            tap("词句本")
+            waitFor("词语")
+            verifyAcceptedWord()
+            capture("learning-notebook-words__homograph__android")
+            tap("语法")
+            waitFor("语法点库")
+            waitFor("〜にもかかわらず")
+            waitFor("〜そうに見える")
+            waitFor("N2 · AI 估")
+            capture("learning-notebook-grammar__library__android")
+            tap("今天")
+            waitFor("清除演示")
+            tap("清除演示")
+            waitGone("清除演示")
+            waitGone("有一组题备好了")
+            assertNull(find("清除演示"))
+            assertNull(find("看演示"))
+            assertNull(find("演示数据（自写样句）"))
+            assertNotNull(find("今天"))
+            capture("learning-today__after-demo-clear__android")
+            tap("词句本")
+            tap("语法")
+            waitFor("〜にもかかわらず")
+            waitFor("〜そうに見える")
+            capture("learning-notebook-grammar__after-demo-clear__android")
+            tap("词语")
+            verifyAcceptedWord()
+            capture("learning-notebook-words__after-demo-clear__android")
+        }
+    }
+
+    /** R6 key page 作答: the demo's prepared set opened from the Today card shows its first question (shot only). */
+    @Test fun theDemoSetOpensOnItsFirstQuestion() {
+        launchEmpty().use {
+            waitFor("没有配置 AI？先看看整理出来是什么样")
+            tap("看演示")
+            waitFor("有一组题备好了")
+            tap("开始")
+            waitFor("看提示")
+            capture("learning-quiz-session__s01__android")
+        }
+    }
+}

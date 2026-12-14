@@ -8,12 +8,23 @@ struct OfflineFirstLexicalLookupService: LexicalLookupService {
     var bundled: BundledDictionaryStore = .shared
     func lookup(word: String, sentenceContext: String?, language: LanguageCode) async throws -> WordExplanation {
         try Task.checkCancellation()
-        if let explanation = await Self.bundledExplanation(word: word, sentenceContext: sentenceContext,
-                                                           language: language, store: bundled) {
+        if let explanation = await localLookup(word: word, sentenceContext: sentenceContext, language: language) {
             try Task.checkCancellation()
             return explanation
         }
         try Task.checkCancellation()
+        return try await fallback.lookup(word: word, sentenceContext: sentenceContext, language: language)
+    }
+
+    /// The three local layers (bundled, the Japanese-Chinese lexicon, the
+    /// downloaded ECDICT) and nothing online.
+    func localLookup(word: String, sentenceContext: String?, language: LanguageCode) async -> WordExplanation? {
+        if Task.isCancelled { return nil }
+        if let explanation = await Self.bundledExplanation(word: word, sentenceContext: sentenceContext,
+                                                           language: language, store: bundled) {
+            return explanation
+        }
+        if Task.isCancelled { return nil }
         if language == .japanese, let entry = JapaneseChineseLexicon.shared.japanese(word,
             candidates: WiktionaryLexicalLookupService.lookupCandidates(for: word, language: language)) {
             return WordExplanation(surfaceForm: word, lemma: entry.term, reading: entry.reading,
@@ -24,7 +35,6 @@ struct OfflineFirstLexicalLookupService: LexicalLookupService {
         if language == .english {
             let candidates = WiktionaryLexicalLookupService.lookupCandidates(for: word, language: language)
             let entry = await OfflineDictionaryPackageStore.shared.lookup(candidates: candidates)
-            try Task.checkCancellation()
             if let entry {
                 return WordExplanation(surfaceForm: word, lemma: entry.term, reading: entry.reading,
                     language: language, partOfSpeech: entry.partOfSpeech,
@@ -32,8 +42,7 @@ struct OfflineFirstLexicalLookupService: LexicalLookupService {
                     usageNote: "离线词库：ECDICT · MIT", sentenceContext: sentenceContext)
             }
         }
-        try Task.checkCancellation()
-        return try await fallback.lookup(word: word, sentenceContext: sentenceContext, language: language)
+        return nil
     }
 
     /// The bundled dictionaries' answer alone, or nil when they have no
@@ -58,6 +67,7 @@ struct OfflineFirstLexicalLookupService: LexicalLookupService {
         guard let entry, !entry.definitions.isEmpty else { return nil }
         return WordExplanation(surfaceForm: word, lemma: entry.lemma, reading: entry.reading,
             language: language, partOfSpeech: entry.partOfSpeech, definitions: entry.definitions,
-            inflectionNote: entry.inflectionNote, usageNote: entry.usageNote, sentenceContext: sentenceContext)
+            inflectionNote: entry.inflectionNote, usageNote: entry.usageNote, sentenceContext: sentenceContext,
+            examTags: entry.examTags, entryID: entry.entryID)
     }
 }

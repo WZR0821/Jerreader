@@ -124,6 +124,12 @@ def mirror_command():
 
 
 def job_definition(job):
+    # launchd does not inherit the submitting shell. Forward only this job's
+    # explicit external-activity choice, never shell secrets or device flags.
+    environment = dict(LANG="en_US.UTF-8")
+    key = "JERREADER_SESSION_ALLOW_EXTERNAL_ACTIVITY"
+    if os.environ.get(key) == "1":
+        environment[key] = "1"
     return dict(
         Label=LABEL,
         ProgramArguments=["/usr/bin/python3", str(MIRROR / "scripts/background_build.py"), "run", str(job)],
@@ -132,7 +138,7 @@ def job_definition(job):
         LimitLoadToSessionType="Background",
         # The default type is throttled for CPU and disk; the build already runs niced.
         ProcessType="Interactive",
-        EnvironmentVariables=dict(LANG="en_US.UTF-8"),
+        EnvironmentVariables=environment,
         StandardOutPath=str(job / "output.log"),
         StandardErrorPath=str(job / "output.log"),
         RunAtLoad=True,

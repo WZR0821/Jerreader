@@ -149,6 +149,15 @@ struct ScreenshotBatchItem: Sendable {
     var kept: Bool { blank == .none && duplicate != .identical }
 }
 
+/// Which kind of batch the rules read. `photo` (拍照导入, 2.10.0): pages the
+/// scanner already straightened and cut, so no interface bars are looked for,
+/// no plain edge is cropped, no strip is made; a repeat is only marked
+/// (`similar`, never `identical`), so the reader decides.
+enum ScreenshotBatchMode: String, Sendable {
+    case screenshot
+    case photo
+}
+
 struct ScreenshotBatch: Sendable {
     var items: [ScreenshotBatchItem]
     /// Rule 7: whether to offer the vertical-scroll layout first.
@@ -923,7 +932,9 @@ enum ScreenshotComicRules {
     /// earlier batches (`ScreenshotBatch.bands`); a size with fewer than 3
     /// distinct pictures uses them, or the bands of a same-shape size scaled.
     static func analyzeBatch(_ pictures: [ScreenshotSignature], existing: [ScreenshotFingerprint] = [],
-                             knownBands: [ScreenshotSizeBands] = []) -> ScreenshotBatch {
+                             knownBands: [ScreenshotSizeBands] = [],
+                             mode: ScreenshotBatchMode = .screenshot) -> ScreenshotBatch {
+        if mode == .photo { return analyzePhotoBatch(pictures, existing: existing) }
         let n = pictures.count
         let blank = pictures.map { blankKind($0) }
         // Pass 1: the same picture (pixels, or all but the status bar).
@@ -1027,12 +1038,21 @@ enum ScreenshotComicRules {
             var similarExisting = -1
             var similarExistingDistance = Int.max
             var identicalExisting = -1
+            // Appending can encounter earlier cropped pages or new full-size pages.
+            let full = ScreenshotBox.full(width: pictures[i].width, height: pictures[i].height)
+            let untrimmed = existing.isEmpty || boxes[i] == full ? prints[i] : fingerprint(pictures[i], box: full)
             for k in existing.indices {
-                switch compareFingerprints(prints[i], existing[k]) {
+                let old = compareFingerprints(prints[i], existing[k])
+                let original = compareFingerprints(untrimmed, existing[k])
+                let match: ScreenshotDuplicate
+                if old == .identical || original == .identical { match = .identical }
+                else if old == .similar || original == .similar { match = .similar }
+                else { match = .none }
+                switch match {
                 case .identical:
                     identicalExisting = k
                 case .similar:
-                    let d = hashDistance(prints[i], existing[k])
+                    let d = min(hashDistance(prints[i], existing[k]), hashDistance(untrimmed, existing[k]))
                     if d < similarExistingDistance {
                         similarExistingDistance = d
                         similarExisting = k
@@ -1075,6 +1095,53 @@ enum ScreenshotComicRules {
                                 duplicateOfExisting: duplicateOfExisting[i], overlap: overlaps[i])
         }
         return ScreenshotBatch(items: items, suggestWebtoon: suggestWebtoon(keptShapes, overlaps: keptOverlaps), bands: found)
+    }
+
+    /// The batch rules for photo pages (`ScreenshotBatchMode.photo`): a blank
+    /// page is told apart as before; every box is the whole picture; a page
+    /// that repeats an earlier one (of the batch or of the comic) is marked
+    /// `similar` at most, whatever the match, and still goes in. No overlaps,
+    /// no bands, no strip.
+    static func analyzePhotoBatch(_ pictures: [ScreenshotSignature], existing: [ScreenshotFingerprint]) -> ScreenshotBatch {
+        let n = pictures.count
+        let blank = pictures.map { blankKind($0) }
+        let boxes = pictures.map { ScreenshotBox.full(width: $0.width, height: $0.height) }
+        let prints = (0..<n).map { fingerprint(pictures[$0], box: boxes[$0]) }
+        var items: [ScreenshotBatchItem] = []
+        for i in 0..<n {
+            var duplicate = ScreenshotDuplicate.none
+            var duplicateOf = -1
+            var duplicateOfExisting = -1
+            if blank[i] == .none {
+                var best = Int.max
+                for j in 0..<i where blank[j] == .none {
+                    if compareFingerprints(prints[i], prints[j]) == .none { continue }
+                    let d = hashDistance(prints[i], prints[j])
+                    if d < best {
+                        best = d
+                        duplicateOf = j
+                    }
+                }
+                var bestExisting = Int.max
+                for k in existing.indices {
+                    if compareFingerprints(prints[i], existing[k]) == .none { continue }
+                    let d = hashDistance(prints[i], existing[k])
+                    if d < bestExisting {
+                        bestExisting = d
+                        duplicateOfExisting = k
+                    }
+                }
+                if duplicateOf >= 0 || duplicateOfExisting >= 0 {
+                    duplicate = .similar
+                    // The nearer of the two stays; the other is left out.
+                    if best <= bestExisting { duplicateOfExisting = -1 } else { duplicateOf = -1 }
+                }
+            }
+            items.append(ScreenshotBatchItem(blank: blank[i], box: boxes[i], unifiedBox: boxes[i], fingerprint: prints[i],
+                                             duplicate: duplicate, duplicateOf: duplicateOf,
+                                             duplicateOfExisting: duplicateOfExisting, overlap: 0))
+        }
+        return ScreenshotBatch(items: items, suggestWebtoon: false, bands: [])
     }
 
     // MARK: - Rule 5: overlap

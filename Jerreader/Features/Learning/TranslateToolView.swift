@@ -412,7 +412,7 @@ struct TranslateToolView: View {
 
     private let lexicalLookupService: any LexicalLookupService
 
-    private static let standaloneBookID = UUID(
+    static let standaloneBookID = UUID(
         uuidString: "00000000-0000-0000-0000-00000000A17E"
     ) ?? UUID()
 
@@ -794,6 +794,15 @@ struct TranslateToolView: View {
             .scrollBounceBehavior(.basedOnSize)
 
             if let result {
+                if mode != .word {
+                    let input = ReadSentenceInput(sourceText: result.sourceText, translatedText: result.translatedText,
+                        sourceLanguage: result.sourceLanguage.rawValue, targetLanguage: result.targetLanguage.rawValue,
+                        providerIdentifier: result.providerIdentifier)
+                    PracticeButton(input: input)
+                        .onChange(of: result, initial: true) { _, _ in
+                            if TranslationOutputPolicy.validated(result) != nil { ReadSentenceStore.record(input, in: modelContext) }
+                        }
+                }
                 resultActions(result)
                     .padding(.horizontal, 16)
             }
@@ -1210,7 +1219,8 @@ struct TranslateToolView: View {
                     fallback: base.translationPromptTemplate
                 ),
                 grammarAnalysisPromptTemplate:
-                    base.grammarAnalysisPromptTemplate
+                    base.grammarAnalysisPromptTemplate,
+                entryID: base.entryID
             )
             return DirectAITranslationService(configuration: configuration)
         case .backendProxy:
@@ -1257,11 +1267,14 @@ struct TranslateToolView: View {
             }
         }
         do {
-            let output = try await service.translate(
-                text: request.text,
-                sourceLanguage: request.sourceLanguage,
-                targetLanguage: request.targetLanguage
-            )
+            // Counted under 翻译 (2.9.0).
+            let output = try await AIUsageContext.$feature.withValue(.translate) {
+                try await service.translate(
+                    text: request.text,
+                    sourceLanguage: request.sourceLanguage,
+                    targetLanguage: request.targetLanguage
+                )
+            }
             guard !Task.isCancelled, activeRequestID == request.id else {
                 return
             }
@@ -1429,6 +1442,11 @@ struct TranslateToolView: View {
 struct JapaneseFuriganaText: View {
     let text: String
     var identifier: String? = nil
+    /// 原文点词对照 (2.10.0): see `JerreaderParagraphText`.
+    var highlightRanges: [NSRange] = []
+    var scrollsHighlightIntoView = false
+    var onTapOffset: ((Int?) -> Void)? = nil
+    var onCompare: ((NSRange) -> Void)? = nil
 
     var body: some View {
         JerreaderParagraphText(
@@ -1437,7 +1455,11 @@ struct JapaneseFuriganaText: View {
             language: .japanese,
             maximumPointSize: 19,
             accessibilityText: text,
-            identifier: identifier
+            identifier: identifier,
+            highlightRanges: highlightRanges,
+            scrollsHighlightIntoView: scrollsHighlightIntoView,
+            onTapOffset: onTapOffset,
+            onCompare: onCompare
         )
     }
 }
@@ -1471,9 +1493,53 @@ struct JerreaderParagraphText: UIViewRepresentable {
     /// What VoiceOver reads (and UI tests find it by); none: the text.
     var accessibilityText: String? = nil
     var identifier: String? = nil
+    /// 原文点词对照 (2.10.0): the words of this text painted in the accent
+    /// colour (UTF-16 ranges), over the paragraph's own text so a selection,
+    /// the readings and the streaming dot are left alone.
+    var highlightRanges: [NSRange] = []
+    /// A highlight that lies below the scroll view's window is scrolled in.
+    var scrollsHighlightIntoView = false
+    /// A single tap on the text with nothing selected: the UTF-16 offset of
+    /// the character under the finger, nil on empty space. Not set: taps are
+    /// not watched.
+    var onTapOffset: ((Int?) -> Void)? = nil
+    /// 对照 in the long-press menu, with the selected range. Not set: no entry.
+    var onCompare: ((NSRange) -> Void)? = nil
 
-    final class Coordinator {
+    final class Coordinator: NSObject, UITextViewDelegate, UIGestureRecognizerDelegate {
         var shown: Shown?
+        var appliedHighlights: [NSRange] = []
+        var onTapOffset: ((Int?) -> Void)?
+        var onCompare: ((NSRange) -> Void)?
+        weak var view: JerreaderParagraphTextView?
+        private var tapStartedWithoutSelection = false
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            true
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            tapStartedWithoutSelection = (view?.selectedRange.length ?? 0) == 0
+            return onTapOffset != nil
+        }
+
+        @objc func handleTap(_ recognizer: UITapGestureRecognizer) {
+            guard recognizer.state == .ended, tapStartedWithoutSelection, let view, let onTapOffset else { return }
+            onTapOffset(view.characterOffset(at: recognizer.location(in: view)))
+        }
+
+        func textView(
+            _ textView: UITextView,
+            editMenuForTextIn range: NSRange,
+            suggestedActions: [UIMenuElement]
+        ) -> UIMenu? {
+            guard let onCompare, range.length > 0 else { return nil }
+            let compare = UIAction(title: "对照", image: UIImage(systemName: "arrow.left.arrow.right")) { [weak textView] _ in
+                textView?.selectedTextRange = nil
+                onCompare(range)
+            }
+            return UIMenu(children: [compare] + suggestedActions)
+        }
     }
 
     struct Shown: Equatable {
@@ -1490,7 +1556,18 @@ struct JerreaderParagraphText: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> JerreaderParagraphTextView {
-        JerreaderParagraphTextView()
+        let view = JerreaderParagraphTextView()
+        let coordinator = context.coordinator
+        coordinator.view = view
+        view.delegate = coordinator
+        let tap = UITapGestureRecognizer(target: coordinator, action: #selector(Coordinator.handleTap(_:)))
+        tap.cancelsTouchesInView = false
+        tap.delegate = coordinator
+        view.addGestureRecognizer(tap)
+#if DEBUG
+        view.exposesCharacterGeometry = ProcessInfo.processInfo.arguments.contains("--jerreader-mock-alignment-ui-test")
+#endif
+        return view
     }
 
     func updateUIView(_ view: JerreaderParagraphTextView, context: Context) {
@@ -1508,6 +1585,7 @@ struct JerreaderParagraphText: UIViewRepresentable {
         )
         if context.coordinator.shown != shown {
             context.coordinator.shown = shown
+            context.coordinator.appliedHighlights = []
             view.attributedText = JerreaderParagraphLayout.attributedText(
                 text,
                 font: font,
@@ -1519,6 +1597,14 @@ struct JerreaderParagraphText: UIViewRepresentable {
             view.dotFont = font
             view.setNeedsLayout()
         }
+        context.coordinator.onTapOffset = onTapOffset
+        context.coordinator.onCompare = onCompare
+        view.applyHighlights(
+            highlightRanges,
+            color: UIColor(JerreaderTheme.accent).withAlphaComponent(0.28),
+            coordinator: context.coordinator,
+            scrollsIntoView: scrollsHighlightIntoView
+        )
         view.pulsesDot = !context.environment.accessibilityReduceMotion
         view.showsStreamingDot = isStreaming
         view.tintColor = UIColor(JerreaderTheme.accent)
@@ -1744,9 +1830,81 @@ final class JerreaderParagraphTextView: UITextView {
     }
 
     /// The label carries the text; the value would read it a second time.
+    /// (A UI test of 原文点词对照 asks for where each character is instead.)
     override var accessibilityValue: String? {
-        get { nil }
+        get { exposesCharacterGeometry ? characterGeometry() : nil }
         set {}
+    }
+
+    /// Debug builds with `--jerreader-mock-alignment-ui-test`: the value is
+    /// "index:x,y,w,h;..." of every character in screen points.
+    var exposesCharacterGeometry = false
+
+    private func characterGeometry() -> String {
+        var parts: [String] = []
+        let count = textStorage.length
+        for index in 0 ..< count {
+            guard let start = position(from: beginningOfDocument, offset: index),
+                  let end = position(from: start, offset: 1),
+                  let range = textRange(from: start, to: end)
+            else { continue }
+            let rect = convert(firstRect(for: range), to: nil)
+            guard rect.width.isFinite, !rect.isEmpty else { continue }
+            parts.append(String(format: "%d:%.0f,%.0f,%.0f,%.0f", index, rect.minX, rect.minY, rect.width, rect.height))
+        }
+        return parts.joined(separator: ";")
+    }
+
+    /// The UTF-16 offset of the character under `point` (this view's own
+    /// coordinates); nil on empty space: past the end of a line, between
+    /// paragraphs, or outside the text.
+    func characterOffset(at point: CGPoint) -> Int? {
+        guard let range = characterRange(at: point), !range.isEmpty else { return nil }
+        let rect = firstRect(for: range)
+        guard rect.width.isFinite, rect.insetBy(dx: -3, dy: -6).contains(point) else { return nil }
+        return offset(from: beginningOfDocument, to: range.start)
+    }
+
+    /// Paints `ranges` as the background of those characters. The text's
+    /// attributes are changed in place, never reset, so a selection stays.
+    func applyHighlights(
+        _ ranges: [NSRange],
+        color: UIColor,
+        coordinator: JerreaderParagraphText.Coordinator,
+        scrollsIntoView: Bool
+    ) {
+        let length = textStorage.length
+        let wanted = ranges.compactMap { range -> NSRange? in
+            guard range.location >= 0, range.length > 0, range.location < length else { return nil }
+            return NSRange(location: range.location, length: min(range.length, length - range.location))
+        }
+        if wanted == coordinator.appliedHighlights { return }
+        coordinator.appliedHighlights = wanted
+        let whole = NSRange(location: 0, length: length)
+        textStorage.beginEditing()
+        if length > 0 { textStorage.removeAttribute(.backgroundColor, range: whole) }
+        for range in wanted { textStorage.addAttribute(.backgroundColor, value: color, range: range) }
+        textStorage.endEditing()
+        guard scrollsIntoView, let first = wanted.first else { return }
+        revealWhenLaidOut(first)
+    }
+
+    /// Brings `range` into the window of the scroll view this text sits in,
+    /// once the text has its size (the card scrolls its translation).
+    private func revealWhenLaidOut(_ range: NSRange) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, window != nil,
+                  let start = position(from: beginningOfDocument, offset: range.location),
+                  let end = position(from: start, offset: range.length),
+                  let textRange = textRange(from: start, to: end)
+            else { return }
+            var scroller: UIView? = superview
+            while let candidate = scroller, !(candidate is UIScrollView) { scroller = candidate.superview }
+            guard let scrollView = scroller as? UIScrollView else { return }
+            let rect = convert(firstRect(for: textRange), to: scrollView).insetBy(dx: 0, dy: -12)
+            guard rect.width.isFinite, rect.height.isFinite else { return }
+            scrollView.scrollRectToVisible(rect, animated: true)
+        }
     }
 
     override func layoutSubviews() {

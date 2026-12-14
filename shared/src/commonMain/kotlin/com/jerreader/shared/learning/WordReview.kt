@@ -1,7 +1,7 @@
 package com.jerreader.shared.learning
 
 enum class ReviewGrade(val title: String) { UNKNOWN("不认识"), FUZZY("模糊"), KNOWN("认识") }
-data class ReviewAnswer(val at: Long, val known: Boolean, val bookId: String? = null)
+data class ReviewAnswer(val at: Long, val known: Boolean, val bookId: String? = null, val reviewGrade: String? = null, val quizAnswerId: String? = null)
 data class WordReviewState(
     val step: Int = 0,
     val dueAt: Long = 0,

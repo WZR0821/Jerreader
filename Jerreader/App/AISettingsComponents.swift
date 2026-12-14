@@ -365,11 +365,14 @@ enum AIProviderRequests {
     @MainActor
     static func check(_ configuration: DirectAITranslationConfiguration) async throws -> TimeInterval {
         let started = Date()
-        _ = try await DirectAITranslationService(configuration: configuration).translate(
-            text: "Hello.",
-            sourceLanguage: .english,
-            targetLanguage: .simplifiedChinese
-        )
+        // Counted under 测试连接 (2.9.0).
+        _ = try await AIUsageContext.$feature.withValue(.test) {
+            try await DirectAITranslationService(configuration: configuration).translate(
+                text: "Hello.",
+                sourceLanguage: .english,
+                targetLanguage: .simplifiedChinese
+            )
+        }
         try Task.checkCancellation()
         return Date().timeIntervalSince(started)
     }

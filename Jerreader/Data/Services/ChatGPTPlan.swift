@@ -551,6 +551,10 @@ struct ChatGPTPlanStreamDecoder: Sendable {
     private(set) var text = ""
     /// Set by the event that ends the stream; later lines are ignored.
     private(set) var outcome: ChatGPTPlanStreamOutcome?
+    /// What the Responses stream reported the answer cost (2.9.0), on
+    /// `response.completed`, `response.incomplete` or `response.failed`.
+    var usage: AIUsage { usageReader.usage }
+    private var usageReader = AIUsageAccumulator()
     private var eventName: String?
     private var dataLines: [String] = []
 
@@ -592,12 +596,15 @@ struct ChatGPTPlanStreamDecoder: Sendable {
             text += delta
             return !delta.isEmpty
         case "response.completed":
+            usageReader.add((object["response"] as? [String: Any])?["usage"], format: .responses)
             let final = ChatGPTPlanStream.outputText(of: object["response"] as? [String: Any])
             outcome = .completed(final.isEmpty ? text : final)
         case "response.failed":
+            usageReader.add((object["response"] as? [String: Any])?["usage"], format: .responses)
             let error = (object["response"] as? [String: Any])?["error"] as? [String: Any]
             outcome = .failed(code: error?["code"] as? String, message: error?["message"] as? String)
         case "response.incomplete":
+            usageReader.add((object["response"] as? [String: Any])?["usage"], format: .responses)
             let details = (object["response"] as? [String: Any])?["incomplete_details"] as? [String: Any]
             outcome = .incomplete(reason: details?["reason"] as? String)
         case "error":

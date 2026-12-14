@@ -91,6 +91,40 @@ enum class MangaTextLanguage(val rawValue: String) {
     }
 }
 
+/**
+ * How a read block's language was decided (2.9.0, Swift `MangaLanguageJudgement`).
+ */
+enum class MangaLanguageJudgement(val rawValue: String) {
+    /**
+     * The book's language, or for an untagged book what the reading points to
+     * ([MangaTextLanguage.resolved]): as before 2.9.0.
+     */
+    BOOK("book"),
+
+    /**
+     * The other CJK language than the book's: in a Japanese or untagged book a
+     * reading of kanji and few kana ([MangaTextPolicy.mayBeChinese]) read
+     * again in Chinese came out clearly Chinese
+     * ([MangaTextPolicy.isClearlyChinese]); in a Chinese book the reading's
+     * kana lead ([MangaTextPolicy.scriptLanguage]). Judged in that language. A
+     * reader's correction goes by `scriptLanguage` alone.
+     */
+    SCRIPT("script"),
+
+    /**
+     * The fallback engine read kanji and few kana where the first read
+     * nothing believable, and one of the readings has a character only
+     * simplified Chinese prints: kept as read, but likely Chinese (像是中文).
+     * iOS only (taps through Vision); Android has no second engine, so it
+     * never produces this.
+     */
+    LIKELY_CHINESE("likelyChinese");
+
+    companion object {
+        fun fromRawValue(rawValue: String): MangaLanguageJudgement? = entries.firstOrNull { it.rawValue == rawValue }
+    }
+}
+
 object MangaTextPolicy {
     private val multipleSpaces = Regex(" {2,}")
     private val middleDotRun = Regex("・{2,}")
@@ -1080,17 +1114,23 @@ object MangaTextPolicy {
      * - Chinese: at least two Han characters.
      * - Unknown: any of the three.
      *
+     * 2.9.0: in a short balloon ([shortBalloon], see
+     * [MangaTextLocator.isShortBalloon]) one letter and its marks are believed
+     * too ([isShortUtterance]: あ…, え！？, 呃…), as a tap on it always showed
+     * them.
+     *
      * Swift `MangaTextPolicy.isPlausiblePageText`, checked against
      * `shared/parity/manga_text.json`.
      */
-    fun isPlausiblePageText(text: String, language: LanguageCode?): Boolean =
-        isPlausiblePageTextForTag(text, language?.tag)
+    fun isPlausiblePageText(text: String, language: LanguageCode?, shortBalloon: Boolean = false): Boolean =
+        isPlausiblePageTextForTag(text, language?.tag, shortBalloon)
 
     /**
      * [isPlausiblePageText] for a language tag (ja, en, zh-Hans; anything else
      * is unknown). Swift `isPlausiblePageText(_:languageTag:)`.
      */
-    fun isPlausiblePageTextForTag(text: String, languageTag: String?): Boolean {
+    fun isPlausiblePageTextForTag(text: String, languageTag: String?, shortBalloon: Boolean = false): Boolean {
+        if (shortBalloon && isShortUtterance(text, languageTag)) return true
         val tag = languageTag?.lowercase().orEmpty()
         var letters = 0
         var han = 0
@@ -1125,6 +1165,152 @@ object MangaTextPolicy {
             tag.startsWith("zh") -> chinese
             else -> japanese || english || chinese
         }
+    }
+
+    // MARK: - One letter and marks in a short balloon (2.9.0)
+
+    /**
+     * The marks a one-letter utterance may carry after its letter (2.9.0):
+     * ellipses and dots, long vowels and dashes, wave dashes, ！ and ？, and
+     * the colon a vertical ellipsis is misread as.
+     */
+    val shortUtteranceMarks: Set<String> = setOf(
+        "…", "‥", "・", "ー", "―", "—", "－", "‐", "─", "〜", "～", "！", "？", "!", "?", "：", ":"
+    )
+
+    /** Han characters that are a stroke of drawing more often than a word. */
+    private val strokeLikeHan: Set<String> = setOf("一", "二", "三", "川", "丨")
+
+    /**
+     * Whether a reading is one letter followed only by marks (2.9.0): あ…,
+     * え！？, お――……, or for Chinese 呃…, 啊！; or a number of one or two
+     * digits and a Han character after it, then marks (7月――, 3班…). Spaces
+     * are ignored. The letter: a kana or a kanji for Japanese (`ja`), a Han
+     * character for Chinese (`zh`), either for an unknown tag, never for
+     * English; not one of 一 二 三 川 丨. After it one or more of
+     * [shortUtteranceMarks] and nothing else (ーい, 「あ, あC, 1あ…, 123月…
+     * are not). [isPlausiblePageText] believes it only in a short balloon.
+     * Swift `isShortUtterance`.
+     */
+    fun isShortUtterance(text: String, languageTag: String?): Boolean {
+        val tag = languageTag?.lowercase().orEmpty()
+        if (tag.startsWith("en")) return false
+        val characters = MangaUnicode.characters(text).filter { !MangaUnicode.isWhitespace(it) }
+        val digits = characters.takeWhile { character ->
+            val scalars = MangaUnicode.codePoints(character)
+            scalars.size == 1 && (scalars[0] in 0x30..0x39 || scalars[0] in 0xFF10..0xFF19)
+        }.size
+        if (digits > 2 || characters.size < digits + 2) return false
+        val first = characters[digits]
+        if (first in strokeLikeHan) return false
+        val scalars = MangaUnicode.codePoints(first)
+        val kana = scalars.size == 1 && isKanaLetterScalar(scalars[0])
+        val han = scalars.size == 1 && isHanScalar(scalars[0])
+        val letter = if (digits > 0 || tag.startsWith("zh")) han else (kana || han)
+        if (!letter) return false
+        return characters.drop(digits + 1).all { it in shortUtteranceMarks }
+    }
+
+    // MARK: - Which language a block's own script points to (2.9.0)
+
+    /**
+     * Hiragana and katakana letters (the long-vowel mark ー and the middle dot
+     * ・ left out: Chinese prints them too), half-width katakana letters, and
+     * 々 〆, which only Japanese prints. Swift `isKanaLetterScalar`; not
+     * [isKanaOrLongVowel], which has the long-vowel mark.
+     */
+    fun isKanaLetterScalar(value: Int): Boolean =
+        value in 0x3041..0x3096 || value in 0x309D..0x309F ||
+            value in 0x30A1..0x30FA || value in 0x30FD..0x30FF ||
+            value in 0x31F0..0x31FF || value in 0xFF66..0xFF6F ||
+            value in 0xFF71..0xFF9D || value == 0x3005 || value == 0x3006
+
+    /** CJK ideographs: the unified block and extension A, the compatibility block, and the supplementary planes. Swift `isHanScalar`. */
+    fun isHanScalar(value: Int): Boolean =
+        value in 0x4E00..0x9FFF || value in 0x3400..0x4DBF ||
+            value in 0xF900..0xFAFF || value in 0x20000..0x2FFFF
+
+    /**
+     * The Han characters of GB 2312 (both levels, 6763) that JIS X 0208 does
+     * not have, radicals left out: 3413 simplified forms (说 这 么 啊 呃 晕
+     * 该 …) that a Japanese book does not print (2.9.0). The table is
+     * [MangaSimplifiedHanzi.text]; `manga_text.json` (`simplifiedOnly`) holds
+     * its count and the characters, which both platforms' tests compare.
+     */
+    val simplifiedOnlyHanzi: Set<Int> by lazy { MangaUnicode.codePoints(MangaSimplifiedHanzi.text).toHashSet() }
+
+    /** [MangaSimplifiedHanzi.text]: the same characters, in code-point order (for the parity check). */
+    val simplifiedOnlyHanziText: String get() = MangaSimplifiedHanzi.text
+
+    /**
+     * What a reading's own script says its language is (2.9.0), whatever the
+     * book is set to: Chinese when it has no kana ([isKanaLetterScalar]) and
+     * at least one Han character only simplified Chinese prints
+     * ([simplifiedOnlyHanzi]); Japanese when it has kana and they are at
+     * least half of its kana and Han characters; null otherwise (Han both
+     * languages print, Latin, digits, marks). Counted by code point.
+     * Swift `scriptLanguage(of:)`.
+     */
+    fun scriptLanguage(text: String): MangaTextLanguage? {
+        var kana = 0
+        var han = 0
+        var simplified = 0
+        for (value in MangaUnicode.codePoints(text)) {
+            if (isKanaLetterScalar(value)) {
+                kana += 1
+            } else if (isHanScalar(value)) {
+                han += 1
+                if (value in simplifiedOnlyHanzi) simplified += 1
+            }
+        }
+        if (kana == 0 && simplified >= 1) return MangaTextLanguage.CHINESE
+        if (kana >= 1 && kana * 2 >= kana + han) return MangaTextLanguage.JAPANESE
+        return null
+    }
+
+    /**
+     * Whether a Japanese-model reading may be simplified Chinese forced into
+     * Japanese (2.9.0): at least one Han character and fewer than one kana
+     * ([isKanaLetterScalar]) in three of them (清向, 不孩是送的啊, 量人群,
+     * 怎么か好呀～). Such a reading is read again in Chinese. Swift `mayBeChinese`.
+     */
+    fun mayBeChinese(text: String): Boolean {
+        var kana = 0
+        var han = 0
+        for (value in MangaUnicode.codePoints(text)) {
+            if (isKanaLetterScalar(value)) kana += 1 else if (isHanScalar(value)) han += 1
+        }
+        return han >= 1 && kana * 3 < han
+    }
+
+    /** At least this many Han characters make a reading clearly Chinese (2.9.0, [isClearlyChinese]). */
+    const val CLEARLY_CHINESE_MINIMUM_HAN = 3
+
+    /**
+     * Whether a reading in Chinese is clearly Chinese (2.9.0), enough to judge
+     * a block of a Japanese or untagged book Chinese: no kana, at least one
+     * simplified-only character ([simplifiedOnlyHanzi]), and either at least
+     * [CLEARLY_CHINESE_MINIMUM_HAN] Han characters of which two or a third are
+     * simplified-only (请问去学校要怎么走呢, 晕人群, but not 血小板60单位 or
+     * 向原一乡, where the recogniser took a Japanese form for a simplified one,
+     * nor 台吧 read off a face), or, in a short balloon, one letter and marks
+     * ([isShortUtterance]: 呃…). Swift `isClearlyChinese`.
+     */
+    fun isClearlyChinese(text: String, shortBalloon: Boolean = false): Boolean {
+        var kana = 0
+        var han = 0
+        var simplified = 0
+        for (value in MangaUnicode.codePoints(text)) {
+            if (isKanaLetterScalar(value)) {
+                kana += 1
+            } else if (isHanScalar(value)) {
+                han += 1
+                if (value in simplifiedOnlyHanzi) simplified += 1
+            }
+        }
+        if (kana != 0 || simplified < 1) return false
+        if (han >= CLEARLY_CHINESE_MINIMUM_HAN && (simplified >= 2 || simplified * 3 >= han)) return true
+        return shortBalloon && isShortUtterance(text, "zh")
     }
 
     private enum class PageTextClass { SPACE, MARK, KANA, KANJI, NOISE, OTHER }

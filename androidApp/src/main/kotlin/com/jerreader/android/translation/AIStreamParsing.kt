@@ -1,6 +1,7 @@
 package com.jerreader.android.translation
 
 import com.jerreader.shared.translation.AIUsage
+import com.jerreader.shared.translation.AIUsageAccumulator
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -34,8 +35,7 @@ internal class AIStreamDecoder(private val style: AIAPIStyle) {
     /** Responses: the text of the final event, which wins over the deltas. */
     private var finalText: String? = null
     private var stopReason: String? = null
-    private var inputTokens: Int? = null
-    private var outputTokens: Int? = null
+    private val usageReader = AIUsageAccumulator(style.usageWire)
 
     /** Set by the event that ends the stream; later lines are ignored. */
     var outcome: AIStreamOutcome? = null
@@ -47,8 +47,12 @@ internal class AIStreamDecoder(private val style: AIAPIStyle) {
     /** The answer: the final event's text when there is one, else the deltas. */
     val answer: String get() = finalText ?: deltas.toString()
 
-    /** What the service said the answer cost; null when it said nothing. */
-    val usage: AIUsage? get() = AIUsage(inputTokens, outputTokens).takeUnless(AIUsage::isEmpty)
+    /**
+     * What the service said the answer cost (2.9.0: with the cached and
+     * thinking parts, as shared/parity/ai_usage.json reads them); null when
+     * it said nothing.
+     */
+    val usage: AIUsage? get() = usageReader.usage
 
     /** Reads one line, without its line break. True when the visible answer grew. */
     fun feed(line: String): Boolean {
@@ -117,7 +121,7 @@ internal class AIStreamDecoder(private val style: AIAPIStyle) {
             "response.completed", "response.incomplete" -> {
                 val response = json.opt("response") as? JSONObject
                 outputText(response).takeIf(String::isNotEmpty)?.let { finalText = it }
-                readUsage(response?.opt("usage"), "input_tokens", "output_tokens")
+                usageReader.feed(json)
                 outcome = if (type == "response.completed") {
                     AIStreamOutcome.Completed
                 } else {
@@ -127,6 +131,7 @@ internal class AIStreamDecoder(private val style: AIAPIStyle) {
             }
 
             "response.failed" -> {
+                usageReader.feed(json)
                 val error = (json.opt("response") as? JSONObject)?.opt("error") as? JSONObject
                 outcome = AIStreamOutcome.Failed(code(error?.opt("code")), error?.opt("message") as? String)
             }
@@ -153,8 +158,7 @@ internal class AIStreamDecoder(private val style: AIAPIStyle) {
         }
         val choice = (json.opt("choices") as? JSONArray)?.opt(0) as? JSONObject
         // The last chunk may carry the usage, at the top or in the choice.
-        readUsage(json.opt("usage"), "prompt_tokens", "completion_tokens")
-        readUsage(choice?.opt("usage"), "prompt_tokens", "completion_tokens")
+        usageReader.feed(json)
         (choice?.opt("finish_reason") as? String)?.let { stopReason = it }
         return when (val content = (choice?.opt("delta") as? JSONObject)?.opt("content")) {
             is String -> append(content)
@@ -166,8 +170,7 @@ internal class AIStreamDecoder(private val style: AIAPIStyle) {
 
     private fun anthropic(json: JSONObject, eventName: String?): Boolean {
         when ((json.opt("type") as? String) ?: eventName ?: "") {
-            "message_start" ->
-                readUsage((json.opt("message") as? JSONObject)?.opt("usage"), "input_tokens", "output_tokens")
+            "message_start" -> usageReader.feed(json)
 
             "content_block_start" -> {
                 val block = json.opt("content_block") as? JSONObject
@@ -180,7 +183,7 @@ internal class AIStreamDecoder(private val style: AIAPIStyle) {
             }
 
             "message_delta" -> {
-                readUsage(json.opt("usage"), "input_tokens", "output_tokens")
+                usageReader.feed(json)
                 ((json.opt("delta") as? JSONObject)?.opt("stop_reason") as? String)?.let { stopReason = it }
             }
 
@@ -207,7 +210,7 @@ internal class AIStreamDecoder(private val style: AIAPIStyle) {
             )
             return false
         }
-        readUsage(json.opt("usageMetadata"), "promptTokenCount", "candidatesTokenCount")
+        usageReader.feed(json)
         val blockReason = (json.opt("promptFeedback") as? JSONObject)?.opt("blockReason") as? String
         if (blockReason != null) {
             outcome = AIStreamOutcome.Incomplete(blockReason)
@@ -232,12 +235,6 @@ internal class AIStreamDecoder(private val style: AIAPIStyle) {
         if (delta.isNullOrEmpty()) return false
         deltas.append(delta)
         return true
-    }
-
-    private fun readUsage(value: Any?, input: String, output: String) {
-        val fields = value as? JSONObject ?: return
-        (fields.opt(input) as? Number)?.let { inputTokens = it.toInt() }
-        (fields.opt(output) as? Number)?.let { outputTokens = it.toInt() }
     }
 
     private companion object {

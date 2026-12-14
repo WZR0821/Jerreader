@@ -29,8 +29,20 @@ fun createSyntheticEpub(
     // A sentence whose ruby gives each kanji its own reading, the first one
     // longer than its kanji (玄 くろう, 人 と), so the line has blank room
     // between the two kanji, for the long-press test. Off by default too.
-    rubyRoomSentence: Boolean = false
+    rubyRoomSentence: Boolean = false,
+    nestedContents: Boolean = false
 ) {
+    val outline = if (nestedContents) """
+        <li><a href="chapter-one.xhtml">第一章</a><ol>
+          <li><a href="chapter-one.xhtml#english-sentence">同名</a><ol>
+            <li><a href="chapter-two.xhtml">第二章</a></li>
+          </ol></li>
+        </ol></li>
+        <li><a href="chapter-two.xhtml">同名</a></li>
+    """ else """
+        <li><a href="chapter-one.xhtml">第一章</a></li>
+        <li><a href="chapter-two.xhtml">第二章</a></li>
+    """
     val filler = (1..fillerParagraphs).joinToString("") { "<p>这是让第一章超过一屏的填充段落，第 $it 段。</p>" }
     val ruby = if (!rubySentence) "" else
         "<p id=\"ruby-sentence\">彼は<ruby id=\"ruby-door\">扉<rt id=\"ruby-door-reading\">とびら</rt></ruby>を" +
@@ -105,8 +117,7 @@ fun createSyntheticEpub(
                   <body>
                     <nav epub:type="toc">
                       <ol>
-                        <li><a href="chapter-one.xhtml">第一章</a></li>
-                        <li><a href="chapter-two.xhtml">第二章</a></li>
+                        ${outline.trimIndent().replace("\n", "\n                        ")}
                       </ol>
                     </nav>
                   </body>

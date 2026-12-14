@@ -66,6 +66,46 @@ final class JerreaderScreenshotComicUITests: XCTestCase {
         app.terminate()
     }
 
+    /// 2.10.0 R2 (SPEC 2.4, R1 遗留 7): with a window open, a tap outside it only
+    /// closes it on a comic as well: the strip does not move, no second window
+    /// opens, and the tap does not reach the balloon under it. (PDF has no
+    /// drawn fixture; its rule is the same pure function, covered by
+    /// ReaderWindowInteractionTests.)
+    func testATapAwayFromTheComicWindowOnlyClosesIt() {
+        executionTimeAllowance = 200
+        app = XCUIApplication()
+        app.launchArguments = [
+            "--jerreader-screenshot-comic-ui-test", "--jerreader-comic-ui-test",
+            "--jerreader-mock-translation-ui-test",
+            "-reader.layoutMode", "standard", "-reader.window.outsideTap", "closeOnly",
+            "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
+            "-ApplePersistenceIgnoreState", "YES",
+        ]
+        app.launch()
+        let strip = app.descendants(matching: .any).matching(identifier: "comic-webtoon-strip").firstMatch
+        XCTAssertTrue(strip.waitForExistence(timeout: 90), "the screenshots open as 竖向条漫")
+        let page = strip.descendants(matching: .any).matching(identifier: "comic-page").firstMatch
+        XCTAssertTrue(page.waitForExistence(timeout: 20))
+        page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let translation = app.textViews.matching(NSPredicate(format: "label CONTAINS %@", "Mock 翻译结果")).firstMatch
+        XCTAssertTrue(translation.waitForExistence(timeout: 30), "a tap on a balloon opens the window")
+        Thread.sleep(forTimeInterval: 1.0)
+        let before = strip.value as? String ?? ""
+        let card = translation.frame.insetBy(dx: -40, dy: -90)
+
+        // A point on the strip clear of the window: below it when there is room, else above.
+        let screen = app.windows.firstMatch.frame
+        let y = card.maxY + 60 < screen.maxY - 40 ? (card.maxY + screen.maxY) / 2 : max(card.minY - 60, 120)
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: screen.midX, dy: y)).tap()
+
+        XCTAssertTrue(waitGone(translation, timeout: 6), "a tap outside closes the window")
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertFalse(translation.exists, "the same tap must not open another window")
+        XCTAssertEqual(strip.value as? String ?? "", before, "the strip did not move")
+        attach("screenshot-comic-after-outside-tap")
+        app.terminate()
+    }
+
     /// A quick finger drag up the strip, from and to fractions of its height.
     private func drag(_ strip: XCUIElement, from start: CGFloat, to end: CGFloat) {
         let from = strip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: start))

@@ -17,6 +17,12 @@ struct ReaderSettingsView: View {
     private var japaneseFuriganaEnabled = false
     @AppStorage(ReaderInterfaceDefaults.verticalMarginsKey)
     private var verticalMargins = 1.0
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    /// 窗口不透明度 (2.10.0): nil until the slider is moved.
+    @AppStorage(ReaderWindowSettings.opacityKey)
+    private var windowOpacity: Double?
+    @AppStorage(ReaderWindowSettings.outsideTapKey)
+    private var outsideTapRawValue = ReaderWindowSettings.OutsideTap.closeOnly.rawValue
 
     init(model: EPUBReaderViewModel) {
         self.model = model
@@ -278,11 +284,7 @@ struct ReaderSettingsView: View {
 
                 ReaderSettingsDivider()
 
-                Toggle(
-                    "轻点翻译时禁用点按翻页",
-                    isOn: disablesTapPageTurnsDuringQuickTranslationBinding
-                )
-                .disabled(!model.isQuickSentenceTranslationEnabled)
+                ReaderEdgeModePicker()
                 .readerSettingsRow()
             }
         }
@@ -301,9 +303,7 @@ struct ReaderSettingsView: View {
         let target = model.quickTranslationUnit == .sentence
             ? "当前句子"
             : "当前段落"
-        return model.disablesTapPageTurnsDuringQuickTranslation
-            ? "轻点正文任意位置都会翻译\(target)；翻页请用横向轻扫或底部按钮。"
-            : "轻点正文中间翻译\(target)；轻点左右边缘仍然翻页。"
+        return "轻点正文翻译\(target)，长按并拖动手柄调整范围。"
     }
 
     private var typographySection: some View {
@@ -504,6 +504,53 @@ struct ReaderSettingsView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+
+            ReaderSettingsDivider()
+            windowOpacityRow
+                .readerSettingsRow()
+
+            ReaderSettingsDivider()
+            VStack(alignment: .leading, spacing: 6) {
+                Picker("窗口打开时点别处", selection: Binding(
+                    get: { ReaderWindowSettings.OutsideTap.resolved(outsideTapRawValue) },
+                    set: { outsideTapRawValue = $0.rawValue }
+                )) {
+                    ForEach(ReaderWindowSettings.OutsideTap.allCases) { option in
+                        Text(option.title).tag(option)
+                    }
+                }
+                .accessibilityIdentifier("reader-window-outside-tap")
+                detailText("只关闭：这一下不翻页、不出新窗口。")
+            }
+            .readerSettingsRow()
+        }
+    }
+
+    /// 窗口不透明度: the paper's share over the glass or blur; the text is
+    /// always opaque. Default 25% on glass, 92% without it.
+    private var windowOpacityRow: some View {
+        let hasBlur = JerreaderGlassCardSurface<RoundedRectangle>.drawsGlass(
+            reduceTransparency: reduceTransparency
+        )
+        let range = hasBlur ? ReaderWindowSettings.blurRange : ReaderWindowSettings.solidRange
+        let value = ReaderWindowSettings.resolvedOpacity(stored: windowOpacity, hasBlur: hasBlur)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("窗口不透明度")
+                Spacer()
+                Text(value.formatted(.percent.precision(.fractionLength(0))))
+                    .foregroundStyle(.secondary).monospacedDigit()
+                    .accessibilityIdentifier("reader-window-opacity-value")
+            }
+            Slider(
+                value: Binding(get: { value }, set: { windowOpacity = $0 }),
+                in: range,
+                step: 0.05
+            )
+            .accessibilityLabel("窗口不透明度")
+            .accessibilityIdentifier("reader-window-opacity")
+            .accessibilityValue(value.formatted(.percent.precision(.fractionLength(0))))
+            ReaderBlurControl(opacity: $windowOpacity)
         }
     }
 
@@ -668,12 +715,22 @@ struct ReaderSettingsView: View {
 }
 
 private extension ReaderThemeChoice {
-    var swatch: Color {
-        switch self {
-        case .light: return .white
-        case .sepia: return Color(red: 0.98, green: 0.95, blue: 0.88)
-        case .coolGray: return Color(red: 0.93, green: 0.96, blue: 0.98)
-        case .dark: return Color(red: 0.08, green: 0.10, blue: 0.13)
+    /// The paper itself (2.10.0 tokens: the swatch is the page colour).
+    var swatch: Color { paperColor }
+}
+
+struct ReaderEdgeModePicker: View {
+    @AppStorage(ReaderEdgeMode.key) private var mode = ReaderEdgeMode.read()
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("边缘轻点翻页")
+            Picker("边缘轻点翻页", selection: $mode) {
+                ForEach(ReaderEdgeMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }.pickerStyle(.segmented)
+            Text(mode == .off ? "轻扫或用上下页按钮翻页。" : mode == .blank
+                 ? "仅点按两侧空白处翻页。点到文字仍可查词或翻译。"
+                 : "点按两侧翻页，正文中间可查词或翻译。")
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 }

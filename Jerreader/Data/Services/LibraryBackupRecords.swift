@@ -80,6 +80,50 @@ struct BackupRecords: Codable, Sendable {
     var grammarNotes: [GrammarNoteDraft]? = nil
     /// 2.7.0: where words were met. Absent in older archives.
     var encounters: [BackupEncounter]? = nil
+    // 2.10.0 (R3): the learning features' tables, notes R3-schema.md section 12.
+    // Absent in older archives.
+    var readSentences: [BackupReadSentence]? = nil
+    var learningItems: [BackupLearningItem]? = nil
+    var learningItemSources: [BackupLearningItemSource]? = nil
+    var grammarLevels: [BackupGrammarLevel]? = nil
+    var quizSets: [BackupQuizSet]? = nil
+    var quizQuestions: [BackupQuizQuestion]? = nil
+    var quizAnswers: [BackupQuizAnswer]? = nil
+    var fsrsStates: [BackupFSRSState]? = nil
+
+    var learningFoundation: BackupLearningFoundation {
+        get {
+            BackupLearningFoundation(
+                readSentences: readSentences, learningItems: learningItems,
+                learningItemSources: learningItemSources, grammarLevels: grammarLevels,
+                quizSets: quizSets, quizQuestions: quizQuestions, quizAnswers: quizAnswers,
+                fsrsStates: fsrsStates
+            )
+        }
+        set {
+            readSentences = newValue.readSentences
+            learningItems = newValue.learningItems
+            learningItemSources = newValue.learningItemSources
+            grammarLevels = newValue.grammarLevels
+            quizSets = newValue.quizSets
+            quizQuestions = newValue.quizQuestions
+            quizAnswers = newValue.quizAnswers
+            fsrsStates = newValue.fsrsStates
+        }
+    }
+
+    /// 2.10.0: what 截图成册 and 拍照扫描 kept for the comics they made (their
+    /// pages' fingerprints, bands, source), so a restored comic can still be
+    /// added to. Absent in older archives, and ignored by older builds.
+    var screenshotComics: [BackupScreenshotComic]? = nil
+}
+
+/// One screenshot or photo comic's kept record (`ScreenshotComicRecord`),
+/// found again on restore by the book's fingerprint.
+struct BackupScreenshotComic: Codable, Sendable {
+    var bookID: UUID
+    var fingerprint: String
+    var record: ScreenshotComicRecord
 }
 
 /// A UserDefaults value restricted to the property-list types the reader uses.
@@ -288,7 +332,8 @@ extension LibraryBackupService {
             JerreaderThemePreferences.storageKey,
             JerreaderThemePreferences.appearanceModeKey,
             JerreaderThemePreferences.backdropGlowKey,
-        ] + TranslationSettingsStore.backupDefaultKeys
+        ] + LearningSettings.Keys.all
+            + TranslationSettingsStore.backupDefaultKeys
             + LibraryBackupPolicyStore.backupDefaultKeys
     }
 
@@ -318,7 +363,8 @@ extension LibraryBackupService {
     @MainActor
     static func snapshot(
         context: ModelContext,
-        options: LibraryBackupOptions
+        options: LibraryBackupOptions,
+        screenshotComics: ScreenshotComicStore = .shared
     ) throws -> (records: BackupRecords, summary: LibraryBackupSummary) {
         var records = BackupRecords()
         let needsBookReferences =
@@ -392,6 +438,14 @@ extension LibraryBackupService {
                 archivedCoverSHA256: nil,
                 archivedCoverSize: nil
             )
+        }
+
+        if options.includes(.library) {
+            let kept = books.compactMap { book -> BackupScreenshotComic? in
+                guard book.isScreenshotComic, let record = screenshotComics.record(for: book.id) else { return nil }
+                return BackupScreenshotComic(bookID: book.id, fingerprint: book.fileFingerprint, record: record)
+            }
+            records.screenshotComics = kept.isEmpty ? nil : kept
         }
 
         if options.includes(.reading) {
@@ -505,6 +559,13 @@ extension LibraryBackupService {
                     reviewData: $0.reviewData
                 )
             }
+        }
+
+        if options.includes(.learning) {
+            let foundation = try LibraryBackupLearningFoundation.export(from: context)
+            // Nothing is written when there is nothing: an archive of a user
+            // who never used the learning features is the one it always was.
+            if !foundation.isEmpty { records.learningFoundation = foundation }
         }
 
         let summary = LibraryBackupSummary(
@@ -829,6 +890,10 @@ extension LibraryBackupService {
             draft.bookID = draft.bookID.flatMap { bookIDMap[$0] }
             context.insert(GrammarNoteRecord(draft))
             restored.grammarNotes = (restored.grammarNotes ?? 0) + 1
+        }
+        // 2.10.0: the learning features' tables, when the archive has them.
+        if scopes.contains(.learning), !records.learningFoundation.isEmpty {
+            try LibraryBackupLearningFoundation.merge(records.learningFoundation, bookIDMap: bookIDMap, into: context)
         }
         return restored
     }

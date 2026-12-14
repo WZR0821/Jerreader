@@ -2,15 +2,22 @@ package com.jerreader.android.reader
 
 import android.graphics.PointF
 import android.graphics.RectF
+import android.net.Uri
 import android.view.ActionMode
 import android.view.Menu
 import android.view.MenuItem
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.WebMessage
+import android.webkit.WebMessagePort
+import android.webkit.WebView
 import com.jerreader.android.translation.AndroidTranslationSettingsStore
 import com.jerreader.shared.domain.LanguageCode
 import com.jerreader.shared.library.ReaderAppearance
 import com.jerreader.shared.library.ReaderSelectionRect
 import com.jerreader.shared.library.ReaderSelectionRectMerger
 import com.jerreader.shared.library.ReaderSelectionVisualStyle
+import com.jerreader.shared.library.ReaderTapArbitration
 import com.jerreader.shared.library.ReaderTextOrientation
 import com.jerreader.shared.translation.QuickTranslationUnit
 import com.jerreader.shared.translation.ReaderSentenceSegmenter
@@ -18,12 +25,16 @@ import com.jerreader.shared.translation.ReaderTextNormalizer
 import com.jerreader.shared.translation.ReaderTranslationContext
 import com.jerreader.shared.translation.TranslationFailure
 import com.jerreader.shared.translation.TranslationInputPolicy
+import com.jerreader.shared.translation.ReadingOrigin
 import com.jerreader.shared.translation.TranslationRequest
 import com.jerreader.shared.translation.TranslationService
 import com.jerreader.shared.ui.TranslationCardState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import org.json.JSONTokener
 import org.readium.r2.navigator.Selection
@@ -40,8 +51,6 @@ class ReaderTapTranslationController(
     private val settings: AndroidTranslationSettingsStore,
     private val bookLanguageHint: () -> LanguageCode?,
     private val onStateChanged: (TranslationCardState) -> Unit,
-    private val onPreviousPageRequested: (() -> Unit)? = null,
-    private val onNextPageRequested: (() -> Unit)? = null,
     private val onLookupRequested: (() -> Unit)? = null,
     private val onShortTapWordRequested: (() -> Unit)? = null,
     private val onAnnotateRequested: (() -> Unit)? = null,
@@ -55,17 +64,30 @@ class ReaderTapTranslationController(
      */
     private val onBlankTap: (() -> Unit)? = null,
     /**
-     * False while the book scrolls: a tap near the left or right edge then
-     * translates like any other tap instead of jumping a whole chapter, which
-     * is what a "page turn" amounts to there. iOS ignores these taps while
-     * scrolling as well (`ignoreWhileScrolling`).
+     * 2.10.0: what a tap does while a window is open, and the edges that turn
+     * the page, are decided by [ReaderTapArbitration] through this gate (it
+     * replaced the 16% edge zone and the 同一下既关又译 of earlier versions).
+     * Null in tests that drive the controller without a reader.
      */
-    private val tapPageTurnsAvailable: () -> Boolean = { true },
-    private val timeSource: () -> Long = System::currentTimeMillis
+    private val tapGate: ReaderWindowTapGate? = null,
+    /**
+     * Where the finger of the last press on a page came down (the page WebView's pixels), or null.
+     * A long press on a vertical page selects several columns, and its window keeps clear of
+     * the one under this point, not of the whole selection (2.10.0).
+     */
+    private val longPressPoint: () -> PointF? = { null },
+    private val timeSource: () -> Long = System::currentTimeMillis,
+    /** Where the reader is, for 读过的句子 (2.10.0): the book and its position; null in tests without a reader. */
+    private val readingOrigin: (() -> ReadingOrigin?)? = null
 ) {
     private var navigator: EpubNavigatorFragment? = null
     private var translationJob: Job? = null
     private var lastRequest: TranslationRequest? = null
+    /**
+     * The request the card on screen was made from (or null without one): its
+     * languages are what the card's 语言 row shows against what was picked there (2.9.0).
+     */
+    internal val activeRequest: TranslationRequest? get() = lastRequest
     private var lastTapPoint: PointF? = null
     private var requestToken = 0L
     private var currentIdentity: String? = null
@@ -85,6 +107,14 @@ class ReaderTapTranslationController(
         openSelectionMenu?.finish()
     }
 
+    /**
+     * 2.10.0 长按直接出窗口: a long press selects as before, but its system menu
+     * (翻译、查词、划线/批注) is gone. The action mode is still made, empty,
+     * because WebView drops the selection (and its handles) when none can be
+     * started; the window opens at once, with 划线 and 拷贝 in its action row,
+     * and follows the selection while its handles are dragged
+     * ([followSelection]).
+     */
     val selectionActionModeCallback: ActionMode.Callback = object : BaseActionModeCallback() {
         override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
             // The system action mode is created after WebView has a native
@@ -92,65 +122,233 @@ class ReaderTapTranslationController(
             // during attach, because a selection can be created by a long
             // press before the Readium page finishes settling.
             installNativeSelectionBridge()
+            tapGate?.noteLongPress()
             selectionMenusOpened += 1
             openSelectionMenu = mode
-            menu.add(Menu.NONE, TRANSLATE_MENU_ITEM_ID, Menu.NONE, "翻译")
-                .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
-            if (onLookupRequested != null) {
-                menu.add(Menu.NONE, LOOKUP_MENU_ITEM_ID, Menu.NONE, "查词")
-                    .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
-            }
-            if (onAnnotateRequested != null) {
-                menu.add(Menu.NONE, ANNOTATE_MENU_ITEM_ID, Menu.NONE, "划线/批注")
-                    .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
-            }
+            menu.clear()
+            // Some WebView builds make the action mode again after a handle is let go: the
+            // window already following this selection stays as it is (and where the reader put it).
+            if (selectionFollowJob?.isActive != true) openSelectionWindow()
+            else selectionSignals?.trySend(Unit)
             return true
         }
 
-        override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
-            return when (item.itemId) {
-                TRANSLATE_MENU_ITEM_ID -> {
-                    mode.finish()
-                    invalidateForNewTap()
-                    translationJob?.cancel()
-                    translationJob = scope.launch { translateCurrentSelection() }
-                    true
-                }
-                LOOKUP_MENU_ITEM_ID -> {
-                    mode.finish()
-                    invalidateForNewTap()
-                    onLookupRequested?.invoke()
-                    true
-                }
-                ANNOTATE_MENU_ITEM_ID -> {
-                    mode.finish()
-                    onAnnotateRequested?.invoke()
-                    true
-                }
-                else -> false
-            }
-        }
+        override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean = false
 
         override fun onDestroyActionMode(mode: ActionMode) {
-            if (openSelectionMenu === mode) openSelectionMenu = null
+            // Android can rebuild ActionMode when a handle moves or our card appears.
+            // The DOM range owns the session, not the transient system menu.
+            if (openSelectionMenu !== mode) return
+            openSelectionMenu = null
+            selectionSignals?.trySend(Unit)
         }
     }
 
+    /** What opened the window on screen: a tap on a sentence, or a selection (long press and its handles). */
+    var trigger: ReaderWindowTrigger = ReaderWindowTrigger.TAP
+        private set
+
+    private var selectionFollowJob: Job? = null
+    private var selectionSignals: Channel<Unit>? = null
+    private var selectionSession = 0L
+    internal val selecting get() = selectionFollowJob?.isActive == true
+
+    private fun stopFollowing() {
+        selectionSession++
+        selectionSignals = null
+        selectionFollowJob?.cancel()
+        selectionFollowJob = null
+    }
+
+    /**
+     * The tile (device px, page coordinates as the highlight's) of the line or
+     * column a tap landed on; null for a selection, which has no tapped line.
+     */
+    var focusRect: RectF? = null
+        private set
+
+    /** The long press's window: this selection translated, then followed while its handles move. */
+    private fun openSelectionWindow() {
+        trigger = ReaderWindowTrigger.SELECTION
+        focusRect = null
+        // As the 翻译 item did: the window of an earlier tap goes first.
+        invalidateForNewTap()
+        translationJob = scope.launch {
+            anchorToSelectedColumn()
+            translateCurrentSelection()
+        }
+        stopFollowing()
+        val session = selectionSession
+        val signals = Channel<Unit>(Channel.CONFLATED)
+        selectionSignals = signals
+        selectionFollowJob = scope.launch { followSelection(session, signals) }
+    }
+
+    /**
+     * The handles change the selection with no event Readium passes on, so the page tells us itself
+     * (2.10.0, replacing a read every 300 ms): the selection bridge's script posts a note through a
+     * message channel this opens on each page WebView ([openSelectionMoves]) whenever the page's
+     * selection changes or the page scrolls or resizes (`selectionchange`, `scroll`, `resize`). A
+     * move is acted on once no further one has come for [SELECTION_SETTLE_MILLIS], when the text is
+     * read and, if it is new, translated again, which the window answers by changing its content,
+     * not its place (a reader who dragged it keeps it there, [ReaderWindowFollow]). Nothing runs
+     * while the selection stands still; a selection that is gone ends the following.
+     */
+    private suspend fun followSelection(session: Long, moves: Channel<Unit>) {
+        val reader = navigator ?: return
+        val resource = reader.currentLocator.value.href
+        var shown = reader.currentSelection()?.locator?.text?.highlight
+        val ports = openSelectionMoves(moves)
+        try {
+            // Catch a change between the opening read and delivery of the message port.
+            moves.trySend(Unit)
+            while (session == selectionSession && reader === navigator) {
+                moves.receive()
+                while (withTimeoutOrNull(SELECTION_SETTLE_MILLIS) { moves.receive() } != null) { /* coalesce */ }
+                if (resource != reader.currentLocator.value.href) return
+                val selection = reader.currentSelection()
+                val now = selection?.locator?.text?.highlight
+                followDiagnosticsForTesting = "read ${++followReadsForTesting}: selection=${selection != null} length=${now?.length} " +
+                    "shownLength=${shown?.length} same=${now == shown}"
+                if (now.isNullOrBlank()) {
+                    // A collapsed interim range is normal during a handle handoff.
+                    if (openSelectionMenu == null) {
+                        if (withTimeoutOrNull(450L) { moves.receive() } == null && reader.currentSelection() == null) return
+                        moves.trySend(Unit)
+                    }
+                    continue
+                }
+                if (now == shown && (lastRequest != null || translationJob?.isActive == true)) continue
+                shown = now
+                requestToken++
+                translationJob?.cancel()
+                translationJob = scope.launch {
+                    anchorToSelectedColumn()
+                    if (session == selectionSession && reader === navigator && reader.currentLocator.value.href == resource) {
+                        translateSelection(selection)
+                    }
+                }
+            }
+        } finally {
+            if (selectionSignals === moves) selectionSignals = null
+            ports.forEach { port -> runCatching { port.close() } }
+        }
+    }
+
+    /** What the last read of the followed selection found (lengths only), and how many reads there were, for the device tests. */
+    internal var followDiagnosticsForTesting = ""
+        private set
+    private var followReadsForTesting = 0
+
+    /** Notes the page has posted about its selection moving, for the device tests. */
+    internal var selectionMovesForTesting = 0
+        private set
+
+    /**
+     * Opens a message channel to every page WebView of the reader and hands the page the other end
+     * (the selection bridge's script keeps it as `__jerreaderSelectionPort`, see
+     * [nativeSelectionBridgeScript]); what the pages post on it lands in [moves]. A page without
+     * the bridge ignores the message. Posting works on a page that is already showing, which
+     * `addJavascriptInterface` does not.
+     */
+    private suspend fun openSelectionMoves(moves: Channel<Unit>): List<WebMessagePort> {
+        val target = navigator ?: return emptyList()
+        // A page the bridge has not reached yet gets it first (as ensureNativeSelectionBridge does).
+        if (target.evaluateJavascript("typeof globalThis.__jerreaderSelectionPortListener === 'function'") != "true") {
+            target.evaluateJavascript(nativeSelectionBridgeScript())
+        }
+        val ports = mutableListOf<WebMessagePort>()
+        fun visit(view: View) {
+            if (view is WebView) {
+                val channel = view.createWebMessageChannel()
+                channel[0].setWebMessageCallback(object : WebMessagePort.WebMessageCallback() {
+                    override fun onMessage(port: WebMessagePort, message: WebMessage?) {
+                        if (selectionSignals !== moves || !view.isShown) return
+                        selectionMovesForTesting += 1
+                        moves.trySend(Unit)
+                    }
+                })
+                view.postWebMessage(WebMessage(SELECTION_PORT_MESSAGE, arrayOf(channel[1])), Uri.parse("*"))
+                ports += channel[0]
+                return
+            }
+            if (view is ViewGroup) for (index in 0 until view.childCount) visit(view.getChildAt(index))
+        }
+        visit(target.publicationView)
+        return ports
+    }
+
+    /**
+     * 竖排 long press (2.10.0): a selection across several columns is one tall frame, and a
+     * window beside it would cover the column the finger is on. The page says where the
+     * selection's boxes are; the one nearest the press becomes [focusRect] and the boxes
+     * anchor the window, as a tap's tiles do. A horizontal page is left as it was: its
+     * window is anchored by Readium's selection rectangle.
+     */
+    private suspend fun anchorToSelectedColumn() {
+        val navigator = navigator ?: return
+        val raw = navigator.evaluateJavascript(selectionBoxesScript()) ?: return
+        val json = decodeJson(raw) ?: return
+        val vertical = json.optBoolean("vertical") || appearance().orientation == ReaderTextOrientation.VERTICAL
+        if (!vertical) return
+        val tiles = ReaderSelectionRectMerger.merge(parseSelectionRects(json.optJSONArray("rects")), vertical = true)
+            .map(::toDeviceRect)
+        if (tiles.isEmpty()) return
+        val press = longPressPoint()
+        focusRect = press?.let { point ->
+            tiles.minByOrNull { tile ->
+                val dx = maxOf(tile.left - point.x, 0f, point.x - tile.right)
+                val dy = maxOf(tile.top - point.y, 0f, point.y - tile.bottom)
+                dx * dx + dy * dy
+            }
+        }
+        onHighlightChanged?.invoke(tiles)
+    }
+
+    /** The native selection's client boxes (CSS pixels) and whether the page runs top to bottom. */
+    private fun selectionBoxesScript(): String = """
+        (() => {
+          const selection = window.getSelection();
+          if (!selection || !selection.rangeCount) return null;
+          const range = selection.getRangeAt(0);
+          const node = range.commonAncestorContainer;
+          const element = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+          const style = element ? getComputedStyle(element) : null;
+          const mode = style ? (style.writingMode || style.webkitWritingMode || '').toString() : '';
+          const rects = Array.from(range.getClientRects())
+            .filter((rect) => rect.width > 0.5 || rect.height > 0.5)
+            .map((rect) => ({x: rect.left, y: rect.top, w: rect.width, h: rect.height}));
+          return JSON.stringify({vertical: /^(vertical|sideways|tb)/i.test(mode), rects: rects});
+        })()
+    """.trimIndent()
+
+    /** Test evidence: the taps Readium handed to this controller. */
+    internal var tapEventsForTesting = 0
+        private set
+
     private val inputListener = object : InputListener {
         override fun onTap(event: TapEvent): Boolean {
+            tapEventsForTesting += 1
             val preferences = settings.preferences.value
             if (!preferences.quickTranslationEnabled) return false
-            if (!preferences.disablesTapPageTurnsDuringQuickTranslation && tapPageTurnsAvailable()) {
-                val width = navigator?.publicationView?.width?.takeIf { it > 0 } ?: 0
-                if (width > 0 && event.point.x <= width * EDGE_PAGE_TURN_RATIO) {
-                    invalidateForNewTap()
-                    onPreviousPageRequested?.invoke()
-                    return true
-                }
-                if (width > 0 && event.point.x >= width * (1f - EDGE_PAGE_TURN_RATIO)) {
-                    invalidateForNewTap()
-                    onNextPageRequested?.invoke()
-                    return true
+            tapGate?.let { gate ->
+                val view = navigator?.publicationView ?: return false
+                val density = view.resources.displayMetrics.density.takeIf { it > 0f } ?: 1f
+                if (view.width <= 0) return false
+                val action = gate.handle(
+                    xDp = (event.point.x / density).toDouble(),
+                    viewWidthDp = (view.width / density).toDouble(),
+                    tapTranslate = true,
+                    edgeTapNoPageTurn = preferences.disablesTapPageTurnsDuringQuickTranslation
+                )
+                when (action) {
+                    ReaderTapArbitration.Action.TRANSLATE,
+                    ReaderTapArbitration.Action.TOGGLE_BARS,
+                    ReaderTapArbitration.Action.LOOKUP_WORD -> Unit
+                    // Readium filters links before this listener; if it ever got one, it is not ours.
+                    ReaderTapArbitration.Action.FOLLOW_LINK -> return false
+                    // Closed the window, turned the page, or a tap that does nothing (a protection window).
+                    else -> return true
                 }
             }
             val cssPoint = toCssPoint(event.point)
@@ -158,6 +356,7 @@ class ReaderTapTranslationController(
             lastTapPoint = cssPoint
             translationJob?.cancel()
             translationJob = scope.launch {
+                if (tapGate?.turnOnEpubBlank(event.point, navigator) == true) return@launch
                 translateAt(cssPoint, preferences.quickTranslationUnit, reportsBlankTap = true)
             }
             // A plain body tap is reserved for quick translation. Links and
@@ -208,6 +407,7 @@ class ReaderTapTranslationController(
 
     fun detach() {
         navigator?.removeInputListener(inputListener)
+        stopFollowing()
         val target = navigator
         scope.launch { target?.evaluateJavascript(clearHighlightScript()) }
         navigator = null
@@ -223,6 +423,7 @@ class ReaderTapTranslationController(
 
     fun clearSelection() {
         val target = navigator
+        stopFollowing()
         translationJob?.cancel()
         translationJob = null
         requestToken++
@@ -258,58 +459,6 @@ class ReaderTapTranslationController(
     fun retry() {
         val request = lastRequest ?: return
         startTranslation(request)
-    }
-
-    /**
-     * Forces the writing mode of the visible resource.
-     *
-     * Readium resolves an EPUB's layout from its metadata, and for a publication
-     * that declares Japanese vertical text it keeps rendering vertically even
-     * after `verticalText = false` is submitted. This injects a stylesheet into
-     * the rendered document only; the EPUB file itself is never touched.
-     */
-    suspend fun applyWritingModeOverride(mode: String?) {
-        val navigator = navigator ?: return
-        navigator.evaluateJavascript(writingModeScript(mode))
-    }
-
-    /** Reads the publication's actual DOM writing mode when the user chose 原书. */
-    suspend fun detectPublicationVertical(): Boolean {
-        val raw = navigator?.evaluateJavascript(
-            """getComputedStyle(document.body || document.documentElement).writingMode"""
-        ) ?: return false
-        val value = raw.trim().trim('"').lowercase()
-        return value == "vertical-rl" || value == "vertical-lr" || value.startsWith("sideways")
-    }
-
-    private fun writingModeScript(mode: String?): String {
-        val css = when (mode) {
-            "horizontal" ->
-                "html,body,* { writing-mode: horizontal-tb !important;" +
-                    " -webkit-writing-mode: horizontal-tb !important;" +
-                    " -epub-writing-mode: horizontal-tb !important;" +
-                    " text-orientation: mixed !important; }"
-            "vertical" ->
-                "html,body { writing-mode: vertical-rl !important;" +
-                    " -webkit-writing-mode: vertical-rl !important;" +
-                    " -epub-writing-mode: vertical-rl !important; }"
-            else -> ""
-        }
-        val encoded = JSONObject.quote(css)
-        return """
-            (() => {
-              const id = 'jerreader-writing-mode';
-              const previous = document.getElementById(id);
-              if (previous) previous.remove();
-              const css = $encoded;
-              if (!css) return true;
-              const style = document.createElement('style');
-              style.id = id;
-              style.textContent = css;
-              (document.head || document.documentElement).appendChild(style);
-              return true;
-            })()
-        """.trimIndent()
     }
 
     /**
@@ -352,6 +501,8 @@ class ReaderTapTranslationController(
     ): TranslationCardState? {
         val navigator = navigator ?: return null
         lastTapPoint = PointF(point.x, point.y)
+        trigger = ReaderWindowTrigger.TAP
+        stopFollowing()
         // Nothing under the finger to translate: iOS lets such a tap show or
         // hide the bars instead of doing nothing.
         fun blank(): TranslationCardState? {
@@ -393,6 +544,18 @@ class ReaderTapTranslationController(
             vertical = selected.optBoolean("vertical") ||
                 appearance().orientation == ReaderTextOrientation.VERTICAL
         )
+        // 2.10.0: the tile of the tapped line or column (the nearest one to the finger),
+        // so a window clears that column and not just the sentence's frame.
+        focusRect = merged.map(::toDeviceRect).let { tiles ->
+            val density = navigator.publicationView?.resources?.displayMetrics?.density ?: 1f
+            val px = point.x * density
+            val py = point.y * density
+            tiles.minByOrNull { tile ->
+                val dx = maxOf(tile.left - px, 0f, px - tile.right)
+                val dy = maxOf(tile.top - py, 0f, py - tile.bottom)
+                dx * dx + dy * dy
+            }
+        }
         onHighlightChanged?.invoke(merged.map(::toDeviceRect))
 
         val selection = navigator.currentSelection()
@@ -862,6 +1025,34 @@ class ReaderTapTranslationController(
             globalThis.removeEventListener('resize', oldViewportSchedule);
           }
 
+          // 2.10.0: a tap while a window is open must reach the reader. Two things stand in
+          // the way, both in Readium: its page script forwards a tap only while the selection
+          // is collapsed, and its native side (R2BasicWebView.onTap) drops a tap while its
+          // `isSelecting` flag is set, which only the page's selectionchange -> onSelectionEnd
+          // clears, and that event comes after the click that collapsed the selection. So this
+          // listener runs first (capture phase on window): it drops the selection the quick
+          // tap made (a real one, painted by our own overlay) and tells Readium's native side the
+          // selection is over, so that this very tap is a tap. The probe records what the page
+          // saw, for the device tests.
+          const oldTapCapture = globalThis.__jerreaderTapCapture;
+          if (oldTapCapture) globalThis.removeEventListener('click', oldTapCapture, true);
+          const tapCapture = () => {
+            const selection = globalThis.getSelection?.();
+            const before = !!selection && !selection.isCollapsed;
+            const quick = !!globalThis.__jerreaderQuickSelectionActive;
+            const probe = globalThis.__jerreaderClickProbe || {count: 0};
+            if (quick && before) selection.removeAllRanges();
+            const ended = !selection || selection.isCollapsed;
+            if (ended) {
+              try { globalThis.Android?.onSelectionEnd?.(); } catch (error) {}
+            }
+            globalThis.__jerreaderClickProbe = {
+              count: probe.count + 1, selectionBefore: before, quick: quick, ended: ended
+            };
+          };
+          globalThis.__jerreaderTapCapture = tapCapture;
+          globalThis.addEventListener('click', tapCapture, true);
+
           let style = document.getElementById(styleId);
           if (!style) {
             style = document.createElement('style');
@@ -1053,6 +1244,32 @@ class ReaderTapTranslationController(
           document.addEventListener('scroll', schedule, true);
           globalThis.addEventListener('resize', schedule);
           schedule();
+
+          // 2.10.0: the reader opens a message channel on a long press and hands the page its port;
+          // the page notes every move of the selection (a handle dragged), scroll or resize on it, so
+          // the window follows without the reader asking over and over (followSelection).
+          const oldPortListener = globalThis.__jerreaderSelectionPortListener;
+          if (oldPortListener) globalThis.removeEventListener('message', oldPortListener);
+          const portListener = (event) => {
+            if (event.data !== '$SELECTION_PORT_MESSAGE' || !event.ports || !event.ports[0]) return;
+            try { globalThis.__jerreaderSelectionPort?.close(); } catch (error) {}
+            globalThis.__jerreaderSelectionPort = event.ports[0];
+          };
+          globalThis.__jerreaderSelectionPortListener = portListener;
+          globalThis.addEventListener('message', portListener);
+          const oldNote = globalThis.__jerreaderSelectionNote;
+          if (oldNote) {
+            document.removeEventListener('selectionchange', oldNote);
+            document.removeEventListener('scroll', oldNote, true);
+            globalThis.removeEventListener('resize', oldNote);
+          }
+          const note = () => {
+            try { globalThis.__jerreaderSelectionPort?.postMessage('moved'); } catch (error) {}
+          };
+          globalThis.__jerreaderSelectionNote = note;
+          document.addEventListener('selectionchange', note);
+          document.addEventListener('scroll', note, true);
+          globalThis.addEventListener('resize', note);
           return true;
         })()
         """.trimIndent()
@@ -1112,6 +1329,7 @@ class ReaderTapTranslationController(
         val page = navigator?.let { reader ->
             ReaderRubySelectionText.read { script -> reader.evaluateJavascript(script) }
         }
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
         val sourceText = page?.text ?: highlight
         if (onShortTapWordRequested != null && isSingleWord(sourceText)) {
             // The word lookup card takes over this selection. Invalidate any
@@ -1215,9 +1433,11 @@ class ReaderTapTranslationController(
     }
 
     private suspend fun translateNow(
-        request: TranslationRequest,
+        asked: TranslationRequest,
         forceRetry: Boolean = false
     ): TranslationCardState {
+        // 读过的句子 (2.10.0): every request of a card carries the book it was read in.
+        val request = if (asked.reading == null) asked.copy(reading = readingOrigin?.invoke()) else asked
         val identity = requestIdentity(request)
         // The same sentence tapped again while it is loading, or already shown
         // as a success, must not spend another request (unless manually retried).
@@ -1329,8 +1549,11 @@ class ReaderTapTranslationController(
         const val TRANSLATE_MENU_ITEM_ID = 0x4A455254
         const val LOOKUP_MENU_ITEM_ID = 0x4A455257
         const val ANNOTATE_MENU_ITEM_ID = 0x4A455241
-        const val EDGE_PAGE_TURN_RATIO = 0.16f
         const val MANUAL_RETRY_COOLDOWN_MILLIS = 5_000L
+        /** The handles' moves are acted on once none has come for this long. */
+        const val SELECTION_SETTLE_MILLIS = 300L
+        /** What the reader posts to a page to hand it the selection channel's port. */
+        const val SELECTION_PORT_MESSAGE = "jerreader-selection-port"
         const val RETRY_KEY_LIMIT = 128
     }
 }

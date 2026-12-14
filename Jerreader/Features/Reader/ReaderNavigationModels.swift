@@ -226,6 +226,37 @@ enum ReaderChapterTitle {
 /// order keeps chapter navigation and the chapter scrubber usable for those
 /// books instead of showing "this book has no contents".
 enum ReaderOutlineBuilder {
+    struct Row: Identifiable {
+        let item: ReaderOutlineItem
+        let hasChildren: Bool
+        var id: UUID { item.id }
+    }
+
+    /// A title is not an identity. Only the descendants of the folded row are hidden.
+    static func rows(_ items: [ReaderOutlineItem], collapsed: Set<UUID>) -> [Row] {
+        var hiddenBelow: Int?
+        var result: [Row] = []
+        for (index, item) in items.enumerated() {
+            if let depth = hiddenBelow, item.depth > depth { continue }
+            let parent = index + 1 < items.count && items[index + 1].depth > item.depth
+            result.append(Row(item: item, hasChildren: parent))
+            hiddenBelow = parent && collapsed.contains(item.id) ? item.depth : nil
+        }
+        return result
+    }
+
+    static func ancestors(_ items: [ReaderOutlineItem], of id: UUID?) -> Set<UUID> {
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return [] }
+        var depth = items[index].depth
+        var result = Set<UUID>()
+        for item in items[..<index].reversed() where item.depth < depth {
+            depth = item.depth
+            result.insert(item.id)
+            if depth == 0 { break }
+        }
+        return result
+    }
+
     static func build(
         tableOfContents: [Link],
         readingOrder: [Link]

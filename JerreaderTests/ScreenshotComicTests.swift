@@ -36,7 +36,7 @@ final class ScreenshotComicTests: XCTestCase {
 
         // What the confirmation page sends on: the kept ones.
         let chosen = pictures.indices.filter { batch.items[$0].kept }.map { pictures[$0] }
-        let expectedBoxes = ScreenshotComicRules.analyzeBatch(chosen.map(\.signature)).items.map(\.box)
+        let expectedBoxes = chosen.map { ScreenshotBox.full(width: $0.pixelWidth, height: $0.pixelHeight) }
         XCTAssertTrue(expectedBoxes.allSatisfy { !$0.isEmpty })
         let result = try await service.writeScreenshotComic(
             chosen,
@@ -55,7 +55,7 @@ final class ScreenshotComicTests: XCTestCase {
         for (index, page) in pages.enumerated() {
             XCTAssertEqual(Array(page.prefix(3)), [0xFF, 0xD8, 0xFF], "Page \(index) is a JPEG")
             let size = try XCTUnwrap(pixelSize(page))
-            XCTAssertEqual(Int(size.width), expectedBoxes[index].width, "Page \(index) is its picture cut to its box, not scaled")
+            XCTAssertEqual(Int(size.width), expectedBoxes[index].width, "Page \(index) keeps the full image width")
             XCTAssertEqual(Int(size.height), expectedBoxes[index].height)
         }
         XCTAssertEqual(result.archive.pageFingerprints, pages.map(sha256))
@@ -69,7 +69,7 @@ final class ScreenshotComicTests: XCTestCase {
         )
         XCTAssertEqual(decoded, result.record)
         let stored = decoded.pages.compactMap(\.fingerprint.fingerprint)
-        let analyzed = ScreenshotComicRules.analyzeBatch(chosen.map(\.signature)).items.map(\.fingerprint)
+        let analyzed = chosen.indices.map { ScreenshotComicRules.fingerprint(chosen[$0].signature, box: expectedBoxes[$0]) }
         XCTAssertEqual(stored, analyzed)
     }
 

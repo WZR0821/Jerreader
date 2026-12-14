@@ -1,0 +1,783 @@
+{
+  "description": "AI usage counting (2.9.0): how a response's token usage is read for each wire format, which chat-completions providers are asked for usage in a stream, the estimate used when a provider reports nothing, the feature ids (2.10.0 adds organize, quiz, quizExplain, grading, photoAssist), and the DeepSeek balance. The DeepSeek shapes were checked against the live API on 2026-12-08 (stream with and without stream_options, and /user/balance); the other formats follow the providers' documentation and are not checked live.",
+  "normalization": "inputTokens counts every input token, cached ones included; cachedInputTokens is the cache-read part of it; outputTokens counts every output token, reasoning included; reasoningTokens is that part. A field the provider does not report is null. In a stream each field takes the last value reported, never a sum. Anthropic reports input_tokens without the cache, so input = input_tokens + cache_creation_input_tokens + cache_read_input_tokens. Gemini reports candidates without thoughts, so output = candidatesTokenCount + thoughtsTokenCount. Chat completions: cached = prompt_tokens_details.cached_tokens, else prompt_cache_hit_tokens (DeepSeek).",
+  "features": [
+    {
+      "id": "translate",
+      "title": "翻译"
+    },
+    {
+      "id": "explain",
+      "title": "讲解"
+    },
+    {
+      "id": "action",
+      "title": "直译与追问"
+    },
+    {
+      "id": "pageTranslate",
+      "title": "整页翻译"
+    },
+    {
+      "id": "vision",
+      "title": "看图识字"
+    },
+    {
+      "id": "organize",
+      "title": "整理"
+    },
+    {
+      "id": "quiz",
+      "title": "出题"
+    },
+    {
+      "id": "quizExplain",
+      "title": "讲题"
+    },
+    {
+      "id": "grading",
+      "title": "分级"
+    },
+    {
+      "id": "photoAssist",
+      "title": "拍照辅助"
+    },
+    {
+      "id": "test",
+      "title": "测试连接"
+    },
+    {
+      "id": "other",
+      "title": "其他"
+    }
+  ],
+  "bodies": [
+    {
+      "name": "chat completions with cache and reasoning details",
+      "format": "chatCompletions",
+      "body": {
+        "choices": [
+          {
+            "message": {
+              "role": "assistant",
+              "content": "你好"
+            }
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 120,
+          "completion_tokens": 30,
+          "total_tokens": 150,
+          "prompt_tokens_details": {
+            "cached_tokens": 64
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 10
+          }
+        }
+      },
+      "expected": {
+        "inputTokens": 120,
+        "cachedInputTokens": 64,
+        "outputTokens": 30,
+        "reasoningTokens": 10
+      }
+    },
+    {
+      "name": "DeepSeek cache hit fields only",
+      "format": "chatCompletions",
+      "body": {
+        "choices": [
+          {
+            "message": {
+              "role": "assistant",
+              "content": "A"
+            }
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 20,
+          "total_tokens": 120,
+          "prompt_cache_hit_tokens": 80,
+          "prompt_cache_miss_tokens": 20
+        }
+      },
+      "expected": {
+        "inputTokens": 100,
+        "cachedInputTokens": 80,
+        "outputTokens": 20,
+        "reasoningTokens": null
+      }
+    },
+    {
+      "name": "chat completions without usage",
+      "format": "chatCompletions",
+      "body": {
+        "choices": [
+          {
+            "message": {
+              "role": "assistant",
+              "content": "A"
+            }
+          }
+        ]
+      },
+      "expected": null
+    },
+    {
+      "name": "responses",
+      "format": "responses",
+      "body": {
+        "output": [],
+        "usage": {
+          "input_tokens": 200,
+          "input_tokens_details": {
+            "cached_tokens": 128
+          },
+          "output_tokens": 50,
+          "output_tokens_details": {
+            "reasoning_tokens": 20
+          },
+          "total_tokens": 250
+        }
+      },
+      "expected": {
+        "inputTokens": 200,
+        "cachedInputTokens": 128,
+        "outputTokens": 50,
+        "reasoningTokens": 20
+      }
+    },
+    {
+      "name": "anthropic messages with cache write and read",
+      "format": "anthropicMessages",
+      "body": {
+        "content": [
+          {
+            "type": "text",
+            "text": "A"
+          }
+        ],
+        "usage": {
+          "input_tokens": 50,
+          "cache_creation_input_tokens": 100,
+          "cache_read_input_tokens": 200,
+          "output_tokens": 40
+        }
+      },
+      "expected": {
+        "inputTokens": 350,
+        "cachedInputTokens": 200,
+        "outputTokens": 40,
+        "reasoningTokens": null
+      }
+    },
+    {
+      "name": "gemini native with thoughts and cache",
+      "format": "geminiNative",
+      "body": {
+        "candidates": [],
+        "usageMetadata": {
+          "promptTokenCount": 300,
+          "cachedContentTokenCount": 100,
+          "candidatesTokenCount": 60,
+          "thoughtsTokenCount": 40,
+          "totalTokenCount": 400
+        }
+      },
+      "expected": {
+        "inputTokens": 300,
+        "cachedInputTokens": 100,
+        "outputTokens": 100,
+        "reasoningTokens": 40
+      }
+    }
+  ],
+  "streams": [
+    {
+      "name": "DeepSeek: usage rides on the last content chunk (live shape)",
+      "format": "chatCompletions",
+      "events": [
+        {
+          "choices": [
+            {
+              "index": 0,
+              "delta": {
+                "role": "assistant",
+                "content": ""
+              }
+            }
+          ],
+          "usage": null
+        },
+        {
+          "choices": [
+            {
+              "index": 0,
+              "delta": {
+                "content": "こんにちは"
+              }
+            }
+          ],
+          "usage": null
+        },
+        {
+          "choices": [
+            {
+              "index": 0,
+              "delta": {
+                "content": ""
+              },
+              "finish_reason": "length"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 10,
+            "completion_tokens": 8,
+            "total_tokens": 18,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            },
+            "completion_tokens_details": {
+              "reasoning_tokens": 0
+            },
+            "prompt_cache_hit_tokens": 0,
+            "prompt_cache_miss_tokens": 10
+          }
+        }
+      ],
+      "expected": {
+        "inputTokens": 10,
+        "cachedInputTokens": 0,
+        "outputTokens": 8,
+        "reasoningTokens": 0
+      }
+    },
+    {
+      "name": "include_usage: a last chunk with no choices",
+      "format": "chatCompletions",
+      "events": [
+        {
+          "choices": [
+            {
+              "index": 0,
+              "delta": {
+                "content": "你"
+              }
+            }
+          ]
+        },
+        {
+          "choices": [
+            {
+              "index": 0,
+              "delta": {
+                "content": "好"
+              },
+              "finish_reason": "stop"
+            }
+          ]
+        },
+        {
+          "choices": [],
+          "usage": {
+            "prompt_tokens": 40,
+            "completion_tokens": 2,
+            "total_tokens": 42
+          }
+        }
+      ],
+      "expected": {
+        "inputTokens": 40,
+        "cachedInputTokens": null,
+        "outputTokens": 2,
+        "reasoningTokens": null
+      }
+    },
+    {
+      "name": "running totals on every chunk are not summed",
+      "format": "chatCompletions",
+      "events": [
+        {
+          "choices": [
+            {
+              "index": 0,
+              "delta": {
+                "content": "a"
+              }
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 8,
+            "completion_tokens": 1,
+            "total_tokens": 9
+          }
+        },
+        {
+          "choices": [
+            {
+              "index": 0,
+              "delta": {
+                "content": "b"
+              },
+              "finish_reason": "stop"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 8,
+            "completion_tokens": 2,
+            "total_tokens": 10
+          }
+        }
+      ],
+      "expected": {
+        "inputTokens": 8,
+        "cachedInputTokens": null,
+        "outputTokens": 2,
+        "reasoningTokens": null
+      }
+    },
+    {
+      "name": "chat stream that never reports usage",
+      "format": "chatCompletions",
+      "events": [
+        {
+          "choices": [
+            {
+              "index": 0,
+              "delta": {
+                "content": "a"
+              },
+              "finish_reason": "stop"
+            }
+          ]
+        }
+      ],
+      "expected": null
+    },
+    {
+      "name": "responses stream: usage on response.completed",
+      "format": "responses",
+      "events": [
+        {
+          "type": "response.created",
+          "response": {
+            "id": "r1",
+            "status": "in_progress"
+          }
+        },
+        {
+          "type": "response.output_text.delta",
+          "delta": "Hi"
+        },
+        {
+          "type": "response.completed",
+          "response": {
+            "id": "r1",
+            "status": "completed",
+            "usage": {
+              "input_tokens": 30,
+              "input_tokens_details": {
+                "cached_tokens": 0
+              },
+              "output_tokens": 5,
+              "output_tokens_details": {
+                "reasoning_tokens": 0
+              },
+              "total_tokens": 35
+            }
+          }
+        }
+      ],
+      "expected": {
+        "inputTokens": 30,
+        "cachedInputTokens": 0,
+        "outputTokens": 5,
+        "reasoningTokens": 0
+      }
+    },
+    {
+      "name": "responses stream cut short: usage on response.incomplete",
+      "format": "responses",
+      "events": [
+        {
+          "type": "response.output_text.delta",
+          "delta": "Hi"
+        },
+        {
+          "type": "response.incomplete",
+          "response": {
+            "id": "r2",
+            "status": "incomplete",
+            "usage": {
+              "input_tokens": 30,
+              "output_tokens": 64,
+              "output_tokens_details": {
+                "reasoning_tokens": 60
+              },
+              "total_tokens": 94
+            }
+          }
+        }
+      ],
+      "expected": {
+        "inputTokens": 30,
+        "cachedInputTokens": null,
+        "outputTokens": 64,
+        "reasoningTokens": 60
+      }
+    },
+    {
+      "name": "anthropic stream: input from message_start, output from message_delta",
+      "format": "anthropicMessages",
+      "events": [
+        {
+          "type": "message_start",
+          "message": {
+            "id": "m1",
+            "type": "message",
+            "role": "assistant",
+            "content": [],
+            "usage": {
+              "input_tokens": 20,
+              "cache_creation_input_tokens": 0,
+              "cache_read_input_tokens": 100,
+              "output_tokens": 1
+            }
+          }
+        },
+        {
+          "type": "content_block_start",
+          "index": 0,
+          "content_block": {
+            "type": "text",
+            "text": ""
+          }
+        },
+        {
+          "type": "content_block_delta",
+          "index": 0,
+          "delta": {
+            "type": "text_delta",
+            "text": "你好"
+          }
+        },
+        {
+          "type": "message_delta",
+          "delta": {
+            "stop_reason": "end_turn"
+          },
+          "usage": {
+            "output_tokens": 15
+          }
+        },
+        {
+          "type": "message_stop"
+        }
+      ],
+      "expected": {
+        "inputTokens": 120,
+        "cachedInputTokens": 100,
+        "outputTokens": 15,
+        "reasoningTokens": null
+      }
+    },
+    {
+      "name": "gemini native stream: running usageMetadata, last one wins",
+      "format": "geminiNative",
+      "events": [
+        {
+          "candidates": [
+            {
+              "content": {
+                "parts": [
+                  {
+                    "text": "A"
+                  }
+                ]
+              }
+            }
+          ],
+          "usageMetadata": {
+            "promptTokenCount": 12,
+            "candidatesTokenCount": 1,
+            "totalTokenCount": 13
+          }
+        },
+        {
+          "candidates": [
+            {
+              "content": {
+                "parts": [
+                  {
+                    "text": "B"
+                  }
+                ]
+              },
+              "finishReason": "STOP"
+            }
+          ],
+          "usageMetadata": {
+            "promptTokenCount": 12,
+            "candidatesTokenCount": 2,
+            "thoughtsTokenCount": 5,
+            "totalTokenCount": 19
+          }
+        }
+      ],
+      "expected": {
+        "inputTokens": 12,
+        "cachedInputTokens": null,
+        "outputTokens": 7,
+        "reasoningTokens": 5
+      }
+    }
+  ],
+  "streamOptions": {
+    "description": "Chat-completions streams send \"stream_options\": {\"include_usage\": true} only for these providers. Zhipu already puts usage on its last chunk and names the option differently; MiniMax and custom endpoints are not known to accept it, so they are left alone and estimated when silent. Responses, Anthropic, Gemini native and the ChatGPT plan report usage without asking.",
+    "cases": [
+      {
+        "provider": "openAI",
+        "sendsIncludeUsage": true
+      },
+      {
+        "provider": "deepSeek",
+        "sendsIncludeUsage": true
+      },
+      {
+        "provider": "qwen",
+        "sendsIncludeUsage": true
+      },
+      {
+        "provider": "doubao",
+        "sendsIncludeUsage": true
+      },
+      {
+        "provider": "kimi",
+        "sendsIncludeUsage": true
+      },
+      {
+        "provider": "gemini",
+        "sendsIncludeUsage": true
+      },
+      {
+        "provider": "zhipu",
+        "sendsIncludeUsage": false
+      },
+      {
+        "provider": "minimax",
+        "sendsIncludeUsage": false
+      },
+      {
+        "provider": "openAICompatible",
+        "sendsIncludeUsage": false
+      },
+      {
+        "provider": "anthropic",
+        "sendsIncludeUsage": false
+      },
+      {
+        "provider": "chatGPTPlan",
+        "sendsIncludeUsage": false
+      }
+    ]
+  },
+  "estimate": {
+    "description": "When a request ends without usage, each side is estimated from its text and the record is marked estimated. Count quarter units over the Unicode scalars, checking the ranges first (so U+3000, the ideographic space, counts 4): 4 for each scalar in U+3000-U+303F, U+3040-U+309F, U+30A0-U+30FF, U+3400-U+4DBF, U+4E00-U+9FFF, U+AC00-U+D7AF or U+FF00-U+FFEF; 0 for whitespace (Unicode White_Space); 1 for any other scalar. tokens = (units + 3) / 4 in integer arithmetic. The input text is every text part sent (instructions, history and the user message) joined with no separator; the output text is the text received, even when the stream broke.",
+    "cases": [
+      {
+        "text": "",
+        "tokens": 0
+      },
+      {
+        "text": "abc",
+        "tokens": 1
+      },
+      {
+        "text": "Hello, world!",
+        "tokens": 3
+      },
+      {
+        "text": "今日は良い天気です。",
+        "tokens": 10
+      },
+      {
+        "text": "彼は\"OK\"と言った。",
+        "tokens": 8
+      },
+      {
+        "text": "ＡＢＣ 한국어\n",
+        "tokens": 6
+      }
+    ]
+  },
+  "balance": {
+    "description": "Only DeepSeek shows a balance (the user's choice, 2026-12-08). GET <scheme>://<host>/user/balance with Authorization: Bearer <key> and Accept: application/json, whatever path the provider's base URL has; asked only when the host is api.deepseek.com. Amounts stay decimal strings. The line shown is the first entry whose total is above zero, else the first entry; CNY shows as ¥, USD as $, any other code as the code and a space. is_available false adds the note 余额不足.",
+    "urls": [
+      {
+        "baseURL": "https://api.deepseek.com",
+        "expected": "https://api.deepseek.com/user/balance"
+      },
+      {
+        "baseURL": "https://api.deepseek.com/v1",
+        "expected": "https://api.deepseek.com/user/balance"
+      },
+      {
+        "baseURL": "https://api.deepseek.com/v1/",
+        "expected": "https://api.deepseek.com/user/balance"
+      },
+      {
+        "baseURL": "https://example.com/v1",
+        "expected": null
+      }
+    ],
+    "cases": [
+      {
+        "name": "one currency",
+        "body": {
+          "is_available": true,
+          "balance_infos": [
+            {
+              "currency": "CNY",
+              "total_balance": "110.00",
+              "granted_balance": "10.00",
+              "topped_up_balance": "100.00"
+            }
+          ]
+        },
+        "expected": {
+          "available": true,
+          "entries": [
+            {
+              "currency": "CNY",
+              "total": "110.00",
+              "granted": "10.00",
+              "toppedUp": "100.00"
+            }
+          ],
+          "display": "¥110.00",
+          "note": null
+        }
+      },
+      {
+        "name": "empty CNY, some USD, not available",
+        "body": {
+          "is_available": false,
+          "balance_infos": [
+            {
+              "currency": "CNY",
+              "total_balance": "0.00",
+              "granted_balance": "0.00",
+              "topped_up_balance": "0.00"
+            },
+            {
+              "currency": "USD",
+              "total_balance": "1.20",
+              "granted_balance": "0.00",
+              "topped_up_balance": "1.20"
+            }
+          ]
+        },
+        "expected": {
+          "available": false,
+          "entries": [
+            {
+              "currency": "CNY",
+              "total": "0.00",
+              "granted": "0.00",
+              "toppedUp": "0.00"
+            },
+            {
+              "currency": "USD",
+              "total": "1.20",
+              "granted": "0.00",
+              "toppedUp": "1.20"
+            }
+          ],
+          "display": "$1.20",
+          "note": "余额不足"
+        }
+      },
+      {
+        "name": "nothing left anywhere",
+        "body": {
+          "is_available": false,
+          "balance_infos": [
+            {
+              "currency": "CNY",
+              "total_balance": "0.00",
+              "granted_balance": "0.00",
+              "topped_up_balance": "0.00"
+            }
+          ]
+        },
+        "expected": {
+          "available": false,
+          "entries": [
+            {
+              "currency": "CNY",
+              "total": "0.00",
+              "granted": "0.00",
+              "toppedUp": "0.00"
+            }
+          ],
+          "display": "¥0.00",
+          "note": "余额不足"
+        }
+      }
+    ]
+  },
+  "recording": {
+    "description": "Decided 2026-12-08 after both sides were built. One record for every HTTP request actually sent, retries and the ChatGPT plan's resend after a token refresh included; a request answered from the local cache is not sent and not recorded. A response with a non-2xx status records zero tokens, not estimated, and counts as a failure (providers do not bill a rejected request). A 2xx response that ends normally is a success, a length cut-off included (Responses response.incomplete, finish_reason length, Anthropic max_tokens): the text was received and used. A 2xx stream that breaks, times out or is cancelled counts as a failure and keeps whatever usage it parsed; a side it did not report is estimated from the text sent and the text received so far, and the record is marked estimated. tokens shown = inputTokens + outputTokens (input already holds the cache, output the reasoning). A 2xx response that ends for a content filter (finish_reason content_filter, Gemini SAFETY) is also a success: tokens were spent. A 2xx response whose answer text is empty counts as a failure but keeps its usage."
+  },
+  "numberFormat": {
+    "description": "Token counts on screen: below 10000 as is; from 10000 the count in 万 with one decimal rounded half up, a trailing .0 dropped, then a space and 万; a value that rounds to 10000 万 shows in 亿; from 100000000 the same in 亿.",
+    "cases": [
+      {
+        "value": 0,
+        "text": "0"
+      },
+      {
+        "value": 9999,
+        "text": "9999"
+      },
+      {
+        "value": 10000,
+        "text": "1 万"
+      },
+      {
+        "value": 12345,
+        "text": "1.2 万"
+      },
+      {
+        "value": 12500,
+        "text": "1.3 万"
+      },
+      {
+        "value": 340000,
+        "text": "34 万"
+      },
+      {
+        "value": 99999,
+        "text": "10 万"
+      },
+      {
+        "value": 99999999,
+        "text": "1 亿"
+      },
+      {
+        "value": 100000000,
+        "text": "1 亿"
+      },
+      {
+        "value": 130000000,
+        "text": "1.3 亿"
+      },
+      {
+        "value": 1234567890,
+        "text": "12.3 亿"
+      }
+    ]
+  }
+}

@@ -7,7 +7,9 @@ final class TranslationCacheStore {
     nonisolated static let appleProviderIdentifier = "apple-translation"
     nonisolated static let appleProviderVersion = "ios18-v1"
 
-    private let modelContext: ModelContext
+    let modelContext: ModelContext
+    /// 2.10.0: writes since the last look at the size limit (checked every `LearningLimits.cacheTrimEvery` writes).
+    private static var writesSinceTrim = 0
 
     init(modelContext: ModelContext) {
         self.modelContext = modelContext
@@ -106,6 +108,11 @@ final class TranslationCacheStore {
         }
         do {
             try modelContext.save()
+            Self.writesSinceTrim += 1
+            if Self.writesSinceTrim >= LearningLimits.cacheTrimEvery {
+                Self.writesSinceTrim = 0
+                trimToLimit()
+            }
             return true
         } catch {
             return false

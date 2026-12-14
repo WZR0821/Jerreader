@@ -732,7 +732,7 @@ enum AIRequestTuning {
     ) {
         // DeepSeek reasons at high effort by default. A translation turns it
         // off; an explanation keeps it at low effort.
-        if kind == .deepSeek, ["deepseek-flash", "deepseek-v4-pro"].contains(model) {
+        if kind == .deepSeek, ["deepseek-flash", "deepseek-v4-flash", "deepseek-v4-pro"].contains(model) {
             if style == .responses {
                 body["reasoning"] = ["effort": quick ? "none" : "low"]
             } else {

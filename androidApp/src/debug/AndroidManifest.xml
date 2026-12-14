@@ -1,5 +1,14 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <application>
         <activity android:name="com.jerreader.android.learning.LearningUiFixtureActivity" android:exported="false" />
+        <activity android:name="com.jerreader.android.ui.GlassFixtureActivity" android:exported="false" />
+        <activity android:name="com.jerreader.android.ui.IconGalleryActivity" android:exported="false" />
+        <!-- 2.10.0 §2.5: a folder and files under the types real providers report; serves what a test registered, nothing otherwise. -->
+        <provider
+            android:name="com.jerreader.android.library.ImportFixtureProvider"
+            android:authorities="com.jerreader.android.importfixtures"
+            android:exported="true"
+            tools:ignore="ExportedContentProvider" />
     </application>
 </manifest>

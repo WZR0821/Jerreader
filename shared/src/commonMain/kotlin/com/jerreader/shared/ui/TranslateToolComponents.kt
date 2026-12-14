@@ -88,7 +88,8 @@ fun <T> JerreaderSegmentedPicker(
                             .clip(RoundedCornerShape(7.dp))
                             .background(
                                 if (isSelected) {
-                                    if (MaterialTheme.colorScheme.onSurface == Color.Black) Color.White else LocalJerreaderColors.current.raisedPaper
+                                    // Light: white. Dark: iOS's mid grey block (about #656871 on the dark ground), a 33% white wash.
+                                    if (MaterialTheme.colorScheme.onSurface == Color.Black) Color.White else Color.White.copy(alpha = 0.33f)
                                 } else {
                                     Color.Transparent
                                 }

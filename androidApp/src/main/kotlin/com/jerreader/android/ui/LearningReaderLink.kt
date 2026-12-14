@@ -200,7 +200,9 @@ fun LearningBookCover(
     graph: AppGraph,
     coverFileName: String?,
     modifier: Modifier = Modifier,
-    width: Dp = 36.dp
+    width: Dp = 36.dp,
+    /** The book itself: with no cover image the generated ink-wash cover is drawn, as iOS `LibraryBookCoverView` does. */
+    book: com.jerreader.shared.library.LibraryBook? = null
 ) {
     val palette = jerreaderPalette
     val bitmap by produceState<Bitmap?>(null, coverFileName) {
@@ -217,6 +219,8 @@ fun LearningBookCover(
         val cover = bitmap
         if (cover != null) {
             Image(cover.asImageBitmap(), contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        } else if (book != null) {
+            com.jerreader.shared.ui.JerreaderBookPlaceholder(book)
         } else {
             JerreaderGlyph(JerreaderIcon.BOOK_CLOSED, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f), Modifier.size(width * 0.45f))
         }

@@ -17,7 +17,9 @@ import org.junit.Test
 
 /**
  * Room 9 to 10 (2.7.0): a database built from the exported 9.json, holding a word and a saved
- * translation, is opened by the real database class with only [JerreaderDatabase.MIGRATION_9_10].
+ * translation, is opened by the real database class with only [JerreaderDatabase.MIGRATION_9_10]
+ * (2.9.0: and [JerreaderDatabase.MIGRATION_10_11] after it; that step adds the usage tables alone,
+ * `AIUsageMigrationTest`; 2.10.0: and [JerreaderDatabase.MIGRATION_11_12], the database being at 12 now, `LearningAIMigrationTest`).
  * Opening checks the schema against the entities (Room refuses a mismatch), then the old rows are
  * read through the DAO and the new table is written and read.
  */
@@ -65,7 +67,8 @@ class LearningMigrationTest {
     @Test fun version9RowsSurviveAndTheNewTableWorks() = runBlocking {
         createVersion9()
         val database = Room.databaseBuilder(context, JerreaderDatabase::class.java, name)
-            .addMigrations(JerreaderDatabase.MIGRATION_9_10).allowMainThreadQueries().build()
+            .addMigrations(JerreaderDatabase.MIGRATION_9_10, JerreaderDatabase.MIGRATION_10_11, JerreaderDatabase.MIGRATION_11_12)
+            .allowMainThreadQueries().build()
         try {
             val dao = database.learningDao()
             val word = dao.word("ja|食べる")!!

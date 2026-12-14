@@ -368,10 +368,7 @@ struct ReviewSessionView: View {
         do {
             switch item.subject {
             case let .word(word):
-                var state = LearningStore.state(of: word)
-                state.grade(grade, at: Date(), bookID: item.bookID)
-                word.reviewData = try JSONEncoder().encode(state)
-                try context.save()
+                try LearningStore.gradeWord(word, grade, bookID: item.bookID, in: context)
             case let .sentence(favorite):
                 try LearningStore.grade(favorite, grade, in: context)
             }

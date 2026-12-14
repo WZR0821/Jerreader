@@ -2,6 +2,7 @@ package com.jerreader.android.translation
 
 import com.jerreader.shared.translation.AIChatMessage
 import com.jerreader.shared.translation.AIChatRole
+import com.jerreader.shared.translation.AIStreamOptionsPolicy
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -43,6 +44,12 @@ internal object DirectAIRequests {
                     }
                 )
                 .put("stream", stream)
+                // 2.9.0: a stream says what it cost only when asked, by the providers that take the option.
+                .apply {
+                    if (stream && AIStreamOptionsPolicy.sendsIncludeUsage(direct.kind.raw)) {
+                        put("stream_options", JSONObject().put("include_usage", true))
+                    }
+                }
 
             AIAPIStyle.GEMINI_NATIVE -> JSONObject()
                 .put(
@@ -96,7 +103,7 @@ internal object DirectAIRequests {
         } else {
             direct.endpoint
         }
-        return PreparedRequest(url = url, headers = headers, body = body.toString())
+        return PreparedRequest(url = url, headers = headers, body = body.toString(), inputText = instructions + turns.joinToString("") { it.text })
     }
 
     /**

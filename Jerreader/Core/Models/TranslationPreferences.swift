@@ -273,6 +273,10 @@ struct DirectAITranslationConfiguration: Equatable, Sendable {
     let reasoning: AIReasoningEffort?
     let translationPromptTemplate: String
     let grammarAnalysisPromptTemplate: String
+    /// The id of the provider entry in the settings this was made from
+    /// (2.9.0, what the usage records are counted under); the provider's own
+    /// id when it was made some other way.
+    let entryID: String?
 
     init(
         provider: DirectAIProviderChoice,
@@ -283,7 +287,8 @@ struct DirectAITranslationConfiguration: Equatable, Sendable {
         reasoning: AIReasoningEffort? = nil,
         translationPromptTemplate: String = AIPromptTemplateDefaults.translation,
         grammarAnalysisPromptTemplate: String =
-            AIPromptTemplateDefaults.grammarAnalysis
+            AIPromptTemplateDefaults.grammarAnalysis,
+        entryID: String? = nil
     ) {
         self.provider = provider
         self.endpoint = endpoint
@@ -293,5 +298,9 @@ struct DirectAITranslationConfiguration: Equatable, Sendable {
         self.reasoning = reasoning
         self.translationPromptTemplate = translationPromptTemplate
         self.grammarAnalysisPromptTemplate = grammarAnalysisPromptTemplate
+        self.entryID = entryID
     }
+
+    /// What the usage records of this configuration are counted under.
+    var usageProviderID: String { entryID ?? provider.rawValue }
 }

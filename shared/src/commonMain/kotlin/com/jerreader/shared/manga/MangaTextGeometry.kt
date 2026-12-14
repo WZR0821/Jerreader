@@ -248,6 +248,30 @@ object MangaTextRules {
     const val PAGE_FREE_TEXT_MINIMUM_CELLS = 3
     const val PAGE_FREE_TEXT_MAXIMUM_FOREIGN_INK = 0.2
     const val PAGE_FREE_TEXT_MINIMUM_PAPER = 0.7
+    /**
+     * 2.9.0 (`MangaTextLocator.glyphSize`, as iOS): a blob longer than this
+     * many times its width is a line, and a line longer than
+     * [GLYPH_LINE_LENGTH] times the glyphs' own size does not set the glyph
+     * size. The glyphs' own size comes from the blobs that are not lines and
+     * at least [GLYPH_SHAPE_FLOOR] of the longest of them, and counts only
+     * when it is at least [GLYPH_BASE_FLOOR] of the longest blob. A two-em
+     * dash is about twice the glyphs (2.2 to 2.4 times in the samples); a
+     * stroke of a drawing next to a balloon's outline a glyph and a quarter
+     * long is not.
+     */
+    const val GLYPH_LINE_ASPECT = 4.0
+    const val GLYPH_LINE_LENGTH = 1.5
+    const val GLYPH_SHAPE_FLOOR = 0.3
+    const val GLYPH_BASE_FLOOR = 0.25
+    /** More lines than this in a block are drawing (hatching, speed lines), not the dashes of a line of text: then every blob sets the size. */
+    const val GLYPH_LINE_MAXIMUM_COUNT = 2
+    /** A line longer than this many glyphs is a panel edge or a drawn line, not a dash (a four-em dash is four): then every blob sets the size. */
+    const val GLYPH_LINE_MAXIMUM_LENGTH = 5.0
+    /** A dash is centred within this many glyphs of a glyph or dot of its line, across the line. */
+    const val GLYPH_LINE_OFFSET = 0.5
+    /** 2.9.0 (`MangaTextLocator.isShortBalloon`): a white balloon whose text is one line at most this many glyphs across and along. */
+    const val SHORT_BALLOON_ACROSS = 1.6
+    const val SHORT_BALLOON_ALONG = 6.5
     /** Blobs this share of the page width long or longer outline the live area. */
     const val LIVE_AREA_BLOB_SHARE = 0.3
     /** Margin furniture is set smaller than this share of the body's glyphs. */
@@ -1650,6 +1674,93 @@ object MangaTextLocator {
         }
 
     /**
+     * The glyph size of a block's blobs (those of area 4 or more): the
+     * dimension a sixth of the way down from the longest (2.2.0).
+     * 2.9.0 (as iOS `glyphSize(of:)`): a line (aspect over
+     * [MangaTextRules.GLYPH_LINE_ASPECT]) longer than
+     * [MangaTextRules.GLYPH_LINE_LENGTH] times the glyphs' own size is left
+     * out, as a two-em dash (あの――) or a rule is no glyph and made a
+     * two-kana balloon's glyphs look half their size. The glyphs' own size is
+     * the same sixth taken over the blobs that are not lines and at least
+     * [MangaTextRules.GLYPH_SHAPE_FLOOR] of the longest of those (an
+     * ellipsis's dots do not set it). When there are none, or their size is
+     * under [MangaTextRules.GLYPH_BASE_FLOOR] of the longest blob (!! is two
+     * strokes and two dots), every blob counts, as before; so does a block
+     * with more than [MangaTextRules.GLYPH_LINE_MAXIMUM_COUNT] such lines
+     * (hatching, not a dash), with one longer than
+     * [MangaTextRules.GLYPH_LINE_MAXIMUM_LENGTH] times the glyphs' size, or
+     * with one that does not run on from a glyph or dot of its line (centred
+     * within [MangaTextRules.GLYPH_LINE_OFFSET] of the glyphs' size across, at
+     * most that size away along: a panel or door edge beside a small balloon
+     * is neither), and a block without one keeps its size.
+     */
+    fun glyphSize(blobs: List<MangaBlob>): Double {
+        fun sixth(values: List<Double>): Double {
+            val sorted = values.sortedDescending()
+            return sorted[min(sorted.size - 1, sorted.size / 6)]
+        }
+        val all = blobs.map { it.dimension }
+        val shapes = blobs.filter { it.aspect <= MangaTextRules.GLYPH_LINE_ASPECT }
+        val longestShape = shapes.maxOfOrNull { it.dimension }
+        val longest = all.maxOrNull()
+        if (longestShape == null || longest == null) return sixth(all)
+        val base = sixth(
+            shapes.filter { it.dimension >= MangaTextRules.GLYPH_SHAPE_FLOOR * longestShape }.map { it.dimension }
+        )
+        if (base < MangaTextRules.GLYPH_BASE_FLOOR * longest) return sixth(all)
+        fun isLine(blob: MangaBlob): Boolean =
+            blob.aspect > MangaTextRules.GLYPH_LINE_ASPECT && blob.dimension > MangaTextRules.GLYPH_LINE_LENGTH * base
+        val lines = blobs.filter { isLine(it) }
+        val others = blobs.filter { !isLine(it) }
+        // A dash runs on from a glyph or a dot of its own line: centred on it
+        // across, at most a glyph from it along.
+        fun continuesText(line: MangaBlob): Boolean {
+            val vertical = line.height >= line.width
+            return others.any { blob ->
+                val gap = blob.gaps(line)
+                if (vertical) {
+                    abs(blob.centerX - line.centerX) <= MangaTextRules.GLYPH_LINE_OFFSET * base &&
+                        gap.second.toDouble() <= base
+                } else {
+                    abs(blob.centerY - line.centerY) <= MangaTextRules.GLYPH_LINE_OFFSET * base &&
+                        gap.first.toDouble() <= base
+                }
+            }
+        }
+        if (lines.isEmpty() || lines.size > MangaTextRules.GLYPH_LINE_MAXIMUM_COUNT ||
+            !lines.all { it.dimension <= MangaTextRules.GLYPH_LINE_MAXIMUM_LENGTH * base && continuesText(it) }
+        ) {
+            return sixth(all)
+        }
+        return sixth(others.map { it.dimension })
+    }
+
+    /**
+     * Whether a block is a white balloon holding one short line of text
+     * (2.9.0, as iOS `isShortBalloon`), where a reading of one letter and
+     * marks (あ…, え！？) is believed ([MangaTextPolicy.isShortUtterance]):
+     * found as a closed balloon (source enclosed, not on the inverted page,
+     * not page free text), with a glyph size, one line by [textLines], that
+     * line at most [MangaTextRules.SHORT_BALLOON_ACROSS] glyphs across and
+     * [MangaTextRules.SHORT_BALLOON_ALONG] along. A face or a drawing a white
+     * area holds is seldom one glyph-wide line.
+     */
+    fun isShortBalloon(analysis: MangaPageAnalysis, location: MangaTextLocation): Boolean {
+        if (location.source != MangaTextSource.ENCLOSED || location.isInverted || location.foundOnPage ||
+            location.layout.glyphSize < 1
+        ) {
+            return false
+        }
+        val lines = textLines(analysis, location)
+        val line = lines.singleOrNull() ?: return false
+        val size = location.layout.glyphSize
+        val vertical = location.layout.isVertical
+        val across = (if (vertical) line.rect.width else line.rect.height).toDouble()
+        val along = (if (vertical) line.rect.height else line.rect.width).toDouble()
+        return across <= MangaTextRules.SHORT_BALLOON_ACROSS * size && along <= MangaTextRules.SHORT_BALLOON_ALONG * size
+    }
+
+    /**
      * Glyph size, writing direction, and which blobs are furigana: small blobs
      * just outside a column (to its right) or a row (above it), while small
      * parts of real glyphs stay inside it.
@@ -1664,8 +1775,7 @@ object MangaTextLocator {
         val all = ids.map { Pair(it, analysis.inkBlobs[it]) }
         val sized = all.filter { it.second.area >= 4 }
         if (sized.isEmpty()) return MangaGlyphLayout()
-        val dimensions = sized.map { it.second.dimension }.sortedDescending()
-        val size = dimensions[min(dimensions.size - 1, dimensions.size / 6)]
+        val size = glyphSize(sized.map { it.second })
         val large = sized.filter { it.second.dimension >= 0.7 * size }
         val colGroups = clusterGroups(large.map { it.second.centerX }, gap = 0.6 * size)
         val rowGroups = clusterGroups(large.map { it.second.centerY }, gap = 0.6 * size)

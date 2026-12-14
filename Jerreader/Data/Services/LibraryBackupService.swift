@@ -91,6 +91,7 @@ struct LibraryBackupRestoreResult: Equatable, Sendable {
     let inheritedProfile: LibraryBackupProfile?
     /// What became of the comics' 改字, 误标 and directions (2.2.2); empty
     /// for a backup without them.
+    let screenshotFailures: Int
     let comicStates: ComicStateRestoreReport
 
     init(
@@ -98,12 +99,14 @@ struct LibraryBackupRestoreResult: Equatable, Sendable {
         restored: LibraryBackupSummary,
         didRestoreSettings: Bool,
         inheritedProfile: LibraryBackupProfile? = nil,
+        screenshotFailures: Int = 0,
         comicStates: ComicStateRestoreReport = ComicStateRestoreReport()
     ) {
         self.archive = archive
         self.restored = restored
         self.didRestoreSettings = didRestoreSettings
         self.inheritedProfile = inheritedProfile
+        self.screenshotFailures = screenshotFailures
         self.comicStates = comicStates
     }
 }
@@ -166,7 +169,11 @@ struct LibraryBackupService: @unchecked Sendable {
             throw LibraryBackupError.invalidSelection
         }
 
-        let payload = try Self.snapshot(context: context, options: options)
+        let payload = try Self.snapshot(
+            context: context,
+            options: options,
+            screenshotComics: screenshotComicStore()
+        )
         let directories = try directoriesOrThrow()
         let exportedDefaults = options.includes(.settings)
             ? Self.exportableDefaults(defaults: defaults)
@@ -221,6 +228,34 @@ struct LibraryBackupService: @unchecked Sendable {
         }
         guard !records.isEmpty else { return nil }
         return try? ComicStateBackup.encode(records, exportedAt: Date())
+    }
+
+    /// Where what 截图成册／拍照扫描 kept for each comic is read and written.
+    private func screenshotComicStore() -> ScreenshotComicStore {
+        if let rootDirectoryURL { return ScreenshotComicStore(rootDirectoryURL: rootDirectoryURL) }
+        return .shared
+    }
+
+    /// Puts the archive's kept records back beside the books they belong to,
+    /// found by fingerprint; a book that already has one here keeps its own.
+    @MainActor
+    private func restoreScreenshotComics(
+        _ kept: [BackupScreenshotComic]?,
+        context: ModelContext
+    ) -> Int {
+        guard let kept, !kept.isEmpty else { return 0 }
+        var failures = 0
+        var localByFingerprint: [String: UUID] = [:]
+        for book in (try? context.fetch(FetchDescriptor<BookRecord>())) ?? []
+        where book.isScreenshotComic && localByFingerprint[book.fileFingerprint] == nil {
+            localByFingerprint[book.fileFingerprint] = book.id
+        }
+        let store = screenshotComicStore()
+        for item in kept {
+            guard let id = localByFingerprint[item.fingerprint] else { failures += 1; continue }
+            if store.record(for: id) == nil && !store.save(item.record, for: id) { failures += 1 }
+        }
+        return failures
     }
 
     @MainActor
@@ -598,6 +633,8 @@ struct LibraryBackupService: @unchecked Sendable {
                 context: context
             )
 
+            let screenshotFailures = restoreScreenshotComics(records.screenshotComics, context: context)
+
             let didRestoreSettings = restoredDefaults != nil
             if let values = restoredDefaults {
                 Self.restoreDefaults(values, defaults: defaults)
@@ -630,6 +667,7 @@ struct LibraryBackupService: @unchecked Sendable {
                 restored: restored,
                 didRestoreSettings: didRestoreSettings,
                 inheritedProfile: inheritedProfile,
+                screenshotFailures: screenshotFailures,
                 comicStates: comicStates
             )
         } catch let error as LibraryBackupError {
@@ -798,6 +836,11 @@ struct LibraryBackupService: @unchecked Sendable {
             + records.favorites.count
             + records.words.count
             + (records.encounters ?? []).count
+            + (records.readSentences ?? []).count
+            + (records.learningItems ?? []).count
+            + (records.learningItemSources ?? []).count
+            + (records.quizQuestions ?? []).count
+            + (records.quizAnswers ?? []).count
         guard totalCount <= maximumRecordCount else {
             throw LibraryBackupError.archiveUnreadable
         }
@@ -836,7 +879,7 @@ struct LibraryBackupService: @unchecked Sendable {
         }
         if !scopes.contains(.learning),
            !records.favorites.isEmpty || !records.words.isEmpty || !(records.grammarNotes ?? []).isEmpty
-            || !(records.encounters ?? []).isEmpty
+            || !(records.encounters ?? []).isEmpty || !records.learningFoundation.isEmpty
         {
             throw LibraryBackupError.archiveUnreadable
         }

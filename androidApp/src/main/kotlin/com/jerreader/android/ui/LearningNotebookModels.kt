@@ -38,8 +38,25 @@ data class NotebookWordItem(
     val activityAt: Long,
     val haystack: String,
     /** When it was last met in each book, for the shelf's order. */
-    val bookActivity: Map<String, Long> = emptyMap()
+    val bookActivity: Map<String, Long> = emptyMap(),
+    /** 2.10.0: `N3` or `CET4` from the built-in lists (null: not on a list). */
+    val levelLabel: String? = null,
+    /** 2.10.0: the word came in through 整理 (an accepted AI suggestion). */
+    val fromAI: Boolean = false,
+    /** 2.10.0 R3: the word's 整理 item says 中日同形异义. */
+    val isHomograph: Boolean = false
 )
+
+/** 来源 filter of 词语 (2.10.0): collected by hand, put in by 整理, or only looked up. */
+enum class NotebookWordSource(val title: String) {
+    ALL("全部"),
+    FAVORITE("收藏"),
+    AI("AI 整理"),
+    LOOKED_UP("查过")
+}
+
+/** The level cycle of the filter menu: all, then Japanese levels, then English exams. */
+val NOTEBOOK_LEVEL_CYCLE: List<String?> = listOf(null, "N5", "N4", "N3", "N2", "N1", "CET4", "CET6", "考研", "IELTS", "TOEFL", "GRE")
 
 /** The menu on the right of 词语's status bar. */
 enum class NotebookWordMenuFilter(val title: String) {
@@ -54,7 +71,10 @@ data class NotebookWordQuery(
     /** One of the status bar's four; null is all (without 已忽略). */
     val status: VocabularyStatus? = null,
     val menu: NotebookWordMenuFilter = NotebookWordMenuFilter.NONE,
-    val search: String = ""
+    val search: String = "",
+    /** 2.10.0: `N3`, `CET4` ...; null = every level. */
+    val level: String? = null,
+    val source: NotebookWordSource = NotebookWordSource.ALL
 )
 
 object NotebookWordFilter {
@@ -76,6 +96,13 @@ object NotebookWordFilter {
                     item.isFavorite && item.status != VocabularyStatus.IGNORED &&
                         (query.status == null || item.status == query.status)
             }
+        }
+        if (query.level != null) result = result.filter { it.levelLabel == query.level }
+        result = when (query.source) {
+            NotebookWordSource.ALL -> result
+            NotebookWordSource.FAVORITE -> result.filter { it.isFavorite && !it.fromAI }
+            NotebookWordSource.AI -> result.filter { it.fromAI }
+            NotebookWordSource.LOOKED_UP -> result.filter { it.isInHistory }
         }
         if (term.isNotEmpty()) result = result.filter { it.haystack.contains(term, ignoreCase = true) }
         if (query.menu == NotebookWordMenuFilter.RECENT) {
@@ -212,7 +239,12 @@ fun buildNotebookData(
     encounters: List<WordEncounterEntity>,
     favorites: List<TranslationFavoriteEntity>,
     bookTitles: Map<String, String>,
-    now: Long
+    now: Long,
+    /** lookupKey → level label, and the lookup keys that came in through 整理 (both from the learning items; empty = none known). */
+    levels: Map<String, String> = emptyMap(),
+    aiKeys: Set<String> = emptySet(),
+    /** The lookup keys whose 整理 item says 中日同形异义 (2.10.0 R3). */
+    homographKeys: Set<String> = emptySet()
 ): NotebookData {
     val byKey = encounters.groupBy { it.lookupKey }
     val wordItems = ArrayList<NotebookWordItem>()
@@ -257,7 +289,10 @@ fun buildNotebookData(
             isDue = VocabularyStatusRules.isDue(state, now),
             activityAt = activity,
             haystack = haystack,
-            bookActivity = bookActivity
+            bookActivity = bookActivity,
+            levelLabel = levels[word.lookupKey],
+            fromAI = word.lookupKey in aiKeys,
+            isHomograph = word.lookupKey in homographKeys
         )
     }
     val sentenceItems = favorites.map { favorite ->

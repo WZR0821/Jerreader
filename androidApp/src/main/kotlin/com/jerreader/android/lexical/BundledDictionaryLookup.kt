@@ -19,7 +19,7 @@ import java.util.Locale
 // MARK: English (ECDICT 常用词)
 
 /** One row of `entries` in `en-zh-ecdict.sqlite`. */
-data class BundledEnglishRow(val id: Long, val word: String, val phonetic: String?, val senses: String)
+data class BundledEnglishRow(val id: Long, val word: String, val phonetic: String?, val senses: String, val tags: String? = null)
 
 /** The reads [BundledEnglishDictionary.lookup] needs from `en-zh-ecdict.sqlite`. */
 interface BundledEnglishRows {
@@ -113,7 +113,8 @@ object BundledEnglishDictionary {
             inflectionNote = first.note,
             usageNote = USAGE_NOTE,
             sentenceContext = sentenceContext,
-            providerIdentifier = PROVIDER_IDENTIFIER
+            providerIdentifier = PROVIDER_IDENTIFIER,
+            examTags = com.jerreader.shared.lexical.ExamTags.split(first.row.tags)
         )
     }
 }
@@ -276,7 +277,8 @@ object BundledJapaneseDictionary {
                     inflectionNote = inflectionNote(clean, candidate),
                     usageNote = USAGE_NOTE,
                     sentenceContext = sentenceContext,
-                    providerIdentifier = PROVIDER_IDENTIFIER
+                    providerIdentifier = PROVIDER_IDENTIFIER,
+                    entryId = row.id
                 )
             }
         }

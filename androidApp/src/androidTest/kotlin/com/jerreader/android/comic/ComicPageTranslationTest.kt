@@ -1,5 +1,6 @@
 package com.jerreader.android.comic
 
+import com.jerreader.android.ui.interfaceDensity
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -66,6 +67,56 @@ class ComicPageTranslationTest {
         get() = (context.applicationContext as JerreaderApplication).graph
 
     @Test
+    fun dragFromBoxButtonKeepsTheSelectedRectangleForTyping() = runBlocking {
+        val original = graph.appSettings.preferences.value
+        val source = File(context.cacheDir, "comic-manual-${UUID.randomUUID()}.cbz")
+        createCbz(source)
+        val book = graph.importService.importPublication(Uri.fromFile(source)).book
+        try {
+            graph.appSettings.updateLayoutMode(ReaderLayoutMode.STANDARD)
+            val intent = Intent(context, ComicReaderActivity::class.java)
+                .putExtra(ComicReaderActivity.EXTRA_BOOK_ID, book.id)
+            ActivityScenario.launch<ComicReaderActivity>(intent).use { scenario ->
+                val session = waitForSession(scenario)
+                val page = waitForNode("first page") { it.says("第 1 页") }
+                val bounds = android.graphics.Rect().also { page.getBoundsInScreen(it) }
+                click("框选识字")
+                waitForNode("drag hint") { it.says("拖出一个框，只框住要翻的字。") }
+                click("取消")
+                waitFor("cancel", 50) { onMain { true.takeIf { !session.boxSelectionMode } } }
+                click("框选识字")
+                val scale = minOf(bounds.width() / 900f, bounds.height() / 1300f)
+                val down = SystemClock.uptimeMillis()
+                // Draw on the blank part below the balloon, from right to left.
+                fun pointer(action: Int, fraction: Float) {
+                    val x = bounds.exactCenterX() + scale * 900f * (0.24f - 0.44f * fraction)
+                    val y = bounds.exactCenterY() + scale * 1300f * (0.08f + 0.1f * fraction)
+                    val event = android.view.MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0)
+                    try { instrumentation.sendPointerSync(event) } finally { event.recycle() }
+                }
+                pointer(android.view.MotionEvent.ACTION_DOWN, 0f)
+                delay(45)
+                pointer(android.view.MotionEvent.ACTION_MOVE, 0.5f)
+                delay(45)
+                pointer(android.view.MotionEvent.ACTION_UP, 1f)
+                val missed = waitFor("manual entry for the original box", 180) { onMain { session.noticeTypingTarget } }
+                assertEquals(0, missed.page)
+                val r = missed.bounds
+                assertEquals(0.30, r.x, 0.005)
+                assertEquals(0.58, r.y, 0.005)
+                assertEquals(0.44, r.width, 0.005)
+                assertEquals(0.10, r.height, 0.005)
+                waitForNode("manual typing") { it.says("手输") }
+                captureReader("comic-manual-box__android")
+            }
+        } finally {
+            graph.appSettings.updateLayoutMode(original.layoutMode)
+            graph.bookService.delete(book.id)
+            source.delete()
+        }
+    }
+
+    @Test
     fun aPageTranslatedOnceSwitchesToItsPictureAndBackAndOpensACard() = runBlocking {
         val originalInterface = graph.appSettings.preferences.value
         val originalService = graph.pageTranslationService
@@ -94,6 +145,9 @@ class ComicPageTranslationTest {
                     }
                 }
                 val translation = session.pageTranslation
+                // A2 丁: the key page is the picture as it opens, 原图 with no translation yet and so no
+                // 原图／译文 switch (iOS's reader-comic is that state); the translated page is shot below.
+                captureReader("reader-comic__default__android")
 
                 // 1. 整页翻译 asks first; nothing is sent while it does.
                 click("整页翻译")
@@ -101,6 +155,7 @@ class ComicPageTranslationTest {
                 waitForNode("只翻这一页") { it.says("只翻这一页") }
                 waitForNode("本次阅读一直开着") { it.says("本次阅读一直开着") }
                 assertEquals("nothing is sent before 只翻这一页", 0, service.calls)
+                captureReader("android-comic-page-translation-sheet")
 
                 // 2. 只翻这一页: the page is read and its balloon drawn translated.
                 click("只翻这一页")
@@ -146,6 +201,18 @@ class ComicPageTranslationTest {
                 assertEquals(MockPageTranslationService.IDENTIFIER, success.result.providerIdentifier)
                 assertFalse(success.isStreaming)
                 assertEquals("the card asks the page service nothing", 1, service.calls)
+                // 2.10.0 (R1-窗口-2): the card is placed by the book window's ReaderWindowPlacement, as iOS places a
+                // comic's card: 18 dp clear of the block, on the side with room, 16 dp from the screen's edges.
+                val frame = waitFor("the card's placement", attempts = 100) { onMain { session.cardFrameForTesting } }
+                val anchor = checkNotNull(onMain { session.cardAnchorForTesting }) { "the card was placed with no block" }
+                val density = context.interfaceDensity
+                val gapDp = (if (frame.bottom <= anchor.top) anchor.top - frame.bottom
+                    else if (frame.top >= anchor.bottom) frame.top - anchor.bottom
+                    else fail("the card covers the block: card=$frame block=$anchor")) / density
+                assertTrue("the card's gap to the block is 18 dp, was $gapDp", kotlin.math.abs(gapDp - 18f) <= 1.5f)
+                assertTrue("16 dp from the screen's edges: $frame",
+                    frame.left >= 16f * density - 1f && frame.right <= context.resources.displayMetrics.widthPixels - 16f * density + 1f)
+                assertTrue("the card is at most 320 dp wide, was ${frame.width() / density}", frame.width() <= 320f * density + 1f)
                 captureReader("android-comic-page-translation-card")
             }
 
@@ -272,11 +339,66 @@ class ComicPageTranslationTest {
     // MARK: The comic
 
     /** One page with one plain English balloon; the ComicInfo title makes every file a new book. */
-    private fun createCbz(file: File) {
+    @Test
+    fun cancelPaperTurnThenAdvanceAndGoBackOnePage() = runBlocking<Unit> {
+        val prefs = context.getSharedPreferences("reader.surface", 0)
+        val before = prefs.getInt("turnEffect", 1)
+        val originalLayout = graph.appSettings.preferences.value.layoutMode
+        val source = File(context.cacheDir, "turn-" + UUID.randomUUID() + ".cbz")
+        createCbz(source, 3)
+        val book = graph.importService.importPublication(Uri.fromFile(source)).book
+        try {
+            prefs.edit().putInt("turnEffect", 2).apply()
+            graph.appSettings.updateLayoutMode(ReaderLayoutMode.STANDARD)
+            val intent = Intent(context, ComicReaderActivity::class.java).putExtra(ComicReaderActivity.EXTRA_BOOK_ID, book.id)
+            ActivityScenario.launch<ComicReaderActivity>(intent).use { scenario ->
+                val session = waitForSession(scenario)
+                val page = waitForNode("first page") { it.says("第 1 页") }
+                val bounds = android.graphics.Rect().also { page.getBoundsInScreen(it) }
+                val down = SystemClock.uptimeMillis()
+                fun touch(action: Int, x: Float) {
+                    val event = android.view.MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
+                        bounds.left + x * bounds.width(), bounds.exactCenterY(), 0)
+                    try { instrumentation.sendPointerSync(event) } finally { event.recycle() }
+                }
+                touch(android.view.MotionEvent.ACTION_DOWN, .75f)
+                for (i in 1..8) {
+                    delay(27)
+                    touch(android.view.MotionEvent.ACTION_MOVE, .75f - i * .02f)
+                }
+                for (i in 7 downTo 0) {
+                    delay(27)
+                    touch(android.view.MotionEvent.ACTION_MOVE, .75f - i * .02f)
+                }
+                delay(120)
+                touch(android.view.MotionEvent.ACTION_UP, .75f)
+                delay(950)
+                assertEquals(0, onMain { session.currentPage })
+                captureReader("comic-curl-cancel__android")
+                for ((target, action) in listOf(1 to "下一页", 2 to "下一页", 1 to "上一页", 0 to "上一页")) {
+                    click(action)
+                    waitFor("turn to $target", 110) {
+                        onMain { true.takeIf { session.pageRequest == null && session.currentPage == target } }
+                    }
+                    delay(350)
+                    assertEquals(target, onMain { session.currentPage })
+                }
+            }
+        } finally {
+            prefs.edit().putInt("turnEffect", before).apply()
+            graph.appSettings.updateLayoutMode(originalLayout)
+            graph.bookService.delete(book.id)
+            source.delete()
+        }
+    }
+
+    private fun createCbz(file: File, count: Int = 1) {
         ZipOutputStream(file.outputStream()).use { zip ->
-            zip.putNextEntry(ZipEntry("page_01.png"))
-            zip.write(balloonPage())
-            zip.closeEntry()
+            for (index in 1..count) {
+                zip.putNextEntry(ZipEntry("page_0$index.png"))
+                zip.write(balloonPage())
+                zip.closeEntry()
+            }
             zip.putNextEntry(ZipEntry("ComicInfo.xml"))
             zip.write(
                 """
@@ -373,6 +495,7 @@ class ComicPageTranslationTest {
         var node: AccessibilityNodeInfo? = waitForNode(label) { it.says(label) }
         while (node != null && !node.isClickable) node = node.parent
         check(node?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) { "Could not tap $label" }
+        com.jerreader.android.test.recordControl(instrumentation, label)
         delay(300)
     }
 

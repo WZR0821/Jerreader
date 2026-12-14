@@ -6,6 +6,7 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
+import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
 import com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.jerreader.shared.manga.MangaCellShape
@@ -14,6 +15,7 @@ import com.jerreader.shared.manga.MangaGrayImage
 import com.jerreader.shared.manga.MangaLocateOutcome
 import com.jerreader.shared.manga.MangaPageAnalysis
 import com.jerreader.shared.manga.MangaPageEraser
+import com.jerreader.shared.manga.MangaLanguageJudgement
 import com.jerreader.shared.manga.MangaPixelRect
 import com.jerreader.shared.manga.MangaTextCrops
 import com.jerreader.shared.manga.MangaTextLanguage
@@ -72,8 +74,37 @@ data class MangaReadBlock(
      */
     val furigana: List<ComicUnitRect> = emptyList(),
     /** One glyph of the text as a share of the page's width; 0 when unknown. */
-    val glyphSize: Double = 0.0
+    val glyphSize: Double = 0.0,
+    /**
+     * A white balloon holding one short line (2.9.0,
+     * [MangaTextLocator.isShortBalloon]), where 整页翻译 believes a reading
+     * of one letter and marks (あ…, [MangaTextPolicy.isPlausiblePageText]).
+     */
+    val isShortBalloon: Boolean = false,
+    /**
+     * How [language] was decided (2.9.0): [MangaLanguageJudgement.SCRIPT]
+     * when it is the other CJK language than the book's (a balloon in a
+     * Japanese or untagged book that read again in Chinese is clearly Chinese
+     * is CHINESE; kana in a Chinese book are JAPANESE; a reader's correction
+     * by its script). [MangaLanguageJudgement.LIKELY_CHINESE] never occurs
+     * here: it is for the second engine iOS reads taps with.
+     */
+    val languageJudgement: MangaLanguageJudgement = MangaLanguageJudgement.BOOK
 ) {
+    /**
+     * The language the block was judged to be in ([language]), for the
+     * card's 已是中文 and for 整页翻译 leaving such blocks as they are (2.9.0).
+     */
+    val resolvedLanguage: MangaTextLanguage get() = language
+
+    /**
+     * What 整页翻译 believes of this reading (2.9.0,
+     * [MangaTextPolicy.isPlausiblePageTextForTag] in its own language, short
+     * balloons included).
+     */
+    val isPlausiblePageText: Boolean
+        get() = MangaTextPolicy.isPlausiblePageTextForTag(text, language.pageTextTag, isShortBalloon)
+
     /** What the page highlights: the text's own lines, or its glyph box. */
     val highlightRects: List<ComicUnitRect>
         get() = lines.ifEmpty { listOf(textBounds) }
@@ -89,6 +120,14 @@ data class MangaReadBlock(
             return ComicUnitRect(minX, minY, maxX - minX, maxY - minY)
         }
 }
+
+/** The tag [MangaTextPolicy.isPlausiblePageTextForTag] judges a reading by (2.6.0, iOS `pageTextTag`). */
+internal val MangaTextLanguage.pageTextTag: String
+    get() = when (this) {
+        MangaTextLanguage.JAPANESE -> "ja"
+        MangaTextLanguage.ENGLISH -> "en"
+        MangaTextLanguage.CHINESE -> "zh"
+    }
 
 /**
  * What a long press can select in a block (2.2.3 §7, as iOS
@@ -164,7 +203,9 @@ class MangaPageTextReader(bookLanguage: String?) {
         val language: MangaTextLanguage,
         /** [MangaTextPolicy.completeness] of the reading against its block. */
         val completeness: Double = 1.0,
-        val isPartial: Boolean = false
+        val isPartial: Boolean = false,
+        /** 2.9.0: how [language] was decided. */
+        val judgement: MangaLanguageJudgement = MangaLanguageJudgement.BOOK
     )
 
     /**
@@ -213,11 +254,21 @@ class MangaPageTextReader(bookLanguage: String?) {
         Language.CHINESE -> MangaTextLanguage.CHINESE
         Language.ENGLISH -> MangaTextLanguage.ENGLISH
     }
-    // Japanese reads kanji too, so Chinese comics use it as well.
-    private val recognizer: TextRecognizer = if (language == Language.ENGLISH) {
-        TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-    } else {
-        TextRecognition.getClient(JapaneseTextRecognizerOptions.Builder().build())
+    private val recognizer: TextRecognizer = when (language) {
+        Language.ENGLISH -> TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        Language.CHINESE -> TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
+        Language.JAPANESE -> TextRecognition.getClient(JapaneseTextRecognizerOptions.Builder().build())
+    }
+    /**
+     * The Chinese model, made when a reading first needs it (2.9.0): a block
+     * of a Japanese or untagged book that the Japanese model read as kanji and
+     * few kana is read again with it. The dependency is already in the app.
+     */
+    private var chineseModel: TextRecognizer? = null
+
+    private fun chineseRecognizer(): TextRecognizer = synchronized(this) {
+        chineseModel ?: TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
+            .also { chineseModel = it }
     }
     private val shiftJIS = Charset.forName("Shift_JIS")
     private val pages = mutableMapOf<Int, PageState>()
@@ -412,8 +463,9 @@ class MangaPageTextReader(bookLanguage: String?) {
     /** The ink inside a dragged rectangle as geometry finds it, nothing read. */
     suspend fun locatedBlock(page: Int, rect: ComicUnitRect): MangaReadBlock? {
         val state = synchronized(stateLock) { pages[page] } ?: return null
-        val target = manualTarget(state, rect) ?: return null
-        return block("", isSoundEffect = false, language = rulesLanguage, target = target)
+        val box = rect.clippedToPage() ?: return null
+        val target = manualTarget(state, box) ?: return null
+        return block("", isSoundEffect = false, language = rulesLanguage, target = target).inside(box)
     }
 
     /** What is under a tap at a unit point of the page. */
@@ -450,7 +502,9 @@ class MangaPageTextReader(bookLanguage: String?) {
                     bounds = unitRect(rect, analysis),
                     textBounds = unitRect(rect, analysis),
                     isVertical = readLanguage.supportsVerticalText,
-                    language = readLanguage
+                    language = readLanguage,
+                    // 2.9.0: no reading again in Chinese in a dark window; kana in a Chinese book only.
+                    languageJudgement = judgementOf(raw)
                 )
                 remember(state, block)
                 MangaReadOutcome.Found(block)
@@ -458,12 +512,17 @@ class MangaPageTextReader(bookLanguage: String?) {
         }
     }
 
-    private fun manualPixelRect(rect: ComicUnitRect, analysis: MangaPageAnalysis) = MangaPixelRect(
-        (rect.x * analysis.width).toInt(),
-        (rect.y * analysis.height).toInt(),
-        ((rect.x + rect.width) * analysis.width).toInt(),
-        ((rect.y + rect.height) * analysis.height).toInt()
-    )
+    private fun manualPixelRect(rect: ComicUnitRect, analysis: MangaPageAnalysis) =
+        rect.manualPixels(analysis.width, analysis.height)
+
+    private fun MangaReadBlock.inside(box: ComicUnitRect): MangaReadBlock {
+        fun fits(r: ComicUnitRect) = box.contains(r.x, r.y) && box.contains(r.x + r.width, r.y + r.height)
+        return copy(
+            isManual = true, isEnclosed = false, bounds = box,
+            textBounds = textBounds.intersected(box) ?: box,
+            lines = lines.filter(::fits), furigana = furigana.filter(::fits)
+        )
+    }
 
     /** The ink inside a dragged rectangle, located. */
     private suspend fun manualTarget(state: PageState, rect: ComicUnitRect): LocatedTarget? {
@@ -497,12 +556,77 @@ class MangaPageTextReader(bookLanguage: String?) {
         return LocatedTarget(location, target, null)
     }
 
-    /** The ink inside a rectangle the reader dragged. */
-    suspend fun read(page: Int, rect: ComicUnitRect): MangaReadOutcome {
+    /**
+     * The ink inside a rectangle the reader dragged. With [judgesLanguage]
+     * false (a card's 语言 row picked the source language) the block is read
+     * in the book's language and not read again in Chinese (2.9.0).
+     */
+    suspend fun read(
+        page: Int, rect: ComicUnitRect, judgesLanguage: Boolean = true, original: Bitmap? = null
+    ): MangaReadOutcome {
         val state = synchronized(stateLock) { pages[page] } ?: return MangaReadOutcome.Nothing
-        val target = manualTarget(state, rect)
-            ?: return MangaReadOutcome.Unreadable(unitRect(manualPixelRect(rect, state.analysis), state.analysis))
-        return read(target, page, state)
+        val box = rect.clippedToPage() ?: return MangaReadOutcome.Nothing
+        val target = manualTarget(state, box)
+        if (target != null) {
+            // Pixel intervals are inclusive. The locator can expand outside the
+            // finger rectangle to join neighbouring lines, which we must exclude.
+            val ink = offsetRect(target.location.textBounds, target.offsetX, target.offsetY)
+            val selected = manualPixelRect(box, state.analysis)
+            if (ink.minX >= selected.minX && ink.maxX <= selected.maxX &&
+                ink.minY >= selected.minY && ink.maxY <= selected.maxY
+            ) {
+                val result = read(target, page, state, judgesLanguage)
+                if (!currentCoroutineContext().isActive) return MangaReadOutcome.Nothing
+                if (result is MangaReadOutcome.Found) return MangaReadOutcome.Found(result.block.inside(box))
+            }
+        }
+        // Manual boxes may contain a single glyph or no automatically located text.
+        val gray = withContext(Dispatchers.Default) {
+            if (original != null) {
+                val p = box.manualPixels(original.width, original.height)
+                val tile = Bitmap.createBitmap(original, p.minX, p.minY, p.width, p.height)
+                try {
+                    grayImage(tile, 1600)
+                } finally {
+                    if (tile !== original) tile.recycle()
+                }
+            } else {
+                val source = state.analysis.image
+                val p = manualPixelRect(box, state.analysis)
+                val pixels = ByteArray(p.width * p.height)
+                for (row in 0 until p.height) {
+                    val i = (p.minY + row) * source.width + p.minX
+                    source.pixels.copyInto(pixels, row * p.width, i, i + p.width)
+                }
+                MangaGrayImage(p.width, p.height, pixels)
+            }
+        }
+        val vertical = rulesLanguage.supportsVerticalText && gray.height > gray.width
+        val input = if (rulesLanguage.supportsVerticalText) withContext(Dispatchers.Default) {
+            gray.fadedCaption() ?: gray
+        } else gray
+        val longest = maxOf(input.width, input.height).toDouble()
+        val dark = withContext(Dispatchers.Default) {
+            input.meanValue(MangaPixelRect(0, 0, input.width - 1, input.height - 1)) < MangaTextRules.DARK_MEAN
+        }
+        for (attempt in 0..1) {
+            if (!currentCoroutineContext().isActive) return MangaReadOutcome.Nothing
+            val factor = minOf(2000 / longest, if (attempt == 0) (640 / longest).coerceIn(1.0, 4.0) else 2.5)
+            val tile = if (dark == (attempt == 0)) withContext(Dispatchers.Default) { input.inverted() } else input
+            val raw = recognize(tile, factor, verticalHint = vertical).orEmpty()
+            val resolved = if (judgesLanguage) languageOf(raw) else rulesLanguage
+            val text = cleaned(raw, resolved, vertical, emptyList())
+            if (text.isBlank()) continue
+            return MangaReadOutcome.Found(
+                MangaReadBlock(
+                    text = text, isManual = true, isEnclosed = false, isSoundEffect = false,
+                    bounds = box, textBounds = box, isVertical = vertical, language = resolved,
+                    isPartial = !plausible(text, freeText = true, textLanguage = resolved),
+                    languageJudgement = if (judgesLanguage) judgementOf(raw) else MangaLanguageJudgement.BOOK
+                )
+            )
+        }
+        return MangaReadOutcome.Unreadable(box)
     }
 
     // MARK: A tap before the page is analysed (2.2.3 §4, as iOS)
@@ -726,7 +850,9 @@ class MangaPageTextReader(bookLanguage: String?) {
                 if (BuildConfig.DEBUG) {
                     Log.d(LOG_TAG, "page $page selection ${if (restacks) "restacked" else "glyphs"}: raw «$raw» → «$text»")
                 }
-                if (plausible(text, freeText = true, textLanguage = readLanguage)) found = Reading(text, readLanguage)
+                if (plausible(text, freeText = true, textLanguage = readLanguage)) {
+                    found = Reading(text, readLanguage, judgement = judgementOf(raw))
+                }
             }
             if (!currentCoroutineContext().isActive) return MangaReadOutcome.Nothing
             store(found, key, page, state)
@@ -751,7 +877,8 @@ class MangaPageTextReader(bookLanguage: String?) {
                 language = reading.language,
                 lines = chosen.map { unitRect(offsetRect(it.rect, target.offsetX, target.offsetY), analysis) },
                 furigana = furigana,
-                glyphSize = location.layout.glyphSize / maxOf(analysis.pageWidth, 1)
+                glyphSize = location.layout.glyphSize / maxOf(analysis.pageWidth, 1),
+                languageJudgement = reading.judgement
             )
         )
     }
@@ -962,21 +1089,75 @@ class MangaPageTextReader(bookLanguage: String?) {
         return MangaTextPolicy.context(position, texts)
     }
 
+    /**
+     * The reader's own text for a block (原文修订): judged in the language its
+     * script points to ([typedLanguageOf], 2.9.0), a reader's meaning being
+     * what the text says.
+     */
     fun correct(page: Int, block: MangaReadBlock, text: String) {
-        val corrected = languageOf(text)
+        val typed = typedScript(text)
+        val corrected = typed ?: bookLanguageOf(text)
         synchronized(stateLock) {
             val blocks = pages[page]?.blocks ?: return
             val index = blocks.indexOfFirst { it.bounds.matches(block.bounds) }
-            if (index >= 0) blocks[index] = blocks[index].copy(text = text, isSoundEffect = false, language = corrected)
+            if (index >= 0) {
+                blocks[index] = blocks[index].copy(
+                    text = text,
+                    isSoundEffect = false,
+                    language = corrected,
+                    languageJudgement = if (typed == null) MangaLanguageJudgement.BOOK else MangaLanguageJudgement.SCRIPT
+                )
+            }
         }
     }
 
     /**
-     * The language a reading is tidied, judged and translated in: the book's
-     * when it has a language tag, otherwise what the text itself looks like.
+     * The language a recogniser's transcript is tidied, judged and translated
+     * in: the book's when it has a language tag, otherwise what the text
+     * itself looks like; except that kana in a Chinese book are Japanese
+     * ([kanaInChineseBook], 2.9.0). Chinese in a Japanese or untagged book is
+     * not taken from a transcript alone (the model reads 単 as 单, and a face
+     * as 台吧): only from a reading again in Chinese that is clearly Chinese
+     * ([MangaLanguageRereader]).
      */
-    fun languageOf(text: String): MangaTextLanguage =
+    fun languageOf(text: String): MangaTextLanguage = kanaInChineseBook(text) ?: bookLanguageOf(text)
+
+    /**
+     * The language a reader's typed text is in (2.9.0): the one its script
+     * points to ([typedScript]), else [languageOf].
+     */
+    fun typedLanguageOf(text: String): MangaTextLanguage = typedScript(text) ?: bookLanguageOf(text)
+
+    /** The book's language, or for an untagged book what the text looks like (as before 2.9.0). */
+    private fun bookLanguageOf(text: String): MangaTextLanguage =
         if (bookLanguageTag != null) rulesLanguage else MangaTextLanguage.resolved(bookLanguageTag, text)
+
+    /** How [languageOf] decided (2.9.0). */
+    private fun judgementOf(text: String): MangaLanguageJudgement =
+        if (kanaInChineseBook(text) == null) MangaLanguageJudgement.BOOK else MangaLanguageJudgement.SCRIPT
+
+    /**
+     * Japanese for a transcript of a Chinese book whose kana lead
+     * ([MangaTextPolicy.scriptLanguage], 2.9.0); null otherwise. Android has
+     * one model for Japanese and Chinese books (the Japanese one reads kanji
+     * too), so no second reading is made for it, unlike iOS.
+     */
+    private fun kanaInChineseBook(text: String): MangaTextLanguage? =
+        if (rulesLanguage == MangaTextLanguage.CHINESE &&
+            MangaTextPolicy.scriptLanguage(text) == MangaTextLanguage.JAPANESE
+        ) MangaTextLanguage.JAPANESE else null
+
+    /**
+     * The other CJK language than the book's that text the reader typed
+     * points to (2.9.0): Chinese in a Japanese or untagged book (no kana, a
+     * simplified-only character), Japanese in a Chinese one; null when it is
+     * the book's own or the book is English.
+     */
+    private fun typedScript(text: String): MangaTextLanguage? {
+        if (rulesLanguage == MangaTextLanguage.ENGLISH) return null
+        val script = MangaTextPolicy.scriptLanguage(text) ?: return null
+        return script.takeIf { it != rulesLanguage }
+    }
 
     fun forget(page: Int, bounds: ComicUnitRect) {
         synchronized(stateLock) {
@@ -993,6 +1174,7 @@ class MangaPageTextReader(bookLanguage: String?) {
     fun close() {
         analysisScope.cancel()
         recognizer.close()
+        synchronized(this) { chineseModel?.close() }
     }
 
     // MARK: One located block
@@ -1001,11 +1183,17 @@ class MangaPageTextReader(bookLanguage: String?) {
         /** What the crop is, for the log (2.5.0): restacked, balloon, window, glyphs, box, wide box. */
         val name: String,
         val verticalHint: Boolean,
+        val preserveColumns: Boolean = false,
         val build: () -> Pair<MangaGrayImage, Double>?
     )
 
     /** [state] is null for a page not analysed yet (a [quickRead]); what is read is then held for it. */
-    private suspend fun read(target: LocatedTarget, page: Int, state: PageState?): MangaReadOutcome {
+    private suspend fun read(
+        target: LocatedTarget,
+        page: Int,
+        state: PageState?,
+        judgesLanguage: Boolean = true
+    ): MangaReadOutcome {
         val location = target.location
         val analysis = target.analysis
         val pageBounds = offsetRect(location.bounds, target.offsetX, target.offsetY)
@@ -1031,9 +1219,17 @@ class MangaPageTextReader(bookLanguage: String?) {
         var bestTry = "none"
         var considered = 0
         val started = System.nanoTime()
-        fun consider(raw: String, name: String): Boolean {
+        // 2.9.0: `forced` is the language a reading again was made in (judged
+        // in it), `judged` how that language was decided.
+        fun consider(
+            raw: String,
+            name: String,
+            forced: MangaTextLanguage? = null,
+            judged: MangaLanguageJudgement? = null
+        ): Boolean {
             considered += 1
-            val readLanguage = languageOf(raw)
+            val readLanguage = forced ?: languageOf(raw)
+            val readJudgement = judged ?: judgementOf(raw)
             val text = cleaned(raw, readLanguage, vertical = location.layout.isVertical, shapes = shapes)
             // 2.5.0: which crop, what the recogniser returned and what was
             // made of it, so a misreading can be traced to its source.
@@ -1050,14 +1246,30 @@ class MangaPageTextReader(bookLanguage: String?) {
             ) {
                 return current.completeness >= MangaTextPolicy.PARTIAL_READING
             }
-            best = Reading(text, readLanguage, completeness)
+            best = Reading(text, readLanguage, completeness, judgement = readJudgement)
             bestTry = "$considered $name"
             return completeness >= MangaTextPolicy.PARTIAL_READING
         }
+        // 2.9.0: a block is read again in Chinese once at most; the short
+        // balloon test (a text-lines pass) is made only when it is needed.
+        val rereader = MangaLanguageRereader(
+            book = rulesLanguage,
+            enabled = judgesLanguage,
+            isShortBalloon = { MangaTextLocator.isShortBalloon(analysis, location) }
+        )
         for (attempt in attempts(location, analysis, target.tap)) {
             if (!currentCoroutineContext().isActive) return MangaReadOutcome.Nothing
             val (crop, factor) = withContext(Dispatchers.Default) { attempt.build() } ?: continue
-            val raw = recognize(crop, factor, verticalHint = attempt.verticalHint).orEmpty()
+            val raw = recognize(crop, factor, verticalHint = attempt.verticalHint,
+                preserveColumns = attempt.preserveColumns).orEmpty()
+            val again = rereader.rereading(raw) {
+                recognize(crop, factor, verticalHint = attempt.verticalHint, engine = chineseRecognizer())
+            }
+            if (again != null &&
+                consider(again.text, attempt.name + " as zh", forced = again.language, judged = again.judgement)
+            ) {
+                break
+            }
             if (consider(raw, attempt.name)) break
         }
         // 2.6.0: the page scan (no tap, not a dragged box) reads many blocks;
@@ -1141,7 +1353,7 @@ class MangaPageTextReader(bookLanguage: String?) {
             isSoundEffect = isSoundEffect,
             language = reading.language,
             target = target
-        ).copy(isPartial = reading.isPartial)
+        ).copy(isPartial = reading.isPartial, languageJudgement = reading.judgement)
         synchronized(stateLock) {
             val blocks = state?.blocks ?: earlyBlocks.getOrPut(page) { mutableListOf() }
             if (remembers || blocks.none { it.bounds == block.bounds }) {
@@ -1179,7 +1391,8 @@ class MangaPageTextReader(bookLanguage: String?) {
             language = language,
             lines = lines,
             furigana = furigana,
-            glyphSize = location.layout.glyphSize / maxOf(analysis.pageWidth, 1)
+            glyphSize = location.layout.glyphSize / maxOf(analysis.pageWidth, 1),
+            isShortBalloon = MangaTextLocator.isShortBalloon(analysis, location)
         )
     }
 
@@ -1212,8 +1425,21 @@ class MangaPageTextReader(bookLanguage: String?) {
             CropAttempt(name, verticalHint) { make()?.let { it to factor } }
         val verticalCjk = rulesLanguage.supportsVerticalText && layout.isVertical
         val crops = mutableListOf<CropAttempt>()
-        // Re-stacked horizontal strip is tried first for vertical CJK; native
-        // enclosed vertical crop follows with right-to-left column sorting.
+        // Faded strokes can split one glyph or join neighbouring columns in
+        // the component map. For interactive reads only, preserve the columns
+        // and let the native recognizer see the continuous-tone original first.
+        if (verticalCjk && (tap != null || location.source == MangaTextSource.MANUAL) &&
+            analysis.paperWhite in MangaTextRules.PAPER_WHITE_AUTO_MIN until MangaTextRules.PAPER_WHITE_AUTO_THRESHOLD
+        ) {
+            crops += CropAttempt("faded columns", true, preserveColumns = true) {
+                val rect = if (location.source == MangaTextSource.MANUAL) location.bounds else location.textBounds
+                if (rect.width.toLong() * rect.height > MAX_CAPTION_PIXELS) null
+                else MangaTextCrops.box(analysis.image, rect, 0)?.fadedCaption()?.let {
+                    it to minOf(2000.0 / maxOf(it.width, it.height), factor.coerceIn(1.5, 3.5))
+                }
+            }
+        }
+        // Re-stack vertical CJK when the native pass is not available or inconclusive.
         if (verticalCjk) crops += prepared("restacked", false) { MangaTextCrops.restackedVertical(analysis, location) }
         when (location.source) {
             MangaTextSource.ENCLOSED -> {
@@ -1236,7 +1462,11 @@ class MangaPageTextReader(bookLanguage: String?) {
                 crops += prepared("box", verticalCjk) {
                     MangaTextCrops.box(analysis, textBounds, maxOf((layout.glyphSize * 0.8).toInt(), 24))
                 }
-                crops += prepared("wide box", verticalCjk) { MangaTextCrops.box(analysis, textBounds.expanded(size), 0) }
+                if (location.source != MangaTextSource.MANUAL) {
+                    crops += prepared("wide box", verticalCjk) {
+                        MangaTextCrops.box(analysis, textBounds.expanded(size), 0)
+                    }
+                }
             }
         }
         return crops
@@ -1284,11 +1514,17 @@ class MangaPageTextReader(bookLanguage: String?) {
 
     // MARK: Pixels and ML Kit
 
-    private suspend fun recognize(gray: MangaGrayImage, factor: Double, verticalHint: Boolean): String? {
+    private suspend fun recognize(
+        gray: MangaGrayImage,
+        factor: Double,
+        verticalHint: Boolean,
+        engine: TextRecognizer = recognizer,
+        preserveColumns: Boolean = false
+    ): String? {
         val bitmap = withContext(Dispatchers.Default) { bitmap(gray, factor) }
         return suspendCancellableCoroutine { continuation ->
             val task = try {
-                recognizer.process(InputImage.fromBitmap(bitmap, 0))
+                engine.process(InputImage.fromBitmap(bitmap, 0))
             } catch (error: Throwable) {
                 bitmap.recycle()
                 if (continuation.isActive) continuation.resume(null)
@@ -1298,7 +1534,8 @@ class MangaPageTextReader(bookLanguage: String?) {
                 .addOnSuccessListener { result ->
                     val lines = orderRecognizedLines(
                         result.textBlocks.flatMap { it.lines },
-                        verticalHint = verticalHint
+                        verticalHint = verticalHint,
+                        preserveColumns = preserveColumns
                     )
                     if (continuation.isActive) continuation.resume(lines)
                 }
@@ -1313,14 +1550,16 @@ class MangaPageTextReader(bookLanguage: String?) {
         }
     }
 
-    private fun orderRecognizedLines(lines: List<Text.Line>, verticalHint: Boolean): String {
+    private fun orderRecognizedLines(
+        lines: List<Text.Line>, verticalHint: Boolean, preserveColumns: Boolean
+    ): String {
         if (lines.isEmpty()) return ""
         val boxes = lines.mapNotNull { line -> line.boundingBox?.let { line to it } }
         if (boxes.size != lines.size) {
             return lines.joinToString("\n") { it.text }
         }
         val verticalLines = boxes.count { (_, box) -> box.height() > box.width() * 1.2 }
-        if (verticalHint && verticalLines * 2 >= boxes.size) {
+        if (verticalHint && (preserveColumns || verticalLines * 2 >= boxes.size)) {
             val widths = boxes.map { it.second.width() }.sorted()
             val medianWidth = widths[widths.size / 2].toDouble()
             val columnTolerance = maxOf(medianWidth * 0.65, 12.0)
@@ -1329,7 +1568,11 @@ class MangaPageTextReader(bookLanguage: String?) {
                 val cx = item.second.centerX().toDouble()
                 val match = columns.firstOrNull { col ->
                     val meanX = col.map { it.second.centerX().toDouble() }.average()
-                    abs(cx - meanX) <= columnTolerance
+                    // Two tall runs covering the same rows are neighbouring
+                    // columns, even if their wide bounding rectangles touch.
+                    abs(cx - meanX) <= columnTolerance && col.none { (_, other) ->
+                        overlapsColumnRun(other.top, other.bottom, item.second.top, item.second.bottom)
+                    }
                 }
                 if (match != null) match += item else columns += mutableListOf(item)
             }
@@ -1396,11 +1639,7 @@ class MangaPageTextReader(bookLanguage: String?) {
         }
 
         /** The tag [MangaTextPolicy.isPlausiblePageTextForTag] judges a reading by (2.6.0, iOS `pageTextTag`). */
-        private fun pageTextTag(language: MangaTextLanguage): String = when (language) {
-            MangaTextLanguage.JAPANESE -> "ja"
-            MangaTextLanguage.ENGLISH -> "en"
-            MangaTextLanguage.CHINESE -> "zh"
-        }
+        private fun pageTextTag(language: MangaTextLanguage): String = language.pageTextTag
 
         /**
          * The size a page of [width]×[height] is analysed at (2.6.0,
@@ -1461,4 +1700,68 @@ class MangaPageTextReader(bookLanguage: String?) {
             return scaled
         }
     }
+}
+
+private fun ComicUnitRect.intersected(other: ComicUnitRect): ComicUnitRect? {
+    val left = maxOf(x, other.x)
+    val top = maxOf(y, other.y)
+    val right = minOf(x + width, other.x + other.width)
+    val bottom = minOf(y + height, other.y + other.height)
+    if (!(right > left && bottom > top)) return null
+    if (left == x && top == y && right == x + width && bottom == y + height) return this
+    return ComicUnitRect(left, top, right - left, bottom - top)
+}
+
+internal fun ComicUnitRect.clippedToPage(): ComicUnitRect? {
+    if (!x.isFinite() || !y.isFinite() || !width.isFinite() || !height.isFinite()) return null
+    return intersected(ComicUnitRect(0.0, 0.0, 1.0, 1.0))
+}
+
+/** Only for a clipped, nonempty box. Include the last covered pixel exactly once. */
+internal fun ComicUnitRect.manualPixels(w: Int, h: Int): MangaPixelRect {
+    val left = (x * w).toInt().coerceIn(0, w - 1)
+    val top = (y * h).toInt().coerceIn(0, h - 1)
+    return MangaPixelRect(
+        left, top,
+        (kotlin.math.ceil((x + width) * w).toInt() - 1).coerceIn(left, w - 1),
+        (kotlin.math.ceil((y + height) * h).toInt() - 1).coerceIn(top, h - 1)
+    )
+}
+
+private const val MAX_CAPTION_PIXELS = 600_000L
+
+/** Restore faint print inside the supplied rectangle. White padding adds no page pixels. */
+internal fun MangaGrayImage.fadedCaption(): MangaGrayImage? {
+    if (pixels.size !in 64..MAX_CAPTION_PIXELS.toInt()) return null
+    val levels = IntArray(256)
+    for (pixel in pixels) levels[pixel.toInt() and 255]++
+    fun percentile(percent: Int): Int {
+        val count = (pixels.size * percent + 99) / 100
+        var sum = 0
+        for (i in levels.indices) {
+            sum += levels[i]
+            if (sum >= count) return i
+        }
+        return 255
+    }
+    val paper = percentile(75)
+    val ink = percentile(2)
+    if (paper !in MangaTextRules.PAPER_WHITE_AUTO_MIN until MangaTextRules.PAPER_WHITE_AUTO_THRESHOLD ||
+        paper - ink !in 24..132
+    ) return null
+    // Keep antialiased edges while suppressing compression noise in the paper.
+    val span = paper - 6 - ink
+    val lut = ByteArray(256) { ((it - ink) * 255 / span).coerceIn(0, 255).toByte() }
+    val margin = (minOf(width, height) / 4).coerceIn(6, 28)
+    val out = MangaGrayImage(width + 2 * margin, height + 2 * margin, 255)
+    for (y in 0 until height) {
+        val start = (y + margin) * out.width + margin
+        for (x in 0 until width) out.pixels[start + x] = lut[this[y * width + x]]
+    }
+    return out
+}
+
+internal fun overlapsColumnRun(top: Int, bottom: Int, otherTop: Int, otherBottom: Int): Boolean {
+    val overlap = minOf(bottom, otherBottom) - maxOf(top, otherTop)
+    return overlap > 0 && overlap * 3 >= minOf(bottom - top, otherBottom - otherTop)
 }

@@ -950,9 +950,15 @@ extension MangaTextPolicy {
     /// - Chinese: at least two Han characters.
     /// - Unknown (nil or another tag): any of the three.
     ///
+    /// 2.9.0: in a short balloon (`shortBalloon`, see
+    /// `MangaTextLocator.isShortBalloon`) one letter and its marks are
+    /// believed too (`isShortUtterance`: あ…, え！？, 呃…), as a tap on it
+    /// always showed them.
+    ///
     /// The same rule runs on Android (`MangaTextPolicy.isPlausiblePageText`)
     /// against `shared/parity/manga_text.json`.
-    static func isPlausiblePageText(_ text: String, languageTag: String?) -> Bool {
+    static func isPlausiblePageText(_ text: String, languageTag: String?, shortBalloon: Bool = false) -> Bool {
+        if shortBalloon, isShortUtterance(text, languageTag: languageTag) { return true }
         let tag = languageTag?.lowercased() ?? ""
         var letters = 0
         var han = 0
@@ -989,6 +995,44 @@ extension MangaTextPolicy {
         return japanese || english || chinese
     }
 
+    /// The marks a one-letter utterance may carry after its letter (2.9.0):
+    /// ellipses and dots, long vowels and dashes, wave dashes, ！ and ？,
+    /// and the colon a vertical ellipsis is misread as.
+    static let shortUtteranceMarks: Set<Character> = [
+        "…", "‥", "・", "ー", "―", "—", "－", "‐", "─", "〜", "～", "！", "？", "!", "?", "：", ":",
+    ]
+
+    /// Han characters that are a stroke of drawing more often than a word.
+    private static let strokeLikeHan: Set<Character> = ["一", "二", "三", "川", "丨"]
+
+    /// Whether a reading is one letter followed only by marks (2.9.0):
+    /// あ…, え！？, お――……, or for Chinese 呃…, 啊！; or a number of one or
+    /// two digits and a Han character after it, then marks (7月――, 3班…).
+    /// Spaces are ignored. The letter: a kana or a kanji for Japanese
+    /// (`ja`), a Han character for Chinese (`zh`), either for an unknown
+    /// tag, never for English; not one of 一 二 三 川 丨. After it one or
+    /// more of `shortUtteranceMarks` and nothing else (ーい, 「あ, あC, 1あ…,
+    /// 123月… are not). `isPlausiblePageText` believes it only in a short
+    /// balloon.
+    static func isShortUtterance(_ text: String, languageTag: String?) -> Bool {
+        let tag = languageTag?.lowercased() ?? ""
+        if tag.hasPrefix("en") { return false }
+        let characters = Array(text.filter { !$0.isWhitespace })
+        let digits = characters.prefix { character in
+            character.unicodeScalars.count == 1 && character.unicodeScalars.allSatisfy {
+                (0x30 ... 0x39).contains($0.value) || (0xFF10 ... 0xFF19).contains($0.value)
+            }
+        }.count
+        guard digits <= 2, characters.count >= digits + 2 else { return false }
+        let first = characters[digits]
+        guard !strokeLikeHan.contains(first) else { return false }
+        let kana = first.unicodeScalars.count == 1 && first.unicodeScalars.allSatisfy { isKanaLetterScalar($0.value) }
+        let han = first.unicodeScalars.count == 1 && first.unicodeScalars.allSatisfy { isHanScalar($0.value) }
+        let letter = digits > 0 || tag.hasPrefix("zh") ? han : (kana || han)
+        guard letter else { return false }
+        return characters.dropFirst(digits + 1).allSatisfy { shortUtteranceMarks.contains($0) }
+    }
+
     private enum PageTextClass {
         case space, mark, kana, kanji, noise, other
     }
@@ -1017,6 +1061,186 @@ extension MangaTextPolicy {
         default:
             return .other
         }
+    }
+}
+
+// MARK: - Which language a block's own script points to (2.9.0)
+
+/// How a read block's language was decided (2.9.0).
+enum MangaLanguageJudgement: String, Codable, Sendable {
+    /// The book's language, or for an untagged book what the reading points
+    /// to (`MangaTextLanguage.resolved`): as before 2.9.0.
+    case book
+    /// The other CJK language than the book's: in a Japanese or untagged
+    /// book a reading of kanji and few kana (`mayBeChinese`) read again in
+    /// Chinese came out clearly Chinese (`isClearlyChinese`); in a Chinese
+    /// book the reading's kana lead (`scriptLanguage`). Judged in that
+    /// language. A reader's correction goes by `scriptLanguage` alone.
+    case script
+    /// The fallback engine (Vision) read kanji and few kana where Live Text
+    /// read nothing believable, the reading again in Chinese was not
+    /// clearly Chinese, and one of the two has a character only simplified
+    /// Chinese prints: kept as Vision read it, but likely Chinese (像是中文).
+    /// Taps only.
+    case likelyChinese
+}
+
+extension MangaTextPolicy {
+    /// Hiragana and katakana letters (the long-vowel mark ー and the middle
+    /// dot ・ left out), half-width katakana letters, and 々 〆, which only
+    /// Japanese prints.
+    static func isKanaLetterScalar(_ value: UInt32) -> Bool {
+        (0x3041 ... 0x3096).contains(value) || (0x309D ... 0x309F).contains(value)
+            || (0x30A1 ... 0x30FA).contains(value) || (0x30FD ... 0x30FF).contains(value)
+            || (0x31F0 ... 0x31FF).contains(value) || (0xFF66 ... 0xFF6F).contains(value)
+            || (0xFF71 ... 0xFF9D).contains(value) || value == 0x3005 || value == 0x3006
+    }
+
+    /// CJK ideographs: the unified block and extension A, the compatibility
+    /// block, and the supplementary planes.
+    static func isHanScalar(_ value: UInt32) -> Bool {
+        (0x4E00 ... 0x9FFF).contains(value) || (0x3400 ... 0x4DBF).contains(value)
+            || (0xF900 ... 0xFAFF).contains(value) || (0x20000 ... 0x2FFFF).contains(value)
+    }
+
+    /// The Han characters of GB 2312 (both levels, 6763) that JIS X 0208
+    /// does not have, radicals left out (丨 亻 氵 …): 3413 simplified forms
+    /// (说 这 么 啊 呃 晕 该 …) that a Japanese book does not print. Generated once (Python: decodable as
+    /// gb2312, not encodable as shift_jis); the count and a SHA-256 of the
+    /// characters in code-point order are in `shared/parity/manga_text.json`
+    /// (`simplifiedOnly`), which both platforms check.
+    static let simplifiedOnlyHanzi: Set<UInt32> = Set(simplifiedOnlyHanziText.unicodeScalars.map(\.value))
+
+    /// `simplifiedOnlyHanzi` in code-point order.
+    static let simplifiedOnlyHanziText = [
+        "丌专业丛东丝丢两严丧丫丰临为丽举乇么义乌乐乒乓乔乜习乡书乩买亍亏亓亚产亩亲亵亿仃仅仉仑仓仡仨仪仫们仳仵份仿众优伙伛伞伟传",
+        "伢伤伥伦伧伪伫伲佘佟你佣佤佥佧佬佴佾侄侉侔侗侣侥侦侧侨侩侪侬俅俏俜俞俦俨俩俪俭俱倌倘倜倮债值倾偌偎偷偻偾偿傈傣傥傧储傩傺",
+        "傻僦僬僳儆儇儋兑兕兖兰关兴兹养兽冁冈军农冯冻冼净凇减凑凤凫凯凳击凼凿刁刍划刖刘则刚创删刨别刭刽刿剀剁剂剐剑剜剡剧劁劂劐劓",
+        "劝办务劢动劲劳势勋勐勖勰匀匦匮匾华协单卖卟卡卢卣卤卧卫卺厅历厉压厌厍厕厝厢厣县叁发变叠另叵叹叻叼叽吆吒吓吕吖吗吞吡吣吧吨",
+        "启吱吲吴吵呃呋呐呒呓呔呕呖呗员呙呛呜呢呤呦呲呸咂咔咕咖咙咚咛咝咣咦咧咩咪咭咱咴咻咿哆哌响哎哏哐哑哒哓哔哕哗哙哚哜哝哞哟哧",
+        "哪哳哼哿唁唉唑唛唠唢唣唤唧唪唬唰唷唼唿啁啃啉啊啐啕啡啤啥啦啧啪啬啭啮啵啶啷啸喁喂喈喏喑喔喱喳喵喷喹喻喽喾嗉嗌嗍嗑嗒嗓嗖嗝",
+        "嗡嗥嗦嗨嗪嗫嗬嗯嗲嗳嗵嘀嘁嘈嘌嘎嘏嘞嘟嘣嘤嘧嘬嘭嘹嘻嘿噍噔噗噘噙噜噢噩噱噶噻噼嚅嚎嚓嚣嚯嚷囊囔囝囟囡团囤囫园囱围囵图圆圊",
+        "圣圩圪圬圮圯圳圹场圾坌坍块坚坛坜坝坞坟坠坨坫坭坯坳坶坷坻坼垃垄垅垆垌垒垛垡垦垧垩垫垭垮垲垴垸埂埏埕埘埙埚埝埤埭埯埸埽堇堍",
+        "堑堞堠塄塌塍塥塬墀墁墉墒墙墚增墩墼壳壶处备复夔够夤夯头夹夺夼奁奂奋奖奶她妆妇妈妒妗妞妤妩妪妫妮妯姊姒姗姘姝姣姬姹娄娅娆娇",
+        "娈娌娓娣娱娲娴婊婕婧婴婵婶婷婺媪媲媳媵媸嫒嫔嫘嫜嫠嫫嫱嬗嬴嬷孓孙孢孪孬孽宁宄宓实宠审宪宫宽宾对寻导尔尕尘尜尝尥尧尬尴层屉",
+        "屙屣屦屺屿岁岂岈岍岖岗岘岙岚岛岜岢岣岭岵岽岿峁峄峋峒峤峥峦崂崃崆崞崤崦崧崭崮崴崽崾嵇嵊嵘嵛嵝嵫嵴嶙巅巢巩巯币帅师帏帐帔帕",
+        "帘帜带帧帮帱帻帼幂幛幞庀庆庋庐庑库应庙庞废庥庳庹庾廑廒廪开异弈张弪弹强彀归录彘彤彻徉徕徜徵德忆忉忏忐忑忒忡忧忪忭忮忾怀态",
+        "怂怃怄怅怆怊怍怔怵总怼怿恝恧恳恶恸恹恺恻恼恽恿悝您悫悬悭悯悱悻惊惋惕惝惦惩惫惬惭惮惯愠愣愤愦愫慑憋憝憨憷懂懑懒懔懵戆戋戏",
+        "戕戗战戢戤戥戬户戽戾扃扑扒扔扦执扩扪扫扬扭扯扰扳抚抟抠抡抢护报抨抿拄拎拖拚拟拢拣拥拦拧拨择拴拼拽挎挖挚挛挝挞挠挡挢挣挤挥",
+        "挪挲挹捂捃捅捆捋捎捞损捡换捣捭捱掂掇掊掐掭掮掰掳掷掸掺掼揍揎揞揠揪揭揲揸揽揿搀搁搂搅搋搌搐搔搛搞搠搡搪搽搿摁摄摅摆摇摈摊",
+        "摒摔摞摭摹撂撄撅撇撑撖撙撬撵撷撸撺擀擎擐擗擞擤攉攒攥攮敉敌敛敫斋斓斩旎旖旮旯旰时旷昀昕昙昝昱显晌晓晔晕晖晗晚晡晷晾暂暌暧",
+        "暨曛朊朐术朵杀杂权杈杌杨杩极构枘枞枣枥枧枨枪枫枭枰枵柃柒柙柜柠查柰柽栀栅标栈栉栊栋栌栎栏树栝栳样栾桄桅桉桊桌桕桠桡桢桤桥",
+        "桦桨桩桫梆检棂棰棱棵棼椐椟椠椤椭楂楗楣楦楱榀榄榆榇榈榉榍榘榨榫榭榷槔槛槟槠樘樨樯樱樾橐橛橥橱橹橼檑檩檫欢欤歆步歧歼殁殂殇",
+        "殒殓殚殛殡毁毂每毕毖毗毙毡毪毵毹毽氅氆氇氍氐氕氖氘氙氚氟氡氢氦氧氨氩氪氮氯氰氲氽汆汇汉汊汔汛汜污汤汩汴汶汹沅沆沉沏沔沟沣",
+        "沤沥沦沧沩沪沭沲泐泔泖泞泠泫泮泵泶泷泸泺泻泼泽泾洁洄洇洎洚洧洮洱洹洼浃浆浇浈浊测浍济浏浑浒浓浔浞浠浯浼涂涉涑涔涝涞涟涠涡",
+        "涣涤润涧涨涩涪涫涮涿淄淖淝淠淼渌渍渎渐渑渔渖渗渲渴湄湓湔溃溅溆溉溧溱溴溻滁滇滏滗滚滟滠满滢滤滥滦滨滩滹漤漩漪漭漯漳漶潆潇",
+        "潋潍潞潢潲澈澉澌澍澜澧澶濉濑濒濞瀣瀵瀹灏灞灭灵灶灾灿炀炅炔炕炖炜炝炫炱炷炻炼炽烀烁烂烃烊烘烛烤烦烧烨烩烫烬热烯烷焊焐焓焕",
+        "焖焘焯焰焱煅煊煜煞煨煲煳煸煺熘熠熳熵爝爱爷爸爹牍牖牦牮牯牵牺牿犄犊犋犍犏犟犰犴犷犸狁狈狍狞狨狮狯狰狱狲狳狴狺狻猁猃猎猓猕",
+        "猞猡猢猬猱猸猹獍獐獒獠獬獭獯獾玎玑玛玟玢玫玮环现玷玺珉珏珐珑珙珧珩珲琊琏琐琚琛琦琨琪琬琮琰琼瑗瑭瑷璀璁璇璎璐璜璨璩璺瓒瓞",
+        "瓤瓯瓴瓿甏甙甩甭甯电甾畀畅畈畎畲畹疃疒疖疗疙疟疠疡疤疬疮疯疰疴痄痈痉痖痤痦痧痨痪痫痱痹瘀瘃瘅瘊瘌瘐瘕瘗瘘瘙瘛瘥瘦瘩瘪瘫瘭",
+        "瘳瘵瘸瘼瘾瘿癀癃癍癔癞癣癫癯皂皑皤皱皲盅盎盏盐监盔盘盯盱盹盼眍眙眚眢眨眭眯眵眶睁睃睐睑睢睬睽瞀瞄瞅瞌瞍瞒瞟瞢瞧瞩瞪瞵矫矬",
+        "矶矸矽矾矿砀码砉砍砑砖砗砘砚砜砝砟砣砩砬砭砰砷砸砹砻砼砾础硇硌硎硐硒硕硖硗硪硭确硷碉碘碛碜碟碡碥碰碱碲碳碴碹磉磕磙磲磷磺",
+        "礅礓礞礤礴祆祛祜祧祯祸禚离秃秆种秫秭积秸秽稂稃稆稞稣稳稹穑穷穸窀窆窍窑窜窝窠窥窦窨窬窭窳竖竞竽笃笔笕笤笪笫笮笱笸笺笼笾筇",
+        "筘筚筛筠筢筲筷筹筻签简箅箐箢箦箧箨箩箫箬篑篓篙篚篡篪篮篱篼篾簋簌簏簖簦籁籴类籼籽粑粜粝粞粪粼糁糇糈糌糍糕糗糙糨紧絷綦繇纠",
+        "纡红纣纤纥约级纨纩纪纫纬纭纯纰纱纲纳纵纶纷纸纹纺纽纾线绀绁绂练组绅细织终绉绊绋绌绍绎经绐绑绒结绔绕绗绘给绚绛络绝绞统绠绡",
+        "绢绣绥绦继绨绩绪绫续绮绯绰绱绲绳维绵绶绷绸绺绻综绽绾绿缀缁缂缃缄缅缆缇缈缉缋缌缍缎缏缑缒缓缔缕编缗缘缙缚缛缜缝缟缠缡缢缣",
+        "缤缥缦缧缨缩缪缫缬缭缮缯缰缱缲缳缴缵罂罄罗罚罡罢罱罴罾羁羟羡羧羰羼羿翎翘翟翥翮翱耍耔耖耠耢耥耦耧耩耪耱耵耷耸聂聃聋职聍联",
+        "聩聪聱肀肃肜肟肠肤肫肮肷肼肽肾肿胀胁胂胍胗胜胧胨胩胪胫胬胭胰胲胳胶胺脍脎脏脐脑脒脓脔脖脘脞脬脲脶脸腈腊腌腙腚腠腧腩腭腻腼",
+        "腽腾膑膘膛膦膪膻臁臃臊臌臬舀舄舆舔舡舢舣舨舭舯舰舱舴舻舾艄艉艋艏艰艳艴艺艽艿节芄芈芊芎芏芑芗芘芜芡芤芨芩芪芮芰芴芷芾苁苄",
+        "苇苈苊苋苌苍苎苏苕苘苠苤苯苷茁茇茈茌茏茑茔茕茚茛茧茬茭茳茺茼荃荆荇荑荔荚荛荜荞荟荠荡荣荤荥荦荧荨荩荪荫荬荭荮药荸荽莆莒莘",
+        "莛莜莩莰莲莳莴莶获莸莹莺莼菀菇菏菔菝菡菥菪菸菹萁萆萏萑萘萜萝萤营萦萧萨葑葙葚葜葳葶葸蒇蒈蒉蒌蒎蒗蒯蒴蒺蒽蓓蓝蓟蓠蓣蓥蓦蓰",
+        "蔌蔫蔷蔸蔹蔺蔻蔼蕖蕙蕞蕤蕲蕴蕹蕺蕻薅薏薰薷藓藿蘅蘑蘧蘩蘸蘼虏虑虢虬虮虺虼虽虾虿蚀蚁蚂蚍蚜蚝蚧蚨蚬蚱蚴蚵蚺蛀蛊蛏蛐蛑蛘蛰蛱",
+        "蛲蛳蛴蜇蜓蜕蜗蜞蜡蜢蜣蜮蜱蜾蝇蝈蝤蝥蝰蝻蝼蝽蝾螃螅螈螋螓螗螨螬螭螵蟊蟑蟓蟛蟥蟪蟮蠃蠊蠓蠛蠲蠼衅衔补衩衬衮袄袅袜袭袼裆裉裎",
+        "裒裢裣裤裥裰裱褙褚褛褡褰褴襻见观规觅视觇览觉觊觋觌觎觏觐觑觖觞觥觫觯觳訇訾詹誊计订讣认讥讦讧讨让讪讫训议讯记讲讳讴讵讶讷",
+        "许讹论讼讽设访诀证诂诃评诅识诈诉诊诋诌词诎诏译诒诓诔试诖诗诘诙诚诛诜话诞诟诠诡询诣诤该详诧诨诩诫诬语诮误诰诱诲诳说诵诶请",
+        "诸诹诺读诼诽课诿谀谁谂调谄谅谆谇谈谊谋谌谍谎谏谐谑谒谓谔谕谖谗谘谙谚谛谜谝谟谠谡谢谣谤谥谦谧谨谩谪谫谬谭谮谯谰谱谲谳谴谵",
+        "谶豇豉豳贝贞负贡财责贤败账货质贩贪贫贬购贮贯贰贱贲贳贴贵贶贷贸费贺贻贼贽贾贿赀赁赂赃资赅赆赇赈赉赊赋赌赍赎赏赐赓赔赕赖赘",
+        "赙赚赛赜赝赞赠赡赢赣赵赶趄趋趑趔趟趱趴趵趸趼趿跃跄跆跎跑跗跞跤跬跷跸跹跺跻跽踅踌踔踢踣踩踬踮踯踱踹踺踽蹀蹁蹋蹑蹒蹦蹩蹬蹭",
+        "蹯蹰蹿躏躐躜躞躲躺軎车轧轨轩轫转轭轮软轰轱轲轳轴轵轶轷轸轹轺轻轼载轾轿辁辂较辄辅辆辇辈辉辊辋辍辎辏辐辑输辔辕辖辗辘辙辚辩",
+        "辫边辽达迁过迈运迓迕还这进远违连迟迤迨迮迳适逄选逊递逛逦逭逯逻遄遗遛遢遴邈邋邓邕邗邙邛邝邡邢邬邮邰邳邴邶邹邺邻邾郄郅郇郏",
+        "郐郑郓郗郜郝郦郧郫郯郴郸郾鄄鄞鄢鄣鄯鄱鄹酃酆酏酐酗酚酝酞酡酤酮酯酰酱酴酶酹酽酾酿醅醌醑醚醛醣醭醮释鉴銎銮鋈錾鍪鎏鏊鐾鑫钆",
+        "钇针钉钊钋钌钍钎钏钐钒钓钔钕钗钙钚钛钜钝钞钟钠钡钢钣钤钥钦钧钨钩钪钫钬钭钮钯钰钱钲钳钴钵钶钷钸钹钺钻钼钽钾钿铀铁铂铃铄铅",
+        "铆铈铉铊铋铌铍铎铐铑铒铕铖铗铘铙铛铜铝铞铟铠铡铢铣铤铥铧铨铩铪铫铬铭铮铯铰铱铲铳铴铵银铷铸铹铺铼铽链铿销锁锂锃锄锅锆锇锈",
+        "锉锊锋锌锍锎锏锐锑锒锓锔锕锖锗锘错锚锛锝锞锟锡锢锣锤锥锦锨锩锪锫锬锭键锯锰锱锲锴锵锶锷锸锹锺锻锼锾锿镀镁镂镄镅镆镇镉镊镌",
+        "镍镎镏镐镑镒镓镔镖镗镘镙镛镜镝镞镟镡镢镣镤镥镦镧镨镩镪镫镬镭镯镰镱镲镳镶长门闩闪闫闭问闯闰闱闲闳间闵闶闷闸闹闺闻闼闽闾阀",
+        "阁阂阃阄阅阆阈阉阊阋阌阍阎阏阐阑阒阔阕阖阗阙阚队阢阱阳阴阵阶阼阽际陆陇陈陉陔陕陡陧陨险陴隐隳隽难雏雒雠雩雯雳雾霁霉霭靓靛",
+        "靥靳靶鞑鞒鞔鞯鞲韦韧韩韪韫韬页顶顷顸项顺须顼顽顾顿颀颁颂颃预颅领颇颈颉颊颌颍颏颐频颓颔颖颗题颚颛颜额颞颟颠颡颢颤颥颦颧风",
+        "飑飒飓飕飘飙飚飞飧飨餍饔饥饧饨饩饪饫饬饭饮饯饰饱饲饴饵饶饷饺饼饽饿馀馁馄馅馆馇馈馊馋馍馏馐馑馒馓馔馕马驭驮驯驰驱驳驴驵驶",
+        "驷驸驹驺驻驼驽驾驿骀骁骂骄骅骆骇骈骊骋验骏骐骑骒骓骖骗骘骚骛骜骝骞骟骠骡骢骣骤骥骧骱骶骷骺髁髂髅髋髌髡髹鬃鬈鬏鬓魇魈魉鱼",
+        "鱿鲁鲂鲅鲆鲇鲈鲋鲍鲎鲐鲑鲒鲔鲕鲚鲛鲜鲞鲟鲠鲡鲢鲣鲤鲥鲦鲧鲨鲩鲫鲭鲮鲰鲱鲲鲳鲴鲵鲶鲷鲸鲺鲻鲼鲽鳃鳄鳅鳆鳇鳊鳋鳌鳍鳎鳏鳐鳓鳔",
+        "鳕鳖鳗鳘鳙鳜鳝鳞鳟鳢鸟鸠鸡鸢鸣鸥鸦鸨鸩鸪鸫鸬鸭鸯鸱鸲鸳鸵鸶鸷鸸鸹鸺鸽鸾鸿鹁鹂鹃鹄鹅鹆鹇鹈鹉鹊鹋鹌鹎鹏鹑鹕鹗鹘鹚鹛鹜鹞鹣鹤",
+        "鹦鹧鹨鹩鹪鹫鹬鹭鹰鹱鹳鹾麂麇麴麽黉黑黟黢黧黩黪黾鼋鼍鼐鼗鼙鼢鼯鼷鼹鼽齄齐齑齿龀龃龄龅龆龇龈龉龊龋龌龙龚龛龟",
+    ].joined()
+
+    /// What a reading's own script says its language is (2.9.0), whatever
+    /// the book is set to: Chinese when it has no kana (`isKanaLetterScalar`)
+    /// and at least one Han character only simplified Chinese prints
+    /// (`simplifiedOnlyHanzi`); Japanese when it has kana and they are at
+    /// least half of its kana and Han characters; nil otherwise (Han both
+    /// languages print, Latin, digits, marks). Counted by Unicode scalar.
+    static func scriptLanguage(of text: String) -> MangaTextLanguage? {
+        var kana = 0
+        var han = 0
+        var simplified = 0
+        for scalar in text.unicodeScalars {
+            let value = scalar.value
+            if isKanaLetterScalar(value) {
+                kana += 1
+            } else if isHanScalar(value) {
+                han += 1
+                if simplifiedOnlyHanzi.contains(value) { simplified += 1 }
+            }
+        }
+        if kana == 0 && simplified >= 1 { return .chinese }
+        if kana >= 1 && kana * 2 >= kana + han { return .japanese }
+        return nil
+    }
+
+    /// Whether a Japanese-model reading may be simplified Chinese forced
+    /// into Japanese (2.9.0): at least one Han character and fewer than one
+    /// kana (`isKanaLetterScalar`) in three of them (清向, 不孩是送的啊,
+    /// 量人群, 怎么か好呀～). Such a reading is read again in Chinese.
+    static func mayBeChinese(_ text: String) -> Bool {
+        var kana = 0
+        var han = 0
+        for scalar in text.unicodeScalars {
+            if isKanaLetterScalar(scalar.value) {
+                kana += 1
+            } else if isHanScalar(scalar.value) {
+                han += 1
+            }
+        }
+        return han >= 1 && kana * 3 < han
+    }
+
+    /// At least this many Han characters make a reading clearly Chinese
+    /// (2.9.0, `isClearlyChinese`).
+    static let clearlyChineseMinimumHan = 3
+
+    /// Whether a reading in Chinese is clearly Chinese (2.9.0), enough to
+    /// judge a block of a Japanese or untagged book Chinese: no kana, at
+    /// least one simplified-only character (`simplifiedOnlyHanzi`), and
+    /// either at least `clearlyChineseMinimumHan` Han characters of which two
+    /// or a third are simplified-only (请问去学校要怎么走呢, 晕人群, but not
+    /// 血小板60单位 or 向原一乡, where Live Text took a Japanese form for a
+    /// simplified one, nor 台吧 read off a face), or, in a short balloon, one
+    /// letter and marks (`isShortUtterance`: 呃…).
+    static func isClearlyChinese(_ text: String, shortBalloon: Bool = false) -> Bool {
+        var kana = 0
+        var han = 0
+        var simplified = 0
+        for scalar in text.unicodeScalars {
+            let value = scalar.value
+            if isKanaLetterScalar(value) {
+                kana += 1
+            } else if isHanScalar(value) {
+                han += 1
+                if simplifiedOnlyHanzi.contains(value) { simplified += 1 }
+            }
+        }
+        guard kana == 0, simplified >= 1 else { return false }
+        if han >= clearlyChineseMinimumHan, simplified >= 2 || simplified * 3 >= han { return true }
+        return shortBalloon && isShortUtterance(text, languageTag: "zh")
     }
 }
 

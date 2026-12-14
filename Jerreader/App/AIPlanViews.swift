@@ -441,6 +441,7 @@ struct ChatGPTPlanDetailView: View {
             } header: { Text("账号").sectionTitle() } footer: {
                 Text("翻译用这个账号的 ChatGPT 套餐额度。Plus 的 5 小时额度和 ChatGPT、Codex 等共用；用完会暂停，不会改成按量付费。")
             }
+            ProviderUsageSection(store: store, entryID: entryID)
             Section {
                 ForEach(entry?.models ?? []) { model in
                     NavigationLink {
@@ -568,7 +569,8 @@ struct ChatGPTPlanIndicator: View {
         }
         .foregroundStyle(.secondary)
         .padding(.horizontal, 10).padding(.vertical, 5)
-        .background(.thinMaterial, in: Capsule())
+        // 2.9.0: a glass capsule from iOS 26, the thin material before.
+        .jerreaderGlass(in: Capsule()) { $0.background(.thinMaterial, in: Capsule()) }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chatGPTPlanIndicator")
     }

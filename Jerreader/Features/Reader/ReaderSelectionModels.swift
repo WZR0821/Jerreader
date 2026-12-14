@@ -153,6 +153,21 @@ struct ReaderAnnotationEditorDraft: Identifiable {
 /// losing swipe pagination, then restore edge-tap pagination when returning to
 /// native long-press selection.
 enum ReaderTapInteractionPolicy {
+    /// UIKit snaps a tap to the nearest page measured from the left edge.
+    /// A vertical-rl chapter can end in a fragment almost half a screen wide.
+    /// Only correct that displacement from a resting page, never a page turn.
+    static func preservesVerticalTap(
+        from start: CGFloat, to proposed: CGFloat, width: CGFloat, maximum: CGFloat, rtl: Bool
+    ) -> Bool {
+        guard width > 1, maximum > 0, start >= 0, start <= maximum else { return false }
+        let distance = rtl ? maximum - start : start
+        let atEdge = start < 0.5 || start > maximum - 0.5
+        let resting = abs(distance - (distance / width).rounded() * width) <= 0.5
+        let delta = abs(proposed - start)
+        if delta <= min(48, width * 0.15) { return true }
+        return rtl && (atEdge || resting) && delta <= width / 2 + 0.5
+    }
+
     static func suppressesPageTurn(
         quickSentenceTranslationEnabled: Bool,
         disablesTapPageTurnsDuringQuickTranslation: Bool

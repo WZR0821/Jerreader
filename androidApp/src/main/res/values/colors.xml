@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="launcher_background">#4B2615</color>
+    <!-- 2.10.0 (A6): the app's canvas (JerreaderColors.canvas), what shows from the first frame. -->
+    <color name="jerreader_window_background">#F4F1EA</color>
 </resources>

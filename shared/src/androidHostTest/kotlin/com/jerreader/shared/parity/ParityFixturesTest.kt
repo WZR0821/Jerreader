@@ -54,6 +54,33 @@ import org.json.JSONObject
  * does not make fails one of the two.
  */
 class ParityFixturesTest {
+    @Test fun readerPractice() {
+        val rules = com.jerreader.shared.learning.ReaderPracticeRules
+        val root = fixture("reader_practice.json")
+        root.getJSONArray("cloze").objects().forEach { c ->
+            assertEquals(c.getString("answer"), rules.missingWord(c.getString("text")))
+        }
+        root.getJSONArray("score").objects().forEach { c ->
+            val ids = c.getJSONArray("ids")
+            val a = c.getJSONArray("answers")
+            val indices = rules.acceptedIndices((0 until ids.length()).map { ids.getString(it) }.toSet(),
+                (0 until a.length()).map { a.getString(it) })
+            assertEquals(c.getJSONArray("expected").getInt(0), indices.count { c.getJSONArray("correct").getBoolean(it) })
+            assertEquals(c.getJSONArray("expected").getInt(1), ids.length())
+        }
+        root.getJSONArray("parts").objects().forEach { c ->
+            val a = c.getJSONArray("pieces")
+            assertEquals(c.getBoolean("valid"), rules.validOrder(c.getString("text"), (0 until a.length()).map { a.getString(it) }))
+        }
+        root.getJSONArray("turn").objects().forEach { c ->
+            assertEquals(c.getBoolean("commit"), rules.commits(c.getDouble("progress"), c.getBoolean("cancelled")))
+        }
+        root.getJSONArray("seam").objects().forEach { c ->
+            val widths = c.getJSONArray("widths")
+            assertEquals(c.getInt("expected"), rules.joinedWidth(widths.getInt(0), widths.getInt(1), c.getInt("overlap")))
+        }
+    }
+
     @Test
     fun wordReviewMatchesFixtures() {
         val root = fixture("word_review.json")

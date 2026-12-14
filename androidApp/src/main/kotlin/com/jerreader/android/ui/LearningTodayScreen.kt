@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -28,6 +29,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -74,7 +76,9 @@ fun LearningTodayScreen(
     onOpenWord: (lookupKey: String) -> Unit,
     onOpenNotebook: () -> Unit,
     onGoLibrary: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenQuiz: (preparedFirst: Boolean) -> Unit = {},
+    onOpenAISettings: () -> Unit = {}
 ) {
     // The overview waits for all four sources, so the guide card never flashes before the data.
     val words by produceState<List<WordLookupEntity>?>(null, graph) {
@@ -103,24 +107,45 @@ fun LearningTodayScreen(
     }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    // 整理结果 waiting for a yes, the set made ahead, and the AI settings the cards depend on (2.10.0 R3).
+    val aiDao = remember(graph) { graph.database.learningAiDao() }
+    val suggested by aiDao.observeItemsByStatus("suggested").collectAsStateWithLifecycle(initialValue = emptyList())
+    val dayStart = java.time.LocalDate.now().atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+    val preparedReady by remember(aiDao, dayStart) {
+        aiDao.observePreparedSetAvailable(dayStart)
+    }.collectAsStateWithLifecycle(initialValue = false)
+    val aiSettings by graph.learningAISettings.settings.collectAsStateWithLifecycle()
+    val aiConfigured = remember(graph) { runCatching { graph.translationSettings.isAIFeatureConfigured() }.getOrDefault(false) }
 
     LearningTypography {
-        Box(modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-            // Its own page rather than `LearningPage`: tighter spacing, so the main elements stay on one screen.
+        BoxWithConstraints(modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+            // The space left by the tab bar and system navigation varies by device.
+            // Tighten gaps only. Keep the touch targets and scrolling for larger text.
+            val sectionGap = if (maxHeight < 680.dp) 6.dp else 10.dp
             Column(
                 Modifier
                     .widthIn(max = 720.dp)
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
                     .padding(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(sectionGap)
             ) {
                 val data = overview
                 if (data != null) {
+                    val aiBlock: @Composable () -> Unit = {
+                        TodayAIBlock(
+                            graph = graph, suggested = suggested, preparedReady = preparedReady, configured = aiConfigured,
+                            proactivity = aiSettings.proactivity, consented = aiSettings.sentencesConsent,
+                            onOpenQuiz = onOpenQuiz, onOpenAISettings = onOpenAISettings, pageEmpty = data.isEmpty
+                        )
+                    }
+                    RecentPracticePanel(graph)
                     if (data.isEmpty) {
                         TodayGuideCard(onGoLibrary)
+                        aiBlock()
                     } else {
                         TodayReviewCard(data.summary) { onStartReview(null, null) }
+                        aiBlock()
                         TodayReadingSection(
                             graph = graph,
                             rows = data.books,
@@ -269,7 +294,7 @@ private fun TodayBookRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        LearningBookCover(graph, book.coverFileName, width = 34.dp)
+        LearningBookCover(graph, book.coverFileName, width = 34.dp, book = book)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(
                 book.title,

@@ -4,6 +4,8 @@ import UIKit
 
 struct AppSettingsView: View {
     @ObservedObject var translationSettings: TranslationSettingsStore
+    var resetCount = 0
+    @State private var settingsPath = NavigationPath()
     @AppStorage(JerreaderThemePreferences.storageKey)
     private var themeColorRawValue = JerreaderThemeColorChoice.ocean.rawValue
     @AppStorage(ReaderAppearanceDefaults.themeKey)
@@ -23,7 +25,7 @@ struct AppSettingsView: View {
     /// to look like one: each row reports its frame, and one paper card per
     /// group is drawn behind the rows. Large text or a short screen still scrolls.
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $settingsPath) {
             OneScreenPage(identifier: "settingsHome") { size in
                 // The margin the system gives a grouped list at this width.
                 let margin: CGFloat = size.width >= 400 ? 20 : 16
@@ -33,48 +35,28 @@ struct AppSettingsView: View {
                         groupTitle("阅读")
                         row("界面主题", value: themeColor.title, icon: "PALETTE_FILLED",
                             tint: JerreaderTheme.accent(for: themeColor), id: "themeSettingsLink",
-                            group: 0, position: .first, edge: margin) {
-                            AppThemeColorSettingsView()
-                        }
+                            group: 0, position: .first, edge: margin)
                         row("默认阅读排版", value: readerDefaultsSummary, icon: "textformat.size",
                             tint: SettingsTint.reading, id: "readerDefaultsLink",
-                            group: 0, position: .last, edge: margin) {
-                            GlobalReaderDefaultsView()
-                        }
+                            group: 0, position: .last, edge: margin)
                     }
                     Group {
                         groupTitle("翻译")
                         row("翻译与 AI", value: translationSettings.provider.title,
                             icon: "character.bubble.fill", tint: SettingsTint.translation,
-                            id: "translationSettingsLink", group: 1, position: .first, edge: margin) {
-                            TranslationSettingsDetailView(
-                                settings: translationSettings,
-                                quickSentenceEnabled: quickSentenceBinding,
-                                disablesTapPageTurnsDuringQuickTranslation:
-                                    disablesTapPageTurnsDuringQuickTranslationBinding,
-                                showsQuickSentenceToggle: true
-                            )
-                        }
+                            id: "translationSettingsLink", group: 1, position: .first, edge: margin)
                         row("AI 大模型", value: aiModelsSummary, warn: aiModelsNeedKey, icon: "SPARKLES",
                             tint: SettingsTint.models, id: "aiModelsSettingsLink",
-                            group: 1, position: .last, edge: margin) {
-                            AIModelsView(store: translationSettings)
-                        }
+                            group: 1, position: .last, edge: margin)
                     }
                     Group {
                         groupTitle("数据与帮助")
                         row("备份与恢复", icon: "EXTERNAL_DRIVE_FILLED", tint: SettingsTint.backup,
-                            id: "backupSettingsLink", group: 2, position: .first, edge: margin) {
-                            LibraryBackupSettingsView(translationSettings: translationSettings)
-                        }
+                            id: "backupSettingsLink", group: 2, position: .first, edge: margin)
                         row("数据与隐私", icon: "HAND_FILLED", tint: SettingsTint.privacy,
-                            id: "privacySettingsLink", group: 2, position: .middle, edge: margin) {
-                            DataPrivacySettingsView()
-                        }
+                            id: "privacySettingsLink", group: 2, position: .middle, edge: margin)
                         row("操作指南", icon: "questionmark.circle", tint: SettingsTint.guide,
-                            id: "guideSettingsLink", group: 2, position: .last, edge: margin) {
-                            AppGuideView()
-                        }
+                            id: "guideSettingsLink", group: 2, position: .last, edge: margin)
                     }
                     credit
                 }
@@ -86,8 +68,29 @@ struct AppSettingsView: View {
                 .frame(maxWidth: .infinity)
             }
             .background(JerreaderCanvasBackground())
+            .navigationDestination(for: String.self) { route in
+                switch route {
+                case "themeSettingsLink": AppThemeColorSettingsView()
+                case "readerDefaultsLink": GlobalReaderDefaultsView()
+                case "translationSettingsLink": TranslationSettingsDetailView(
+                                settings: translationSettings,
+                                quickSentenceEnabled: quickSentenceBinding,
+                                disablesTapPageTurnsDuringQuickTranslation:
+                                    disablesTapPageTurnsDuringQuickTranslationBinding,
+                                showsQuickSentenceToggle: true
+                            )
+                case "aiModelsSettingsLink": AIModelsView(store: translationSettings)
+                case "backupSettingsLink": LibraryBackupSettingsView(translationSettings: translationSettings)
+                case "privacySettingsLink": DataPrivacySettingsView()
+                case "guideSettingsLink": AppGuideView()
+                default: EmptyView()
+                }
+            }
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.large)
+        }
+        .onChange(of: resetCount) { _, _ in
+            if !settingsPath.isEmpty { settingsPath = NavigationPath() }
         }
         .tint(JerreaderTheme.accent(for: themeColor))
     }
@@ -139,9 +142,9 @@ struct AppSettingsView: View {
         VStack(spacing: 5) {
             Text("Jerry Wong")
                 .font(.system(.footnote, design: .serif).weight(.semibold))
-                .foregroundStyle(JerreaderTheme.accent(for: themeColor))
+                .foregroundStyle(.primary)
                 .accessibilityIdentifier("developerCredit")
-            Text("Jerreader \(versionText)").font(.caption).foregroundStyle(.secondary)
+            Text("Jerreader \(versionText) 测试版").font(.caption).foregroundStyle(.secondary)
                 .accessibilityIdentifier("appVersionLabel")
         }
         .frame(maxWidth: .infinity).padding(.top, 12).padding(.bottom, 8)
@@ -152,15 +155,14 @@ struct AppSettingsView: View {
     /// - Parameters:
     ///   - group: which paper card the row sits on.
     ///   - edge: the space after the chevron, which follows the page margin as in a system list.
-    private func row<Destination: View>(
+    private func row(
         _ title: String, value: String? = nil, warn: Bool = false, icon: String, tint: Color,
-        id: String, group: Int, position: GroupPosition, edge: CGFloat,
-        @ViewBuilder destination: () -> Destination
+        id: String, group: Int, position: GroupPosition, edge: CGFloat
     ) -> some View {
         // Large text puts the value under the title instead of squeezing both onto one line.
         let text = typeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 8))
-        return NavigationLink(destination: destination()) {
+        return NavigationLink(value: id) {
             HStack(spacing: 14) {
                 JerreaderIconTile(systemImage: icon, tint: tint, size: 30)
                 text {
@@ -348,7 +350,10 @@ private struct AppThemeColorSettingsView: View {
     var body: some View {
         Form {
             Section {
-                ThemePreviewCard(choice: selected)
+                ThemePreviewCard(
+                    choice: selected,
+                    paper: ReaderThemeChoice(rawValue: readerThemeRawValue) ?? .light
+                )
                     .listRowInsets(EdgeInsets(top: 14, leading: 14, bottom: 14, trailing: 14))
             } header: {
                 Text("预览").settingsHeader()
@@ -522,93 +527,259 @@ private struct AppThemeColorSettingsView: View {
     }
 }
 
-/// The preview at the top of 界面主题: the continue-reading hero card and the
-/// two kinds of button, drawn in `choice`'s colours. Every colour is taken
+/// Where everything in the theme preview is drawn (2.10.0 R2, SPEC 3.8). Design
+/// units: the preview is 344 wide (two panes of 168 and 8 between) and 190
+/// high, and is scaled as a whole to the row, so Android draws the same
+/// picture from this table (notes/R2-i-jia.md has it as a table of numbers).
+/// A rect is x, y, width, height from the pane's top left.
+enum ThemePreviewMetrics {
+    static let paneWidth: CGFloat = 168
+    static let paneHeight: CGFloat = 190
+    static let paneGap: CGFloat = 8
+    static let paneRadius: CGFloat = 16
+    static var width: CGFloat { paneWidth * 2 + paneGap }
+
+    // 书架 pane: the canvas, the large title, the 继续阅读 hero, three covers, the floating tab bar.
+    static let titleOrigin = CGPoint(x: 14, y: 12)
+    static let titleSize: CGFloat = 22
+    static let hero = CGRect(x: 12, y: 46, width: 144, height: 48)
+    static let heroRadius: CGFloat = 10
+    static let heroEyebrowOrigin = CGPoint(x: 22, y: 53)
+    static let heroEyebrowSize: CGFloat = 7.5
+    static let heroTitleOrigin = CGPoint(x: 22, y: 64)
+    static let heroTitleSize: CGFloat = 12
+    static let heroBar = CGRect(x: 22, y: 83, width: 124, height: 3)
+    static let heroBarProgress: CGFloat = 0.42
+    static let covers = [
+        CGRect(x: 12, y: 104, width: 42, height: 56),
+        CGRect(x: 63, y: 104, width: 42, height: 56),
+        CGRect(x: 114, y: 104, width: 42, height: 56),
+    ]
+    static let coverRadius: CGFloat = 4
+    static let coverSpineWidth: CGFloat = 3
+    static let tabBar = CGRect(x: 16, y: 166, width: 136, height: 20)
+    static let tabBarRadius: CGFloat = 10
+    static let tabItemCenters: [CGFloat] = [40, 84, 128]
+    static let tabItemSize: CGFloat = 8
+    static let tabSelectedBlock = CGSize(width: 38, height: 16)
+
+    // 阅读 pane: the paper, two bar capsules, six lines with a selection, the translation window.
+    static let barLeft = CGRect(x: 8, y: 8, width: 78, height: 16)
+    static let barRight = CGRect(x: 112, y: 8, width: 48, height: 16)
+    static let barRadius: CGFloat = 8
+    static let lineOriginY: CGFloat = 36
+    static let lineStep: CGFloat = 12
+    static let lineHeight: CGFloat = 4
+    static let lineX: CGFloat = 12
+    static let lineWidths: [CGFloat] = [144, 138, 144, 120, 144, 96]
+    static let selection = CGRect(x: 12, y: 57, width: 100, height: 8)
+    static let window = CGRect(x: 12, y: 102, width: 144, height: 72)
+    static let windowRadius: CGFloat = 14
+    static let windowGrabber = CGRect(x: 66, y: 108, width: 36, height: 3)
+    static let windowWordOrigin = CGPoint(x: 22, y: 116)
+    static let windowWordSize: CGFloat = 12
+    static let windowLines = [CGRect(x: 22, y: 135, width: 104, height: 4), CGRect(x: 22, y: 144, width: 76, height: 4)]
+    static let windowDetail = CGRect(x: 108, y: 154, width: 40, height: 14)
+    static let windowDetailSize: CGFloat = 7
+}
+
+/// The preview at the top of 界面主题 (2.10.0): a corner of the shelf and a
+/// corner of a reading page, drawn from shapes in `choice`'s colours and the
+/// reader's paper, as the two screens look (SPEC 3.8). Every colour is taken
 /// from `choice` rather than from the stored theme, so the card follows the
 /// swatch the moment it is tapped. Nothing here can be pressed; VoiceOver
 /// reads it as one description.
 private struct ThemePreviewCard: View {
     let choice: JerreaderThemeColorChoice
+    let paper: ReaderThemeChoice
 
-    private static let sampleProgress = 0.42
+    @Environment(\.colorScheme) private var colorScheme
+    private typealias M = ThemePreviewMetrics
 
     var body: some View {
-        let accent = JerreaderTheme.accent(for: choice)
-        VStack(alignment: .leading, spacing: 12) {
-            hero
-            HStack(spacing: 8) {
-                Text("开始练习")
-                    .foregroundStyle(JerreaderTheme.onPrimaryAction)
-                    .padding(.horizontal, 16)
-                    .frame(minHeight: 34)
-                    .background(accent, in: Capsule())
-                Text("加入生词本")
-                    .foregroundStyle(accent)
-                    .padding(.horizontal, 16)
-                    .frame(minHeight: 34)
-                    .background(JerreaderTheme.accentFill(for: choice), in: Capsule())
-                Spacer(minLength: 0)
+        GeometryReader { proxy in
+            let scale = proxy.size.width / M.width
+            HStack(spacing: M.paneGap * scale) {
+                shelfPane(scale)
+                readerPane(scale)
             }
-            .font(.subheadline.weight(.semibold))
-            .lineLimit(1)
-            .minimumScaleFactor(0.7)
         }
+        .aspectRatio(M.width / M.paneHeight, contentMode: .fit)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(choice.title)主题的界面预览")
+        .accessibilityLabel("\(choice.title)主题的界面预览：书架一角和阅读页一角")
         .accessibilityIdentifier("themePreview")
     }
 
-    private var hero: some View {
-        let shape = RoundedRectangle(cornerRadius: JerreaderRadius.control, style: .continuous)
-        return VStack(alignment: .leading, spacing: 6) {
-            Text("继续阅读")
-                .font(.caption.weight(.semibold))
-                .tracking(0.6)
-                .foregroundStyle(Color.white.opacity(0.76))
-            Text("こころ")
-                .font(.system(.title3, design: .serif).weight(.semibold))
-                .foregroundStyle(Color.white)
-            HStack(spacing: 10) {
-                GeometryReader { proxy in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Color.white.opacity(0.22))
-                        Capsule().fill(Color.white)
-                            .frame(width: proxy.size.width * Self.sampleProgress)
-                    }
-                }
-                .frame(height: 4)
-                Text("42%")
-                    .font(.caption.weight(.semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(Color.white.opacity(0.86))
-            }
-            .padding(.top, 4)
-        }
-        .lineLimit(1)
-        .minimumScaleFactor(0.7)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            // The hero gradient of 继续阅读 and 今日练习, in this colour.
-            shape
-                .fill(
+    // MARK: Pieces
+
+    private func place<Content: View>(_ frame: CGRect, _ scale: CGFloat, @ViewBuilder _ content: () -> Content) -> some View {
+        content()
+            .frame(width: frame.width * scale, height: frame.height * scale)
+            .offset(x: frame.minX * scale, y: frame.minY * scale)
+    }
+
+    private func pane<Content: View>(_ scale: CGFloat, background: Color, @ViewBuilder _ content: () -> Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: M.paneRadius * scale, style: .continuous)
+        return ZStack(alignment: .topLeading) { content() }
+            .frame(width: M.paneWidth * scale, height: M.paneHeight * scale, alignment: .topLeading)
+            .background(background, in: shape)
+            .clipShape(shape)
+            .overlay { shape.strokeBorder(JerreaderTheme.line, lineWidth: 0.75) }
+    }
+
+    // MARK: 书架
+
+    private func shelfPane(_ scale: CGFloat) -> some View {
+        let accent = JerreaderTheme.accent(for: choice)
+        let heroShape = RoundedRectangle(cornerRadius: M.heroRadius * scale, style: .continuous)
+        return pane(scale, background: JerreaderTheme.canvas(for: choice)) {
+            Text("书架")
+                .font(.system(size: M.titleSize * scale, weight: .bold))
+                .foregroundStyle(.primary)
+                .fixedSize()
+                .offset(x: M.titleOrigin.x * scale, y: M.titleOrigin.y * scale)
+
+            // The 继续阅读 hero, on the gradient of the hero cards.
+            place(M.hero, scale) {
+                heroShape.fill(
                     LinearGradient(
                         colors: [JerreaderTheme.accentDeep(for: choice), JerreaderTheme.ink],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
+                        startPoint: .topLeading, endPoint: .bottomTrailing
                     )
                 )
-                .overlay {
-                    shape.fill(
-                        RadialGradient(
-                            colors: [Color.white.opacity(0.16), Color.white.opacity(0)],
-                            center: .topLeading,
-                            startRadius: 0,
-                            endRadius: 260
-                        )
-                    )
+            }
+            Text("继续阅读")
+                .font(.system(size: M.heroEyebrowSize * scale, weight: .semibold))
+                .foregroundStyle(Color.white.opacity(0.76))
+                .fixedSize()
+                .offset(x: M.heroEyebrowOrigin.x * scale, y: M.heroEyebrowOrigin.y * scale)
+            Text("こころ")
+                .font(.system(size: M.heroTitleSize * scale, weight: .semibold, design: .serif))
+                .foregroundStyle(Color.white)
+                .fixedSize()
+                .offset(x: M.heroTitleOrigin.x * scale, y: M.heroTitleOrigin.y * scale)
+            place(M.heroBar, scale) {
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.22))
+                    Capsule().fill(Color.white)
+                        .frame(width: M.heroBar.width * M.heroBarProgress * scale)
                 }
+            }
+
+            // Three covers: the accent, the ink and a pale accent.
+            ForEach(Array(M.covers.enumerated()), id: \.offset) { index, frame in
+                let fill = [accent, JerreaderTheme.ink, accent.opacity(0.4)][index]
+                place(frame, scale) {
+                    ZStack(alignment: .topLeading) {
+                        RoundedRectangle(cornerRadius: M.coverRadius * scale, style: .continuous).fill(fill)
+                        Rectangle().fill(Color.white.opacity(0.22))
+                            .frame(width: M.coverSpineWidth * scale)
+                        RoundedRectangle(cornerRadius: 1 * scale)
+                            .fill(Color.white.opacity(0.5))
+                            .frame(width: (frame.width - 16) * scale, height: 3 * scale)
+                            .offset(x: 10 * scale, y: 12 * scale)
+                        RoundedRectangle(cornerRadius: 1 * scale)
+                            .fill(Color.white.opacity(0.3))
+                            .frame(width: (frame.width - 24) * scale, height: 3 * scale)
+                            .offset(x: 10 * scale, y: 19 * scale)
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: M.coverRadius * scale, style: .continuous))
+                }
+            }
+
+            // The tab bar, floating off the bottom: three marks, the first selected.
+            place(M.tabBar, scale) {
+                Capsule().fill(JerreaderTheme.paper.opacity(0.94))
+                    .overlay { Capsule().strokeBorder(JerreaderTheme.line, lineWidth: 0.5) }
+                    .shadow(color: JerreaderTheme.shadowTint.opacity(colorScheme == .dark ? 0 : 0.12), radius: 4 * scale, y: 2 * scale)
+            }
+            place(
+                CGRect(
+                    x: M.tabItemCenters[0] - M.tabSelectedBlock.width / 2,
+                    y: M.tabBar.midY - M.tabSelectedBlock.height / 2,
+                    width: M.tabSelectedBlock.width, height: M.tabSelectedBlock.height
+                ), scale
+            ) {
+                Capsule().fill(JerreaderTheme.accentFill(for: choice))
+            }
+            ForEach(Array(M.tabItemCenters.enumerated()), id: \.offset) { index, center in
+                place(
+                    CGRect(x: center - M.tabItemSize / 2, y: M.tabBar.midY - M.tabItemSize / 2,
+                           width: M.tabItemSize, height: M.tabItemSize), scale
+                ) {
+                    RoundedRectangle(cornerRadius: 2.5 * scale, style: .continuous)
+                        .fill(index == 0 ? accent : Color.primary.opacity(0.38))
+                }
+            }
+        }
+    }
+
+    // MARK: 阅读
+
+    private func readerPane(_ scale: CGFloat) -> some View {
+        let ink: Color = paper == .dark ? .white : Color(red: 0.07, green: 0.07, blue: 0.07)
+        let accent = JerreaderTheme.accent(for: choice)
+        return pane(scale, background: paper.paperColor) {
+            // The two bar capsules: close and the title on the left, the buttons on the right.
+            Group {
+            place(M.barLeft, scale) {
+                Capsule().fill(ink.opacity(0.07))
+                    .overlay { Capsule().strokeBorder(ink.opacity(0.14), lineWidth: 0.5) }
+            }
+            place(CGRect(x: M.barLeft.minX + 8, y: M.barLeft.midY - 3, width: 6, height: 6), scale) {
+                Image(systemName: "xmark").font(.system(size: 5.5 * scale, weight: .bold)).foregroundStyle(ink.opacity(0.7))
+            }
+            place(CGRect(x: M.barLeft.minX + 22, y: M.barLeft.midY - 2, width: 46, height: 4), scale) {
+                Capsule().fill(ink.opacity(0.32))
+            }
+            place(M.barRight, scale) {
+                Capsule().fill(ink.opacity(0.07))
+                    .overlay { Capsule().strokeBorder(ink.opacity(0.14), lineWidth: 0.5) }
+            }
+            ForEach(0 ..< 3, id: \.self) { index in
+                place(CGRect(x: M.barRight.minX + 11 + CGFloat(index) * 13, y: M.barRight.midY - 2, width: 4, height: 4), scale) {
+                    Circle().fill(ink.opacity(0.5))
+                }
+            }
+            }
+
+            // The selection under the third line, then the six lines of text.
+            Group {
+            place(M.selection, scale) {
+                RoundedRectangle(cornerRadius: 2 * scale, style: .continuous).fill(JerreaderTheme.accentFill(for: choice))
+            }
+            ForEach(Array(M.lineWidths.enumerated()), id: \.offset) { index, width in
+                place(CGRect(x: M.lineX, y: M.lineOriginY + CGFloat(index) * M.lineStep, width: width, height: M.lineHeight), scale) {
+                    Capsule().fill(ink.opacity(0.3))
+                }
+            }
+            }
+
+            // The translation window: grabber, the word, its meaning, 详细.
+            Group {
+            let windowShape = RoundedRectangle(cornerRadius: M.windowRadius * scale, style: .continuous)
+            place(M.window, scale) {
+                windowShape.fill(JerreaderTheme.paper)
+                    .overlay { windowShape.strokeBorder(JerreaderTheme.line, lineWidth: 0.5) }
+                    .shadow(color: JerreaderTheme.shadowTint.opacity(colorScheme == .dark ? 0 : 0.16), radius: 6 * scale, y: 3 * scale)
+            }
+            place(M.windowGrabber, scale) { Capsule().fill(Color.primary.opacity(0.22)) }
+            Text("言葉")
+                .font(.system(size: M.windowWordSize * scale, weight: .bold))
+                .foregroundStyle(.primary)
+                .fixedSize()
+                .offset(x: M.windowWordOrigin.x * scale, y: M.windowWordOrigin.y * scale)
+            ForEach(Array(M.windowLines.enumerated()), id: \.offset) { index, frame in
+                place(frame, scale) { Capsule().fill(Color.primary.opacity(index == 0 ? 0.32 : 0.2)) }
+            }
+            place(M.windowDetail, scale) {
+                Text("详细")
+                    .font(.system(size: M.windowDetailSize * scale, weight: .semibold))
+                    .foregroundStyle(accent)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(JerreaderTheme.accentFill(for: choice), in: Capsule())
+            }
+            }
         }
     }
 }
@@ -1023,6 +1194,19 @@ struct TranslationSettingsDetailView: View {
                 showsQuickSentenceToggle: showsQuickSentenceToggle,
                 showsAIActionBarToggle: showsAIActionBarToggle
             )
+            // 2.10.0 (R3): the settings home is one fixed screen, so 学习与 AI is a row of this page.
+            Section {
+                NavigationLink {
+                    LearningAISettingsView(translationSettings: settings)
+                } label: {
+                    LabeledContent("学习与 AI") {
+                        Text(LearningSettingsOptions.proactivityTitle(LearningSettings(defaults: .standard).proactivity))
+                    }
+                }
+                .accessibilityIdentifier("learningAISettingsLink")
+            } footer: {
+                Text("主动度、每日用量、学习用的模型、复习提醒和读过的句子。")
+            }
             Section {
                 NavigationLink("离线资源") { OfflineDictionaryView() }
             } footer: {
@@ -1054,6 +1238,23 @@ private struct DataPrivacySettingsView: View {
             } header: { Text("写出副本").settingsHeader() } footer: {
                 Text("密钥不会写入书籍、日志或安装包。备份只写入你选择的位置。")
             }
+            // 2.10.0 (R3): what each feature sends to the model, one line each.
+            Section {
+                ForEach(LearningPrivacyFacts.sends, id: \.feature) { fact in
+                    LabeledContent(fact.feature) {
+                        Text(fact.what).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            } header: {
+                Text("哪些功能会发送什么").settingsHeader()
+            } footer: {
+                Text(LearningPrivacyFacts.neverSent)
+            }
+            .accessibilityIdentifier("privacy-sends")
+            // 2.10.0: the settings home is one fixed screen, so the 拍照导入
+            // switches sit here rather than in a new row of it.
+            PhotoScanSettingsSection()
         }
         .scrollContentBackground(.hidden)
         .background(JerreaderCanvasBackground())
@@ -1113,11 +1314,7 @@ struct TranslationPreferencesSection: View {
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("翻译范围")
 
-                Toggle(
-                    "轻点翻译时禁用点按翻页",
-                    isOn: $disablesTapPageTurnsDuringQuickTranslation
-                )
-                .disabled(!quickSentenceEnabled)
+                ReaderEdgeModePicker()
 
                 Text(
                     quickSentenceEnabled
@@ -1332,10 +1529,7 @@ struct TranslationPreferencesSection: View {
         let target = settings.quickTranslationUnit == .sentence
             ? "句子"
             : "段落"
-        if disablesTapPageTurnsDuringQuickTranslation {
-            return "轻点模式下单击翻译当前\(target)，滑动仍可翻页。关闭后，长按框选与左右点按翻页可同时使用。"
-        }
-        return "轻点正文翻译当前\(target)；点按左右边缘翻页。长按可智能补全，拖动手柄后按最终框选内容翻译。"
+        return "轻点正文翻译当前\(target)。长按可智能补全，拖动手柄后按最终框选内容翻译。"
     }
 
     /// The provider and model in use, as the AI 大模型 row shows them.
@@ -1481,11 +1675,14 @@ struct TranslationPreferencesSection: View {
         let sample = source == .japanese ? "こんにちは。" : "Hello."
         connectionTestTask = Task { @MainActor in
             do {
-                _ = try await service.translate(
-                    text: sample,
-                    sourceLanguage: source,
-                    targetLanguage: target
-                )
+                // Counted under 测试连接 (2.9.0).
+                _ = try await AIUsageContext.$feature.withValue(.test) {
+                    try await service.translate(
+                        text: sample,
+                        sourceLanguage: source,
+                        targetLanguage: target
+                    )
+                }
                 guard !Task.isCancelled else { return }
                 connectionTestState = .success
             } catch is CancellationError {

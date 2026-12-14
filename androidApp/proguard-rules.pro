@@ -23,3 +23,6 @@
 
 # Kotlin metadata and generic signatures are read by Readium's serializers.
 -keepattributes Signature,InnerClasses,EnclosingMethod,*Annotation*
+
+# ONNX Runtime (2.10.0 R5 photo scan): its native library finds the Java classes and their fields by name over JNI.
+-keep class ai.onnxruntime.** { *; }

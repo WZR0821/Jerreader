@@ -120,10 +120,12 @@ private object GuideTint {
 @Composable
 private fun QuickStartSection(modifier: Modifier = Modifier) {
     GuideSection("快速开始", modifier) {
-        GuideStepRow(1, "导入书籍", "在“书架”右上角点“＋”，先选 EPUB、PDF、DOCX 或 TXT 格式，再选文件；导入完成后会直接打开。")
+        GuideStepRow(1, "导入书籍", "先在书架上方选“书籍”或“漫画”，再点右上角“＋”、选格式和文件；书籍支持 EPUB、PDF、DOCX、TXT，漫画支持 $JERREADER_COMIC_FORMATS。导入完成后会直接打开。")
         GuideStepRow(2, "打开阅读", "轻点封面进入阅读器；应用会自动保存每本书的阅读位置和排版偏好。")
-        GuideStepRow(3, "选择翻译", "在设置的“翻译与 AI”中选择“句子”或“段落”，再轻点正文即可一次翻译一个句子或段落；长按会启用系统选区，并可从菜单选择翻译、查词或划线。")
-        GuideStepRow(4, "保存学习内容", "译文浮窗只显示译文，顶部一行小字写着语言方向、翻译来源和第几次查：拖顶部横条移动，右上角关闭；点关闭旁的“原文”（竖排时在“更多”里）展开原文，可加注音，认错或想改的字可以修订后重新翻译；收藏、朗读、AI 解读、划线与笔记、加入生词本等都在左上角“更多”里。译文收藏与生词统一放在“学习”栏。", showDivider = false)
+        GuideStepRow(3, "选择翻译", "在设置的“翻译与 AI”中选择“句子”或“段落”，再轻点正文即可一次翻译一个句子或段落；长按选词或选一段会直接出窗口，拖动手柄可调整范围，窗口跟着更新。")
+        GuideStepRow(4, "从翻译缓存出题", "在书里点译后，点「用这句练习」。也可以在「学习」里从翻译缓存出题，最近点过的排在前面。对照译文补全原句，卡住时点「提示」或「看答案」。收藏方便查找，加入复习后才会提醒。自评不改复习时间，在「今天复习」里评级才会调整。", showDivider = true)
+        GuideStepRow(5, "管理学习隐私", "缓存出题在本机完成。手动换题和译后自动用 AI 出题会发送原句与译文，可能计费。自动出题默认关闭，与自动整理分开设置。漫画整页翻译只发送识别出的文字，另选看图时才会请求图片授权。", showDivider = true)
+        GuideStepRow(6, "编辑页面", "截图和照片都能在成册确认页点「编辑页面」。调整明暗，涂抹消除或恢复。要拼两页，先排在一起，再选「和下一页拼合」。可以交换左右、调整重叠和高度。点「应用」后仍能撤销。", showDivider = false)
     }
 }
 
@@ -132,12 +134,12 @@ private fun ImportSection(modifier: Modifier = Modifier) {
     GuideSection("如何导入", modifier) {
         GuideItem(
             "从“文件”导入",
-            "书架 → 右上角“＋” → 先选格式 → 选择文件。选 PDF 时系统文件列表里只有 PDF 能选，其他格式会变灰；导入后直接进入阅读，重复文件会打开书架中的现有副本。支持设备存储、下载目录、云盘和外接存储。",
+            "点格式直接选择文件。系统没有显示目标文件时，可用「兼容模式」。授权文件夹后可以只看所选格式、进入子文件夹或忘记授权。导入始终检查内容并使用副本。支持设备存储、下载目录、云盘和外接存储。",
             JerreaderIcon.FOLDER, GuideTint.accent
         )
         GuideItem(
             "从其他 App 导入",
-            "在文件管理器、浏览器、邮件或聊天应用中选择“用其他应用打开”，选择 Jerreader；应用会导入文档并进入阅读页。",
+            "在文件管理器、浏览器、邮件或聊天应用中选择“用其他应用打开”，选择 Jerreader；Jerreader会导入文档并直接进入阅读页。",
             JerreaderIcon.DOWNLOAD, GuideTint.accent
         )
         GuideItem("从电脑传输", "可通过 USB 文件传输把文件放入设备存储，再从系统“文件”中选择。", JerreaderIcon.EXTERNAL_DRIVE, GuideTint.accent)
@@ -171,7 +173,7 @@ private fun ReadingSection(modifier: Modifier = Modifier) {
         )
         GuideItem(
             "跨页句段",
-            "句子在页边界被截断时，译文卡片的“更多”里会出现“扩展跨页句段”；应用会先在本机补齐可确认的句子，再只请求一次翻译。没有可靠上下文时不会臆造内容。",
+            "句子在页边界被截断时，译文卡片的“更多”里会出现“扩展跨页句段”；应用会先在本机补齐可确认的句子，再只请求一次翻译。",
             JerreaderIcon.GRID, GuideTint.reading
         )
         GuideItem(
@@ -209,7 +211,7 @@ private fun FeatureSection(modifier: Modifier = Modifier) {
         )
         GuideItem(
             "目录、搜索、书签与批注",
-            "阅读器的“导航”按钮集中提供章节目录、全文搜索、书签和划线批注；点正文上的高亮可直接编辑该条批注。",
+            "点阅读器顶栏的书名（书名右边有个小箭头）打开“目录与阅读导航”，集中提供章节目录、全文搜索、书签和划线批注；点正文上的高亮可直接编辑该条批注。",
             JerreaderIcon.TABLE_OF_CONTENTS, GuideTint.reading
         )
         GuideItem(

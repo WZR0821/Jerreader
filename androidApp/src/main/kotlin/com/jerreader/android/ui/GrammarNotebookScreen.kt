@@ -79,6 +79,7 @@ fun GrammarNotebookScreen(graph: AppGraph) {
         it.language, learningLanguageName(it.language)).any { value -> value.contains(search, ignoreCase = true) } } }
     LearningPage {
         item(key = "hint") { LearningHint("在解析结果中保存已有解释，可在这里编辑标题、语言、解释和标签。") }
+        item(key = "library") { GrammarPointLibrarySection(graph) }
         item(key = "search") {
             LearningTextField("搜索标题、原句、解释或标签", search, icon = JerreaderIcon.SEARCH) { search = it }
         }

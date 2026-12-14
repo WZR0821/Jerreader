@@ -323,6 +323,25 @@ class ImmutablePublicationStore(
         return if (inferredExtension != null) "$displayName.$inferredExtension" else displayName
     }
 
+    /**
+     * The first [maximum] bytes of the picked file (2.10.0 §2.5), for the
+     * check of what it really is. Reads the provider's stream only; nothing
+     * is written, and the file is not touched.
+     */
+    fun readHead(source: Uri, maximum: Int): ByteArray {
+        val input = checkNotNull(context.contentResolver.openInputStream(source)) { "无法读取所选文件。" }
+        return input.use { stream ->
+            val buffer = ByteArray(maximum)
+            var filled = 0
+            while (filled < maximum) {
+                val count = stream.read(buffer, filled, maximum - filled)
+                if (count < 0) break
+                filled += count
+            }
+            if (filled == maximum) buffer else buffer.copyOf(filled)
+        }
+    }
+
     private fun sourceSize(source: Uri): Long? = runCatching {
         context.contentResolver.query(
             source,

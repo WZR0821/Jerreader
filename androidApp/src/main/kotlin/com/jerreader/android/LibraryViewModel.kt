@@ -80,6 +80,12 @@ interface LibraryShelfKindStorage {
     }
 }
 
+/** What the import page says of the last pick, and how many times it has been asked to close (2.10.0 R2). */
+private data class ImportPageState(
+    val problem: String? = null,
+    val closings: Int = 0
+)
+
 /** The section on show and, once an import or 按漫画阅读 moved the shelf, where to. */
 private data class LibraryShelfState(
     val kind: LibraryShelfKind,
@@ -100,6 +106,8 @@ class LibraryViewModel(
     private val operation = MutableStateFlow(LibraryOperationState())
     private val shelf = MutableStateFlow(LibraryShelfState(shelfStorage.load()))
     private val promptState = MutableStateFlow<LibraryPrompt?>(null)
+    /** 2.10.0 R2: what the import page (kept open under the system picker) says of the last pick, and how often it was asked to close. */
+    private val importPage = MutableStateFlow(ImportPageState())
     /** The dialog the shelf shows (2.2.2); null for none. */
     val prompt: StateFlow<LibraryPrompt?> = promptState.asStateFlow()
     private val eventChannel = Channel<LibraryEvent>(capacity = Channel.BUFFERED)
@@ -122,14 +130,16 @@ class LibraryViewModel(
     /** The last 编辑书籍 save, which 按漫画阅读's notice waits for. */
     private var bookUpdateJob: Job? = null
 
-    val uiState = combine(repository.observeBooks(), operation, shelf) { books, operationState, shelfState ->
+    val uiState = combine(repository.observeBooks(), operation, shelf, importPage) { books, operationState, shelfState, page ->
         LibraryUiState(
             books = books,
             isLoading = false,
             isImporting = operationState.isImporting,
             message = operationState.message,
             shelfKind = shelfState.kind,
-            shelfLanding = shelfState.landing
+            shelfLanding = shelfState.landing,
+            importProblem = page.problem,
+            importPageClosings = page.closings
         )
     }.stateIn(
         scope = viewModelScope,
@@ -171,7 +181,10 @@ class LibraryViewModel(
     fun importEpub(source: Uri) = importPublication(source)
 
     /** "+" opened the file picker for [request] (2.5.0): kept until the pick comes back, through a turn of the phone or the app being ended. */
+    private var importGeneration = 0L
+
     fun beginPendingImport(request: LibraryImportRequest) {
+        clearImportProblem()
         savedState[KEY_PENDING_SHELF] = request.shelf.storageValue
         savedState[KEY_PENDING_CHOICE] = request.choice.id
     }
@@ -193,15 +206,60 @@ class LibraryViewModel(
     fun importPicked(source: Uri, request: LibraryImportRequest) {
         if (operation.value.isImporting) return
         viewModelScope.launch {
-            val name = runCatching { importService.displayName(source) }.getOrNull()
-            if (name != null && !LibraryShelfPolicy.accepts(request.choice, request.shelf, name)) {
-                operation.value = LibraryOperationState(
-                    message = LibraryShelfPolicy.wrongFileMessage(request.choice, request.shelf)
-                )
+            val problem = checkPicked(source, request)
+            if (problem != null) {
+                operation.value = LibraryOperationState(message = problem)
                 return@launch
             }
             importPublication(source, asComic = request.asComic, shelfAtImport = request.shelf)
         }
+    }
+
+    /**
+     * A file the system picker returned for "+" (2.10.0 R2, R1-导入-1). A file that cannot be imported for
+     * [request] is answered on the import page, which stays open for another pick; one that can closes the
+     * page and goes the way [importPicked] does.
+     */
+    fun importFromPicker(source: Uri, request: LibraryImportRequest) {
+        if (operation.value.isImporting) return
+        val generation = ++importGeneration
+        viewModelScope.launch {
+            val problem = checkPicked(source, request)
+            if (generation != importGeneration) return@launch
+            if (problem != null) {
+                importPage.value = importPage.value.copy(problem = problem)
+                return@launch
+            }
+            importPage.value = ImportPageState(problem = null, closings = importPage.value.closings + 1)
+            importPublication(source, asComic = request.asComic, shelfAtImport = request.shelf)
+        }
+    }
+
+    /** The system picker for "+" was cancelled (or its request was lost): the import page closes, as it always did. */
+    fun closeImportPage() {
+        importGeneration++
+        importPage.value = ImportPageState(problem = null, closings = importPage.value.closings + 1)
+    }
+
+    /** "+" is about to open the picker again, or another format was chosen: the last reason is stale. */
+    fun clearImportProblem() {
+        importGeneration++
+        if (importPage.value.problem != null) importPage.value = importPage.value.copy(problem = null)
+    }
+
+    /**
+     * Why a picked file cannot be imported for [request], in the words the
+     * shelf shows, or null when it can (2.10.0 §2.5): its name must fit the
+     * format chosen, and its first bytes must be what the name says. The
+     * folder list asks this too, so a wrong file is said right there and the
+     * list stays for another pick.
+     */
+    suspend fun checkPicked(source: Uri, request: LibraryImportRequest): String? {
+        val name = runCatching { importService.displayName(source) }.getOrNull()
+        if (name != null && !LibraryShelfPolicy.accepts(request.choice, request.shelf, name)) {
+            return LibraryShelfPolicy.wrongFileMessage(request.choice, request.shelf)
+        }
+        return importService.contentMismatch(source)
     }
 
     /**
@@ -219,7 +277,13 @@ class LibraryViewModel(
     ) {
         if (operation.value.isImporting) return
         viewModelScope.launch {
+            // Every way in (picker, folder list, 用 Jerreader 打开, 分享到 Jerreader)
+            // ends here, so the first-bytes check of 2.10.0 §2.5 is made here too.
             operation.value = LibraryOperationState(isImporting = true)
+            importService.contentMismatch(source)?.let { message ->
+                operation.value = LibraryOperationState(message = message)
+                return@launch
+            }
             runCatching { importService.importPublication(source, asComic, keepsOriginalLayout) }
                 .onSuccess { outcome ->
                     // The shelf follows the book to its section (2.5.0); an
@@ -420,9 +484,10 @@ class LibraryViewModel(
     /** Applies one batch edit inside the Room transaction when available. */
     fun updateBooks(
         books: List<LibraryBook>,
-        category: String,
-        series: String,
-        language: String,
+        /** Null leaves the folder, series or language alone; blank clears it (iOS 批量整理's switches). */
+        category: String?,
+        series: String?,
+        language: String?,
         tags: List<String>
     ) {
         if (books.isEmpty()) return
@@ -443,9 +508,9 @@ class LibraryViewModel(
                             id = book.id,
                             title = book.title,
                             author = book.author,
-                            language = language.ifBlank { book.language },
-                            category = category.ifBlank { book.category },
-                            series = series.ifBlank { book.series },
+                            language = if (language == null) book.language else language.trim().ifBlank { null },
+                            category = category?.trim() ?: book.category,
+                            series = series?.trim() ?: book.series,
                             tags = (book.tags + tags).distinctBy(String::lowercase)
                         )
                     }

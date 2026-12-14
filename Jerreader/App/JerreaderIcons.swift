@@ -1205,38 +1205,100 @@ enum JerreaderIconImage {
             for name in ["PHOTO", "photo"] { result[name] = image }
         }
         do {
-            let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { _ in
-                UIColor.black.setFill()
-                let p = UIBezierPath()
-                p.usesEvenOddFillRule = true
-                // Outer rounded frame (3,4)-(21,20)
-                p.move(to: CGPoint(x: 6, y: 4))
-                p.addLine(to: CGPoint(x: 18, y: 4))
-                p.addQuadCurve(to: CGPoint(x: 21, y: 7), controlPoint: CGPoint(x: 21, y: 4))
-                p.addLine(to: CGPoint(x: 21, y: 17))
-                p.addQuadCurve(to: CGPoint(x: 18, y: 20), controlPoint: CGPoint(x: 21, y: 20))
-                p.addLine(to: CGPoint(x: 6, y: 20))
-                p.addQuadCurve(to: CGPoint(x: 3, y: 17), controlPoint: CGPoint(x: 3, y: 20))
-                p.addLine(to: CGPoint(x: 3, y: 7))
-                p.addQuadCurve(to: CGPoint(x: 6, y: 4), controlPoint: CGPoint(x: 3, y: 4))
-                p.close()
-                // Cut-out sun circle
-                p.move(to: CGPoint(x: 17.3, y: 8.5))
-                p.addCurve(to: CGPoint(x: 15.5, y: 10.3), controlPoint1: CGPoint(x: 17.3, y: 9.5), controlPoint2: CGPoint(x: 16.5, y: 10.3))
-                p.addCurve(to: CGPoint(x: 13.7, y: 8.5), controlPoint1: CGPoint(x: 14.5, y: 10.3), controlPoint2: CGPoint(x: 13.7, y: 9.5))
-                p.addCurve(to: CGPoint(x: 15.5, y: 6.7), controlPoint1: CGPoint(x: 13.7, y: 7.5), controlPoint2: CGPoint(x: 14.5, y: 6.7))
-                p.addCurve(to: CGPoint(x: 17.3, y: 8.5), controlPoint1: CGPoint(x: 16.5, y: 6.7), controlPoint2: CGPoint(x: 17.3, y: 7.5))
-                p.close()
-                // Cut-out mountain range
-                p.move(to: CGPoint(x: 4.8, y: 18))
-                p.addLine(to: CGPoint(x: 9.5, y: 12))
-                p.addLine(to: CGPoint(x: 13.8, y: 16.2))
-                p.addLine(to: CGPoint(x: 16.6, y: 13.3))
-                p.addLine(to: CGPoint(x: 19.4, y: 18))
-                p.close()
-                p.fill()
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { context in
+                UIColor.black.setStroke(); UIColor.black.setFill()
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 6, y: 4))
+                    p.addLine(to: CGPoint(x: 18, y: 4))
+                    p.addQuadCurve(to: CGPoint(x: 21, y: 7), controlPoint: CGPoint(x: 21, y: 4))
+                    p.addLine(to: CGPoint(x: 21, y: 17))
+                    p.addQuadCurve(to: CGPoint(x: 18, y: 20), controlPoint: CGPoint(x: 21, y: 20))
+                    p.addLine(to: CGPoint(x: 6, y: 20))
+                    p.addQuadCurve(to: CGPoint(x: 3, y: 17), controlPoint: CGPoint(x: 3, y: 20))
+                    p.addLine(to: CGPoint(x: 3, y: 7))
+                    p.addQuadCurve(to: CGPoint(x: 6, y: 4), controlPoint: CGPoint(x: 3, y: 4))
+                    p.close()
+                    p.move(to: CGPoint(x: 17.3, y: 8.5))
+                    p.addCurve(to: CGPoint(x: 15.5, y: 10.3), controlPoint1: CGPoint(x: 17.3, y: 9.5), controlPoint2: CGPoint(x: 16.5, y: 10.3))
+                    p.addCurve(to: CGPoint(x: 13.7, y: 8.5), controlPoint1: CGPoint(x: 14.5, y: 10.3), controlPoint2: CGPoint(x: 13.7, y: 9.5))
+                    p.addCurve(to: CGPoint(x: 15.5, y: 6.7), controlPoint1: CGPoint(x: 13.7, y: 7.5), controlPoint2: CGPoint(x: 14.5, y: 6.7))
+                    p.addCurve(to: CGPoint(x: 17.3, y: 8.5), controlPoint1: CGPoint(x: 16.5, y: 6.7), controlPoint2: CGPoint(x: 17.3, y: 7.5))
+                    p.close()
+                    p.move(to: CGPoint(x: 4.8, y: 18))
+                    p.addLine(to: CGPoint(x: 9.5, y: 12))
+                    p.addLine(to: CGPoint(x: 13.8, y: 16.2))
+                    p.addLine(to: CGPoint(x: 16.6, y: 13.3))
+                    p.addLine(to: CGPoint(x: 19.4, y: 18))
+                    p.close()
+                    p.fill()
+                }
             }.withRenderingMode(.alwaysTemplate)
             for name in ["PHOTO_FILLED", "photo.fill"] { result[name] = image }
+        }
+        do {
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { context in
+                UIColor.black.setStroke(); UIColor.black.setFill()
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 16.5, y: 3.8))
+                    p.addLine(to: CGPoint(x: 20.2, y: 7.5))
+                    p.addLine(to: CGPoint(x: 8.4, y: 19.3))
+                    p.addLine(to: CGPoint(x: 4, y: 20))
+                    p.addLine(to: CGPoint(x: 4.7, y: 15.6))
+                    p.close()
+                    p.move(to: CGPoint(x: 14.3, y: 6))
+                    p.addLine(to: CGPoint(x: 18, y: 9.7))
+                    p.stroke()
+                }
+            }.withRenderingMode(.alwaysTemplate)
+            for name in ["PENCIL"] { result[name] = image }
+        }
+        do {
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { context in
+                UIColor.black.setStroke(); UIColor.black.setFill()
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 21, y: 12))
+                    p.addCurve(to: CGPoint(x: 12, y: 21), controlPoint1: CGPoint(x: 21, y: 16.97), controlPoint2: CGPoint(x: 16.97, y: 21))
+                    p.addCurve(to: CGPoint(x: 3, y: 12), controlPoint1: CGPoint(x: 7.03, y: 21), controlPoint2: CGPoint(x: 3, y: 16.97))
+                    p.addCurve(to: CGPoint(x: 12, y: 3), controlPoint1: CGPoint(x: 3, y: 7.03), controlPoint2: CGPoint(x: 7.03, y: 3))
+                    p.addCurve(to: CGPoint(x: 21, y: 12), controlPoint1: CGPoint(x: 16.97, y: 3), controlPoint2: CGPoint(x: 21, y: 7.03))
+                    p.close()
+                    p.move(to: CGPoint(x: 9.3, y: 9.3))
+                    p.addLine(to: CGPoint(x: 14.7, y: 14.7))
+                    p.move(to: CGPoint(x: 14.7, y: 9.3))
+                    p.addLine(to: CGPoint(x: 9.3, y: 14.7))
+                    p.stroke()
+                }
+            }.withRenderingMode(.alwaysTemplate)
+            for name in ["CLOSE_CIRCLE"] { result[name] = image }
+        }
+        do {
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { context in
+                UIColor.black.setStroke(); UIColor.black.setFill()
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 2.2, y: 12))
+                    p.addCurve(to: CGPoint(x: 12, y: 5), controlPoint1: CGPoint(x: 4.2, y: 7.4), controlPoint2: CGPoint(x: 7.8, y: 5))
+                    p.addCurve(to: CGPoint(x: 21.8, y: 12), controlPoint1: CGPoint(x: 16.2, y: 5), controlPoint2: CGPoint(x: 19.8, y: 7.4))
+                    p.addCurve(to: CGPoint(x: 12, y: 19), controlPoint1: CGPoint(x: 19.8, y: 16.6), controlPoint2: CGPoint(x: 16.2, y: 19))
+                    p.addCurve(to: CGPoint(x: 2.2, y: 12), controlPoint1: CGPoint(x: 7.8, y: 19), controlPoint2: CGPoint(x: 4.2, y: 16.6))
+                    p.close()
+                    p.move(to: CGPoint(x: 15, y: 12))
+                    p.addCurve(to: CGPoint(x: 12, y: 15), controlPoint1: CGPoint(x: 15, y: 13.66), controlPoint2: CGPoint(x: 13.66, y: 15))
+                    p.addCurve(to: CGPoint(x: 9, y: 12), controlPoint1: CGPoint(x: 10.34, y: 15), controlPoint2: CGPoint(x: 9, y: 13.66))
+                    p.addCurve(to: CGPoint(x: 12, y: 9), controlPoint1: CGPoint(x: 9, y: 10.34), controlPoint2: CGPoint(x: 10.34, y: 9))
+                    p.addCurve(to: CGPoint(x: 15, y: 12), controlPoint1: CGPoint(x: 13.66, y: 9), controlPoint2: CGPoint(x: 15, y: 10.34))
+                    p.close()
+                    p.stroke()
+                }
+            }.withRenderingMode(.alwaysTemplate)
+            for name in ["EYE"] { result[name] = image }
         }
         do {
             let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { context in
@@ -1632,6 +1694,933 @@ enum JerreaderIconImage {
                 }
             }.withRenderingMode(.alwaysTemplate)
             for name in ["HAND_FILLED"] { result[name] = image }
+        }
+        do {
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { context in
+                UIColor.black.setStroke(); UIColor.black.setFill()
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 4, y: 9.5))
+                    p.addLine(to: CGPoint(x: 8.5, y: 9.5))
+                    p.addLine(to: CGPoint(x: 13.5, y: 5.5))
+                    p.addLine(to: CGPoint(x: 13.5, y: 18.5))
+                    p.addLine(to: CGPoint(x: 8.5, y: 14.5))
+                    p.addLine(to: CGPoint(x: 4, y: 14.5))
+                    p.close()
+                    p.fill()
+                }
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 16.5, y: 8.8))
+                    p.addQuadCurve(to: CGPoint(x: 16.5, y: 15.2), controlPoint: CGPoint(x: 18.7, y: 12))
+                    p.move(to: CGPoint(x: 19, y: 6.2))
+                    p.addQuadCurve(to: CGPoint(x: 19, y: 17.8), controlPoint: CGPoint(x: 22.2, y: 12))
+                    p.stroke()
+                }
+            }.withRenderingMode(.alwaysTemplate)
+            for name in ["SPEAKER"] { result[name] = image }
+        }
+        do {
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { context in
+                UIColor.black.setStroke(); UIColor.black.setFill()
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 7.5, y: 6.5))
+                    p.addLine(to: CGPoint(x: 16.5, y: 6.5))
+                    p.addQuadCurve(to: CGPoint(x: 17.5, y: 7.5), controlPoint: CGPoint(x: 17.5, y: 6.5))
+                    p.addLine(to: CGPoint(x: 17.5, y: 16.5))
+                    p.addQuadCurve(to: CGPoint(x: 16.5, y: 17.5), controlPoint: CGPoint(x: 17.5, y: 17.5))
+                    p.addLine(to: CGPoint(x: 7.5, y: 17.5))
+                    p.addQuadCurve(to: CGPoint(x: 6.5, y: 16.5), controlPoint: CGPoint(x: 6.5, y: 17.5))
+                    p.addLine(to: CGPoint(x: 6.5, y: 7.5))
+                    p.addQuadCurve(to: CGPoint(x: 7.5, y: 6.5), controlPoint: CGPoint(x: 6.5, y: 6.5))
+                    p.close()
+                    p.fill()
+                }
+            }.withRenderingMode(.alwaysTemplate)
+            for name in ["STOP"] { result[name] = image }
+        }
+        do {
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { context in
+                UIColor.black.setStroke(); UIColor.black.setFill()
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 5, y: 15))
+                    p.addLine(to: CGPoint(x: 12, y: 8))
+                    p.addLine(to: CGPoint(x: 19, y: 15))
+                    p.stroke()
+                }
+            }.withRenderingMode(.alwaysTemplate)
+            for name in ["CHEVRON_UP"] { result[name] = image }
+        }
+        do {
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { context in
+                UIColor.black.setStroke(); UIColor.black.setFill()
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 21, y: 10))
+                    p.addCurve(to: CGPoint(x: 10, y: 3), controlPoint1: CGPoint(x: 20, y: 4), controlPoint2: CGPoint(x: 15, y: 2))
+                    p.addCurve(to: CGPoint(x: 7, y: 20), controlPoint1: CGPoint(x: 2, y: 4), controlPoint2: CGPoint(x: 0, y: 16))
+                    p.addCurve(to: CGPoint(x: 20, y: 18), controlPoint1: CGPoint(x: 12, y: 23), controlPoint2: CGPoint(x: 18, y: 21))
+                    p.move(to: CGPoint(x: 22, y: 4))
+                    p.addLine(to: CGPoint(x: 22, y: 11))
+                    p.addLine(to: CGPoint(x: 15, y: 11))
+                    p.stroke()
+                }
+            }.withRenderingMode(.alwaysTemplate)
+            for name in ["ARROW_CLOCKWISE"] { result[name] = image }
+        }
+        do {
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { context in
+                UIColor.black.setStroke(); UIColor.black.setFill()
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 4.6, y: 10.4))
+                    p.addCurve(to: CGPoint(x: 12, y: 4.5), controlPoint1: CGPoint(x: 5.4, y: 6.9), controlPoint2: CGPoint(x: 8.4, y: 4.5))
+                    p.addCurve(to: CGPoint(x: 19.2, y: 9.6), controlPoint1: CGPoint(x: 15.4, y: 4.5), controlPoint2: CGPoint(x: 18.3, y: 6.7))
+                    p.move(to: CGPoint(x: 19.4, y: 13.6))
+                    p.addCurve(to: CGPoint(x: 12, y: 19.5), controlPoint1: CGPoint(x: 18.6, y: 17.1), controlPoint2: CGPoint(x: 15.6, y: 19.5))
+                    p.addCurve(to: CGPoint(x: 4.8, y: 14.4), controlPoint1: CGPoint(x: 8.6, y: 19.5), controlPoint2: CGPoint(x: 5.7, y: 17.3))
+                    p.stroke()
+                }
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 16.6, y: 9.4))
+                    p.addLine(to: CGPoint(x: 22, y: 9.4))
+                    p.addLine(to: CGPoint(x: 19.3, y: 13.2))
+                    p.close()
+                    p.move(to: CGPoint(x: 2, y: 14.6))
+                    p.addLine(to: CGPoint(x: 7.4, y: 14.6))
+                    p.addLine(to: CGPoint(x: 4.7, y: 10.8))
+                    p.close()
+                    p.fill()
+                }
+            }.withRenderingMode(.alwaysTemplate)
+            for name in ["ARROW_TRIANGLE_CIRCLEPATH"] { result[name] = image }
+        }
+        do {
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { context in
+                UIColor.black.setStroke(); UIColor.black.setFill()
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 12, y: 2))
+                    p.addLine(to: CGPoint(x: 15, y: 8))
+                    p.addLine(to: CGPoint(x: 22, y: 9))
+                    p.addLine(to: CGPoint(x: 17, y: 14))
+                    p.addLine(to: CGPoint(x: 18, y: 21))
+                    p.addLine(to: CGPoint(x: 12, y: 18))
+                    p.addLine(to: CGPoint(x: 6, y: 21))
+                    p.addLine(to: CGPoint(x: 7, y: 14))
+                    p.addLine(to: CGPoint(x: 2, y: 9))
+                    p.addLine(to: CGPoint(x: 9, y: 8))
+                    p.close()
+                    p.move(to: CGPoint(x: 3, y: 3))
+                    p.addLine(to: CGPoint(x: 21, y: 21))
+                    p.stroke()
+                }
+            }.withRenderingMode(.alwaysTemplate)
+            for name in ["STAR_SLASH"] { result[name] = image }
+        }
+        do {
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { context in
+                UIColor.black.setStroke(); UIColor.black.setFill()
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 13.5, y: 3.5))
+                    p.addLine(to: CGPoint(x: 20.5, y: 10.5))
+                    p.addLine(to: CGPoint(x: 12, y: 19))
+                    p.addLine(to: CGPoint(x: 5, y: 12))
+                    p.close()
+                    p.move(to: CGPoint(x: 6.5, y: 13.5))
+                    p.addLine(to: CGPoint(x: 4, y: 20))
+                    p.addLine(to: CGPoint(x: 10.5, y: 17.5))
+                    p.move(to: CGPoint(x: 14, y: 22))
+                    p.addLine(to: CGPoint(x: 21, y: 22))
+                    p.stroke()
+                }
+            }.withRenderingMode(.alwaysTemplate)
+            for name in ["HIGHLIGHTER"] { result[name] = image }
+        }
+        do {
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { context in
+                UIColor.black.setStroke(); UIColor.black.setFill()
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 16.5, y: 1.8))
+                    p.addLine(to: CGPoint(x: 20.2, y: 5.5))
+                    p.addLine(to: CGPoint(x: 8.4, y: 17.3))
+                    p.addLine(to: CGPoint(x: 4, y: 18))
+                    p.addLine(to: CGPoint(x: 4.7, y: 13.6))
+                    p.close()
+                    p.move(to: CGPoint(x: 14.3, y: 4))
+                    p.addLine(to: CGPoint(x: 18, y: 7.7))
+                    p.move(to: CGPoint(x: 3, y: 21.5))
+                    p.addLine(to: CGPoint(x: 21, y: 21.5))
+                    p.stroke()
+                }
+            }.withRenderingMode(.alwaysTemplate)
+            for name in ["PENCIL_LINE"] { result[name] = image }
+        }
+        do {
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { context in
+                UIColor.black.setStroke(); UIColor.black.setFill()
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 14, y: 4))
+                    p.addLine(to: CGPoint(x: 5, y: 4))
+                    p.addQuadCurve(to: CGPoint(x: 3, y: 6), controlPoint: CGPoint(x: 3, y: 4))
+                    p.addLine(to: CGPoint(x: 3, y: 19))
+                    p.addQuadCurve(to: CGPoint(x: 5, y: 21), controlPoint: CGPoint(x: 3, y: 21))
+                    p.addLine(to: CGPoint(x: 17, y: 21))
+                    p.addQuadCurve(to: CGPoint(x: 19, y: 19), controlPoint: CGPoint(x: 19, y: 21))
+                    p.addLine(to: CGPoint(x: 19, y: 11))
+                    p.move(to: CGPoint(x: 7, y: 10))
+                    p.addLine(to: CGPoint(x: 12, y: 10))
+                    p.move(to: CGPoint(x: 7, y: 14))
+                    p.addLine(to: CGPoint(x: 15, y: 14))
+                    p.move(to: CGPoint(x: 7, y: 17.5))
+                    p.addLine(to: CGPoint(x: 12, y: 17.5))
+                    p.move(to: CGPoint(x: 19, y: 1.5))
+                    p.addLine(to: CGPoint(x: 19, y: 8.5))
+                    p.move(to: CGPoint(x: 15.5, y: 5))
+                    p.addLine(to: CGPoint(x: 22.5, y: 5))
+                    p.stroke()
+                }
+            }.withRenderingMode(.alwaysTemplate)
+            for name in ["NOTE_BADGE_PLUS"] { result[name] = image }
+        }
+        do {
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { context in
+                UIColor.black.setStroke(); UIColor.black.setFill()
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 5, y: 5))
+                    p.addLine(to: CGPoint(x: 19, y: 5))
+                    p.addQuadCurve(to: CGPoint(x: 21, y: 7), controlPoint: CGPoint(x: 21, y: 5))
+                    p.addLine(to: CGPoint(x: 21, y: 17))
+                    p.addQuadCurve(to: CGPoint(x: 19, y: 19), controlPoint: CGPoint(x: 21, y: 19))
+                    p.addLine(to: CGPoint(x: 5, y: 19))
+                    p.addQuadCurve(to: CGPoint(x: 3, y: 17), controlPoint: CGPoint(x: 3, y: 19))
+                    p.addLine(to: CGPoint(x: 3, y: 7))
+                    p.addQuadCurve(to: CGPoint(x: 5, y: 5), controlPoint: CGPoint(x: 3, y: 5))
+                    p.close()
+                    p.move(to: CGPoint(x: 12, y: 5))
+                    p.addLine(to: CGPoint(x: 12, y: 19))
+                    p.stroke()
+                }
+            }.withRenderingMode(.alwaysTemplate)
+            for name in ["RECTANGLE_SPLIT"] { result[name] = image }
+        }
+        do {
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { context in
+                UIColor.black.setStroke(); UIColor.black.setFill()
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 3, y: 5))
+                    p.addLine(to: CGPoint(x: 19, y: 5))
+                    p.move(to: CGPoint(x: 3, y: 10))
+                    p.addLine(to: CGPoint(x: 11, y: 10))
+                    p.move(to: CGPoint(x: 3, y: 15))
+                    p.addLine(to: CGPoint(x: 8, y: 15))
+                    p.move(to: CGPoint(x: 19, y: 15))
+                    p.addCurve(to: CGPoint(x: 15, y: 19), controlPoint1: CGPoint(x: 19, y: 17.21), controlPoint2: CGPoint(x: 17.21, y: 19))
+                    p.addCurve(to: CGPoint(x: 11, y: 15), controlPoint1: CGPoint(x: 12.79, y: 19), controlPoint2: CGPoint(x: 11, y: 17.21))
+                    p.addCurve(to: CGPoint(x: 15, y: 11), controlPoint1: CGPoint(x: 11, y: 12.79), controlPoint2: CGPoint(x: 12.79, y: 11))
+                    p.addCurve(to: CGPoint(x: 19, y: 15), controlPoint1: CGPoint(x: 17.21, y: 11), controlPoint2: CGPoint(x: 19, y: 12.79))
+                    p.close()
+                    p.move(to: CGPoint(x: 17.9, y: 17.9))
+                    p.addLine(to: CGPoint(x: 21.5, y: 21.5))
+                    p.stroke()
+                }
+            }.withRenderingMode(.alwaysTemplate)
+            for name in ["TEXT_LINE_MAGNIFY"] { result[name] = image }
+        }
+        do {
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { context in
+                UIColor.black.setStroke(); UIColor.black.setFill()
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 9, y: 16.5))
+                    p.addCurve(to: CGPoint(x: 5.5, y: 9), controlPoint1: CGPoint(x: 9, y: 14.5), controlPoint2: CGPoint(x: 5.5, y: 13))
+                    p.addCurve(to: CGPoint(x: 12, y: 2.5), controlPoint1: CGPoint(x: 5.5, y: 5.4), controlPoint2: CGPoint(x: 8.4, y: 2.5))
+                    p.addCurve(to: CGPoint(x: 18.5, y: 9), controlPoint1: CGPoint(x: 15.6, y: 2.5), controlPoint2: CGPoint(x: 18.5, y: 5.4))
+                    p.addCurve(to: CGPoint(x: 15, y: 16.5), controlPoint1: CGPoint(x: 18.5, y: 13), controlPoint2: CGPoint(x: 15, y: 14.5))
+                    p.close()
+                    p.move(to: CGPoint(x: 9.5, y: 19.5))
+                    p.addLine(to: CGPoint(x: 14.5, y: 19.5))
+                    p.move(to: CGPoint(x: 10.5, y: 22))
+                    p.addLine(to: CGPoint(x: 13.5, y: 22))
+                    p.stroke()
+                }
+            }.withRenderingMode(.alwaysTemplate)
+            for name in ["LIGHTBULB"] { result[name] = image }
+        }
+        do {
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { context in
+                UIColor.black.setStroke(); UIColor.black.setFill()
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 4, y: 9))
+                    p.addLine(to: CGPoint(x: 15, y: 9))
+                    p.addCurve(to: CGPoint(x: 21, y: 15), controlPoint1: CGPoint(x: 18.31, y: 9), controlPoint2: CGPoint(x: 21, y: 11.69))
+                    p.addCurve(to: CGPoint(x: 15, y: 21), controlPoint1: CGPoint(x: 21, y: 18.31), controlPoint2: CGPoint(x: 18.31, y: 21))
+                    p.addLine(to: CGPoint(x: 9, y: 21))
+                    p.move(to: CGPoint(x: 8.5, y: 4.5))
+                    p.addLine(to: CGPoint(x: 4, y: 9))
+                    p.addLine(to: CGPoint(x: 8.5, y: 13.5))
+                    p.stroke()
+                }
+            }.withRenderingMode(.alwaysTemplate)
+            for name in ["ARROW_UTURN_LEFT"] { result[name] = image }
+        }
+        do {
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { context in
+                UIColor.black.setStroke(); UIColor.black.setFill()
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 3, y: 5))
+                    p.addLine(to: CGPoint(x: 21, y: 5))
+                    p.move(to: CGPoint(x: 3, y: 10))
+                    p.addLine(to: CGPoint(x: 15, y: 10))
+                    p.move(to: CGPoint(x: 3, y: 15))
+                    p.addLine(to: CGPoint(x: 21, y: 15))
+                    p.move(to: CGPoint(x: 3, y: 20))
+                    p.addLine(to: CGPoint(x: 13, y: 20))
+                    p.stroke()
+                }
+            }.withRenderingMode(.alwaysTemplate)
+            for name in ["TEXT_ALIGN_LEFT"] { result[name] = image }
+        }
+        do {
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { context in
+                UIColor.black.setStroke(); UIColor.black.setFill()
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 17, y: 10))
+                    p.addCurve(to: CGPoint(x: 10, y: 17), controlPoint1: CGPoint(x: 17, y: 13.87), controlPoint2: CGPoint(x: 13.87, y: 17))
+                    p.addCurve(to: CGPoint(x: 3, y: 10), controlPoint1: CGPoint(x: 6.13, y: 17), controlPoint2: CGPoint(x: 3, y: 13.87))
+                    p.addCurve(to: CGPoint(x: 10, y: 3), controlPoint1: CGPoint(x: 3, y: 6.13), controlPoint2: CGPoint(x: 6.13, y: 3))
+                    p.addCurve(to: CGPoint(x: 17, y: 10), controlPoint1: CGPoint(x: 13.87, y: 3), controlPoint2: CGPoint(x: 17, y: 6.13))
+                    p.close()
+                    p.move(to: CGPoint(x: 15, y: 15))
+                    p.addLine(to: CGPoint(x: 21, y: 21))
+                    p.stroke()
+                }
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 10, y: 6.3))
+                    p.addQuadCurve(to: CGPoint(x: 13.7, y: 10), controlPoint: CGPoint(x: 10.6, y: 9.4))
+                    p.addQuadCurve(to: CGPoint(x: 10, y: 13.7), controlPoint: CGPoint(x: 10.6, y: 10.6))
+                    p.addQuadCurve(to: CGPoint(x: 6.3, y: 10), controlPoint: CGPoint(x: 9.4, y: 10.6))
+                    p.addQuadCurve(to: CGPoint(x: 10, y: 6.3), controlPoint: CGPoint(x: 9.4, y: 9.4))
+                    p.close()
+                    p.fill()
+                }
+            }.withRenderingMode(.alwaysTemplate)
+            for name in ["SPARKLE_MAGNIFYINGGLASS"] { result[name] = image }
+        }
+        do {
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { context in
+                UIColor.black.setStroke(); UIColor.black.setFill()
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 6, y: 2))
+                    p.addLine(to: CGPoint(x: 6, y: 18))
+                    p.addLine(to: CGPoint(x: 22, y: 18))
+                    p.move(to: CGPoint(x: 2, y: 6))
+                    p.addLine(to: CGPoint(x: 18, y: 6))
+                    p.addLine(to: CGPoint(x: 18, y: 22))
+                    p.stroke()
+                }
+            }.withRenderingMode(.alwaysTemplate)
+            for name in ["CROP"] { result[name] = image }
+        }
+        do {
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { context in
+                UIColor.black.setStroke(); UIColor.black.setFill()
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 4, y: 3))
+                    p.addLine(to: CGPoint(x: 13, y: 3))
+                    p.addQuadCurve(to: CGPoint(x: 15, y: 5), controlPoint: CGPoint(x: 15, y: 3))
+                    p.addLine(to: CGPoint(x: 15, y: 10))
+                    p.addQuadCurve(to: CGPoint(x: 13, y: 12), controlPoint: CGPoint(x: 15, y: 12))
+                    p.addLine(to: CGPoint(x: 7, y: 12))
+                    p.addLine(to: CGPoint(x: 4.5, y: 14.5))
+                    p.addLine(to: CGPoint(x: 4.5, y: 12))
+                    p.addLine(to: CGPoint(x: 4, y: 12))
+                    p.addQuadCurve(to: CGPoint(x: 2, y: 10), controlPoint: CGPoint(x: 2, y: 12))
+                    p.addLine(to: CGPoint(x: 2, y: 5))
+                    p.addQuadCurve(to: CGPoint(x: 4, y: 3), controlPoint: CGPoint(x: 2, y: 3))
+                    p.close()
+                    p.move(to: CGPoint(x: 17.5, y: 8))
+                    p.addLine(to: CGPoint(x: 20, y: 8))
+                    p.addQuadCurve(to: CGPoint(x: 22, y: 10), controlPoint: CGPoint(x: 22, y: 8))
+                    p.addLine(to: CGPoint(x: 22, y: 15))
+                    p.addQuadCurve(to: CGPoint(x: 20, y: 17), controlPoint: CGPoint(x: 22, y: 17))
+                    p.addLine(to: CGPoint(x: 19.5, y: 17))
+                    p.addLine(to: CGPoint(x: 19.5, y: 19.5))
+                    p.addLine(to: CGPoint(x: 17, y: 17))
+                    p.addLine(to: CGPoint(x: 11, y: 17))
+                    p.addQuadCurve(to: CGPoint(x: 9, y: 15), controlPoint: CGPoint(x: 9, y: 17))
+                    p.addLine(to: CGPoint(x: 9, y: 14.5))
+                    p.stroke()
+                }
+            }.withRenderingMode(.alwaysTemplate)
+            for name in ["BUBBLE_LEFT_AND_RIGHT"] { result[name] = image }
+        }
+        do {
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { context in
+                UIColor.black.setStroke(); UIColor.black.setFill()
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 5.5, y: 2))
+                    p.addLine(to: CGPoint(x: 18.5, y: 2))
+                    p.move(to: CGPoint(x: 5.5, y: 22))
+                    p.addLine(to: CGPoint(x: 18.5, y: 22))
+                    p.move(to: CGPoint(x: 7, y: 2))
+                    p.addLine(to: CGPoint(x: 7, y: 6))
+                    p.addCurve(to: CGPoint(x: 12, y: 12), controlPoint1: CGPoint(x: 7, y: 9), controlPoint2: CGPoint(x: 12, y: 10))
+                    p.addCurve(to: CGPoint(x: 7, y: 18), controlPoint1: CGPoint(x: 12, y: 14), controlPoint2: CGPoint(x: 7, y: 15))
+                    p.addLine(to: CGPoint(x: 7, y: 22))
+                    p.move(to: CGPoint(x: 17, y: 2))
+                    p.addLine(to: CGPoint(x: 17, y: 6))
+                    p.addCurve(to: CGPoint(x: 12, y: 12), controlPoint1: CGPoint(x: 17, y: 9), controlPoint2: CGPoint(x: 12, y: 10))
+                    p.addCurve(to: CGPoint(x: 17, y: 18), controlPoint1: CGPoint(x: 12, y: 14), controlPoint2: CGPoint(x: 17, y: 15))
+                    p.addLine(to: CGPoint(x: 17, y: 22))
+                    p.stroke()
+                }
+            }.withRenderingMode(.alwaysTemplate)
+            for name in ["HOURGLASS"] { result[name] = image }
+        }
+        do {
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { context in
+                UIColor.black.setStroke(); UIColor.black.setFill()
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 3.5, y: 14.5))
+                    p.addCurve(to: CGPoint(x: 9.6, y: 5), controlPoint1: CGPoint(x: 3.5, y: 9.6), controlPoint2: CGPoint(x: 5.8, y: 6.3))
+                    p.addLine(to: CGPoint(x: 10.2, y: 6.4))
+                    p.addCurve(to: CGPoint(x: 7.1, y: 11), controlPoint1: CGPoint(x: 8.3, y: 7.4), controlPoint2: CGPoint(x: 7.3, y: 8.9))
+                    p.addCurve(to: CGPoint(x: 10.5, y: 14.5), controlPoint1: CGPoint(x: 9.1, y: 11.05), controlPoint2: CGPoint(x: 10.5, y: 12.6))
+                    p.addCurve(to: CGPoint(x: 7, y: 18), controlPoint1: CGPoint(x: 10.5, y: 16.43), controlPoint2: CGPoint(x: 8.93, y: 18))
+                    p.addCurve(to: CGPoint(x: 3.5, y: 14.5), controlPoint1: CGPoint(x: 5.07, y: 18), controlPoint2: CGPoint(x: 3.5, y: 16.43))
+                    p.close()
+                    p.move(to: CGPoint(x: 13.5, y: 14.5))
+                    p.addCurve(to: CGPoint(x: 19.6, y: 5), controlPoint1: CGPoint(x: 13.5, y: 9.6), controlPoint2: CGPoint(x: 15.8, y: 6.3))
+                    p.addLine(to: CGPoint(x: 20.2, y: 6.4))
+                    p.addCurve(to: CGPoint(x: 17.1, y: 11), controlPoint1: CGPoint(x: 18.3, y: 7.4), controlPoint2: CGPoint(x: 17.3, y: 8.9))
+                    p.addCurve(to: CGPoint(x: 20.5, y: 14.5), controlPoint1: CGPoint(x: 19.1, y: 11.05), controlPoint2: CGPoint(x: 20.5, y: 12.6))
+                    p.addCurve(to: CGPoint(x: 17, y: 18), controlPoint1: CGPoint(x: 20.5, y: 16.43), controlPoint2: CGPoint(x: 18.93, y: 18))
+                    p.addCurve(to: CGPoint(x: 13.5, y: 14.5), controlPoint1: CGPoint(x: 15.07, y: 18), controlPoint2: CGPoint(x: 13.5, y: 16.43))
+                    p.close()
+                    p.fill()
+                }
+            }.withRenderingMode(.alwaysTemplate)
+            for name in ["QUOTE_OPENING"] { result[name] = image }
+        }
+        do {
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { context in
+                UIColor.black.setStroke(); UIColor.black.setFill()
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 2.2, y: 12))
+                    p.addCurve(to: CGPoint(x: 12, y: 5), controlPoint1: CGPoint(x: 4.2, y: 7.4), controlPoint2: CGPoint(x: 7.8, y: 5))
+                    p.addCurve(to: CGPoint(x: 21.8, y: 12), controlPoint1: CGPoint(x: 16.2, y: 5), controlPoint2: CGPoint(x: 19.8, y: 7.4))
+                    p.addCurve(to: CGPoint(x: 12, y: 19), controlPoint1: CGPoint(x: 19.8, y: 16.6), controlPoint2: CGPoint(x: 16.2, y: 19))
+                    p.addCurve(to: CGPoint(x: 2.2, y: 12), controlPoint1: CGPoint(x: 7.8, y: 19), controlPoint2: CGPoint(x: 4.2, y: 16.6))
+                    p.close()
+                    p.move(to: CGPoint(x: 15, y: 12))
+                    p.addCurve(to: CGPoint(x: 12, y: 15), controlPoint1: CGPoint(x: 15, y: 13.66), controlPoint2: CGPoint(x: 13.66, y: 15))
+                    p.addCurve(to: CGPoint(x: 9, y: 12), controlPoint1: CGPoint(x: 10.34, y: 15), controlPoint2: CGPoint(x: 9, y: 13.66))
+                    p.addCurve(to: CGPoint(x: 12, y: 9), controlPoint1: CGPoint(x: 9, y: 10.34), controlPoint2: CGPoint(x: 10.34, y: 9))
+                    p.addCurve(to: CGPoint(x: 15, y: 12), controlPoint1: CGPoint(x: 13.66, y: 9), controlPoint2: CGPoint(x: 15, y: 10.34))
+                    p.close()
+                    p.stroke()
+                }
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 4, y: 4))
+                    p.addLine(to: CGPoint(x: 20, y: 20))
+                    p.stroke()
+                }
+            }.withRenderingMode(.alwaysTemplate)
+            for name in ["EYE_SLASH"] { result[name] = image }
+        }
+        do {
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { context in
+                UIColor.black.setStroke(); UIColor.black.setFill()
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 4, y: 12))
+                    p.addLine(to: CGPoint(x: 20, y: 12))
+                    p.move(to: CGPoint(x: 14, y: 6))
+                    p.addLine(to: CGPoint(x: 20, y: 12))
+                    p.addLine(to: CGPoint(x: 14, y: 18))
+                    p.stroke()
+                }
+            }.withRenderingMode(.alwaysTemplate)
+            for name in ["ARROW_RIGHT"] { result[name] = image }
+        }
+        do {
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { context in
+                UIColor.black.setStroke(); UIColor.black.setFill()
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 12, y: 20))
+                    p.addLine(to: CGPoint(x: 12, y: 4))
+                    p.move(to: CGPoint(x: 6, y: 10))
+                    p.addLine(to: CGPoint(x: 12, y: 4))
+                    p.addLine(to: CGPoint(x: 18, y: 10))
+                    p.stroke()
+                }
+            }.withRenderingMode(.alwaysTemplate)
+            for name in ["ARROW_UP"] { result[name] = image }
+        }
+        do {
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { context in
+                UIColor.black.setStroke(); UIColor.black.setFill()
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 6, y: 18))
+                    p.addLine(to: CGPoint(x: 18, y: 6))
+                    p.move(to: CGPoint(x: 8, y: 6))
+                    p.addLine(to: CGPoint(x: 18, y: 6))
+                    p.addLine(to: CGPoint(x: 18, y: 16))
+                    p.stroke()
+                }
+            }.withRenderingMode(.alwaysTemplate)
+            for name in ["ARROW_UP_RIGHT"] { result[name] = image }
+        }
+        do {
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { context in
+                UIColor.black.setStroke(); UIColor.black.setFill()
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 12, y: 3))
+                    p.addCurve(to: CGPoint(x: 21, y: 12), controlPoint1: CGPoint(x: 16.971, y: 3), controlPoint2: CGPoint(x: 21, y: 7.029))
+                    p.addCurve(to: CGPoint(x: 12, y: 21), controlPoint1: CGPoint(x: 21, y: 16.971), controlPoint2: CGPoint(x: 16.971, y: 21))
+                    p.addCurve(to: CGPoint(x: 3, y: 12), controlPoint1: CGPoint(x: 7.029, y: 21), controlPoint2: CGPoint(x: 3, y: 16.971))
+                    p.addCurve(to: CGPoint(x: 12, y: 3), controlPoint1: CGPoint(x: 3, y: 7.029), controlPoint2: CGPoint(x: 7.029, y: 3))
+                    p.close()
+                    p.stroke()
+                }
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 12, y: 3))
+                    p.addCurve(to: CGPoint(x: 3, y: 12), controlPoint1: CGPoint(x: 7.03, y: 3), controlPoint2: CGPoint(x: 3, y: 7.03))
+                    p.addCurve(to: CGPoint(x: 12, y: 21), controlPoint1: CGPoint(x: 3, y: 16.97), controlPoint2: CGPoint(x: 7.03, y: 21))
+                    p.close()
+                    p.fill()
+                }
+            }.withRenderingMode(.alwaysTemplate)
+            for name in ["CIRCLE_LEFTHALF_FILLED"] { result[name] = image }
+        }
+        do {
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { context in
+                UIColor.black.setStroke(); UIColor.black.setFill()
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 12, y: 4))
+                    p.addLine(to: CGPoint(x: 12, y: 18.5))
+                    p.addQuadCurve(to: CGPoint(x: 10.5, y: 20), controlPoint: CGPoint(x: 12, y: 20))
+                    p.move(to: CGPoint(x: 6.5, y: 9))
+                    p.addLine(to: CGPoint(x: 4, y: 15.5))
+                    p.move(to: CGPoint(x: 17.5, y: 9))
+                    p.addLine(to: CGPoint(x: 20, y: 15.5))
+                    p.stroke()
+                }
+            }.withRenderingMode(.alwaysTemplate)
+            for name in ["TEXTFORMAT_SIZE_SMALLER"] { result[name] = image }
+        }
+        do {
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { context in
+                UIColor.black.setStroke(); UIColor.black.setFill()
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 12, y: 8))
+                    p.addCurve(to: CGPoint(x: 16, y: 12), controlPoint1: CGPoint(x: 14.209, y: 8), controlPoint2: CGPoint(x: 16, y: 9.791))
+                    p.addCurve(to: CGPoint(x: 12, y: 16), controlPoint1: CGPoint(x: 16, y: 14.209), controlPoint2: CGPoint(x: 14.209, y: 16))
+                    p.addCurve(to: CGPoint(x: 8, y: 12), controlPoint1: CGPoint(x: 9.791, y: 16), controlPoint2: CGPoint(x: 8, y: 14.209))
+                    p.addCurve(to: CGPoint(x: 12, y: 8), controlPoint1: CGPoint(x: 8, y: 9.791), controlPoint2: CGPoint(x: 9.791, y: 8))
+                    p.close()
+                    p.stroke()
+                }
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 12, y: 2.5))
+                    p.addLine(to: CGPoint(x: 12, y: 4.5))
+                    p.move(to: CGPoint(x: 12, y: 19.5))
+                    p.addLine(to: CGPoint(x: 12, y: 21.5))
+                    p.move(to: CGPoint(x: 2.5, y: 12))
+                    p.addLine(to: CGPoint(x: 4.5, y: 12))
+                    p.move(to: CGPoint(x: 19.5, y: 12))
+                    p.addLine(to: CGPoint(x: 21.5, y: 12))
+                    p.move(to: CGPoint(x: 5.3, y: 5.3))
+                    p.addLine(to: CGPoint(x: 6.7, y: 6.7))
+                    p.move(to: CGPoint(x: 17.3, y: 17.3))
+                    p.addLine(to: CGPoint(x: 18.7, y: 18.7))
+                    p.move(to: CGPoint(x: 5.3, y: 18.7))
+                    p.addLine(to: CGPoint(x: 6.7, y: 17.3))
+                    p.move(to: CGPoint(x: 17.3, y: 6.7))
+                    p.addLine(to: CGPoint(x: 18.7, y: 5.3))
+                    p.stroke()
+                }
+            }.withRenderingMode(.alwaysTemplate)
+            for name in ["SUN_MAX"] { result[name] = image }
+        }
+        do {
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { context in
+                UIColor.black.setStroke(); UIColor.black.setFill()
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 12, y: 6.0))
+                    p.addCurve(to: CGPoint(x: 19.5, y: 13.5), controlPoint1: CGPoint(x: 16.142, y: 6.0), controlPoint2: CGPoint(x: 19.5, y: 9.358))
+                    p.addCurve(to: CGPoint(x: 12, y: 21.0), controlPoint1: CGPoint(x: 19.5, y: 17.642), controlPoint2: CGPoint(x: 16.142, y: 21.0))
+                    p.addCurve(to: CGPoint(x: 4.5, y: 13.5), controlPoint1: CGPoint(x: 7.858, y: 21.0), controlPoint2: CGPoint(x: 4.5, y: 17.642))
+                    p.addCurve(to: CGPoint(x: 12, y: 6.0), controlPoint1: CGPoint(x: 4.5, y: 9.358), controlPoint2: CGPoint(x: 7.858, y: 6.0))
+                    p.close()
+                    p.stroke()
+                }
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 10, y: 2.8))
+                    p.addLine(to: CGPoint(x: 14, y: 2.8))
+                    p.move(to: CGPoint(x: 12, y: 2.8))
+                    p.addLine(to: CGPoint(x: 12, y: 6))
+                    p.move(to: CGPoint(x: 12, y: 13.5))
+                    p.addLine(to: CGPoint(x: 15, y: 10.5))
+                    p.stroke()
+                }
+            }.withRenderingMode(.alwaysTemplate)
+            for name in ["TIMER"] { result[name] = image }
+        }
+        do {
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { context in
+                UIColor.black.setStroke(); UIColor.black.setFill()
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 3.5, y: 5))
+                    p.addLine(to: CGPoint(x: 20.5, y: 5))
+                    p.addLine(to: CGPoint(x: 14, y: 12.5))
+                    p.addLine(to: CGPoint(x: 14, y: 19))
+                    p.addLine(to: CGPoint(x: 10, y: 17))
+                    p.addLine(to: CGPoint(x: 10, y: 12.5))
+                    p.close()
+                    p.stroke()
+                }
+            }.withRenderingMode(.alwaysTemplate)
+            for name in ["FUNNEL"] { result[name] = image }
+        }
+        do {
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { context in
+                UIColor.black.setStroke(); UIColor.black.setFill()
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 12, y: 3))
+                    p.addCurve(to: CGPoint(x: 21, y: 12), controlPoint1: CGPoint(x: 16.971, y: 3), controlPoint2: CGPoint(x: 21, y: 7.029))
+                    p.addCurve(to: CGPoint(x: 12, y: 21), controlPoint1: CGPoint(x: 21, y: 16.971), controlPoint2: CGPoint(x: 16.971, y: 21))
+                    p.addCurve(to: CGPoint(x: 3, y: 12), controlPoint1: CGPoint(x: 7.029, y: 21), controlPoint2: CGPoint(x: 3, y: 16.971))
+                    p.addCurve(to: CGPoint(x: 12, y: 3), controlPoint1: CGPoint(x: 3, y: 7.029), controlPoint2: CGPoint(x: 7.029, y: 3))
+                    p.close()
+                    p.stroke()
+                }
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 7, y: 13.8))
+                    p.addLine(to: CGPoint(x: 11.2, y: 8.6))
+                    p.addLine(to: CGPoint(x: 11.2, y: 11.4))
+                    p.addLine(to: CGPoint(x: 17, y: 10.2))
+                    p.addLine(to: CGPoint(x: 12.8, y: 15.4))
+                    p.addLine(to: CGPoint(x: 12.8, y: 12.6))
+                    p.close()
+                    p.stroke()
+                }
+            }.withRenderingMode(.alwaysTemplate)
+            for name in ["BOLT_HORIZONTAL_CIRCLE"] { result[name] = image }
+        }
+        do {
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { context in
+                UIColor.black.setStroke(); UIColor.black.setFill()
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 11, y: 3.5))
+                    p.addCurve(to: CGPoint(x: 19.5, y: 12), controlPoint1: CGPoint(x: 15.695, y: 3.5), controlPoint2: CGPoint(x: 19.5, y: 7.305))
+                    p.addCurve(to: CGPoint(x: 11, y: 20.5), controlPoint1: CGPoint(x: 19.5, y: 16.695), controlPoint2: CGPoint(x: 15.695, y: 20.5))
+                    p.addCurve(to: CGPoint(x: 2.5, y: 12), controlPoint1: CGPoint(x: 6.305, y: 20.5), controlPoint2: CGPoint(x: 2.5, y: 16.695))
+                    p.addCurve(to: CGPoint(x: 11, y: 3.5), controlPoint1: CGPoint(x: 2.5, y: 7.305), controlPoint2: CGPoint(x: 6.305, y: 3.5))
+                    p.close()
+                    p.stroke()
+                }
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 11, y: 7.0))
+                    p.addCurve(to: CGPoint(x: 13.4, y: 9.4), controlPoint1: CGPoint(x: 12.326, y: 7.0), controlPoint2: CGPoint(x: 13.4, y: 8.074))
+                    p.addCurve(to: CGPoint(x: 11, y: 11.8), controlPoint1: CGPoint(x: 13.4, y: 10.726), controlPoint2: CGPoint(x: 12.326, y: 11.8))
+                    p.addCurve(to: CGPoint(x: 8.6, y: 9.4), controlPoint1: CGPoint(x: 9.674, y: 11.8), controlPoint2: CGPoint(x: 8.6, y: 10.726))
+                    p.addCurve(to: CGPoint(x: 11, y: 7.0), controlPoint1: CGPoint(x: 8.6, y: 8.074), controlPoint2: CGPoint(x: 9.674, y: 7.0))
+                    p.close()
+                    p.stroke()
+                }
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 5.4, y: 17.8))
+                    p.addCurve(to: CGPoint(x: 11, y: 14), controlPoint1: CGPoint(x: 6.2, y: 15.2), controlPoint2: CGPoint(x: 8.4, y: 14))
+                    p.addCurve(to: CGPoint(x: 16.6, y: 17.8), controlPoint1: CGPoint(x: 13.6, y: 14), controlPoint2: CGPoint(x: 15.8, y: 15.2))
+                    p.stroke()
+                }
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 16.6, y: 18.6))
+                    p.addLine(to: CGPoint(x: 18.6, y: 20.6))
+                    p.addLine(to: CGPoint(x: 22, y: 16.6))
+                    p.stroke()
+                }
+            }.withRenderingMode(.alwaysTemplate)
+            for name in ["PERSON_CROP_CIRCLE_BADGE_CHECKMARK"] { result[name] = image }
+        }
+        do {
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { context in
+                UIColor.black.setStroke(); UIColor.black.setFill()
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 12, y: 3))
+                    p.addCurve(to: CGPoint(x: 21, y: 12), controlPoint1: CGPoint(x: 16.971, y: 3), controlPoint2: CGPoint(x: 21, y: 7.029))
+                    p.addCurve(to: CGPoint(x: 12, y: 21), controlPoint1: CGPoint(x: 21, y: 16.971), controlPoint2: CGPoint(x: 16.971, y: 21))
+                    p.addCurve(to: CGPoint(x: 3, y: 12), controlPoint1: CGPoint(x: 7.029, y: 21), controlPoint2: CGPoint(x: 3, y: 16.971))
+                    p.addCurve(to: CGPoint(x: 12, y: 3), controlPoint1: CGPoint(x: 3, y: 7.029), controlPoint2: CGPoint(x: 7.029, y: 3))
+                    p.close()
+                    p.stroke()
+                }
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 8, y: 12))
+                    p.addLine(to: CGPoint(x: 16, y: 12))
+                    p.move(to: CGPoint(x: 12.5, y: 8.5))
+                    p.addLine(to: CGPoint(x: 16, y: 12))
+                    p.addLine(to: CGPoint(x: 12.5, y: 15.5))
+                    p.stroke()
+                }
+            }.withRenderingMode(.alwaysTemplate)
+            for name in ["ARROW_FORWARD_CIRCLE"] { result[name] = image }
+        }
+        do {
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { context in
+                UIColor.black.setStroke(); UIColor.black.setFill()
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 12.0, y: 3.1))
+                    p.addLine(to: CGPoint(x: 13.436, y: 1.094))
+                    p.addLine(to: CGPoint(x: 14.847, y: 1.375))
+                    p.addLine(to: CGPoint(x: 15.406, y: 3.777))
+                    p.addLine(to: CGPoint(x: 16.45, y: 4.292))
+                    p.addLine(to: CGPoint(x: 18.696, y: 3.273))
+                    p.addLine(to: CGPoint(x: 19.778, y: 4.222))
+                    p.addLine(to: CGPoint(x: 19.061, y: 6.582))
+                    p.addLine(to: CGPoint(x: 19.708, y: 7.55))
+                    p.addLine(to: CGPoint(x: 22.163, y: 7.79))
+                    p.addLine(to: CGPoint(x: 22.625, y: 9.153))
+                    p.addLine(to: CGPoint(x: 20.824, y: 10.838))
+                    p.addLine(to: CGPoint(x: 20.9, y: 12.0))
+                    p.addLine(to: CGPoint(x: 22.906, y: 13.436))
+                    p.addLine(to: CGPoint(x: 22.625, y: 14.847))
+                    p.addLine(to: CGPoint(x: 20.223, y: 15.406))
+                    p.addLine(to: CGPoint(x: 19.708, y: 16.45))
+                    p.addLine(to: CGPoint(x: 20.727, y: 18.696))
+                    p.addLine(to: CGPoint(x: 19.778, y: 19.778))
+                    p.addLine(to: CGPoint(x: 17.418, y: 19.061))
+                    p.addLine(to: CGPoint(x: 16.45, y: 19.708))
+                    p.addLine(to: CGPoint(x: 16.21, y: 22.163))
+                    p.addLine(to: CGPoint(x: 14.847, y: 22.625))
+                    p.addLine(to: CGPoint(x: 13.162, y: 20.824))
+                    p.addLine(to: CGPoint(x: 12.0, y: 20.9))
+                    p.addLine(to: CGPoint(x: 10.564, y: 22.906))
+                    p.addLine(to: CGPoint(x: 9.153, y: 22.625))
+                    p.addLine(to: CGPoint(x: 8.594, y: 20.223))
+                    p.addLine(to: CGPoint(x: 7.55, y: 19.708))
+                    p.addLine(to: CGPoint(x: 5.304, y: 20.727))
+                    p.addLine(to: CGPoint(x: 4.222, y: 19.778))
+                    p.addLine(to: CGPoint(x: 4.939, y: 17.418))
+                    p.addLine(to: CGPoint(x: 4.292, y: 16.45))
+                    p.addLine(to: CGPoint(x: 1.837, y: 16.21))
+                    p.addLine(to: CGPoint(x: 1.375, y: 14.847))
+                    p.addLine(to: CGPoint(x: 3.176, y: 13.162))
+                    p.addLine(to: CGPoint(x: 3.1, y: 12.0))
+                    p.addLine(to: CGPoint(x: 1.094, y: 10.564))
+                    p.addLine(to: CGPoint(x: 1.375, y: 9.153))
+                    p.addLine(to: CGPoint(x: 3.777, y: 8.594))
+                    p.addLine(to: CGPoint(x: 4.292, y: 7.55))
+                    p.addLine(to: CGPoint(x: 3.273, y: 5.304))
+                    p.addLine(to: CGPoint(x: 4.222, y: 4.222))
+                    p.addLine(to: CGPoint(x: 6.582, y: 4.939))
+                    p.addLine(to: CGPoint(x: 7.55, y: 4.292))
+                    p.addLine(to: CGPoint(x: 7.79, y: 1.837))
+                    p.addLine(to: CGPoint(x: 9.153, y: 1.375))
+                    p.addLine(to: CGPoint(x: 10.838, y: 3.176))
+                    p.close()
+                    p.move(to: CGPoint(x: 16, y: 12))
+                    p.addCurve(to: CGPoint(x: 12, y: 16), controlPoint1: CGPoint(x: 16, y: 14.20914), controlPoint2: CGPoint(x: 14.20914, y: 16))
+                    p.addCurve(to: CGPoint(x: 8, y: 12), controlPoint1: CGPoint(x: 9.79086, y: 16), controlPoint2: CGPoint(x: 8, y: 14.20914))
+                    p.addCurve(to: CGPoint(x: 12, y: 8), controlPoint1: CGPoint(x: 8, y: 9.79086), controlPoint2: CGPoint(x: 9.79086, y: 8))
+                    p.addCurve(to: CGPoint(x: 16, y: 12), controlPoint1: CGPoint(x: 14.20914, y: 8), controlPoint2: CGPoint(x: 16, y: 9.79086))
+                    p.close()
+                    p.stroke()
+                }
+            }.withRenderingMode(.alwaysTemplate)
+            for name in ["GEAR_OUTLINE"] { result[name] = image }
+        }
+        do {
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { context in
+                UIColor.black.setStroke(); UIColor.black.setFill()
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 2.5, y: 3.5))
+                    p.addLine(to: CGPoint(x: 6.5, y: 3.5))
+                    p.addLine(to: CGPoint(x: 6.5, y: 21.5))
+                    p.addLine(to: CGPoint(x: 2.5, y: 21.5))
+                    p.close()
+                    p.move(to: CGPoint(x: 8.5, y: 1.5))
+                    p.addLine(to: CGPoint(x: 13, y: 1.5))
+                    p.addLine(to: CGPoint(x: 13, y: 21.5))
+                    p.addLine(to: CGPoint(x: 8.5, y: 21.5))
+                    p.close()
+                    p.move(to: CGPoint(x: 15, y: 4.5))
+                    p.addLine(to: CGPoint(x: 18.5, y: 3.5))
+                    p.addLine(to: CGPoint(x: 23, y: 20.5))
+                    p.addLine(to: CGPoint(x: 19.5, y: 21.5))
+                    p.close()
+                    p.stroke()
+                }
+            }.withRenderingMode(.alwaysTemplate)
+            for name in ["BOOKS_OUTLINE"] { result[name] = image }
+        }
+        do {
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { context in
+                UIColor.black.setStroke(); UIColor.black.setFill()
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 22, y: 12))
+                    p.addCurve(to: CGPoint(x: 12, y: 22), controlPoint1: CGPoint(x: 22, y: 17.523), controlPoint2: CGPoint(x: 17.523, y: 22))
+                    p.addCurve(to: CGPoint(x: 2, y: 12), controlPoint1: CGPoint(x: 6.477, y: 22), controlPoint2: CGPoint(x: 2, y: 17.523))
+                    p.addCurve(to: CGPoint(x: 12, y: 2), controlPoint1: CGPoint(x: 2, y: 6.477), controlPoint2: CGPoint(x: 6.477, y: 2))
+                    p.addCurve(to: CGPoint(x: 22, y: 12), controlPoint1: CGPoint(x: 17.523, y: 2), controlPoint2: CGPoint(x: 22, y: 6.477))
+                    p.close()
+                    p.move(to: CGPoint(x: 7.2, y: 12.5))
+                    p.addLine(to: CGPoint(x: 8.5, y: 11.2))
+                    p.addLine(to: CGPoint(x: 10.6, y: 13.3))
+                    p.addLine(to: CGPoint(x: 15.6, y: 8.3))
+                    p.addLine(to: CGPoint(x: 16.9, y: 9.6))
+                    p.addLine(to: CGPoint(x: 10.6, y: 15.9))
+                    p.close()
+                    p.fill()
+                }
+            }.withRenderingMode(.alwaysTemplate)
+            for name in ["CHECK_CIRCLE_FILLED"] { result[name] = image }
+        }
+        do {
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { context in
+                UIColor.black.setStroke(); UIColor.black.setFill()
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 22, y: 12))
+                    p.addCurve(to: CGPoint(x: 12, y: 22), controlPoint1: CGPoint(x: 22, y: 17.523), controlPoint2: CGPoint(x: 17.523, y: 22))
+                    p.addCurve(to: CGPoint(x: 2, y: 12), controlPoint1: CGPoint(x: 6.477, y: 22), controlPoint2: CGPoint(x: 2, y: 17.523))
+                    p.addCurve(to: CGPoint(x: 12, y: 2), controlPoint1: CGPoint(x: 2, y: 6.477), controlPoint2: CGPoint(x: 6.477, y: 2))
+                    p.addCurve(to: CGPoint(x: 22, y: 12), controlPoint1: CGPoint(x: 17.523, y: 2), controlPoint2: CGPoint(x: 22, y: 6.477))
+                    p.close()
+                    p.move(to: CGPoint(x: 15.783, y: 9.56))
+                    p.addLine(to: CGPoint(x: 13.344, y: 12))
+                    p.addLine(to: CGPoint(x: 15.783, y: 14.44))
+                    p.addLine(to: CGPoint(x: 14.44, y: 15.783))
+                    p.addLine(to: CGPoint(x: 12, y: 13.344))
+                    p.addLine(to: CGPoint(x: 9.56, y: 15.783))
+                    p.addLine(to: CGPoint(x: 8.217, y: 14.44))
+                    p.addLine(to: CGPoint(x: 10.656, y: 12))
+                    p.addLine(to: CGPoint(x: 8.217, y: 9.56))
+                    p.addLine(to: CGPoint(x: 9.56, y: 8.217))
+                    p.addLine(to: CGPoint(x: 12, y: 10.656))
+                    p.addLine(to: CGPoint(x: 14.44, y: 8.217))
+                    p.close()
+                    p.fill()
+                }
+            }.withRenderingMode(.alwaysTemplate)
+            for name in ["CLOSE_CIRCLE_FILLED"] { result[name] = image }
+        }
+        do {
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { context in
+                UIColor.black.setStroke(); UIColor.black.setFill()
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 22, y: 12))
+                    p.addCurve(to: CGPoint(x: 12, y: 22), controlPoint1: CGPoint(x: 22, y: 17.523), controlPoint2: CGPoint(x: 17.523, y: 22))
+                    p.addCurve(to: CGPoint(x: 2, y: 12), controlPoint1: CGPoint(x: 6.477, y: 22), controlPoint2: CGPoint(x: 2, y: 17.523))
+                    p.addCurve(to: CGPoint(x: 12, y: 2), controlPoint1: CGPoint(x: 2, y: 6.477), controlPoint2: CGPoint(x: 6.477, y: 2))
+                    p.addCurve(to: CGPoint(x: 22, y: 12), controlPoint1: CGPoint(x: 17.523, y: 2), controlPoint2: CGPoint(x: 22, y: 6.477))
+                    p.close()
+                    p.stroke()
+                }
+                do {
+                    let p = UIBezierPath()
+                    p.lineWidth = 1.65; p.lineCapStyle = .round; p.lineJoinStyle = .round; p.usesEvenOddFillRule = true
+                    p.move(to: CGPoint(x: 14.957, y: 8.476))
+                    p.addCurve(to: CGPoint(x: 15.346, y: 15.157), controlPoint1: CGPoint(x: 16.984, y: 10.177), controlPoint2: CGPoint(x: 17.161, y: 13.232))
+                    p.addCurve(to: CGPoint(x: 8.654, y: 15.157), controlPoint1: CGPoint(x: 13.53, y: 17.081), controlPoint2: CGPoint(x: 10.47, y: 17.081))
+                    p.addCurve(to: CGPoint(x: 9.043, y: 8.476), controlPoint1: CGPoint(x: 6.839, y: 13.232), controlPoint2: CGPoint(x: 7.016, y: 10.177))
+                    p.move(to: CGPoint(x: 11.49, y: 8.903))
+                    p.addLine(to: CGPoint(x: 10.269, y: 7.448))
+                    p.addLine(to: CGPoint(x: 9.048, y: 5.992))
+                    p.stroke()
+                }
+            }.withRenderingMode(.alwaysTemplate)
+            for name in ["ARROW_CLOCKWISE_CIRCLE"] { result[name] = image }
         }
         return result
     }()

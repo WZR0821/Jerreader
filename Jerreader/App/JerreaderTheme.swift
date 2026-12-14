@@ -153,11 +153,11 @@ enum JerreaderTheme {
         case (.forest, true): return RGB(hex: 0x7FC8A6)
         case (.wisteria, false): return RGB(hex: 0x5B4C9C)
         case (.wisteria, true): return RGB(hex: 0xB7A9F0)
-        case (.amber, false): return RGB(hex: 0x94601C)
+        case (.amber, false): return RGB(hex: 0x89591A)
         case (.amber, true): return RGB(hex: 0xEBB56A)
         case (.berry, false): return RGB(hex: 0x9A3A62)
         case (.berry, true): return RGB(hex: 0xEE91B6)
-        case (.teal, false): return RGB(hex: 0x1F6E7A)
+        case (.teal, false): return RGB(hex: 0x1E6C78)
         case (.teal, true): return RGB(hex: 0x7CCAD6)
         case (.terracotta, false): return RGB(hex: 0x9C4A32)
         case (.terracotta, true): return RGB(hex: 0xEFA088)
@@ -544,5 +544,25 @@ struct JerreaderRelativeTimeText: View {
         TimelineView(.periodic(from: .now, by: 60)) { context in
             Text(JerreaderRelativeTime.string(from: date, now: context.date))
         }
+    }
+}
+
+extension ReaderThemeChoice {
+    /// What the page really draws, 0...1 (2.10.0 tokens, `papers.*.page`): the
+    /// colour of the reader's bars and edge fade and of the round swatch in
+    /// 阅读设置. The selection fill keeps its own, older values
+    /// (`selectionBackground` in the table), which are not these.
+    var paperRGB: (red: Double, green: Double, blue: Double) {
+        switch self {
+        case .light: return (1, 1, 1)
+        case .sepia: return (250.0 / 255, 244.0 / 255, 232.0 / 255) // FAF4E8
+        case .coolGray: return (238.0 / 255, 243.0 / 255, 248.0 / 255) // EEF3F8
+        case .dark: return (0, 0, 0)
+        }
+    }
+
+    var paperColor: Color {
+        let rgb = paperRGB
+        return Color(red: rgb.red, green: rgb.green, blue: rgb.blue)
     }
 }

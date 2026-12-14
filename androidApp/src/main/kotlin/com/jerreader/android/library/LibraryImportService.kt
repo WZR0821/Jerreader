@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import com.jerreader.shared.domain.BookFormat
 import com.jerreader.android.reader.ReadiumEnvironment
+import com.jerreader.shared.library.ImportFileCheck
 import com.jerreader.shared.library.LibraryBook
 import com.jerreader.shared.library.LibraryImportOutcome
 import com.jerreader.shared.library.LibraryRepository
@@ -37,6 +38,22 @@ class LibraryImportService(
      */
     suspend fun displayName(source: Uri): String = withContext(Dispatchers.IO) {
         store.resolvedDisplayName(source)
+    }
+
+    /**
+     * 2.10.0 §2.5: whether the picked file is what its name says, by its
+     * first bytes ([ImportFileCheck]). Null when it is (or when the name has
+     * no format the check knows: the import then says what it always did);
+     * otherwise "这不是 EPUB 文件，请重新选择。". Only reads the start of the
+     * provider's stream; a file that cannot be read is left to the import.
+     */
+    suspend fun contentMismatch(source: Uri): String? = withContext(Dispatchers.IO) {
+        val name = runCatching { store.resolvedDisplayName(source) }.getOrNull() ?: return@withContext null
+        val extension = name.substringAfterLast('.', missingDelimiterValue = "")
+        if (!ImportFileCheck.knows(extension)) return@withContext null
+        val head = runCatching { store.readHead(source, ImportFileCheck.HEAD_BYTES) }.getOrNull()
+            ?: return@withContext null
+        if (ImportFileCheck.matches(extension, head)) null else ImportFileCheck.mismatchMessage(extension)
     }
 
     /**

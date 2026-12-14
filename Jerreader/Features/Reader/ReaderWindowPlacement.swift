@@ -1,0 +1,401 @@
+import Foundation
+
+/// Where the reader's floating window (word card or translation) goes, 2.10.0
+/// SPEC 2.3 "位置和大小". One pure function: everything is measured in one call,
+/// with no asynchronous write-back. Android's twin is
+/// shared/.../library/ReaderWindowPlacement.kt; both read
+/// shared/parity/reader_window_placement.json (docs in that file's description).
+///
+/// Units are points (dp on Android) in screen coordinates, y down. The rules
+/// follow `ReaderTranslationOverlayPlacement` (ReaderModels.swift) except where
+/// SPEC 2.3 says otherwise; the notes in
+/// /Users/Shared/JerreaderBuilds/2.10.0/notes/R1-w2-window-rules.md list which
+/// value comes from which line there.
+enum ReaderWindowPlacement {
+    struct Rect: Equatable, Sendable {
+        var x: Double
+        var y: Double
+        var width: Double
+        var height: Double
+
+        var minX: Double { x }
+        var minY: Double { y }
+        var maxX: Double { x + width }
+        var maxY: Double { y + height }
+        var midX: Double { x + width / 2 }
+        var midY: Double { y + height / 2 }
+
+        var isUsable: Bool {
+            x.isFinite && y.isFinite && width.isFinite && height.isFinite
+                && width > 0 && height > 0
+        }
+
+        func intersection(_ other: Rect) -> Rect? {
+            let left = max(minX, other.minX)
+            let top = max(minY, other.minY)
+            let right = min(maxX, other.maxX)
+            let bottom = min(maxY, other.maxY)
+            guard right > left, bottom > top else { return nil }
+            return Rect(x: left, y: top, width: right - left, height: bottom - top)
+        }
+    }
+
+    struct Point: Equatable, Sendable {
+        var x: Double
+        var y: Double
+    }
+
+    enum Kind: String, Sendable {
+        case word
+        case translation
+    }
+
+    enum Edge: String, Sendable {
+        case above
+        case below
+        case left
+        case right
+        /// No usable anchor: the window sits at the top of the safe area.
+        case overlay
+    }
+
+    /// Which rectangle the window was placed against.
+    enum Anchor: String, Sendable {
+        case selection
+        case focus
+        case none
+    }
+
+    struct Input: Sendable {
+        var screenWidth: Double
+        var screenHeight: Double
+        /// Where a window may sit, bars already taken off.
+        var safe: Rect
+        /// The tapped line (the tapped column in vertical writing).
+        var focus: Rect
+        /// The outer frame of the whole selection.
+        var selection: Rect
+        var vertical: Bool
+        var kind: Kind
+        /// Natural height of header plus body.
+        var contentHeight: Double
+        var headerHeight: Double
+        var lineHeight: Double
+        /// A word card's natural content width.
+        var contentWidth: Double
+        /// The edge settled when the content first showed; nil until then.
+        var lockedSide: Edge?
+        /// Which rectangle that edge was measured from; nil: worked out again.
+        var lockedAnchor: Anchor?
+        /// Where the reader dragged the window to (top left).
+        var userOrigin: Point?
+        /// nil: the side with more room (a tie goes above), as iOS does today.
+        var prefersBelow: Bool?
+        /// A paragraph translation keeps a wider gap (26, else 18).
+        var paragraph: Bool
+        /// 2.10.0 R2 (R1-窗口-4): the part of `headerHeight` that is a fixed row
+        /// under the body (the word window's 发音 / 加入生词本 / 详细, 44). The
+        /// height cap is raised by it, so that taking the row out of the
+        /// scrolling body leaves the body as tall as it was. Zero for a
+        /// window without such a row and for the translation window.
+        var footerHeight: Double
+
+        init(
+            screenWidth: Double,
+            screenHeight: Double,
+            safe: Rect,
+            focus: Rect,
+            selection: Rect,
+            vertical: Bool = false,
+            kind: Kind = .translation,
+            contentHeight: Double,
+            headerHeight: Double,
+            lineHeight: Double,
+            contentWidth: Double = 240,
+            lockedSide: Edge? = nil,
+            lockedAnchor: Anchor? = nil,
+            userOrigin: Point? = nil,
+            prefersBelow: Bool? = nil,
+            paragraph: Bool = false,
+            footerHeight: Double = 0
+        ) {
+            self.screenWidth = screenWidth
+            self.screenHeight = screenHeight
+            self.safe = safe
+            self.focus = focus
+            self.selection = selection
+            self.vertical = vertical
+            self.kind = kind
+            self.contentHeight = contentHeight
+            self.headerHeight = headerHeight
+            self.lineHeight = lineHeight
+            self.contentWidth = contentWidth
+            self.lockedSide = lockedSide
+            self.lockedAnchor = lockedAnchor
+            self.userOrigin = userOrigin
+            self.prefersBelow = prefersBelow
+            self.paragraph = paragraph
+            self.footerHeight = footerHeight
+        }
+    }
+
+    struct Output: Equatable, Sendable {
+        var frame: Rect
+        var edge: Edge
+        var anchor: Anchor
+        /// The body's visible height (the window less its header); a whole
+        /// number of lines whenever the body scrolls.
+        var bodyVisibleHeight: Double
+        /// The content is taller than the window: scroll inside, fade the foot.
+        var needsScroll: Bool
+    }
+
+    // MARK: Constants (see the notes for where each comes from)
+
+    static let minimumHeight = 108.0
+    static let translationMaximumWidth = 320.0
+    static let translationScreenMargin = 32.0
+    static let wordWidthRange = 200.0...280.0
+    static let sideWidth = 220.0
+    static let minimumSideWidth = 144.0
+    static let horizontalMargin = 16.0
+    static let verticalHorizontalMargin = 12.0
+    static let verticalGap = 12.0
+    static let wordGap = 18.0
+    static let paragraphGap = 26.0
+    private static let epsilon = 1e-9
+
+    static func maximumHeight(kind: Kind, screenHeight: Double) -> Double {
+        switch kind {
+        case .translation: return min(max(screenHeight * 0.38, 260), 300)
+        case .word: return screenHeight / 3
+        }
+    }
+
+    // MARK: Layout
+
+    private struct Fit {
+        var height: Double
+        var body: Double
+        var scrolls: Bool
+    }
+
+    static func place(_ input: Input) -> Output {
+        let screenWidth = max(input.screenWidth, 1)
+        let screenHeight = max(input.screenHeight, 1)
+        let screen = Rect(x: 0, y: 0, width: screenWidth, height: screenHeight)
+        let safe = input.safe.isUsable ? input.safe : screen
+        let safeHeight = max(safe.height, 1)
+        let minHeight = min(minimumHeight, safeHeight)
+        let cap = min(
+            max(maximumHeight(kind: input.kind, screenHeight: screenHeight) + max(input.footerHeight, 0), minHeight),
+            safeHeight
+        )
+        let margin = input.vertical ? verticalHorizontalMargin : horizontalMargin
+        let left = max(safe.minX, margin)
+        let right = max(left, min(safe.maxX, screenWidth - margin))
+        let header = max(input.headerHeight, 0)
+        let line = max(input.lineHeight, 1)
+        let content = max(input.contentHeight, 0)
+        let gap = input.vertical ? verticalGap : (input.paragraph ? paragraphGap : wordGap)
+
+        // The height the window takes when `budget` points are free: the
+        // content, or the budget (at most the cap) cut to whole body lines.
+        func fit(_ budget: Double) -> Fit {
+            let limit = max(min(budget, cap), minHeight)
+            if content <= limit + epsilon {
+                let height = max(content, minHeight)
+                return Fit(height: height, body: height - header, scrolls: false)
+            }
+            let fitting = floor((limit - header) / line + epsilon)
+            let required = ceil((minHeight - header) / line - epsilon)
+            let lines = max(fitting, required, 1)
+            return Fit(height: header + lines * line, body: lines * line, scrolls: true)
+        }
+        let whole = fit(cap)
+
+        func widthFor(_ kind: Kind) -> Double {
+            let wanted: Double
+            switch kind {
+            case .translation:
+                wanted = min(max(screenWidth - translationScreenMargin, 1), translationMaximumWidth)
+            case .word:
+                wanted = min(max(input.contentWidth, wordWidthRange.lowerBound), wordWidthRange.upperBound)
+            }
+            return min(wanted, max(right - left, 1))
+        }
+
+        func clampX(_ x: Double, _ width: Double) -> Double {
+            min(max(x, left), max(left, right - width))
+        }
+        func clampY(_ y: Double, _ height: Double) -> Double {
+            min(max(y, safe.minY), max(safe.minY, safe.maxY - height))
+        }
+
+        func usable(_ rect: Rect) -> Rect? {
+            rect.isUsable ? rect.intersection(screen) : nil
+        }
+        let selectionRect = usable(input.selection)
+        let focusRect = usable(input.focus)
+        let selectionAnchor = selectionRect ?? focusRect
+        let focusAnchor = focusRect ?? selectionRect
+
+        func roomAbove(_ a: Rect) -> Double { max(a.minY - gap - safe.minY, 0) }
+        func roomBelow(_ a: Rect) -> Double { max(safe.maxY - gap - a.maxY, 0) }
+
+        // Above or below `anchor`, growing away from it; the near edge stays
+        // put while the content streams in, and a safe edge shifts it whole.
+        func stacked(
+            _ anchor: Rect, _ name: Anchor, below: Bool, centerX: Double, width: Double
+        ) -> Output {
+            let room = below ? roomBelow(anchor) : roomAbove(anchor)
+            let sized = fit(max(room, minHeight))
+            let top = below ? anchor.maxY + gap : anchor.minY - gap - sized.height
+            return Output(
+                frame: Rect(
+                    x: clampX(centerX - width / 2, width),
+                    y: clampY(top, sized.height),
+                    width: width,
+                    height: sized.height
+                ),
+                edge: below ? .below : .above,
+                anchor: name,
+                bodyVisibleHeight: sized.body,
+                needsScroll: sized.scrolls
+            )
+        }
+
+        // Rule 3: the whole selection first, then the tapped line, then the
+        // roomier side of the tapped line, shrunk to it.
+        func chooseStacked(centerX: Double, width: Double, useSelectionFirst: Bool) -> Output {
+            var candidates: [(Anchor, Rect)] = []
+            if useSelectionFirst, let selectionRect { candidates.append((.selection, selectionRect)) }
+            if let focusAnchor { candidates.append((.focus, focusAnchor)) }
+            for (name, anchor) in candidates {
+                let above = roomAbove(anchor)
+                let below = roomBelow(anchor)
+                let aboveFits = above >= whole.height
+                let belowFits = below >= whole.height
+                guard aboveFits || belowFits else { continue }
+                let placeBelow = aboveFits && belowFits
+                    ? (input.prefersBelow ?? (below > above))
+                    : belowFits
+                return stacked(anchor, name, below: placeBelow, centerX: centerX, width: width)
+            }
+            let anchor = focusAnchor ?? screen
+            let above = roomAbove(anchor)
+            let below = roomBelow(anchor)
+            let placeBelow = above == below ? (input.prefersBelow ?? false) : below > above
+            return stacked(anchor, .focus, below: placeBelow, centerX: centerX, width: width)
+        }
+
+        func side(_ anchor: Rect, left onLeft: Bool, width: Double) -> Output {
+            let sized = whole
+            let x = onLeft ? anchor.minX - gap - width : anchor.maxX + gap
+            return Output(
+                frame: Rect(
+                    x: clampX(x, width),
+                    y: clampY(anchor.midY - sized.height / 2, sized.height),
+                    width: width,
+                    height: sized.height
+                ),
+                edge: onLeft ? .left : .right,
+                anchor: .focus,
+                bodyVisibleHeight: sized.body,
+                needsScroll: sized.scrolls
+            )
+        }
+
+        func overlay() -> Output {
+            let width = widthFor(input.kind)
+            return Output(
+                frame: Rect(
+                    x: clampX(screenWidth / 2 - width / 2, width),
+                    y: clampY(safe.minY, whole.height),
+                    width: width,
+                    height: whole.height
+                ),
+                edge: .overlay,
+                anchor: .none,
+                bodyVisibleHeight: whole.body,
+                needsScroll: whole.scrolls
+            )
+        }
+
+        func placeHorizontal() -> Output {
+            let width = widthFor(input.kind)
+            let centerSource = input.kind == .word ? focusAnchor : selectionAnchor
+            let centerX = (centerSource ?? screen).midX
+            if let locked = input.lockedSide, locked == .above || locked == .below {
+                let below = locked == .below
+                let anchor: (Anchor, Rect)
+                if input.lockedAnchor == .focus, let focusAnchor {
+                    anchor = (.focus, focusAnchor)
+                } else if input.lockedAnchor == .selection, let selectionAnchor {
+                    anchor = (.selection, selectionAnchor)
+                } else if let selectionAnchor,
+                          (below ? roomBelow(selectionAnchor) : roomAbove(selectionAnchor)) >= minHeight {
+                    anchor = (.selection, selectionAnchor)
+                } else {
+                    anchor = (.focus, focusAnchor ?? screen)
+                }
+                return stacked(anchor.1, anchor.0, below: below, centerX: centerX, width: width)
+            }
+            if input.lockedSide == .overlay { return overlay() }
+            return chooseStacked(centerX: centerX, width: width, useSelectionFirst: true)
+        }
+
+        func placeVertical() -> Output {
+            let anchor = focusAnchor ?? screen
+            let roomLeft = max(anchor.minX - gap - left, 0)
+            let roomRight = max(right - gap - anchor.maxX, 0)
+            let stackedWidth = widthFor(input.kind)
+
+            if let locked = input.lockedSide {
+                switch locked {
+                case .left, .right:
+                    let room = locked == .left ? roomLeft : roomRight
+                    if room >= minimumSideWidth {
+                        return side(anchor, left: locked == .left, width: min(sideWidth, floor(room)))
+                    }
+                case .above, .below:
+                    return stacked(
+                        anchor, .focus, below: locked == .below,
+                        centerX: anchor.midX, width: stackedWidth
+                    )
+                case .overlay:
+                    return overlay()
+                }
+            }
+
+            let leftFits = roomLeft >= sideWidth
+            let rightFits = roomRight >= sideWidth
+            if leftFits || rightFits {
+                let onLeft = leftFits && rightFits ? roomLeft >= roomRight : leftFits
+                return side(anchor, left: onLeft, width: sideWidth)
+            }
+            if max(roomLeft, roomRight) >= minimumSideWidth {
+                let onLeft = roomLeft >= roomRight
+                return side(anchor, left: onLeft, width: floor(onLeft ? roomLeft : roomRight))
+            }
+            // Neither side holds even 144: above or below the column, never on it.
+            return chooseStacked(centerX: anchor.midX, width: stackedWidth, useSelectionFirst: false)
+        }
+
+        var result: Output
+        if selectionAnchor == nil {
+            result = overlay()
+        } else if input.vertical {
+            result = placeVertical()
+        } else {
+            result = placeHorizontal()
+        }
+
+        // Rule 7: a dragged window stays where it was put, within the safe area.
+        if let origin = input.userOrigin {
+            result.frame.x = clampX(origin.x, result.frame.width)
+            result.frame.y = clampY(origin.y, result.frame.height)
+        }
+        return result
+    }
+}

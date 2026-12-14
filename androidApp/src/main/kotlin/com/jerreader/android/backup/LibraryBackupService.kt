@@ -17,6 +17,8 @@ import com.jerreader.android.data.ReadingBookmarkEntity
 import com.jerreader.android.data.TranslationFavoriteEntity
 import com.jerreader.android.data.WordEncounterEntity
 import com.jerreader.android.learning.LearningMediaStore
+import com.jerreader.android.library.ScreenshotComicRecord
+import com.jerreader.android.library.ScreenshotComicStore
 import com.jerreader.shared.learning.WordEncounterRules
 import com.jerreader.android.learning.GrammarNoteCodec
 import com.jerreader.android.learning.ReadingActivity
@@ -80,8 +82,10 @@ data class RestoreResult(
     /** What became of the comics' 改字, 误标 and directions (2.2.2); empty for a backup without them. */
     val comicStates: ComicStateRestoreReport = ComicStateRestoreReport(),
     /** Where words were met (2.7.0); 0 for a backup without them. */
+    val screenshotFailures: Int = 0,
     val encounters: Int = 0
 ) {
+    val attachmentWarning: String get() = if (screenshotFailures == 0) "" else " $screenshotFailures 份成册记录未恢复，请检查存储空间或备份后重新恢复。"
     val isEmpty: Boolean
         get() = grammarNotes == 0 && books == 0 && bookmarks == 0 && annotations == 0 &&
             words == 0 && translationFavorites == 0 && encounters == 0 && !restoredSettings && comicStates.restoredBooks == 0
@@ -107,7 +111,11 @@ class LibraryBackupService(
     /** Where the comics' learned states are read and merged (2.2.2); null leaves them out. */
     private val comicStates: ComicBookStateStore? = null,
     /** Where the comic crops of encounters and saved translations live (2.7.0); null leaves them out. */
-    private val learningMedia: LearningMediaStore? = null
+    private val learningMedia: LearningMediaStore? = null,
+    /** 学习与 AI 和复习提醒的设置 (2.10.0), in the 设置 scope; null leaves them out. */
+    private val learningAISettings: com.jerreader.android.learning.LearningAISettingsStore? = null,
+    /** What 截图成册 and 拍照导入 kept for their comics (2.10.0); null leaves them out. */
+    private val screenshotComics: ScreenshotComicStore? = null
 ) {
     /** One archive operation at a time: two writers would fight over pruning. */
     private val lock = Mutex()
@@ -227,6 +235,21 @@ class LibraryBackupService(
         ZipOutputStream(output.buffered()).use { zip -> writeArchive(zip, scopes, nowEpochMillis) }
     }
 
+    /**
+     * 导出副本 (iOS `shareBackup`): copies the backup [name] in the backup folder, byte for byte, to [output].
+     * Unlike [writeArchiveTo] it writes that very file, not a new archive of the current library.
+     */
+    internal suspend fun copyBackupTo(name: String, output: java.io.OutputStream) = withContext(Dispatchers.IO) {
+        val directory = directoryStore.directory()
+            ?: throw BackupFailure("备份文件夹不可用，请重新选择文件夹。")
+        val source = directory.findFile(name)?.takeIf { it.isFile }
+            ?: throw BackupFailure("这份备份已经不在当前文件夹里。")
+        val input = context.contentResolver.openInputStream(source.uri)
+            ?: throw BackupFailure("无法读取这份备份，请稍后重试。")
+        input.use { it.copyTo(output) }
+        output.flush()
+    }
+
     private suspend fun writeArchive(
         zip: ZipOutputStream,
         scopes: Set<LibraryBackupScope>,
@@ -245,7 +268,16 @@ class LibraryBackupService(
 
         if (LibraryBackupScope.LIBRARY in scopes) {
             val books = database.bookDao().allBooks()
-            zip.writeJson(ENTRY_BOOKS, JSONObject().put("books", JSONArray(books.map(::bookJson))))
+            zip.writeJson(
+                ENTRY_BOOKS,
+                JSONObject()
+                    .put("books", JSONArray(books.map(::bookJson)))
+                    .apply {
+                        // 2.10.0: optional; builds that do not know it ignore it.
+                        val kept = screenshotComicsJson(books)
+                        if (kept.length() > 0) put(KEY_SCREENSHOT_COMICS, kept)
+                    }
+            )
             books.forEach { book ->
                 val publication = publicationStore.resolvePublication(book.publicationFileName)
                 if (!publication.isFile) throw BackupFailure("书架中的「${book.title}」文件缺失，本次备份未生成。")
@@ -257,12 +289,13 @@ class LibraryBackupService(
             }
         }
 
+        val bookRefs = JSONArray(database.bookDao().allBooks().map { JSONObject().put("id", it.id).put("fingerprint", it.fingerprint) })
         if (LibraryBackupScope.READING in scopes) {
             val dao = database.readerRecordDao()
             zip.writeJson(
                 ENTRY_READING,
                 JSONObject()
-                    .put("activity", JSONArray(database.bookDao().allBooks().map { book ->
+                    .put("bookRefs", bookRefs).put("activity", JSONArray(database.bookDao().allBooks().map { book ->
                         JSONObject().put("fingerprint", book.fingerprint).put("activityJson", book.activityJson)
                     }))
                     .put("bookmarks", JSONArray(dao.allBookmarks().map(::bookmarkJson)))
@@ -276,11 +309,15 @@ class LibraryBackupService(
             val encounterRows = dao.allEncounters()
             zip.writeJson(
                 ENTRY_LEARNING,
-                JSONObject()
-                    .put("grammarNotes", JSONArray(dao.allGrammarNotes().map(GrammarNoteCodec::encode)))
-                    .put("words", JSONArray(dao.allWords().map(::wordJson)))
-                    .put("favorites", JSONArray(favoriteRows.map(::favoriteJson)))
-                    .put("encounters", JSONArray(encounterRows.map(::encounterJson)))
+                // 2.10.0: the learning-AI tables travel as optional arrays; an older reader ignores them.
+                LearningAIBackup.putInto(
+                    JSONObject()
+                        .put("bookRefs", bookRefs).put("grammarNotes", JSONArray(dao.allGrammarNotes().map(GrammarNoteCodec::encode)))
+                        .put("words", JSONArray(dao.allWords().map(::wordJson)))
+                        .put("favorites", JSONArray(favoriteRows.map(::favoriteJson)))
+                        .put("encounters", JSONArray(encounterRows.map(::encounterJson))),
+                    database.learningAiDao()
+                )
             )
             // Only the crops a record names; a name that is not a plain file name never reaches the archive.
             val store = learningMedia
@@ -319,6 +356,40 @@ class LibraryBackupService(
                 zip.closeEntry()
             }
         }
+    }
+
+    /**
+     * 截图成册 / 拍照导入 (2.10.0): each comic's kept record (page fingerprints,
+     * bands, source), found again on restore by the book's content fingerprint.
+     */
+    private fun screenshotComicsJson(books: List<BookEntity>): JSONArray {
+        val store = screenshotComics ?: return JSONArray()
+        return JSONArray(books.mapNotNull { book ->
+            store.record(book.id)?.let { record ->
+                JSONObject()
+                    .put("bookId", book.id.lowercase())
+                    .put("fingerprint", book.fingerprint)
+                    .put("record", record.toJson())
+            }
+        })
+    }
+
+    /**
+     * Puts the archive's kept records beside the books they belong to (found
+     * by fingerprint); a book that already has one here keeps its own, and a
+     * record that cannot be read is left out without failing the restore.
+     */
+    private suspend fun restoreScreenshotComics(kept: JSONArray?): Int {
+        if (kept == null) return 0
+        val store = screenshotComics ?: return kept.length()
+        var failures = 0
+        for (index in 0 until kept.length()) {
+            val item = kept.optJSONObject(index)
+            val record = runCatching { ScreenshotComicRecord.fromJson(requireNotNull(item).getJSONObject("record")) }.getOrNull()
+            val id = item?.optString("fingerprint")?.takeIf { it.isNotBlank() }?.let { database.bookDao().findByFingerprint(it)?.id }
+            if (id == null || record == null || (store.record(id) == null && !store.save(id, record))) failures++
+        }
+        return failures
     }
 
     // MARK: - The regimen that travels with the archive
@@ -388,12 +459,14 @@ class LibraryBackupService(
         var comicStateText: String? = null
         var comicStateUnreadable = false
         var archiveBooks: List<BookEntity> = emptyList()
+        var archiveScreenshotComics: JSONArray? = null
 
         try {
             var pendingReading: JSONObject? = null
             var pendingLearning: JSONObject? = null
             var pendingSettings: JSONObject? = null
             var pendingBooks: List<BookEntity> = emptyList()
+            var pendingScreenshotComics: JSONArray? = null
             var pendingActivity: List<JSONObject> = emptyList()
             val entryNames = mutableSetOf<String>()
             ZipInputStream(stream.buffered()).use { zip ->
@@ -421,10 +494,12 @@ class LibraryBackupService(
                         }
 
                         name == ENTRY_BOOKS -> {
-                            pendingBooks = JSONObject(zip.readText())
+                            val payload = JSONObject(zip.readText())
+                            pendingBooks = payload
                                 .optJSONArray("books")
                                 .toObjectList()
                                 .map(::bookEntity)
+                            pendingScreenshotComics = payload.optJSONArray(KEY_SCREENSHOT_COMICS)
                         }
 
                         name == ENTRY_READING -> { pendingReading = JSONObject(zip.readText()) }
@@ -462,17 +537,44 @@ class LibraryBackupService(
                 throw BackupFailure("这个文件不是有效的 Jerreader 备份，或者已经损坏。")
             }
             archiveBooks = pendingBooks
+            archiveScreenshotComics = pendingScreenshotComics
 
             database.withTransaction {
+                // Match the content before attaching any reader or learning record.
+                val local = database.bookDao().allBooks()
+                val byFingerprint = local.associateBy { it.fingerprint }
+                val bookIdMap = mutableMapOf<String, String>()
+                for (scope in listOfNotNull(pendingReading, pendingLearning)) {
+                    for (ref in scope.optJSONArray("bookRefs").toObjectList()) {
+                        val id = ref.getString("id")
+                        val fingerprint = ref.getString("fingerprint")
+                        val matched = byFingerprint[fingerprint]
+                        if (matched != null) bookIdMap[id] = matched.id
+                        else if (local.any { it.id == id }) throw BackupFailure("书籍标识冲突，未导入关联记录。")
+                    }
+                }
+                for (book in pendingBooks) {
+                    bookIdMap[book.id] = byFingerprint[book.fingerprint]?.id ?: book.id
+                }
+                fun mapped(bookId: String?) = bookId?.let { bookIdMap[it] ?: it }
                 pendingReading?.let { payload ->
                     pendingActivity = payload.optJSONArray("activity").toObjectList()
                     val dao = database.readerRecordDao()
                     val bookmarkRows = payload.optJSONArray("bookmarks")
                         .toObjectList()
-                        .map(::bookmarkEntity)
+                        .map(::bookmarkEntity).map { row ->
+                            val id = mapped(row.bookId)!!
+                            val key = if (row.bookmarkKey.startsWith(row.bookId + "|") || row.bookmarkKey.startsWith(row.bookId + ":comic:"))
+                                id + row.bookmarkKey.removePrefix(row.bookId) else row.bookmarkKey
+                            row.copy(bookId = id, bookmarkKey = key)
+                        }
                     val annotationRows = payload.optJSONArray("annotations")
                         .toObjectList()
-                        .map(::annotationEntity)
+                        .map(::annotationEntity).map { row ->
+                            val id = mapped(row.bookId)!!
+                            if (id == row.bookId) row else row.copy(bookId = id, annotationKey =
+                                com.jerreader.android.reader.annotationKey(id, row.locatorJson, row.selectedText))
+                        }
                     val insertedBookmarks = dao
                         .insertBookmarksIgnoringExisting(bookmarkRows)
                         .count { it >= 0 }
@@ -484,20 +586,10 @@ class LibraryBackupService(
                     skipped += (bookmarkRows.size - insertedBookmarks) +
                         (annotationRows.size - insertedAnnotations)
                 }
-                // The id a book of the archive has here: an existing copy of the
-                // same file keeps its own id, so the records follow it (2.7.0).
-                val bookIdMap: Map<String, String> = if (pendingBooks.isEmpty()) emptyMap() else {
-                    val existing = database.bookDao().allBooks()
-                    pendingBooks.associate { book ->
-                        book.id to (existing.firstOrNull { it.fingerprint == book.fingerprint || it.id == book.id ||
-                            (book.sourceFingerprint.isNotBlank() && it.sourceFingerprint == book.sourceFingerprint) }?.id ?: book.id)
-                    }
-                }
-                fun mapped(bookId: String?) = bookId?.let { bookIdMap[it] ?: it }
                 pendingLearning?.let { payload ->
                     val dao = database.learningDao()
                     grammarNotes = dao.insertGrammarNotesIgnoringExisting(payload.optJSONArray("grammarNotes")
-                        .toObjectList().map(GrammarNoteCodec::decode)).count { it >= 0 }
+                        .toObjectList().map(GrammarNoteCodec::decode).map { it.copy(bookId = mapped(it.bookId)) }).count { it >= 0 }
                     val wordRows = payload.optJSONArray("words")
                         .toObjectList()
                         .map(::wordEntity)
@@ -548,6 +640,8 @@ class LibraryBackupService(
                             }
                         }
                     }
+                    // 2.10.0: the learning-AI arrays, when the archive has them (an older one has none).
+                    LearningAIBackup.restore(payload, database.learningAiDao(), ::mapped)
                     words = insertedWords
                     favorites = insertedFavorites
                     encounterCount = insertedEncounters
@@ -577,7 +671,7 @@ class LibraryBackupService(
                         book.coverFileName?.let(::requireArchiveFileName)
                         val source = stagedFiles["$DIRECTORY_PUBLICATIONS${book.publicationFileName}"]
                             ?: throw BackupFailure("备份缺少「${book.title}」的书籍文件，未恢复任何数据。")
-                        val current = existing.firstOrNull { it.fingerprint == book.fingerprint || it.id == book.id ||
+                        val current = byFingerprint[book.fingerprint] ?: existing.firstOrNull { it.id == book.id ||
                             (book.sourceFingerprint.isNotBlank() && it.sourceFingerprint == book.sourceFingerprint) }
                         if (current != null && current.fingerprint != book.fingerprint) {
                             throw BackupFailure("备份中的书籍标识与本机文件冲突，未覆盖现有书籍。")
@@ -639,6 +733,7 @@ class LibraryBackupService(
         // After the books are in, so each record finds its book; a bad record
         // is reported and skipped, never failing the restore.
         val comicReport = restoreComicStates(comicStateText, comicStateUnreadable, archiveBooks)
+        val screenshotFailures = restoreScreenshotComics(archiveScreenshotComics)
 
         // Applied only once the payload is in: a restore that threw halfway
         // must not leave the user with someone else's backup schedule.
@@ -670,6 +765,7 @@ class LibraryBackupService(
             suggestedFolderUri = suggestedFolderUri,
             suggestedFolderName = suggestedFolderName,
             comicStates = comicReport,
+            screenshotFailures = screenshotFailures,
             encounters = encounterCount
         )
     }
@@ -734,11 +830,13 @@ class LibraryBackupService(
             // Providers, addresses and models travel; API keys and the proxy
             // credential stay in the keystore on this device.
             .put("translation", translationSettings.backupJson())
+            .also { learningAISettings?.backupInto(it) }
     }
 
     private fun applySettings(payload: JSONObject) {
         appSettings.restoreFromBackup(payload)
         payload.optJSONObject("translation")?.let(translationSettings::restoreFromBackup)
+        learningAISettings?.restoreFromBackup(payload)
     }
 
     // MARK: - Archive listing
@@ -785,6 +883,8 @@ class LibraryBackupService(
         const val ARCHIVE_SUFFIX = ".jerbackup.zip"
         const val ENTRY_MANIFEST = "manifest.json"
         const val ENTRY_BOOKS = "library/books.json"
+        /** Optional key of [ENTRY_BOOKS] (2.10.0): the kept records of 截图成册 / 拍照导入 comics. */
+        const val KEY_SCREENSHOT_COMICS = "screenshotComics"
         const val ENTRY_READING = "reading/records.json"
         const val ENTRY_LEARNING = "learning/records.json"
         const val ENTRY_SETTINGS = "settings/preferences.json"

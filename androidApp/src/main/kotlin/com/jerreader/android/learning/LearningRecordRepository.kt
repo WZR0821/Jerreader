@@ -82,6 +82,8 @@ class LearningRecordRepository(
     private val dao: LearningDao,
     private val now: () -> Long = System::currentTimeMillis,
     private val media: LearningMediaStore? = null,
+    /** 2.10.0: when set, the next due time of an answer comes from FSRS ([FsrsReviewService]); null keeps the old ladder (tests). */
+    private val fsrs: FsrsReviewService? = null,
     /** The time zone days are counted in for 再查反馈 and 今天已新学 (tests pin it). */
     private val zone: () -> java.time.ZoneId = { java.time.ZoneId.systemDefault() }
 ) {
@@ -439,11 +441,21 @@ class LearningRecordRepository(
     suspend fun bookLearningTotal(bookId: String): Int =
         wordsBelongingToBook(bookId).size + dao.allTranslationFavorites().count { it.bookId == bookId }
 
-    /** Grades a saved translation on the 1/3/7/14/30/60 day ladder; null if it no longer exists. */
+    /** Grades a saved translation (FSRS when [fsrs] is set, else the 1/3/7/14/30/60 day ladder); null if it no longer exists. */
     suspend fun gradeFavorite(key: String, grade: ReviewGrade, nowMillis: Long = now()): WordReviewState? {
         val favorite = dao.translationFavorite(key) ?: return null
-        val next = WordReviewCodec.decode(favorite.reviewJson).grade(grade, nowMillis, favorite.bookId)
+        val state = WordReviewCodec.decode(favorite.reviewJson)
+        val next = fsrs?.grade(FsrsRows.SENTENCE, key, state, grade, nowMillis, favorite.bookId) ?: state.grade(grade, nowMillis, favorite.bookId)
         dao.updateFavoriteReview(key, WordReviewCodec.encode(next))
+        return next
+    }
+
+    /** Grades a notebook word the same way; null if it no longer exists. */
+    suspend fun gradeWord(key: String, grade: ReviewGrade, nowMillis: Long = now(), bookId: String? = null): WordReviewState? {
+        val word = dao.word(key) ?: return null
+        val state = WordReviewCodec.decode(word.reviewJson)
+        val next = fsrs?.grade(FsrsRows.WORD, key, state, grade, nowMillis, bookId) ?: state.grade(grade, nowMillis, bookId)
+        saveReview(key, next)
         return next
     }
 

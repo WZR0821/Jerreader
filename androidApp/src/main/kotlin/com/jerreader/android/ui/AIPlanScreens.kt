@@ -657,7 +657,8 @@ internal fun ChatGPTPlanDetailPage(
     entryID: String,
     onBack: () -> Unit,
     bottomBar: @Composable () -> Unit,
-    openModel: (String) -> Unit
+    openModel: (String) -> Unit,
+    openUsage: () -> Unit = {}
 ) {
     val account by store.chatGPTPlanAccount.collectAsState()
     val translationPreferences by store.preferences.collectAsState()
@@ -811,7 +812,11 @@ internal fun ChatGPTPlanDetailPage(
                 models.forEach { model ->
                     row(key = model.id) {
                         val name = names[model.id] ?: model.id
-                        AIRow(modifier = Modifier.testTag("model-" + model.id), onClick = { openModel(model.id) }) {
+                        AIRow(
+                            modifier = Modifier.testTag("model-" + model.id),
+                            onClick = { openModel(model.id) },
+                            minHeight = AIListMetrics.modelRowHeight
+                        ) {
                             ModelLabel(
                                 name,
                                 planModelDetail(model, name),
@@ -841,6 +846,8 @@ internal fun ChatGPTPlanDetailPage(
                     ) { perform { notice = ChatGPTPlanActions.refreshModels(store) } }
                 }
             }
+            // 2.9.0: what the requests of the plan cost, in tokens (the plan has no balance to show).
+            AIProviderUsageSection(entryID, entry?.baseURL.orEmpty(), "", openUsage)
             AISection {
                 row { AIExternalLinkRow("Sign in with ChatGPT 说明", ChatGPTPlan.DOCUMENTATION_URL) }
             }

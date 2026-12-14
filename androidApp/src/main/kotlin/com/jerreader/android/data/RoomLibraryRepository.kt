@@ -42,8 +42,8 @@ class RoomLibraryRepository(
 
     suspend fun updateOrganizationBatch(
         books: List<LibraryBook>,
-        category: String,
-        series: String,
+        category: String?,
+        series: String?,
         language: String?,
         tagsToAdd: List<String>
     ) {
@@ -53,9 +53,10 @@ class RoomLibraryRepository(
                     id = book.id,
                     title = book.title.trim().ifEmpty { "未命名书籍" },
                     author = book.author?.trim()?.takeIf(String::isNotBlank),
-                    language = language?.trim()?.takeIf(String::isNotBlank) ?: book.language,
-                    category = category.trim().ifEmpty { book.category },
-                    series = series.trim().ifEmpty { book.series },
+                    // Null keeps the field; blank clears it, as iOS's 批量整理 does with its switch on.
+                    language = if (language == null) book.language else language.trim().takeIf(String::isNotBlank),
+                    category = category?.trim() ?: book.category,
+                    series = series?.trim() ?: book.series,
                     tagsText = (book.tags + tagsToAdd)
                         .map(String::trim)
                         .filter(String::isNotBlank)

@@ -303,12 +303,63 @@ final class LibraryTests: XCTestCase {
         publication.close()
     }
 
+    func testCalibreRootStyleDoesNotDuplicateReadiumStyleInXHTML() throws {
+        let page = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE html>
+        <!-- <html style="ignored"> -->
+        <html xmlns="http://www.w3.org/1999/xhtml" title="a > b" lang="ja"
+            data-style="keep" style='font-size:1.136rem;writing-mode:vertical-rl;font-family:&quot;明朝&quot;'>
+          <head title=">"><title>テスト</title></head>
+          <body style="margin:0"><p style="color:red">第一章</p></body>
+        </html>
+        """
+        func parsesAfterInjection(_ html: String) -> Bool {
+            let injected = html.replacingOccurrences(
+                of: "<html xmlns=", with: "<html style=\"--USER__view:readium-paged-on;\" xmlns="
+            )
+            let parser = XMLParser(data: Data(injected.utf8))
+            return parser.parse() && parser.parserError == nil
+        }
+        XCTAssertFalse(parsesAfterInjection(page))
+        let data = EPUBRootStyleNormalizer.normalize(Data(page.utf8))
+        let output = try XCTUnwrap(String(data: data, encoding: .utf8))
+        XCTAssertTrue(parsesAfterInjection(output))
+        XCTAssertTrue(output.contains("<!-- <html style=\"ignored\"> -->"))
+        XCTAssertTrue(output.contains("data-style=\"keep\""))
+        XCTAssertTrue(output.contains(":root { font-size:1.136rem;writing-mode:vertical-rl;font-family:&quot;明朝&quot; }"))
+        XCTAssertTrue(output.contains("<body style=\"margin:0\"><p style=\"color:red\">第一章</p></body>"))
+        XCTAssertEqual(EPUBRootStyleNormalizer.normalize(data), data)
+    }
+
+    func testRootStyleLeavesPlainDocumentsAndOtherAttributesAlone() {
+        for page in [
+            "<html><head></head><body style='color:red'>test</body></html>",
+            "<html data-style='x' title=\" style='example' \"><head></head></html>",
+            "<svg><html style='x:y'></html></svg>", "<html style='unfinished>"
+        ] {
+            let input = Data(page.utf8)
+            XCTAssertEqual(EPUBRootStyleNormalizer.normalize(input), input)
+        }
+        let input = Data("\u{FEFF}<HTML STYLE='color:red' style=\"font-size:2em\"><HEAD></HEAD></HTML>".utf8)
+        let expected = "\u{FEFF}<HTML><HEAD><style type=\"text/css\">:root { color:red;font-size:2em }</style></HEAD></HTML>"
+        XCTAssertEqual(EPUBRootStyleNormalizer.normalize(input), Data(expected.utf8))
+    }
+
+    func testCalibreEPUBRendersPublisherStyleAcrossDirectionChanges() async throws {
+        try await checkVerticalEPUBDirectionChanges(calibreRoot: true)
+    }
+
     /// End-to-end proof for the one-tap vertical/horizontal switch on the book
     /// shape that used to defeat it: a Japanese publication whose own
     /// stylesheet pins `vertical-rl`. Readium's `cjk-horizontal` variant
     /// declares no writing mode at all, so before the writing-mode policy the
     /// text stayed vertical here no matter which preferences were submitted.
     func testVerticalJapaneseEPUBSwitchesToHorizontalAndBackWithReadingDirection() async throws {
+        try await checkVerticalEPUBDirectionChanges(calibreRoot: false)
+    }
+
+    private func checkVerticalEPUBDirectionChanges(calibreRoot: Bool) async throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(
@@ -318,7 +369,9 @@ final class LibraryTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
 
         let sourceURL = root.appendingPathComponent("vertical-source.epub")
-        try await writeVerticalJapaneseEPUB(to: sourceURL, repetitions: 120)
+        try await writeVerticalJapaneseEPUB(
+            to: sourceURL, repetitions: 120, calibreRoot: calibreRoot
+        )
         let imported = try await EPUBImportService(rootDirectoryURL: root)
             .importBook(from: sourceURL, existingFingerprints: [])
         let immutableBookURL = try LibraryPaths.bookURL(
@@ -401,7 +454,16 @@ final class LibraryTests: XCTestCase {
                     """
                     (() => {
                       if (document.readyState !== 'complete') return null;
-                      if (!document.getElementById('paragraph')) return null;
+                      if (!document.getElementById('paragraph') || document.querySelector('parsererror')) return null;
+                      if (\(calibreRoot ? "true" : "false")) {
+                        const root = getComputedStyle(document.documentElement);
+                        if (root.getPropertyValue('--book-marker').trim() !== 'calibre') return null;
+                        // Readium may override the font size. Check the parsed publisher rule separately.
+                        const styles = Array.from(document.querySelectorAll('head style'));
+                        if (!styles.some(s => Array.from(s.sheet?.cssRules ?? []).some(rule =>
+                          rule.selectorText === ':root' && rule.style.fontSize === '1.136rem'
+                        ))) return null;
+                      }
                       const mode = getComputedStyle(document.documentElement).writingMode;
                       const links = Array.from(document.querySelectorAll('link[rel="stylesheet"]'));
                       const css = links.map(link => link.getAttribute('href') || '').filter(href => href.includes('ReadiumCSS'));
@@ -685,7 +747,7 @@ final class LibraryTests: XCTestCase {
             theme: .light,
             fontChoice: .serif,
             lineHeight: 1.4,
-            paragraphSpacing: 1,
+            paragraphSpacing: 0,
             pageMargins: 1,
             textOrientation: .publication,
             publicationLayout: layout,
@@ -699,7 +761,8 @@ final class LibraryTests: XCTestCase {
                 .first
         )
         let window = UIWindow(windowScene: windowScene)
-        window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+        // Use the same logical viewport and default paragraph spacing as the Android visual check.
+        window.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
         window.windowLevel = .alert + 1
         window.rootViewController = controller
         window.makeKeyAndVisible()
@@ -718,7 +781,7 @@ final class LibraryTests: XCTestCase {
                     """
                     (() => {
                       if (document.readyState !== 'complete') return null;
-                      if (!document.body?.textContent?.trim()) return null;
+                      if (!document.body?.textContent?.trim() || document.querySelector('parsererror')) return null;
                       return getComputedStyle(document.documentElement).writingMode;
                     })()
                     """
@@ -747,7 +810,20 @@ final class LibraryTests: XCTestCase {
             return last
         }
 
+        // Only export pages during an explicit visual comparison with the Android fixture.
+        func captureLayout(_ name: String) {
+            guard ProcessInfo.processInfo.environment["JERREADER_CAPTURE_LAYOUT"] == "1" else { return }
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            let attachment = XCTAttachment(image: image)
+            attachment.name = "iphone-calibre-\(name)"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+
         let openedMode = await settled(expecting: "vertical-rl")
+        captureLayout("vertical")
         XCTAssertEqual(
             openedMode,
             "vertical-rl",
@@ -760,13 +836,14 @@ final class LibraryTests: XCTestCase {
             theme: .light,
             fontChoice: .serif,
             lineHeight: 1.4,
-            paragraphSpacing: 1,
+            paragraphSpacing: 0,
             pageMargins: 1,
             textOrientation: .horizontal,
             readingMode: .paginated,
             customBackgroundHex: ""
         )
         let horizontalMode = await settled(expecting: "horizontal-tb")
+        captureLayout("horizontal")
         XCTAssertEqual(
             horizontalMode,
             "horizontal-tb",
@@ -779,7 +856,7 @@ final class LibraryTests: XCTestCase {
             theme: .light,
             fontChoice: .serif,
             lineHeight: 1.4,
-            paragraphSpacing: 1,
+            paragraphSpacing: 0,
             pageMargins: 1,
             textOrientation: .publication,
             readingMode: .paginated,
@@ -2174,8 +2251,12 @@ private func allWebViews(in root: UIView?) -> [WKWebView] {
 func writeVerticalJapaneseEPUB(
     to destinationURL: URL,
     title: String = "縦書きの本",
-    repetitions: Int = 1
+    repetitions: Int = 1,
+    calibreRoot: Bool = false
 ) async throws -> URL {
+    let rootStyle = calibreRoot
+        ? #" style="font-size:1.136rem; writing-mode:vertical-rl; --book-marker:calibre;""#
+        : ""
     let identifier = "urn:uuid:\(UUID().uuidString.lowercased())"
     let modified = ISO8601DateFormatter().string(from: Date())
     let files: [(path: String, data: Data, compressed: Bool)] = [
@@ -2219,7 +2300,7 @@ func writeVerticalJapaneseEPUB(
         ("OEBPS/chapter.xhtml", Data("""
         <?xml version="1.0" encoding="UTF-8"?>
         <!DOCTYPE html>
-        <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="ja" xml:lang="ja" class="vrtl">
+        <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="ja" xml:lang="ja" class="vrtl"\(rootStyle)>
           <head>
             <meta charset="utf-8"/>
             <title>\(title)</title>
@@ -2231,14 +2312,15 @@ func writeVerticalJapaneseEPUB(
           </body>
         </html>
         """.utf8), true),
-        ("OEBPS/style.css", Data("""
+        // For the Calibre fixture only the root attribute supplies the direction.
+        ("OEBPS/style.css", Data((calibreRoot ? "html { height: 100%; }" : """
         html { height: 100%; }
         .vrtl {
           -webkit-writing-mode: vertical-rl;
           -epub-writing-mode: vertical-rl;
           writing-mode: vertical-rl;
         }
-        """.utf8), true),
+        """).utf8), true),
     ]
 
     let archive = try await Archive(url: destinationURL, accessMode: .create)
@@ -2942,6 +3024,37 @@ private struct LibraryShelfFixture: Decodable {
 /// sections add still leaving every book file as it was.
 @MainActor
 final class LibraryShelfParityTests: XCTestCase {
+    func testStrictFolderFilteringAndStagedCopies() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let child = root.appendingPathComponent("另一个目录")
+        let fm = FileManager.default
+        try fm.createDirectory(at: child, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        for ext in ["EPUB", "pdf", "docx", "txt", "mobi", "azw3", "cbz", "zip", "jpg"] {
+            try Data("测试".utf8).write(to: root.appendingPathComponent("同名." + ext))
+        }
+        let nested = child.appendingPathComponent("同名.pdf")
+        try Data("嵌套".utf8).write(to: nested)
+        try fm.createSymbolicLink(at: child.appendingPathComponent("循环"), withDestinationURL: root)
+        let date = try nested.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        let top = try BookDirectoryAccess.list(root: root, folder: root, format: .pdf, shelf: .books, recursive: false)
+        XCTAssertEqual(top.filter { !$0.folder }.map(\.path), ["同名.pdf"])
+        XCTAssertEqual(top.filter(\.folder).count, 1)
+        let pdf = try BookDirectoryAccess.list(root: root, folder: root, format: .pdf, shelf: .books, recursive: true)
+        XCTAssertEqual(Set(pdf.filter { !$0.folder }.map(\.path)), ["同名.pdf","另一个目录/同名.pdf"])
+        let comics = try BookDirectoryAccess.list(root: root, folder: root, format: .all, shelf: .comics, recursive: false)
+        XCTAssertEqual(Set(comics.filter { !$0.folder }.map { $0.url.pathExtension.lowercased() }), ["azw3", "mobi", "cbz", "epub", "pdf"])
+        let staged = try BookDirectoryAccess.copy(root: root, file: nested)
+        defer { BookDirectoryAccess.removeStagedCopy(staged) }
+        XCTAssertNotEqual(staged.standardizedFileURL, nested.standardizedFileURL)
+        XCTAssertEqual(try Data(contentsOf: staged), try Data(contentsOf: nested))
+        XCTAssertEqual(try nested.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate, date)
+        let empty = child.appendingPathComponent("空.epub")
+        try Data().write(to: empty)
+        XCTAssertThrowsError(try BookDirectoryAccess.copy(root: root, file: empty))
+        XCTAssertThrowsError(try BookDirectoryAccess.copy(root: child, file: root.appendingPathComponent("同名.pdf")))
+    }
+
     private func fixture() throws -> LibraryShelfFixture {
         let url = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
@@ -3476,4 +3589,217 @@ private func comicTestSnapshot(_ url: URL) throws -> ComicTestSnapshot {
         seconds: value.st_mtimespec.tv_sec,
         nanoseconds: value.st_mtimespec.tv_nsec
     )
+}
+
+
+private struct OneGlyphReader: MangaTextRecognizer {
+    let readsVerticalText = true
+    func transcript(of image: CGImage, language: MangaTextLanguage) async -> String? {
+        image.width < image.height ? "字" : nil
+    }
+}
+
+@MainActor
+final class ComicBoxTests: XCTestCase {
+    func testManualBoxWithoutLocatorOnlyReadsItsOwnPixels() async throws {
+        let source = try XCTUnwrap(MangaPageTextReader.cgImage(from: MangaGrayImage(width: 600, height: 400, fill: 255)))
+        let reader = MangaPageTextReader(bookLanguage: "ja", recognizer: OneGlyphReader())
+        await reader.prepare(page: 0, image: source)
+        let rect = CGRect(x: 0.9, y: 0.6, width: 0.18, height: 0.5)
+        let area = rect.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+        let location = await reader.locatedBlock(page: 0, in: area)
+        XCTAssertNil(location)
+        let result = await reader.read(page: 0, in: rect, original: source)
+        guard case let .found(block) = result else { return XCTFail("Missed a single character in a manual crop") }
+        XCTAssertEqual(block.text, "字")
+        XCTAssertEqual(block.bounds, area)
+        XCTAssertEqual(block.textBounds, area)
+        let empty = await reader.read(page: 0, in: .zero, original: source)
+        guard case .nothing = empty else { return XCTFail("Empty selection was read") }
+    }
+
+    func testOffPhotoHandlesFitAndMicroMovesAreContinuous() {
+        let q = [CGPoint(x: -0.34, y: -0.14), CGPoint(x: 1.1, y: 0),
+                 CGPoint(x: 1, y: 1), CGPoint(x: 0, y: 1)]
+        for size in [CGSize(width: 320, height: 412), CGSize(width: 720, height: 176)] {
+            let rect = PhotoScanFrameGeometry.fitted(photo: CGSize(width: 1280, height: 1707), in: size, points: q)
+            for p in q {
+                XCTAssertTrue((22...size.width-22).contains(rect.minX + rect.width * p.x))
+                XCTAssertTrue((22...size.height-22).contains(rect.minY + rect.height * p.y))
+            }
+            let moved = PhotoScanFrameGeometry.movedCorner(start: q, corner: 0,
+                translation: CGSize(width: 1, height: 0), size: rect.size)
+            XCTAssertEqual((moved[0].x - q[0].x) * rect.width, 1, accuracy: 0.001)
+            XCTAssertEqual(moved[0].y, q[0].y)
+        }
+        XCTAssertFalse(PhotoScanFrameGeometry.isAcceptable([q[0], q[2], q[1], q[3]]))
+    }
+
+    private func fixtureFolder() throws -> URL {
+        guard let path = ProcessInfo.processInfo.environment["JERREADER_BOX_FIXTURES"] else {
+            throw XCTSkip("Requires the local paired photo and comic samples")
+        }
+        return URL(fileURLWithPath: path)
+    }
+
+    func testPageEditorOnOriginalPhotos() async throws {
+        let urls = try FileManager.default.contentsOfDirectory(at: fixtureFolder(), includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "jpg" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+        guard urls.count >= 2 else { return XCTFail("Missing real sample pair") }
+        let inputs = Array(urls.prefix(2))
+        let before = try inputs.map { try Data(contentsOf: $0) }
+        let dates = try inputs.map { try $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate }
+        for overlap in [0.0, 0.05, 0.15, -0.05] {
+            var recipe = PageDraft()
+            recipe.merge = true; recipe.joint = overlap; recipe.swap = overlap < 0; recipe.rise = 0.02
+            let preview = try await recipe.render(inputs[0], next: inputs[1], preview: true)
+            let export = try await recipe.render(inputs[0], next: inputs[1], preview: false)
+            XCTAssertEqual(Double(preview.width)/Double(preview.height), Double(export.width)/Double(export.height), accuracy: 0.008)
+        }
+        for (i, url) in inputs.enumerated() {
+            XCTAssertEqual(try Data(contentsOf: url), before[i])
+            XCTAssertEqual(try url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate, dates[i])
+        }
+        let mesh = PaperBend(width: 720, height: 1080, edge: 0.09, gutter: -0.09, spine: 0.3)
+        for i in 0...100 {
+            for j in 1...100 {
+                let x = Double(i)/100, y = Double(j)/100
+                XCTAssertGreaterThan(mesh.point(x,y).y, mesh.point(x,y-0.01).y)
+                XCTAssertGreaterThan(mesh.point(y,x).x, mesh.point(y-0.01,x).x)
+            }
+        }
+    }
+
+    func testLocalPhotoFrames() async throws {
+        executionTimeAllowance = 900
+        let folder = try fixtureFolder()
+        let urls = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "jpg" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+        XCTAssertEqual(urls.count, 31)
+        var records: [(prefix: String, decision: OrientationDecision, alternative: Bool)] = []
+        for (i, url) in urls.enumerated() {
+            do {
+                let rgb = try XCTUnwrap(PhotoScanImageIO.loadRGB(url))
+                let g = reviewQuad(rgb, options: ScanOptions())
+                let result = await scanPhoto(rgb) { @Sendable plane in
+                    await PhotoScanVisionRecognizer().read(plane)
+                }
+                let orientation = result.orientation.quarters
+                XCTAssertTrue((0...3).contains(orientation))
+                XCTAssertTrue(g.quad.isConvex)
+                let coords = g.quad.corners.map { "\($0.x),\($0.y)" }.joined(separator: " ")
+                records.append(("RAW_QUAD \(i+1) \(rgb.width) \(rgb.height) \(coords) \(g.confidence) \(g.suggestAdjust)", result.orientation, g.alternative != nil))
+            }
+        }
+        let vote = PhotoScanBatch.majorityOrientation(votes: records.map {
+            (quarters: $0.decision.quarters, confident: $0.decision.confident)
+        })
+        for row in records {
+            let d = row.decision
+            var effective = d.quarters
+            if let vote, PhotoScanBatch.needsOrientationFallback(confident: d.confident, scores: d.scores,
+                                                                  predicted: d.quarters, majority: vote) {
+                effective = vote
+            }
+            print("\(row.prefix) \(effective) raw=\(d.quarters) alt=\(row.alternative)")
+        }
+    }
+
+    // Compare anonymous counts only. Normalise both platforms identically.
+    private func alignment(_ reference: String, _ observed: String) -> String {
+        func units(_ text: String) -> [UInt16] {
+            Array(text.precomposedStringWithCompatibilityMapping.uppercased().filter { !$0.isWhitespace }.utf16)
+        }
+        let a = units(reference), b = units(observed)
+        var cost = Array(0...b.count), common = [Int](repeating: 0, count: b.count + 1)
+        for (i, x) in a.enumerated() {
+            let previous = cost, matches = common
+            cost[0] = i + 1
+            for (j, y) in b.enumerated() {
+                cost[j + 1] = min(previous[j + 1] + 1, cost[j] + 1, previous[j] + (x == y ? 0 : 1))
+                common[j + 1] = x == y ? matches[j] + 1 : max(matches[j + 1], common[j])
+            }
+        }
+        return "truth=\(a.count) size=\(b.count) edits=\(cost[b.count]) matched=\(common[b.count])"
+    }
+
+    func testLocalComics() async throws {
+        // Local corpus includes both automatic and manual OCR on every point.
+        executionTimeAllowance = 420
+        let folder = try fixtureFolder()
+        let fm = FileManager.default
+        let data = try Data(contentsOf: folder.appendingPathComponent("samples.json"))
+        let entries = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [[Any]])
+        var plans: [(Int, Int, [(Double, Double, String, CGRect, String)])] = []
+        for item in entries {
+            let points = try XCTUnwrap(item[2] as? [[Any]])
+            let targets = try points.map { point in
+                let r = try XCTUnwrap(point[3] as? [Double])
+                let rect = CGRect(x: r[0], y: r[1], width: r[2] - r[0], height: r[3] - r[1])
+                return (try XCTUnwrap(point[0] as? Double), try XCTUnwrap(point[1] as? Double),
+                        try XCTUnwrap(point[2] as? String), rect, try XCTUnwrap(point[4] as? String))
+            }
+            plans.append((try XCTUnwrap(item[0] as? Int), try XCTUnwrap(item[1] as? Int), targets))
+        }
+        XCTAssertEqual(plans.reduce(0) { $0 + $1.2.count }, 26)
+        for id in 0..<3 {
+            let url = folder.appendingPathComponent("books/\(id).cbz")
+            let root = try makeComicTestRoot()
+            defer { try? fm.removeItem(at: root) }
+            let source = root.appendingPathComponent("sample.cbz")
+            try fm.copyItem(at: url, to: source)
+            let before = try comicTestSnapshot(source)
+            let importer = EPUBImportService(rootDirectoryURL: root)
+            let imported = try await importer.importBook(from: source, existingFingerprints: [])
+            let stored = try LibraryPaths.bookURL(fileName: imported.localFileName, rootDirectoryURL: root)
+            let storedBefore = try comicTestSnapshot(stored)
+            let record = BookRecord(title: imported.title, author: imported.author, language: imported.language,
+                sourceFormat: imported.sourceFormat.rawValue, localFileName: imported.localFileName,
+                coverFileName: imported.coverFileName, fileFingerprint: imported.fileFingerprint,
+                readerDetectedPublicationLayout: imported.comicDirection?.rawValue ?? "")
+            let svc = EPUBPublicationService(rootDirectoryURL: root)
+            let pub = try await svc.open(book: record)
+            do {
+                let pages = ComicPublicationImageSource(publication: pub)
+                let reader = MangaPageTextReader(bookLanguage: id == 1 ? "en" : "ja")
+                for (which, index, points) in plans where which == id {
+                    let decoded = await pages.image(at: index - 1)
+                    let image = try XCTUnwrap(decoded)
+                    await reader.prepare(page: index - 1, image: image)
+                    for (n, pt) in points.enumerated() {
+                        let t = Date()
+                        let outcome = await reader.read(page: index - 1, at: CGPoint(x: pt.0, y: pt.1))
+                        var status = "miss"
+                        switch outcome {
+                        case .found(let block):
+                            let value = block.text.precomposedStringWithCompatibilityMapping.uppercased().filter { !$0.isWhitespace }
+                            status = "found size=\(value.count) token=\(value.contains(pt.2) ? 1:0) vertical=\(block.isVertical ? 1:0)"
+                        case .pageFurniture: status = "furniture"
+                        case .unreadable: status = "unreadable"
+                        case .nothing: break
+                        }
+                        print("AUDIT_TAP id=\(id) page=\(index) at=\(n+1) outcome=\(status) ms=\(Int(-t.timeIntervalSinceNow*1000))")
+                    }
+                    for (n, pt) in points.enumerated() {
+                        let start = Date()
+                        let outcome = await reader.read(page: index - 1, in: pt.3, original: image)
+                        var observed = ""
+                        if case .found(let block) = outcome {
+                            observed = block.text
+                            XCTAssertEqual(block.bounds.minX, pt.3.minX, accuracy: 0.00001)
+                            XCTAssertEqual(block.bounds.maxY, pt.3.maxY, accuracy: 0.00001)
+                        }
+                        let ms = Int(-start.timeIntervalSinceNow * 1000)
+                        print("AUDIT_BOX id=\(id) page=\(index) at=\(n+1) \(alignment(pt.4, observed)) ms=\(ms)")
+                    }
+                }
+            }
+            pub.close()
+            svc.reassertBookFileMetadata()
+            svc.finishBookFileAccess()
+            XCTAssertEqual(try comicTestSnapshot(source), before)
+            XCTAssertEqual(try comicTestSnapshot(stored), storedBefore)
+            print("AUDIT_CHECKED id=\(id)")
+        }
+    }
 }

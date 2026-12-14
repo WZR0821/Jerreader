@@ -97,7 +97,10 @@ private struct LearningReaderCoverModifier: ViewModifier {
             )
 #endif
         } else {
-            ContentUnavailableView("这本书已不在书架上", systemImage: "books.vertical")
+            VStack {
+                ContentUnavailableView("这本书已不在书架上", systemImage: "books.vertical")
+                Button("返回") { self.request = nil }.padding()
+            }
         }
     }
 }

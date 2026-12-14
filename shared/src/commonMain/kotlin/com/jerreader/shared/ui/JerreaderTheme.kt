@@ -47,9 +47,9 @@ enum class JerreaderAccent(val title: String, val detail: String) {
         OCEAN -> if (dark) 0x8DBCE8 else 0x2C5D8F
         FOREST -> if (dark) 0x7FC8A6 else 0x2E6B53
         WISTERIA -> if (dark) 0xB7A9F0 else 0x5B4C9C
-        AMBER -> if (dark) 0xEBB56A else 0x94601C
+        AMBER -> if (dark) 0xEBB56A else 0x89591A
         BERRY -> if (dark) 0xEE91B6 else 0x9A3A62
-        TEAL -> if (dark) 0x7CCAD6 else 0x1F6E7A
+        TEAL -> if (dark) 0x7CCAD6 else 0x1E6C78
         TERRACOTTA -> if (dark) 0xEFA088 else 0x9C4A32
         GRAPHITE -> if (dark) 0xB9C2D0 else 0x47505E
     }
@@ -292,19 +292,57 @@ private val jerreaderShapes = Shapes(
     extraLarge = RoundedCornerShape(22.dp)
 )
 
+/** iOS's logical screen width the interface is normalised to (iPhone 16 Plus and the like). */
+const val JERREADER_REFERENCE_WIDTH_DP = 430f
+
+/**
+ * Debug switch for the density normalisation (default on). The debug build's
+ * MainActivity turns it off when started with the boolean extra
+ * `jerreader_normalize_density=false`; the release build never reads it.
+ */
+object JerreaderInterfaceScale {
+    @Volatile var enabled: Boolean = true
+}
+
+/**
+ * The density the interface is laid out in. In portrait with a system width of
+ * at most 600 dp it is the window width in pixels over 430, otherwise the
+ * system's own value (landscape, tablets, split screen wider than a phone, or
+ * [enabled] off). Every place that turns pixels into dp for a Compose layout
+ * must use this (through `LocalDensity` or `interfaceDensityOf(context)`), not
+ * `displayMetrics.density`; CSS pixels of a WebView stay on the system density.
+ */
+fun jerreaderInterfaceDensity(widthPx: Int, heightPx: Int, systemDensity: Float, enabled: Boolean = true): Float {
+    if (!enabled || widthPx <= 0 || heightPx <= 0 || systemDensity <= 0f) return systemDensity
+    if (widthPx >= heightPx) return systemDensity
+    if (widthPx / systemDensity > 600f) return systemDensity
+    return widthPx / JERREADER_REFERENCE_WIDTH_DP
+}
+
 @Composable
 fun JerreaderTheme(
     accent: JerreaderAccent = JerreaderAccent.OCEAN,
     dark: Boolean = isSystemInDarkTheme(),
     backdropGlow: Boolean = true,
+    /**
+     * A density the host already worked out, for roots that are not the whole
+     * window (an overlay ComposeView, a dialog window), where the container
+     * size says nothing about the screen. Null: derive it from the window.
+     */
+    densityOverride: Float? = null,
     content: @Composable () -> Unit
 ) {
     val colors = jerreaderColors(accent, dark)
     // Match iOS's extra-large cap (body 17 -> 19 pt). Publication text keeps
     // its own Readium font preference and is not limited by this UI policy.
     val systemDensity = LocalDensity.current
-    val interfaceDensity = Density(systemDensity.density,
-        systemDensity.fontScale.coerceIn(0.5f, 19f / 17f))
+    // 2.10.0 比例归一: on a portrait phone one dp is 1/430 of the screen width,
+    // so a layout measured on iOS (430 pt wide) lands on the same fractions.
+    val container = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
+    val interfaceDensity = Density(
+        densityOverride ?: jerreaderInterfaceDensity(container.width, container.height, systemDensity.density, JerreaderInterfaceScale.enabled),
+        systemDensity.fontScale.coerceIn(0.5f, 19f / 17f)
+    )
     val scheme = jerreaderColorScheme(accent, dark)
     CompositionLocalProvider(
         LocalJerreaderColors provides colors,
@@ -322,7 +360,14 @@ fun JerreaderTheme(
             // falls back to LocalContentColor), so start from the theme's
             // foreground, as iOS `.primary` does; otherwise titles stay black
             // on the dark canvas.
-            CompositionLocalProvider(LocalContentColor provides scheme.onBackground, content = content)
+            CompositionLocalProvider(
+                LocalContentColor provides scheme.onBackground,
+                // 2.10.0: iOS's press (a darkening), not the Material ripple.
+                androidx.compose.foundation.LocalIndication provides JerreaderPressIndication,
+                // 2.10.0: the iOS rubber band at the ends of every list, not the Android stretch.
+                androidx.compose.foundation.LocalOverscrollFactory provides JerreaderRubberBandFactory,
+                content = content
+            )
         }
     }
 }

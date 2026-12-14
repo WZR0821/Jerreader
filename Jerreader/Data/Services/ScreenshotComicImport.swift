@@ -19,8 +19,14 @@ import UniformTypeIdentifiers
 /// does too. Android uses the same prefix.
 enum ScreenshotComicMarker {
     static let fingerprintPrefix = "screenshot-comic:"
+    /// A comic made from 拍照扫描 (2.10.0) keeps the prefix above (it is still
+    /// made here, and every screenshot-comic path applies) and adds this after
+    /// it, so the shelf and a backup know its source without reading anything.
+    static let photoFingerprintPrefix = "screenshot-comic:photo:"
     /// The shelf card's small label (Android's cover badge says the same).
     static let badgeTitle = "截图"
+    /// The same for a comic made from photos.
+    static let photoBadgeTitle = "拍照"
     /// The note under 截图／图片's ways in; Android `SCREENSHOT_IMPORT_FOOTNOTE`.
     static let importFootnote =
         "截图会按截图时间排好，自动裁掉状态栏、工具栏和黑边，跳过完全相同的图，黑屏的图（可能是禁止截图的 App）默认不收。确认后才生成漫画，之后还可以继续加到同一本。"
@@ -29,8 +35,23 @@ enum ScreenshotComicMarker {
         fileFingerprint.hasPrefix(fingerprintPrefix)
     }
 
-    static func newFingerprint() -> String {
-        fingerprintPrefix + UUID().uuidString.lowercased()
+    static func newFingerprint(source: ScreenshotComicSource = .screenshot) -> String {
+        (source == .photo ? photoFingerprintPrefix : fingerprintPrefix) + UUID().uuidString.lowercased()
+    }
+
+    /// Where a screenshot comic's pages came from, by its fingerprint.
+    static func source(fileFingerprint: String) -> ScreenshotComicSource {
+        fileFingerprint.hasPrefix(photoFingerprintPrefix) ? .photo : .screenshot
+    }
+
+    /// The shelf card's label for a comic of this source.
+    static func badgeTitle(for source: ScreenshotComicSource) -> String {
+        source == .photo ? photoBadgeTitle : badgeTitle
+    }
+
+    /// "拍照漫画 2026-12-10": the default title of a new comic made from photos.
+    static func defaultPhotoTitle(on date: Date = Date(), calendar: Calendar = .current) -> String {
+        "拍照漫画" + String(defaultTitle(on: date, calendar: calendar).dropFirst("截图漫画".count))
     }
 
     /// "截图漫画 2026-12-05": the default title of a new comic.
@@ -43,10 +64,25 @@ enum ScreenshotComicMarker {
     }
 }
 
+/// What a comic made here was made from (2.10.0).
+enum ScreenshotComicSource: String, Codable, Sendable {
+    case screenshot
+    case photo
+}
+
 extension BookRecord {
-    /// A comic made by 截图成册 (2.6.0).
+    /// A comic made by 截图成册 (2.6.0) or 拍照扫描 (2.10.0).
     var isScreenshotComic: Bool {
         format == .comic && ScreenshotComicMarker.isScreenshotComic(fileFingerprint: fileFingerprint)
+    }
+
+    /// A comic made from photos (拍照扫描).
+    var isPhotoComic: Bool {
+        isScreenshotComic && ScreenshotComicMarker.source(fileFingerprint: fileFingerprint) == .photo
+    }
+
+    var screenshotComicSource: ScreenshotComicSource {
+        ScreenshotComicMarker.source(fileFingerprint: fileFingerprint)
     }
 }
 
@@ -326,9 +362,12 @@ enum ScreenshotComicPipeline {
 /// picture, or cut from a strip), and each page's picture hash and
 /// fingerprint, which the next batch is checked against (追加).
 struct ScreenshotComicRecord: Codable, Equatable, Sendable {
-    static let currentVersion = 1
+    /// 2: `source` (2.10.0). A version 1 record reads as `.screenshot`.
+    static let currentVersion = 2
 
     var version: Int
+    /// What the pages were made from.
+    var source: ScreenshotComicSource
     /// The pages were cut from a vertical strip (竖向条漫), not one a picture.
     var webtoon: Bool
     var bands: [Band]
@@ -380,8 +419,14 @@ struct ScreenshotComicRecord: Codable, Equatable, Sendable {
         }
     }
 
-    init(webtoon: Bool, bands: [ScreenshotSizeBands], pages: [(sha256: String, fingerprint: ScreenshotFingerprint)]) {
+    init(
+        source: ScreenshotComicSource = .screenshot,
+        webtoon: Bool,
+        bands: [ScreenshotSizeBands],
+        pages: [(sha256: String, fingerprint: ScreenshotFingerprint)]
+    ) {
         version = Self.currentVersion
+        self.source = source
         self.webtoon = webtoon
         self.bands = bands.map { Band(width: $0.width, height: $0.height, top: $0.bands.top, bottom: $0.bands.bottom) }
         self.pages = pages.map { Page(sha256: $0.sha256, fingerprint: Print($0.fingerprint)) }
@@ -391,6 +436,19 @@ struct ScreenshotComicRecord: Codable, Equatable, Sendable {
         bands.map {
             ScreenshotSizeBands(width: $0.width, height: $0.height, bands: ScreenshotBands(top: $0.top, bottom: $0.bottom))
         }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case version, source, webtoon, bands, pages
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        version = try container.decode(Int.self, forKey: .version)
+        source = try container.decodeIfPresent(ScreenshotComicSource.self, forKey: .source) ?? .screenshot
+        webtoon = try container.decode(Bool.self, forKey: .webtoon)
+        bands = try container.decode([Band].self, forKey: .bands)
+        pages = try container.decode([Page].self, forKey: .pages)
     }
 
     /// Bands found before, with those of a new batch put over them.
@@ -478,6 +536,8 @@ struct ScreenshotComicAppendTarget: Sendable {
     let pageFingerprints: [ScreenshotFingerprint]
     let bands: [ScreenshotSizeBands]
     let webtoon: Bool
+    /// What its pages were made from (kept when pages are added).
+    var source: ScreenshotComicSource = .screenshot
 
     var pageCount: Int { pageHashes.count }
 }
@@ -517,7 +577,8 @@ extension EPUBImportService {
             pageHashes: pages.fingerprints,
             pageFingerprints: fingerprints,
             bands: record?.sizeBands ?? [],
-            webtoon: record?.webtoon ?? false
+            webtoon: record?.webtoon ?? false,
+            source: record?.source ?? .screenshot
         )
     }
 
@@ -568,22 +629,28 @@ extension EPUBImportService {
     /// new ones before its page `insertAt` (its page count for the end).
     /// Pages are JPEG at quality 0.9, full size. The archive is checked
     /// before it reaches Books; a failure or cancellation leaves nothing.
+    ///
+    /// `source: .photo` (拍照扫描): the pictures are pages already cut, so each
+    /// goes in whole as its own page (no crop, no strip, `webtoon` ignored).
     func writeScreenshotComic(
         _ pictures: [ScreenshotPreparedPicture],
-        webtoon: Bool,
+        webtoon requestedWebtoon: Bool,
         title: String,
         language: String?,
         direction: ComicReadingDirection,
+        source: ScreenshotComicSource = .screenshot,
         appendingTo target: ScreenshotComicAppendTarget? = nil,
         insertAt requestedInsert: Int? = nil,
         progress: @escaping @Sendable (Double) -> Void = { _ in }
     ) async throws -> ScreenshotComicWriteResult {
         guard !pictures.isEmpty else { throw ScreenshotComicError.nothingToAdd }
+        let webtoon = source == .photo ? false : requestedWebtoon
         let signatures = pictures.map(\.signature)
         let batch = ScreenshotComicRules.analyzeBatch(
             signatures,
             existing: target?.pageFingerprints ?? [],
-            knownBands: target?.bands ?? []
+            knownBands: target?.bands ?? [],
+            mode: source == .photo ? .photo : .screenshot
         )
         let oldCount = target?.pageCount ?? 0
         let insertAt = min(max(requestedInsert ?? oldCount, 0), oldCount)
@@ -603,6 +670,7 @@ extension EPUBImportService {
                     batch: batch,
                     newPages: newPages,
                     webtoon: webtoon,
+                    source: source,
                     title: title,
                     language: language,
                     direction: direction,
@@ -619,6 +687,7 @@ extension EPUBImportService {
             batch: batch,
             newPages: newPages,
             webtoon: webtoon,
+            source: source,
             title: title,
             language: language,
             direction: direction,
@@ -644,7 +713,7 @@ extension EPUBImportService {
             ).pages
         }
         return pictures.indices.compactMap { index in
-            let box = batch.items[index].box
+            let box = ScreenshotBox.full(width: pictures[index].pixelWidth, height: pictures[index].pixelHeight)
             return box.isEmpty ? nil : ScreenshotPage(pieces: [ScreenshotPiece(picture: index, box: box)])
         }
     }
@@ -659,6 +728,7 @@ extension EPUBImportService {
         batch: ScreenshotBatch,
         newPages: [ScreenshotPage],
         webtoon: Bool,
+        source: ScreenshotComicSource,
         title: String,
         language: String?,
         direction: ComicReadingDirection,
@@ -715,7 +785,7 @@ extension EPUBImportService {
                     guard let cropped = ScreenshotComicPipeline.crop(try picture(piece.picture), piece.box),
                           let data = ScreenshotComicPipeline.jpegData(cropped)
                     else { throw BookImportError.invalidComic }
-                    newPrints[number] = batch.items[piece.picture].fingerprint
+                    newPrints[number] = ScreenshotComicRules.fingerprint(pictures[piece.picture].signature, box: piece.box)
                     return (data, "jpg")
                 }
                 var parts: [(image: CGImage, box: ScreenshotBox)] = []
@@ -751,8 +821,10 @@ extension EPUBImportService {
                 }
             }
         }
+        // Pages added to a comic keep what it was made from and how it is laid out.
         let record = ScreenshotComicRecord(
-            webtoon: webtoon,
+            source: old?.target.source ?? source,
+            webtoon: source == .photo ? (old?.target.webtoon ?? false) : webtoon,
             bands: ScreenshotComicRecord.merged(old?.target.bands ?? [], batch.bands),
             pages: pages
         )

@@ -5,5 +5,7 @@
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:navigationBarColor">#F4F6F8</item>
         <item name="android:statusBarColor">#F4F6F8</item>
+        <!-- 2.10.0 (A6): the canvas colour from the first frame, light and dark, so a cold start does not flash white. -->
+        <item name="android:windowBackground">@color/jerreader_window_background</item>
     </style>
 </resources>

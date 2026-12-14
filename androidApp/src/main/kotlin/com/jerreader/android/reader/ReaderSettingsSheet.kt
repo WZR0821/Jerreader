@@ -1,5 +1,6 @@
 package com.jerreader.android.reader
 
+import com.jerreader.shared.translation.ReaderEdgeMode
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -89,6 +90,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
@@ -123,6 +125,7 @@ import com.jerreader.shared.library.ReaderAppearance
 import com.jerreader.shared.library.ReaderFontOption
 import com.jerreader.shared.library.ReaderTextOrientation
 import com.jerreader.shared.library.ReaderThemeOption
+import com.jerreader.shared.library.ReaderWindowSettings
 import com.jerreader.shared.translation.QuickTranslationUnit
 import com.jerreader.shared.ui.GroupedFormSpacing
 import com.jerreader.shared.ui.JerreaderDivider
@@ -191,6 +194,8 @@ internal fun ReaderSettingsSheet(
     comicSettings: ComicSheetSettings? = null,
     openAtTranslation: Boolean = false
 ) {
+    // 窗口不透明度's default and range: a comic page can be blurred under the window, a book's page never is.
+    val comicBlur = comicSettings != null && com.jerreader.shared.ui.deviceAllowsBlur()
     // One value drives the dimming and the slide, so the window goes away
     // only once both have finished.
     val presence = remember { Animatable(0f) }
@@ -261,7 +266,11 @@ internal fun ReaderSettingsSheet(
                                 ComicDefaultsSection(comicSettings)
                                 ReaderInterfaceSection(graph.appSettings)
                                 BackgroundSection(appearance, onAppearanceChange)
-                                TranslationSection(onOpen = { page = ReaderSettingsPage.TRANSLATION })
+                                TranslationSection(
+                                    graph,
+                                    hasBlur = comicBlur,
+                                    onOpen = { page = ReaderSettingsPage.TRANSLATION }
+                                )
                             } else {
                                 ReadingModeSection(bookTitle, isPdf, publicationIsVertical, appearance, onAppearanceChange)
                                 ReaderInterfaceSection(graph.appSettings)
@@ -271,7 +280,11 @@ internal fun ReaderSettingsSheet(
                                     SpacingSection(appearance, onAppearanceChange, graph.appSettings)
                                 }
                                 BackgroundSection(appearance, onAppearanceChange)
-                                TranslationSection(onOpen = { page = ReaderSettingsPage.TRANSLATION })
+                                TranslationSection(
+                                    graph,
+                                    hasBlur = false,
+                                    onOpen = { page = ReaderSettingsPage.TRANSLATION }
+                                )
                             }
                         }
                     }
@@ -777,7 +790,7 @@ private fun ReadingModeSection(
     ) {
         if (isPdf) {
             ReaderSheetDetail(
-                "PDF 按单页显示：点按左右边缘翻页，点正文句子翻译；没有文字层的扫描页会在本机按页 OCR。",
+                "PDF 按单页显示。边缘轻点翻页遵循阅读交互设置。没有文字层的扫描页会在本机按页识别。",
                 Modifier.readerSheetRow()
             )
             ReaderSheetDivider()
@@ -844,9 +857,9 @@ private fun InteractionSection(graph: AppGraph, isReflowable: Boolean) {
             !quick && isReflowable ->
                 "已关闭：轻点词语直接查词并记入学习记录，轻点空白处显示或隐藏阅读界面；长按选词、拖动选区仍可翻译。"
             !quick -> "已关闭：轻点正文只显示或隐藏阅读界面；长按选词、拖动选区仍可翻译。"
-            preferences.disablesTapPageTurnsDuringQuickTranslation ->
-                "轻点正文任意位置都会翻译$target；翻页请用横向轻扫或底部按钮。"
-            else -> "轻点正文中间翻译$target；轻点左右边缘仍然翻页。"
+            preferences.readerEdgeMode == ReaderEdgeMode.OFF -> "轻点正文翻译$target，轻扫或使用底部按钮翻页。"
+            preferences.readerEdgeMode == ReaderEdgeMode.BLANK -> "轻点两侧空白处翻页，点到文字仍可翻译。"
+            else -> "轻点正文中间翻译$target，轻点左右边缘翻页。"
         }
     ) {
         ReaderSheetToggleRow("轻点正文快速翻译", quick, store::updateQuickTranslationEnabled)
@@ -862,11 +875,12 @@ private fun InteractionSection(graph: AppGraph, isReflowable: Boolean) {
             enabled = quick
         )
         ReaderSheetDivider()
-        ReaderSheetToggleRow(
-            "轻点翻译时禁用点按翻页",
-            preferences.disablesTapPageTurnsDuringQuickTranslation,
-            store::updateDisablesTapPageTurns,
-            enabled = quick
+        ReaderSheetPillRow(
+            title = "边缘轻点翻页",
+            options = ReaderEdgeMode.entries.map { JerreaderPillOption(it, it.title) },
+            selected = preferences.readerEdgeMode,
+            onSelect = store::updateEdgeMode,
+            enabled = true
         )
     }
 }
@@ -1153,9 +1167,9 @@ private class ThemeSwatch(val theme: ReaderThemeOption, val title: String, val c
 
 private val themeSwatches = listOf(
     ThemeSwatch(ReaderThemeOption.LIGHT, "浅色", Color.White),
-    ThemeSwatch(ReaderThemeOption.SEPIA, "护眼", Color(0.98f, 0.95f, 0.88f)),
-    ThemeSwatch(ReaderThemeOption.COOL_GRAY, "冷灰", Color(0.93f, 0.96f, 0.98f)),
-    ThemeSwatch(ReaderThemeOption.DARK, "深色", Color(0.08f, 0.10f, 0.13f))
+    ThemeSwatch(ReaderThemeOption.SEPIA, "护眼", Color(0xFFFAF4E8)),
+    ThemeSwatch(ReaderThemeOption.COOL_GRAY, "冷灰", Color(0xFFEEF3F8)),
+    ThemeSwatch(ReaderThemeOption.DARK, "深色", Color(0xFF000000))
 )
 
 @Composable
@@ -1292,7 +1306,9 @@ private fun ReaderThemeSwatch(swatch: ThemeSwatch, selected: Boolean, modifier: 
 
 /** iOS `translationSection`: one row into 翻译与 AI, with its mark, a summary and a chevron. */
 @Composable
-private fun TranslationSection(onOpen: () -> Unit) {
+private fun TranslationSection(graph: AppGraph, hasBlur: Boolean, onOpen: () -> Unit) {
+    val store = graph.translationSettings
+    val preferences by store.preferences.collectAsState()
     ReaderSheetCard("翻译", footer = "翻译服务与密钥对所有书籍通用。") {
         Row(
             Modifier
@@ -1312,8 +1328,39 @@ private fun TranslationSection(onOpen: () -> Unit) {
             }
             JerreaderGlyph(JerreaderIcon.CHEVRON_FORWARD, MaterialTheme.colorScheme.plainTertiary, Modifier.size(14.dp))
         }
+        ReaderSheetDivider()
+        // 窗口不透明度 (2.10.0, as iOS): the paper's share over the blur, or over the page where
+        // nothing blurs; the text stays opaque. 25% on blur, 92% without, 0–100% for both.
+        val opacity = ReaderWindowSettings.resolvedOpacity(preferences.windowOpacity, hasBlur)
+        val opacityRange = ReaderWindowSettings.range(hasBlur)
+        ReaderSheetSliderRow(
+            title = "窗口不透明度",
+            valueText = "${(opacity * 100).roundToInt()}%",
+            value = opacity.toFloat(),
+            range = opacityRange.start.toFloat()..opacityRange.endInclusive.toFloat(),
+            steps = ReaderWindowSettings.sliderSteps(hasBlur),
+            onValueChange = { store.updateWindowOpacity(roundedToStep(it.toDouble())) },
+            modifier = Modifier.testTag("reader-window-opacity")
+        )
+        ReaderBlurControl(hasBlur) { store.clearWindowOpacity() }
+        ReaderSheetDivider()
+        ReaderSheetMenuRow(
+            title = "窗口打开时点别处",
+            options = ReaderWindowSettings.outsideTapChoices.map { it to ReaderWindowSettings.outsideTapTitle(it) },
+            selected = preferences.windowOutsideTap,
+            onSelect = store::updateWindowOutsideTap,
+            modifier = Modifier.testTag("reader-window-outside-tap")
+        )
+        ReaderSheetDetail(
+            ReaderWindowSettings.OUTSIDE_TAP_DETAIL,
+            Modifier.padding(start = 16.dp, end = 16.dp, bottom = 11.dp)
+        )
     }
 }
+
+/** The slider's number in whole 5% steps, so what it shows is what is stored. */
+internal fun roundedToStep(value: Double): Double =
+    (value / ReaderWindowSettings.OPACITY_STEP).roundToInt() * ReaderWindowSettings.OPACITY_STEP
 
 // MARK: Colours
 
@@ -1490,7 +1537,22 @@ private fun ComicBookSection(comic: ComicSheetSettings) {
             JerreaderPillOption(value = dir, title = dir.shortTitle, testTag = "comic-direction-${dir.storageValue}")
         }
     }
+    val prefs = androidx.compose.ui.platform.LocalContext.current.getSharedPreferences("reader.surface", 0)
+    var effect by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(prefs.getInt("turnEffect", 1)) }
     ReaderSheetCard(title = "漫画阅读") {
+        Row(Modifier.fillMaxWidth().readerSheetRow(), verticalAlignment = Alignment.CenterVertically) {
+            Text("翻页效果", modifier = Modifier.weight(1f))
+            Row(Modifier.testTag("comic-paper-turn")) {
+                listOf("无动画", "滑动", "仿真翻页").forEachIndexed { i, label ->
+                    androidx.compose.material3.FilterChip(effect == i, {
+                        effect = i
+                        prefs.edit().putInt("turnEffect", i).apply()
+                    }, { Text(label) })
+                }
+            }
+        }
+        ReaderSheetDetail("重开漫画或图片 PDF 后生效。条漫、减少动态效果和低内存设备使用普通翻页。",
+            Modifier.padding(horizontal = 16.dp))
         ReaderSheetPillRow(
             title = "阅读方式",
             options = directionOptions,

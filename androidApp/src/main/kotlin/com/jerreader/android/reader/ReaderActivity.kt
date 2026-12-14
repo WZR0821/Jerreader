@@ -15,12 +15,14 @@ import android.os.Bundle
 import android.util.Log
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
+import com.jerreader.android.ui.interfaceDensity
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.WindowManager
 import android.widget.FrameLayout
 import androidx.activity.ComponentDialog
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.BorderStroke
@@ -35,6 +37,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.LaunchedEffect
@@ -59,6 +62,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -101,11 +105,13 @@ import com.jerreader.shared.library.ReaderInterfaceDefaults
 import com.jerreader.shared.library.ReaderLayoutMode
 import com.jerreader.shared.library.ReaderSelectionVisualStyle
 import com.jerreader.shared.library.ReaderTextOrientation
+import com.jerreader.shared.library.ReaderThemeOption
 import com.jerreader.shared.domain.LanguageCode
 import com.jerreader.shared.lexical.WordAnalysis
 import com.jerreader.shared.lexical.WordExplanation
 import com.jerreader.android.learning.EncounterInput
 import com.jerreader.android.learning.LearningRecordRepository
+import com.jerreader.shared.ai.SenseFollowRules
 import com.jerreader.shared.translation.ContextExplanationService
 import com.jerreader.shared.translation.ReaderCrossPageTranslationResolver
 import com.jerreader.shared.translation.TranslationDisplayMode
@@ -144,6 +150,7 @@ import com.jerreader.shared.ui.ReaderAnnotationItem
 import com.jerreader.shared.ui.ReaderBookmarkItem
 import com.jerreader.shared.ui.ReaderChapter
 import com.jerreader.shared.ui.ReaderNavigationPanel
+import com.jerreader.shared.ui.BookSearchPhase
 import com.jerreader.shared.ui.ReaderSearchResultItem
 import com.jerreader.shared.ui.ReaderBottomChrome
 import com.jerreader.shared.ui.ReaderFailureView
@@ -155,12 +162,18 @@ import com.jerreader.shared.ui.jerreaderElevation
 import com.jerreader.shared.ui.jerreaderPalette
 import com.jerreader.shared.ui.jerreaderReveal
 import com.jerreader.shared.ui.TranslationCard
+import com.jerreader.shared.ui.TranslationCardLanguages
 import com.jerreader.shared.ui.TranslationCardSource
 import com.jerreader.shared.ui.TranslationSourceEditorPlan
 import com.jerreader.shared.ui.TranslationSourceEditorState
 import com.jerreader.android.comic.ComicSourceRevisionDialog
 import com.jerreader.shared.ui.TranslationCardState
-import com.jerreader.shared.ui.WordLookupCard
+import com.jerreader.shared.ui.TranslationLanguagePair
+import com.jerreader.shared.ui.CardBodyText
+import com.jerreader.shared.ui.ReaderWordWindowCard
+import com.jerreader.shared.ui.ReaderWordWindowContent
+import com.jerreader.shared.ui.ReaderWordWindowLedger
+import com.jerreader.shared.ui.ReaderWordWindowPhase
 import com.jerreader.shared.ui.WordLookupCardState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
@@ -206,14 +219,21 @@ class ReaderActivity : AppCompatActivity() {
 
     private lateinit var expectedSnapshot: PublicationSnapshot
     private var publication: Publication? = null
+    /** The open publication, for device tests (Readium keeps the navigator's own protected). */
+    internal val openedPublication: Publication? get() = publication
     private var book by mutableStateOf<LibraryBook?>(null)
     private var navigator: EpubNavigatorFragment? = null
     private var pdfNavigator: PdfNavigatorFragment<*, *>? = null
     private var basePreferences = EpubPreferences()
     private var latestLocator: Locator? = null
+    // Readium debounces currentLocator. The target chapter can already be on
+    // screen while latestLocator still belongs to the page we just left.
+    private var pendingChapterTarget: Locator? = null
     private var latestLocatorJson: String? = null
     private var rootView: FrameLayout? = null
     private var tableOfContents = emptyList<ReaderChapter>()
+    /** How many entries the contents list has; « » show only past one (iOS `outline.count > 1`). */
+    private var tableOfContentsCount by mutableIntStateOf(0)
     private val tableOfContentsLinks = linkedMapOf<String, Link>()
     private var readingOrder = emptyList<Link>()
     private var positions = emptyList<Locator>()
@@ -232,10 +252,15 @@ class ReaderActivity : AppCompatActivity() {
         override fun onPageLoaded() {
             tapTranslationController?.ensureNativeSelectionBridge()
             longPressAim.attach(navigator?.publicationView)
+            // 2.10.0: the page that just loaded, and any preloaded beside it,
+            // is checked against 排版方向 (SPEC 2.1 step 2).
+            requestWritingModeConvergence(fromPageLoad = true)
         }
     }
 
     private var pdfTranslationController: PdfTapTranslationController? = null
+    /** The book's taps while a window may be open (2.10.0); null for a PDF until it is wired. */
+    private var readerTapGate: ReaderWindowTapGate? = null
     private var annotationDialog: Dialog? = null
     private val searchLocators = linkedMapOf<String, Locator>()
     private var pendingAnnotation: PendingAnnotation? = null
@@ -268,9 +293,38 @@ class ReaderActivity : AppCompatActivity() {
         get() = pdfTranslationController
     internal fun dismissTranslationForTesting() = dismissTranslation()
 
+    /** Taps that reached the controller and the gate, and the last decision (window tests' evidence). */
+    internal val tapDiagnosticsForTesting: String
+        get() = "controllerTaps=${tapTranslationController?.tapEventsForTesting} gateHandled=${readerTapGate?.handledForTesting} " +
+            "last=${readerTapGate?.lastActionForTesting} (${readerTapGate?.lastInputForTesting})"
+
+    /** The 详细 sheet (整张语境查词面板) is on screen, for the window tests. */
+    internal val contextualLookupOpenForTesting: Boolean get() = contextualLookupInput != null
+
+    /** The scroll state of the window's body: what it holds beyond what it shows (`hiddenPx`), for the window tests. */
+    internal var windowScrollProbeForTesting: com.jerreader.shared.ui.TranslationCardScrollProbe? = null
+
     /** A translation card arriving as a real one does, which counts a one-word card's word (2.1.0 §8). */
     internal fun showTranslationForTesting(state: TranslationCardState) {
         check(com.jerreader.android.BuildConfig.DEBUG)
+        showTranslation(state)
+    }
+
+    /**
+     * [showTranslationForTesting] with the selection a real one leaves under the card: [selection] is
+     * the sentence's frame in dp, in the floating layer's own coordinates. The window is then placed
+     * beside it, where a card made by a long press or a tap goes, and not at the top of the safe area
+     * as a card with no anchor is (A2 丁, for the 原文 screenshot).
+     */
+    internal fun showTranslationAnchoredForTesting(state: TranslationCardState, selection: RectF) {
+        check(com.jerreader.android.BuildConfig.DEBUG)
+        val density = resources.displayMetrics.density
+        anchorLeftPx = (selection.left * density).toInt()
+        anchorRightPx = (selection.right * density).toInt()
+        anchorTopPx = (selection.top * density).toInt()
+        anchorBottomPx = (selection.bottom * density).toInt()
+        // With an anchor set the card keeps it (updateFloatingAnchor leaves a held one alone).
+        hasSelectionAnchor = true
         showTranslation(state)
     }
 
@@ -347,6 +401,14 @@ class ReaderActivity : AppCompatActivity() {
      * from then on, and has no selection of its own ([canAnnotateTranslation]).
      */
     internal val bookSource = BookSourceRevisionState()
+    /**
+     * What the card's 语言 row was changed to (2.9.0): the pick (null is 自动)
+     * and the request it sent. The card shows it only while the request on
+     * screen is that one, so a card from another tap shows the settings' pair
+     * again; it is dropped with the card.
+     */
+    private class CardLanguagePick(val choice: LanguageCode?, val requestSource: LanguageCode?, val target: LanguageCode)
+    private var cardLanguagePick by mutableStateOf<CardLanguagePick?>(null)
     /** The window's adjust mode from before the 追问 field took the keyboard. */
     private var restingSoftInputAdjust: Int? = null
     /** The passage 合并翻译 built across a page break; no selection anchors it. */
@@ -381,6 +443,23 @@ class ReaderActivity : AppCompatActivity() {
      * iOS `contextualLookupDismissed` does.
      */
     private var lookupSheetFromPage = false
+    /** The word window's serial: each lookup the word controller starts is a window of its own (2.10.0). */
+    private var wordWindowSerial = 0L
+    /** One window counts one lookup, and only a word the local dictionary has ([ReaderWordWindowLedger]). */
+    private val wordWindowLedger = ReaderWordWindowLedger()
+    /** The word key the window counted, so the sheet 详细 opens does not count it again. */
+    private var wordWindowCountedKey: String? = null
+    /** 加入生词本 was pressed on this word window. */
+    private var wordWindowInVocabulary by mutableStateOf(false)
+    /** 上次：意思 · 原句 of the word window's word, when it is being learned (2.10.0 R3 第一组补齐). */
+    private var wordWindowPrevious by mutableStateOf<String?>(null)
+    /** 本句里：… , the AI's one line about a second after the window's answer; null shows nothing. */
+    private var wordWindowSense by mutableStateOf<String?>(null)
+    /** 中日同形异义: the word's 整理 item says so. */
+    private var wordWindowHomograph by mutableStateOf(false)
+    private var senseFollowJob: Job? = null
+    /** The same word in the same sentence is not asked twice ([SenseFollowRules.cacheKey]). */
+    private val senseFollowCache = HashMap<String, String>()
 
     /** 本章还剩约 N 分钟 under the progress row (2.1.0 §9); EPUB only. */
     private var chapterEstimate by mutableStateOf<String?>(null)
@@ -398,7 +477,16 @@ class ReaderActivity : AppCompatActivity() {
     private var currentChapterName by mutableStateOf("")
     private var searchQuery by mutableStateOf("")
     private var searchResults by mutableStateOf(emptyList<ReaderSearchResultItem>())
-    private var isSearching by mutableStateOf(false)
+    internal var searchPhase by mutableStateOf(BookSearchPhase.IDLE)
+        private set
+    private var searchJob: Job? = null
+    private var searchGeneration = 0L
+    private var searchNext: kotlinx.coroutines.channels.Channel<Unit>? = null
+    private var lastHit: String? = null
+    private var searchFlash: Job? = null
+    private var foldedChapters by mutableStateOf(emptySet<String>())
+    private var lastChapterJump: String? = null
+    internal val visibleSearchCount get() = searchResults.size
     private var searchMessage by mutableStateOf<String?>(null)
     private var companionMode by mutableStateOf(ReadingCompanionMode.FICTION)
     /** A recap or a finished chapter is waiting in the companion panel. */
@@ -419,6 +507,12 @@ class ReaderActivity : AppCompatActivity() {
     private var isExpandingCrossPage by mutableStateOf(false)
     private var anchorTopPx by mutableIntStateOf(0)
     private var anchorBottomPx by mutableIntStateOf(0)
+    /** What opened the window on screen (2.10.0): decides its action row and whether handles keep a dragged place. */
+    private var windowTrigger by mutableStateOf<ReaderWindowTrigger?>(null)
+    /** The tapped line or column (layer px), for a window to clear it; null when only the selection is known. */
+    private var focusRectPx by mutableStateOf<RectF?>(null)
+    /** 更多 › 窗口不透明度…: the small panel with the slider is open. */
+    private var showWindowOpacityPanel by mutableStateOf(false)
     private var cardDragX by mutableFloatStateOf(0f)
     private var cardDragY by mutableFloatStateOf(0f)
     private var anchorLeftPx by mutableIntStateOf(0)
@@ -437,7 +531,20 @@ class ReaderActivity : AppCompatActivity() {
     private var floatingLayer: ComposeView? = null
     private var highlightLayer: ComposeView? = null
     private var locatorObservationJob: Job? = null
-    private var writingModeJob: Job? = null
+    /** Writes the chosen 排版方向 into each HTML resource as Readium serves it (SPEC 2.1). */
+    private val writingModeInjection = ReaderWritingModeInjection()
+    /** Whether the book is vertical by itself, decided from its OPF and stylesheets when it opens. */
+    private var publicationLayout = ReaderPublicationLayout.HORIZONTAL_LTR
+    private var writingModeConvergence: Job? = null
+    private var writingModeConvergeRequested = false
+    /** A page reported loaded since the last round; the next round's readings go to [writingModesAtPageLoad]. */
+    private var writingModePageLoadPending = false
+    /**
+     * The body's computed writing mode of every EPUB page at the moment each
+     * page reported loaded, oldest first; read by the device tests that check
+     * no page is ever laid out in the other direction first. Kept short.
+     */
+    internal val writingModesAtPageLoad = java.util.concurrent.CopyOnWriteArrayList<String>()
     private var readerContentLeftPx = 0
     private var readerContentTopPx = 0
     private var readerContentBottomPx = 0
@@ -463,6 +570,12 @@ class ReaderActivity : AppCompatActivity() {
     /** The right-edge "点句翻译已开启" reminder is still due (iOS `isQuickTranslationIndicatorVisible`). */
     private var isQuickTranslationIndicatorVisible by mutableStateOf(false)
     private var systemBarTopPx by mutableIntStateOf(0)
+    /**
+     * Where the top bar's capsules start: at least the status bar's height even while the status
+     * bar is hidden (immersive reading hides it), as iOS keeps its top safe area under a hidden
+     * status bar. The page itself still runs under the hidden bar ([systemBarTopPx]).
+     */
+    private var chromeTopInsetPx by mutableIntStateOf(0)
     private var systemBarBottomPx by mutableIntStateOf(0)
     /** Measured, including the system bar each bar paints behind. */
     private var topChromeHeightPx by mutableIntStateOf(0)
@@ -472,6 +585,14 @@ class ReaderActivity : AppCompatActivity() {
     private var revealTopView: View? = null
     private var revealBottomView: View? = null
     private var readerContainerView: View? = null
+    private var previousChapterEnd: String? = null
+    private val pageContainer get() = readerContainerView as? VerticalPageContainer
+
+    private fun verticalPage(): android.webkit.WebView? {
+        if (currentAppearance.scroll || !publicationWritingModeIsVertical ||
+            publication?.metadata?.layout == org.readium.r2.shared.publication.Layout.FIXED) return null
+        return visibleEpubWebView() as? android.webkit.WebView
+    }
 
     // 上下边距 (2.0.1). Readium's own per-page padding is switched off
     // (`readium_navigator_epub_vertical_padding` is 0dp) and the same gap is
@@ -520,6 +641,9 @@ class ReaderActivity : AppCompatActivity() {
 
     private val floatingCardPlacement = FloatingCardPlacement()
 
+    /** The size, in pixels, the floating window was last laid out at; what a throw measures its 40% by. */
+    private var floatingCardSizePx: Pair<Int, Int> = 0 to 0
+
     private data class PendingAnnotation(
         val selectedText: String,
         val locator: Locator,
@@ -545,6 +669,7 @@ class ReaderActivity : AppCompatActivity() {
 
         showRoot()
         updateSystemBarAppearance()
+        installBackToCloseWindow()
         lifecycleScope.launch { resolveAndOpenPublication() }
         // 本章还剩约 N 分钟 also moves while the reader stays on one page.
         lifecycleScope.launch {
@@ -562,6 +687,37 @@ class ReaderActivity : AppCompatActivity() {
         if (book != null && publication != null) session.recorder.startClock()
     }
 
+    /**
+     * The back gesture (or key) closes the window first and leaves the reader
+     * only when none is open (2.10.0 SPEC 2.4). The callback is enabled just
+     * while a window is on screen, so with none open the system's own back
+     * runs as it always did.
+     */
+    private fun installBackToCloseWindow() {
+        val closeWindowFirst = object : OnBackPressedCallback(false) {
+            override fun handleOnBackPressed() {
+                closeReaderWindow()
+            }
+        }
+        onBackPressedDispatcher.addCallback(this, closeWindowFirst)
+        lifecycleScope.launch {
+            snapshotFlow { isReaderWindowOpen() }.collect { open -> closeWindowFirst.isEnabled = open }
+        }
+    }
+
+    /** A translation or a word window is on screen. */
+    internal fun isReaderWindowOpen(): Boolean = currentTranslationState != null || currentWordLookupState != null
+
+    /**
+     * Closes the window on screen, whichever it is, the way its 关闭 does. The
+     * page turning, the table of contents and the settings call it so a
+     * window never stays over what has changed under it.
+     */
+    internal fun closeReaderWindow() {
+        if (currentTranslationState != null) dismissTranslation()
+        if (currentWordLookupState != null) dismissWordLookup()
+    }
+
     override fun onPause() {
         session.recorder.pause()
         super.onPause()
@@ -569,9 +725,11 @@ class ReaderActivity : AppCompatActivity() {
 
     @SuppressLint("LogNotTimber")
     override fun onDestroy() {
+        stopSearch()
+        searchFlash?.cancel()
         session.recorder.pause()
-        writingModeJob?.cancel()
-        writingModeJob = null
+        writingModeConvergence?.cancel()
+        writingModeConvergence = null
         locatorObservationJob?.cancel()
         locatorObservationJob = null
         navigator?.removeDecorationListener(annotationDecorationListener)
@@ -584,21 +742,41 @@ class ReaderActivity : AppCompatActivity() {
         pdfTranslationController = null
         annotationDialog?.dismiss()
         annotationDialog = null
-        publication?.close()
-        publication = null
-        navigator = null
-        pdfNavigator = null
+        // FragmentActivity tears down the navigator and its WebViews in super.onDestroy.
+        try {
+            super.onDestroy()
+        } finally {
+            publication?.close()
+            publication = null
+            navigator = null
+            pdfNavigator = null
+        }
 
         if (::expectedSnapshot.isInitialized) {
             val closedSnapshot = expectedSnapshot
             // The application scope survives Activity destruction; never hash an entire book on UI.
             graph.applicationScope.launch {
-                if (!PublicationIntegrity.isUnchanged(closedSnapshot)) {
+                // R6-T1-android-3: a book removed from the shelf while the reader closes (a test, or 删除 right
+                // after leaving) leaves nothing to compare; that is not a changed file and must not crash.
+                if (!File(closedSnapshot.path).isFile) return@launch
+                val unchanged = try {
+                    PublicationIntegrity.isUnchanged(closedSnapshot)
+                } catch (_: java.io.FileNotFoundException) {
+                    return@launch // deleted between the existence check and the read
+                }
+                if (!unchanged) {
                     Log.e(INTEGRITY_TAG, "Readium session changed immutable publication bytes or mtime")
                 }
             }
         }
-        super.onDestroy()
+    }
+
+    private fun closeUnattachedPublication() {
+        // Once attached, the fragment keeps the publication alive until its view is gone.
+        if (navigator == null && pdfNavigator == null) {
+            publication?.close()
+            publication = null
+        }
     }
 
     private fun looksLikePdf(): Boolean {
@@ -620,14 +798,12 @@ class ReaderActivity : AppCompatActivity() {
                 resolveAndOpenPublicationWithinTimeout()
             }
         } catch (_: TimeoutCancellationException) {
-            publication?.close()
-            publication = null
+            closeUnattachedPublication()
             showError("打开出版物超过 25 秒，请检查文件是否完整后重试。")
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            publication?.close()
-            publication = null
+            closeUnattachedPublication()
             showError(error.message ?: "无法打开该出版物。")
         }
     }
@@ -704,7 +880,18 @@ class ReaderActivity : AppCompatActivity() {
         // Painted in the page colour, so the strips outside the page and the
         // translucent bars read as part of the page.
         val root = FrameLayout(this).apply { setBackgroundColor(pageColorArgb()) }
-        val readerContainer = FrameLayout(this).apply { id = R.id.reader_container }
+        val readerContainer = VerticalPageContainer(this,
+            page = ::verticalPage,
+            blocked = { isReaderWindowOpen() || tapTranslationController?.selecting == true },
+            rtl = { navigator?.settings?.value?.readingProgression == org.readium.r2.navigator.preferences.ReadingProgression.RTL },
+            boundary = { step ->
+                val target = readingOrder.getOrNull(currentChapterIndex + step)
+                if (target != null) {
+                    previousChapterEnd = if (step < 0) target.url().toString().substringBefore('#') else null
+                    goToAdjacentChapter(step)
+                }
+            }
+        ).apply { id = R.id.reader_container }
         root.addView(
             readerContainer,
             FrameLayout.LayoutParams(
@@ -733,13 +920,14 @@ class ReaderActivity : AppCompatActivity() {
                 chapterTitle = currentChapterName,
                 bookTitle = book?.title ?: "Jerreader",
                 isBookmarked = isCurrentPositionBookmarked,
-                onClose = onBackPressedDispatcher::onBackPressed,
+                // The reader's own 关闭 leaves the reader even with a window open (the back gesture would only close the window).
+                onClose = ::finish,
                 onTableOfContents = ::showNavigationPanel,
                 onToggleBookmark = ::toggleBookmark,
                 onAppearance = ::showAppearance,
                 pageColor = pageComposeColor(),
                 transparency = appPreferences.topBarTransparency,
-                topInset = with(LocalDensity.current) { systemBarTopPx.toDp() },
+                topInset = with(LocalDensity.current) { chromeTopInsetPx.toDp() },
                 onCompanion = if (book != null) ::showReadingCompanion else null,
                 hasCompanionUpdate = hasCompanionUpdate,
                 onInteraction = ::noteChromeInteraction
@@ -763,7 +951,8 @@ class ReaderActivity : AppCompatActivity() {
                 showProgress = appPreferences.showReadingProgress,
                 chapterLabelAt = ::chapterTitleAtProgress,
                 onSeek = ::goToProgress,
-                canGoToAdjacentChapter = readingOrder.size > 1,
+                // iOS `canGoToAdjacentChapter`: the contents list has more than one entry.
+                canGoToAdjacentChapter = tableOfContentsCount > 1,
                 onPreviousChapter = { goToAdjacentChapter(-1) },
                 onNextChapter = { goToAdjacentChapter(1) },
                 onPreviousPage = ::goToPreviousPage,
@@ -868,6 +1057,10 @@ class ReaderActivity : AppCompatActivity() {
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             systemBarTopPx = bars.top
             systemBarBottomPx = bars.bottom
+            chromeTopInsetPx = maxOf(
+                bars.top,
+                insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.statusBars()).top
+            )
             // The floating layers work inside the system bars, the way the iOS
             // overlays work inside the safe area.
             highlightView.updatePadding(top = bars.top, bottom = bars.bottom)
@@ -940,13 +1133,14 @@ class ReaderActivity : AppCompatActivity() {
      */
     private fun updateReaderContentPadding() {
         val container = readerContainerView ?: return
-        val density = resources.displayMetrics.density
+        // The bars are Compose, so their dp are interface dp (2.10.0 比例归一).
+        val density = interfaceDensity
         val top: Int
         val bottom: Int
         if (layoutMode == ReaderLayoutMode.STANDARD) {
             // Until the bars are measured, iOS's own first guesses (44 and 78).
             val topBar = topChromeHeightPx.takeIf { it > 0 }
-                ?: (systemBarTopPx + (44 * density).toInt())
+                ?: (chromeTopInsetPx + (44 * density).toInt())
             val bottomBar = bottomChromeHeightPx.takeIf { it > 0 }
                 ?: (systemBarBottomPx + (78 * density).toInt())
             top = maxOf(topBar, systemBarTopPx)
@@ -978,7 +1172,7 @@ class ReaderActivity : AppCompatActivity() {
      * no system bar at that edge.
      */
     private fun updateRevealZoneHeights() {
-        val density = resources.displayMetrics.density
+        val density = interfaceDensity
         val pageGap = if (epubPageInsetApplies) {
             readerContentEdgeInsetPx
         } else {
@@ -1079,7 +1273,7 @@ class ReaderActivity : AppCompatActivity() {
             android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O ||
                 android.animation.ValueAnimator.areAnimatorsEnabled()
             )
-        val travel = CHROME_TRAVEL_DP * resources.displayMetrics.density
+        val travel = CHROME_TRAVEL_DP * interfaceDensity
         listOfNotNull(
             topChromeView?.let { it to -travel },
             bottomChromeView?.let { it to travel }
@@ -1283,9 +1477,22 @@ class ReaderActivity : AppCompatActivity() {
             showError("无法读取该出版物文件。")
             return
         }
+        // Readium 3.4 invokes the per-open callback twice on the same builder.
+        var installed = false
         val openedPublication = graph.readium.publicationOpener.open(
             asset,
-            allowUserInteraction = false
+            allowUserInteraction = false,
+            onCreatePublication = {
+                if (!installed && manifest.conformsTo(Publication.Profile.EPUB) &&
+                    manifest.metadata.layout != org.readium.r2.shared.publication.Layout.FIXED
+                ) {
+                    container = org.readium.r2.shared.util.resource.TransformingContainer(
+                        container,
+                        writingModeInjection::transform
+                    )
+                    installed = true
+                }
+            }
         ).getOrElse { error ->
             showError("无法打开该出版物，请确认文件未损坏。")
             return
@@ -1302,6 +1509,14 @@ class ReaderActivity : AppCompatActivity() {
         readingOrder = openedPublication.readingOrder
         // Readium indexes can touch chapter resources; keep this work off the UI thread.
         positions = withContext(Dispatchers.IO) { openedPublication.positions() }
+        // Read before forcing a direction (mode is still null), so the
+        // book's own stylesheets decide; see ReaderPublicationLayoutDetector.
+        if (openedPublication.conformsTo(Publication.Profile.EPUB)) {
+            publicationLayout = withContext(Dispatchers.IO) {
+                runCatching { ReaderPublicationLayoutDetector.detect(openedPublication) }
+                    .getOrDefault(ReaderPublicationLayout.HORIZONTAL_LTR)
+            }
+        }
 
         val stored = decodeStoredReaderPreferences(
             json = libraryBook?.preferencesJson,
@@ -1309,16 +1524,40 @@ class ReaderActivity : AppCompatActivity() {
         )
         basePreferences = stored.epub
         currentAppearance = stored.appearance
+        // Before the navigator exists, so its first pages are served in this direction.
+        writingModeInjection.mode = writingModeFor(currentAppearance.orientation)
+        publicationWritingModeIsVertical = resolvedVerticalText()
         rootView?.setBackgroundColor(pageColorArgb())
         updateSystemBarAppearance()
 
         when {
             openedPublication.conformsTo(Publication.Profile.EPUB) -> {
-                buildTableOfContents(openedPublication.tableOfContents)
+                val outline = withContext(Dispatchers.IO) {
+                    EpubOutline.resolve(file, openedPublication.tableOfContents, readingOrder)
+                }
+                buildTableOfContents(outline)
                 val initialLocator = (intent.getStringExtra(EXTRA_INITIAL_LOCATOR) ?: libraryBook?.locatorJson)?.let(::parseLocator)
+                val tapGate = ReaderWindowTapGate(
+                    isWindowOpen = ::isReaderWindowOpen,
+                    outsideTap = { graph.translationSettings.preferences.value.windowOutsideTap },
+                    barsVisible = { isChromeVisible },
+                    mode = { graph.translationSettings.preferences.value.readerEdgeMode },
+                    isScrollMode = { currentAppearance.scroll },
+                    scrollPageTurnsDisabled = { currentAppearance.scroll },
+                    isRightToLeft = {
+                        navigator?.settings?.value?.readingProgression ==
+                            org.readium.r2.navigator.preferences.ReadingProgression.RTL
+                    },
+                    isVertical = { publicationWritingModeIsVertical },
+                    closeWindow = ::closeReaderWindow,
+                    pageBackward = ::goToPreviousPage,
+                    pageForward = ::goToNextPage
+                )
+                readerTapGate = tapGate
                 val wordController = ReaderWordInteractionController(
                     scope = lifecycleScope,
-                    lookupService = graph.lexicalLookupService,
+                    // 2.10.0: the word window asks the offline dictionaries only; 详细 opens the full lookup.
+                    lookupService = graph.localLexicalLookupService,
                     languageHint = { currentBookLanguage() },
                     onStateChanged = ::showWordLookup,
                     onSelectionInvalidated = ::clearTransientCardPresentation,
@@ -1326,20 +1565,8 @@ class ReaderActivity : AppCompatActivity() {
                         !graph.translationSettings.preferences.value.quickTranslationEnabled
                     },
                     onBlankTap = ::handleContentTap,
-                    onDirectLookupRequested = { word, context, language ->
-                        hideControlsForCard()
-                        recordReadingQuery()
-                        currentTranslationState = null
-                        currentWordLookupState = null
-                        setFloatingLayerVisible(false)
-                        lookupSheetFromTranslationCard = false
-                        lookupSheetFromPage = true
-                        contextualLookupInput = com.jerreader.android.ui.ContextualLookupInput(
-                            word = word,
-                            context = context,
-                            language = language ?: currentBookLanguage() ?: LanguageCode.JAPANESE
-                        )
-                    }
+                    onWordAnchor = ::updateWordAnchor,
+                    tapGate = tapGate
                 )
                 wordInteractionController = wordController
                 val tapController = ReaderTapTranslationController(
@@ -1348,8 +1575,6 @@ class ReaderActivity : AppCompatActivity() {
                     settings = graph.translationSettings,
                     bookLanguageHint = { currentBookLanguage() },
                     onStateChanged = ::showTranslation,
-                    onPreviousPageRequested = ::goToPreviousPage,
-                    onNextPageRequested = ::goToNextPage,
                     onLookupRequested = { wordController.lookupSelectionFromMenu() },
                     onShortTapWordRequested = {
                         currentTranslationState = null
@@ -1363,7 +1588,9 @@ class ReaderActivity : AppCompatActivity() {
                     onSelectionInvalidated = ::clearTransientCardPresentation,
                     appearance = { currentAppearance },
                     onBlankTap = ::handleContentTap,
-                    tapPageTurnsAvailable = { !scrollModeBlocksPageTurns() }
+                    tapGate = tapGate,
+                    longPressPoint = { longPressAim.lastDownPoint },
+                    readingOrigin = ::currentReadingOrigin
                 )
                 tapTranslationController = tapController
                 val navigatorFactory = EpubNavigatorFactory(openedPublication)
@@ -1490,12 +1717,74 @@ class ReaderActivity : AppCompatActivity() {
         observeLocator { epubNavigator.currentLocator.collectLatest(it) }
     }
 
+    /**
+     * iOS PDFKit look (R6 乙, A2 丁): a grey desk with the white page as a card on it. The desk is
+     * iOS's PDF background for the paper (`pdfBackgroundHex`: light F1F4F7, sepia E9E1D2, cool grey
+     * DCE5EC, dark 111820, or the custom colour); the Pdfium view draws a white page edge to edge
+     * on a white ground, and its own background shows between and around the pages (12 dp apart,
+     * [pdfiumEngineProvider]). The container behind it takes the desk colour and leaves 4 dp at each
+     * side so the page stands in from the screen's edge. Pages stay square-cornered as on iOS; the
+     * soft shadow PDFKit draws is not done (Pdfium's view paints the pages itself, with no hook for
+     * one). The view keeps measuring its own pages, so the tap mapping (from its size) is unchanged.
+     */
+    private fun stylePdfAsPageCard(fragment: PdfNavigatorFragment<*, *>) {
+        val desk = pdfDeskColorArgb(currentAppearance)
+        val inset = (4 * interfaceDensity).roundToInt()
+        readerContainerView?.let { container ->
+            container.setBackgroundColor(desk)
+            container.updatePadding(left = inset, right = inset)
+        }
+        fragment.publicationView.setBackgroundColor(desk)
+    }
+
+    /** iOS `ReaderThemeChoice.pdfBackgroundHex`, or the custom page colour when one is set. */
+    private fun pdfDeskColorArgb(appearance: ReaderAppearance): Int {
+        val custom = appearance.customBackgroundHex.trim().removePrefix("#")
+        if (custom.length == 6 && custom.all { it in "0123456789abcdefABCDEF" }) {
+            return 0xFF000000.toInt() or custom.toInt(16)
+        }
+        return when (appearance.theme) {
+            ReaderThemeOption.LIGHT -> 0xFFF1F4F7.toInt()
+            ReaderThemeOption.SEPIA -> 0xFFE9E1D2.toInt()
+            ReaderThemeOption.COOL_GRAY -> 0xFFDCE5EC.toInt()
+            ReaderThemeOption.DARK -> 0xFF111820.toInt()
+        }
+    }
+
     private fun attachPdfNavigator(factory: FragmentFactory, file: File) {
         attachNavigator(factory, PdfNavigatorFragment::class.java)
         val fragment = supportFragmentManager.findFragmentByTag(NAVIGATOR_TAG)
             as? PdfNavigatorFragment<*, *>
             ?: return
         pdfNavigator = fragment
+        stylePdfAsPageCard(fragment)
+        // 2.10.0: the PDF's taps go through the same arbitration as the book's (its edges are the
+        // same 84 dp or 22%); a PDF scrolls through its pages, but its edges always turned them.
+        val pdfTapGate = ReaderWindowTapGate(
+            isWindowOpen = ::isReaderWindowOpen,
+            outsideTap = { graph.translationSettings.preferences.value.windowOutsideTap },
+            barsVisible = { isChromeVisible },
+            mode = { graph.translationSettings.preferences.value.readerEdgeMode },
+            isScrollMode = { false },
+            scrollPageTurnsDisabled = { false },
+            isRightToLeft = { false },
+            isVertical = { false },
+            closeWindow = ::closeReaderWindow,
+            pageBackward = ::goToPreviousPage,
+            pageForward = ::goToNextPage,
+            surface = com.jerreader.shared.library.ReaderTapArbitration.Surface.PDF
+        )
+        readerTapGate = pdfTapGate
+        // 2.10.0 R1-窗口-5: a PDF word tap opens the book's word window; this controller is the book's
+        // lookup (dictionary, states, retry) without a navigator, the PDF controller finds the word.
+        val pdfWordController = ReaderWordInteractionController(
+            scope = lifecycleScope,
+            lookupService = graph.localLexicalLookupService,
+            languageHint = { currentBookLanguage() },
+            onStateChanged = ::showWordLookup,
+            onSelectionInvalidated = ::clearTransientCardPresentation
+        )
+        wordInteractionController = pdfWordController
         val controller = PdfTapTranslationController(
             file = file,
             scope = lifecycleScope,
@@ -1508,11 +1797,13 @@ class ReaderActivity : AppCompatActivity() {
             paperModeEnabled = { currentAppearance.pdfPaperModeEnabled },
             onStateChanged = ::showTranslation,
             onHapticFeedback = ::performTranslationHaptic,
-            onPreviousPageRequested = ::goToPreviousPage,
-            onNextPageRequested = ::goToNextPage,
             onHighlightChanged = ::updateSelectionHighlight,
             onSelectionInvalidated = ::clearTransientCardPresentation,
-            onBlankTap = ::handleContentTap
+            onBlankTap = ::handleContentTap,
+            tapGate = pdfTapGate,
+            readingOrigin = ::currentReadingOrigin,
+            tapWords = graph.tapWords,
+            onWordTap = { word, sentence, language -> pdfWordController.lookupResolved(word, sentence, language) }
         )
         pdfTranslationController = controller
         controller.attach(fragment)
@@ -1591,9 +1882,14 @@ class ReaderActivity : AppCompatActivity() {
             collect { emitted ->
                 // Every persisted PDF locator derives from this one; the marker
                 // tells later reads it already uses Readium 3.4 page positions.
+                if (pageContainer?.dragging == true) return@collect
                 val locator = if (pdfPublicationOpen) PdfLocatorFormat.mark(emitted) else emitted
+                readerTapGate?.noteScrollOrPageEnded()
                 resetTransientReaderState()
                 val locatorJson = locator.toJSON().toString()
+                if (locator.href == pendingChapterTarget?.href || locator.href != latestLocator?.href) {
+                    pendingChapterTarget = null
+                }
                 latestLocator = locator
                 latestLocatorJson = locatorJson
                 currentProgress = PdfLocatorFormat.readingProgress(
@@ -1607,6 +1903,9 @@ class ReaderActivity : AppCompatActivity() {
                     it.url().toString() == locator.href.toString()
                 }
                 if (currentChapterIndex != previousChapterIndex) {
+                    val fromEnd = previousChapterEnd == locator.href.toString().substringBefore('#')
+                    previousChapterEnd = null
+                    pageContainer?.changedResource(fromEnd)
                     tapTranslationController?.ensureNativeSelectionBridge()
                     longPressAim.attach(navigator?.publicationView)
                 }
@@ -1688,41 +1987,77 @@ class ReaderActivity : AppCompatActivity() {
         fun append(items: List<Link>, depth: Int) {
             items.forEach { link ->
                 val id = "toc-${chapters.size}"
+                val group = link.rels.contains(EpubOutline.GROUP)
                 chapters += ReaderChapter(
                     id = id,
+                    navigable = !group,
                     title = link.title?.takeIf(String::isNotBlank) ?: link.href.toString(),
-                    depth = depth
+                    depth = depth,
+                    // R6 乙: the chapter's start in the book, as iOS's row percentage (the first position of its file).
+                    startProgress = link.url().toString().substringBefore('#').let { file ->
+                        positions.firstOrNull { it.href.toString() == file }?.locations?.totalProgression
+                    }
                 )
-                tableOfContentsLinks[id] = link
+                if (!group) tableOfContentsLinks[id] = link
                 append(link.children, depth + 1)
             }
         }
 
         append(links, 0)
         tableOfContents = chapters
+        tableOfContentsCount = chapters.size
     }
 
     internal fun navigateToChapter(chapterId: String): Boolean {
         val link = tableOfContentsLinks[chapterId] ?: return false
-        return navigator?.go(link, animated = false)
-            ?: pdfNavigator?.go(link, animated = false)
-            ?: false
+        lastChapterJump = chapterId
+        pageContainer?.alignSoon()
+        val epub = navigator ?: return pdfNavigator?.go(link, animated = false) ?: false
+        val target = publication?.locatorFromLink(link) ?: return false
+        if (!epub.go(target, animated = false)) return false
+        pendingChapterTarget = target.takeIf { it.href != latestLocator?.href }
+        return true
     }
 
     // A scrolling chapter has no pages, so 上一页 / 下一页 step one chapter
     // there. Readium did exactly that for these buttons before its page turns
     // were switched off for scrolling, and iOS does the same.
     private fun goToPreviousPage() {
+        if (pageContainer?.step(-1) == true) return
         if (scrollModeBlocksPageTurns()) return goToAdjacentChapter(-1)
         navigator?.goBackward(animated = false) ?: pdfNavigator?.goBackward(animated = false)
     }
 
     private fun goToNextPage() {
+        if (pageContainer?.step(1) == true) return
         if (scrollModeBlocksPageTurns()) return goToAdjacentChapter(1)
         navigator?.goForward(animated = false) ?: pdfNavigator?.goForward(animated = false)
     }
 
+    /**
+     * 上一章／下一章 on a PDF follow its outline (a PDF has one reading-order entry, so the book's
+     * way of stepping files would do nothing): the next entry that starts after this page, and
+     * for 上一章 the start of this entry first, then the one before it (as iOS). False when the
+     * outline has no page entries to step through.
+     */
+    private fun goToAdjacentPdfChapter(offset: Int): Boolean {
+        val entries = tableOfContentsLinks.values
+            .mapNotNull { link -> pdfOutlinePage(link)?.let { it to link } }
+            .sortedBy { it.first }
+        if (entries.size < 2) return false
+        val page = latestLocator?.locations?.position ?: return false
+        val currentIndex = entries.indexOfLast { it.first <= page }
+        val target = when {
+            offset > 0 -> entries.firstOrNull { it.first > page }
+            currentIndex >= 0 && entries[currentIndex].first < page -> entries[currentIndex]
+            else -> entries.getOrNull(currentIndex - 1)
+        }
+        if (target != null) pdfNavigator?.go(target.second, animated = false)
+        return true
+    }
+
     private fun goToAdjacentChapter(offset: Int) {
+        if (pdfPublicationOpen && goToAdjacentPdfChapter(offset)) return
         if (readingOrder.isEmpty()) return
         val target = (currentChapterIndex + offset).coerceIn(0, readingOrder.lastIndex)
         if (target == currentChapterIndex) return
@@ -1740,6 +2075,7 @@ class ReaderActivity : AppCompatActivity() {
         if (positions.isEmpty()) return
         val index = ((positions.size - 1) * clamped).toInt().coerceIn(0, positions.lastIndex)
         val target = positions[index]
+        pageContainer?.alignSoon()
         navigator?.go(target, animated = false) ?: pdfNavigator?.go(target, animated = false)
     }
 
@@ -1790,14 +2126,20 @@ class ReaderActivity : AppCompatActivity() {
             ?: readingOrder.firstOrNull { it.url().toString() == locator.href.toString() }
                 ?.title
                 ?.takeIf(String::isNotBlank)
+            // iOS `chapterTitle = book.title`: with no chapter name the bar says the book's.
+            ?: book?.title?.takeIf(String::isNotBlank)
             ?: "阅读位置"
 
     internal fun applyAppearance(appearance: ReaderAppearance) {
         val previous = currentAppearance
         val previousOrientation = previous.orientation
+        previousChapterEnd = null
+        pageContainer?.reset()
+        epubWebViews().forEach { it.clipBounds = null }
         currentAppearance = appearance
         rootView?.setBackgroundColor(pageColorArgb())
         updateSystemBarAppearance()
+        pdfNavigator?.let { stylePdfAsPageCard(it) }
         val updated = appearance.toEpubPreferences(basePreferences)
         basePreferences = updated
         navigator?.submitPreferences(updated)
@@ -1832,7 +2174,7 @@ class ReaderActivity : AppCompatActivity() {
     private fun recreateNavigatorForOrientation(preferences: EpubPreferences) {
         val openedPublication = publication ?: return
         val tapController = tapTranslationController ?: return
-        val resumeLocator = latestLocator
+        val resumeLocator = pendingChapterTarget ?: navigator?.currentLocator?.value ?: latestLocator
         navigator?.removeDecorationListener(annotationDecorationListener)
         wordInteractionController?.detach()
         tapController.detach()
@@ -1853,30 +2195,152 @@ class ReaderActivity : AppCompatActivity() {
     /**
      * Readium keeps rendering a publication that declares Japanese vertical
      * text vertically even when `verticalText = false` is submitted, so the
-     * chosen direction is also enforced with an injected stylesheet. It is
-     * reapplied whenever the visible resource changes.
+     * chosen direction is written into every page as Readium serves it
+     * ([writingModeInjection]) and then checked on every live page (SPEC 2.1):
+     * each WebView under the navigator, preloaded ones included, reports its
+     * body's computed writing mode; a page that differs gets the stylesheet
+     * again, up to 20 rounds about 100 ms apart, and is reloaded once if it
+     * still differs. A new request while a round runs starts the count over
+     * instead of cancelling a check half way, which is how 2.9.0 lost them.
      */
     private fun applyWritingModeOverride() {
-        val mode = when (currentAppearance.orientation) {
-            ReaderTextOrientation.HORIZONTAL -> "horizontal"
-            ReaderTextOrientation.VERTICAL -> "vertical"
-            ReaderTextOrientation.PUBLICATION -> null
-        }
-        writingModeJob?.cancel()
-        writingModeJob = lifecycleScope.launch {
-            val controller = tapTranslationController ?: return@launch
-            if (mode == null) {
-                publicationWritingModeIsVertical = controller.detectPublicationVertical()
-            } else {
-                publicationWritingModeIsVertical = mode == "vertical"
+        writingModeInjection.mode = writingModeFor(currentAppearance.orientation)
+        publicationWritingModeIsVertical = resolvedVerticalText()
+        requestWritingModeConvergence(fromPageLoad = false)
+    }
+
+    private fun writingModeFor(orientation: ReaderTextOrientation): String? = when (orientation) {
+        ReaderTextOrientation.HORIZONTAL -> "horizontal"
+        ReaderTextOrientation.VERTICAL -> "vertical"
+        ReaderTextOrientation.PUBLICATION -> null
+    }
+
+    /** What the pages are laid out as: the forced direction, else the book's own (from its OPF and CSS). */
+    private fun resolvedVerticalText(): Boolean = when (currentAppearance.orientation) {
+        ReaderTextOrientation.HORIZONTAL -> false
+        ReaderTextOrientation.VERTICAL -> true
+        ReaderTextOrientation.PUBLICATION -> publicationLayout.verticalText
+    }
+
+    private fun requestWritingModeConvergence(fromPageLoad: Boolean) {
+        writingModeConvergeRequested = true
+        if (fromPageLoad) writingModePageLoadPending = true
+        if (writingModeConvergence?.isActive == true) return
+        writingModeConvergence = lifecycleScope.launch {
+            val reloaded = java.util.Collections.newSetFromMap(java.util.WeakHashMap<android.webkit.WebView, Boolean>())
+            while (writingModeConvergeRequested) {
+                writingModeConvergeRequested = false
+                val mode = writingModeInjection.mode
+                var mismatched: List<android.webkit.WebView> = emptyList()
+                for (attempt in 0 until WRITING_MODE_CONVERGE_ATTEMPTS) {
+                    val pages = epubWebViews()
+                    val results = pages.map { it to evaluateOn(it, ReaderWritingModeCss.enforceScript(mode)) }
+                    if (writingModePageLoadPending) {
+                        writingModePageLoadPending = false
+                        results.forEach { (_, value) ->
+                            if (value != "loading") {
+                                writingModesAtPageLoad += value
+                                while (writingModesAtPageLoad.size > 200) writingModesAtPageLoad.removeAt(0)
+                            }
+                        }
+                    }
+                    if (mode == null) {
+                        // 原书: nothing to force; the page itself corrects the OPF guess.
+                        visibleEpubWebView()?.let { visible ->
+                            results.firstOrNull { it.first === visible }?.second
+                                ?.takeIf { it != "loading" && it.isNotEmpty() }
+                                ?.let { publicationWritingModeIsVertical = ReaderWritingModeCss.isVertical(it) }
+                        }
+                        mismatched = emptyList()
+                        break
+                    }
+                    mismatched = results.filter { (_, value) ->
+                        value != "loading" && !ReaderWritingModeCss.matches(mode, value)
+                    }.map { it.first }
+                    if (mismatched.isEmpty() || writingModeConvergeRequested) break
+                    delay(WRITING_MODE_CONVERGE_INTERVAL_MS)
+                }
+                if (writingModeConvergeRequested) continue
+                pageContainer?.alignSoon()
+                mismatched.filter { reloaded.add(it) }.forEach { page ->
+                    Log.w(WRITING_MODE_LOG_TAG, "writing mode still differs after $WRITING_MODE_CONVERGE_ATTEMPTS rounds; reloading ${page.url}")
+                    page.reload()
+                }
             }
-            controller.applyWritingModeOverride(mode)
         }
     }
 
-    private fun showNavigationPanel() {
-        showComposeDialog { dialog ->
+    /** Every WebView Readium has under the navigator: the visible page and the preloaded ones. */
+    private fun epubWebViews(): List<android.webkit.WebView> {
+        val root = navigator?.publicationView ?: return emptyList()
+        val found = mutableListOf<android.webkit.WebView>()
+        fun visit(view: View) {
+            if (view is android.webkit.WebView) {
+                if (!view.url.isNullOrEmpty() && view.url != "about:blank") found += view
+                return
+            }
+            if (view is ViewGroup) for (index in 0 until view.childCount) visit(view.getChildAt(index))
+        }
+        visit(root)
+        return found
+    }
+
+    private suspend fun evaluateOn(page: android.webkit.WebView, script: String): String =
+        kotlinx.coroutines.suspendCancellableCoroutine { continuation ->
+            try {
+                page.evaluateJavascript(script) { raw ->
+                    if (continuation.isActive) {
+                        continuation.resumeWith(Result.success(raw?.trim()?.trim('"').orEmpty()))
+                    }
+                }
+            } catch (error: Throwable) {
+                if (continuation.isActive) continuation.resumeWith(Result.success("loading"))
+            }
+        }
+
+    private fun outlineId(): String? {
+        val locator = latestLocator ?: return null
+        if (pdfPublicationOpen) {
+            val page = locator.locations.position ?: return null
+            return tableOfContentsLinks.entries.filter { (pdfOutlinePage(it.value) ?: Int.MAX_VALUE) <= page }
+                .maxByOrNull { pdfOutlinePage(it.value) ?: 0 }?.key
+        }
+        val resource = locator.href.toString().substringBefore('#')
+        val matching = tableOfContentsLinks.filterValues { it.url().toString().substringBefore('#') == resource }
+        if (matching.isNotEmpty()) {
+            val fragments = locator.locations.fragments
+            return matching.entries.firstOrNull {
+                val fragment = it.value.url().toString().substringAfter('#', "")
+                fragment.isNotEmpty() && fragment in fragments
+            }?.key ?: lastChapterJump?.takeIf(matching::containsKey) ?: matching.keys.first()
+        }
+        return tableOfContents.lastOrNull { it.navigable && (it.startProgress ?: 2.0) <= currentProgress }?.id
+    }
+
+    private fun showNavigationPanel() = openNavigation(0)
+
+    private fun openNavigation(start: Int) {
+        closeReaderWindow()
+        val current = outlineId()
+        var depth = tableOfContents.firstOrNull { it.id == current }?.depth ?: 0
+        for (row in tableOfContents.takeWhile { it.id != current }.asReversed()) {
+            if (row.depth < depth) {
+                foldedChapters -= row.id
+                depth = row.depth
+            }
+        }
+        showSheetDialog { dialog ->
             ReaderNavigationPanel(
+                currentChapterId = current,
+                initialSection = start,
+                collapsed = foldedChapters,
+                onToggleChapter = { id ->
+                    foldedChapters = if (id in foldedChapters) foldedChapters - id else foldedChapters + id
+                },
+                phase = searchPhase,
+                selectedHit = lastHit,
+                onLoadMore = ::loadMoreHits,
+                currentChapterTitle = currentChapterName.takeIf { it.isNotBlank() },
                 chapters = tableOfContents,
                 bookmarks = bookmarks.map { record ->
                     ReaderBookmarkItem(
@@ -1898,14 +2362,35 @@ class ReaderActivity : AppCompatActivity() {
                 },
                 searchQuery = searchQuery,
                 searchResults = searchResults,
-                isSearching = isSearching,
+                isSearching = searchPhase == BookSearchPhase.SEARCHING,
                 searchMessage = searchMessage,
-                onSearchQueryChange = { searchQuery = it },
+                onSearchQueryChange = {
+                    if (it != searchQuery) {
+                        stopSearch(reset = true)
+                        searchQuery = it
+                    }
+                },
                 onSearch = ::runSearch,
                 onSelectSearchResult = { id ->
                     searchLocators[id]?.let { locator ->
-                        navigator?.go(locator, animated = false)
-                            ?: pdfNavigator?.go(locator, animated = false)
+                        lastHit = id
+                        lastChapterJump = null
+                        val epub = navigator
+                        if (epub == null) pdfNavigator?.go(locator, animated = false)
+                        else {
+                            searchFlash?.cancel()
+                            epub.go(locator, animated = false)
+                            pageContainer?.alignSoon()
+                            searchFlash = lifecycleScope.launch {
+                                try {
+                                    epub.applyDecorations(listOf(Decoration(id = id, locator = locator,
+                                        style = Decoration.Style.Highlight(tint = 0xFFFFC44D.toInt()))), "reader-search")
+                                    delay(2400)
+                                } finally {
+                                    if (navigator === epub) epub.applyDecorations(emptyList(), "reader-search")
+                                }
+                            }
+                        }
                     }
                     dialog.dismiss()
                 },
@@ -1918,6 +2403,7 @@ class ReaderActivity : AppCompatActivity() {
                         ?.locatorJson
                         ?.let(::parseLocator)
                         ?.let { locator ->
+                            pageContainer?.alignSoon()
                             navigator?.go(locator, animated = false)
                                 ?: pdfNavigator?.go(locator, animated = false)
                         }
@@ -1931,6 +2417,7 @@ class ReaderActivity : AppCompatActivity() {
                         ?.locatorJson
                         ?.let(::parseLocator)
                         ?.let { locator ->
+                            pageContainer?.alignSoon()
                             navigator?.go(locator, animated = false)
                                 ?: pdfNavigator?.go(locator, animated = false)
                         }
@@ -1957,59 +2444,100 @@ class ReaderActivity : AppCompatActivity() {
                     lifecycleScope.launch { graph.readerRecords.deleteAnnotation(id) }
                 }
             )
+        }.setOnDismissListener { stopSearch() }
+    }
+
+    private fun stopSearch(reset: Boolean = false) {
+        searchGeneration++
+        searchJob?.cancel()
+        searchJob = null
+        searchNext = null
+        if (reset) {
+            searchResults = emptyList()
+            searchLocators.clear()
+            lastHit = null
+            searchMessage = null
+            searchPhase = BookSearchPhase.IDLE
+        } else if (searchPhase == BookSearchPhase.SEARCHING) {
+            searchPhase = if (searchResults.isEmpty()) BookSearchPhase.IDLE else BookSearchPhase.MORE
         }
     }
 
-    private fun runSearch() {
+    private fun loadMoreHits() {
+        if (searchPhase !in listOf(BookSearchPhase.MORE, BookSearchPhase.FAILED)) return
+        // On Main.immediate the receiver can publish MORE or RESULTS before
+        // trySend returns when another page fits in the current batch.
+        searchPhase = BookSearchPhase.SEARCHING
+        if (searchNext?.trySend(Unit)?.isSuccess != true) startSearch(resume = true)
+    }
+
+    private fun runSearch() = startSearch(resume = false)
+
+    // Keep the iterator alive between pages only while this panel is open. A reopened
+    // panel replays the prefix on demand. Do not discard the rest of a large batch.
+    private fun startSearch(resume: Boolean) {
         val query = searchQuery.trim()
-        val currentPublication = publication ?: return
-        if (query.isEmpty() || isSearching) return
-        isSearching = true
+        val source = publication ?: return
+        if (query.isEmpty()) return
+        stopSearch(reset = !resume)
+        val generation = searchGeneration
+        val next = kotlinx.coroutines.channels.Channel<Unit>(1)
+        searchNext = next
+        searchPhase = BookSearchPhase.SEARCHING
         searchMessage = null
-        searchResults = emptyList()
-        searchLocators.clear()
-        lifecycleScope.launch {
+        searchJob = lifecycleScope.launch {
+            val rows = searchResults.toMutableList()
+            var skip = rows.size
+            fun publish(phase: BookSearchPhase, detail: String? = null) {
+                if (generation != searchGeneration) return
+                searchResults = rows.toList()
+                searchMessage = detail
+                searchPhase = phase
+            }
             try {
-                val iterator = currentPublication.search(query)
+                val iterator = source.search(query)
                 if (iterator == null) {
-                    searchMessage = "当前出版物不支持全文搜索。"
+                    publish(BookSearchPhase.UNSUPPORTED, if (pdfPublicationOpen)
+                        "此 PDF 没有可搜索的文字层，可在页面上框选识字。" else "阅读引擎未提供这本书的文字索引。")
                     return@launch
                 }
-                val collected = mutableListOf<ReaderSearchResultItem>()
                 try {
-                    var pages = 0
-                    while (collected.size < SEARCH_RESULT_LIMIT && pages < SEARCH_PAGE_LIMIT) {
-                        val locators = iterator.next().getOrNull()?.locators ?: break
-                        if (locators.isEmpty()) break
-                        locators.forEach { locator ->
-                            if (collected.size >= SEARCH_RESULT_LIMIT) return@forEach
-                            val id = "search-${searchLocators.size}"
+                    var limit = rows.size + SEARCH_RESULT_LIMIT
+                    while (generation == searchGeneration) {
+                        val batch = iterator.next().getOrElse { error("Reading search batch failed") } ?: break
+                        if (generation != searchGeneration) return@launch
+                        for (locator in batch.locators) {
+                            if (skip > 0) { skip--; continue }
+                            if (rows.size >= limit) {
+                                publish(BookSearchPhase.MORE)
+                                next.receive()
+                                if (generation != searchGeneration) return@launch
+                                limit += SEARCH_RESULT_LIMIT
+                            }
+                            val id = "search-${rows.size}"
+                            val excerpt = (locator.text.before.orEmpty().takeLast(30) +
+                                locator.text.highlight.orEmpty() + locator.text.after.orEmpty().take(30))
+                                .trim().ifBlank { "此处没有预览 · 点按跳转" }
+                            val chapter = if (pdfPublicationOpen) locator.locations.position?.let { "第 ${it} 页" } else
+                                tableOfContentsLinks.values.firstOrNull {
+                                    it.url().toString().substringBefore('#') == locator.href.toString()
+                                }?.title
                             searchLocators[id] = locator
-                            collected += ReaderSearchResultItem(
-                                id = id,
-                                excerpt = buildString {
-                                    append(locator.text.before?.takeLast(30).orEmpty())
-                                    append(locator.text.highlight.orEmpty())
-                                    append(locator.text.after?.take(30).orEmpty())
-                                }.trim(),
-                                chapterTitle = currentChapterTitle(locator)
-                            )
+                            rows += ReaderSearchResultItem(id, excerpt, chapter ?: currentChapterTitle(locator))
                         }
-                        pages++
+                        kotlinx.coroutines.yield()
                     }
+                    publish(if (rows.isEmpty()) BookSearchPhase.EMPTY else BookSearchPhase.RESULTS)
                 } finally {
                     iterator.close()
                 }
-                searchResults = collected
-                searchMessage = if (collected.isEmpty()) {
-                    "没有找到匹配结果。"
-                } else {
-                    "找到 ${collected.size} 处匹配。"
-                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (_: Exception) {
-                searchMessage = "当前出版物不支持全文搜索。"
+                publish(BookSearchPhase.FAILED, "读取中断，请重新搜索。")
             } finally {
-                isSearching = false
+                next.close()
+                if (generation == searchGeneration) searchNext = null
             }
         }
     }
@@ -2021,6 +2549,7 @@ class ReaderActivity : AppCompatActivity() {
      * slide in; it keeps the reader's status-bar choice and icon colours.
      */
     private fun showAppearance() {
+        closeReaderWindow()
         val dialog = ComponentDialog(this, android.R.style.Theme_Translucent_NoTitleBar)
         dialog.setContentView(dialogComposeView {
             ReaderTheme {
@@ -2408,74 +2937,20 @@ class ReaderActivity : AppCompatActivity() {
                     }
                 }
             }
-            val selectionTop = rawAnchorTop.coerceIn(safeTop, safeBottom)
-            val selectionBottom = rawAnchorBottom.coerceIn(selectionTop, safeBottom)
-            val roomBelow = (safeBottom - selectionBottom - selectionGap).coerceAtLeast(0.dp)
-            val roomAbove = (selectionTop - safeTop - selectionGap).coerceAtLeast(0.dp)
-            val safeSpan = (safeBottom - safeTop).coerceAtLeast(1.dp)
-            // 108, iOS `minimumOverlayCardHeight`: the card's own 88 plus its header.
-            val minimumCardHeight = minOf(108.dp, safeSpan)
-            // With an AI answer open the card may take half of the safe area
-            // (2.1.0 §4), the translation and the answer scrolling together,
-            // and never less than its usual height, as iOS takes the larger
-            // of the two: on a short page, such as a phone on its side, half
-            // is less than usual. The keyboard only lowers the ceiling: half
-            // is of the page.
+            // 2.10.0: one placement for every window, by ReaderWindowPlacement and its parity
+            // cases (see ReaderWindowLayout.kt); the rules are not repeated here. Only the
+            // old callers' exceptions are: 追问's keyboard, 顶部悬浮, an open AI answer or 原文.
             val standardCardHeight = (available * 0.30f).coerceAtLeast(166.dp)
+            val safeSpan = (safeBottom - safeTop).coerceAtLeast(1.dp)
             val preferredCardHeight = minOf(
-                if (cardUnfolded) {
+                if (translation != null) {
+                    safeSpan * (if (cardUnfolded) 0.82f else 0.55f)
+                } else if (cardUnfolded) {
                     maxOf((restingSafeBottom - safeTop).coerceAtLeast(1.dp) * 0.5f, standardCardHeight)
                 } else {
                     standardCardHeight
                 },
                 safeSpan
-            )
-            val aboveFits = roomAbove >= minimumCardHeight
-            val belowFits = roomBelow >= minimumCardHeight
-            // Prefer the larger side, but use the side that can actually hold a
-            // compact card whenever only one side can do so.
-            val placeBelow = when {
-                aboveFits && belowFits -> roomBelow > roomAbove
-                belowFits -> true
-                aboveFits -> false
-                else -> roomBelow > roomAbove
-            }
-            val availableCardRoom = if (placeBelow) roomBelow else roomAbove
-            // Never squeeze the card below a readable height, as iOS
-            // `ReaderTranslationOverlayPlacement` does. A selection that fills
-            // most of the page used to leave a sliver against the screen edge
-            // with its header and drag handle cut off (GitHub issue #2); the
-            // card now keeps its minimum and overlaps the selection instead.
-            // While 追问 is typed into the card may cover the selection for a
-            // while, so it keeps its height above the keyboard (2.1.0 §5).
-            val cardHeight = if (aiInputFocused) preferredCardHeight else minOf(
-                preferredCardHeight,
-                maxOf(availableCardRoom, minimumCardHeight)
-            )
-            // A vertical Japanese page reads in columns, so iOS puts the card
-            // beside the tapped column instead of above or below it.
-
-            val widthPx = constraints.maxWidth
-            val availableWidth = with(density) { widthPx.toDp() }
-            val anchorLeft = with(density) { anchorLeftPx.toDp() }.coerceIn(0.dp, availableWidth)
-            val anchorRight = with(density) { anchorRightPx.toDp() }
-                .coerceIn(anchorLeft, availableWidth)
-            val safeHorizontalInset = 12.dp
-            val roomLeft = (anchorLeft - safeHorizontalInset - selectionGap).coerceAtLeast(0.dp)
-            val roomRight = (availableWidth - safeHorizontalInset - anchorRight - selectionGap)
-                .coerceAtLeast(0.dp)
-            val placeLeft = roomLeft >= roomRight
-            val sideWidth = (if (placeLeft) roomLeft else roomRight)
-                .coerceAtMost(if (availableWidth >= 700.dp) 320.dp else 220.dp)
-            val verticalCardHeight = minOf(
-                preferredCardHeight,
-                (safeBottom - safeTop).coerceAtLeast(1.dp)
-            )
-            val verticalCardTop = (
-                (selectionTop + selectionBottom) / 2 - verticalCardHeight / 2
-            ).coerceIn(
-                safeTop,
-                (safeBottom - verticalCardHeight).coerceAtLeast(safeTop)
             )
             val topBannerHeight = if (cardUnfolded) preferredCardHeight
                 else minOf(preferredCardHeight, available * 0.30f)
@@ -2483,176 +2958,90 @@ class ReaderActivity : AppCompatActivity() {
                 rawAnchorBottom > safeTop - selectionGap
             val useTopBanner = translationPreferences.displayMode == TranslationDisplayMode.TOP_BANNER &&
                 !isVertical && !topBannerCollides
-
-            // The initial solver above only knows the requested card height.
-            // Compose can measure a different height after text wrapping,
-            // font scaling, or a loading/result state change.  Correct the
-            // *actual* measured bounds here so the card never remains over the
-            // selected text just because the first estimate was optimistic.
-            val safeLeftPx = with(density) { safeHorizontalInset.toPx() }
-            val safeRightPx = with(density) { availableWidth.toPx() } - safeLeftPx
+            val windowLayout = androidx.compose.runtime.remember(translation != null || lookup != null) {
+                ReaderWindowLayoutState()
+            }
+            val scrollProbe = androidx.compose.runtime.remember(translation != null, lookup != null) {
+                com.jerreader.shared.ui.TranslationCardScrollProbe()
+            }
+            windowScrollProbeForTesting = scrollProbe
+            val offersActionRow = translation != null &&
+                ReaderWindowActionRowMetrics.isOffered(windowTrigger ?: ReaderWindowTrigger.TAP)
+            // The word window's own fixed row (发音 / 加入生词本 / 详细), once the dictionary has answered (R1-窗口-4).
+            val offersWordFooter = lookup != null &&
+                com.jerreader.shared.ui.ReaderWordWindowFooter.isOffered(com.jerreader.shared.ui.ReaderWordWindowPhase.of(lookup))
             val safeTopPx = with(density) { safeTop.toPx() }
             val safeBottomPx = with(density) { safeBottom.toPx() }
-            val gapPx = with(density) { selectionGap.toPx() }
-            val selectionLeftPx = minOf(anchorLeftPx, anchorRightPx).toFloat()
-            val selectionRightPx = maxOf(anchorLeftPx, anchorRightPx).toFloat()
-            val selectionTopPx = minOf(anchorTopPx, anchorBottomPx).toFloat()
-            val selectionBottomPx = maxOf(anchorTopPx, anchorBottomPx).toFloat()
-            val expandedSelectionLeft = selectionLeftPx - gapPx
-            val expandedSelectionRight = selectionRightPx + gapPx
-            val expandedSelectionTop = selectionTopPx - gapPx
-            val expandedSelectionBottom = selectionBottomPx + gapPx
-
-            val popupCollisionModifier = Modifier.onGloballyPositioned { coordinates ->
-                val bounds = coordinates.boundsInParent()
-                if (com.jerreader.android.BuildConfig.DEBUG) {
-                    val origin = coordinates.positionInWindow()
-                    translationCardFrameForTesting = RectF(origin.x, origin.y,
-                        origin.x + coordinates.size.width, origin.y + coordinates.size.height)
-                }
-                val hasAnchor = hasSelectionAnchor ||
-                    selectionRightPx > selectionLeftPx ||
-                    selectionBottomPx > selectionTopPx
-                if (!hasAnchor) return@onGloballyPositioned
-                // The reader moved the card: leave it where they put it.
-                if (cardDragX != 0f || cardDragY != 0f) return@onGloballyPositioned
-                // Typing into 追问 may cover the selection; the card clears it
-                // again once the keyboard goes (2.1.0 §5).
-                if (aiInputFocused) return@onGloballyPositioned
-                val placement = floatingCardPlacement
-
-                // Staying on screen comes before clearing the selection, so
-                // every move stops at the safe area.
-                fun withinSafeArea(shift: PopupShift) = PopupShift(
-                    (bounds.left + shift.dx).coerceIn(placement.minX, placement.maxX) - bounds.left,
-                    (bounds.top + shift.dy).coerceIn(placement.minY, placement.maxY) - bounds.top
-                )
-
-                fun isClear(shift: PopupShift): Boolean {
-                    val left = bounds.left + shift.dx
-                    val top = bounds.top + shift.dy
-                    val right = bounds.right + shift.dx
-                    val bottom = bounds.bottom + shift.dy
-                    val withinSafeBounds = left >= safeLeftPx - 1f &&
-                        right <= safeRightPx + 1f &&
-                        top >= safeTopPx - 1f &&
-                        bottom <= safeBottomPx + 1f
-                    val intersectsSelection = left < expandedSelectionRight &&
-                        right > expandedSelectionLeft &&
-                        top < expandedSelectionBottom &&
-                        bottom > expandedSelectionTop
-                    return withinSafeBounds && !intersectsSelection
-                }
-
-                fun overlapArea(shift: PopupShift): Float {
-                    val left = bounds.left + shift.dx
-                    val top = bounds.top + shift.dy
-                    val right = bounds.right + shift.dx
-                    val bottom = bounds.bottom + shift.dy
-                    val overlapWidth = (minOf(right, expandedSelectionRight) -
-                        maxOf(left, expandedSelectionLeft)).coerceAtLeast(0f)
-                    val overlapHeight = (minOf(bottom, expandedSelectionBottom) -
-                        maxOf(top, expandedSelectionTop)).coerceAtLeast(0f)
-                    return overlapWidth * overlapHeight
-                }
-
-                val current = PopupShift(0f, 0f)
-                if (isClear(current)) return@onGloballyPositioned
-
-                val candidates = listOf(
-                    PopupShift(0f, expandedSelectionBottom - bounds.top),
-                    PopupShift(0f, expandedSelectionTop - bounds.bottom),
-                    PopupShift(expandedSelectionLeft - bounds.right, 0f),
-                    PopupShift(expandedSelectionRight - bounds.left, 0f)
-                ).map(::withinSafeArea)
-                // No spot on screen clears the selection when it fills the
-                // page. Cover less of it if a move really does, otherwise stay:
-                // the old fallback pushed the card off screen to clear the
-                // text, which left its drag handle out of reach (issue #2).
-                // The margin is a pixel of movement, so rounding cannot make
-                // the card hop between two equally poor spots.
-                val worthMoving = overlapArea(current) - (bounds.width + bounds.height)
-                val shift = candidates
-                    .filter(::isClear)
-                    .minByOrNull { abs(it.dx) + abs(it.dy) }
-                    ?: candidates
-                        .filter { overlapArea(it) < worthMoving }
-                        .minByOrNull(::overlapArea)
-                    ?: return@onGloballyPositioned
-                val nextX = bounds.left + shift.dx - placement.originX
-                val nextY = bounds.top + shift.dy - placement.originY
-                if (abs(nextX - popupAvoidanceX) > 0.5f ||
-                    abs(nextY - popupAvoidanceY) > 0.5f
-                ) {
-                    popupAvoidanceX = nextX
-                    popupAvoidanceY = nextY
-                }
-            }
-            // One placement step for every card, after iOS
-            // `ReaderTranslationOverlayPlacement`: start beside the selection
-            // using the measured size, add the drag and the collision
-            // correction, then keep the whole card inside the safe area.
-            fun placedCard(origin: (width: Int, height: Int) -> Offset) =
-                Modifier.layout { measurable, layerConstraints ->
-                    val placeable = measurable.measure(
-                        androidx.compose.ui.unit.Constraints(
-                            maxWidth = (safeRightPx - safeLeftPx).toInt().coerceAtLeast(0),
-                            maxHeight = layerConstraints.maxHeight
-                        )
-                    )
-                    layout(layerConstraints.maxWidth, layerConstraints.maxHeight) {
-                        val start = origin(placeable.width, placeable.height)
-                        val placement = floatingCardPlacement
-                        placement.originX = start.x
-                        placement.originY = start.y
-                        placement.minX = safeLeftPx
-                        placement.maxX = maxOf(safeLeftPx, safeRightPx - placeable.width)
-                        placement.minY = safeTopPx
-                        placement.maxY = maxOf(safeTopPx, safeBottomPx - placeable.height)
-                        placeable.place(
-                            (start.x + cardDragX + popupAvoidanceX)
-                                .coerceIn(placement.minX, placement.maxX).roundToInt(),
-                            (start.y + cardDragY + popupAvoidanceY)
-                                .coerceIn(placement.minY, placement.maxY).roundToInt()
-                        )
-                    }
-                }
             val layerWidthPx = constraints.maxWidth.toFloat()
-            val cardModifier = when {
-                useTopBanner ->
-                    placedCard { width, _ -> Offset((layerWidthPx - width) / 2f, safeTopPx) }
-                        // 320, as iOS: 顶部悬浮 uses the same card, only placed at the top.
-                        .widthIn(max = 320.dp)
-                        .fillMaxWidth()
-                        .heightIn(max = topBannerHeight)
-                        .then(popupCollisionModifier)
-
-                isVertical && sideWidth >= 144.dp -> {
-                    val verticalCardTopPx = with(density) { verticalCardTop.toPx() }
-                    placedCard { width, _ ->
-                        Offset(
-                            if (placeLeft) gapPx else layerWidthPx - gapPx - width,
-                            verticalCardTopPx
-                        )
-                    }
-                        .widthIn(max = sideWidth)
-                        .heightIn(max = verticalCardHeight)
-                        .then(popupCollisionModifier)
-                }
-                else -> {
-                    val belowPx = with(density) { (selectionBottom + selectionGap).toPx() }
-                    val abovePx = with(density) { (selectionTop - selectionGap).toPx() }
-                    // Centred and at most 320 wide, as iOS's card (2.2.3): the
-                    // page stays readable on both sides of it.
-                    placedCard { width, height ->
-                        Offset((layerWidthPx - width) / 2f, if (placeBelow) belowPx else abovePx - height)
-                    }
-                        .widthIn(max = 320.dp)
-                        .fillMaxWidth()
-                        .heightIn(max = cardHeight)
-                        .then(popupCollisionModifier)
-                }
+            val layerHeightPx = constraints.maxHeight.toFloat()
+            // The window's text is the card paragraph (CardBodyText): the placement cuts the body by whole
+            // lines of that height, as the TextView lays them out (rounded to a pixel, font scale included).
+            val bodyLineHeightDp = with(density) {
+                CardBodyText.LINE_HEIGHT_SP.sp.toPx().roundToInt() / density.density.toDouble()
             }
+            val raisedLimit = if (cardUnfolded || translation != null) with(density) { preferredCardHeight.toPx() } / density.density else null
+            val cardModifier = Modifier.readerWindowPlacement(
+                state = windowLayout,
+                request = {
+                    val selectionFrame = RectF(
+                        minOf(anchorLeftPx, anchorRightPx).toFloat(), minOf(anchorTopPx, anchorBottomPx).toFloat(),
+                        maxOf(anchorLeftPx, anchorRightPx).toFloat(), maxOf(anchorTopPx, anchorBottomPx).toFloat()
+                    )
+                    ReaderWindowLayoutRequest(
+                        density = density.density,
+                        layerWidthPx = layerWidthPx,
+                        layerHeightPx = layerHeightPx,
+                        safe = RectF(0f, safeTopPx, layerWidthPx, safeBottomPx),
+                        focus = focusRectPx?.takeIf { hasSelectionAnchor } ?: selectionFrame,
+                        selection = selectionFrame,
+                        vertical = isVertical,
+                        kind = if (translation != null) com.jerreader.shared.library.ReaderWindowPlacement.Kind.TRANSLATION
+                            else com.jerreader.shared.library.ReaderWindowPlacement.Kind.WORD,
+                        // The header (44) and the body's top padding (2), and the action row under the text.
+                        fixedHeightDp = 46.0 + if (offersActionRow) ReaderWindowActionRowMetrics.HEIGHT_DP
+                            else if (offersWordFooter) com.jerreader.shared.ui.ReaderWordWindowFooter.HEIGHT_DP else 0,
+                        // The word window's row raises the cap by its height: the body keeps the lines it had.
+                        footerDp = if (offersWordFooter) com.jerreader.shared.ui.ReaderWordWindowFooter.HEIGHT_DP.toDouble() else 0.0,
+                        lineHeightDp = bodyLineHeightDp,
+                        // A word window is a little wider: its three buttons sit in one row.
+                        contentWidthDp = if (translation != null) 240.0 else 272.0,
+                        paragraph = translationPreferences.quickTranslationUnit ==
+                            com.jerreader.shared.translation.QuickTranslationUnit.PARAGRAPH,
+                        userOriginPx = if (cardDragX != 0f || cardDragY != 0f) {
+                            Offset(floatingCardPlacement.originX + cardDragX, floatingCardPlacement.originY + cardDragY)
+                        } else null,
+                        raisedLimitDp = raisedLimit?.toDouble(),
+                        aboveKeyboard = aiInputFocused,
+                        atTop = useTopBanner
+                    )
+                },
+                probe = if (translation != null || lookup != null) scrollProbe else null,
+                onPlaced = { x, y, width, height ->
+                    floatingCardSizePx = width to height
+                    val placement = floatingCardPlacement
+                    // The corner the window would have with no drag: what a drag starts from and adds to.
+                    if (cardDragX == 0f && cardDragY == 0f) {
+                        placement.originX = x.toFloat()
+                        placement.originY = y.toFloat()
+                    }
+                    placement.minX = windowLayout.minX
+                    placement.maxX = windowLayout.maxX
+                    placement.minY = windowLayout.minY
+                    placement.maxY = windowLayout.maxY
+                    if (com.jerreader.android.BuildConfig.DEBUG) {
+                        val viewport = translationViewportForTesting
+                        if (viewport != null) {
+                            translationCardFrameForTesting = RectF(
+                                viewport.left + x, viewport.top + y,
+                                viewport.left + x + width, viewport.top + y + height
+                            )
+                        }
+                    }
+                }
+            )
+            val sideWidth = with(density) { windowLayout.placedWidthPx.toDp() }
+            val sideCard = isVertical && (windowLayout.placedEdge == com.jerreader.shared.library.ReaderWindowPlacement.Edge.LEFT ||
+                windowLayout.placedEdge == com.jerreader.shared.library.ReaderWindowPlacement.Edge.RIGHT)
 
             contextualLookupInput?.let { input ->
                 androidx.compose.runtime.key(input) {
@@ -2680,7 +3069,11 @@ class ReaderActivity : AppCompatActivity() {
             }
             if (translation != null) {
                 val success = translation as? TranslationCardState.Success
-                val requestSource = translationPreferences.sourceChoice.language ?: currentBookLanguage()
+                // 语言 (2.9.0): this card's pair, the settings' unless the row changed it for this card.
+                val languagePick = activeLanguagePick()
+                val cardSourceChoice = if (languagePick != null) languagePick.choice else translationPreferences.sourceChoice.language
+                val cardTarget = languagePick?.target ?: translationPreferences.targetLanguage
+                val requestSource = languagePick?.requestSource ?: (translationPreferences.sourceChoice.language ?: currentBookLanguage())
                 val onDeviceTranslation = translationPreferences.providerMode ==
                     com.jerreader.shared.translation.TranslationProviderMode.ON_DEVICE
                 // iOS `canAnnotateCurrentSelection`: 划线与笔记 only for a
@@ -2696,7 +3089,7 @@ class ReaderActivity : AppCompatActivity() {
                 var revisionInDialog by androidx.compose.runtime.remember(revision?.id) { mutableStateOf(false) }
                 // 2.6.1: the side card beside a vertical column is too narrow
                 // for 原文 in its header (it is in 更多) and for the field.
-                val narrowSideCard = isVertical && sideWidth >= 144.dp &&
+                val narrowSideCard = sideCard &&
                     !com.jerreader.shared.ui.TranslationCardHeaderMetrics.headerHoldsSourceToggle(sideWidth)
                 val editsInDialog = revision != null && (revisionInDialog || narrowSideCard ||
                     androidx.compose.ui.platform.LocalConfiguration.current.fontScale >= BOOK_SOURCE_DIALOG_FONT_SCALE)
@@ -2719,13 +3112,22 @@ class ReaderActivity : AppCompatActivity() {
                         onDismiss = bookSource::cancel
                     )
                 }
+                // 点词对照 (2.10.0): one controller per card, made again when the texts change; not while it streams.
+                val alignment = com.jerreader.android.reader.rememberWindowAlignment(
+                    graph = graph,
+                    sourceText = translation.sourceText.trim(),
+                    translatedText = success?.takeUnless { it.isStreaming }?.result?.translatedText.orEmpty(),
+                    sourceLanguage = sourceLanguage,
+                    isAiTranslation = success?.result?.answerSource?.isAIModel == true,
+                    revising = revision != null
+                )
                 FloatingSurface(cardModifier, dragging = floatingCardDragging) {
                     TranslationCard(
                         state = translation,
                         // 更多 names the direction while it loads, from the
                         // same choice the tap controllers send.
                         requestSourceLanguage = requestSource,
-                        requestTargetLanguage = translationPreferences.targetLanguage,
+                        requestTargetLanguage = cardTarget,
                         // iOS `loadingTitle` / `loadingDetail`: the system
                         // translator names itself and its language packs.
                         loadingTitle = if (onDeviceTranslation) ON_DEVICE_LOADING_TITLE else "正在翻译…",
@@ -2745,7 +3147,15 @@ class ReaderActivity : AppCompatActivity() {
                                         sourceText, graph.offlineDictionary, Modifier.fillMaxWidth()
                                     )
                                 },
-                                onRevise = { bookSource.begin(sourceText) }
+                                onRevise = { bookSource.begin(sourceText) },
+                                alignment = alignment?.takeIf { revision == null }?.asSourceAlignment(),
+                                // 语言 (2.9.0): this card's source and target; a book has no 本书都用这个源语言.
+                                languages = TranslationCardLanguages(
+                                    sourceChoice = cardSourceChoice,
+                                    detectedSource = success?.result?.sourceLanguage ?: requestSource,
+                                    target = cardTarget,
+                                    onChange = { pair -> changeTranslationLanguages(translation, pair) }
+                                )
                             )
                         },
                         sourceEditor = revision?.takeIf { editsInCard }?.let { draft ->
@@ -2766,7 +3176,7 @@ class ReaderActivity : AppCompatActivity() {
                         // reads or writes Japanese.
                         onToggleFurigana = if (
                             (success?.result?.sourceLanguage ?: requestSource) == LanguageCode.JAPANESE ||
-                            (success?.result?.targetLanguage ?: translationPreferences.targetLanguage) == LanguageCode.JAPANESE
+                            (success?.result?.targetLanguage ?: cardTarget) == LanguageCode.JAPANESE
                         ) {
                             { graph.appSettings.updateJapaneseFurigana(!interfacePreferences.japaneseFuriganaEnabled) }
                         } else null,
@@ -2781,7 +3191,9 @@ class ReaderActivity : AppCompatActivity() {
                             else com.jerreader.shared.ui.TranslationCardText(
                                 text = success.result.translatedText,
                                 isStreaming = success.isStreaming,
-                                language = success.result.targetLanguage
+                                language = success.result.targetLanguage,
+                                highlights = alignment?.translationHighlights.orEmpty(),
+                                waiting = alignment?.waiting == true
                             )
                             // Not while 原文 is open: its 注音 reads the passage there.
                             if (interfacePreferences.japaneseFuriganaEnabled && success.result.sourceLanguage == LanguageCode.JAPANESE &&
@@ -2794,6 +3206,10 @@ class ReaderActivity : AppCompatActivity() {
                         onDismiss = ::dismissTranslation,
                         onRetry = ::retryTranslation,
                         onCopy = ::copyTranslation,
+                        practice = { result ->
+                            com.jerreader.android.ui.PracticeButton(graph, com.jerreader.android.ui.PracticeLine(
+                                translation.sourceText, result, book?.id, book?.title, currentTranslationLocatorJson ?: latestLocatorJson), true)
+                        },
                         onFavorite = { result -> favoriteTranslation(translation, result) },
                         isFavorited = isCurrentTranslationFavorited,
                         isSpeaking = com.jerreader.android.speech.SpeechFeatureAvailability.IS_ENABLED &&
@@ -2835,47 +3251,85 @@ class ReaderActivity : AppCompatActivity() {
                         isRetryCoolingDown = retryCooldownSource == translation.sourceText,
                         onDrag = ::dragFloatingCard,
                         onDraggingChange = { floatingCardDragging = it },
+                        onDragEnd = ::finishFloatingCardDrag,
+                        // 更多 › 窗口不透明度… (2.10.0, first group, as iOS): the same slider as the reading settings.
+                        subjectMenuEntries = listOf(
+                            com.jerreader.shared.ui.TranslationMenuEntry.Action(
+                                title = "窗口不透明度…",
+                                icon = com.jerreader.shared.ui.JerreaderIcon.SLIDERS,
+                                identifier = "translation-menu-opacity"
+                            ) { showWindowOpacityPanel = true }
+                        ),
+                        // 划线 and 拷贝 under the text of a window a long press opened (2.10.0).
+                        footer = if (ReaderWindowActionRowMetrics.isOffered(windowTrigger ?: ReaderWindowTrigger.TAP)) {
+                            {
+                                ReaderWindowActionRow(
+                                    alreadyHighlighted = hasExistingAnnotationFor(translation.sourceText),
+                                    onHighlight = if (canAnnotate) {
+                                        { highlightTranslatedText(translation.sourceText) }
+                                    } else null,
+                                    onCopy = {
+                                        copyToClipboard(translation.sourceText.trim())
+                                        showCardToast("已拷贝")
+                                    }
+                                )
+                            }
+                        } else null,
                         onOpenSettings = ::openTranslationSettings,
+                        scrollProbe = scrollProbe,
                         // The caption's 第 N 次查 (2.5.0); under the translation the hint's
                         // rest, 上次见 and, on a card wide enough, 加入生词本 (2.7.0).
                         lookupHint = translatedWordTally?.hint,
                         previousEncounterRow = previousEncounterRowOf(translatedWordTally)
                     )
                 }
+                if (showWindowOpacityPanel) {
+                    ReaderWindowOpacityPanel(
+                        stored = translationPreferences.windowOpacity,
+                        hasBlur = com.jerreader.shared.ui.surfaceHasBlur(),
+                        onChange = graph.translationSettings::updateWindowOpacity,
+                        onDismiss = { showWindowOpacityPanel = false }
+                    )
+                }
             } else if (lookup != null) {
-                FloatingSurface(cardModifier) {
-                    WordLookupCard(
+                // 2.10.0: a tap on a word opens this window, not the full sheet; 详细 opens the sheet.
+                val spokenWord = (lookup as? WordLookupCardState.Success)?.let(::wordWindowSpokenText)
+                FloatingSurface(cardModifier, dragging = floatingCardDragging) {
+                    ReaderWordWindowCard(
                         state = lookup,
+                        isInVocabulary = wordWindowInVocabulary || lookupWordTally?.inVocabulary == true,
+                        isSpeaking = spokenWord != null &&
+                            graph.speechService.isSpeaking.collectAsState().value &&
+                            graph.speechService.speakingText.collectAsState().value == spokenWord,
                         onDismiss = ::dismissWordLookup,
-                        onRetry = { wordInteractionController?.retry() },
-                        onLookup = {
-                            lookupSheetFromTranslationCard = false
-                            lookupSheetFromPage = false
-                            contextualLookupInput = com.jerreader.android.ui.ContextualLookupInput(
-                                lookup.analysis.surfaceForm, lookup.analysis.sentenceContext, lookup.analysis.language)
+                        onSpeak = (lookup as? WordLookupCardState.Success)?.let { success ->
+                            { toggleSpeakWordWindow(success) }
                         },
-                        lookupHint = lookupWordTally?.hint,
-                        previousEncounterRow = previousEncounterRowOf(lookupWordTally),
-                        addToVocabularyIsPrimary = lookupWordTally?.let { LookupHintPolicy.addToVocabularyIsPrimary(it.count) } ?: false,
-                        onCopy = ::copyToClipboard,
-                        onFavorite = { explanation ->
-                            lifecycleScope.launch {
-                                val key = LearningRecordRepository.wordKey(explanation)
-                                // Already recorded when the card loaded; only
-                                // star it, so one lookup is not counted twice.
-                                if (recordedReaderLookupKey == key) {
-                                    graph.learningRecords.setWordFavorite(key, true)
-                                } else {
-                                    graph.learningRecords.recordLookup(
-                                        explanation = explanation,
-                                        sourceBookId = book?.id,
-                                        sourceBookTitle = book?.title,
-                                        favorite = true,
-                                        encounter = bookEncounter(explanation.sentenceContext, explanation.definitions.firstOrNull(), explanation.surfaceForm)
-                                    )
-                                }
-                            }
-                        }
+                        onAddToVocabulary = { addWordWindowToVocabulary(lookup) },
+                        onDetail = { openWordWindowDetail(lookup) },
+                        previousLine = wordWindowPrevious,
+                        senseLine = wordWindowSense,
+                        isHomograph = wordWindowHomograph,
+                        // 更多 › 窗口不透明度… (2.10.0, as the translation window's).
+                        menuEntries = listOf(
+                            com.jerreader.shared.ui.TranslationMenuEntry.Action(
+                                title = "窗口不透明度…",
+                                icon = com.jerreader.shared.ui.JerreaderIcon.SLIDERS,
+                                identifier = "word-window-menu-opacity"
+                            ) { showWindowOpacityPanel = true }
+                        ),
+                        onDrag = ::dragFloatingCard,
+                        onDraggingChange = { floatingCardDragging = it },
+                        onDragEnd = ::finishFloatingCardDrag,
+                        scrollProbe = scrollProbe
+                    )
+                }
+                if (showWindowOpacityPanel) {
+                    ReaderWindowOpacityPanel(
+                        stored = translationPreferences.windowOpacity,
+                        hasBlur = com.jerreader.shared.ui.surfaceHasBlur(),
+                        onChange = graph.translationSettings::updateWindowOpacity,
+                        onDismiss = { showWindowOpacityPanel = false }
                     )
                 }
             }
@@ -2951,6 +3405,25 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     /**
+     * The finger let go of the header after a drag: a fast enough throw, or a
+     * drag past 40% of the window's own width or height, closes the window
+     * (2.10.0 SPEC 2.4, [ReaderWindowDismissal] as iOS). The numbers are dp and
+     * dp per second.
+     */
+    private fun finishFloatingCardDrag(dragX: Float, dragY: Float, velocityX: Float, velocityY: Float) {
+        val density = interfaceDensity
+        val dismisses = com.jerreader.shared.library.ReaderWindowDismissal.shouldDismiss(
+            dragX = dragX.toDouble(),
+            dragY = dragY.toDouble(),
+            velocityX = velocityX.toDouble(),
+            velocityY = velocityY.toDouble(),
+            windowWidth = (floatingCardSizePx.first / density).toDouble(),
+            windowHeight = (floatingCardSizePx.second / density).toDouble()
+        )
+        if (dismisses) closeReaderWindow()
+    }
+
+    /**
      * The paper under the floating cards, after iOS `ReaderTranslationOverlay`:
      * radius 20, a 0.75dp `line` hairline, an e3 shadow on light paper only and
      * none while the card is dragged, and a single reveal when it appears. The
@@ -2965,7 +3438,14 @@ class ReaderActivity : AppCompatActivity() {
         dragging: Boolean = false,
         content: @androidx.compose.runtime.Composable () -> Unit
     ) {
-        com.jerreader.shared.ui.TranslationCardSurface(modifier = modifier, dragging = dragging, content = content)
+        // 2.10.0 窗口不透明度: the paper's share over the page, the text always opaque.
+        val preferences by graph.translationSettings.preferences.collectAsState()
+        com.jerreader.shared.ui.TranslationCardSurface(
+            modifier = modifier,
+            dragging = dragging,
+            windowOpacity = preferences.windowOpacity,
+            content = content
+        )
     }
 
     /** 减弱动态效果 (2.6.0): the system's animations are off, as the comic reader reads it. */
@@ -3074,6 +3554,8 @@ class ReaderActivity : AppCompatActivity() {
 
     /** Clears cards without touching the always-visible PDF highlight layer. */
     private fun clearTransientCardPresentation() {
+        windowTrigger = null
+        showWindowOpacityPanel = false
         currentTranslationState = null
         currentTranslationLocatorJson = null
         currentWordLookupState = null
@@ -3084,11 +3566,15 @@ class ReaderActivity : AppCompatActivity() {
         popupAvoidanceX = 0f
         popupAvoidanceY = 0f
         forgetTranslationCardAI()
+        cardLanguagePick = null
         lookupTally = null
         setFloatingLayerVisible(false)
     }
 
     private fun dismissTranslation() {
+        windowTrigger = null
+        showWindowOpacityPanel = false
+        if (currentTranslationState != null) readerTapGate?.noteWindowClosed()
         graph.speechService.stop()
         selectionRects = emptyList()
         hasSelectionAnchor = false
@@ -3104,6 +3590,7 @@ class ReaderActivity : AppCompatActivity() {
         forgetTranslationCardAI()
         // 原文 closes with the card (注音 stays for this reading); what was typed is kept per passage.
         bookSource.reset()
+        cardLanguagePick = null
         // Where the reader dragged this card says nothing about the next one.
         if (currentWordLookupState == null) {
             cardDragX = 0f
@@ -3183,6 +3670,7 @@ class ReaderActivity : AppCompatActivity() {
         popupAvoidanceY = 0f
         forgetTranslationCardAI()
         bookSource.reset()
+        cardLanguagePick = null
         lookupTally = null
         setFloatingLayerVisible(false)
     }
@@ -3199,9 +3687,25 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     private fun showWordLookup(state: WordLookupCardState) {
-        if (state is WordLookupCardState.Loading) recordReadingQuery()
+        if (state is WordLookupCardState.Loading) {
+            recordReadingQuery()
+            // Every lookup the controller starts is a window of its own.
+            wordWindowSerial += 1
+            wordWindowCountedKey = null
+            wordWindowInVocabulary = false
+            resetWordWindowExtras()
+            showWindowOpacityPanel = false
+        }
         hideControlsForCard()
-        if (state is WordLookupCardState.Success) recordReaderLookup(state.explanation)
+        // The window counts its word once, when the local dictionary has it; a word it does not
+        // have counts nothing here, the sheet 详细 opens counts it itself.
+        if (state is WordLookupCardState.Success &&
+            wordWindowLedger.claimLookup(ReaderWordWindowPhase.of(state), wordWindowSerial)
+        ) {
+            wordWindowCountedKey = LearningRecordRepository.wordKey(state.explanation)
+            recordReaderLookup(state.explanation)
+            scheduleSenseFollow(state.explanation)
+        }
         popupAvoidanceX = 0f
         popupAvoidanceY = 0f
         // A new card starts at its own place. The answer arriving for a card
@@ -3223,6 +3727,7 @@ class ReaderActivity : AppCompatActivity() {
      */
     private fun recordReaderLookup(explanation: WordExplanation) {
         val key = LearningRecordRepository.wordKey(explanation)
+        val serial = wordWindowSerial
         lifecycleScope.launch {
             try {
                 lookupTally = recordLookupTally(
@@ -3230,12 +3735,79 @@ class ReaderActivity : AppCompatActivity() {
                     encounter = bookEncounter(explanation.sentenceContext, explanation.definitions.firstOrNull(), explanation.surfaceForm)
                 )
                 recordedReaderLookupKey = key
+                loadWordWindowExtras(key, explanation, serial)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Exception) {
                 android.util.Log.w("Jerreader", "Reader word lookup could not be recorded")
             }
         }
+    }
+
+    /**
+     * 上次：意思 · 原句 and 中日同形异义 of the window's word, read once its lookup is written (2.10.0 R3 第一组补齐).
+     * A failure only loses them.
+     */
+    private suspend fun loadWordWindowExtras(key: String, explanation: WordExplanation, serial: Long) {
+        var previous: String? = null
+        var homograph = false
+        try {
+            graph.learningRecords.lookupRecord(key)?.let { record ->
+                previous = WordWindowExtras.previousLine(record, graph.learningRecords.encounters(key), explanation.sentenceContext)
+            }
+            homograph = graph.database.learningAiDao().isHomographByLookupKey(key) == true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Only the extras are lost.
+        }
+        if (serial != wordWindowSerial) return
+        wordWindowPrevious = previous
+        wordWindowHomograph = homograph
+    }
+
+    /**
+     * 本句义: about a second after the card shows its answer, one plain-text call says what the word means in this
+     * sentence ([com.jerreader.android.learning.WordSenseFollower] holds the gates: not in 安静, not past the day's
+     * cap, AI set up). A failure shows nothing.
+     */
+    private fun scheduleSenseFollow(explanation: WordExplanation) {
+        senseFollowJob?.cancel()
+        senseFollowJob = null
+        val word = explanation.surfaceForm.trim()
+        val sentence = explanation.sentenceContext?.trim().orEmpty()
+        if (word.isEmpty() || sentence.isEmpty() || sentence == word) return
+        val cacheKey = SenseFollowRules.cacheKey(word, sentence)
+        senseFollowCache[cacheKey]?.let { wordWindowSense = it; return }
+        val serial = wordWindowSerial
+        senseFollowJob = lifecycleScope.launch {
+            delay(SenseFollowRules.DELAY_MS)
+            if (serial != wordWindowSerial) return@launch
+            val sense = try {
+                graph.wordSenseFollower.follow(word, sentence)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            } ?: return@launch
+            if (serial != wordWindowSerial || currentWordLookupState == null) return@launch
+            senseFollowCache[cacheKey] = sense
+            wordWindowSense = sense
+        }
+    }
+
+    private fun resetWordWindowExtras() {
+        senseFollowJob?.cancel()
+        senseFollowJob = null
+        wordWindowPrevious = null
+        wordWindowSense = null
+        wordWindowHomograph = false
+    }
+
+    /** A word window answer arriving as a real one does (2.10.0 R3 device tests). */
+    internal fun showWordLookupForTesting(state: WordLookupCardState) {
+        check(com.jerreader.android.BuildConfig.DEBUG)
+        showWordLookup(state)
     }
 
     /**
@@ -3379,7 +3951,16 @@ class ReaderActivity : AppCompatActivity() {
         val previous = currentTranslationState
         val continuesStream = previous is TranslationCardState.Success && previous.isStreaming &&
             state is TranslationCardState.Success && state.sourceText == previous.sourceText
-        if (!continuesStream) {
+        // 2.10.0: while a selection's handles are dragged the window keeps the
+        // place the reader gave it (ReaderWindowFollow, as iOS).
+        val trigger = if (pdfPublicationOpen) ReaderWindowTrigger.TAP
+            else tapTranslationController?.trigger ?: ReaderWindowTrigger.TAP
+        val keepsPlace = ReaderWindowFollow.keepsManualPosition(
+            previous = if (previous != null) windowTrigger else null,
+            next = trigger
+        )
+        windowTrigger = trigger
+        if (!continuesStream && !keepsPlace) {
             cardDragX = 0f
             cardDragY = 0f
             popupAvoidanceX = 0f
@@ -3401,6 +3982,10 @@ class ReaderActivity : AppCompatActivity() {
         if (state.sourceText != expandedSourceText) expandedSourceText = null
         // Another passage opens with 原文 closed; the card 重新翻译 made keeps it.
         bookSource.onCardShown(previous?.sourceText, state.sourceText)
+        // Another passage (not the typed text 重新翻译 sent) starts with the settings' pair again.
+        if (previous?.sourceText != state.sourceText && !bookSource.isRevisionResult(state.sourceText)) {
+            cardLanguagePick = null
+        }
         currentTranslationState = state
         currentTranslationLocatorJson = latestLocatorJson
         setFloatingLayerVisible(true)
@@ -3484,14 +4069,52 @@ class ReaderActivity : AppCompatActivity() {
         }
     }
 
+    /** 更多's source languages after a failure: the 语言 row's change, asked again past the cache. */
     private fun changeTranslationSourceLanguage(state: TranslationCardState, language: LanguageCode?) {
-        val preferences = graph.translationSettings.preferences.value
+        changeTranslationLanguages(state, TranslationLanguagePair(language, currentCardTarget()), ignoreCache = true)
+    }
+
+    /** The language this card translates into now: its pick, else the settings'. */
+    private fun currentCardTarget(): LanguageCode =
+        activeLanguagePick()?.target ?: graph.translationSettings.preferences.value.targetLanguage
+
+    /** The pick of the 语言 row while the request on screen is the one it sent, else null. */
+    private fun activeLanguagePick(): CardLanguagePick? {
+        val request = pdfTranslationController?.activeRequest ?: tapTranslationController?.activeRequest ?: return null
+        return cardLanguagePick?.takeIf { it.requestSource == request.sourceLanguage && it.target == request.targetLanguage }
+    }
+
+    /** The book and the place the reader is at, for 读过的句子 (2.10.0); null before a book is open. */
+    private fun currentReadingOrigin(): com.jerreader.shared.translation.ReadingOrigin? {
+        val open = book ?: return null
+        return com.jerreader.shared.translation.ReadingOrigin(
+            bookId = open.id,
+            bookTitle = open.title,
+            sourceKind = com.jerreader.shared.translation.ReadingOrigin.SOURCE_KIND_BOOK,
+            origin = com.jerreader.shared.translation.ReadingOrigin.ORIGIN_CARD,
+            locatorJson = latestLocator?.toJSON()?.toString()
+        )
+    }
+
+    /**
+     * 语言 in the card's 原文 (2.9.0): this card's passage is translated again
+     * between [pair] (a null source is 自动: the settings' way, the book's
+     * language when it has one). The answer is cached under the new pair as
+     * any other; the retry button asks for the same pair again.
+     */
+    private fun changeTranslationLanguages(
+        state: TranslationCardState,
+        pair: TranslationLanguagePair,
+        ignoreCache: Boolean = false
+    ) {
+        val requestSource = pair.source ?: currentBookLanguage()
+        cardLanguagePick = CardLanguagePick(pair.source, requestSource, pair.target)
         val request = TranslationRequest(
             text = state.sourceText,
-            sourceLanguage = language,
-            targetLanguage = preferences.targetLanguage,
+            sourceLanguage = requestSource,
+            targetLanguage = pair.target,
             context = (state as? TranslationCardState.Success)?.context,
-            ignoreCache = true
+            ignoreCache = ignoreCache
         )
         lifecycleScope.launch {
             val pdfController = pdfTranslationController
@@ -3519,14 +4142,19 @@ class ReaderActivity : AppCompatActivity() {
         if (edited == state.sourceText.trim()) return
         val preferences = graph.translationSettings.preferences.value
         val success = state as? TranslationCardState.Success
+        // The card's own pair (2.9.0), if its 语言 row changed it, holds for the typed text.
+        val target = currentCardTarget()
         val request = TranslationRequest(
             text = edited,
             sourceLanguage = success?.result?.sourceLanguage
                 ?: preferences.sourceChoice.language ?: currentBookLanguage(),
-            targetLanguage = preferences.targetLanguage,
+            targetLanguage = target,
             context = success?.context,
             ignoreCache = false
         )
+        cardLanguagePick?.let { pick ->
+            if (pick.target == target) cardLanguagePick = CardLanguagePick(pick.choice, request.sourceLanguage, target)
+        }
         lifecycleScope.launch {
             val pdfController = pdfTranslationController
             val epubController = tapTranslationController
@@ -3558,13 +4186,31 @@ class ReaderActivity : AppCompatActivity() {
         applySelectionRects(rects, paints = false)
     }
 
-    private fun applySelectionRects(rects: List<RectF>, paints: Boolean) {
+    /**
+     * The word a tap selected (2.10.0), for the word window to keep clear of: its tiles in the
+     * page's pixels, and the one nearest the finger (a vertical word may run over two columns).
+     */
+    private fun updateWordAnchor(tiles: List<RectF>, focus: RectF?) {
+        applySelectionRects(tiles, paints = false, focus = focus)
+    }
+
+    private fun applySelectionRects(
+        rects: List<RectF>,
+        paints: Boolean,
+        focus: RectF? = tapTranslationController?.focusRect
+    ) {
         // Measure where the page actually sits instead of deriving it from the
         // inset constants; Readium adds its own padding inside the navigator,
         // so a computed offset put the highlight a line off.
         updateReaderContentOffset()
         selectionRects = if (paints) rects else emptyList()
         hasSelectionAnchor = rects.isNotEmpty()
+        focusRectPx = focus?.takeIf { rects.isNotEmpty() }?.let {
+            RectF(
+                readerContentLeftPx + it.left, readerContentTopPx + it.top,
+                readerContentLeftPx + it.right, readerContentTopPx + it.bottom
+            )
+        }
         if (rects.isNotEmpty()) {
             popupAvoidanceX = 0f
             popupAvoidanceY = 0f
@@ -3631,7 +4277,10 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     private fun performTranslationHaptic() {
-        rootView?.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+        // iOS `.success` is a Confirm; CONFIRM needs API 30, older systems keep the click.
+        rootView?.performHapticFeedback(
+            if (android.os.Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.CONTEXT_CLICK
+        )
     }
 
     private fun retryTranslation() {
@@ -3890,10 +4539,10 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     /** Words keep no locator, so "back to the text" is a book search for them. */
-    private fun searchBookFor(term: String) {
+    internal fun searchBookFor(term: String) {
         searchQuery = term
         runSearch()
-        showNavigationPanel()
+        openNavigation(1)
     }
 
     private fun loadCompanionMode(bookId: String): ReadingCompanionMode =
@@ -4162,7 +4811,9 @@ class ReaderActivity : AppCompatActivity() {
         } else if (pdfPublicationOpen) {
             pdfTranslationController?.selectionGeometry() != null
         } else {
-            hasSelectionAnchor && sourceText != expandedSourceText
+            // A long press's window (2.10.0): its selection is Readium's own, and the window sits by
+            // Readium's rectangle, so there is no tile anchor; the selection is there all the same.
+            (hasSelectionAnchor || windowTrigger == ReaderWindowTrigger.SELECTION) && sourceText != expandedSourceText
         }
 
     /**
@@ -4232,14 +4883,104 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     private fun dismissWordLookup() {
+        if (currentWordLookupState != null) {
+            readerTapGate?.noteWindowClosed()
+            graph.speechService.stop()
+        }
         wordInteractionController?.clearSelection()
+        // A PDF word tap drew its own highlight.
+        if (pdfPublicationOpen) pdfTranslationController?.clearSelection()
         currentWordLookupState = null
+        resetWordWindowExtras()
+        showWindowOpacityPanel = false
         if (currentTranslationState == null) {
             cardDragX = 0f
             cardDragY = 0f
             lookupTally = null
         }
         setFloatingLayerVisible(currentTranslationState != null)
+    }
+
+    /**
+     * What 发音 reads on the word window: a Japanese word's reading when the dictionary has one,
+     * else the word (an English entry's reading is its phonetics, which a voice cannot say).
+     */
+    private fun wordWindowSpokenText(success: WordLookupCardState.Success): String {
+        val content = ReaderWordWindowContent.of(success.analysis, success.explanation)
+        return if (success.explanation.language == LanguageCode.JAPANESE) content.reading ?: content.headword
+        else content.headword
+    }
+
+    /** 发音 of the word window: speaks it, or stops it while it is speaking. */
+    private fun toggleSpeakWordWindow(success: WordLookupCardState.Success) {
+        val text = wordWindowSpokenText(success).trim()
+        if (text.isEmpty()) return
+        if (graph.speechService.isSpeaking.value && graph.speechService.speakingText.value == text) {
+            graph.speechService.stop()
+            return
+        }
+        lifecycleScope.launch {
+            try {
+                graph.speechService.speak(text, success.explanation.language)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                readerAlertMessage = e.message ?: "无法朗读，请检查系统语音。"
+            }
+        }
+    }
+
+    /**
+     * 加入生词本 on the word window: the window already counted its lookup when it came up
+     * ([wordWindowLedger]), so this only stars that record; if the lookup is not written yet it
+     * writes it, starred, which is still one lookup.
+     */
+    private fun addWordWindowToVocabulary(state: WordLookupCardState) {
+        val explanation = (state as? WordLookupCardState.Success)?.explanation ?: return
+        if (wordWindowInVocabulary) return
+        val key = LearningRecordRepository.wordKey(explanation)
+        wordWindowInVocabulary = true
+        lifecycleScope.launch {
+            try {
+                if (recordedReaderLookupKey == key) {
+                    graph.learningRecords.setWordFavorite(key, true)
+                } else {
+                    graph.learningRecords.recordLookup(
+                        explanation = explanation,
+                        sourceBookId = book?.id,
+                        sourceBookTitle = book?.title,
+                        favorite = true,
+                        encounter = bookEncounter(explanation.sentenceContext, explanation.definitions.firstOrNull(), explanation.surfaceForm)
+                    )
+                    recordedReaderLookupKey = key
+                }
+                lookupTally = lookupTally?.takeIf { it.key == key }?.copy(inVocabulary = true) ?: lookupTally
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                wordWindowInVocabulary = false
+                readerAlertMessage = VOCABULARY_FAILED
+            }
+        }
+    }
+
+    /**
+     * 详细 on the word window: the window closes and the full lookup sheet opens on the same word
+     * and sentence. A word the window counted is not counted again by the sheet; a word the local
+     * dictionary did not have was counted by nobody yet, and the sheet counts it.
+     */
+    private fun openWordWindowDetail(state: WordLookupCardState) {
+        val analysis = state.analysis
+        val countedKey = wordWindowCountedKey.takeIf { wordWindowLedger.hasCounted(wordWindowSerial) }
+        dismissWordLookup()
+        lookupSheetFromTranslationCard = countedKey != null
+        translationCountedLookupKey = countedKey
+        lookupSheetFromPage = false
+        contextualLookupInput = com.jerreader.android.ui.ContextualLookupInput(
+            word = analysis.surfaceForm,
+            context = analysis.sentenceContext,
+            language = analysis.language
+        )
     }
 
     /**
@@ -4364,6 +5105,12 @@ class ReaderActivity : AppCompatActivity() {
     internal fun selectionMenusOpenedForTesting(): Int =
         tapTranslationController?.selectionMenusOpened ?: 0
 
+    /** How many notes of a moving selection (a handle dragged, a scroll) the pages have posted to the follow channel. */
+    internal fun selectionMovesForTesting(): Int =
+        tapTranslationController?.selectionMovesForTesting ?: 0
+
+    internal fun followDiagnosticsForTesting(): String = tapTranslationController?.followDiagnosticsForTesting ?: "no controller"
+
     internal fun closeSelectionMenuForTesting() {
         tapTranslationController?.closeSelectionMenuForTesting()
     }
@@ -4382,6 +5129,48 @@ class ReaderActivity : AppCompatActivity() {
     ): WordAnalysis? = wordInteractionController?.analyzeSelectedTextForTesting(text, language)
 
     /** [sheet] puts the dialog on the bottom edge, where iOS presents a half sheet. */
+    /**
+     * A [JerreaderSheet] in its own full-screen dialog window (2.10.0): the
+     * window is transparent and as tall as the screen, the sheet inside
+     * draws the dim-covered handle, title, detents and 完成, and a tap above
+     * it or Back closes it. [content] is the sheet's body.
+     */
+    private fun showSheetDialog(
+        title: String = "阅读导航",
+        content: @androidx.compose.runtime.Composable (Dialog) -> Unit
+    ): Dialog {
+        val dialog = ComponentDialog(this)
+        dialog.setContentView(dialogComposeView {
+            ReaderTheme {
+                // iOS presents the navigation at .medium first, with .large one drag up (R6 乙).
+                val density = LocalDensity.current
+                val compact = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 480
+                val needsHeight = compact || density.fontScale >= 1.45f || WindowInsets.ime.getBottom(density) > 0
+                com.jerreader.shared.ui.JerreaderSheet(
+                    title = title,
+                    onDismiss = { dialog.dismiss() },
+                    allowMedium = !needsHeight,
+                    modifier = Modifier.imePadding(),
+                    initialDetent = com.jerreader.shared.ui.JerreaderSheetDetent.Medium
+                ) {
+                    content(dialog)
+                }
+            }
+        })
+        clearDialogWindow(dialog)
+        dialog.setOnShowListener {
+            clearDialogWindow(dialog)
+            dialog.window?.let { window ->
+                androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
+                window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                // 2.10.0: iOS's sheets dim the page by 20% (measured 204/255 on white, medium and large).
+                window.setDimAmount(0.20f)
+            }
+        }
+        dialog.show()
+        return dialog
+    }
+
     private fun showComposeDialog(
         sheet: Boolean = false,
         content: @androidx.compose.runtime.Composable (Dialog) -> Unit
@@ -4446,7 +5235,8 @@ class ReaderActivity : AppCompatActivity() {
         JerreaderTheme(
             accent = preferences.theme,
             dark = preferences.appearanceMode.isDark(androidx.compose.foundation.isSystemInDarkTheme()),
-            backdropGlow = preferences.backdropGlow
+            backdropGlow = preferences.backdropGlow,
+            densityOverride = interfaceDensity
         ) {
             androidx.compose.runtime.CompositionLocalProvider(
                 com.jerreader.shared.ui.LocalJerreaderReduceMotion provides reduceMotion,
@@ -4467,7 +5257,8 @@ class ReaderActivity : AppCompatActivity() {
         JerreaderTheme(
             accent = preferences.theme,
             dark = ReaderInterfaceDefaults.prefersDarkChrome(currentAppearance),
-            backdropGlow = preferences.backdropGlow
+            backdropGlow = preferences.backdropGlow,
+            densityOverride = interfaceDensity
         ) {
             androidx.compose.runtime.CompositionLocalProvider(
                 com.jerreader.shared.ui.LocalJerreaderReduceMotion provides reduceMotion,
@@ -4527,7 +5318,8 @@ class ReaderActivity : AppCompatActivity() {
      * continuous vertical scroll its PDF tap translation and annotations map onto.
      */
     private fun pdfiumEngineProvider() = PdfiumEngineProvider(
-        defaults = PdfiumDefaults(scroll = true)
+        // 12 between the pages, as iOS's PDFPreferences.pageSpacing (Pdfium counts it in dp).
+        defaults = PdfiumDefaults(pageSpacing = 12.0, scroll = true)
     )
 
     private fun currentBookLanguage(): LanguageCode? {
@@ -4544,6 +5336,9 @@ class ReaderActivity : AppCompatActivity() {
         (state as? TranslationCardState.Success)?.result?.sourceLanguage ?: currentBookLanguage()
 
     companion object {
+        private const val WRITING_MODE_CONVERGE_ATTEMPTS = 20
+        private const val WRITING_MODE_CONVERGE_INTERVAL_MS = 100L
+        private const val WRITING_MODE_LOG_TAG = "JerreaderWritingMode"
         const val EXTRA_INITIAL_LOCATOR = "com.jerreader.reader.INITIAL_LOCATOR"
         const val EXTRA_BOOK_ID = "com.jerreader.reader.BOOK_ID"
         const val EXTRA_PUBLICATION_PATH = "com.jerreader.reader.PUBLICATION_PATH"
@@ -4569,7 +5364,6 @@ class ReaderActivity : AppCompatActivity() {
         private const val INTEGRITY_TAG = "JerreaderIntegrity"
         private const val READER_OPEN_TIMEOUT_MILLIS = 25_000L
         private const val SEARCH_RESULT_LIMIT = 80
-        private const val SEARCH_PAGE_LIMIT = 6
         private const val COMPANION_PREFERENCES = "jerreader_reader_companion"
         /** 本章还剩约 N 分钟 is worked out again this often while the book is open (2.1.0 §9). */
         private const val CHAPTER_ESTIMATE_REFRESH_MILLIS = 30_000L
@@ -4581,7 +5375,7 @@ class ReaderActivity : AppCompatActivity() {
         private const val RETRY_COOLDOWN_MILLIS = 5_000L
         /** The system text size from which 原文修订 opens in a dialog, as the comic reader's. */
         private const val BOOK_SOURCE_DIALOG_FONT_SCALE = 1.5f
-        private const val CARD_TOAST_MILLIS = 2_000L
+        const val CARD_TOAST_MILLIS = 2_000L
         private const val SIGN_IN_TOAST_MILLIS = 4_000L
         private const val ON_DEVICE_LOADING_TITLE = "正在准备 Android 本机翻译…"
         private const val ON_DEVICE_LOADING_DETAIL = "使用已下载的语言包离线翻译；尚未下载时请到“设置 → 翻译与 AI → 离线资源”准备。"

@@ -6,11 +6,15 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var selectedTab: AppTab
-    /// Changes each time the reader leaves 设置, which rebuilds that tab's
-    /// navigation stack. Tabs keep their stacks by default, so after an hour
-    /// in a book 设置 still showed whichever sub-page had been open before;
-    /// coming back now always starts from the settings home page.
+    /// Changes some moments after the reader has left 设置, which rebuilds
+    /// that tab's navigation stack. Tabs keep their stacks by default, so
+    /// after an hour in a book 设置 still showed whichever sub-page had been
+    /// open before; coming back now always starts from the settings home
+    /// page. 2.10.0: the rebuild no longer happens in the same transaction
+    /// as the tab switch, where it competed with the tab bar's own glass
+    /// animation (the selection block overshot and dropped frames).
     @State private var settingsVisit = 0
+    @State private var settingsResetTask: Task<Void, Never>?
     @State private var incomingBookURL: URL?
     @StateObject private var translationSettings = TranslationSettingsStore()
     @AppStorage(JerreaderThemePreferences.storageKey)
@@ -65,8 +69,7 @@ struct ContentView: View {
                 }
                 .tag(AppTab.learning)
 
-            AppSettingsView(translationSettings: translationSettings)
-                .id(settingsVisit)
+            AppSettingsView(translationSettings: translationSettings, resetCount: settingsVisit)
                 .jerreaderTabSurface(themeColor)
                 .tabItem {
                     Label { Text("设置") } icon: { Image(uiImage: JerreaderIconImage.image("gearshape.fill")) }
@@ -74,14 +77,14 @@ struct ContentView: View {
                 .tag(AppTab.settings)
         }
         .tabViewStyle(.sidebarAdaptable)
-        .jerreaderTabBarMinimizesOnScroll()
+        // 2.10.0: the tab bar is fixed and the same on all three tabs: it no
+        // longer shrinks while the shelf scrolls and carries no 继续阅读 bar
+        // (that card is the first thing on the shelf).
         .tint(JerreaderTheme.accent(for: themeColor))
         .background(JerreaderCanvasBackground())
         .sensoryFeedback(.selection, trigger: selectedTab)
-        .onChange(of: selectedTab) { previous, _ in
-            // A backup or restore still running reports its result on the
-            // page that started it, so that page is not rebuilt under it.
-            if previous == .settings, !LibraryBackupActivity.isBusy { settingsVisit += 1 }
+        .onChange(of: selectedTab) { previous, current in
+            scheduleSettingsReset(previous: previous, current: current)
         }
         .onAppear { applyAppearanceMode() }
         .onChange(of: appearanceModeRawValue) { applyAppearanceMode(animated: true) }
@@ -109,6 +112,25 @@ struct ContentView: View {
                     context: modelContext
                 )
             }
+        }
+    }
+}
+
+extension ContentView {
+    /// Resets the settings path once the reader has left it and the tab bar has settled
+    /// (the switch animation is well under 0.7 s), not in the switch's own
+    /// transaction. Coming back to 设置 before that cancels the rebuild, so
+    /// a page the reader returns to at once stays as it was. A backup or
+    /// restore still running reports its result on the page that started it,
+    /// so that page is not rebuilt under it.
+    fileprivate func scheduleSettingsReset(previous: AppTab, current: AppTab) {
+        settingsResetTask?.cancel()
+        settingsResetTask = nil
+        guard previous == .settings, current != .settings else { return }
+        settingsResetTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(700))
+            guard !Task.isCancelled, selectedTab != .settings, !LibraryBackupActivity.isBusy else { return }
+            settingsVisit += 1
         }
     }
 }

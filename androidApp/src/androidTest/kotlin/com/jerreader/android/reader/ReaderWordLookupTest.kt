@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.PointF
 import android.net.Uri
 import android.graphics.Rect
+import android.util.Log
 import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
@@ -63,12 +64,16 @@ class ReaderWordLookupTest {
 
         try {
             ActivityScenario.launch<ReaderActivity>(intent).use { scenario ->
+                Log.i("JR-A1", "step 0 launching")
                 val activity = waitForActivityAndNavigator(scenario)
+                Log.i("JR-A1", "step 1 navigator ready")
 
                 val englishPoint = elementCenter(activity, "english-word")
+                Log.i("JR-A1", "step 2 english point $englishPoint")
                 val english = withContext(Dispatchers.Main) {
                     activity.lookupAtForTesting(englishPoint)
                 }
+                Log.i("JR-A1", "step 3 english lookup returned ${english?.javaClass?.simpleName}")
                 assertTrue(english is WordLookupCardState.Success)
                 english as WordLookupCardState.Success
                 assertEquals("went", english.analysis.surfaceForm.lowercase())
@@ -81,9 +86,11 @@ class ReaderWordLookupTest {
                 )
 
                 val japanesePoint = elementCenter(activity, "japanese-word")
+                Log.i("JR-A1", "step 4 japanese point $japanesePoint")
                 val japanese = withContext(Dispatchers.Main) {
                     activity.lookupAtForTesting(japanesePoint)
                 }
+                Log.i("JR-A1", "step 5 japanese lookup returned ${japanese?.javaClass?.simpleName}")
                 assertTrue("Japanese lookup returned $japanese", japanese is WordLookupCardState.Success)
                 japanese as WordLookupCardState.Success
                 assertEquals("食べました", japanese.analysis.surfaceForm)
@@ -102,6 +109,7 @@ class ReaderWordLookupTest {
                 // okurigana of 昨日). Each case is (glyph index, fraction along
                 // it, the glyph across the edge the caret lands on), which must
                 // stay out of the word. を is a particle, not okurigana of 飯.
+                Log.i("JR-A1", "step 6 edge taps")
                 val englishEdge = glyphPoint(activity, "english-sentence", 2, 0.75)
                 assertEquals(
                     "A tap on the trailing quarter of She's e",
@@ -122,6 +130,7 @@ class ReaderWordLookupTest {
                 // however ICU splits it (食べ|ました, 食|べました). The
                 // outer halves of its first and last glyphs are left out: there
                 // the caret can land in the text node next to it.
+                Log.i("JR-A1", "step 7 inflected taps")
                 val inflected = "食べました"
                 for (index in inflected.indices) {
                     for (fraction in listOf(0.25, 0.75)) {
@@ -154,6 +163,7 @@ class ReaderWordLookupTest {
                     "雨|が|降り出した|降り出した|降り出した|降り出した|降り出した",
                     "そう|そう|です|です|ね",
                 ).flatMap { it.split('|') }
+                Log.i("JR-A1", "step 8 phrases")
                 val picked = mutableListOf<String>()
                 for ((index, glyph) in SHORT_TAP_PHRASES.withIndex()) {
                     if (glyph == '\u3000') continue
@@ -188,6 +198,7 @@ class ReaderWordLookupTest {
                     picked
                 )
 
+                Log.i("JR-A1", "step 9 segments done, long press fallback")
                 val longPressFallback = withContext(Dispatchers.Main) {
                     activity.analyzeSelectedTextForTesting(
                         text = "読みました",
@@ -557,6 +568,9 @@ class ReaderWordLookupTest {
             val outcome = withContext(Dispatchers.Main) { activity.longPressAimForTesting() }.second
             withContext(Dispatchers.Main) {
                 activity.closeSelectionMenuForTesting()
+                // 2.10.0: a long press opens the translation window and leaves it open; the next
+                // press must land on the page, not on a window that sits beside the last one.
+                activity.closeReaderWindow()
                 navigator(activity).evaluateJavascript("(() => { getSelection().removeAllRanges(); return true; })()")
             }
             waitFor {

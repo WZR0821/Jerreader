@@ -587,7 +587,8 @@ private fun WordSourceRow(
                         text = "回到原文",
                         onClick = onOpen,
                         modifier = Modifier.testTag("word-source-open-${source.id}"),
-                        minHeight = 34.dp
+                        minHeight = 34.dp,
+                        compact = true
                     )
                 }
             }

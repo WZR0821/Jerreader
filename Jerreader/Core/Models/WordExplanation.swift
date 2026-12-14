@@ -27,13 +27,18 @@ struct WordExplanation: Equatable, Sendable {
     let examples: [WordExample]
     let usageNote: String?
     let sentenceContext: String?
+    /// 2.10.0 (R3 batch 2): ECDICT's exam tags of an English word (四级, 考研, ...); `ExamTags.labels` makes the labels.
+    let examTags: [String]
+    /// 2.10.0 (R3 batch 2): the JMdict entry id of a Japanese word, which the JLPT list is keyed by.
+    let entryID: Int64?
 
     /// The same explanation with another original sentence.
     func withSentenceContext(_ context: String?) -> WordExplanation {
         WordExplanation(
             surfaceForm: surfaceForm, lemma: lemma, reading: reading, language: language,
             partOfSpeech: partOfSpeech, definitions: definitions, inflectionNote: inflectionNote,
-            examples: examples, usageNote: usageNote, sentenceContext: context
+            examples: examples, usageNote: usageNote, sentenceContext: context,
+            examTags: examTags, entryID: entryID
         )
     }
 
@@ -51,7 +56,9 @@ struct WordExplanation: Equatable, Sendable {
         inflectionNote: String? = nil,
         examples: [WordExample] = [],
         usageNote: String?,
-        sentenceContext: String?
+        sentenceContext: String?,
+        examTags: [String] = [],
+        entryID: Int64? = nil
     ) {
         self.surfaceForm = surfaceForm
         self.lemma = lemma
@@ -63,5 +70,7 @@ struct WordExplanation: Equatable, Sendable {
         self.examples = examples
         self.usageNote = usageNote
         self.sentenceContext = sentenceContext
+        self.examTags = examTags
+        self.entryID = entryID
     }
 }

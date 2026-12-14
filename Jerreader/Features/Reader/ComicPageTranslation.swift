@@ -200,8 +200,9 @@ enum ComicPageTranslationPolicy {
     /// read in, page numbers, sound effects, blocks the reader said are not
     /// text, blocks read only in part (they keep their original and are not
     /// wiped), and readings `MangaTextPolicy.isPlausiblePageText` does not
-    /// believe (as if nothing had been read there); a block the reader
-    /// corrected is always believed.
+    /// believe (as if nothing had been read there; 2.9.0: in a short balloon
+    /// one letter and marks are believed, `MangaReadBlock.isPlausiblePageText`);
+    /// a block the reader corrected is always believed.
     static func items(
         _ blocks: [ComicPageScanBlock],
         rightToLeft: Bool,
@@ -217,7 +218,7 @@ enum ComicPageTranslationPolicy {
             let corrected = correction(candidate.bounds, read.text)?.trimmingCharacters(in: .whitespacesAndNewlines)
             if let corrected, !corrected.isEmpty {
                 kept.append((index, candidate, read, corrected))
-            } else if MangaTextPolicy.isPlausiblePageText(read.text, languageTag: read.language.translationLanguage.rawValue) {
+            } else if read.isPlausiblePageText {
                 kept.append((index, candidate, read, read.text))
             }
         }
@@ -414,9 +415,12 @@ enum ComicPageTranslationRunner {
         let idle = provider.idleTimeout
         return try await withThrowingTaskGroup(of: MangaPageTranslationResult?.self) { group in
             group.addTask {
-                try await service.translatePage(input) { blocks in
-                    activity.touch()
-                    await onPartial(blocks)
+                // Counted under 整页翻译 (2.9.0); the task group's tasks carry it.
+                try await AIUsageContext.$feature.withValue(.pageTranslate) {
+                    try await service.translatePage(input) { blocks in
+                        activity.touch()
+                        await onPartial(blocks)
+                    }
                 }
             }
             group.addTask {
@@ -899,6 +903,10 @@ enum ComicPageTranslationUITest {
     static let keepsTranslationsArgument = "--jerreader-comic-ui-test-keeps-translations"
     /// What every box of the drawn page reads as.
     static let reading = "テストです"
+    /// 2.9.0 已是中文: every box reads as a simplified Chinese line instead,
+    /// in whichever language it is read.
+    static let chineseArgument = "--jerreader-comic-ui-test-chinese"
+    static let chineseReading = "说什么呢"
 
     static var isActive: Bool {
         ProcessInfo.processInfo.arguments.contains(argument)
@@ -923,7 +931,9 @@ enum ComicPageTranslationUITest {
         let readsVerticalText = true
 
         func transcript(of image: CGImage, language: MangaTextLanguage) async -> String? {
-            ComicPageTranslationUITest.reading
+            ProcessInfo.processInfo.arguments.contains(ComicPageTranslationUITest.chineseArgument)
+                ? ComicPageTranslationUITest.chineseReading
+                : ComicPageTranslationUITest.reading
         }
     }
 
@@ -933,7 +943,8 @@ enum ComicPageTranslationUITest {
     /// column of four). Written once; a later launch reuses the file, so the
     /// shelf finds the same book.
     static func fixtureURL(in directory: URL) throws -> URL {
-        let url = directory.appendingPathComponent("Jerreader 整页翻译测试.pdf", isDirectory: false)
+        let turns = ProcessInfo.processInfo.arguments.contains("--jerreader-comic-turn-test")
+        let url = directory.appendingPathComponent(turns ? "Jerreader 翻页测试.pdf" : "Jerreader 整页翻译测试.pdf", isDirectory: false)
         if FileManager.default.fileExists(atPath: url.path) { return url }
         var box = CGRect(x: 0, y: 0, width: 1_000, height: 1_400)
         guard let consumer = CGDataConsumer(url: url as CFURL),
@@ -960,6 +971,17 @@ enum ComicPageTranslationUITest {
             glyph(738, 140 + CGFloat(row) * 56)
         }
         context.endPDFPage()
+        if turns {
+            for shade: CGFloat in [0.83, 0.68] {
+                context.beginPDFPage(nil)
+                context.setFillColor(CGColor(gray: shade, alpha: 1))
+                context.fill(box)
+                context.setStrokeColor(CGColor(gray: 0, alpha: 1))
+                context.setLineWidth(8)
+                context.stroke(box.insetBy(dx: 80, dy: 90))
+                context.endPDFPage()
+            }
+        }
         context.closePDF()
         return url
     }

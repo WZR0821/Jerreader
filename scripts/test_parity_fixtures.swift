@@ -835,6 +835,24 @@ struct ParityFixtureTests {
         }
         print("checked \(review.cases.count) review cases")
 
+        struct ReaderCases: Decodable {
+            struct Score: Decodable { let ids, answers: [String]; let correct: [Bool]; let expected: [Int] }
+            struct Cloze: Decodable { let text, answer: String }
+            let cloze: [Cloze]
+            struct Parts: Decodable { let text: String; let pieces: [String]; let valid: Bool }
+            struct Turn: Decodable { let progress: Double; let cancelled, commit: Bool }
+            struct Seam: Decodable { let widths: [Int]; let overlap, expected: Int }
+            let score: [Score]; let parts: [Parts]; let turn: [Turn]; let seam: [Seam]
+        }
+        let cases = try load("reader_practice.json", as: ReaderCases.self)
+        for c in cases.cloze { expect(ReaderPracticeRules.missingWord(c.text), c.answer, "cloze") }
+        for c in cases.score {
+            let indices = ReaderPracticeRules.acceptedIndices(valid: Set(c.ids), answers: c.answers)
+            expect([indices.filter { c.correct[$0] }.count, c.ids.count], c.expected, "score")
+        }
+        for c in cases.parts { expect(ReaderPracticeRules.validOrder(c.text, pieces: c.pieces), c.valid, "parts") }
+        for c in cases.turn { expect(ReaderPracticeRules.commits(progress: c.progress, cancelled: c.cancelled), c.commit, "turn") }
+        for c in cases.seam { expect(ReaderPracticeRules.joinedWidth(c.widths[0], c.widths[1], overlap: c.overlap), c.expected, "seam") }
         let practice = try load("sentence_practice.json", as: SentencePracticeFixture.self)
         for testCase in practice.cases {
             let made = SentencePractice.make(source: testCase.source, answer: testCase.answer)

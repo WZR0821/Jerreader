@@ -1,0 +1,32 @@
+# 2.10.0 (R2 A6): a hand-written baseline profile. A generated one (a macrobenchmark
+# module run on an emulator) was not done in this batch; these rules name the code that
+# runs between a cold start and the first shelf frame so ART compiles it ahead of time
+# on install (profileinstaller, a dependency of Compose, does that for sideloaded APKs
+# too). Replace with a generated profile when the generation step exists.
+#
+# Process and shelf start: application, dependency graph, activity, view model.
+HSPLcom/jerreader/android/JerreaderApplication;->**(**)**
+HSPLcom/jerreader/android/AppGraph;->**(**)**
+HSPLcom/jerreader/android/MainActivity;->**(**)**
+HSPLcom/jerreader/android/LibraryViewModel**;->**(**)**
+HSPLcom/jerreader/android/data/**;->**(**)**
+HSPLcom/jerreader/android/settings/**;->**(**)**
+HSPLcom/jerreader/android/library/BookCoverCache;->**(**)**
+HSPLcom/jerreader/android/ui/**;->**(**)**
+# Theme, navigation, tab bar, shelf, glass: the shared UI the first frames compose.
+HSPLcom/jerreader/shared/ui/JerreaderTheme**;->**(**)**
+HSPLcom/jerreader/shared/ui/JerreaderDesignSystem**;->**(**)**
+HSPLcom/jerreader/shared/ui/JerreaderNavigation**;->**(**)**
+HSPLcom/jerreader/shared/ui/JerreaderGlass**;->**(**)**
+HSPLcom/jerreader/shared/ui/JerreaderPressIndication**;->**(**)**
+HSPLcom/jerreader/shared/ui/JerreaderOverscroll**;->**(**)**
+HSPLcom/jerreader/shared/ui/JerreaderLibraryApp**;->**(**)**
+HSPLcom/jerreader/shared/ui/LibraryComponents**;->**(**)**
+HSPLcom/jerreader/shared/ui/JerreaderIcons**;->**(**)**
+HSPLcom/jerreader/shared/ui/JerreaderComponents**;->**(**)**
+HSPLcom/jerreader/shared/library/**;->**(**)**
+Lcom/jerreader/android/MainActivity;
+Lcom/jerreader/android/JerreaderApplication;
+Lcom/jerreader/android/AppGraph;
+Lcom/jerreader/shared/ui/**;
+Lcom/jerreader/shared/library/**;

@@ -25,7 +25,10 @@ object TranslationCardHeaderMetrics {
     /** The header's height, as the old header's. */
     val height: Dp = 44.dp
 
-    /** Between each button's target and the card's edge. */
+    /**
+     * Between each button's target and the card's edge on the right, and on
+     * the left of the narrow header's 更多.
+     */
     val horizontalPadding: Dp = 2.dp
 
     /** One button's touch target. */
@@ -33,6 +36,12 @@ object TranslationCardHeaderMetrics {
 
     /** The tinted circle drawn in that target. */
     val buttonCircle: Dp = 28.dp
+
+    /**
+     * 2.10.0: 关闭's circle is 30, in the same 44 target (iOS
+     * `ReaderCardIconButtonStyle(circle: 30)`); 更多 and 原文 keep 28.
+     */
+    val closeCircle: Dp = 30.dp
 
     /** The ellipsis or the cross in the circle. */
     val buttonGlyph: Dp = 15.dp
@@ -51,6 +60,18 @@ object TranslationCardHeaderMetrics {
 
     /** Each side of the capsule, around 原文 and its ⌄. */
     val sourceTogglePadding: Dp = 9.dp
+
+    /**
+     * 2.9.0: the 原文 capsule's left edge is this far from the card's edge,
+     * as the 关闭 circle's right edge is on the right (2 + (44 − 28) / 2). The
+     * target still starts at the card's edge; the first [sourceToggleLeadingSpace]
+     * of it is room around the capsule. Before 2.9.0 the capsule's edge was at
+     * [horizontalPadding]. iOS `ReaderCardHeaderMetrics.sourceToggleVisualInset`.
+     */
+    val sourceToggleVisualInset: Dp = 10.dp
+
+    /** The part of [sourceToggleVisualInset] that is target without being capsule or the header's own 2. */
+    val sourceToggleLeadingSpace: Dp = sourceToggleVisualInset - horizontalPadding
 
     /**
      * The widest that target gets: 原文 (12sp semibold, at most
@@ -106,12 +127,13 @@ object TranslationCardHeaderMetrics {
     /**
      * Whether the centred grabber clears the wide header's pieces with [gap]
      * to spare: 原文 ([toggleWidth] wide, at most [sourceToggleMaxWidth]) on
-     * the left, and 更多 and 关闭, two 44 targets, on the right.
+     * the left (its left edge at [sourceToggleVisualInset]), and 更多 and 关闭,
+     * two 44 targets, on the right.
      */
     fun grabberClearsSourceToggle(cardWidth: Dp, gap: Dp = 0.dp, toggleWidth: Dp = sourceToggleMaxWidth): Boolean {
         val grabberLeft = cardWidth / 2 - grabberWidth / 2
         val grabberRight = cardWidth / 2 + grabberWidth / 2
-        val toggleRight = horizontalPadding + toggleWidth
+        val toggleRight = sourceToggleVisualInset + toggleWidth
         val buttonsLeft = cardWidth - horizontalPadding - buttonHitSize * 2
         return toggleRight + gap <= grabberLeft && grabberRight + gap <= buttonsLeft
     }
@@ -122,7 +144,13 @@ object TranslationCardHeaderMetrics {
      * buttons with room to spare. Narrower — the side card beside a vertical
      * column, 144 to 220 — 原文 is first in 更多 instead, 更多 takes its place
      * on the left, and 修订 types in a dialog. iOS
-     * `ReaderTranslationOverlay.sourceToggleLeastCardWidth` is the same.
+     * `ReaderCardHeaderMetrics.sourceToggleLeastCardWidth` is the same.
+     *
+     * 2.9.0 re-checked 256 for the capsule moving 8 right: it now ends at
+     * 10 + 60 = 70, and at 256 the grabber (110 to 146) is 40 clear of it; the
+     * buttons begin at 256 − 2 − 88 = 166, 20 clear of the grabber. That
+     * right-hand gap decides the width (the left needs only 176 + 2 × gap, the
+     * right 216 + 2 × gap) and did not change, so 256 stays, as on iOS.
      */
     val sourceToggleLeastCardWidth: Dp = 256.dp
 

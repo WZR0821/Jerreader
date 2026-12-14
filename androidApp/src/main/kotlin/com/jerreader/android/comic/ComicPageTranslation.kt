@@ -142,13 +142,52 @@ object ComicPageTranslationPolicy {
         block: MangaReadBlock?,
         isFurniture: Boolean,
         corrected: String?,
-        isPlausible: (String, LanguageCode?) -> Boolean = MangaTextPolicy::isPlausiblePageText
+        isPlausible: ((String, LanguageCode?) -> Boolean)? = null
     ): Boolean {
         if (block == null || isFurniture || block.isSoundEffect) return false
         if (!corrected.isNullOrBlank()) return true
         if (block.text.isBlank() || block.isPartial) return false
-        return isPlausible(block.text, block.language.translationLanguage)
+        // 2.9.0: by default the block's own judgement (its language; in a
+        // short balloon one letter and marks are believed too).
+        return if (isPlausible == null) block.isPlausiblePageText else isPlausible(block.text, block.language.translationLanguage)
     }
+
+    /** What a card or the page says of a block already in the target language when that is Chinese (2.9.0, the same four words on iOS). */
+    const val ALREADY_CHINESE = "已是中文"
+
+    /**
+     * Whether a block is already Chinese for a translation into [target]
+     * (2.9.0): the language it was judged in ([MangaReadBlock.resolvedLanguage],
+     * whether the book says so or its own script did) and the target are both
+     * simplified Chinese. Its card shows the reading as it is, marked
+     * [ALREADY_CHINESE], and no request is made.
+     */
+    fun isAlreadyChinese(language: LanguageCode, target: LanguageCode): Boolean =
+        language == LanguageCode.CHINESE_SIMPLIFIED && target == LanguageCode.CHINESE_SIMPLIFIED
+
+    /** [isAlreadyChinese] for the language a block was judged in. */
+    fun isAlreadyChinese(language: MangaTextLanguage, target: LanguageCode): Boolean =
+        isAlreadyChinese(language.translationLanguage, target)
+
+    /**
+     * Whether a block's text is already in the language the page is
+     * translated into: it is neither sent nor erased nor drawn over, and the
+     * picture keeps it as it is (2.9.0; 已是中文 when that is Chinese).
+     */
+    fun isAlreadyInTarget(language: LanguageCode, target: LanguageCode): Boolean = language == target
+
+    /**
+     * Whether 整页翻译 takes the erasing masks of a block: it is a
+     * [isCandidate] and its text is not already in [target] (2.9.0). Without
+     * the masks the block is never wiped or re-set.
+     */
+    fun wantsErase(
+        block: MangaReadBlock?,
+        isFurniture: Boolean,
+        corrected: String?,
+        language: LanguageCode,
+        target: LanguageCode?
+    ): Boolean = isCandidate(block, isFurniture, corrected) && (target == null || !isAlreadyInTarget(language, target))
 
     /**
      * The blocks of [scan] to translate, in reading order and numbered from
@@ -162,7 +201,7 @@ object ComicPageTranslationPolicy {
         isNotText: (ComicUnitRect) -> Boolean,
         correction: (bounds: ComicUnitRect, recognized: String) -> String?,
         languageOf: (block: MangaReadBlock, text: String) -> LanguageCode = { block, _ -> block.language.translationLanguage },
-        isPlausible: (String, LanguageCode?) -> Boolean = MangaTextPolicy::isPlausiblePageText
+        isPlausible: ((String, LanguageCode?) -> Boolean)? = null
     ): List<ComicPageTranslationItem> {
         val kept = ArrayList<Triple<Int, ComicPageScanBlock, String?>>()
         scan.blocks.forEachIndexed { index, candidate ->

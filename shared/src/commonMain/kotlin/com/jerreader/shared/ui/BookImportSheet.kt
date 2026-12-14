@@ -31,12 +31,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.jerreader.shared.library.ImportFileCheck
 import com.jerreader.shared.library.LibraryImportChoice
 import com.jerreader.shared.library.LibraryImportRequest
 import com.jerreader.shared.library.LibraryShelfKind
@@ -66,30 +71,70 @@ val LibraryImportChoice.icon: JerreaderIcon
         LibraryImportChoice.SCREENSHOTS -> JerreaderIcon.PHOTO
     }
 
+/**
+ * The line under the format buttons (2.10.0 R2, R1-导入-2). The system picker on Android no longer hides
+ * other files (it lists everything that might be the format, plain binary data included), so it no longer
+ * says they are greyed out; what is picked is checked and refused with a reason. iOS shows the same line.
+ */
+const val IMPORT_PICKER_NOTE = "选到不支持的文件时会提示，不会导入。"
+
 /** The note under the transfer methods for 截图／图片 (2.6.0); iOS shows the same. */
 const val SCREENSHOT_IMPORT_FOOTNOTE =
     "截图会按截图时间排好，自动裁掉状态栏、工具栏和黑边，跳过完全相同的图，黑屏的图（可能是禁止截图的 App）默认不收。确认后才生成漫画，之后还可以继续加到同一本。"
 
 /**
- * The MIME types handed to the system document picker for [this] format on
- * [shelf] (2.5.0). Android's picker, like the iOS one, cannot hide other
- * files: it greys out everything whose type is not listed. Providers often
- * report AZW3 and MOBI as plain binary data and CBZ as a ZIP, so those are
- * let through too and the file's name decides afterwards
- * ([LibraryShelfPolicy.accepts]).
+ * 拍照扫描 (2.10.0 R5): the format button beside 截图／图片, and what it offers. It is not a file format, so it is not a
+ * [LibraryImportChoice]; the sheet keeps it as its own selection. iOS shows the same button, cards and note.
  */
+const val PHOTO_SCAN_CHOICE_ID = "photoScan"
+const val PHOTO_SCAN_CHOICE_TITLE = "拍照扫描"
+
+/** The note under the transfer methods for 拍照扫描; the words are iOS's (it also says what the cloud看图辅助 sends). */
+const val PHOTO_SCAN_IMPORT_FOOTNOTE =
+    "照片在本机处理，生成漫画后即删。打开“云端看图辅助”后，自动找边拿不准的照片才会发缩小图给你配置的看图模型。"
+
+/** The two ways to bring photos in: the system camera (hidden without a camera) and the album. */
+class PhotoScanImportActions(
+    val canTakePhoto: Boolean,
+    val onTakePhoto: () -> Unit,
+    val onChooseFromAlbum: () -> Unit
+)
+
+/** Plain binary data: what many providers report for a book whose type they do not know. */
+const val IMPORT_MIME_BINARY = "application/octet-stream"
+const val IMPORT_MIME_ZIP = "application/zip"
+const val IMPORT_MIME_ZIP_WINDOWS = "application/x-zip-compressed"
+
+/**
+ * The MIME types handed to the system document picker for [this] format on
+ * [shelf]. Android's picker, like the iOS one, cannot hide other files: it
+ * greys out everything whose type is not listed, and providers often report
+ * a book as plain binary data, or EPUB, DOCX and CBZ (which are ZIP files) as
+ * a ZIP. So every format lists its own types and [IMPORT_MIME_BINARY]; the
+ * ZIP formats add the two ZIP types (2.10.0 §2.5). What is picked is then
+ * checked by its name and its first bytes ([ImportFileCheck]).
+ */
+fun LibraryImportChoice.preciseTypes(shelf: LibraryShelfKind): List<String> =
+    mimeTypes(shelf).filterNot { it == IMPORT_MIME_BINARY || it == IMPORT_MIME_ZIP || it == IMPORT_MIME_ZIP_WINDOWS }
+
 fun LibraryImportChoice.mimeTypes(shelf: LibraryShelfKind): List<String> = when (this) {
     LibraryImportChoice.ALL -> LibraryShelfPolicy.importChoices(shelf)
         .filter { it.isInAll }
         .flatMap { it.mimeTypes(shelf) }
         .distinct()
-    LibraryImportChoice.EPUB -> listOf("application/epub+zip")
-    LibraryImportChoice.PDF -> listOf("application/pdf")
-    LibraryImportChoice.WORD -> listOf("application/vnd.openxmlformats-officedocument.wordprocessingml.document")
-    LibraryImportChoice.TXT -> listOf("text/plain")
-    LibraryImportChoice.AZW3 -> listOf("application/vnd.amazon.mobi8-ebook", "application/octet-stream")
-    LibraryImportChoice.MOBI -> listOf("application/x-mobipocket-ebook", "application/octet-stream")
-    LibraryImportChoice.CBZ -> listOf("application/vnd.comicbook+zip", "application/x-cbz", "application/zip")
+    LibraryImportChoice.EPUB -> listOf("application/epub+zip", IMPORT_MIME_BINARY, IMPORT_MIME_ZIP, IMPORT_MIME_ZIP_WINDOWS)
+    LibraryImportChoice.PDF -> listOf("application/pdf", IMPORT_MIME_BINARY)
+    LibraryImportChoice.WORD -> listOf(
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        IMPORT_MIME_BINARY, IMPORT_MIME_ZIP, IMPORT_MIME_ZIP_WINDOWS
+    )
+    LibraryImportChoice.TXT -> listOf("text/plain", IMPORT_MIME_BINARY)
+    LibraryImportChoice.AZW3 -> listOf("application/vnd.amazon.mobi8-ebook", IMPORT_MIME_BINARY)
+    LibraryImportChoice.MOBI -> listOf("application/x-mobipocket-ebook", IMPORT_MIME_BINARY)
+    LibraryImportChoice.CBZ -> listOf(
+        "application/vnd.comicbook+zip", "application/x-cbz",
+        IMPORT_MIME_ZIP, IMPORT_MIME_ZIP_WINDOWS, IMPORT_MIME_BINARY
+    )
     LibraryImportChoice.SCREENSHOTS -> listOf("image/*")
 }
 
@@ -131,32 +176,39 @@ fun BookImportOptionsSheet(
      * 截图／图片 (2.6.0): the system photo picker, several pictures at once.
      * Null hides that card (Files is still offered).
      */
-    onChoosePhotos: ((LibraryImportRequest) -> Unit)? = null
+    onChoosePhotos: ((LibraryImportRequest) -> Unit)? = null,
+    /**
+     * 从文件夹里找 (2.10.0 §2.5): the app lists the chosen folder's files of
+     * the chosen format, so only those can be picked. Null hides the card.
+     */
+    onChooseFolder: ((LibraryImportRequest) -> Unit)? = null,
+    /** 拍照扫描 (2.10.0 R5), on 漫画 only; null hides the button. */
+    photoScan: PhotoScanImportActions? = null,
+    /**
+     * 2.10.0 R2 (R1-导入-1): why the file just picked cannot be imported, said under the formats
+     * while this page stays open; null for none. [onClearImportProblem] is told when another format is chosen.
+     */
+    importProblem: String? = null,
+    onClearImportProblem: () -> Unit = {}
 ) {
     val colors = LocalJerreaderColors.current
     val choices = LibraryShelfPolicy.importChoices(shelf)
     var selectedId by rememberSaveable(shelf) { mutableStateOf(LibraryImportChoice.ALL.id) }
+    var directory by rememberSaveable(shelf) { mutableStateOf(false) }
     val selected = LibraryImportChoice.fromId(selectedId)?.takeIf { it in choices } ?: LibraryImportChoice.ALL
+    val photoScanOffered = photoScan != null && shelf == LibraryShelfKind.COMICS
+    val isPhotoScan = photoScanOffered && selectedId == PHOTO_SCAN_CHOICE_ID
     // iOS presents this sheet at the large detent with a visible grabber: the
     // format grid comes first, and at half height it pushed the "选择文档"
     // card below the fold. Skip the half-expanded state here as well.
-    val sheetTop = pageSheetTop()
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        shape = PageSheetShape,
-        // The grabber is drawn over the bar, as iOS does, instead of above it.
-        dragHandle = null,
-        containerColor = colors.canvas
+    JerreaderSheetDialog(
+        title = shelf.importTitle,
+        onDismiss = onDismiss,
+        allowMedium = false,
+        actionLabel = null,
+        leadingLabel = "取消"
     ) {
-        Column(Modifier.pageSheetHeight(sheetTop)) {
-            Box(Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
-                PageSheetGrabber()
-                TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp)) {
-                    Text("取消", style = MaterialTheme.typography.bodyLarge)
-                }
-                Text(shelf.importTitle, modifier = Modifier.align(Alignment.Center), style = MaterialTheme.typography.titleMedium)
-            }
+        run {
             Column(
                 Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())
                     .padding(start = 20.dp, end = 20.dp, top = 6.3.dp, bottom = 28.dp),
@@ -169,9 +221,9 @@ fun BookImportOptionsSheet(
                     )
                     Text(
                         if (shelf == LibraryShelfKind.BOOKS) {
-                            "所有方式都只会将书籍复制或转换到Jerreader的本地空间，不会自动上传。"
+                            "所有方式都只会将书籍复制或转换到 Jerreader 的本地空间，不会自动上传。"
                         } else {
-                            "所有方式都只会将漫画复制或转换到Jerreader的本地空间，不会自动上传。"
+                            "所有方式都只会将漫画复制或转换到 Jerreader 的本地空间，不会自动上传。"
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.secondaryText
@@ -180,17 +232,47 @@ fun BookImportOptionsSheet(
 
                 ImportPaperCard {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (onChooseFolder != null) Row {
+                        TextButton(onClick = { directory = false }) { Text(if (!directory) "✓ 系统文件" else "系统文件") }
+                        TextButton(onClick = { directory = true }) { Text(if (directory) "✓ 只看指定格式" else "只看指定格式") }
+                    }
                         Text("先选择文件格式", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "系统文件选择器里，其他格式的文件会变灰、不能选。",
+                            IMPORT_PICKER_NOTE,
                             style = MaterialTheme.typography.labelMedium,
                             color = colors.secondaryText
                         )
-                        choices.chunked(3).forEach { row ->
+                        // 拍照扫描 goes last, beside 截图／图片.
+                        val cells = buildList<LibraryImportChoice?> {
+                            addAll(choices)
+                            if (photoScanOffered) add(null)
+                        }
+                        cells.chunked(3).forEach { row ->
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 row.forEach { format ->
-                                    FormatButton(format, shelf, format == selected, Modifier.weight(1f)) {
-                                        selectedId = format.id
+                                    if (format == null) {
+                                        FormatCell(
+                                            title = PHOTO_SCAN_CHOICE_TITLE,
+                                            icon = JerreaderIcon.PHOTO_FILLED,
+                                            description = "只选 $PHOTO_SCAN_CHOICE_TITLE",
+                                            isSelected = isPhotoScan,
+                                            modifier = Modifier.weight(1f).testTag("import.photoScan"),
+                                            // 2.10.0 (A2): iOS draws `camera` here.
+                                            glyph = { tint, mod -> JerreaderCameraGlyph(tint, mod) }
+                                        ) {
+                                            selectedId = PHOTO_SCAN_CHOICE_ID
+                                            if (importProblem != null) onClearImportProblem()
+                                        }
+                                    } else {
+                                        FormatButton(format, shelf, format == selected && !isPhotoScan, Modifier.weight(1f)) {
+                                            selectedId = format.id
+                                            onClearImportProblem()
+                                            if (!isImporting && format != LibraryImportChoice.ALL && format != LibraryImportChoice.SCREENSHOTS) {
+                                                val request = LibraryImportRequest(shelf, format)
+                                                if (directory && onChooseFolder != null) onChooseFolder(request)
+                                                else onChooseFile(format.preciseTypes(shelf), request)
+                                            }
+                                        }
                                     }
                                 }
                                 repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
@@ -199,12 +281,49 @@ fun BookImportOptionsSheet(
                     }
                 }
 
-                if (selected == LibraryImportChoice.SCREENSHOTS) {
+                if (importProblem != null) {
+                    // A pick that cannot be imported: said here, on the page that stays open for another.
+                    Text(
+                        importProblem,
+                        modifier = Modifier.fillMaxWidth().testTag("import-pick-problem")
+                            .semantics { liveRegion = LiveRegionMode.Polite },
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+
+                if (isPhotoScan && photoScan != null) {
+                    // 拍照扫描 (2.10.0 R5): the camera and the album; what comes back is checked on 校对照片.
+                    if (photoScan.canTakePhoto) {
+                        TransferMethodCard(
+                            title = "拍照",
+                            description = "用系统相机一张张拍书页，拍完回到校对页，可以继续拍。",
+                            icon = JerreaderIcon.PHOTO_FILLED,
+                            // iOS draws `camera` and `photo.on.rectangle` through its SF fallback, which takes no
+                            // accent: both are black (the text colour) there.
+                            glyph = { _, mod -> JerreaderCameraGlyph(MaterialTheme.colorScheme.onSurface, mod) },
+                            showsDisclosure = true,
+                            enabled = !isImporting,
+                            tag = "photoScan.source.camera",
+                            onClick = photoScan.onTakePhoto
+                        )
+                    }
+                    TransferMethodCard(
+                        title = "从相册选择",
+                        description = "一次选最多 100 张书页照片，自动找出页面并矫正。不需要相册权限，不会改动原照片。",
+                        icon = JerreaderIcon.PHOTO,
+                        iconTint = MaterialTheme.colorScheme.onSurface,
+                        showsDisclosure = true,
+                        enabled = !isImporting,
+                        tag = "photoScan.source.library",
+                        onClick = photoScan.onChooseFromAlbum
+                    )
+                } else if (selected == LibraryImportChoice.SCREENSHOTS) {
                     // 截图成册 (2.6.0): several pictures, from the photos or Files.
                     if (onChoosePhotos != null) {
                         TransferMethodCard(
                             title = "从相册选择截图",
-                            description = "用系统照片选择器一次选多张，不需要相册权限。Jerreader只读取所选图片，不会改动原图。",
+                            description = "用系统照片选择器一次选多张，不需要相册权限。Jerreader 只读取所选图片，不会改动原图。",
                             icon = JerreaderIcon.PHOTO_FILLED,
                             showsDisclosure = true,
                             enabled = !isImporting,
@@ -213,7 +332,7 @@ fun BookImportOptionsSheet(
                     }
                     TransferMethodCard(
                         title = "从文件选择图片",
-                        description = "从系统“文件”、下载目录或云盘里一次选多张 PNG、JPEG 等图片。",
+                        description = "从“文件”、下载目录或云盘里一次选多张 PNG、JPEG 等图片。",
                         icon = JerreaderIcon.FOLDER,
                         showsDisclosure = true,
                         enabled = !isImporting,
@@ -222,27 +341,46 @@ fun BookImportOptionsSheet(
                 } else {
                     TransferMethodCard(
                         title = "选择${selected.filePickerTitle(shelf)}",
-                        description = "从系统“文件”、下载目录、云盘或外接存储中选择。Jerreader只读取并复制一份到本地，不会改动或写回原文件；当前只能选${selected.filePickerDescription(shelf)}，其他格式会变灰。",
+                        description = "从“文件”、云盘、下载目录或外接存储中选择。系统会交给 Jerreader 一个只读副本，不会直接打开或写回原文件；当前支持 ${selected.filePickerDescription(shelf)}；$IMPORT_PICKER_NOTE",
                         icon = JerreaderIcon.FOLDER,
                         showsDisclosure = true,
                         enabled = !isImporting,
-                        onClick = { onChooseFile(selected.mimeTypes(shelf), LibraryImportRequest(shelf, selected)) }
+                        onClick = { onChooseFile(selected.preciseTypes(shelf), LibraryImportRequest(shelf, selected)) }
                     )
                     TransferMethodCard(
+                        title = "兼容模式", description = "包含类型未知的文件，导入前仍会检查文件名和内容。",
+                        icon = JerreaderIcon.FOLDER, showsDisclosure = true, enabled = !isImporting,
+                        onClick = { onChooseFile(listOf("*/*"), LibraryImportRequest(shelf, selected)) }
+                    )
+                    if (onChooseFolder != null) {
+                        TransferMethodCard(
+                            title = "从文件夹里找",
+                            description = "选一个文件夹（授权一次，之后直接用），Jerreader 列出里面的 ${selected.filePickerDescription(shelf)}，包括子文件夹，新的在前，点哪个导入哪个。只读取，不会改动原文件。",
+                            icon = JerreaderIcon.FOLDER,
+                            showsDisclosure = true,
+                            enabled = !isImporting,
+                            onClick = { onChooseFolder(LibraryImportRequest(shelf, selected)) }
+                        )
+                    }
+                    TransferMethodCard(
                         title = "其他 App 与分享",
-                        description = "在微信、浏览器、邮件或文件管理器收到支持的文档后，选择“用其他应用打开”或“分享”，再选Jerreader即可导入。",
+                        description = "在微信、浏览器、邮件或文件管理器收到支持的文档后，选择“用其他应用打开”或“分享”，再选 Jerreader 即可导入。",
                         icon = JerreaderIcon.DOWNLOAD
                     )
                     TransferMethodCard(
                         title = "电脑文件共享",
-                        description = "用 USB 数据线连接电脑并选择“文件传输”，把文档复制到手机存储，然后在上方从系统“文件”里选择它。",
+                        description = "用 USB 数据线连接电脑并选择“文件传输”，把文档复制到手机存储，然后在上方从“文件”里选择它。",
                         icon = JerreaderIcon.EXTERNAL_DRIVE
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     JerreaderGlyph(JerreaderIcon.INFO, colors.secondaryText, Modifier.padding(top = 1.dp).size(13.dp))
                     Text(
-                        if (selected == LibraryImportChoice.SCREENSHOTS) SCREENSHOT_IMPORT_FOOTNOTE else libraryImportFootnote(shelf),
+                        when {
+                            isPhotoScan -> PHOTO_SCAN_IMPORT_FOOTNOTE
+                            selected == LibraryImportChoice.SCREENSHOTS -> SCREENSHOT_IMPORT_FOOTNOTE
+                            else -> libraryImportFootnote(shelf)
+                        },
                         style = MaterialTheme.typography.labelMedium,
                         color = colors.secondaryText
                     )
@@ -260,21 +398,33 @@ private fun FormatButton(
     modifier: Modifier,
     onClick: () -> Unit
 ) {
+    FormatCell(format.title, format.icon, "只选 ${format.accessibilityTitle(shelf)}", isSelected, modifier, onClick = onClick)
+}
+
+@Composable
+private fun FormatCell(
+    title: String,
+    icon: JerreaderIcon,
+    description: String,
+    isSelected: Boolean,
+    modifier: Modifier,
+    glyph: (@Composable (Color, Modifier) -> Unit)? = null,
+    onClick: () -> Unit
+) {
     val colors = LocalJerreaderColors.current
     val tint = if (isSelected) colors.onAccent else colors.accent
     Column(
-        modifier.height(66.dp).clip(RoundedCornerShape(13.dp))
+        modifier.jerreaderCardClickable(onClick = onClick).height(66.dp).clip(RoundedCornerShape(13.dp))
             .background(if (isSelected) colors.accent else colors.accentFill)
-            .clickable(role = Role.Button, onClick = onClick)
             .semantics {
-                contentDescription = "只选 ${format.accessibilityTitle(shelf)}"
+                contentDescription = description
                 selected = isSelected
             },
         verticalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        JerreaderGlyph(format.icon, tint, Modifier.size(20.dp))
-        Text(format.title, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = tint)
+        if (glyph != null) glyph(tint, Modifier.size(20.dp)) else JerreaderGlyph(icon, tint, Modifier.size(20.dp))
+        Text(title, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = tint)
     }
 }
 
@@ -296,21 +446,30 @@ private fun TransferMethodCard(
     icon: JerreaderIcon,
     showsDisclosure: Boolean = false,
     enabled: Boolean = true,
-    onClick: (() -> Unit)? = null
+    tag: String? = null,
+    onClick: (() -> Unit)? = null,
+    /** Replaces [icon]'s glyph (a picture the shared set lacks); gets the icon box's tint. */
+    glyph: (@Composable (Color, Modifier) -> Unit)? = null,
+    /** The glyph's colour when it is not the accent. */
+    iconTint: Color? = null
 ) {
     val colors = LocalJerreaderColors.current
     val shape = RoundedCornerShape(16.dp)
     Row(
-        Modifier.fillMaxWidth().alpha(if (enabled) 1f else .45f).clip(shape).background(colors.paper)
+        Modifier.fillMaxWidth().then(if (tag != null) Modifier.testTag(tag) else Modifier)
+            .then(if (onClick != null) Modifier.jerreaderCardClickable(enabled = enabled, onClick = onClick) else Modifier)
+            .alpha(if (enabled) 1f else .45f).clip(shape).background(colors.paper)
             .border(0.75.dp, colors.line, shape)
-            .then(if (onClick != null) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick) else Modifier)
             .padding(16.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Box(
             Modifier.size(44.dp).background(colors.accentFill, RoundedCornerShape(13.dp)),
             contentAlignment = Alignment.Center
-        ) { JerreaderGlyph(icon, colors.accent, Modifier.size(22.dp)) }
+        ) {
+            val glyphTint = iconTint ?: colors.accent
+            if (glyph != null) glyph(glyphTint, Modifier.size(22.dp)) else JerreaderGlyph(icon, glyphTint, Modifier.size(22.dp))
+        }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
             Text(description, style = MaterialTheme.typography.bodyMedium, color = colors.secondaryText)

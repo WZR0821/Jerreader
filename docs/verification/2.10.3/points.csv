@@ -1,0 +1,27 @@
+﻿书号,页,点序,iOS 状态,iOS 命中关键词,iOS 毫秒,Android 状态,Android 命中关键词,Android 毫秒
+0,3,1,found,0,1396,found,0,6075
+0,3,2,found,1,1399,found,1,2090
+0,3,3,found,1,501,found,1,2157
+0,3,4,found,1,1288,found,1,2402
+0,3,5,found,1,1239,found,1,1877
+0,4,1,found,1,569,found,1,3160
+0,4,2,found,1,1354,found,1,2782
+0,4,3,found,1,1380,found,1,2031
+0,4,4,found,1,571,found,1,1810
+1,4,1,found,1,2483,found,1,3492
+1,4,2,found,1,834,found,1,1849
+1,4,3,found,1,2351,found,1,2054
+1,4,4,found,0,601,found,1,2545
+1,4,5,found,1,1917,found,1,2001
+1,4,6,found,1,1587,found,1,1970
+1,4,7,found,1,2868,found,1,2048
+2,3,1,found,1,1563,found,1,3856
+2,3,2,found,1,1240,found,1,2331
+2,3,3,found,1,1702,found,1,2008
+2,3,4,found,1,1400,found,1,1988
+2,3,5,found,1,1689,found,1,1921
+2,3,6,found,1,1707,found,1,1976
+2,3,7,found,1,1428,found,1,1918
+2,5,1,found,1,1806,found,1,4011
+2,5,2,found,0,1152,unreadable,0,10474
+2,5,3,found,0,3747,unreadable,0,7587

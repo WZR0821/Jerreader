@@ -157,7 +157,9 @@ data class MangaPageTranslationOutcome(
 data class MangaPageBatchAnswer(
     val text: String,
     /** The answer stopped before its end (a length limit, a dropped stream) after some text had arrived. */
-    val cutShort: Boolean = false
+    val cutShort: Boolean = false,
+    /** What the request cost, when the provider said (2.9.0); the request itself is counted where it is sent. */
+    val usage: AIUsage? = null
 )
 
 /** Failures of a page translation that are not the service's own. */

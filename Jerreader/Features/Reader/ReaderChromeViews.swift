@@ -733,3 +733,65 @@ struct ReaderStepperButtonStyle: ButtonStyle {
             )
     }
 }
+
+// MARK: - Title button (2.9.0)
+
+/// The reader's title block is the button for 阅读导航 (it replaced the 目录
+/// button of the right capsule). Its accessibility name is the old button's.
+enum ReaderTitleButtonAccessibility {
+    static let identifier = "reader-title-button"
+
+    static func label(isComic: Bool) -> String {
+        isComic ? "书签列表" : "目录与阅读导航"
+    }
+
+    /// The book and, when there is one, the chapter: "书名，章节".
+    static func value(bookTitle: String, chapterTitle: String) -> String {
+        let book = bookTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let chapter = chapterTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        if chapter.isEmpty || chapter == book { return book }
+        if book.isEmpty { return chapter }
+        return "\(book)，\(chapter)"
+    }
+}
+
+/// 阅读导航 zooms out of the title button on iOS 26
+/// (`matchedTransitionSource` + `navigationTransition(.zoom)`). It is not
+/// verified against the half-height sheet: if the sheet misbehaves or the
+/// UI tests turn unstable, set `isEnabled` to false and the sheet opens as
+/// before (docs/SPEC_2.9.0.md section 1).
+enum ReaderNavigationTransition {
+    static let isEnabled = true
+
+    static var isActive: Bool { isEnabled && JerreaderGlass.isActive }
+}
+
+extension View {
+    /// Marks this view as the place 阅读导航 grows from.
+    @ViewBuilder
+    func readerNavigationTransitionSource(id: String, in namespace: Namespace.ID) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *), ReaderNavigationTransition.isActive {
+            matchedTransitionSource(id: id, in: namespace)
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
+
+    /// The sheet's side of the zoom started by `readerNavigationTransitionSource`.
+    @ViewBuilder
+    func readerNavigationZoomTransition(id: String, in namespace: Namespace.ID) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *), ReaderNavigationTransition.isActive {
+            navigationTransition(.zoom(sourceID: id, in: namespace))
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
+}

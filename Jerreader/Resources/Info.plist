@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>JerreaderBuildStamp</key>
+	<string>$(JERREADER_BUILD_STAMP)</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
@@ -45,6 +47,8 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.education</string>
+	<key>NSCameraUsageDescription</key>
+	<string>拍照导入漫画时使用相机。</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>Copyright © 2026 Jerry Wong. All rights reserved.</string>
 	<key>LSRequiresIPhoneOS</key>

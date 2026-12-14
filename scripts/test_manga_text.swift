@@ -64,6 +64,10 @@ private struct MangaFixture: Decodable {
         let pageBlockBounds: [[Int]]?
         /// 2.6.0: `MangaTextLocator.marginFurniture` of those blocks.
         let pageMargin: [Bool]?
+        /// 2.9.0: `MangaTextLocator.isShortBalloon` of those blocks.
+        let pageShortBalloon: [Bool]?
+        /// 2.9.0: the glyph size of each of those blocks.
+        let pageGlyphSizes: [Double]?
     }
     struct TidyCase: Decodable { let language: String; let input: String; let output: String }
     struct PlausibleCase: Decodable { let language: String; let freeText: Bool; let text: String; let expected: Bool }
@@ -83,6 +87,15 @@ private struct MangaFixture: Decodable {
     struct ContextRepairCase: Decodable { let language: String; let vertical: Bool; let text: String; let expected: String }
     /// 2.6.0: the size a page is analysed at (`MangaTextRules.analysisSize`, long side 2200).
     struct AnalysisSizeCase: Decodable { let width: Int; let height: Int; let expected: [Int] }
+    /// 2.9.0: `isPlausiblePageText` in a short balloon or not.
+    struct ShortPageTextCase: Decodable { let text: String; let language: String?; let shortBalloon: Bool; let expected: Bool }
+    /// 2.9.0: `MangaTextPolicy.scriptLanguage` (nil as null).
+    struct ScriptCase: Decodable { let text: String; let expected: String? }
+    struct FlagCase: Decodable { let text: String; let expected: Bool }
+    /// 2.9.0: `MangaTextPolicy.simplifiedOnlyHanziText`, character for character.
+    struct SimplifiedTable: Decodable { let count: Int; let characters: String }
+    /// 2.9.0: `MangaTextLocator.glyphSize` of blobs given as [minX, minY, maxX, maxY].
+    struct GlyphSizeCase: Decodable { let name: String; let blobs: [[Int]]; let expected: Double }
     let pages: [Page]
     let tidy: [TidyCase]
     let plausible: [PlausibleCase]
@@ -100,6 +113,16 @@ private struct MangaFixture: Decodable {
     let plausiblePage: [PageTextCase]?
     let analysisSize: [AnalysisSizeCase]?
     let chapterHeading: [ChapterCase]?
+    /// 2.9.0 (new keys, so an older twin skips them): pages for the glyph
+    /// size and short balloons, and the short-utterance and script rules.
+    let shortPages: [Page]?
+    let shortUtterance: [PageTextCase]?
+    let plausiblePageShort: [ShortPageTextCase]?
+    let scriptLanguage: [ScriptCase]?
+    let mayBeChinese: [FlagCase]?
+    let clearlyChinese: [ShortPageTextCase]?
+    let simplifiedOnly: SimplifiedTable?
+    let glyphSize: [GlyphSizeCase]?
 }
 
 private struct MobiFixture: Decodable {
@@ -272,7 +295,7 @@ private func restackedSegments(_ image: MangaGrayImage) -> [MangaPixelRect] {
 }
 
 private func runManga(_ fixture: MangaFixture) {
-    for page in fixture.pages {
+    for page in fixture.pages + (fixture.shortPages ?? []) {
         let lang = language(page.language ?? "japanese")
         let image = draw(page)
         let analysis = MangaPageAnalysis(image: image)
@@ -356,6 +379,14 @@ private func runManga(_ fixture: MangaFixture) {
             if let bounds = page.pageBlockBounds {
                 let boxes = blocks.map { [$0.textBounds.minX, $0.textBounds.minY, $0.textBounds.maxX, $0.textBounds.maxY] }
                 expect(boxes == bounds, "\(page.name): page block boxes \(boxes), expected \(bounds)")
+            }
+            if let short = page.pageShortBalloon {
+                let found = blocks.map { MangaTextLocator.isShortBalloon(analysis, location: $0) }
+                expect(found == short, "\(page.name): short balloons \(found), expected \(short)")
+            }
+            if let sizes = page.pageGlyphSizes {
+                let found = blocks.map(\.layout.glyphSize)
+                expect(found == sizes, "\(page.name): page block glyph sizes \(found), expected \(sizes)")
             }
         }
         if let minimum = page.restackedWidthAtLeast, let first = enclosed.first {
@@ -470,6 +501,40 @@ private func runManga(_ fixture: MangaFixture) {
     for item in fixture.plausiblePage ?? [] {
         let verdict = MangaTextPolicy.isPlausiblePageText(item.text, languageTag: item.language)
         expect(verdict == item.expected, "page text \(item.text.debugDescription) (\(item.language ?? "unknown")) → \(verdict)")
+    }
+    for item in fixture.shortUtterance ?? [] {
+        let verdict = MangaTextPolicy.isShortUtterance(item.text, languageTag: item.language)
+        expect(verdict == item.expected, "short utterance \(item.text.debugDescription) (\(item.language ?? "unknown")) → \(verdict)")
+    }
+    for item in fixture.plausiblePageShort ?? [] {
+        let verdict = MangaTextPolicy.isPlausiblePageText(item.text, languageTag: item.language, shortBalloon: item.shortBalloon)
+        expect(verdict == item.expected,
+               "page text \(item.text.debugDescription) (\(item.language ?? "unknown"), short balloon \(item.shortBalloon)) → \(verdict)")
+    }
+    for item in fixture.scriptLanguage ?? [] {
+        let found = MangaTextPolicy.scriptLanguage(of: item.text)?.rawValue
+        expect(found == item.expected, "script language \(item.text.debugDescription) → \(found ?? "nil"), expected \(item.expected ?? "nil")")
+    }
+    for item in fixture.mayBeChinese ?? [] {
+        let verdict = MangaTextPolicy.mayBeChinese(item.text)
+        expect(verdict == item.expected, "may be Chinese \(item.text.debugDescription) → \(verdict)")
+    }
+    for item in fixture.clearlyChinese ?? [] {
+        let verdict = MangaTextPolicy.isClearlyChinese(item.text, shortBalloon: item.shortBalloon)
+        expect(verdict == item.expected, "clearly Chinese \(item.text.debugDescription) (short balloon \(item.shortBalloon)) → \(verdict)")
+    }
+    if let table = fixture.simplifiedOnly {
+        let ours = MangaTextPolicy.simplifiedOnlyHanziText
+        expect(ours.unicodeScalars.count == table.count, "simplified-only hanzi: \(ours.unicodeScalars.count), expected \(table.count)")
+        expect(ours == table.characters, "simplified-only hanzi differ from the fixture")
+        expect(MangaTextPolicy.simplifiedOnlyHanzi.count == table.count, "simplified-only set: \(MangaTextPolicy.simplifiedOnlyHanzi.count)")
+    }
+    for item in fixture.glyphSize ?? [] {
+        let blobs = item.blobs.map { box in
+            MangaBlob(area: (box[2] - box[0] + 1) * (box[3] - box[1] + 1), minX: box[0], minY: box[1], maxX: box[2], maxY: box[3])
+        }
+        let size = MangaTextLocator.glyphSize(of: blobs)
+        expect(size == item.expected, "glyph size \(item.name) → \(size), expected \(item.expected)")
     }
     for item in fixture.contextRepair ?? [] {
         let output = MangaTextPolicy.repairedByContext(item.text, vertical: item.vertical, language: language(item.language))

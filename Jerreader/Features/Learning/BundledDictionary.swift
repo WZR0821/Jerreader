@@ -14,6 +14,9 @@ enum BundledDictionaryInfo {
     static let japaneseAttribution = "日汉词典数据基于 JMdict（© Electronic Dictionary Research and Development Group），经 jmdict-simplified 转换（版本 3.6.2，2026-11-30）。中文释义由 Claude Sonnet 依据 JMdict 英文释义生成。本词典数据按 CC BY-SA 4.0 提供。"
     static let englishProjectURL = URL(string: "https://github.com/skywind3000/ECDICT")!
     static let japaneseLicenseURL = URL(string: "https://creativecommons.org/licenses/by-sa/4.0/")!
+    /// 2.10.0 (R3): the credits of the JLPT list and the tap-word data (docs/licenses).
+    static let jlptCredit = "JLPT 词表：yomitan-jlpt-vocab（stephenmk），基于 Jonathan Waller 的 JLPT Resources，按 CC BY-SA 4.0 提供。"
+    static let tapWordCredit = "点词切分数据：派生自 JMdict（© Electronic Dictionary Research and Development Group，CC BY-SA 4.0）和 ECDICT（MIT）。"
     static let englishUsageNote = "内置词典：ECDICT · MIT"
     static let japaneseUsageNote = "内置词典：JMdict · CC BY-SA 4.0"
 }
@@ -26,6 +29,10 @@ struct BundledDictionaryEntry: Equatable, Sendable {
     var definitions: [String]
     var inflectionNote: String?
     var usageNote: String
+    /// 2.10.0 (R3 batch 2): the JMdict entry id of a Japanese hit (the JLPT list is by it).
+    var entryID: Int64? = nil
+    /// ECDICT's exam tags of an English hit (四级, 考研, ...), for the word's level.
+    var examTags: [String] = []
 }
 
 /// The bundled SQLite files, opened read-only and immutable on first use.
@@ -101,7 +108,7 @@ actor BundledDictionaryStore {
     }
 
     private func englishEntry(_ id: Int64, in db: BundledDictionaryDatabase) -> BundledDictionaryEntry? {
-        guard let row = db.rows("SELECT word, phonetic, senses FROM entries WHERE id = ?1", [.integer(id)]).first,
+        guard let row = db.rows("SELECT word, phonetic, senses, tags FROM entries WHERE id = ?1", [.integer(id)]).first,
               let word = row[0].textValue, let senses = row[2].textValue else { return nil }
         let definitions = senses.components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespaces) }
@@ -111,7 +118,8 @@ actor BundledDictionaryStore {
         return BundledDictionaryEntry(lemma: word, reading: phonetic,
                                       partOfSpeech: Self.englishPartOfSpeech(definitions),
                                       definitions: definitions, inflectionNote: nil,
-                                      usageNote: BundledDictionaryInfo.englishUsageNote)
+                                      usageNote: BundledDictionaryInfo.englishUsageNote,
+                                      examTags: ExamTags.split(row.count > 3 ? row[3].textValue : nil))
     }
 
     /// The word without surrounding spaces and punctuation, as Android's `cleanWord`.
@@ -174,6 +182,8 @@ actor BundledDictionaryStore {
     }
 
     struct JapaneseRow: Sendable {
+        /// The JMdict entry id.
+        var id: Int64 = 0
         var kanji: [String]
         var readings: [String]
         var senses: [JapaneseSense]
@@ -210,7 +220,7 @@ actor BundledDictionaryStore {
         func forms(_ text: String) -> [String] {
             text.split(separator: "\t").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         }
-        return JapaneseRow(kanji: forms(kanji), readings: forms(readings),
+        return JapaneseRow(id: id, kanji: forms(kanji), readings: forms(readings),
                            senses: senses, usuallyKana: row[3].intValue == 1)
     }
 
@@ -227,7 +237,8 @@ actor BundledDictionaryStore {
                                       partOfSpeech: label.isEmpty ? nil : label,
                                       definitions: row.senses.map(japaneseDefinition).filter { !$0.isEmpty },
                                       inflectionNote: nil,
-                                      usageNote: BundledDictionaryInfo.japaneseUsageNote)
+                                      usageNote: BundledDictionaryInfo.japaneseUsageNote,
+                                      entryID: row.id)
     }
 
     /// "股份（share (in a company); stock）"; English only when a sense has

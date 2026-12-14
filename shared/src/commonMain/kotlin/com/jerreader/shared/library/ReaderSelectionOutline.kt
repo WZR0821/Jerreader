@@ -167,6 +167,12 @@ object ReaderSelectionOutline {
         // comic's furigana or emphasis dots down a column read as one strip,
         // not a row of scallops; a book keeps one bump per word.
         val bridgeGap = if (comic) t else 0.25 * t
+        // A reading longer than its text spaces the text out (2.10.0): a gap
+        // of up to T next to a piece with a reading still belongs to the run.
+        val withReading = HashSet<Int>()
+        for (pair in pairAnnotations(boxes, annotations, vertical)) {
+            if (pair.index >= 0 && itemAt.containsKey(pair.index)) withReading.add(pair.index)
+        }
         lines.forEachIndexed { k, line ->
             line.k = k
             val pieces = line.items.sortedWith(Comparator { a, b ->
@@ -174,11 +180,20 @@ object ReaderSelectionOutline {
             })
             for (item in pieces) {
                 val last = line.runs.lastOrNull()
-                if (last != null && item.u0 <= last.e + runGap) {
-                    last.e = max(last.e, item.u1)
+                val reading = item.index in withReading
+                if (last != null && (item.u0 <= last.e + runGap ||
+                        (item.u0 - last.e <= t && (last.reading || reading)))
+                ) {
+                    if (item.u1 > last.e) {
+                        last.e = item.u1
+                        last.reading = reading
+                    } else if (item.u1 == last.e && reading) {
+                        last.reading = true
+                    }
                     item.run = last
                 } else {
                     val run = Run(item.u0, item.u1, line.runs.size)
+                    run.reading = reading
                     line.runs.add(run)
                     item.run = run
                 }
@@ -196,13 +211,27 @@ object ReaderSelectionOutline {
             if (lines[k].page == lines[k - 1].page) pitches.add(centre(lines[k]) - centre(lines[k - 1]))
         }
         val pitchP = if (lines.size >= 3 && pitches.isNotEmpty()) median(pitches) else 0.0
+        // The gap leaves out the readings standing in it (2.10.0): a line's
+        // readings on the side facing its neighbour are not leading.
+        val readingsBefore = DoubleArray(lines.size)
+        val readingsAfter = DoubleArray(lines.size)
+        for (pair in pairAnnotations(boxes, annotations, vertical)) {
+            val line = (if (pair.index >= 0) itemAt[pair.index] else null)?.line ?: continue
+            val v0 = q(crossStart(pair.rect, vertical))
+            val v1 = q(crossEnd(pair.rect, vertical))
+            if ((v0 + v1) / 2.0 < (line.v0 + line.v1) / 2.0) {
+                readingsBefore[line.k] = max(readingsBefore[line.k], line.v0 - v0)
+            } else {
+                readingsAfter[line.k] = max(readingsAfter[line.k], v1 - line.v1)
+            }
+        }
         val joined = BooleanArray(lines.size) { k ->
             if (k == 0 || lines[k].page != lines[k - 1].page) {
                 false
             } else {
                 val previous = lines[k - 1]
                 val line = lines[k]
-                val gap = line.v0 - previous.v1
+                val gap = max(0.0, line.v0 - previous.v1 - readingsAfter[k - 1] - readingsBefore[k])
                 val pitch = centre(line) - centre(previous)
                 when {
                     pitchP > 0.0 && pitch > 1.35 * pitchP -> false
@@ -211,8 +240,9 @@ object ReaderSelectionOutline {
                 }
             }
         }
-        // Runs of joined lines overlapping by T or more are bridged; their
-        // starts (ends) within 0.3T of each other move out to the outer one.
+        // Runs of joined lines overlapping by T or more line up: their starts
+        // (ends) within 0.3T of each other move out to the outer one. Any
+        // overlap at all is bridged below (2.10.0; until 2.9.0 it took T).
         for (k in 1 until lines.size) {
             if (!joined[k]) continue
             for (a in lines[k - 1].runs) {
@@ -327,14 +357,14 @@ object ReaderSelectionOutline {
             }
         }
 
-        // Leading between joined lines, where their runs overlap by T or more.
+        // Leading between joined lines, wherever their runs overlap.
         for (k in 1 until lines.size) {
             if (!joined[k] || lines[k].v0 <= lines[k - 1].v1) continue
             for (a in lines[k - 1].runs) {
                 for (b in lines[k].runs) {
                     val s = max(a.s, b.s)
                     val e = min(a.e, b.e)
-                    if (e - s >= t) add(s, e, lines[k - 1].v1, lines[k].v0, 0)
+                    if (e - s > 0.0) add(s, e, lines[k - 1].v1, lines[k].v0, 0)
                 }
             }
         }
@@ -903,7 +933,10 @@ object ReaderSelectionOutline {
         var run: Run? = null
     }
 
-    private class Run(var s: Double, var e: Double, val k: Int)
+    private class Run(var s: Double, var e: Double, val k: Int) {
+        /** Whether the piece ending the run so far carries a reading. */
+        var reading = false
+    }
 
     private class Line(val seq: Int, val page: Double, item: Item) {
         val items = mutableListOf(item)

@@ -184,7 +184,11 @@ fun LearningScreen(
     graph: AppGraph,
     initialSection: String = "practice",
     initialWordKey: String? = null,
+    /** The 复习提醒 notification's tap (2.10.0): opens the review of due words at once. */
+    openReview: Boolean = false,
     onGoLibrary: () -> Unit = {},
+    /** 去配置 AI: opens the AI 大模型 page of the settings (一键出题、整理确认 point here when no AI is set up). */
+    onOpenAISettings: () -> Unit = {},
     bottomBar: @Composable () -> Unit
 ) {
     val sectionStates = rememberSaveableStateHolder()
@@ -193,11 +197,14 @@ fun LearningScreen(
     var selectedWordKey by rememberSaveable { mutableStateOf(initialWordKey) }
     var detailFromReader by rememberSaveable { mutableStateOf(initialWordKey != null) }
     // The review screen being shown, as the pieces of its request (all null: none).
-    var reviewMode by rememberSaveable { mutableStateOf<String?>(null) }
+    var reviewMode by rememberSaveable { mutableStateOf<String?>(if (openReview) ReviewMode.WORDS.name else null) }
     var reviewBookId by rememberSaveable { mutableStateOf<String?>(null) }
     var reviewBookTitle by rememberSaveable { mutableStateOf<String?>(null) }
     var reviewIntro by rememberSaveable { mutableStateOf(false) }
-    val toolTitles = linkedMapOf("cloze" to "原句挖空", "growth" to "阅读成长报告")
+    var quizAutoStart by rememberSaveable { mutableStateOf(false) }
+    val toolTitles = linkedMapOf("cloze" to "原句挖空", "growth" to "阅读成长报告", "quiz" to "一键出题")
+    // iOS QuizSessionView: the bar title of a quiz in play is its position ("第 1 / 3 题"); null elsewhere.
+    var quizPlayTitle by remember { mutableStateOf<String?>(null) }
     var tab by rememberSaveable {
         mutableStateOf(
             when {
@@ -247,6 +254,8 @@ fun LearningScreen(
             value = withContext(Dispatchers.Default) { graph.learningRecords.reviewCounts() }
         }
     }
+    // 每天第一次打开学习页：按主动度排整理、备题（函数内部自己去重；没同意、没内容时什么也不排）.
+    LaunchedEffect(graph) { runCatching { graph.learningAutomation.onLearningPageOpened() } }
     val focusManager = LocalFocusManager.current
     val shownWordKey = selectedWordKey
     val shownReviewMode = reviewMode
@@ -265,7 +274,9 @@ fun LearningScreen(
                 )
             } else if (studyTool != null) {
                 JerreaderNavigationBar(
-                    title = if (studyTool == "cloze" && selectedSentence != null) "原句自测" else toolTitles[studyTool].orEmpty(),
+                    title = if (studyTool == "cloze" && selectedSentence != null) "原句自测"
+                        else if (studyTool == "quiz" && quizPlayTitle != null) quizPlayTitle.orEmpty()
+                        else toolTitles[studyTool].orEmpty(),
                     backTitle = if (studyTool == "cloze" && selectedSentence != null) "原句挖空" else "学习",
                     onBack = { if (studyTool == "cloze" && selectedSentence != null) selectedSentence = null else studyTool = null })
             } else Box(Modifier.fillMaxWidth().statusBarsPadding().height(44.dp).padding(horizontal = 20.dp)) {
@@ -309,6 +320,13 @@ fun LearningScreen(
                 when (studyTool) {
                     "cloze" -> SentencePracticeScreen(translationFavorites, graph.learningRecords, selectedSentence) { selectedSentence = it }
                     "growth" -> ReadingGrowthScreen(graph)
+                    "quiz" -> LearningQuizScreen(
+                        graph = graph,
+                        autoStartPrepared = quizAutoStart,
+                        onOpenAISettings = onOpenAISettings,
+                        onOpenCloze = { studyTool = "cloze" },
+                        onPlayTitle = { quizPlayTitle = it }
+                    )
                 }
             }
         } else {
@@ -358,7 +376,9 @@ fun LearningScreen(
                                     focusManager.clearFocus()
                                     tab = LearningTab.NOTEBOOK
                                 },
-                                onGoLibrary = onGoLibrary
+                                onGoLibrary = onGoLibrary,
+                                onOpenQuiz = { prepared -> quizAutoStart = prepared; studyTool = "quiz" },
+                                onOpenAISettings = onOpenAISettings
                             )
                             LearningTab.NOTEBOOK -> LearningNotebookScreen(
                                 graph = graph,
@@ -374,6 +394,7 @@ fun LearningScreen(
                                         LearningPracticeTool.REVIEW_SENTENCES -> openReview(ReviewMode.SENTENCES, null, null, true)
                                         LearningPracticeTool.CLOZE -> studyTool = "cloze"
                                         LearningPracticeTool.GROWTH -> studyTool = "growth"
+                                        LearningPracticeTool.QUIZ -> { quizAutoStart = false; studyTool = "quiz" }
                                     }
                                 }
                             )
@@ -421,7 +442,7 @@ private fun LearningSectionBar(
         Box(modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             JerreaderPillPicker(
                 options = listOf(
-                    JerreaderPillOption(LearningTab.TODAY, LearningTab.TODAY.title, JerreaderIcon.CHECKLIST),
+                    JerreaderPillOption(LearningTab.TODAY, LearningTab.TODAY.title, JerreaderIcon.SUN_MAX),
                     JerreaderPillOption(LearningTab.NOTEBOOK, LearningTab.NOTEBOOK.title, JerreaderIcon.BOOKMARK_FILLED),
                     JerreaderPillOption(LearningTab.PRACTICE, LearningTab.PRACTICE.title, JerreaderIcon.REVIEW),
                     JerreaderPillOption(LearningTab.TRANSLATE, LearningTab.TRANSLATE.title, JerreaderIcon.SPEECH_BUBBLE)
@@ -433,7 +454,8 @@ private fun LearningSectionBar(
                     .fillMaxWidth()
                     .padding(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 12.dp),
                 stacked = true,
-                minHeight = 44.dp
+                minHeight = 44.dp,
+                glass = true
             )
             Box(
                 Modifier
@@ -1027,6 +1049,11 @@ private fun TranslationTool(graph: AppGraph, showsChatGPTPlanIndicator: Boolean 
                     val isSpeaking by graph.speechService.isSpeaking.collectAsStateWithLifecycle()
                     val speakingText by graph.speechService.speakingText.collectAsStateWithLifecycle()
                     val sourceToSpeak = (translatedSourceText ?: input).trim()
+                    if (!wordMode) {
+                        val practice = PracticeLine(sourceToSpeak, translated)
+                        PracticeButton(graph, practice)
+                        androidx.compose.runtime.LaunchedEffect(practice) { practice.record(graph) }
+                    }
                     val speakingThis = isSpeaking && speakingText == sourceToSpeak
                     DisposableEffect(Unit) { onDispose { graph.speechService.stop() } }
                     Row(

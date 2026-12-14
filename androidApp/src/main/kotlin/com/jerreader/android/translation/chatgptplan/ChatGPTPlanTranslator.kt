@@ -5,6 +5,7 @@ import com.jerreader.android.translation.AIRequestTuning
 import com.jerreader.android.translation.AIStreamDecoder
 import com.jerreader.android.translation.AIStreamOutcome
 import com.jerreader.android.translation.DirectAIConfiguration
+import com.jerreader.android.usage.AIUsageAttempt
 import com.jerreader.shared.translation.AIUsage
 import com.jerreader.shared.translation.TranslationInputPolicy
 import kotlinx.coroutines.CancellationException
@@ -30,29 +31,40 @@ class ChatGPTPlanCompletion(
         direct: DirectAIConfiguration,
         instructions: String,
         input: String,
-        quick: Boolean
+        quick: Boolean,
+        /** Told what the answer cost and said (2.9.0), for the usage count. */
+        attempt: AIUsageAttempt? = null
     ): String {
         val timeout = if (quick) QUICK_TIMEOUT_MILLIS else EXPLANATION_TIMEOUT_MILLIS
         val extra = AIRequestTuning.extraFields(direct.kind, AIAPIStyle.RESPONSES, direct.model, direct.reasoning, quick)
         var token = accessToken(rejected = null)
         var response = send(ChatGPTPlanRequests.responses(token, direct.model, instructions, input, extra, timeout))
         if (response.status == 401) {
+            // The refused request was sent: it is a record of its own (2.9.0).
+            attempt?.recordRefusedRequest()
             token = accessToken(rejected = token)
             response = send(ChatGPTPlanRequests.responses(token, direct.model, instructions, input, extra, timeout))
         }
         if (response.status !in 200..299) {
+            attempt?.refused()
             if (ChatGPTPlanErrorBody.parse(response.body).needsConsent) onConsentNeeded()
             throw failure(ChatGPTPlanRefusal.classify(response.status, response.body, response.requestID))
         }
+        attempt?.usage = ChatGPTPlanStream.usage(response.body)
         return when (val outcome = ChatGPTPlanStream.parse(response.body)) {
             is ChatGPTPlanStreamOutcome.Completed -> {
                 val answer = outcome.text.trim()
+                attempt?.received = { answer }
                 if (!TranslationInputPolicy.isVisiblyNonEmpty(answer)) throw ChatGPTPlanServiceFailure.ResultNotFound()
                 answer
             }
             is ChatGPTPlanStreamOutcome.Failed ->
                 throw failure(ChatGPTPlanRefusal.streamFailure(outcome.code, outcome.message))
-            is ChatGPTPlanStreamOutcome.Incomplete -> throw ChatGPTPlanServiceFailure.ResultNotFound()
+            // The request ended normally at a limit: counted as a success though the answer is not used.
+            is ChatGPTPlanStreamOutcome.Incomplete -> {
+                attempt?.succeeded = true
+                throw ChatGPTPlanServiceFailure.ResultNotFound()
+            }
             ChatGPTPlanStreamOutcome.Interrupted -> throw ChatGPTPlanServiceFailure.Temporary()
         }
     }
@@ -69,6 +81,8 @@ class ChatGPTPlanCompletion(
         instructions: String,
         input: List<Pair<String, String>>,
         quick: Boolean,
+        /** Told what the answer cost and said (2.9.0), for the usage count. */
+        attempt: AIUsageAttempt? = null,
         onPartial: (String) -> Unit
     ): ChatGPTPlanAnswer {
         // Longer than the callers' own quiet limits (30 s and 70 s), so theirs
@@ -78,19 +92,27 @@ class ChatGPTPlanCompletion(
         val extra = AIRequestTuning.extraFields(direct.kind, AIAPIStyle.RESPONSES, direct.model, direct.reasoning, quick)
         suspend fun stream(token: String): Pair<ChatGPTPlanHttpResponse, AIStreamDecoder> {
             val decoder = AIStreamDecoder(AIAPIStyle.RESPONSES)
+            attempt?.received = { decoder.text }
             val request = ChatGPTPlanRequests.responses(token, direct.model, instructions, input, extra, timeout)
-            val response = sendStreaming(request) { line -> if (decoder.feed(line)) onPartial(decoder.text) }
-            return response to decoder
+            try {
+                val response = sendStreaming(request) { line -> if (decoder.feed(line)) onPartial(decoder.text) }
+                return response to decoder
+            } finally {
+                attempt?.usage = decoder.usage
+            }
         }
         var token = accessToken(rejected = null)
         var (response, decoder) = stream(token)
         if (response.status == 401) {
+            // The refused request was sent: it is a record of its own (2.9.0).
+            attempt?.recordRefusedRequest()
             token = accessToken(rejected = token)
             val again = stream(token)
             response = again.first
             decoder = again.second
         }
         if (response.status !in 200..299) {
+            attempt?.refused()
             if (ChatGPTPlanErrorBody.parse(response.body).needsConsent) onConsentNeeded()
             throw failure(ChatGPTPlanRefusal.classify(response.status, response.body, response.requestID))
         }
@@ -101,7 +123,11 @@ class ChatGPTPlanCompletion(
                 ChatGPTPlanAnswer(answer, decoder.usage)
             }
             is AIStreamOutcome.Failed -> throw failure(ChatGPTPlanRefusal.streamFailure(outcome.code, outcome.message))
-            is AIStreamOutcome.Incomplete -> throw ChatGPTPlanServiceFailure.ResultNotFound()
+            // The request ended normally at a limit: counted as a success though the answer is not used.
+            is AIStreamOutcome.Incomplete -> {
+                attempt?.succeeded = true
+                throw ChatGPTPlanServiceFailure.ResultNotFound()
+            }
             AIStreamOutcome.Interrupted -> throw ChatGPTPlanServiceFailure.Temporary()
         }
     }

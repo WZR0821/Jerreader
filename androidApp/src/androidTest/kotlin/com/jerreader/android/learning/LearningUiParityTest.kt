@@ -1,5 +1,6 @@
 package com.jerreader.android.learning
 
+import com.jerreader.android.ui.interfaceDensity
 import android.content.Intent
 import android.graphics.Bitmap
 import android.os.SystemClock
@@ -66,6 +67,7 @@ class LearningUiParityTest {
         var node: AccessibilityNodeInfo? = start
         while (node != null && !node.isClickable) node = node.parent
         check(node?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) { "Cannot tap ${start.text ?: start.contentDescription}" }
+        com.jerreader.android.test.recordControl(instrumentation, start.text ?: start.contentDescription)
         instrumentation.waitForIdleSync()
         SystemClock.sleep(300)
     }
@@ -161,7 +163,7 @@ class LearningUiParityTest {
         return seen
     }
     private fun windowHeightDp(): Float =
-        boundsOf(checkNotNull(instrumentation.uiAutomation.rootInActiveWindow)).height() / instrumentation.targetContext.resources.displayMetrics.density
+        boundsOf(checkNotNull(instrumentation.uiAutomation.rootInActiveWindow)).height() / instrumentation.targetContext.interfaceDensity
     /** What 回到原文 and 继续读 asked the reader to open: the fixture answers instead of starting a reader (learningSourceOpener). */
     private fun waitForOpened(count: Int): LearningOpenedSource {
         val end = SystemClock.uptimeMillis() + 10_000
@@ -210,12 +212,14 @@ class LearningUiParityTest {
         capture("android-folder-picker-failure")
         error("The system folder picker did not open")
     }
-    private fun scrollForward() {
+    private fun scrollForward() = drag(.70f, .45f)
+    private fun scrollBackward() = drag(.45f, .70f)
+    private fun drag(from: Float, to: Float) {
         val bounds = android.graphics.Rect()
         checkNotNull(instrumentation.uiAutomation.rootInActiveWindow).getBoundsInScreen(bounds)
         val x = bounds.exactCenterX()
-        val start = bounds.top + bounds.height() * .70f
-        val end = bounds.top + bounds.height() * .45f
+        val start = bounds.top + bounds.height() * from
+        val end = bounds.top + bounds.height() * to
         val down = SystemClock.uptimeMillis()
         fun send(action: Int, y: Float) {
             val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0)
@@ -236,6 +240,15 @@ class LearningUiParityTest {
         repeat(12) {
             if (find(text)?.isVisibleToUser == true) return
             scrollForward()
+        }
+        waitFor(text)
+    }
+    /** [reveal] upwards: a page that kept its scroll position can hold [text] above the screen. */
+    private fun revealAbove(text: String) {
+        settleScreen()
+        repeat(12) {
+            if (find(text)?.isVisibleToUser == true) return
+            scrollBackward()
         }
         waitFor(text)
     }
@@ -347,15 +360,28 @@ class LearningUiParityTest {
             // accepts only that type and greys the other files out.
             tap("导入电子书"); waitFor("先选择文件格式"); waitFor("选择文档"); capture("android-import-options")
             check(find("只选 AZW3 文件") == null) { "书籍 lists only book formats" }
-            tap("只选 PDF 文件"); reveal("选择 PDF 文件"); capture("android-import-options-pdf")
-            tap("选择 PDF 文件"); waitForFolderPicker(); capture("android-import-picker-pdf"); back()
-            waitFor("书架"); check(find("先选择文件格式") == null)
+            fun openAndCancel(format: String) {
+                tap("只选 " + format + " 文件")
+                waitForFolderPicker()
+                capture("android-import-picker-" + format.lowercase())
+                back()
+                waitFor("先选择文件格式")
+                reveal("选择 " + format + " 文件")
+            }
+            openAndCancel("PDF")
+            capture("android-import-options-pdf")
+            for (format in listOf("EPUB", "DOCX", "TXT")) openAndCancel(format)
+            reveal("兼容模式"); tap("兼容模式"); waitForFolderPicker(); back()
+            waitFor("先选择文件格式")
+            tap("取消"); waitGone("先选择文件格式")
+            waitFor("书架")
             // 漫画: its own empty section, and "+" lists the comic formats.
             tap("漫画"); waitFor("把下一本漫画放进来"); capture("android-library-comics-empty")
             tap("导入电子书"); waitFor("先选择文件格式"); waitFor("导入漫画")
             waitFor("只选 AZW3 文件"); waitFor("只选 MOBI 文件"); waitFor("只选 CBZ 文件")
             check(find("只选 DOCX 文件") == null) { "漫画 lists only comic formats" }
-            tap("只选 CBZ 文件"); reveal("选择 CBZ 文件"); capture("android-import-options-comics")
+            for (format in listOf("AZW3", "MOBI", "CBZ")) openAndCancel(format)
+            capture("android-import-options-comics")
             tap("取消"); settleScreen(); check(find("先选择文件格式") == null)
             // Back to 书籍, which the next launch remembers.
             tap("书籍"); waitFor("把下一本书放进来")
@@ -477,13 +503,23 @@ class LearningUiParityTest {
             tap("换模型"); waitFor("claude-sonnet-5-5"); capture("android-ai-model-switcher")
             tap("claude-sonnet-5-5"); waitFor("已换成 Claude 的 claude-sonnet-5-5。")
             tap("Claude", last = true); waitFor("已填写"); capture("android-ai-provider-detail")
-            tap("添加模型"); tap("获取可用模型"); tap("mock-text-latest")
+            reveal("添加模型"); tap("添加模型"); tap("获取可用模型"); tap("mock-text-latest")
             waitFor("已添加 mock-text-latest。")
-            tap("mock-text-latest"); reveal("测试连接"); tap("测试连接"); waitFor("连接正常，用时 0.4 秒")
+            // 2.9.0: 用量与余额 above 模型 puts the fourth model under the fold.
+            reveal("mock-text-latest"); tap("mock-text-latest"); reveal("测试连接"); tap("测试连接"); waitFor("连接正常，用时 0.4 秒")
             capture("android-ai-model-detail")
             reveal("删除这个模型"); tap("删除这个模型"); tap("删除")
-            waitFor("已填写")
+            // Back on the provider page, still scrolled to its model list; the
+            // key row (已填写) is above 用量与余额 since 2.9.0.
+            revealAbove("已填写")
             check(find("mock-text-latest") == null)
+            // 2.10.0 (R2 test, spec 2.6): the page no longer says it added the model it just deleted. The notice
+            // was shown above (waitFor "已添加 mock-text-latest。" after the add) and sits at the top of the page, so
+            // look there, scrolled all the way up, for any "已添加 mock" notice before asserting it is gone.
+            repeat(4) { scrollBackward() }
+            settleScreen()
+            check(findAll("已添加 mock", partial = true).isEmpty()) { "The deleted model's notice is still on the page" }
+            check(find("已添加 mock-text-latest。") == null)
         }
     }
 
@@ -768,7 +804,7 @@ class LearningUiParityTest {
             waitFor("词条详情")
             reveal("漫画裁图")
             val crop = boundsOf(waitFor("漫画裁图"))
-            val density = instrumentation.targetContext.resources.displayMetrics.density
+            val density = instrumentation.targetContext.interfaceDensity
             assertTrue("a crop is at most 180 dp tall: ${crop.height()} px", crop.height() <= 180 * density + 1)
             waitFor("拟声词"); waitFor("初见")
             capture("android-word-detail-comic")
@@ -824,6 +860,8 @@ class LearningUiParityTest {
             // 词语复习, then the cloze cards and the report.
             tap("词语复习")
             waitFor("本组 3 张"); waitFor("管理复习")
+            // learning-word-review__default: the page before 开始复习 (iOS shoots it right after the practice row's tap).
+            capture("android-review-word-default")
             back()
             tap("原句挖空")
             tap("开始练习 · 可编辑"); tap("显示答案与译文"); waitFor("每天读日语书。")
@@ -858,6 +896,108 @@ class LearningUiParityTest {
             tap("更换封面"); waitForFolderPicker(); capture("android-cover-picker"); back()
             waitFor("管理书籍"); check(find("撤销新封面") == null); waitFor("中日阅读练习")
             tap("取消")
+        }
+    }
+
+    /**
+     * R6 key pages, shots only (named by the audit checklist, `<page>__<state>__android`): 批量整理 with nothing
+     * picked and with one book picked, from the fixture shelf.
+     */
+    @Test fun keyPageBatchOrganizeSheet() {
+        launch().use {
+            tap("书架"); waitFor("所有书籍")
+            // The shelf has books: the switch at the top is a glass pill inside the shelf; go to 漫画 and back first.
+            tap("漫画"); settleScreen(); tap("书籍"); settleScreen()
+            tap("书架更多操作"); waitFor("批量整理书籍"); tap("批量整理书籍")
+            waitFor("已选择 0 本")
+            capture("library-batch-organize__s01__android")
+            tap("中日阅读练习"); waitFor("已选择 1 本")
+            capture("library-batch-organize__s02__android")
+        }
+    }
+
+    /** R6 key pages: 一键出题's range page (practice › 一键出题); the fixture has no AI, so the no-AI footnote shows as well. */
+    @Test fun keyPageOneTapQuizRangePage() {
+        launch().use {
+            tap("练习"); waitFor("词语复习"); tap("一键出题")
+            waitFor("来源")
+            capture("learning-practice-ai__s01__android")
+            if (findAll("还没有配置 AI", partial = true).isNotEmpty()) capture("learning-practice-ai__s03__android")
+        }
+    }
+
+    /** R6 key pages: 学习与 AI (under 翻译与 AI) and the translation cache's 存储 group (under 备份与恢复). */
+    @Test fun keyPageLearningAiAndTranslationCacheSettings() {
+        setSystemFontScale(false)
+        val intent = Intent(instrumentation.targetContext, com.jerreader.android.MainActivity::class.java)
+        ActivityScenario.launch<com.jerreader.android.MainActivity>(intent).use {
+            waitFor("书架")
+            tap("设置"); waitFor("默认阅读排版")
+            tap("翻译与 AI"); waitFor("翻译服务")
+            reveal("学习与 AI"); tap("学习与 AI"); waitFor("主动度")
+            capture("settings-learning-ai__default__android")
+            // R6 甲: the consent switch sits in 后台任务 with 仅 Wi-Fi 时自动做 and 暂停后台任务, as on iOS.
+            fun flip(label: String) {
+                reveal(label)
+                tap(label, last = true)
+            }
+            val current = LearningAISettingsStore(instrumentation.targetContext)
+            val before = current.current()
+            // The label is a child of the toggleable node on some Android versions.
+            // Wait for both the saved preference and the control to reflect the new value.
+            fun checkHistory(enabled: Boolean) {
+                val end = SystemClock.uptimeMillis() + 6_000
+                do {
+                    val stored = LearningAISettingsStore(instrumentation.targetContext).current()
+                    var n = find("译后自动用 AI 出题", last = true)
+                    while (n != null && !n.isCheckable && !n.isClickable && n.isEnabled) n = n.parent
+                    if (stored.savesHistory == enabled && n?.isEnabled == enabled && (enabled || !stored.autoQuiz)) return
+                    SystemClock.sleep(180)
+                } while (SystemClock.uptimeMillis() < end)
+                capture("settings-history-state-failure")
+                fail("Expected history=$enabled and corresponding switch state, saved=" +
+                    LearningAISettingsStore(instrumentation.targetContext).current().savesHistory)
+            }
+            if (!before.savesHistory) flip("保存已译句历史")
+            flip("保存已译句历史")
+            checkHistory(false)
+            flip("保存已译句历史")
+            checkHistory(true)
+            flip("译后自动用 AI 出题")
+            waitFor("先不用")
+            capture("settings-learning-ai__consent__android")
+            tap("先不用")
+            assertTrue(!isOn(waitFor("译后自动用 AI 出题", last = true)))
+            assertFalse(LearningAISettingsStore(instrumentation.targetContext).current().autoQuiz)
+            reveal("同意发送读过的句子")
+            for (label in listOf("仅 Wi-Fi 时自动做", "暂停后台任务")) { flip(label); flip(label) }
+            back(); waitFor("翻译服务"); back()
+            waitFor("默认阅读排版")
+            tap("备份与恢复"); waitFor("备份中心")
+            reveal("翻译缓存上限")
+            capture("settings-translation-cache__default__android")
+        }
+    }
+
+    /**
+     * 2.10.0 R2 (R1-导入-1, R1-导入-2): the import page stays open when the system picker returns a file that
+     * cannot be imported, and says why on the page; changing the format takes the reason away; a good pick
+     * closes the page. (The fixture stands in for the view model's answer; the view model's own answers are
+     * ImportFileSelectionTest's.) The line under the format buttons is the new one.
+     */
+    @Test fun importPageStaysOpenAndSaysWhyOnAWrongPick() {
+        launch().use {
+            tap("书架"); waitFor("所有书籍")
+            tap("导入电子书"); waitFor("选择文档的传输方式")
+            waitFor("选到不支持的文件时会提示，不会导入。")
+            check(find("系统文件选择器里，其他格式的文件会变灰、不能选。") == null) { "The old footnote is still there" }
+            tap("只选 EPUB 文件")
+            // The sheet stays under the picker's return, and the reason is on it.
+            waitFor("这不是 EPUB 文件，请重新选择。"); waitFor("选择文档的传输方式")
+            capture("android-import-wrong-file")
+            tap("只选 PDF 文件"); waitGone("这不是 EPUB 文件，请重新选择。")
+            waitGone("选择文档的传输方式")
+            check(find("这不是 EPUB 文件，请重新选择。") == null)
         }
     }
 

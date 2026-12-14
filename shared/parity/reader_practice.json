@@ -1,0 +1,19 @@
+{
+  "cloze":[{"text":"雨がやんだ。","answer":"やんだ"},{"text":"The rain stopped.","answer":"rain"},{"text":"本","answer":"本"},{"text":"・・・","answer":""}],
+  "score": [
+    {"ids":["a","b","c"],"answers":["a","a","b","c"],"correct":[true,false,true,true],"expected":[3,3]},
+    {"ids":["a","b","c"],"answers":["a","b","c"],"correct":[false,true,true],"expected":[2,3]},
+    {"ids":["b","c"],"answers":["a","b","c"],"correct":[true,true,true],"expected":[2,2]},
+    {"ids":[],"answers":["a"],"correct":[true],"expected":[0,0]}
+  ],
+  "parts": [
+    {"text":"雨がやんだ。","pieces":[],"valid":false},
+    {"text":"今日、雨がやんだ。","pieces":["今日、","雨が","やんだ。"],"valid":true},
+    {"text":"雨がやんだ。","pieces":["雨が","やんだ","。"],"valid":false},
+    {"text":"A A B","pieces":["A ","A ","B"],"valid":false},
+    {"text":"The rain stopped.","pieces":["The ","rain ","stopped."],"valid":true},
+    {"text":"The rain stopped.","pieces":["The ","rain ","ceased."],"valid":false}
+  ],
+  "turn":[{"progress":0.22,"cancelled":false,"commit":false},{"progress":0.8,"cancelled":true,"commit":false},{"progress":0.6,"cancelled":false,"commit":true}],
+  "seam":[{"height":1000,"widths":[650,650],"overlap":0,"expected":1300},{"height":1000,"widths":[650,650],"overlap":50,"expected":1250},{"height":1000,"widths":[650,650],"overlap":150,"expected":1150},{"height":1000,"widths":[650,650],"overlap":-30,"expected":1330}]
+}

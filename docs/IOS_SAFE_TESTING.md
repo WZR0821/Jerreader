@@ -12,6 +12,8 @@
 
 2.8.0 起发布包用 Xcode 26.3（iOS 26.2 SDK）编译；它和 Xcode 16.2 并存，靠 `DEVELOPER_DIR` 指向要用的那一个，不改全局设置。回归在两台模拟器上各跑一遍：iOS 26.3（`Jerreader QA iOS 26`，看液态玻璃）和 iOS 18.2（证明旧系统外观不变）。真书界面测试要把书放进该模拟器上本应用的 `tmp/JerreaderUITestBook.epub`，新建的模拟器要先放一次。
 
+2.9.0（87）的测试数：主机回归新增套件 `ai-usage`（`scripts/test_ai_usage.swift`，读 `shared/parity/ai_usage.json`），`manga-text`、`manga-reader` 套件随漫画规则补丁加了用例，`chatgpt-plan` 套件多编一个 `AIUsage.swift`；单元测试 iOS 26.3 548 项全过（`20261208-223214-erg5ijri`）、iOS 18.2 548 项全过（`20261209-013609-zef8eoyf`）；界面测试 iOS 26.3 和 18.2 各 86 项，85 过、1 跳过（iPad 窗口那项）、0 挂（18.2 上每项 30–150 秒，整类装不进 30 分钟阶段上限，按每组不超过 6 项拆开跑），其中新类 `JerreaderGlassScreenshotUITests`（7 个玻璃截图用例，主要是出图，靠看图判断；书架那个另断言“继续阅读”条出现；书架两项在 iOS 26.1 起断言“继续阅读”条出现、更早的系统断言没有，iOS 18.2 上 7 项都过）；Xcode 16.2 编译通过（`20261209-045729-vxd4ibi3`）；Release 构建和未签名 IPA 通过（后台任务 `20261209-113254-ipa`，`Jerreader-2.9.0-build87-20261209-114915-unsigned.ipa`，SHA-256 `29c3cb67…3550a`）。
+
 ```sh
 # 只检查项目、Xcode、资源、冲突进程和模拟器状态，不构建、不启动设备
 scripts/safe_xcodebuild.sh doctor
@@ -94,6 +96,13 @@ Android 设备验收同样通过共享入口 `scripts/safe_android_build.sh test
 3. 等待负载连续 30 秒不超过每逻辑核心 2.5（本机 8 线程即 20；2026-11-12 用户要求由每核 1 上调）；最多等待 5 分钟，等不到也继续下一步（2026-11-13 起不再因此退出）。等待期间内存或磁盘不合格仍然中止。
 4. 仅启动指定设备并等待 bootstatus；再次等待资源稳定。复用上一轮留下的设备时，第 3、4 步换成一次 `simctl bootstatus`（已开机的设备立即返回），不开机也不等待。
 5. `test-without-building` 执行一次，单设备、单 worker、禁用并行测试、关闭覆盖率和额外失败诊断采集。每项测试默认 120 秒、最大 180 秒，整个测试阶段最多 30 分钟。
+
+   2.10.0 R2 的补充：
+   - **构建戳**：build/analyze/test/ui-test 开头按 `Jerreader/`、`JerreaderTests/`、`JerreaderUITests/`、`project.pbxproj`、`shared/parity/` 的内容算出 `<UTC 时间>-<摘要前 10 位>`，打印 `JERREADER_BUILD_STAMP=…`，作为构建设置 `JERREADER_BUILD_STAMP` 传给 xcodebuild。App（`Jerreader/Resources/Info.plist`）和两个测试包（`JerreaderTests/Info-stamp.plist`、`JerreaderUITests/Info-stamp.plist`，与生成的 Info.plist 合并）都带键 `JerreaderBuildStamp`。build-for-testing 之后入口读回产物里的三份 Info.plist，戳不是本轮的就以 `STALE_TEST_BINARY` 失败；测试进程在测试包加载时（Info-stamp.plist 的 NSPrincipalClass）打印 `JERREADER_TEST_STAMP=<测试包戳> APP=<App 戳或 -> XCTEST_MTIME=<秒>`，入口在测试日志里核对，缺行或不等同样失败。
+   - **复用开着的模拟器**：界面测试前只卸 UI 测试 runner（`simctl uninstall <udid> com.raydon.JerreaderUITests.xctrunner`），绝不卸 App；`test-without-building` 用本轮 `Build/Products` 里最新的 xctestrun 的绝对路径（`JERREADER_TEST_RUN=scheme` 退回原来按 scheme 的写法）。
+   - `JERREADER_TEST_MAX_SECONDS`（60–900，默认 180）改单项测试的上限；整个测试阶段仍最多 30 分钟。
+   - `JERREADER_HOST_SUITES=reader-window,parity-fixtures`（逗号分隔套件名）只跑指定的主机套件，用来补跑被别的套件超时挡住的那几个。
+   - 筛选名用**类名**，不是文件名：文件 `AIStreamingTests.swift` 里的类是 `AIStreamingDecoderTests`、`AIStreamingServiceTests`、`AIStreamingReaderTests`、`AIReaderCardTests`，写 `JerreaderTests/AIStreamingTests` 会匹配不到。
 6. 通过，或因测试失败、编译错误结束时，本次设备保留开机 5 分钟留给下一轮测试；安全中止、超时、中断或内存不足时立即关机。两种情况都只动本次的这一台设备，保存日志与结果后再释放锁。不清空、不删除设备、不重启显示服务。
 
 构建阶段最多 30 分钟，启动设备命令最多 120 秒，bootstatus 最多 180 秒。监测命令（`ps`、`sysctl`、`pmset` 等）每条最多等 30 秒，超时仍按“监测不可用”停止（2026-11-13 用户要求由 8 秒放宽：模拟器开机时负载约 250，`ps` 超过 8 秒，XCTest 一项未跑即中止）。以上是工具超时和采样保护，不能充当内核级资源上限。Apple 官方说明支持拆开构建与执行：[TN2339](https://developer.apple.com/library/archive/technotes/tn2339/_index.html)。

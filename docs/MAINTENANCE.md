@@ -2,6 +2,10 @@
 
 > 这里是开发过程中的维护记录和开发说明，2026-11-18 从 README 原样移到本文件，按日期记的条目保留原样。其中指向 `dist/` 的安装包和验收页链接只在维护者本机有效（`dist/` 不进仓库），公开的安装包请到 [Releases](https://github.com/WZR0821/Jerreader/releases) 下载。功能介绍、下载和使用说明见 [项目首页](../README.md)。
 
+2026-12-11：**双端 2.10.0（88）代码完成（3.0.0 之前的最后一个大版本），验证和打包见 [2.10.0 维护记录](RELEASE_2.10.0_2026-12-11.md)。** 用户 12-09 晚把 3.0.0 规划的第二步、第三步和“安卓 1:1 对齐 iOS”、两端修复合成一版（原定 2.11.0 取消），规格 [SPEC_2.10.0.md](SPEC_2.10.0.md)。做了：安卓竖转横修复和选区连成一块、统一窗口（轻点词句、长按、PDF、漫画都出同一种窗口，位置和轻点判定是两端同一个纯函数）、安卓导入筛选、设计令牌和安卓对齐 iOS（比例归一、图标、浮动标签栏、阅读器栏和导航、弹层转场、启动）、学习接入 AI（结构化调用口、整理、出题、分级）、FSRS 和复习提醒、译文窗口里原文点词对照译文（两端同一份词典切分）、拍照导入漫画（UVDoc 展平、手动调框、可选云端看图）、用 DeepSeek 真实模型验证并据此改五处提示词和请求参数。iOS SwiftData 升到 V5、安卓 Room 升到 12；安卓 `AndroidManifest.xml` 开了 `largeHeap`。最终验证数字以维护记录为准，没有真机验证。
+
+2026-12-08：**双端 2.9.0（87）代码完成（3.0.0 的第一步），验证和打包见 [2.9.0 维护记录](RELEASE_2.9.0_2026-12-08.md)。** 用户 12-08 对 3.0.0 的要求分三步做（2.9.0、2.10.0、2.11.0，定稿叫 3.0.0），这一步做了：标题并目录入口、译文卡「原文」按钮位置、译文卡里选源语言和目标语言、漫画短日文漏识和汉化页按块判语言（含“已是中文”“像是中文”）、AI 用量计数和 DeepSeek 余额、液态玻璃加强（iOS 译文卡整卡玻璃、继续阅读条等；Android 接入 Kyant0 Backdrop 做近似效果）。iOS SwiftData 升到 V4、安卓 Room 升到 11（用量两张表，不进备份）。漫画识字规则先在仓库外的副本里做、在 Mac 上评测，补丁由主会话并入，再移植 Kotlin。未真机验证。
+
 2026-12-08：**双端 2.8.0（86）构建、验收与打包完成。** 用户 12-07 要求把 iOS 26 的液态玻璃做进 Jerreader（Xcode 26.3 编译，规则“纸归内容，玻璃归控件”，Android 外观不动），当晚又要求改译文卡三处（右边对齐、日语注音贴到上一行、签条信息太多），两端同步、整轮回归后发布。用户中途强调译文卡长按选部分文字不能丢，iOS 译文改用可选不可编辑的 UITextView。回归中查出 iOS 26 网页引擎的两处差异（注音空白处长按选词、`<body>` 决定整页书写方向）和三项 iOS 26 界面测试的问题（标签栏收小、半高弹层叠放、表单行懒加载，外观测试的根因是调试版独有的空首选外观），均已处理。另一个工程的构建和模拟器挡了约 6 小时，用户同意后并存运行。验证：iOS 单元 504 项（iOS 26.3、18.2 各一轮）、界面 75 项（两轮，iPad 外壳 1 项跳过）、主机回归；Android shared 222 项、App 单元 479 项、lint、模拟器回归 80 项、界面 29 项、注音和真书各 1 项、Release 冒烟。交付 [未签名 IPA](../dist/iOS/Jerreader-2.8.0-build86-20261208-122909-unsigned.ipa) 和 [Release APK](../dist/Android/Jerreader-Android-2.8.0-build86-20261208-104424-release.apk)。详见 [2.8.0 维护记录](RELEASE_2.8.0_2026-12-08.md)。未真机验证。
 
 2026-12-07：**双端 2.7.0（84）构建、验收与打包完成。** 用户 12-07 要求按 12-05 的学习页重构思路优化学习板块、完善学习闭环（重点是把小说和漫画的内容融入学习），并参照漫画的汉字识别优化 PDF 识字。学习页改成今天｜词句本｜练习｜翻译四个页签；词有了新词、学习中、熟悉、已掌握（及已忽略）的状态，由复习间隔推出；每个词记出处（小说原句和位置，漫画页码、气泡区域和裁图，旧数据首次启动回填）；“新”和“到期”分开、每日额度（词 10、句 5）；阅读器里再查词句本里的词，当天第一次会降一级、排进今天的复习；复习卡用出处做正面、可「回到原文」「继续读」。iOS SwiftData 升到 V3、安卓 Room 升到 10。PDF 识字：两端点按选行规则合成同一套（`shared/parity/pdf_ocr_selection.json`）；iOS 竖排扫描页按漫画几何逐列识字，安卓竖排在 ML Kit 整页结果上按字符位置重建列（逐列重识的第一版实测更差，已弃用）。所有代码写完后被同一台 Mac 上另一个工程的模拟器挡了约 8 小时才构建，其间做了静态核对，用户同意后带例外并存运行。验证：iOS 主机回归 16 组、单元测试 499 项、界面测试 72 项（71 过、iPad 外壳 1 项跳过）；Android shared 212 项、App 单元 479 项、模拟器回归 80 项、界面 29 组、注音和真书各 1 项、Release 冒烟都通过（`full` 加冒烟超过设备阶段 30 分钟期限，拆成 `regression`／`ui`／`ruby` 三次跑，期限不变）。交付 [未签名 IPA](../dist/iOS/Jerreader-2.7.0-build84-20261207-182848-unsigned.ipa) 和 [Release APK](../dist/Android/Jerreader-Android-2.7.0-build84-20261207-191433-release.apk)。详见 [2.7.0 维护记录](RELEASE_2.7.0_2026-12-07.md)。未真机验证。
@@ -50,7 +54,34 @@
 
 Jerreader 是一款面向中、英、日阅读与学习的 iOS 和 Android 电子书阅读器。它支持 EPUB、PDF、DOCX 和 TXT，以原文阅读为主，查词和简体中文翻译按需显示，不把译文插入原文。
 
-## 当前源码：双端 2.8.0（86）
+## 当前源码：双端 2.10.0（88）
+
+2.10.0 的改动、验证和已知问题见 [RELEASE_2.10.0_2026-12-11.md](RELEASE_2.10.0_2026-12-11.md)，规格 [SPEC_2.10.0.md](SPEC_2.10.0.md)。下面的“2.9.0 速查”等说明仍然适用。
+
+2.9.0 是 3.0.0 的第一步：标题并目录入口、译文卡「原文」按钮位置、译文卡里选源语言和目标语言、漫画短日文和汉化页识字、AI 用量计数和 DeepSeek 余额、液态玻璃加强，见 [RELEASE_2.9.0_2026-12-08.md](RELEASE_2.9.0_2026-12-08.md)，规格 [SPEC_2.9.0.md](SPEC_2.9.0.md)，总规划 [PLAN_3.0.0_2026-12-08.md](PLAN_3.0.0_2026-12-08.md)，设计规则 [DESIGN_2.0.md](DESIGN_2.0.md) 第 10、11 节。下面 2.8.0 及更早的说明仍然适用。
+
+### 2.9.0 速查
+
+- **新的共用夹具**（`shared/parity/`）：
+  - `ai_usage.json`：键 `features`、`bodies`（6 种整包格式）、`streams`（8 种流）、`streamOptions`（哪些服务商的 Chat 流要加 `stream_options.include_usage`）、`estimate`（没有用量时的估算）、`balance`（DeepSeek 余额的 URL 规则和显示规则）、`recording`（每次请求怎么记的口径说明）、`numberFormat`（“1.2 万”这类数字）。`normalization` 里写了四项的含义。DeepSeek 的形状 12-08 用真实接口核对过，其余按官方文档写。iOS 由 `scripts/test_ai_usage.swift`（主机套件 `ai-usage`，登记在 `safe_ios_validation.py`）读，安卓由 `shared/src/androidHostTest/.../parity/AIUsageParityTest.kt` 读。**改口径要先改这份夹具，两端一起改。**
+  - `manga_text.json` 新增 8 个顶层键：`shortPages`（短气泡页：`pageShortBalloon`、`pageGlyphSizes`）、`glyphSize`（字号估计，线状墨迹不算）、`shortUtterance`、`plausiblePageShort`、`scriptLanguage`、`mayBeChinese`、`clearlyChinese`、`simplifiedOnly`（GB 2312 里不在 JIS X 0208 的汉字表，按码位排序，逐字比较）。键的含义写在文件开头的 `note` 里；不认识新键的一端会跳过它们。iOS 由 `scripts/test_manga_text.swift`、`scripts/test_manga_reader.swift` 跑，安卓由 `MangaTextParityTest` 跑。简体专有字表 iOS 在 `MangaTextPolicy.swift` 的 `simplifiedOnlyHanziText`，安卓在 `shared/.../manga/MangaSimplifiedHanzi.kt`（3413 字，生成进源码），改字表要两端一起改，测试核对字数和 SHA-256。
+- **用量记录规则**（改动前先读 `ai_usage.json` 的 `recording` 和 SPEC 第 5 节）：
+  - 每次真正发出的 HTTP 请求记一笔，重试每次一笔，命中本机缓存不记；非 2xx 记失败、token 0、不标估；长度截断、内容过滤这类 2xx 正常收尾记成功；2xx 后断流、超时、取消记失败、保留已读到的用量、缺的一边按文字估并标估；ChatGPT 套餐 401 换令牌重发记两笔；查余额和换令牌本身不记。
+  - 功能标签：调用方声明，底层读取。iOS 用 `@TaskLocal`：`AIUsageContext.$feature.withValue(.translate) { … }`（`Core/Services/AIUsageRules.swift`）；安卓用协程上下文元素 `declaringAIFeature(AIFeature.…)`（`usage/AIUsageRecording.kt`），外层已声明的沿用外层（整页翻译里逐块请求仍算整页翻译）。**新增任何会调模型的入口都要声明功能**，没声明记 `other`。
+  - iOS：读法 `Core/Services/AIUsage.swift`（纯 Foundation，被 `chatgpt-plan`、`ai-usage` 两个主机套件编译）和 `AIUsageRules.swift`（记录合成、余额、数字格式、聚合）；记录点在 `BackendTranslationService.swift` 的 `completion()`、`planAttempt`、代理三处 `client.data` 和 `ComicVisionAIService.read`；存储 `Core/Models/AIUsageRecords.swift`（`AIUsageDayRecord`、`AIUsageDetailRecord`，Schema V4）、`Data/Services/AIUsageStore.swift`（`AIUsageRecorder` 串行后台写，启动时 `install` 并清 30 天前明细）、`AIBalanceService.swift`；界面 `App/AIUsageViews.swift`；`--jerreader-usage-ui-fixture`（`App/AIUsageUIFixture.swift`，仅 DEBUG）给界面测试用。
+  - 安卓：`shared/.../translation/AIUsageRules.kt`（commonMain）、`shared/.../translation/AIUsageParsing.kt`（androidMain）；`translation/ModelRequestRunner.kt` 是所有 HTTP 尝试的入口，`usage/AIUsageMeter.track` 包住每次尝试；`usage/{AIUsageRepository,AIUsageSummary,DeepSeekBalanceService}.kt`；`data/AIUsageEntities.kt`、`AIUsageDao.kt`（Room 11：`ai_usage_daily`、`ai_usage_events`，`MIGRATION_10_11`，`schemas/.../11.json`）；界面 `ui/AIUsageScreen.kt`。
+  - **用量不进备份**：两端的备份白名单都不加这两张表（iOS 单测 `testTheUsageTablesAreNotPartOfTheBackup` 读源文件核对）。改数据结构时照 2.7.0 速查的办法升 Schema／Room 版本，并补迁移测试（安卓 `AIUsageMigrationTest` 已加进 `DATA_CLASSES`）。
+  - 余额只对 DeepSeek 官方地址（只认 https）；同一服务商同一密钥 30 秒内不重复请求。
+- **译文卡语言行**：iOS `Features/Reader/ReaderCardLanguage.swift`（选项、标签、是否给“本书都用”）、`ComicCardViews.swift` 的 `ReaderCardLanguageRow`、`EPUBReaderViewModel` 的 `chooseCardSourceLanguage`／`chooseCardTargetLanguage`／`useCardSourceLanguageForWholeBook`；安卓 `shared/.../ui/TranslationCardLanguages.kt`、`androidApp/.../comic/ComicCardLanguages.kt`、`ReaderActivity.changeTranslationLanguages`、`ComicReaderSession.changeCardLanguages`。改语言只影响那一张卡，不写翻译设置；“本书都用这个源语言”写书的语言标签，改之前要先把翻页方向固定下来（`keepDirectionBeforeLanguageChange`／`directionToPin`）。「原文」胶囊的数值两端同一套，在 `ReaderCardHeaderMetrics`（iOS，`EPUBReaderView.swift`）和 `TranslationCardHeaderMetrics.kt`（安卓）。
+- **漫画按块判语言**：iOS `MangaTextReader.swift`（`judgesEachBlock` 开关：卡片“语言”行手选了源语言的，按所选读，不被按块判改回中文）、`MangaTextPolicy.swift`（`scriptLanguage`、`mayBeChinese`、`isClearlyChinese`、`MangaLanguageJudgement` 的 `.book`／`.script`／`.likelyChinese`）；安卓 `MangaPageTextReader.kt`＋`MangaLanguageRereader.kt`（`enabled` 开关；规则抽成不依赖 ML Kit 的小类以便单测）。“已是中文”：iOS 在卡片状态里（`ReaderModels.swift`、`EPUBReaderView.swift`），安卓在 `ComicReaderSession.alreadyChineseState`；整页翻译两端都不发、不擦已在目标语言的块。安卓没有 Vision 兜底，也就没有 `.likelyChinese`。
+- **漫画评测现场**：`/Users/Shared/JerreaderBuilds/2.9.0/manga-fix`（不进仓库）：`REPORT.md`（评测报告）、`CHANGES-2.9.0.md`（改动清单，安卓移植依据）、`patch/ios.patch`、`parity/manga_text.json`、`labels/user/`（两张用户图的 12 页标注）、`eval126/`、`evaluser/`、`py/`、`build.sh`。126 页真值和评测工具仍在 `/Users/Shared/JerreaderBuilds/2.6.0/eval`。改漫画识字规则前后都要在这里全量复测：门槛是 126 页整页召回不低于 90.2%、正文被判成非正文为 0、非正文显示不增加。目录别清（要保留的现场放 `.dev-gc-keep`）。
+- **Android 玻璃**：库是 Kyant0 的 Backdrop（`io.github.kyant0:backdrop` 2.0.1，Apache-2.0），版本在 `gradle/libs.versions.toml` 的 `kyantBackdrop`，依赖写在 `shared/build.gradle.kts` 的 commonMain；2.0.2 要 Compose 1.13，工程升到 1.13 之前不要升。许可全文 `docs/licenses/Backdrop-Apache-2.0.txt`，README「许可与致谢」有一条，三处要一起留着。入口集中在 `shared/.../ui/JerreaderGlass.kt`（`JerreaderGlassScope`、`glassSource()`、`glassSurface()`、`scrollUnderBars()`、`GlassStyles`、`GlassLevel`），Android 实现 `JerreaderGlass.android.kt`；新界面用玻璃走这几个入口，不另写模糊。书籍阅读器（EPUB、PDF）的栏和卡不进玻璃背景层，只着色；设计规则见 DESIGN_2.0.md 第 11 节。
+- **iOS 玻璃新入口**（都在 `JerreaderDesignSystem.swift` 末尾）：`JerreaderGlass.cardReadability`（卡内纸色衬底，默认 25%；DEBUG 可用 `--jerreader-glass-card-tint=<0…0.35>` 覆盖，对比截图用）、`JerreaderEdgeFade`、`jerreaderGlassCardSurface`、`jerreaderGlassListRow`、`jerreaderSheetListBackground`、`jerreaderBottomAccessory`（`tabViewBottomAccessory` 要 iOS 26.1）。标题放大过渡的总开关是 `ReaderNavigationTransition.isEnabled`（`ReaderChromeViews.swift` 末尾），和半高弹层冲突就改成 `false`。
+- **玻璃截图测试**：iOS `JerreaderUITests/JerreaderGlassScreenshotUITests.swift`（类 `JerreaderGlassScreenshotUITests`，7 个用例：阅读器浅色／深色纸、卡不加衬底对比、书架浅／深含继续阅读条、学习今天加设置首页加 AI 大模型加用量页浅／深；附件名 `<light|dark>-…`，`keepAlways`），主要是出图（书架那个另断言“继续阅读”条出现），看图判断玻璃是否可读；导出目录用 `/Users/Shared/JerreaderBuilds/2.9.0/shots/ios-glass/`。安卓 `androidApp/src/androidTest/.../ui/GlassSurfacesScreenshotTest.kt`（`readerBarsAndCardsOverTheText`、`shelfLearningAndTabBar`），夹具 `androidApp/src/debug/.../ui/GlassFixtureActivity.kt`（只在 debug 清单里），截图存 `learning-ui/glass-<场景>-<light|dark>[-flat|-opaque].png`，另写 `glass-device.txt`（SDK 号）；两条都在 `scripts/android_device_validation.py` 的 `UI_CLASSES` 里。写玻璃相关的界面测试要注意：沉浸模式的栏 4 秒后自动收起，截图要先让栏出来再抓。
+- **新增 2.9.0 测试类**：iOS `AIUsageTests`、`ReaderCardLanguageTests`；安卓 shared `AIUsageRulesTests`、`TranslationCardLanguagePolicyTests`、`JerreaderGlassTests`，App 单元 `AIUsageRecordingTest`（用脚本化传输走真实请求代码）、`AIUsageSummaryTest`、`DeepSeekBalanceServiceTest`、`DirectAIRequestsUsageTest`、`ComicCardLanguagesTest`、`MangaLanguageJudgementTest`，设备 `AIUsageMigrationTest`、`AIUsagePageTest`、`ReaderTitleNavigationTest`、`ReaderCardLanguagesTest`。
+- **新 Swift 文件要登记进 `Jerreader.xcodeproj/project.pbxproj`**（App 目标、测试目标各自的 Sources），2.9.0 一共登记了 8 个源文件和 3 个测试文件；漏登记的话 host-test 能过、`build` 会失败。
+
+## 双端 2.8.0（86）
 
 2.8.0 用 Xcode 26.3 编译，iOS 26 上换成液态玻璃（Android 外观不变），并改了译文卡的签条、中日文两端对齐和日语注音的行高，见 [RELEASE_2.8.0_2026-12-08.md](RELEASE_2.8.0_2026-12-08.md)，规格 [SPEC_2.8.0.md](SPEC_2.8.0.md)，设计规则 [DESIGN_2.0.md](DESIGN_2.0.md) 第 10 节。下面 2.7.0 及更早的说明仍然适用。
 
@@ -161,7 +192,7 @@ Jerreader 是一款面向中、英、日阅读与学习的 iOS 和 Android 电�
 2. 在设置中选择“句子”或“段落”后，点击正文直接翻译所在句或所在段。默认开启“轻点翻译时禁用点按翻页”，此时用滑动或底部按钮翻页；关闭轻点模式、使用长按框选时，左右边缘点按翻页会恢复。也可单独关闭该保护开关，让轻点翻译与边缘点按翻页并用。
 3. 长按单词会智能补全，长按句中多个词会优先补全句子；随后拖动系统选区手柄即进入精确模式，严格翻译最终框选内容。
 4. 如系统提示下载语言包，请确认下载；译文默认在选区附近自动避让，拖动卡片顶部的短横条可手动移动，也可点星标收藏。
-5. 顶部导航按钮集中打开目录、全文搜索和书签；字体、字号、背景、间距、日文排版和翻译接入均从齿轮“阅读与翻译”设置中调整。
+5. 2.9.0 起点顶栏的书名（旁边有小箭头）打开阅读导航，集中处理目录、全文搜索和书签；字体、字号、背景、间距、日文排版和翻译接入均从齿轮“阅读与翻译”设置中调整。
 
 PDF 在 iPhone 上使用单页阅读，在 iPad/横屏由 Readium 自动适配单页或双页。开启点句翻译后，轻点带文字层的句子会直接提取并翻译；点按容差固定为屏幕 16pt 并按当前缩放/旋转换算为 PDF 页坐标。双栏论文可在阅读设置中按书开启“论文双栏模式”：文字层与 OCR 的自动点句/点段只在点击的左栏或右栏组装，横跨整页的标题、摘要和图注会退回普通识别。该开关不改变 PDFKit 原生长按及手柄选区。原生长按选区设有手势门，松手后的尾随 tap 不会清除选区；即使 Readium 的选区回调短暂缺失，翻译菜单也会读取 PDFKit 当前选区。没有可用文字层的扫描页会在本机用 Vision 按需 OCR，OCR 长按时间为 0.30 秒，识别结果按页缓存，并只把命中的句子交给当前翻译服务。文字层高亮保留 `PDFSelection`，OCR 高亮保留页内归一化框，缩放、滚动和旋转时统一用 PDFKit 官方坐标转换重算，不会漂移。OCR 断句会结合行距、段首缩进、分栏和竖排几何关系；日文优先保留汉字本文，不把小号假名注音当作正文。低清、倾斜、手写体或复杂多栏扫描件可能影响 OCR 与阅读顺序。支持的 Word 格式为 `.docx`；旧版 `.doc` 不会在 App 内解析。
 
@@ -172,6 +203,7 @@ PDF 在 iPhone 上使用单页阅读，在 iPad/横屏由 Readium 自动适配�
 3. 点“测试连接”，通过后点“添加”。测试只发送固定短句，不发送书籍内容。
 4. 在“设置 → 翻译与 AI”把翻译服务选为“AI 大模型”，或在“设置 → AI 大模型”点“用它翻译”。之后阅读中轻点句子或长按框选即可调用；以后用“换模型”在已添加的供应商和模型之间切换。
 5. 每个模型可单独设置接口格式（OpenAI 兼容、OpenAI Responses、Claude 兼容；Gemini 原生只保留给已经在用它的模型）和思考强度（自动、关闭、低、中、高）。
+6. 2.9.0 起各家的 token 用量记在本机（不进备份），“设置 → AI 大模型”顶部卡显示今天和本月，点进「用量」页；DeepSeek 另显示余额。记录规则见上面“2.9.0 速查”。
 
 AI 大模型会把本次选中的文字、必要上下文和语言方向直接发送给所选服务商，并可能产生费用。App 不把 API Key 写入工程或安装包，但个人设备上的客户端密钥仍应视为可撤销凭据；建议设置平台用量上限并定期轮换。
 

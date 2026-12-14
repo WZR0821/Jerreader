@@ -579,6 +579,14 @@ enum ReaderTranslationDisplayError: Equatable, Sendable {
     case textTooLong(limit: Int)
     case unsupportedLanguage
     case sameLanguage
+    /// 已是中文 (2.9.0): a comic block read as Chinese, with a Chinese
+    /// target. Nothing is sent; the card shows the reading as it is.
+    case alreadyChinese
+    /// 像是中文 (2.9.0): in a Japanese book, a block Vision read as kanji
+    /// that a character of simplified Chinese gives away, where Live Text
+    /// read nothing believable. It is not translated as read; the card
+    /// offers reading it again in Chinese.
+    case likelyChinese
     case languageDownloadDeclined
     case userCancelled
     case translationUnavailable
@@ -606,6 +614,10 @@ enum ReaderTranslationDisplayError: Equatable, Sendable {
             return "当前文本语言暂不支持翻译。Jerreader 优先支持中文、英语和日语。"
         case .sameLanguage:
             return "原文与目标语言相同，请在设置中选择其他目标语言。"
+        case .alreadyChinese:
+            return "已是中文"
+        case .likelyChinese:
+            return "这一块像是中文，按日文读出的字可能不对。"
         case .languageDownloadDeclined:
             return "系统语言包下载未完成。请重试并允许下载，下载期间保持 App 在前台并连接网络。"
         case .userCancelled:
@@ -637,9 +649,17 @@ enum ReaderTranslationDisplayError: Equatable, Sendable {
         }
     }
 
+    /// Why a card whose source is its target is not translated: 已是中文
+    /// on a comic's block read as Chinese (2.9.0, the card shows the
+    /// reading), the old words on any other card.
+    static func sourceIsTarget(_ language: LanguageCode, onComicBlock: Bool) -> Self {
+        onComicBlock && language == .simplifiedChinese ? .alreadyChinese : .sameLanguage
+    }
+
     var canRetry: Bool {
         switch self {
         case .emptySelection, .textTooLong, .unsupportedLanguage, .sameLanguage,
+             .alreadyChinese, .likelyChinese,
              .providerConfigurationInvalid, .providerAuthenticationFailed,
              .providerPlanUsageLimit, .providerPlanSignInRequired, .providerPlanRejected:
             return false

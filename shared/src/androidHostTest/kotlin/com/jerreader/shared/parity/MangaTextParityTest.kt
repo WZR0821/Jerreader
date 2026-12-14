@@ -1,6 +1,7 @@
 package com.jerreader.shared.parity
 
 import com.jerreader.shared.domain.LanguageCode
+import com.jerreader.shared.manga.MangaBlob
 import com.jerreader.shared.manga.MangaCellShape
 import com.jerreader.shared.manga.MangaGrayImage
 import com.jerreader.shared.manga.MangaLocateOutcome
@@ -31,6 +32,11 @@ import org.json.JSONObject
  * collected so one run lists every case that disagrees.
  */
 class MangaTextParityTest {
+    private companion object {
+        /** SHA-256 of the 3413 simplified-only Han characters in code-point order (2.9.0; iOS has the same). */
+        const val SIMPLIFIED_ONLY_SHA256 = "9659942e693e8601003d616d8e0c78e740c15d0f977d83cb7d1b279abe96a84f"
+    }
+
     private class Checks(private val suite: String) {
         private var count = 0
         private val failures = ArrayList<String>()
@@ -54,7 +60,8 @@ class MangaTextParityTest {
         val root = fixture("manga_text.json")
         val checks = Checks("manga-text")
 
-        for (page in root.getJSONArray("pages").objects()) {
+        // 2.9.0: shortPages are pages of the same kind, for the glyph size and short balloons.
+        for (page in root.getJSONArray("pages").objects() + (root.optJSONArray("shortPages")?.objects() ?: emptyList())) {
             val name = page.getString("name")
             val lang = language(page.nullableString("language") ?: "japanese")
             val image = draw(page)
@@ -151,6 +158,18 @@ class MangaTextParityTest {
                     val wanted = List(boundsArray.length()) { boundsArray.getJSONArray(it).ints() }
                     val boxes = blocks.map { listOf(it.textBounds.minX, it.textBounds.minY, it.textBounds.maxX, it.textBounds.maxY) }
                     checks.expect(boxes == wanted) { "$name: page block boxes $boxes, expected $wanted" }
+                }
+                // 2.9.0: which blocks are short balloons, and their glyph sizes.
+                page.optJSONArray("pageShortBalloon")?.booleans()?.let { wantedShort ->
+                    val foundShort = blocks.map { MangaTextLocator.isShortBalloon(analysis, it) }
+                    checks.expect(foundShort == wantedShort) { "$name: short balloons $foundShort, expected $wantedShort" }
+                }
+                page.optJSONArray("pageGlyphSizes")?.let { sizes ->
+                    val wantedSizes = List(sizes.length()) { sizes.getDouble(it) }
+                    val foundSizes = blocks.map { it.layout.glyphSize }
+                    checks.expect(foundSizes == wantedSizes) {
+                        "$name: page block glyph sizes $foundSizes, expected $wantedSizes"
+                    }
                 }
             }
             val minimum = page.nullableInt("restackedWidthAtLeast")
@@ -379,6 +398,82 @@ class MangaTextParityTest {
             checks.expect(kotlin.math.abs(value - want) < 0.001) {
                 "completeness ${quoted(text)} / $expectedCount → $value, expected $want"
             }
+        }
+
+        // 2.9.0: one letter and marks, the script a reading points to, and the glyph size.
+        for (item in root.optJSONArray("shortUtterance")?.objects() ?: emptyList()) {
+            val text = item.getString("text")
+            val tag = item.nullableString("language")
+            val verdict = MangaTextPolicy.isShortUtterance(text, tag)
+            checks.expect(verdict == item.getBoolean("expected")) {
+                "short utterance ${quoted(text)} (${tag ?: "unknown"}) → $verdict"
+            }
+        }
+
+        for (item in root.optJSONArray("plausiblePageShort")?.objects() ?: emptyList()) {
+            val text = item.getString("text")
+            val tag = item.nullableString("language")
+            val short = item.getBoolean("shortBalloon")
+            val verdict = MangaTextPolicy.isPlausiblePageTextForTag(text, tag, shortBalloon = short)
+            checks.expect(verdict == item.getBoolean("expected")) {
+                "page text ${quoted(text)} (${tag ?: "unknown"}, short balloon $short) → $verdict"
+            }
+        }
+
+        for (item in root.optJSONArray("scriptLanguage")?.objects() ?: emptyList()) {
+            val text = item.getString("text")
+            val found = MangaTextPolicy.scriptLanguage(text)?.rawValue
+            val want = item.nullableString("expected")
+            checks.expect(found == want) { "script language ${quoted(text)} → ${found ?: "nil"}, expected ${want ?: "nil"}" }
+        }
+
+        for (item in root.optJSONArray("mayBeChinese")?.objects() ?: emptyList()) {
+            val text = item.getString("text")
+            val verdict = MangaTextPolicy.mayBeChinese(text)
+            checks.expect(verdict == item.getBoolean("expected")) { "may be Chinese ${quoted(text)} → $verdict" }
+        }
+
+        for (item in root.optJSONArray("clearlyChinese")?.objects() ?: emptyList()) {
+            val text = item.getString("text")
+            val short = item.getBoolean("shortBalloon")
+            val verdict = MangaTextPolicy.isClearlyChinese(text, shortBalloon = short)
+            checks.expect(verdict == item.getBoolean("expected")) {
+                "clearly Chinese ${quoted(text)} (short balloon $short) → $verdict"
+            }
+        }
+
+        // The simplified-only table: count, every character, and the SHA-256 of the characters in code-point order.
+        root.optJSONObject("simplifiedOnly")?.let { table ->
+            val characters = table.getString("characters")
+            val ours = MangaTextPolicy.simplifiedOnlyHanziText
+            checks.expect(ours.codePointCount(0, ours.length) == table.getInt("count")) {
+                "simplified-only hanzi: ${ours.codePointCount(0, ours.length)}, expected ${table.getInt("count")}"
+            }
+            checks.expect(ours == characters) { "simplified-only hanzi differ from the fixture" }
+            checks.expect(MangaTextPolicy.simplifiedOnlyHanzi.size == table.getInt("count")) {
+                "simplified-only set: ${MangaTextPolicy.simplifiedOnlyHanzi.size}"
+            }
+            val ordered = ours.codePoints().sorted().toArray()
+            checks.expect(String(ordered, 0, ordered.size) == ours) { "simplified-only hanzi are not in code-point order" }
+            val digest = java.security.MessageDigest.getInstance("SHA-256").digest(ours.toByteArray(Charsets.UTF_8))
+            val hex = digest.joinToString("") { byte -> (byte.toInt() and 0xFF).toString(16).padStart(2, '0') }
+            checks.expect(hex == SIMPLIFIED_ONLY_SHA256) { "simplified-only SHA-256 $hex, expected $SIMPLIFIED_ONLY_SHA256" }
+        }
+
+        // The glyph size of a block's blobs, given as [minX, minY, maxX, maxY] (area is the box's).
+        for (item in root.optJSONArray("glyphSize")?.objects() ?: emptyList()) {
+            val name = item.getString("name")
+            val boxes = item.getJSONArray("blobs")
+            val blobs = List(boxes.length()) { index ->
+                val box = boxes.getJSONArray(index).ints()
+                MangaBlob(
+                    area = (box[2] - box[0] + 1) * (box[3] - box[1] + 1),
+                    minX = box[0], minY = box[1], maxX = box[2], maxY = box[3]
+                )
+            }
+            val size = MangaTextLocator.glyphSize(blobs)
+            val want = item.getDouble("expected")
+            checks.expect(size == want) { "glyph size $name → $size, expected $want" }
         }
 
         checks.expect(MangaTextPolicy.prefersDictionaryLookup("ドドド", isSoundEffect = true, language = MangaTextLanguage.JAPANESE)) {

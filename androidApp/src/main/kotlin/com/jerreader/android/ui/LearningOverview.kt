@@ -194,7 +194,8 @@ object LearningOverviewBuilder {
             LearningRecentRules.Candidate(
                 id = it.lookupKey,
                 stampMillis = maxOf(it.createdAtEpochMillis, it.lastLookedUpAtEpochMillis),
-                isNew = wordStates.getValue(it.lookupKey).isNew
+                // iOS: never answered and still in the review queue (not paused, known or ignored).
+                isNew = wordStates.getValue(it.lookupKey).let { state -> state.isNew && reviewStateInQueue(state) }
             )
         }
         val collected = LearningRecentRules.newlyCollected(candidates, lastReviewAt)

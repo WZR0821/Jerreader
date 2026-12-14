@@ -25,7 +25,7 @@ final class LibraryBackupServiceTests: XCTestCase {
             container.mainContext.insert(old)
             try container.mainContext.save()
         }
-        let schema = Schema(versionedSchema: JerreaderSchemaV3.self)
+        let schema = Schema(versionedSchema: JerreaderSchemaV5.self)
         let upgraded = try ModelContainer(for: schema, migrationPlan: JerreaderMigrationPlan.self,
             configurations: [ModelConfiguration(schema: schema, url: url)])
         let word = try XCTUnwrap(upgraded.mainContext.fetch(FetchDescriptor<WordLookupRecord>()).first)

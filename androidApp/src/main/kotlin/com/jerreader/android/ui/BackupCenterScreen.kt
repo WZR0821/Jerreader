@@ -30,6 +30,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -42,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.jerreader.android.AppGraph
+import com.jerreader.android.backup.BackupFailure
 import com.jerreader.android.backup.RestoreResult
 import com.jerreader.shared.library.LibraryBackupArchiveInfo
 import com.jerreader.shared.library.LibraryBackupPolicy
@@ -89,6 +92,9 @@ fun BackupCenterScreen(
     var backups by remember { mutableStateOf(emptyList<LibraryBackupArchiveInfo>()) }
     var message by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    // iOS `backupLocationError`: an orange row under 当前文件夹 when the folder cannot be read.
+    var locationError by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
     var busy by remember { mutableStateOf(false) }
     var pendingDeletion by remember { mutableStateOf<LibraryBackupArchiveInfo?>(null) }
     var pendingRestore by remember { mutableStateOf<LibraryBackupArchiveInfo?>(null) }
@@ -108,8 +114,8 @@ fun BackupCenterScreen(
 
     suspend fun reload() {
         runCatching { graph.backupService.listBackups() }
-            .onSuccess { backups = it }
-            .onFailure { backups = emptyList(); error = it.message ?: "无法读取备份文件夹。" }
+            .onSuccess { backups = it; locationError = null }
+            .onFailure { backups = emptyList(); locationError = it.message ?: "无法读取备份文件夹。" }
     }
 
     LaunchedEffect(folder?.treeUri) { reload() }
@@ -187,6 +193,49 @@ fun BackupCenterScreen(
         }
     }
 
+    // 导出到其他位置 (iOS exportManualBackup): the system "create document" picker names the copy and
+    // the manual scopes decide what goes in; nothing is pruned and the backup folder is left alone.
+    val exportPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val scopes = manualScopes
+        scope.launch {
+            busy = true; error = null; message = null
+            runCatching {
+                outlivingThisPage {
+                    context.contentResolver.openOutputStream(uri)?.use { output ->
+                        graph.backupService.writeArchiveTo(output, scopes)
+                    } ?: throw BackupFailure("导出文件没有生成成功，请重试。")
+                }
+            }.onSuccess { message = "已导出到所选位置。" }
+                .onFailure { error = it.message ?: "导出没有完成，请稍后重试。" }
+            busy = false
+        }
+    }
+
+    // 导出副本 on a backup row (iOS shareBackup): that one file, copied to a place the user picks.
+    var exporting by remember { mutableStateOf<LibraryBackupArchiveInfo?>(null) }
+    val copyPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri: Uri? ->
+        val target = exporting
+        exporting = null
+        if (uri == null || target == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            busy = true; error = null; message = null
+            runCatching {
+                outlivingThisPage {
+                    context.contentResolver.openOutputStream(uri)?.use { output ->
+                        graph.backupService.copyBackupTo(target.name, output)
+                    } ?: throw BackupFailure("导出文件没有生成成功，请重试。")
+                }
+            }.onSuccess { message = "已导出到所选位置。" }
+                .onFailure { error = it.message ?: "导出没有完成，请稍后重试。" }
+            busy = false
+        }
+    }
+
     LaunchedEffect(startsWithArchivePicker) {
         if (!startsWithArchivePicker) return@LaunchedEffect
         selectForRestore = true
@@ -196,10 +245,13 @@ fun BackupCenterScreen(
     SettingsPage(title = "备份中心", onBack = onBack, bottomBar = bottomBar) {
         SettingsGroup("备份位置", footer = "选择你自己的文件夹，备份直接保存在那里。重装或重签后点‘从备份文件夹恢复’，选择同一文件夹即可恢复并继续使用。") {
             SettingsValueRow("当前文件夹", folder?.displayName ?: "尚未选择外部文件夹", compact = false)
+            locationError?.let {
+                BackupLabelRow(it, icon = JerreaderIcon.WARNING, iconSize = 16.dp, tint = aiWarning(), textColor = aiWarning())
+            }
             suggestedFolder?.let { (uri, name) ->
                 // iOS sets the note and its action in one row, so no rule between them.
                 BackupLabelRow(
-                    "刚恢复的备份来自「$name」。",
+                    "刚恢复的备份来自「$name」",
                     icon = JerreaderIcon.RESTORE,
                     iconSize = 16.dp,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -216,8 +268,15 @@ fun BackupCenterScreen(
         SettingsGroup("自动备份", footer = "在 App 运行时检查是否到期并补做；系统不保证 App 未运行时准点执行。") {
             SettingsToggleRow("自动备份", policy.automaticEnabled,
                 { enabled -> graph.backupPolicy.update { it.copy(automaticEnabled = enabled) } }, showDivider = policy.automaticEnabled)
-            if (policy.automaticEnabled) SettingsValueRow("上次完成",
-                policy.lastAutomaticBackupAtEpochMillis?.let(::formatTimestamp) ?: "尚未备份", compact = false)
+            if (policy.automaticEnabled) {
+                SettingsValueRow("上次完成",
+                    policy.lastAutomaticBackupAtEpochMillis?.let(::formatTimestamp) ?: "尚未备份", compact = false)
+                // iOS `policy.nextDate()`: the last run plus the interval, or now when there has been none.
+                val nextDue = policy.lastAutomaticBackupAtEpochMillis
+                    ?.let { it + maxOf(policy.intervalDays, 1) * 86_400_000L }
+                    ?: System.currentTimeMillis()
+                SettingsValueRow("下次到期", formatTimestamp(nextDue), compact = false)
+            }
         }
         // 2.0: the page's one primary action, a full-width capsule on the canvas
         // with iOS's 4-point row insets under an untitled section's 3-point top.
@@ -233,15 +292,14 @@ fun BackupCenterScreen(
         )
         SettingsGroup("") {
             SettingsActionRow("更多备份选项", { showsAdvanced = !showsAdvanced }, showDivider = showsAdvanced, disclosureExpanded = showsAdvanced)
-            // iOS adds "或导出单独副本"; Android has no export.
             if (showsAdvanced) BackupLabelRow(
-                "按需调整备份范围和保留策略。",
+                "按需调整备份范围、保留策略或导出单独副本。",
                 textColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 showDivider = false
             )
         }
         if (showsAdvanced) {
-        SettingsGroup("自动策略", footer = "超出限制时从最旧的一份开始清理，并保留最新一份。") {
+        SettingsGroup("自动策略") {
             SettingsMenuRow("备份间隔", LibraryBackupPolicy.INTERVAL_CHOICES.map { it to if (it == 1) "每天" else "每 $it 天" },
                 policy.intervalDays, { days -> graph.backupPolicy.update { it.copy(intervalDays = days) } }, enabled = policy.automaticEnabled)
             SettingsMenuRow("保存时间", LibraryBackupPolicy.RETENTION_CHOICES.map { it to if (it == 0) "不按时间删除" else "保留 $it 天" },
@@ -252,7 +310,7 @@ fun BackupCenterScreen(
                 policy.maximumTotalBytes, { bytes -> graph.backupPolicy.update { it.copy(maximumTotalBytes = bytes) } },
                 enabled = policy.automaticEnabled, showDivider = false)
         }
-        SettingsGroup("自动备份范围", footer = "包含书籍文件会让备份明显变大，但重装后无需重新找书。") {
+        SettingsGroup("自动备份范围", footer = "包含书籍文件会让备份明显变大，但它也是重装后无需重新找书的完整方案。") {
             LibraryBackupScope.entries.forEach { option ->
                 BackupScopeRow(option, option in policy.automaticScopes, enabled = policy.automaticEnabled) { checked ->
                     graph.backupPolicy.update { current ->
@@ -262,14 +320,20 @@ fun BackupCenterScreen(
                 }
             }
         }
-        SettingsGroup("手动备份") {
+        SettingsGroup(
+            "手动备份",
+            footer = "“保存到当前文件夹”会直接生成一份可在下方恢复的备份；“导出到其他位置”适合临时另存一份。"
+        ) {
             LibraryBackupScope.entries.forEach { option ->
                 BackupScopeRow(option, option in manualScopes, enabled = !busy) { checked ->
                     manualScopes = if (checked) manualScopes + option else manualScopes - option
                 }
             }
             SettingsActionRow(if (busy) "处理中…" else "保存到当前文件夹", ::createBackup,
-                enabled = folder != null && manualScopes.isNotEmpty() && !busy, showDivider = false, icon = JerreaderIcon.DOWNLOAD)
+                enabled = folder != null && manualScopes.isNotEmpty() && !busy, icon = JerreaderIcon.DOWNLOAD)
+            SettingsActionRow("导出到其他位置",
+                { exportPicker.launch("Jerreader备份-${java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())}.jerbackup.zip") },
+                enabled = manualScopes.isNotEmpty() && !busy, showDivider = false, icon = JerreaderIcon.SHARE)
         }
         }
         SettingsGroup("恢复") {
@@ -293,15 +357,17 @@ fun BackupCenterScreen(
                     info,
                     enabled = !busy,
                     onRestore = { restoringFolder = null; pendingRestore = info },
+                    onExport = { exporting = info; copyPicker.launch(info.name) },
                     onDelete = { pendingDeletion = info },
                     showDivider = index != backups.lastIndex
                 )
             }
         }
+        TranslationCacheStorageGroup(graph)
         // iOS's two `Label`s: what never enters a backup, and what a reinstall loses.
         SettingsGroup("重要说明") {
-            BackupLabelRow("API Key、代理凭据和可再生的翻译缓存都不会写入备份。", icon = JerreaderIcon.LOCK)
-            BackupLabelRow("文件夹授权只保存在当前安装中，重装后需要再次选择同一文件夹。", icon = JerreaderIcon.WARNING, showDivider = false)
+            BackupLabelRow("API Key 和代理访问凭据不进入任何备份；重装后需要重新填写。", icon = JerreaderIcon.LOCK)
+            BackupLabelRow("外部文件夹中的备份不会随 App 卸载删除；文件夹授权只保存在当前安装中，重装后需要再次选择该文件夹。", icon = JerreaderIcon.WARNING, showDivider = false)
         }
         // 2.0 feedback: a jade done notice and a vermilion error banner. iOS shows
         // these results as alerts; Android keeps them at the foot of the page.
@@ -392,7 +458,7 @@ private suspend fun restoreArchive(
             onRestored(result)
             onResult(
                 if (result.isEmpty && result.skippedExisting > 0) {
-                    "备份中的数据已存在，没有产生重复记录。" + result.comicStates.summary.orEmpty()
+                    "备份中的数据已存在，没有产生重复记录。" + result.comicStates.summary.orEmpty() + result.attachmentWarning
                 } else {
                     buildString {
                         append("恢复完成：")
@@ -416,6 +482,7 @@ private suspend fun restoreArchive(
                             append("备份计划（频率、保留、范围）已按这份备份继续。")
                         }
                         result.comicStates.summary?.let { append(it) }
+                        append(result.attachmentWarning)
                         result.adoptedFolderName?.let {
                             append("备份文件夹已继续使用「$it」。")
                         }
@@ -498,14 +565,15 @@ private fun BackupLabelRow(
 /**
  * 2.0 `ManagedBackupRow`: a 36-point drive tile in the backup tint, the date,
  * the file name and its size, then 恢复 as a 30-point tinted capsule and the
- * row's ellipsis menu. Android cannot export a copy, so the menu holds 删除
- * alone, which still asks before deleting.
+ * row's ellipsis menu: 导出副本 (that one file, to a place the user picks) and
+ * 删除, which still asks before deleting.
  */
 @Composable
 private fun BackupArchiveRow(
     info: LibraryBackupArchiveInfo,
     enabled: Boolean,
     onRestore: () -> Unit,
+    onExport: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
     showDivider: Boolean = true
@@ -554,6 +622,12 @@ private fun BackupArchiveRow(
                         JerreaderGlyph(JerreaderIcon.MORE_CIRCLE, accent.copy(alpha = if (enabled) 1f else 0.45f), Modifier.size(22.dp))
                     }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        DropdownMenuItem(
+                            text = { Text("导出副本") },
+                            onClick = { menuOpen = false; onExport() },
+                            modifier = Modifier.testTag("backupRowExport"),
+                            leadingIcon = { JerreaderGlyph(JerreaderIcon.SHARE, MaterialTheme.colorScheme.onSurface, Modifier.size(18.dp)) }
+                        )
                         DropdownMenuItem(
                             text = { Text("删除", color = aiRed()) },
                             onClick = { menuOpen = false; onDelete() },

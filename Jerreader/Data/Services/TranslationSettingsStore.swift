@@ -328,7 +328,8 @@ final class TranslationSettingsStore: ObservableObject {
                 style: .responses,
                 reasoning: model.reasoning,
                 translationPromptTemplate: translationPromptTemplate,
-                grammarAnalysisPromptTemplate: grammarAnalysisPromptTemplate
+                grammarAnalysisPromptTemplate: grammarAnalysisPromptTemplate,
+                entryID: entry.id
             )
         }
         let apiKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -345,7 +346,8 @@ final class TranslationSettingsStore: ObservableObject {
             style: model.style,
             reasoning: model.reasoning,
             translationPromptTemplate: translationPromptTemplate,
-            grammarAnalysisPromptTemplate: grammarAnalysisPromptTemplate
+            grammarAnalysisPromptTemplate: grammarAnalysisPromptTemplate,
+            entryID: entry.id
         )
     }
 

@@ -1078,11 +1078,22 @@ object ScreenshotComicRules {
             var similarExisting = -1
             var similarExistingDistance = Int.MAX_VALUE
             var identicalExisting = -1
+            // Both original-size pages (2.11+) and previously auto-trimmed pages
+            // can be in the same book. Compare each representation to the stored page.
+            val full = ScreenshotBox.full(pictures[i].width, pictures[i].height)
+            val untrimmed = if (existing.isNotEmpty() && boxes[i] != full) fingerprint(pictures[i], full) else prints[i]
             for (k in existing.indices) {
-                when (compareFingerprints(prints[i], existing[k])) {
+                val old = compareFingerprints(prints[i], existing[k])
+                val original = if (untrimmed === prints[i]) old else compareFingerprints(untrimmed, existing[k])
+                val match = when {
+                    original == ScreenshotDuplicate.IDENTICAL || old == ScreenshotDuplicate.IDENTICAL -> ScreenshotDuplicate.IDENTICAL
+                    original == ScreenshotDuplicate.SIMILAR || old == ScreenshotDuplicate.SIMILAR -> ScreenshotDuplicate.SIMILAR
+                    else -> ScreenshotDuplicate.NONE
+                }
+                when (match) {
                     ScreenshotDuplicate.IDENTICAL -> identicalExisting = k
                     ScreenshotDuplicate.SIMILAR -> {
-                        val d = hashDistance(prints[i], existing[k])
+                        val d = minOf(hashDistance(prints[i], existing[k]), hashDistance(untrimmed, existing[k]))
                         if (d < similarExistingDistance) {
                             similarExistingDistance = d
                             similarExisting = k
@@ -1130,6 +1141,64 @@ object ScreenshotComicRules {
             )
         }
         return ScreenshotBatch(items, suggestWebtoon(keptShapes, keptOverlaps), found)
+    }
+
+    // ---- 拍照导入（2.10.0）：照片模式的批规则 ----
+
+    /**
+     * 拍照导入（2.10.0 R5）的批规则：[pictures] 是已经矫正好的整页图片，顺序就是它们进书的顺序
+     * （不再排序）。和 [analyzeBatch] 不同的地方（iOS `analyzePhotoBatch` 同规则）：
+     * - 不找状态栏、不裁纯色边：每张的 `box` 和 `unifiedBox` 都是整张图；`bands` 为空。
+     * - 不做条漫的重叠检测：`overlap` 全为 0，`suggestWebtoon` 为 false。
+     * - 重复页只标不丢：和本批更早一页、或和已有页相像（含完全相同）的，只标 [ScreenshotDuplicate.SIMILAR]，
+     *   所以没有 IDENTICAL；`duplicateOf` / `duplicateOfExisting` 只留较近的那个（一样近留本批的）。
+     * - 全黑、纯色的照片照常报 `blank`（只是标出来，是否收入由确认页决定）；它们不参与比对。
+     * [existing]：要加入的漫画里已有页面的指纹（整页）。
+     */
+    fun analyzePhotoBatch(
+        pictures: List<ScreenshotSignature>,
+        existing: List<ScreenshotFingerprint> = emptyList()
+    ): ScreenshotBatch {
+        val n = pictures.size
+        val blank = pictures.map { blankKind(it) }
+        val boxes = pictures.map { ScreenshotBox.full(it.width, it.height) }
+        val prints = List(n) { fingerprint(pictures[it], boxes[it]) }
+        val items = ArrayList<ScreenshotBatchItem>(n)
+        for (i in 0 until n) {
+            var duplicate = ScreenshotDuplicate.NONE
+            var duplicateOf = -1
+            var duplicateOfExisting = -1
+            if (blank[i] == ScreenshotBlankKind.NONE) {
+                var best = Int.MAX_VALUE
+                for (j in 0 until i) {
+                    if (blank[j] != ScreenshotBlankKind.NONE) continue
+                    if (compareFingerprints(prints[i], prints[j]) == ScreenshotDuplicate.NONE) continue
+                    val d = hashDistance(prints[i], prints[j])
+                    if (d < best) {
+                        best = d
+                        duplicateOf = j
+                    }
+                }
+                var bestExisting = Int.MAX_VALUE
+                for (k in existing.indices) {
+                    if (compareFingerprints(prints[i], existing[k]) == ScreenshotDuplicate.NONE) continue
+                    val d = hashDistance(prints[i], existing[k])
+                    if (d < bestExisting) {
+                        bestExisting = d
+                        duplicateOfExisting = k
+                    }
+                }
+                if (duplicateOf >= 0 || duplicateOfExisting >= 0) {
+                    duplicate = ScreenshotDuplicate.SIMILAR
+                    // The nearer of the two stays; the other is left out.
+                    if (best <= bestExisting) duplicateOfExisting = -1 else duplicateOf = -1
+                }
+            }
+            items.add(
+                ScreenshotBatchItem(blank[i], boxes[i], boxes[i], prints[i], duplicate, duplicateOf, duplicateOfExisting, 0)
+            )
+        }
+        return ScreenshotBatch(items, false, emptyList())
     }
 
     // ---- Rule 5: overlap ----

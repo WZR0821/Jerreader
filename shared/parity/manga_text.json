@@ -1,5 +1,5 @@
 {
-  "note": "Comic text rules (2.2.0), run by iOS host-test manga-text and Android MangaTextParityTest. resolvedLanguage: a tagged book keeps its tag's language; an untagged one (null or empty) is English when the recognized text has no kana or kanji and at least 2 Latin letters making up 60% or more of its Latin, kana, kanji and Hangul letters, otherwise Japanese. Pages are drawn from the shapes in order on a grey canvas: rect fills a box, frame draws its outline, ellipse fills one, ellipseRing draws an outline `thickness` wide (pixel centres, (dx/rx)^2+(dy/ry)^2 <= 1 and > 1 for the radii less the thickness), dots puts 2x2 squares every `spacing` pixels. Coordinates are inclusive pixels, origin top-left. 2.5.0: a page's cells are the shapes (glyph, dots, colon, dot, bar, dash, wave) of its first enclosed block's character cells in reading order and cellsRotated the indices of those turned in the restacked line; shapeRepair runs repairedByShapes(text, shapes) and contextRepair repairedByContext(text, vertical, language). 2.5.0 review: shapeRepair takes an optional language (japanese when absent); repair runs repaired(text, shapes, vertical, language): the shape alignment, then context rules where no cell settled the character: a glyph cell spares it the mark rules (： | 1) but not the look-alike letter rules, any other cell spares it every rule; every character when the shapes are unknown or the alignment is given up; more than 200 cells are not aligned. plausiblePage runs isPlausiblePageText(text, languageTag) (null: unknown).",
+  "note": "Comic text rules (2.2.0), run by iOS host-test manga-text and Android MangaTextParityTest. resolvedLanguage: a tagged book keeps its tag's language; an untagged one (null or empty) is English when the recognized text has no kana or kanji and at least 2 Latin letters making up 60% or more of its Latin, kana, kanji and Hangul letters, otherwise Japanese. Pages are drawn from the shapes in order on a grey canvas: rect fills a box, frame draws its outline, ellipse fills one, ellipseRing draws an outline `thickness` wide (pixel centres, (dx/rx)^2+(dy/ry)^2 <= 1 and > 1 for the radii less the thickness), dots puts 2x2 squares every `spacing` pixels. Coordinates are inclusive pixels, origin top-left. 2.5.0: a page's cells are the shapes (glyph, dots, colon, dot, bar, dash, wave) of its first enclosed block's character cells in reading order and cellsRotated the indices of those turned in the restacked line; shapeRepair runs repairedByShapes(text, shapes) and contextRepair repairedByContext(text, vertical, language). 2.5.0 review: shapeRepair takes an optional language (japanese when absent); repair runs repaired(text, shapes, vertical, language): the shape alignment, then context rules where no cell settled the character: a glyph cell spares it the mark rules (： | 1) but not the look-alike letter rules, any other cell spares it every rule; every character when the shapes are unknown or the alignment is given up; more than 200 cells are not aligned. plausiblePage runs isPlausiblePageText(text, languageTag) (null: unknown). 2.9.0 (new keys; a twin that does not know them skips them): shortPages are page cases like pages, with pageShortBalloon (MangaTextLocator.isShortBalloon of each page block: enclosed, white, not page free text, one line by textLines at most 1.6 glyphs across and 6.5 along) and pageGlyphSizes; glyphSize runs MangaTextLocator.glyphSize on solid blobs [minX, minY, maxX, maxY] (the size is the dimension a sixth down from the longest; a line, aspect over 4, longer than 1.5 times the glyphs' own size is left out, that size taken the same way over the blobs not a line and at least 0.3 of the longest of them; when there are none, that size is under 0.25 of the longest blob, there are more than 2 such lines, or one is longer than 5 times that size or does not run on from a blob of its line (centred within 0.5 of that size across and at most that size away along), every blob counts); shortUtterance runs isShortUtterance(text, languageTag) (one letter, or one or two digits and a Han character, then marks); plausiblePageShort runs isPlausiblePageText(text, languageTag, shortBalloon); scriptLanguage runs scriptLanguage(of:) (null for nil); mayBeChinese runs mayBeChinese (a Han character and fewer than one kana in three); clearlyChinese runs isClearlyChinese(text, shortBalloon) (language is unused: no kana, a simplified-only character, and at least 3 Han of which 2 or a third are simplified-only, or a short utterance in a short balloon); simplifiedOnly is simplifiedOnlyHanziText (GB 2312 Han not in JIS X 0208, radicals left out, in code-point order), compared character for character.",
   "pages": [
     {
       "name": "vertical balloon with furigana to the right of each column",
@@ -6459,5 +6459,1154 @@
       "text": "エピローグだよ",
       "expected": false
     }
-  ]
+  ],
+  "shortPages": [
+    {
+      "name": "2.9.0 a two-em dash after two kana (あの——) does not set the glyph size: the balloon is a page block and a short one",
+      "width": 400,
+      "height": 400,
+      "background": 255,
+      "shapes": [
+        {
+          "kind": "ellipseRing",
+          "cx": 200,
+          "cy": 200,
+          "rx": 45,
+          "ry": 110,
+          "thickness": 3,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 190,
+          "y": 110,
+          "w": 20,
+          "h": 20,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 190,
+          "y": 136,
+          "w": 20,
+          "h": 20,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "rect",
+          "x": 199,
+          "y": 165,
+          "w": 3,
+          "h": 48,
+          "value": 0
+        }
+      ],
+      "taps": [
+        {
+          "x": 225,
+          "y": 150,
+          "expected": {
+            "source": "enclosed",
+            "vertical": true,
+            "lines": 1,
+            "glyphSize": 20,
+            "glyphs": 3
+          }
+        }
+      ],
+      "enclosedCount": 1,
+      "pageBlocks": [
+        "enclosed"
+      ],
+      "pageShortBalloon": [
+        true
+      ],
+      "pageGlyphSizes": [
+        20
+      ]
+    },
+    {
+      "name": "2.9.0 one kana and a vertical ellipsis (あ…) is a short balloon",
+      "width": 400,
+      "height": 400,
+      "background": 255,
+      "shapes": [
+        {
+          "kind": "ellipseRing",
+          "cx": 200,
+          "cy": 200,
+          "rx": 40,
+          "ry": 80,
+          "thickness": 3,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 190,
+          "y": 150,
+          "w": 20,
+          "h": 20,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "rect",
+          "x": 198,
+          "y": 180,
+          "w": 4,
+          "h": 4,
+          "value": 0
+        },
+        {
+          "kind": "rect",
+          "x": 198,
+          "y": 190,
+          "w": 4,
+          "h": 4,
+          "value": 0
+        },
+        {
+          "kind": "rect",
+          "x": 198,
+          "y": 200,
+          "w": 4,
+          "h": 4,
+          "value": 0
+        }
+      ],
+      "taps": [
+        {
+          "x": 200,
+          "y": 175,
+          "expected": {
+            "source": "enclosed",
+            "vertical": true,
+            "lines": 1,
+            "glyphSize": 20
+          }
+        }
+      ],
+      "enclosedCount": 1,
+      "pageBlocks": [
+        "enclosed"
+      ],
+      "pageShortBalloon": [
+        true
+      ],
+      "pageGlyphSizes": [
+        20
+      ]
+    },
+    {
+      "name": "2.9.0 two columns of three glyphs are not a short balloon",
+      "width": 400,
+      "height": 400,
+      "background": 255,
+      "shapes": [
+        {
+          "kind": "ellipseRing",
+          "cx": 200,
+          "cy": 200,
+          "rx": 60,
+          "ry": 90,
+          "thickness": 3,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 205,
+          "y": 160,
+          "w": 20,
+          "h": 20,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 205,
+          "y": 186,
+          "w": 20,
+          "h": 20,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 205,
+          "y": 212,
+          "w": 20,
+          "h": 20,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 175,
+          "y": 160,
+          "w": 20,
+          "h": 20,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 175,
+          "y": 186,
+          "w": 20,
+          "h": 20,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 175,
+          "y": 212,
+          "w": 20,
+          "h": 20,
+          "thickness": 2,
+          "value": 0
+        }
+      ],
+      "taps": [
+        {
+          "x": 200,
+          "y": 200,
+          "expected": {
+            "source": "enclosed",
+            "vertical": true,
+            "lines": 2,
+            "glyphSize": 20
+          }
+        }
+      ],
+      "enclosedCount": 1,
+      "pageBlocks": [
+        "enclosed"
+      ],
+      "pageShortBalloon": [
+        false
+      ],
+      "pageGlyphSizes": [
+        20
+      ]
+    },
+    {
+      "name": "2.9.0 one column of six glyphs is too long for a short balloon",
+      "width": 400,
+      "height": 400,
+      "background": 255,
+      "shapes": [
+        {
+          "kind": "ellipseRing",
+          "cx": 200,
+          "cy": 200,
+          "rx": 60,
+          "ry": 120,
+          "thickness": 3,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 190,
+          "y": 115,
+          "w": 20,
+          "h": 20,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 190,
+          "y": 141,
+          "w": 20,
+          "h": 20,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 190,
+          "y": 167,
+          "w": 20,
+          "h": 20,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 190,
+          "y": 193,
+          "w": 20,
+          "h": 20,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 190,
+          "y": 219,
+          "w": 20,
+          "h": 20,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 190,
+          "y": 245,
+          "w": 20,
+          "h": 20,
+          "thickness": 2,
+          "value": 0
+        }
+      ],
+      "taps": [
+        {
+          "x": 230,
+          "y": 200,
+          "expected": {
+            "source": "enclosed",
+            "vertical": true,
+            "lines": 1,
+            "glyphSize": 20
+          }
+        }
+      ],
+      "enclosedCount": 1,
+      "pageBlocks": [
+        "enclosed"
+      ],
+      "pageShortBalloon": [
+        false
+      ],
+      "pageGlyphSizes": [
+        20
+      ]
+    }
+  ],
+  "glyphSize": [
+    {
+      "name": "two glyphs and a two-em dash",
+      "blobs": [
+        [
+          0,
+          0,
+          19,
+          19
+        ],
+        [
+          0,
+          26,
+          19,
+          45
+        ],
+        [
+          9,
+          52,
+          11,
+          99
+        ]
+      ],
+      "expected": 20
+    },
+    {
+      "name": "a long-vowel bar a glyph long stays",
+      "blobs": [
+        [
+          0,
+          0,
+          19,
+          19
+        ],
+        [
+          9,
+          26,
+          11,
+          43
+        ],
+        [
+          0,
+          50,
+          19,
+          69
+        ]
+      ],
+      "expected": 20
+    },
+    {
+      "name": "!! alone: no blob but lines and dots, every blob counts as before",
+      "blobs": [
+        [
+          0,
+          0,
+          3,
+          29
+        ],
+        [
+          10,
+          0,
+          13,
+          29
+        ],
+        [
+          0,
+          34,
+          3,
+          37
+        ],
+        [
+          10,
+          34,
+          13,
+          37
+        ]
+      ],
+      "expected": 30
+    },
+    {
+      "name": "one glyph",
+      "blobs": [
+        [
+          0,
+          0,
+          19,
+          19
+        ]
+      ],
+      "expected": 20
+    },
+    {
+      "name": "seven glyphs and a long rule: a sixth down is a glyph either way",
+      "blobs": [
+        [
+          0,
+          0,
+          19,
+          19
+        ],
+        [
+          0,
+          25,
+          19,
+          44
+        ],
+        [
+          0,
+          50,
+          19,
+          69
+        ],
+        [
+          0,
+          75,
+          19,
+          94
+        ],
+        [
+          0,
+          100,
+          19,
+          119
+        ],
+        [
+          0,
+          125,
+          19,
+          144
+        ],
+        [
+          0,
+          150,
+          19,
+          169
+        ],
+        [
+          30,
+          0,
+          31,
+          99
+        ]
+      ],
+      "expected": 20
+    },
+    {
+      "name": "a glyph, an ellipsis's dots and a dash: dots do not set the size",
+      "blobs": [
+        [
+          0,
+          0,
+          23,
+          23
+        ],
+        [
+          10,
+          30,
+          13,
+          33
+        ],
+        [
+          10,
+          40,
+          13,
+          43
+        ],
+        [
+          10,
+          50,
+          13,
+          53
+        ],
+        [
+          11,
+          60,
+          13,
+          119
+        ]
+      ],
+      "expected": 24
+    },
+    {
+      "name": "two glyphs and a four-em dash",
+      "blobs": [
+        [
+          0,
+          0,
+          19,
+          19
+        ],
+        [
+          0,
+          26,
+          19,
+          45
+        ],
+        [
+          9,
+          52,
+          11,
+          131
+        ]
+      ],
+      "expected": 20
+    },
+    {
+      "name": "two glyphs and three long lines (hatching): every blob counts as before",
+      "blobs": [
+        [
+          0,
+          0,
+          19,
+          19
+        ],
+        [
+          0,
+          26,
+          19,
+          45
+        ],
+        [
+          30,
+          0,
+          32,
+          47
+        ],
+        [
+          40,
+          0,
+          42,
+          47
+        ],
+        [
+          50,
+          0,
+          52,
+          47
+        ]
+      ],
+      "expected": 48
+    },
+    {
+      "name": "two glyphs and a line six glyphs long (a panel edge): every blob counts as before",
+      "blobs": [
+        [
+          0,
+          0,
+          19,
+          19
+        ],
+        [
+          0,
+          26,
+          19,
+          45
+        ],
+        [
+          30,
+          0,
+          32,
+          119
+        ]
+      ],
+      "expected": 120
+    },
+    {
+      "name": "two glyphs and a line beside their column (a door edge): every blob counts as before",
+      "blobs": [
+        [
+          0,
+          0,
+          19,
+          19
+        ],
+        [
+          0,
+          26,
+          19,
+          45
+        ],
+        [
+          40,
+          0,
+          42,
+          59
+        ]
+      ],
+      "expected": 60
+    },
+    {
+      "name": "a horizontal dash after two glyphs in a row",
+      "blobs": [
+        [
+          0,
+          0,
+          19,
+          19
+        ],
+        [
+          26,
+          0,
+          45,
+          19
+        ],
+        [
+          52,
+          9,
+          99,
+          11
+        ]
+      ],
+      "expected": 20
+    },
+    {
+      "name": "a line under one and a half glyphs long is no dash: every blob counts as before",
+      "blobs": [
+        [
+          0,
+          0,
+          19,
+          19
+        ],
+        [
+          0,
+          26,
+          19,
+          45
+        ],
+        [
+          9,
+          52,
+          11,
+          79
+        ]
+      ],
+      "expected": 28
+    }
+  ],
+  "shortUtterance": [
+    {
+      "text": "あ…",
+      "language": "ja",
+      "expected": true
+    },
+    {
+      "text": "え！？",
+      "language": "ja",
+      "expected": true
+    },
+    {
+      "text": "お――……",
+      "language": "ja",
+      "expected": true
+    },
+    {
+      "text": "え……？",
+      "language": "ja",
+      "expected": true
+    },
+    {
+      "text": "ア〜",
+      "language": "ja",
+      "expected": true
+    },
+    {
+      "text": "あ…?",
+      "language": "ja",
+      "expected": true
+    },
+    {
+      "text": "何！？",
+      "language": "ja",
+      "expected": true
+    },
+    {
+      "text": "何！？",
+      "language": null,
+      "expected": true
+    },
+    {
+      "text": "呃…",
+      "language": "zh",
+      "expected": true
+    },
+    {
+      "text": "啊！",
+      "language": "zh-Hans",
+      "expected": true
+    },
+    {
+      "text": "呃…",
+      "language": "ja",
+      "expected": true
+    },
+    {
+      "text": "あ…",
+      "language": "zh",
+      "expected": false
+    },
+    {
+      "text": "あ…",
+      "language": "en",
+      "expected": false
+    },
+    {
+      "text": "あ",
+      "language": "ja",
+      "expected": false
+    },
+    {
+      "text": "ーい",
+      "language": "ja",
+      "expected": false
+    },
+    {
+      "text": "あC",
+      "language": "ja",
+      "expected": false
+    },
+    {
+      "text": "「あ…",
+      "language": "ja",
+      "expected": false
+    },
+    {
+      "text": "一…",
+      "language": "ja",
+      "expected": false
+    },
+    {
+      "text": "あの",
+      "language": "ja",
+      "expected": false
+    },
+    {
+      "text": "…あ",
+      "language": "ja",
+      "expected": false
+    },
+    {
+      "text": "あ。",
+      "language": "ja",
+      "expected": false
+    },
+    {
+      "text": "A!",
+      "language": null,
+      "expected": false
+    },
+    {
+      "text": "あ … ",
+      "language": "ja",
+      "expected": true
+    },
+    {
+      "text": "7月――",
+      "language": "ja",
+      "expected": true
+    },
+    {
+      "text": "3班…",
+      "language": "zh",
+      "expected": true
+    },
+    {
+      "text": "12月…",
+      "language": null,
+      "expected": true
+    },
+    {
+      "text": "７月―",
+      "language": "ja",
+      "expected": true
+    },
+    {
+      "text": "123月…",
+      "language": "ja",
+      "expected": false
+    },
+    {
+      "text": "1あ…",
+      "language": "ja",
+      "expected": false
+    },
+    {
+      "text": "7…",
+      "language": "ja",
+      "expected": false
+    },
+    {
+      "text": "7月",
+      "language": "ja",
+      "expected": false
+    }
+  ],
+  "plausiblePageShort": [
+    {
+      "text": "あ…",
+      "language": "ja",
+      "shortBalloon": true,
+      "expected": true
+    },
+    {
+      "text": "あ…",
+      "language": "ja",
+      "shortBalloon": false,
+      "expected": false
+    },
+    {
+      "text": "呃…",
+      "language": "zh",
+      "shortBalloon": true,
+      "expected": true
+    },
+    {
+      "text": "呃…",
+      "language": "zh",
+      "shortBalloon": false,
+      "expected": false
+    },
+    {
+      "text": "え！？",
+      "language": "ja",
+      "shortBalloon": true,
+      "expected": true
+    },
+    {
+      "text": "はい",
+      "language": "ja",
+      "shortBalloon": false,
+      "expected": true
+    },
+    {
+      "text": "ーい",
+      "language": "ja",
+      "shortBalloon": true,
+      "expected": false
+    },
+    {
+      "text": "C",
+      "language": "ja",
+      "shortBalloon": true,
+      "expected": false
+    },
+    {
+      "text": "す〜",
+      "language": "ja",
+      "shortBalloon": true,
+      "expected": true
+    },
+    {
+      "text": "あのー",
+      "language": "ja",
+      "shortBalloon": false,
+      "expected": true
+    },
+    {
+      "text": "啊啊咦？",
+      "language": "zh",
+      "shortBalloon": false,
+      "expected": true
+    },
+    {
+      "text": "7月――",
+      "language": "ja",
+      "shortBalloon": true,
+      "expected": true
+    },
+    {
+      "text": "7月――",
+      "language": "ja",
+      "shortBalloon": false,
+      "expected": false
+    }
+  ],
+  "scriptLanguage": [
+    {
+      "text": "请问去学校要怎么走呢……！",
+      "expected": "chinese"
+    },
+    {
+      "text": "怎么办才好呀～",
+      "expected": "chinese"
+    },
+    {
+      "text": "呃…",
+      "expected": "chinese"
+    },
+    {
+      "text": "3班到底是怎么回事啊……",
+      "expected": "chinese"
+    },
+    {
+      "text": "和同龄的陌生人说话这种事…我",
+      "expected": "chinese"
+    },
+    {
+      "text": "晕人群",
+      "expected": "chinese"
+    },
+    {
+      "text": "迷路",
+      "expected": null
+    },
+    {
+      "text": "通勤高峰",
+      "expected": null
+    },
+    {
+      "text": "あ…",
+      "expected": "japanese"
+    },
+    {
+      "text": "あのー",
+      "expected": "japanese"
+    },
+    {
+      "text": "先生がいる",
+      "expected": "japanese"
+    },
+    {
+      "text": "東京都庁へ",
+      "expected": null
+    },
+    {
+      "text": "怎么か好呀～",
+      "expected": null
+    },
+    {
+      "text": "HELLO",
+      "expected": null
+    },
+    {
+      "text": "",
+      "expected": null
+    },
+    {
+      "text": "说する",
+      "expected": "japanese"
+    },
+    {
+      "text": "時々",
+      "expected": "japanese"
+    },
+    {
+      "text": "ハアイ",
+      "expected": "japanese"
+    },
+    {
+      "text": "有多少年没这样了啊17",
+      "expected": "chinese"
+    }
+  ],
+  "mayBeChinese": [
+    {
+      "text": "量人群",
+      "expected": true
+    },
+    {
+      "text": "怎么か好呀～",
+      "expected": true
+    },
+    {
+      "text": "先生がいる",
+      "expected": false
+    },
+    {
+      "text": "迷",
+      "expected": true
+    },
+    {
+      "text": "あの",
+      "expected": false
+    },
+    {
+      "text": "和同齢的生人説活种事…我",
+      "expected": true
+    },
+    {
+      "text": "先生！",
+      "expected": true
+    },
+    {
+      "text": "清向",
+      "expected": true
+    },
+    {
+      "text": "",
+      "expected": false
+    },
+    {
+      "text": "HELLO",
+      "expected": false
+    },
+    {
+      "text": "すごい日",
+      "expected": false
+    },
+    {
+      "text": "不孩是送的啊",
+      "expected": true
+    }
+  ],
+  "clearlyChinese": [
+    {
+      "text": "请问去学校要怎么走呢……！",
+      "language": "zh",
+      "shortBalloon": false,
+      "expected": true
+    },
+    {
+      "text": "晕人群",
+      "language": "zh",
+      "shortBalloon": false,
+      "expected": true
+    },
+    {
+      "text": "怎么办才好呀〜",
+      "language": "zh",
+      "shortBalloon": false,
+      "expected": true
+    },
+    {
+      "text": "啊啊咦？",
+      "language": "zh",
+      "shortBalloon": false,
+      "expected": true
+    },
+    {
+      "text": "说什么呢",
+      "language": "zh",
+      "shortBalloon": false,
+      "expected": true
+    },
+    {
+      "text": "3班到底是怎么回事啊……",
+      "language": "zh",
+      "shortBalloon": false,
+      "expected": true
+    },
+    {
+      "text": "呃…",
+      "language": "zh",
+      "shortBalloon": true,
+      "expected": true
+    },
+    {
+      "text": "呃…",
+      "language": "zh",
+      "shortBalloon": false,
+      "expected": false
+    },
+    {
+      "text": "血小板60单位",
+      "language": "zh",
+      "shortBalloon": false,
+      "expected": false
+    },
+    {
+      "text": "向原一乡",
+      "language": "zh",
+      "shortBalloon": false,
+      "expected": false
+    },
+    {
+      "text": "台吧",
+      "language": "zh",
+      "shortBalloon": false,
+      "expected": false
+    },
+    {
+      "text": "（台吧",
+      "language": "zh",
+      "shortBalloon": false,
+      "expected": false
+    },
+    {
+      "text": "・录大学医学部卒業",
+      "language": "zh",
+      "shortBalloon": false,
+      "expected": false
+    },
+    {
+      "text": "迷路",
+      "language": "zh",
+      "shortBalloon": false,
+      "expected": false
+    },
+    {
+      "text": "通勤高峰",
+      "language": "zh",
+      "shortBalloon": false,
+      "expected": false
+    },
+    {
+      "text": "说する",
+      "language": "zh",
+      "shortBalloon": false,
+      "expected": false
+    },
+    {
+      "text": "龙",
+      "language": "zh",
+      "shortBalloon": true,
+      "expected": false
+    },
+    {
+      "text": "3班…",
+      "language": "zh",
+      "shortBalloon": true,
+      "expected": false
+    },
+    {
+      "text": "",
+      "language": "zh",
+      "shortBalloon": false,
+      "expected": false
+    }
+  ],
+  "simplifiedOnly": {
+    "count": 3413,
+    "characters": "丌专业丛东丝丢两严丧丫丰临为丽举乇么义乌乐乒乓乔乜习乡书乩买亍亏亓亚产亩亲亵亿仃仅仉仑仓仡仨仪仫们仳仵份仿众优伙伛伞伟传伢伤伥伦伧伪伫伲佘佟你佣佤佥佧佬佴佾侄侉侔侗侣侥侦侧侨侩侪侬俅俏俜俞俦俨俩俪俭俱倌倘倜倮债值倾偌偎偷偻偾偿傈傣傥傧储傩傺傻僦僬僳儆儇儋兑兕兖兰关兴兹养兽冁冈军农冯冻冼净凇减凑凤凫凯凳击凼凿刁刍划刖刘则刚创删刨别刭刽刿剀剁剂剐剑剜剡剧劁劂劐劓劝办务劢动劲劳势勋勐勖勰匀匦匮匾华协单卖卟卡卢卣卤卧卫卺厅历厉压厌厍厕厝厢厣县叁发变叠另叵叹叻叼叽吆吒吓吕吖吗吞吡吣吧吨启吱吲吴吵呃呋呐呒呓呔呕呖呗员呙呛呜呢呤呦呲呸咂咔咕咖咙咚咛咝咣咦咧咩咪咭咱咴咻咿哆哌响哎哏哐哑哒哓哔哕哗哙哚哜哝哞哟哧哪哳哼哿唁唉唑唛唠唢唣唤唧唪唬唰唷唼唿啁啃啉啊啐啕啡啤啥啦啧啪啬啭啮啵啶啷啸喁喂喈喏喑喔喱喳喵喷喹喻喽喾嗉嗌嗍嗑嗒嗓嗖嗝嗡嗥嗦嗨嗪嗫嗬嗯嗲嗳嗵嘀嘁嘈嘌嘎嘏嘞嘟嘣嘤嘧嘬嘭嘹嘻嘿噍噔噗噘噙噜噢噩噱噶噻噼嚅嚎嚓嚣嚯嚷囊囔囝囟囡团囤囫园囱围囵图圆圊圣圩圪圬圮圯圳圹场圾坌坍块坚坛坜坝坞坟坠坨坫坭坯坳坶坷坻坼垃垄垅垆垌垒垛垡垦垧垩垫垭垮垲垴垸埂埏埕埘埙埚埝埤埭埯埸埽堇堍堑堞堠塄塌塍塥塬墀墁墉墒墙墚增墩墼壳壶处备复夔够夤夯头夹夺夼奁奂奋奖奶她妆妇妈妒妗妞妤妩妪妫妮妯姊姒姗姘姝姣姬姹娄娅娆娇娈娌娓娣娱娲娴婊婕婧婴婵婶婷婺媪媲媳媵媸嫒嫔嫘嫜嫠嫫嫱嬗嬴嬷孓孙孢孪孬孽宁宄宓实宠审宪宫宽宾对寻导尔尕尘尜尝尥尧尬尴层屉屙屣屦屺屿岁岂岈岍岖岗岘岙岚岛岜岢岣岭岵岽岿峁峄峋峒峤峥峦崂崃崆崞崤崦崧崭崮崴崽崾嵇嵊嵘嵛嵝嵫嵴嶙巅巢巩巯币帅师帏帐帔帕帘帜带帧帮帱帻帼幂幛幞庀庆庋庐庑库应庙庞废庥庳庹庾廑廒廪开异弈张弪弹强彀归录彘彤彻徉徕徜徵德忆忉忏忐忑忒忡忧忪忭忮忾怀态怂怃怄怅怆怊怍怔怵总怼怿恝恧恳恶恸恹恺恻恼恽恿悝您悫悬悭悯悱悻惊惋惕惝惦惩惫惬惭惮惯愠愣愤愦愫慑憋憝憨憷懂懑懒懔懵戆戋戏戕戗战戢戤戥戬户戽戾扃扑扒扔扦执扩扪扫扬扭扯扰扳抚抟抠抡抢护报抨抿拄拎拖拚拟拢拣拥拦拧拨择拴拼拽挎挖挚挛挝挞挠挡挢挣挤挥挪挲挹捂捃捅捆捋捎捞损捡换捣捭捱掂掇掊掐掭掮掰掳掷掸掺掼揍揎揞揠揪揭揲揸揽揿搀搁搂搅搋搌搐搔搛搞搠搡搪搽搿摁摄摅摆摇摈摊摒摔摞摭摹撂撄撅撇撑撖撙撬撵撷撸撺擀擎擐擗擞擤攉攒攥攮敉敌敛敫斋斓斩旎旖旮旯旰时旷昀昕昙昝昱显晌晓晔晕晖晗晚晡晷晾暂暌暧暨曛朊朐术朵杀杂权杈杌杨杩极构枘枞枣枥枧枨枪枫枭枰枵柃柒柙柜柠查柰柽栀栅标栈栉栊栋栌栎栏树栝栳样栾桄桅桉桊桌桕桠桡桢桤桥桦桨桩桫梆检棂棰棱棵棼椐椟椠椤椭楂楗楣楦楱榀榄榆榇榈榉榍榘榨榫榭榷槔槛槟槠樘樨樯樱樾橐橛橥橱橹橼檑檩檫欢欤歆步歧歼殁殂殇殒殓殚殛殡毁毂每毕毖毗毙毡毪毵毹毽氅氆氇氍氐氕氖氘氙氚氟氡氢氦氧氨氩氪氮氯氰氲氽汆汇汉汊汔汛汜污汤汩汴汶汹沅沆沉沏沔沟沣沤沥沦沧沩沪沭沲泐泔泖泞泠泫泮泵泶泷泸泺泻泼泽泾洁洄洇洎洚洧洮洱洹洼浃浆浇浈浊测浍济浏浑浒浓浔浞浠浯浼涂涉涑涔涝涞涟涠涡涣涤润涧涨涩涪涫涮涿淄淖淝淠淼渌渍渎渐渑渔渖渗渲渴湄湓湔溃溅溆溉溧溱溴溻滁滇滏滗滚滟滠满滢滤滥滦滨滩滹漤漩漪漭漯漳漶潆潇潋潍潞潢潲澈澉澌澍澜澧澶濉濑濒濞瀣瀵瀹灏灞灭灵灶灾灿炀炅炔炕炖炜炝炫炱炷炻炼炽烀烁烂烃烊烘烛烤烦烧烨烩烫烬热烯烷焊焐焓焕焖焘焯焰焱煅煊煜煞煨煲煳煸煺熘熠熳熵爝爱爷爸爹牍牖牦牮牯牵牺牿犄犊犋犍犏犟犰犴犷犸狁狈狍狞狨狮狯狰狱狲狳狴狺狻猁猃猎猓猕猞猡猢猬猱猸猹獍獐獒獠獬獭獯獾玎玑玛玟玢玫玮环现玷玺珉珏珐珑珙珧珩珲琊琏琐琚琛琦琨琪琬琮琰琼瑗瑭瑷璀璁璇璎璐璜璨璩璺瓒瓞瓤瓯瓴瓿甏甙甩甭甯电甾畀畅畈畎畲畹疃疒疖疗疙疟疠疡疤疬疮疯疰疴痄痈痉痖痤痦痧痨痪痫痱痹瘀瘃瘅瘊瘌瘐瘕瘗瘘瘙瘛瘥瘦瘩瘪瘫瘭瘳瘵瘸瘼瘾瘿癀癃癍癔癞癣癫癯皂皑皤皱皲盅盎盏盐监盔盘盯盱盹盼眍眙眚眢眨眭眯眵眶睁睃睐睑睢睬睽瞀瞄瞅瞌瞍瞒瞟瞢瞧瞩瞪瞵矫矬矶矸矽矾矿砀码砉砍砑砖砗砘砚砜砝砟砣砩砬砭砰砷砸砹砻砼砾础硇硌硎硐硒硕硖硗硪硭确硷碉碘碛碜碟碡碥碰碱碲碳碴碹磉磕磙磲磷磺礅礓礞礤礴祆祛祜祧祯祸禚离秃秆种秫秭积秸秽稂稃稆稞稣稳稹穑穷穸窀窆窍窑窜窝窠窥窦窨窬窭窳竖竞竽笃笔笕笤笪笫笮笱笸笺笼笾筇筘筚筛筠筢筲筷筹筻签简箅箐箢箦箧箨箩箫箬篑篓篙篚篡篪篮篱篼篾簋簌簏簖簦籁籴类籼籽粑粜粝粞粪粼糁糇糈糌糍糕糗糙糨紧絷綦繇纠纡红纣纤纥约级纨纩纪纫纬纭纯纰纱纲纳纵纶纷纸纹纺纽纾线绀绁绂练组绅细织终绉绊绋绌绍绎经绐绑绒结绔绕绗绘给绚绛络绝绞统绠绡绢绣绥绦继绨绩绪绫续绮绯绰绱绲绳维绵绶绷绸绺绻综绽绾绿缀缁缂缃缄缅缆缇缈缉缋缌缍缎缏缑缒缓缔缕编缗缘缙缚缛缜缝缟缠缡缢缣缤缥缦缧缨缩缪缫缬缭缮缯缰缱缲缳缴缵罂罄罗罚罡罢罱罴罾羁羟羡羧羰羼羿翎翘翟翥翮翱耍耔耖耠耢耥耦耧耩耪耱耵耷耸聂聃聋职聍联聩聪聱肀肃肜肟肠肤肫肮肷肼肽肾肿胀胁胂胍胗胜胧胨胩胪胫胬胭胰胲胳胶胺脍脎脏脐脑脒脓脔脖脘脞脬脲脶脸腈腊腌腙腚腠腧腩腭腻腼腽腾膑膘膛膦膪膻臁臃臊臌臬舀舄舆舔舡舢舣舨舭舯舰舱舴舻舾艄艉艋艏艰艳艴艺艽艿节芄芈芊芎芏芑芗芘芜芡芤芨芩芪芮芰芴芷芾苁苄苇苈苊苋苌苍苎苏苕苘苠苤苯苷茁茇茈茌茏茑茔茕茚茛茧茬茭茳茺茼荃荆荇荑荔荚荛荜荞荟荠荡荣荤荥荦荧荨荩荪荫荬荭荮药荸荽莆莒莘莛莜莩莰莲莳莴莶获莸莹莺莼菀菇菏菔菝菡菥菪菸菹萁萆萏萑萘萜萝萤营萦萧萨葑葙葚葜葳葶葸蒇蒈蒉蒌蒎蒗蒯蒴蒺蒽蓓蓝蓟蓠蓣蓥蓦蓰蔌蔫蔷蔸蔹蔺蔻蔼蕖蕙蕞蕤蕲蕴蕹蕺蕻薅薏薰薷藓藿蘅蘑蘧蘩蘸蘼虏虑虢虬虮虺虼虽虾虿蚀蚁蚂蚍蚜蚝蚧蚨蚬蚱蚴蚵蚺蛀蛊蛏蛐蛑蛘蛰蛱蛲蛳蛴蜇蜓蜕蜗蜞蜡蜢蜣蜮蜱蜾蝇蝈蝤蝥蝰蝻蝼蝽蝾螃螅螈螋螓螗螨螬螭螵蟊蟑蟓蟛蟥蟪蟮蠃蠊蠓蠛蠲蠼衅衔补衩衬衮袄袅袜袭袼裆裉裎裒裢裣裤裥裰裱褙褚褛褡褰褴襻见观规觅视觇览觉觊觋觌觎觏觐觑觖觞觥觫觯觳訇訾詹誊计订讣认讥讦讧讨让讪讫训议讯记讲讳讴讵讶讷许讹论讼讽设访诀证诂诃评诅识诈诉诊诋诌词诎诏译诒诓诔试诖诗诘诙诚诛诜话诞诟诠诡询诣诤该详诧诨诩诫诬语诮误诰诱诲诳说诵诶请诸诹诺读诼诽课诿谀谁谂调谄谅谆谇谈谊谋谌谍谎谏谐谑谒谓谔谕谖谗谘谙谚谛谜谝谟谠谡谢谣谤谥谦谧谨谩谪谫谬谭谮谯谰谱谲谳谴谵谶豇豉豳贝贞负贡财责贤败账货质贩贪贫贬购贮贯贰贱贲贳贴贵贶贷贸费贺贻贼贽贾贿赀赁赂赃资赅赆赇赈赉赊赋赌赍赎赏赐赓赔赕赖赘赙赚赛赜赝赞赠赡赢赣赵赶趄趋趑趔趟趱趴趵趸趼趿跃跄跆跎跑跗跞跤跬跷跸跹跺跻跽踅踌踔踢踣踩踬踮踯踱踹踺踽蹀蹁蹋蹑蹒蹦蹩蹬蹭蹯蹰蹿躏躐躜躞躲躺軎车轧轨轩轫转轭轮软轰轱轲轳轴轵轶轷轸轹轺轻轼载轾轿辁辂较辄辅辆辇辈辉辊辋辍辎辏辐辑输辔辕辖辗辘辙辚辩辫边辽达迁过迈运迓迕还这进远违连迟迤迨迮迳适逄选逊递逛逦逭逯逻遄遗遛遢遴邈邋邓邕邗邙邛邝邡邢邬邮邰邳邴邶邹邺邻邾郄郅郇郏郐郑郓郗郜郝郦郧郫郯郴郸郾鄄鄞鄢鄣鄯鄱鄹酃酆酏酐酗酚酝酞酡酤酮酯酰酱酴酶酹酽酾酿醅醌醑醚醛醣醭醮释鉴銎銮鋈錾鍪鎏鏊鐾鑫钆钇针钉钊钋钌钍钎钏钐钒钓钔钕钗钙钚钛钜钝钞钟钠钡钢钣钤钥钦钧钨钩钪钫钬钭钮钯钰钱钲钳钴钵钶钷钸钹钺钻钼钽钾钿铀铁铂铃铄铅铆铈铉铊铋铌铍铎铐铑铒铕铖铗铘铙铛铜铝铞铟铠铡铢铣铤铥铧铨铩铪铫铬铭铮铯铰铱铲铳铴铵银铷铸铹铺铼铽链铿销锁锂锃锄锅锆锇锈锉锊锋锌锍锎锏锐锑锒锓锔锕锖锗锘错锚锛锝锞锟锡锢锣锤锥锦锨锩锪锫锬锭键锯锰锱锲锴锵锶锷锸锹锺锻锼锾锿镀镁镂镄镅镆镇镉镊镌镍镎镏镐镑镒镓镔镖镗镘镙镛镜镝镞镟镡镢镣镤镥镦镧镨镩镪镫镬镭镯镰镱镲镳镶长门闩闪闫闭问闯闰闱闲闳间闵闶闷闸闹闺闻闼闽闾阀阁阂阃阄阅阆阈阉阊阋阌阍阎阏阐阑阒阔阕阖阗阙阚队阢阱阳阴阵阶阼阽际陆陇陈陉陔陕陡陧陨险陴隐隳隽难雏雒雠雩雯雳雾霁霉霭靓靛靥靳靶鞑鞒鞔鞯鞲韦韧韩韪韫韬页顶顷顸项顺须顼顽顾顿颀颁颂颃预颅领颇颈颉颊颌颍颏颐频颓颔颖颗题颚颛颜额颞颟颠颡颢颤颥颦颧风飑飒飓飕飘飙飚飞飧飨餍饔饥饧饨饩饪饫饬饭饮饯饰饱饲饴饵饶饷饺饼饽饿馀馁馄馅馆馇馈馊馋馍馏馐馑馒馓馔馕马驭驮驯驰驱驳驴驵驶驷驸驹驺驻驼驽驾驿骀骁骂骄骅骆骇骈骊骋验骏骐骑骒骓骖骗骘骚骛骜骝骞骟骠骡骢骣骤骥骧骱骶骷骺髁髂髅髋髌髡髹鬃鬈鬏鬓魇魈魉鱼鱿鲁鲂鲅鲆鲇鲈鲋鲍鲎鲐鲑鲒鲔鲕鲚鲛鲜鲞鲟鲠鲡鲢鲣鲤鲥鲦鲧鲨鲩鲫鲭鲮鲰鲱鲲鲳鲴鲵鲶鲷鲸鲺鲻鲼鲽鳃鳄鳅鳆鳇鳊鳋鳌鳍鳎鳏鳐鳓鳔鳕鳖鳗鳘鳙鳜鳝鳞鳟鳢鸟鸠鸡鸢鸣鸥鸦鸨鸩鸪鸫鸬鸭鸯鸱鸲鸳鸵鸶鸷鸸鸹鸺鸽鸾鸿鹁鹂鹃鹄鹅鹆鹇鹈鹉鹊鹋鹌鹎鹏鹑鹕鹗鹘鹚鹛鹜鹞鹣鹤鹦鹧鹨鹩鹪鹫鹬鹭鹰鹱鹳鹾麂麇麴麽黉黑黟黢黧黩黪黾鼋鼍鼐鼗鼙鼢鼯鼷鼹鼽齄齐齑齿龀龃龄龅龆龇龈龉龊龋龌龙龚龛龟"
+  }
 }

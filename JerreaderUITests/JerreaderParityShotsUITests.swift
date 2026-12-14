@@ -1,0 +1,813 @@
+import UIKit
+import XCTest
+
+/// 2.10.0 R2: the iOS pictures the Android pages are lined up against
+/// (SPEC_2.10.0 3.4-3.8, 7.2). Nothing here asserts how a page looks; each test
+/// walks pages and keeps each frame as an attachment named by the audit
+/// checklist: `<page id>__<state slug>__ios`, with `-dark` after the slug for the
+/// dark frame (prework/audit/checklist.json). Light frames take every state the
+/// fixtures reach; dark frames only `default`. Run on the 430x932 pt simulator.
+///
+/// A step that cannot find its control does not fail the test: the picture is
+/// skipped and the miss is attached as `shot-misses`, so one moved button does
+/// not cost the other 30 frames of the run.
+@MainActor
+final class JerreaderParityShotsUITests: XCTestCase {
+    private var app: XCUIApplication!
+    private var dark = false
+    private var misses: [String] = []
+    private var taken = 0
+
+    override func setUpWithError() throws {
+        continueAfterFailure = true
+        misses = []
+        taken = 0
+    }
+
+    override func tearDown() {
+        let note = "frames \(taken); misses \(misses.count)\n" + misses.joined(separator: "\n")
+        let attachment = XCTAttachment(string: note)
+        attachment.name = "shot-misses"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        XCTAssertTrue(misses.isEmpty, note)
+        print("PARITY-SHOTS " + note.replacingOccurrences(of: "\n", with: " | "))
+        XCUIDevice.shared.appearance = .light
+    }
+
+    private func setAppearance(dark: Bool) {
+        self.dark = dark
+        XCUIDevice.shared.appearance = dark ? .dark : .light
+    }
+
+    // MARK: Tests
+
+    func testIconGallery() {
+        executionTimeAllowance = 500
+        setAppearance(dark: false)
+        for page in 1 ... 6 {
+            app = XCUIApplication()
+            app.launchArguments = [
+                "--jerreader-learning-ui-fixture", "--jerreader-learning-ui-empty",
+                "--jerreader-icon-gallery", "--jerreader-icon-gallery-page=\(page)",
+                "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-ApplePersistenceIgnoreState", "YES",
+            ]
+            app.launch()
+            guard element("icon-gallery").waitForExistence(timeout: 20) else {
+                miss("icons", "page \(page) did not open (the last page may simply not exist)")
+                app.terminate()
+                continue
+            }
+            Thread.sleep(forTimeInterval: 0.8)
+            attach("icons-grid-light-p\(page)")
+            app.terminate()
+        }
+    }
+
+    func testShelfLight() {
+        executionTimeAllowance = 600
+        setAppearance(dark: false)
+        shelfWithBooks(everyState: true)
+        emptyShelf()
+    }
+
+    func testShelfDark() {
+        executionTimeAllowance = 300
+        setAppearance(dark: true)
+        shelfWithBooks(everyState: false)
+    }
+
+    func testReaderLight() {
+        executionTimeAllowance = 800
+        setAppearance(dark: false)
+        reader(everyState: true)
+    }
+
+    func testReaderDark() {
+        executionTimeAllowance = 500
+        setAppearance(dark: true)
+        reader(everyState: false)
+    }
+
+    func testLearningLight() {
+        executionTimeAllowance = 800
+        setAppearance(dark: false)
+        learning(everyState: true)
+    }
+
+    func testLearningDark() {
+        executionTimeAllowance = 600
+        setAppearance(dark: true)
+        learning(everyState: false)
+    }
+
+    func testSettingsLight() {
+        executionTimeAllowance = 800
+        setAppearance(dark: false)
+        settings(everyState: true)
+    }
+
+    func testSettingsDark() {
+        executionTimeAllowance = 600
+        setAppearance(dark: true)
+        settings(everyState: false)
+    }
+
+    /// R6 key pages: the translation window on a tapped sentence (reader-window-translation s03).
+    func testTranslationWindowLight() {
+        executionTimeAllowance = 300
+        setAppearance(dark: false)
+        translationWindow()
+    }
+
+    /// R6 key pages: a text-layer PDF the test draws itself (reader-pdf default, s01, and a tapped-sentence frame).
+    func testPDFLight() {
+        executionTimeAllowance = 300
+        setAppearance(dark: false)
+        pdfReader()
+    }
+
+    /// R6 key pages: the comic reader (the drawn screenshot strip).
+    func testComicLight() {
+        executionTimeAllowance = 300
+        setAppearance(dark: false)
+        comicReader()
+    }
+
+    // MARK: 书架
+
+    private func launchFixture(empty: Bool = false, openLearning: Bool = false, usage: Bool = false) {
+        app?.terminate()
+        app = XCUIApplication()
+        var arguments = [
+            "--jerreader-learning-ui-fixture",
+            "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-ApplePersistenceIgnoreState", "YES",
+        ]
+        if empty { arguments.append("--jerreader-learning-ui-empty") }
+        if openLearning { arguments.append("--jerreader-learning-ui-open") }
+        if usage { arguments += ["--jerreader-standalone-translator-ui-test", "--jerreader-usage-ui-fixture"] }
+        if dark { arguments.append("--jerreader-learning-ui-dark") }
+        app.launchArguments = arguments
+        app.launch()
+    }
+
+    private func shelfWithBooks(everyState: Bool) {
+        launchFixture()
+        guard app.navigationBars["书架"].waitForExistence(timeout: 20) || app.buttons["导入电子书"].waitForExistence(timeout: 10) else {
+            miss("library", "the shelf did not open")
+            return
+        }
+        Thread.sleep(forTimeInterval: 1.5)
+        shot("library", "default")
+        shot("tabbar", "s01")
+        guard everyState else { app.terminate(); return }
+
+        // ⋯ menu, sort menu.
+        if tapIfThere(app.buttons["书架更多操作"], "library-more-menu") {
+            Thread.sleep(forTimeInterval: 0.8)
+            shot("library-more-menu", "s02")
+            dismissMenu()
+        }
+        if tapIfThere(app.buttons["排序方式"], "library-sort-menu") {
+            Thread.sleep(forTimeInterval: 0.8)
+            shot("library-sort-menu", "s02")
+            dismissMenu()
+        }
+        // 导入书籍.
+        if tapIfThere(app.buttons["导入电子书"], "library-import-sheet") {
+            Thread.sleep(forTimeInterval: 1.0)
+            shot("library-import-sheet", "s01")
+        }
+
+        // The cover's own menu, then 管理书籍.
+        launchFixture()
+        // The grid tile, not the 继续阅读 card (a tap on that one opens the reader).
+        let cover = app.buttons.matching(NSPredicate(
+            format: "label CONTAINS %@ AND NOT (label BEGINSWITH %@)", "中日阅读练习", "继续阅读")).firstMatch
+        if cover.waitForExistence(timeout: 15) {
+            cover.press(forDuration: 1.2)
+            Thread.sleep(forTimeInterval: 1.0)
+            shot("library-tile-menu", "default")
+            let manage = app.buttons["编辑书籍信息"].firstMatch
+            if tapIfThere(manage, "library-manage-book") {
+                XCTAssertTrue(app.navigationBars["管理书籍"].waitForExistence(timeout: 10))
+                Thread.sleep(forTimeInterval: 0.8)
+                shot("library-manage-book", "default")
+            } else { XCTFail("未能从书架菜单进入管理书籍") }
+        } else {
+            miss("library-tile-menu", "no cover button with the fixture title")
+        }
+
+        // 批量整理, and its tag field.
+        launchFixture()
+        if tapIfThere(app.buttons["书架更多操作"], "library-batch-organize") {
+            let batch = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "批量整理")).firstMatch
+            if tapIfThere(batch, "library-batch-organize batch item") {
+                _ = app.navigationBars["批量整理"].waitForExistence(timeout: 5)
+                Thread.sleep(forTimeInterval: 1.0)
+                shot("library-batch-organize", "s01")
+                let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "中日阅读练习")).firstMatch
+                if row.exists { row.tap() }
+                Thread.sleep(forTimeInterval: 0.5)
+                shot("library-batch-organize", "s02")
+                // The row's centre is its label; the switch sits at the right edge.
+                let tags = app.switches.matching(NSPredicate(format: "label CONTAINS %@", "追加标签")).firstMatch
+                if tags.waitForExistence(timeout: 6) {
+                    tags.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+                    Thread.sleep(forTimeInterval: 0.6)
+                    shot("library-batch-organize", "s03")
+                } else {
+                    miss("library-batch-organize", "no 追加标签 switch")
+                }
+            }
+        }
+
+        // 漫画 shelf: its import sheet.
+        launchFixture()
+        let comics = app.buttons["漫画"].firstMatch
+        if tapIfThere(comics, "library comics segment") {
+            Thread.sleep(forTimeInterval: 1.0)
+            shot("library", "s06")
+            if tapIfThere(app.buttons["导入电子书"], "library-import-sheet comics") {
+                Thread.sleep(forTimeInterval: 1.0)
+                shot("library-import-sheet", "s02")
+            }
+        }
+        app.terminate()
+    }
+
+    private func emptyShelf() {
+        launchFixture(empty: true)
+        guard app.buttons["导入电子书"].waitForExistence(timeout: 20) else {
+            miss("library", "the empty shelf did not open")
+            return
+        }
+        Thread.sleep(forTimeInterval: 1.5)
+        shot("library", "s01")
+        if tapIfThere(app.buttons["漫画"].firstMatch, "library empty comics segment") {
+            Thread.sleep(forTimeInterval: 1.0)
+            shot("library", "s02")
+        }
+        app.terminate()
+    }
+
+    // MARK: 阅读器（样书）
+
+    private var readerSettings: XCUIElement { app.buttons["阅读设置"] }
+    private var revealTop: XCUIElement { app.buttons["reader-reveal-top"] }
+
+    private func reader(everyState: Bool) {
+        app = XCUIApplication()
+        app.launchArguments = [
+            "--jerreader-sample-book-ui-test", "--jerreader-sample-text-ui-test",
+            "--jerreader-mock-translation-ui-test",
+            "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-ApplePersistenceIgnoreState", "YES",
+        ]
+        app.launch()
+        guard readerSettings.waitForExistence(timeout: 60) else {
+            miss("reader-book", "the sample book did not open")
+            return
+        }
+        chooseLayout("标准")
+        Thread.sleep(forTimeInterval: 0.8)
+        shot("reader-book", "default")
+        shot("reader-book", "s01")
+        shot("reader-chrome-top", "default")
+        shot("reader-chrome-top", "s01")
+        shot("reader-chrome-bottom", "default")
+
+        if everyState {
+            // The bars on the other papers (reader-settings-background states).
+            for (paper, key) in [("护眼", "sepia"), ("冷灰", "gray"), ("深色", "dark")] {
+                choosePaper(paper)
+                Thread.sleep(forTimeInterval: 0.6)
+                shot("reader-book", "paper-\(key)")
+            }
+            choosePaper("浅色")
+            chooseLayout("沉浸")
+            if revealTop.exists {
+                revealTop.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.8)).tap()
+                waitUntilGone(revealTop, timeout: 3)
+            }
+            shot("reader-chrome-top", "s02")
+            shot("reader-book", "s02")
+            chooseLayout("标准")
+
+            // 阅读与翻译 (the settings root).
+            if tapIfThere(readerSettings, "reader-settings") {
+                _ = app.navigationBars["阅读与翻译"].waitForExistence(timeout: 5)
+                Thread.sleep(forTimeInterval: 1.0)
+                shot("reader-settings", "default")
+                shot("reader-settings", "s01")
+                let done = app.navigationBars["阅读与翻译"].buttons["完成"]
+                if done.exists { done.tap() }
+                waitUntilGone(app.navigationBars["阅读与翻译"], timeout: 5)
+            }
+        }
+
+        // 阅读导航 from the title.
+        let title = app.buttons["reader-title-button"]
+        if title.waitForExistence(timeout: 5) {
+            title.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            let sheet = app.navigationBars["阅读导航"]
+            if sheet.waitForExistence(timeout: 5) {
+                Thread.sleep(forTimeInterval: 1.0)
+                shot("reader-nav", "default")
+                if everyState {
+                    shot("reader-nav", "s01")
+                    for (segment, state) in [("搜索", "s03"), ("书签", "s08"), ("批注", "s10")] {
+                        let button = app.buttons[segment].firstMatch
+                        if button.exists {
+                            button.tap()
+                            Thread.sleep(forTimeInterval: 0.8)
+                            shot("reader-nav", state)
+                        } else {
+                            miss("reader-nav", "no \(segment) segment")
+                        }
+                    }
+                }
+                let grip = sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                grip.press(forDuration: 0.05, thenDragTo: grip.withOffset(CGVector(dx: 0, dy: 500)))
+                waitUntilGone(sheet, timeout: 5)
+            } else {
+                miss("reader-nav", "the navigation sheet did not open")
+            }
+        } else {
+            miss("reader-nav", "no title button")
+        }
+        app.terminate()
+    }
+
+    private func translationWindow() {
+        app = XCUIApplication()
+        app.launchArguments = [
+            "--jerreader-sample-book-ui-test", "--jerreader-sample-text-ui-test",
+            "--jerreader-mock-translation-ui-test",
+            "--jerreader-card-ai-ui-test", "-reader.aiActionBar.hidden", "NO",
+            "-translation.quickSentenceEnabled", "YES", "-reader.window.outsideTap", "closeOnly",
+            "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-ApplePersistenceIgnoreState", "YES",
+        ]
+        app.launch()
+        guard readerSettings.waitForExistence(timeout: 60) else {
+            miss("reader-window-translation", "the sample book did not open")
+            return
+        }
+        chooseLayout("标准")
+        let page = app.webViews.firstMatch
+        guard page.waitForExistence(timeout: 20) else {
+            miss("reader-window-translation", "no page")
+            app.terminate()
+            return
+        }
+        let mock = app.textViews.matching(NSPredicate(format: "label CONTAINS %@", "Mock 翻译结果")).firstMatch
+        let points: [(CGFloat, CGFloat)] = [(0.50, 0.30), (0.46, 0.36), (0.54, 0.24), (0.42, 0.42), (0.58, 0.33), (0.38, 0.27)]
+        for (x, y) in points {
+            page.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).tap()
+            if mock.waitForExistence(timeout: 6) { break }
+        }
+        if mock.exists {
+            Thread.sleep(forTimeInterval: 0.8)
+            shot("reader-window-translation", "s03")
+        } else {
+            miss("reader-window-translation", "a tap on a sentence did not open the translation window")
+        }
+        app.terminate()
+    }
+
+    /// One A4 page of invented Japanese (no book's text), drawn with UIGraphicsPDFRenderer so it has a text layer.
+    private func writeSamplePDF() throws -> URL {
+        let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("jerreader-parity-sample.pdf")
+        try? FileManager.default.removeItem(at: url)
+        let bounds = CGRect(x: 0, y: 0, width: 595, height: 842)
+        let style = NSMutableParagraphStyle()
+        style.lineSpacing = 14
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: UIFont.systemFont(ofSize: 26),
+            .foregroundColor: UIColor.black,
+            .paragraphStyle: style,
+        ]
+        let text = "朝から静かな雨が降っていました。私は小さな図書館で、新しい本をゆっくり読みました。帰りに温かいお茶を買って、家へ歩きました。"
+        try UIGraphicsPDFRenderer(bounds: bounds).writePDF(to: url) { context in
+            context.beginPage()
+            (text as NSString).draw(in: CGRect(x: 60, y: 260, width: 475, height: 420), withAttributes: attributes)
+        }
+        return url
+    }
+
+    private func pdfReader() {
+        let sample: URL
+        do {
+            sample = try writeSamplePDF()
+        } catch {
+            miss("reader-pdf", "could not draw the sample PDF: \(error)")
+            return
+        }
+        app = XCUIApplication()
+        app.launchArguments = [
+            "--jerreader-sample-book-ui-test", "--jerreader-sample-pdf-path=\(sample.path)",
+            "--jerreader-mock-translation-ui-test",
+            "-translation.quickSentenceEnabled", "YES", "-reader.window.outsideTap", "closeOnly",
+            "-reader.layoutMode", "standard",
+            "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-ApplePersistenceIgnoreState", "YES",
+        ]
+        app.launch()
+        guard readerSettings.waitForExistence(timeout: 60) else {
+            miss("reader-pdf", "the sample PDF did not open")
+            app.terminate()
+            return
+        }
+        Thread.sleep(forTimeInterval: 2)
+        // Opened, no window: the frame the Android page is lined up against.
+        shot("reader-pdf", "default")
+        shot("reader-pdf", "s01")
+        // A tap on a sentence (tap translation is on) opens the window; the page position of the text is not known
+        // in advance, so a few points inside the middle band are tried.
+        let mock = app.textViews.matching(NSPredicate(format: "label CONTAINS %@", "Mock 翻译结果")).firstMatch
+        let window = app.windows.firstMatch
+        outer: for y in stride(from: 0.30, through: 0.62, by: 0.04) {
+            for x in [0.42, 0.55] {
+                window.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).tap()
+                if mock.waitForExistence(timeout: 3) { break outer }
+            }
+        }
+        if mock.exists {
+            Thread.sleep(forTimeInterval: 0.8)
+            attach("reader-pdf__s02-window__ios")
+        } else {
+            miss("reader-pdf", "a tap on the PDF text did not open the translation window")
+        }
+        app.terminate()
+    }
+
+    private func comicReader() {
+        app = XCUIApplication()
+        app.launchArguments = [
+            "--jerreader-screenshot-comic-ui-test", "--jerreader-comic-ui-test",
+            "--jerreader-mock-translation-ui-test",
+            "-reader.layoutMode", "standard",
+            "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-ApplePersistenceIgnoreState", "YES",
+        ]
+        app.launch()
+        let strip = element("comic-webtoon-strip")
+        guard strip.waitForExistence(timeout: 90) else {
+            miss("reader-comic", "the screenshot comic did not open")
+            app.terminate()
+            return
+        }
+        Thread.sleep(forTimeInterval: 1.5)
+        shot("reader-comic", "default")
+        shot("reader-comic", "s02")
+        shot("reader-chrome-top", "s05")
+        app.terminate()
+    }
+
+    // MARK: 学习
+
+    /// 开始复习, the first card's front (显示释义) and, after a tap on it, its back. True when the session began.
+    private func reviewCardFrontAndBack() -> Bool {
+        let begin = element("review-begin")
+        guard begin.waitForExistence(timeout: 5), begin.isEnabled else {
+            miss("learning-word-review", "开始复习 is missing or disabled")
+            return false
+        }
+        begin.tap()
+        let reveal = element("review-reveal")
+        guard reveal.waitForExistence(timeout: 10) else {
+            miss("learning-word-review", "no card after 开始复习")
+            return true
+        }
+        Thread.sleep(forTimeInterval: 0.6)
+        shot("learning-word-review", "s04")
+        reveal.tap()
+        _ = app.buttons["认识"].waitForExistence(timeout: 5)
+        Thread.sleep(forTimeInterval: 0.8)
+        shot("learning-word-review", "s05")
+        return true
+    }
+
+    private func learning(everyState: Bool) {
+        launchFixture(openLearning: true)
+        guard app.navigationBars["学习"].waitForExistence(timeout: 20), element("today-start-review").waitForExistence(timeout: 10) else {
+            miss("learning-today", "the learning page did not open")
+            return
+        }
+        Thread.sleep(forTimeInterval: 1.0)
+        shot("learning-today", "default")
+        shot("learning-hub", "s01")
+        shot("tabbar", "s02")
+
+        tab("词句本")
+        _ = app.buttons["词语"].waitForExistence(timeout: 5)
+        Thread.sleep(forTimeInterval: 0.8)
+        shot("learning-notebook-words", "default")
+        if everyState {
+            shot("learning-notebook-words", "s01")
+            shot("learning-hub", "s02")
+            // A word's page.
+            let word = app.staticTexts["学校"].firstMatch
+            if tapIfThere(word, "learning-word-detail") {
+                Thread.sleep(forTimeInterval: 1.2)
+                shot("learning-word-detail", "default")
+                backIfThere()
+            }
+            // The filter and a search with nothing in it.
+            let filter = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "筛选")).firstMatch
+            if tapIfThere(filter, "learning-notebook-words filter menu") {
+                Thread.sleep(forTimeInterval: 0.8)
+                shot("learning-notebook-words", "s10")
+                dismissMenu()
+            }
+        }
+        tab("句子与台词")
+        Thread.sleep(forTimeInterval: 0.6)
+        shot("learning-notebook-sentences", "default")
+        tab("语法")
+        Thread.sleep(forTimeInterval: 0.6)
+        shot("learning-notebook-grammar", "default")
+        if everyState {
+            let note = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "ながら")).firstMatch
+            if tapIfThere(note, "learning-grammar-detail") {
+                Thread.sleep(forTimeInterval: 1.0)
+                shot("learning-grammar-detail", "default")
+                backIfThere()
+            }
+        }
+
+        tab("练习")
+        _ = element("practice-words").waitForExistence(timeout: 5)
+        Thread.sleep(forTimeInterval: 0.8)
+        shot("learning-practice", "default")
+        shot("learning-hub", "s03")
+        shot("learning-practice", "s01")
+        for (identifier, page) in [
+            ("practice-words", "learning-word-review"), ("practice-sentences", "learning-sentence-review"),
+            ("practice-cloze", "learning-sentence-cloze"), ("practice-growth", "learning-growth-report"),
+        ] {
+            let row = element(identifier)
+            guard row.waitForExistence(timeout: 5) else { miss(page, "no row \(identifier)"); continue }
+            row.tap()
+            Thread.sleep(forTimeInterval: 1.2)
+            shot(page, "default")
+            // R6: 开始复习 on the word cards, front then flipped (s04, s05).
+            let startedReview = page == "learning-word-review" && reviewCardFrontAndBack()
+            if app.navigationBars.buttons.firstMatch.exists {
+                app.navigationBars.buttons.firstMatch.tap()
+                _ = element("practice-words").waitForExistence(timeout: 5)
+                // A running group may need a second step back to the practice list.
+                if startedReview, !element("practice-words").exists, app.navigationBars.buttons.firstMatch.exists {
+                    app.navigationBars.buttons.firstMatch.tap()
+                    _ = element("practice-words").waitForExistence(timeout: 5)
+                }
+            }
+        }
+
+        // 一键出题: its range page.
+        let quiz = element("practice-quiz")
+        if tapIfThere(quiz, "learning-practice-ai") {
+            Thread.sleep(forTimeInterval: 1.2)
+            shot("learning-practice-ai", "default")
+            shot("learning-practice-ai", "s01")
+            if app.navigationBars.buttons.firstMatch.exists {
+                app.navigationBars.buttons.firstMatch.tap()
+                _ = element("practice-words").waitForExistence(timeout: 5)
+            }
+        }
+
+        tab("翻译")
+        Thread.sleep(forTimeInterval: 1.0)
+        shot("learning-translate-word", "default")
+        shot("learning-hub", "s04")
+        app.terminate()
+
+        if everyState {
+            launchFixture(empty: true, openLearning: true)
+            if app.navigationBars["学习"].waitForExistence(timeout: 20) {
+                Thread.sleep(forTimeInterval: 1.0)
+                shot("learning-today", "s02")
+                shot("learning-hub", "s05")
+                tab("词句本")
+                Thread.sleep(forTimeInterval: 0.8)
+                shot("learning-notebook-words", "s02")
+                tab("练习")
+                Thread.sleep(forTimeInterval: 0.8)
+                shot("learning-practice", "s02")
+            }
+            app.terminate()
+        }
+    }
+
+    // MARK: 设置
+
+    private func settings(everyState: Bool) {
+        launchFixture(empty: true, usage: true)
+        guard app.navigationBars["学习"].waitForExistence(timeout: 20) else {
+            miss("settings-home", "the app did not open")
+            return
+        }
+        app.tabBars.buttons["设置"].tap()
+        guard app.navigationBars["设置"].waitForExistence(timeout: 5) else {
+            miss("settings-home", "no settings page")
+            return
+        }
+        Thread.sleep(forTimeInterval: 1.0)
+        shot("settings-home", "default")
+        shot("tabbar", "s03")
+        shot("settings-home", "s01")
+
+        openRow("themeSettingsLink", "界面主题", "settings-theme")
+        Thread.sleep(forTimeInterval: 1.0)
+        shot("settings-theme", "default")
+        shot("settings-theme", "s01")
+        shot("settings-theme", "s06")
+        if everyState {
+            for _ in 0 ..< 2 { app.swipeUp() }
+            Thread.sleep(forTimeInterval: 0.6)
+            shot("settings-theme", "lower")
+        }
+        backIfThere()
+
+        openRow("readerDefaultsLink", "默认阅读排版", "settings-reader-defaults")
+        Thread.sleep(forTimeInterval: 1.0)
+        shot("settings-reader-defaults", "default")
+        backIfThere()
+
+        openRow("translationSettingsLink", "翻译与 AI", "settings-translation")
+        Thread.sleep(forTimeInterval: 1.0)
+        shot("settings-translation", "default")
+        shot("settings-translation", "s01")
+        // 学习与 AI (2.10.0): a row of this page.
+        let learningAI = element("learningAISettingsLink")
+        if !learningAI.exists { app.swipeUp() }
+        if tapIfThere(learningAI, "settings-learning-ai") {
+            Thread.sleep(forTimeInterval: 1.2)
+            shot("settings-learning-ai", "default")
+            backIfThere()
+        }
+        let offline = app.buttons["离线资源"].firstMatch
+        if !offline.exists { app.swipeUp() }
+        if tapIfThere(offline, "settings-offline") {
+            Thread.sleep(forTimeInterval: 1.2)
+            shot("settings-offline", "default")
+            backIfThere()
+        }
+        backIfThere()
+
+        openRow("aiModelsSettingsLink", "AI 大模型", "settings-ai-models")
+        Thread.sleep(forTimeInterval: 1.5)
+        shot("settings-ai-models", "default")
+        shot("settings-ai-models", "s01")
+        if everyState {
+            sheet("aiHelpButton", "ai-models-info-sheet", "default", close: "closeAIHelp")
+            sheet("switchModelButton", "ai-models-switch-sheet", "default", close: "closeModelSwitcher")
+            sheet("addProviderButton", "ai-add-provider", "default", close: "cancelAddProvider")
+        }
+        // A provider's page, and the usage page.
+        let provider = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "provider-")).firstMatch
+        if tapIfThere(provider, "ai-provider-detail") {
+            Thread.sleep(forTimeInterval: 1.2)
+            shot("ai-provider-detail", "default")
+            backIfThere()
+        }
+        let usage = element("usageSummaryRow")
+        if tapIfThere(usage, "ai-usage") {
+            Thread.sleep(forTimeInterval: 1.2)
+            shot("ai-usage", "default")
+            backIfThere()
+        }
+        backIfThere()
+
+        openRow("backupSettingsLink", "备份与恢复", "settings-backup")
+        Thread.sleep(forTimeInterval: 1.2)
+        shot("settings-backup", "default")
+        // 翻译缓存 section, further down the same page.
+        let cacheLimit = element("cache-limit")
+        for _ in 0 ..< 3 where !cacheLimit.isHittable { app.swipeUp() }
+        if cacheLimit.exists {
+            Thread.sleep(forTimeInterval: 0.6)
+            shot("settings-translation-cache", "default")
+        } else {
+            miss("settings-translation-cache", "no cache-limit row on the backup page")
+        }
+        backIfThere()
+        openRow("privacySettingsLink", "数据与隐私", "settings-privacy")
+        Thread.sleep(forTimeInterval: 1.0)
+        shot("settings-privacy", "default")
+        backIfThere()
+        openRow("guideSettingsLink", "操作指南", "settings-guide")
+        Thread.sleep(forTimeInterval: 1.0)
+        shot("settings-guide", "default")
+        app.terminate()
+    }
+
+    private func openRow(_ identifier: String, _ title: String, _ page: String) {
+        var row = element(identifier)
+        if !row.waitForExistence(timeout: 5) {
+            row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
+        }
+        if !tapIfThere(row, page) { return }
+        _ = app.navigationBars.firstMatch.waitForExistence(timeout: 5)
+    }
+
+    /// Opens a sheet by the control's identifier, takes it, closes it.
+    private func sheet(_ opener: String, _ page: String, _ state: String, close: String) {
+        let button = element(opener)
+        guard tapIfThere(button, page) else { return }
+        Thread.sleep(forTimeInterval: 1.2)
+        shot(page, state)
+        let closer = element(close)
+        if closer.exists { closer.tap() } else {
+            let grip = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12))
+            grip.press(forDuration: 0.05, thenDragTo: grip.withOffset(CGVector(dx: 0, dy: 500)))
+        }
+        Thread.sleep(forTimeInterval: 0.8)
+    }
+
+    // MARK: Driving
+
+    private func element(_ identifier: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: identifier).firstMatch
+    }
+
+    private func tab(_ title: String) {
+        let button = app.buttons[title]
+        if button.waitForExistence(timeout: 5) { button.tap() } else { miss("tab", "no segment \(title)") }
+    }
+
+    @discardableResult
+    private func tapIfThere(_ target: XCUIElement, _ what: String) -> Bool {
+        guard target.waitForExistence(timeout: 6) else {
+            miss(what, "control not found")
+            return false
+        }
+        target.tap()
+        return true
+    }
+
+    private func backIfThere() {
+        let back = app.navigationBars.buttons.firstMatch
+        if back.exists { back.tap() }
+        Thread.sleep(forTimeInterval: 0.6)
+    }
+
+    /// A pop-up menu closes on a tap in the dimmed part of the screen.
+    private func dismissMenu() {
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.62)).tap()
+        Thread.sleep(forTimeInterval: 0.6)
+    }
+
+    private func waitUntilGone(_ element: XCUIElement, timeout: TimeInterval) {
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element)
+        _ = XCTWaiter.wait(for: [gone], timeout: timeout)
+    }
+
+    private func miss(_ page: String, _ why: String) {
+        misses.append("\(page): \(why)")
+    }
+
+    /// `<page>__<state>__ios`; the dark pass adds `-dark` to the state.
+    private func shot(_ page: String, _ state: String) {
+        attach("\(page)__\(state)\(dark ? "-dark" : "")__ios")
+    }
+
+    private func attach(_ name: String) {
+        Thread.sleep(forTimeInterval: 0.8)
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        taken += 1
+    }
+
+    private func chooseLayout(_ title: String) {
+        guard readerSettings.waitForExistence(timeout: 10) else { miss("reader", "no 阅读设置 for layout"); return }
+        readerSettings.tapReaderChrome(in: app, revealingWith: revealTop)
+        let sheet = app.navigationBars["阅读与翻译"]
+        guard sheet.waitForExistence(timeout: 5) else { miss("reader", "settings sheet did not open"); return }
+        let segment = app.buttons[title == "沉浸" ? "readerLayout-immersive" : "readerLayout-standard"]
+        for _ in 0 ..< 4 {
+            if segment.isHittable { break }
+            app.swipeUp()
+        }
+        if segment.isHittable { segment.tap() } else { miss("reader", "界面布局 not reachable") }
+        sheet.buttons["完成"].tap()
+        waitUntilGone(sheet, timeout: 5)
+    }
+
+    private func choosePaper(_ title: String) {
+        guard readerSettings.waitForExistence(timeout: 10) else { miss("reader", "no 阅读设置 for paper"); return }
+        readerSettings.tapReaderChrome(in: app, revealingWith: revealTop)
+        let sheet = app.navigationBars["阅读与翻译"]
+        guard sheet.waitForExistence(timeout: 5) else { miss("reader", "settings sheet did not open"); return }
+        let swatch = app.buttons["\(title)背景"]
+        var nudges = 0
+        while nudges < 14, !swatch.isHittable {
+            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.74))
+            let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.50))
+            from.press(forDuration: 0.05, thenDragTo: to)
+            nudges += 1
+        }
+        if swatch.isHittable { swatch.tap() } else { miss("reader", "the \(title) paper not reachable") }
+        sheet.buttons["完成"].tap()
+        waitUntilGone(sheet, timeout: 5)
+    }
+}

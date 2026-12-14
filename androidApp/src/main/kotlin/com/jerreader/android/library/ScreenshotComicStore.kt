@@ -13,6 +13,21 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
+ * Where a comic's pages came from (2.10.0): screenshots (截图成册, 2.6.0) or
+ * photographed pages (拍照导入). Kept in the record as `source`; a record
+ * written before 2.10.0 has none and is a screenshot comic.
+ */
+enum class ScreenshotComicSource(val raw: String) {
+    SCREENSHOT("screenshot"),
+    PHOTO("photo");
+
+    companion object {
+        /** Empty or unknown reads as screenshot. */
+        fun fromRaw(raw: String?): ScreenshotComicSource = entries.firstOrNull { it.raw == raw } ?: SCREENSHOT
+    }
+}
+
+/**
  * One page of a screenshot comic as the 截图成册 rules remember it (2.6.0):
  * the SHA-256 of its picture in the library CBZ (which page it is) and its
  * perceptual fingerprint (what a later batch is compared with).
@@ -30,7 +45,9 @@ data class ScreenshotComicRecord(
     val bands: List<ScreenshotSizeBands>,
     val pages: List<ScreenshotComicPage>,
     val createdAtMillis: Long,
-    val updatedAtMillis: Long
+    val updatedAtMillis: Long,
+    /** 2.10.0 (record version 2); earlier records are screenshot comics. */
+    val source: ScreenshotComicSource = ScreenshotComicSource.SCREENSHOT
 ) {
     /**
      * The fingerprints of the comic's pages as they are now ([pageSha256s],
@@ -51,6 +68,7 @@ data class ScreenshotComicRecord(
 
     fun toJson(): JSONObject = JSONObject()
         .put("version", VERSION)
+        .put("source", source.raw)
         .put("createdAtMillis", createdAtMillis)
         .put("updatedAtMillis", updatedAtMillis)
         .put("bands", JSONArray(bands.map { size ->
@@ -71,7 +89,7 @@ data class ScreenshotComicRecord(
         }))
 
     companion object {
-        const val VERSION = 1
+        const val VERSION = 2
 
         /** Throws on anything that is not a record of this or an older version. */
         fun fromJson(json: JSONObject): ScreenshotComicRecord {
@@ -107,7 +125,8 @@ data class ScreenshotComicRecord(
                 bands = bands,
                 pages = pages,
                 createdAtMillis = json.optLong("createdAtMillis", 0L),
-                updatedAtMillis = json.optLong("updatedAtMillis", 0L)
+                updatedAtMillis = json.optLong("updatedAtMillis", 0L),
+                source = ScreenshotComicSource.fromRaw(json.optString("source", "").takeIf { it.isNotEmpty() })
             )
         }
 
@@ -153,10 +172,19 @@ class ScreenshotComicStore(root: File) {
     constructor(context: Context) : this(context.filesDir)
 
     private val directory = File(root, "screenshot-comics")
-    private val idsState = MutableStateFlow(scan())
+    private val sourcesState = MutableStateFlow(scan())
+    private val idsState = MutableStateFlow(sourcesState.value.keys.toSet())
 
-    /** The books that are screenshot comics, lower case. */
+    /** The books that are screenshot comics (or 拍照 ones), lower case. */
     val ids: StateFlow<Set<String>> = idsState.asStateFlow()
+
+    /** Each of those books and where its pages came from (for the shelf's 截图 / 拍照 mark). */
+    val sources: StateFlow<Map<String, ScreenshotComicSource>> = sourcesState.asStateFlow()
+
+    private fun publish(sources: Map<String, ScreenshotComicSource>) {
+        sourcesState.value = sources
+        idsState.value = sources.keys.toSet()
+    }
 
     fun isScreenshotComic(bookId: String): Boolean = bookId.lowercase() in idsState.value
 
@@ -186,7 +214,7 @@ class ScreenshotComicStore(root: File) {
             temporary.delete()
             return false
         }
-        idsState.value = idsState.value + bookId.lowercase()
+        publish(sourcesState.value + (bookId.lowercase() to record.source))
         return true
     }
 
@@ -195,14 +223,20 @@ class ScreenshotComicStore(root: File) {
     fun remove(bookId: String) {
         file(bookId).delete()
         File(directory, "${file(bookId).name}.part").delete()
-        idsState.value = idsState.value - bookId.lowercase()
+        publish(sourcesState.value - bookId.lowercase())
     }
 
-    private fun scan(): Set<String> = directory.listFiles()
+    /** The books with a record; the source is read from the file's `"source"` key (no record version 1 has one). */
+    private fun scan(): Map<String, ScreenshotComicSource> = directory.listFiles()
         ?.filter { it.isFile && it.name.endsWith(".json") }
-        ?.map { it.name.removeSuffix(".json") }
-        ?.toSet()
+        ?.associate { file ->
+            val photo = runCatching { file.readText(Charsets.UTF_8).contains("\"source\":\"photo\"") }.getOrDefault(false)
+            file.name.removeSuffix(".json") to if (photo) ScreenshotComicSource.PHOTO else ScreenshotComicSource.SCREENSHOT
+        }
         .orEmpty()
+
+    /** Where the book's pages came from; null when it is not one of these comics. */
+    fun source(bookId: String): ScreenshotComicSource? = sourcesState.value[bookId.lowercase()]
 
     private fun file(bookId: String) = File(directory, "${bookId.lowercase()}.json")
 }

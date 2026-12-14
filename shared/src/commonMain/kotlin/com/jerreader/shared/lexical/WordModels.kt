@@ -58,7 +58,11 @@ data class WordExplanation(
     val examples: List<WordExample> = emptyList(),
     val usageNote: String? = null,
     val sentenceContext: String? = null,
-    val providerIdentifier: String
+    val providerIdentifier: String,
+    /** 2.10.0: ECDICT's exam tags of an English entry (`四级`, `考研`, `GRE` ...); empty for none or for Japanese. */
+    val examTags: List<String> = emptyList(),
+    /** 2.10.0: the JMdict entry id of a Japanese entry (looks up its JLPT level); null for English. */
+    val entryId: Long? = null
 ) {
     val contextualDictionaryEntry: String get() =
         "词典形：${lemma ?: surfaceForm}\n读音：${reading.orEmpty()}\n词性：${partOfSpeech.orEmpty()}\n释义：${definitions.joinToString("；")}"

@@ -89,6 +89,17 @@ struct OfflineDictionaryView: View {
                 }
             }
             .buttonStyle(JerreaderPressButtonStyle(pressedScale: 0.98))
+            Link(destination: BundledDictionaryInfo.japaneseLicenseURL) {
+                bundledRow {
+                    Text(BundledDictionaryInfo.jlptCredit).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .buttonStyle(JerreaderPressButtonStyle(pressedScale: 0.98))
+            .accessibilityIdentifier("credit-jlpt")
+            bundledRow {
+                Text(BundledDictionaryInfo.tapWordCredit).font(.caption).foregroundStyle(.secondary)
+            }
+            .accessibilityIdentifier("credit-tapword")
         }
     }
 

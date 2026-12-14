@@ -218,7 +218,7 @@ final class LearningOverviewTests: XCTestCase {
     private var heldContainers: [ModelContainer] = []
 
     private func makeContext() throws -> ModelContext {
-        let schema = Schema(versionedSchema: JerreaderSchemaV3.self)
+        let schema = Schema(versionedSchema: JerreaderSchemaV5.self)
         let container = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
         heldContainers.append(container)
         return container.mainContext

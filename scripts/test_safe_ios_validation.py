@@ -1,6 +1,7 @@
 """Offline safety regressions; never invokes Xcode, Gradle, or Simulator."""
 import contextlib
 import json
+import plistlib
 import os
 from pathlib import Path
 import signal
@@ -169,7 +170,9 @@ class SafetyPolicyTests(unittest.TestCase):
         self.assertIn("ucomm=", guard.PROCESS_COLUMNS)
         self.assertNotIn(",comm=", guard.PROCESS_COLUMNS)
         self.assertTrue(guard.PROCESS_COLUMNS.endswith("args="))
-        table = guard.read(["/bin/ps", "-axo", guard.PROCESS_COLUMNS])
+        # Only the current process is checked here. Avoid asking the kernel
+        # for the arguments of unrelated applications during this fixture.
+        table = guard.read(["/bin/ps", "-p", str(os.getpid()), "-o", guard.PROCESS_COLUMNS])
         mine = [row.split(None, 4) for row in table.splitlines() if row.split(None, 1)[0] == str(os.getpid())]
         self.assertEqual(len(mine), 1)
         self.assertNotIn("/", mine[0][3])
@@ -502,8 +505,12 @@ class SupervisorTests(unittest.TestCase):
 
     def test_android_uses_one_single_use_gradle_and_shared_supervisor(self):
         supervisor = self.make_supervisor("android")
-        with patch.object(supervisor, "run") as run:
-            supervisor.execute()
+        # A mocked Gradle invocation must never replace the real APK stamp.
+        with tempfile.TemporaryDirectory() as temporary:
+            stamp = Path(temporary) / "mock-build-stamp.txt"
+            with patch.object(guard, "ANDROID_STAMP_FILE", str(stamp)), patch.object(supervisor, "run") as run:
+                supervisor.execute()
+            self.assertEqual(stamp.read_text().strip(), supervisor.build_stamp)
         run.assert_called_once()
         command = run.call_args.args[1]
         for value in ("--no-daemon", "--no-parallel", "--max-workers=4", "-Pkotlin.compiler.execution.strategy=in-process",
@@ -515,8 +522,12 @@ class SupervisorTests(unittest.TestCase):
     def test_release_package_stays_in_one_serial_gradle_invocation(self):
         supervisor = self.make_supervisor("android")
         supervisor.opts["android_variant"] = "release"
-        with patch.object(supervisor, "run") as run:
-            supervisor.execute()
+        # A mocked Gradle invocation must never replace the real APK stamp.
+        with tempfile.TemporaryDirectory() as temporary:
+            stamp = Path(temporary) / "mock-build-stamp.txt"
+            with patch.object(guard, "ANDROID_STAMP_FILE", str(stamp)), patch.object(supervisor, "run") as run:
+                supervisor.execute()
+            self.assertEqual(stamp.read_text().strip(), supervisor.build_stamp)
         run.assert_called_once()
         command = run.call_args.args[1]
         for value in ("--no-daemon", "--no-parallel", "--max-workers=4",
@@ -531,7 +542,42 @@ class SupervisorTests(unittest.TestCase):
             with self.assertRaises(guard.SafetyError):
                 guard.options([mode], {"JERREADER_ANDROID_PACKAGE_VARIANT": variant})
 
+    def isolate_simulated_build(self):
+        # The order tests never produce bundles or boot a simulator. Isolate the
+        # synthetic run from the machine's last real Xcode products and simctl.
+        for obj, method in ((guard.Supervisor, "check_built_stamps"), (guard.Supervisor, "check_test_stamps"),
+                            (guard.Supervisor, "latest_xctestrun"), (guard.subprocess, "run")):
+            stub = patch.object(obj, method, return_value=None)
+            stub.start()
+            self.addCleanup(stub.stop)
+
+    def test_only_matching_build_and_process_stamps_are_accepted(self):
+        supervisor = self.make_supervisor()
+        with tempfile.TemporaryDirectory() as tmp, patch.object(guard, "ROOT", Path(tmp)):
+            supervisor.build_stamp = "fixture-92"
+            supervisor.logdir = Path(tmp)
+            products = Path(tmp) / guard.IOS_PRODUCTS / (supervisor.opts["config"] + "-iphonesimulator")
+            plist = products / "Jerreader.app" / "Info.plist"
+            bundle = products / "JerreaderTests.xctest" / "Info.plist"
+            for file in (plist, bundle):
+                file.parent.mkdir(parents=True)
+                file.write_bytes(plistlib.dumps({"JerreaderBuildStamp": "fixture-92"}))
+            supervisor.check_built_stamps(0)
+            for file in (plist, bundle):
+                file.write_bytes(plistlib.dumps({"JerreaderBuildStamp": "fixture-91"}))
+                with self.assertRaisesRegex(guard.SafetyError, "STALE_TEST_BINARY"):
+                    supervisor.check_built_stamps(0)
+                file.write_bytes(plistlib.dumps({"JerreaderBuildStamp": "fixture-92"}))
+            log = Path(tmp) / ("%02d-test.log" % supervisor.sequence)
+            for stamp in ("", "JERREADER_TEST_STAMP=old APP=fixture-92", "JERREADER_TEST_STAMP=fixture-92 APP=old"):
+                log.write_text(stamp)
+                with self.assertRaisesRegex(guard.SafetyError, "STALE_TEST_BINARY"):
+                    supervisor.check_test_stamps(fatal=True)
+            log.write_text("JERREADER_TEST_STAMP=fixture-92 APP=fixture-92\n")
+            supervisor.check_test_stamps(fatal=True)
+
     def test_build_settle_boot_settle_test_order(self):
+        self.isolate_simulated_build()
         supervisor = self.make_supervisor()
         supervisor.logdir = Path("/fixture/logs")
         events = []
@@ -585,6 +631,7 @@ class SupervisorTests(unittest.TestCase):
         self.assertIsNone(supervisor.owned_simulator)
 
     def test_kept_device_skips_boot_and_both_settle_waits(self):
+        self.isolate_simulated_build()
         supervisor = self.make_supervisor("ui-test")
         supervisor.logdir = Path("/fixture/logs")
         supervisor.owned_simulator, supervisor.kept_simulator, supervisor.keepable = UDID, True, True
@@ -602,6 +649,7 @@ class SupervisorTests(unittest.TestCase):
         self.assertTrue(supervisor.keepable)
 
     def test_kept_device_that_went_away_is_booted_the_usual_way(self):
+        self.isolate_simulated_build()
         supervisor = self.make_supervisor()
         supervisor.logdir = Path("/fixture/logs")
         supervisor.owned_simulator, supervisor.kept_simulator, supervisor.keepable = UDID, True, True
@@ -618,6 +666,7 @@ class SupervisorTests(unittest.TestCase):
         self.assertFalse(supervisor.kept_simulator)
 
     def test_broken_kept_device_and_unstarted_runner_are_not_kept(self):
+        self.isolate_simulated_build()
         supervisor = self.make_supervisor()
         supervisor.owned_simulator, supervisor.kept_simulator, supervisor.keepable = UDID, True, True
         def run(phase, command, **kw):
@@ -1066,6 +1115,31 @@ class AndroidDeviceSafetyTests(unittest.TestCase):
             with self.assertRaises(RuntimeError): preserve_screenshots(interrupted, output, "ui-2")
             self.assertEqual((output / "screenshots/android-learning.png").read_bytes(), b"verified screen")
 
+    def test_repeated_pulls_keep_old_frames_when_a_name_is_reused(self):
+        from android_device_validation import preserve_screenshots
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            def pull(args):
+                folder = Path(args[-1])
+                folder.mkdir()
+                (folder / "page.png").write_bytes(frame)
+            for index, frame in enumerate((b"first", b"first", b"other")):
+                preserve_screenshots(pull, output, str(index))
+            self.assertEqual((output / "screenshots/page.png").read_bytes(), b"other")
+            for index in range(2):
+                self.assertEqual((output / f"screenshot-snapshot-{index}/page.png").read_bytes(), b"first")
+            with patch("os.link", side_effect=OSError):
+                preserve_screenshots(pull, output, "fallback")
+            self.assertEqual((output / "screenshot-snapshot-fallback/page.png").read_bytes(), b"other")
+
+    def test_guest_cpu_count_is_bounded_and_opt_in(self):
+        from android_device_validation import guest_cores
+        self.assertEqual(guest_cores({}), 2)
+        self.assertEqual(guest_cores({"JERREADER_ANDROID_GUEST_CORES": "4"}), 4)
+        for invalid in ("", "8", "0", "2 -wipe-data"):
+            with self.subTest(invalid=invalid), self.assertRaises(RuntimeError):
+                guest_cores({"JERREADER_ANDROID_GUEST_CORES": invalid})
+
     def test_guest_boot_anr_blocks_tests_even_without_lastanr_report(self):
         from android_device_validation import verify_guest_startup
         verify_guest_startup("WINDOW MANAGER WINDOWS\nWindow #0: Launcher", "boot_progress_enable_screen: 123")
@@ -1238,6 +1312,17 @@ class BackgroundBuildTests(unittest.TestCase):
         self.assertNotIn("DEVELOPER_DIR", definition["EnvironmentVariables"])
         home = str(Path.home())
         self.assertTrue(str(background.MIRROR).startswith(home + "/Library/Caches/"))
+
+    def test_background_session_choice_is_explicit_and_scoped_to_one_job(self):
+        key = "JERREADER_SESSION_ALLOW_EXTERNAL_ACTIVITY"
+        job = self.background.JOBS / "20261213-000000-ipa"
+        for value in ("0", "1", "invalid", ""):
+            with self.subTest(value=value), patch.dict(self.background.os.environ, {
+                    key: value, "JERREADER_ALLOW_SIMULATOR": "1", "UNRELATED_SECRET": "private"}):
+                env = self.background.job_definition(job)["EnvironmentVariables"]
+                self.assertEqual(env.get(key), "1" if value == "1" else None)
+                self.assertNotIn("JERREADER_ALLOW_SIMULATOR", env)
+                self.assertNotIn("UNRELATED_SECRET", env)
 
     def test_mirror_never_copies_signing_material_or_build_outputs(self):
         command = self.background.mirror_command()

@@ -40,7 +40,10 @@ import com.jerreader.shared.library.ReaderThemeOption
 data class ReaderChapter(
     val id: String,
     val title: String,
-    val depth: Int
+    val depth: Int,
+    /** Where the chapter starts in the whole book, 0..1 (iOS `startProgression`); null when not known. */
+    val startProgress: Double? = null,
+    val navigable: Boolean = true
 )
 
 data class ReaderBookmarkItem(
@@ -201,159 +204,6 @@ private fun ReaderBarButton(
 
 @Composable
 private fun LocalContentColorOrDefault() = androidx.compose.material3.LocalContentColor.current
-
-@Composable
-fun ReaderNavigationPanel(
-    chapters: List<ReaderChapter>,
-    bookmarks: List<ReaderBookmarkItem>,
-    annotations: List<ReaderAnnotationItem>,
-    searchQuery: String,
-    searchResults: List<ReaderSearchResultItem>,
-    isSearching: Boolean,
-    searchMessage: String?,
-    onSearchQueryChange: (String) -> Unit,
-    onSearch: () -> Unit,
-    onSelectSearchResult: (String) -> Unit,
-    onSelectChapter: (String) -> Unit,
-    onSelectBookmark: (String) -> Unit,
-    onDeleteBookmark: (String) -> Unit,
-    onSelectAnnotation: (String) -> Unit,
-    onEditAnnotation: (String) -> Unit,
-    onDeleteAnnotation: (String) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Column(modifier = modifier.padding(vertical = 10.dp)) {
-        Text(
-            "目录与阅读导航",
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.SemiBold
-        )
-        LazyColumn(modifier = Modifier.heightIn(max = 620.dp)) {
-            item {
-                Text(
-                    "全文搜索",
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-                    fontWeight = FontWeight.SemiBold
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = onSearchQueryChange,
-                        modifier = Modifier.weight(1f),
-                        label = { Text("搜索书内文字") },
-                        singleLine = true
-                    )
-                    Button(
-                        enabled = searchQuery.isNotBlank() && !isSearching,
-                        onClick = onSearch
-                    ) { Text(if (isSearching) "搜索中…" else "搜索") }
-                }
-                searchMessage?.let {
-                    Text(
-                        it,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-            if (searchResults.isNotEmpty()) {
-                items(searchResults, key = ReaderSearchResultItem::id) { result ->
-                    TextButton(
-                        onClick = { onSelectSearchResult(result.id) },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            result.chapterTitle?.takeIf(String::isNotBlank)?.let {
-                                Text(it, fontWeight = FontWeight.SemiBold)
-                            }
-                            Text(result.excerpt, maxLines = 3)
-                        }
-                    }
-                }
-            }
-            item {
-                Text(
-                    "目录",
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-            if (chapters.isEmpty()) {
-                item { Text("没有可用目录。", modifier = Modifier.padding(horizontal = 20.dp)) }
-            } else {
-                items(chapters, key = ReaderChapter::id) { chapter ->
-                    TextButton(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = (chapter.depth * 18).dp),
-                        onClick = { onSelectChapter(chapter.id) }
-                    ) { Text(chapter.title, modifier = Modifier.fillMaxWidth(), maxLines = 2) }
-                }
-            }
-            item {
-                Text(
-                    "书签",
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-            if (bookmarks.isEmpty()) {
-                item { Text("还没有书签。", modifier = Modifier.padding(horizontal = 20.dp)) }
-            } else {
-                items(bookmarks, key = ReaderBookmarkItem::id) { bookmark ->
-                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
-                        TextButton(
-                            onClick = { onSelectBookmark(bookmark.id) },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                Text(bookmark.title, fontWeight = FontWeight.SemiBold)
-                                Text(bookmark.detail, style = MaterialTheme.typography.bodySmall)
-                            }
-                        }
-                        TextButton(onClick = { onDeleteBookmark(bookmark.id) }) { Text("删除") }
-                    }
-                }
-            }
-            item {
-                Text(
-                    "划线与批注",
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-            if (annotations.isEmpty()) {
-                item { Text("还没有划线或批注。", modifier = Modifier.padding(horizontal = 20.dp)) }
-            } else {
-                items(annotations, key = ReaderAnnotationItem::id) { annotation ->
-                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
-                        TextButton(
-                            onClick = { onSelectAnnotation(annotation.id) },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                Text(annotation.selectedText, maxLines = 3)
-                                if (annotation.noteText.isNotBlank()) {
-                                    Text(annotation.noteText, style = MaterialTheme.typography.bodySmall)
-                                }
-                            }
-                        }
-                        TextButton(onClick = { onEditAnnotation(annotation.id) }) { Text("编辑") }
-                        TextButton(onClick = { onDeleteAnnotation(annotation.id) }) { Text("删除") }
-                    }
-                }
-            }
-        }
-    }
-}
 
 @Composable
 fun ReaderAnnotationEditor(

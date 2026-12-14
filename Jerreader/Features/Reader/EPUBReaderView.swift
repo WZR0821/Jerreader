@@ -15,6 +15,12 @@ struct EPUBReaderScreen: View {
     /// What is typed in 手输 (2.2.3 §4).
     @State private var comicTypedDraft = ""
     @State private var isShowingNavigation = false
+    @State private var navigationHeight: PresentationDetent = .medium
+    @State private var foldedChapters: Set<UUID> = []
+    @State private var lastSearchHit: UUID?
+    /// Source of the zoom from the title button into 阅读导航 (iOS 26).
+    @Namespace private var navigationTransitionNamespace
+    private static let navigationTransitionID = "reader-title-navigation"
     @State private var navigationSection: ReaderNavigationSection = .contents
     @State private var isShowingSettings = false
     @State private var scrubbedProgress: Double?
@@ -107,6 +113,19 @@ struct EPUBReaderScreen: View {
                     bottomChromeHeight: bottomChromeHeight,
                     onOpenSettings: { isShowingSettings = true }
                 )
+                .transition(translationLayerTransition)
+                .zIndex(2)
+            }
+
+            // 轻点词 (2.10.0): the word card, the same window as the translation.
+            if let wordWindow = model.wordWindow {
+                ReaderWordWindowLayer(
+                    model: model,
+                    window: wordWindow,
+                    topChromeHeight: topChromeHeight,
+                    bottomChromeHeight: bottomChromeHeight
+                )
+                .id(wordWindow.id)
                 .transition(translationLayerTransition)
                 .zIndex(2)
             }
@@ -246,11 +265,17 @@ struct EPUBReaderScreen: View {
             await model.performApplePageTranslation(using: AppleTranslationService(session: session))
         }
         .sheet(isPresented: $isShowingNavigation) {
-            ReaderNavigationSheet(model: model, initialSection: navigationSection) {
+            ReaderNavigationSheet(model: model, initialSection: navigationSection,
+                                  foldedChapters: $foldedChapters, lastSearchHit: $lastSearchHit) {
                 isShowingNavigation = false
             }
-            .presentationDetents([.medium, .large])
+            .readerNavigationZoomTransition(id: Self.navigationTransitionID, in: navigationTransitionNamespace)
+            .presentationDetents([.medium, .large], selection: $navigationHeight)
+            .presentationContentInteraction(.scrolls)
             .presentationDragIndicator(.visible)
+        }
+        .onChange(of: isShowingNavigation) { _, visible in
+            if !visible { navigationHeight = .medium }
         }
         .sheet(
             isPresented: $isShowingSettings,
@@ -440,7 +465,7 @@ struct EPUBReaderScreen: View {
         .accessibilityIdentifier(identifier)
     }
 
-    /// Close, the book and chapter, then 目录, 书签, AI and Aa. 44pt tall: the
+    /// Close, the book and chapter (the button for 目录), then 书签, AI and Aa. 44pt tall: the
     /// title block is capped at xxxLarge so the bar does not crowd the page.
     /// Before iOS 26 the bar is a strip of the page colour over the bar
     /// material. From iOS 26 (2.8.0) two glass capsules float over the page:
@@ -455,18 +480,24 @@ struct EPUBReaderScreen: View {
                         .padding(.leading, 2)
                         .padding(.trailing, 16)
                 }
-                .jerreaderGlass(in: Capsule())
+                .jerreaderReaderBarGlass(in: Capsule(), page: readerBackground)
 
                 Spacer(minLength: 4)
 
                 chromeTrailingButtons
                     .padding(.horizontal, 2)
-                    .jerreaderGlass(in: Capsule())
+                    .jerreaderReaderBarGlass(in: Capsule(), page: readerBackground)
             }
             .jerreaderGlassContainer(spacing: 8)
             .padding(.horizontal, 10)
             .frame(maxWidth: 780)
             .frame(maxWidth: .infinity)
+            // 2.9.0: over the text the page colour fades out under the bar, so
+            // the book's title is not read through the glass over the first
+            // line. 2.10.0: in the standard layout too, and lighter.
+            .background {
+                JerreaderEdgeFade(color: readerBackground, edge: .top)
+            }
         } else {
             HStack(spacing: 0) {
                 closeChromeButton
@@ -496,30 +527,61 @@ struct EPUBReaderScreen: View {
         .accessibilityLabel("关闭阅读器")
     }
 
-    /// The book and the chapter, one line each.
+    /// The book and the chapter, one line each, as one button (2.9.0): it
+    /// opens 阅读导航 as the 目录 button on the right did (a comic opens on its
+    /// 书签). The small chevron after the book name says it opens something.
+    /// The accessibility name stays 目录与阅读导航 (书签列表 on a comic); the
+    /// value is the book and the chapter.
     private var chromeTitle: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(model.book.title)
-                .font(.headline)
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-            Text(model.chapterTitle)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+        Button {
+            model.noteChromeInteraction()
+            openReaderNavigation()
+        } label: {
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 4) {
+                    Text(model.book.title)
+                        .font(.headline)
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
+                Text(model.chapterTitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .frame(minHeight: ReaderChromeMetrics.hitSize)
+            .contentShape(Rectangle())
         }
-        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .buttonStyle(.plain)
+        .readerNavigationTransitionSource(id: Self.navigationTransitionID, in: navigationTransitionNamespace)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(ReaderTitleButtonAccessibility.label(isComic: model.isComicBook))
+        .accessibilityValue(
+            ReaderTitleButtonAccessibility.value(
+                bookTitle: model.book.title,
+                chapterTitle: model.chapterTitle
+            )
+        )
+        .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier(ReaderTitleButtonAccessibility.identifier)
     }
 
-    /// 目录, 书签, AI (整页翻译 on a comic) and Aa.
+    /// 阅读导航 opens on 目录, or on 书签 for a comic.
+    private func openReaderNavigation() {
+        model.dismissTranslation()  // 2.10.0: opening 目录 closes the window.
+        navigationSection = model.isComicBook ? .bookmarks : .contents
+        isShowingNavigation = true
+    }
+
+    /// 书签, AI (整页翻译 on a comic) and Aa. The 目录 button moved into the
+    /// title in 2.9.0.
     private var chromeTrailingButtons: some View {
         HStack(spacing: 0) {
-            chromeButton(systemImage: "list.bullet") {
-                navigationSection = model.isComicBook ? .bookmarks : .contents
-                isShowingNavigation = true
-            }
-            .accessibilityLabel(model.isComicBook ? "书签列表" : "目录与阅读导航")
-
             // Bookmarking is a one-tap, frequently repeated action and its
             // state is worth showing continuously; burying it in a menu
             // hid both the action and whether the page was already saved.
@@ -569,6 +631,7 @@ struct EPUBReaderScreen: View {
             }
 
             chromeButton(systemImage: "textformat") {
+                model.dismissTranslation()  // 2.10.0: opening 设置 closes the window.
                 isShowingSettings = true
             }
             .accessibilityLabel("阅读设置")
@@ -588,6 +651,10 @@ struct EPUBReaderScreen: View {
                 .padding(.horizontal, 10)
                 .frame(maxWidth: 660)
                 .frame(maxWidth: .infinity)
+                // As under the top bar (2.9.0, both layouts from 2.10.0).
+                .background {
+                    JerreaderEdgeFade(color: readerBackground, edge: .bottom)
+                }
         } else {
             bottomChromeContent
                 .padding(.horizontal, 12)
@@ -714,8 +781,13 @@ struct EPUBReaderScreen: View {
                             ? "关闭后轻点词语直接查词"
                             : "开启后轻点正文即可翻译当前\(model.quickTranslationUnit.title)"
                     )
-                } else if model.isComicBook, model.comicPageTranslation.hasTranslation {
-                    comicOriginalTranslationSwitch
+                } else if model.isComicBook {
+                    if model.comicPageTranslation.hasTranslation { comicOriginalTranslationSwitch }
+                    if !model.comicPageTranslation.showsTranslation {
+                        pageButton(systemImage: "viewfinder") { model.armComicBoxSelection() }
+                            .accessibilityLabel("框选识字")
+                            .accessibilityIdentifier("comic-select-box")
+                    }
                 }
 
                 pageButton(systemImage: "chevron.right") {
@@ -871,12 +943,7 @@ struct EPUBReaderScreen: View {
         ) {
             return Color(uiColor: color)
         }
-        switch model.theme {
-        case .light: return .white
-        case .sepia: return Color(red: 0.98, green: 0.96, blue: 0.91)
-        case .coolGray: return Color(red: 0.93, green: 0.96, blue: 0.98)
-        case .dark: return .black
-        }
+        return model.theme.paperColor
     }
 
     private var prefersDarkReaderChrome: Bool {
@@ -1196,20 +1263,24 @@ struct EPUBReaderScreen: View {
 
 private struct ReaderTranslationLayer: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let model: EPUBReaderViewModel
     /// The bars' measured heights, which the card keeps clear of while they show.
     let topChromeHeight: CGFloat
     let bottomChromeHeight: CGFloat
     let onOpenSettings: () -> Void
     @ObservedObject private var settings: TranslationSettingsStore
-    @State private var cardHeight: CGFloat = 108
-    @State private var manualPosition: CGPoint?
+    /// Where the reader dragged the window (top left in this layer); nil
+    /// until they do, and gone again with the window (2.10.0 SPEC 2.3).
+    @State private var manualOrigin: CGPoint?
     @State private var isSelectionMoving = false
     @State private var latestSelectionMovementAt = Date.distantPast
     @State private var selectionSettleTask: Task<Void, Never>?
     @GestureState private var dragState = TranslationOverlayDragState.inactive
     /// Where the keyboard is on screen while it shows, for the follow-up field.
     @State private var keyboardFrame: CGRect?
+    /// The side the window settled on and where it sits (`ReaderWindowLayout`).
+    @State private var layoutState = ReaderWindowLayoutState()
 
     init(
         model: EPUBReaderViewModel,
@@ -1226,42 +1297,43 @@ private struct ReaderTranslationLayer: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let proposedCardWidth = preferredCardWidth(in: geometry)
-            let overlayLayout = layout(
-                in: geometry,
-                cardWidth: proposedCardWidth
-            )
-            let cardWidth = overlayLayout.cardWidth
+            let vertical = usesVerticalSideAvoidance(in: geometry)
             // While a follow-up is being typed the card sits just above the
             // keyboard and may cover the text for that time (2.1.0 §5); once
             // the keyboard goes, it keeps clear of the selection again.
             let keyboardTop = composingKeyboardTop(in: geometry)
+            let standardCap = CGFloat(ReaderWindowPlacement.maximumHeight(
+                kind: .translation,
+                screenHeight: geometry.size.height
+            ))
+            // What 让 AI 看图 brought back on a comic's card may take half the
+            // height outside the safe areas, and so may 修订 in the 原文
+            // section (2.6.0): the comic exception to the shared cap. It
+            // stays with this caller, not in `ReaderWindowPlacement`.
+            let comicOverride: CGFloat? = {
+                guard model.isRevisingComicSource
+                        || (model.isComicBook && model.currentComicVision != nil)
+                else { return nil }
+                let available = geometry.size.height
+                    - geometry.safeAreaInsets.top
+                    - geometry.safeAreaInsets.bottom
+                return max(available / 2, standardCap)
+            }()
+            let base = placementInput(in: geometry, vertical: vertical)
+            // The layout measures both texts together. A cap is not a requested height.
+            let safeHeight = CGFloat(base.safe.height)
+            let extended = model.isComicSourceExpanded || comicOverride != nil
+            let cap: CGFloat? = min(safeHeight, max(comicOverride ?? 0, safeHeight * (extended ? 0.82 : 0.55)))
             let maximumCardHeight = keyboardTop.map {
-                composingMaximumCardHeight(above: $0, in: geometry)
-            } ?? overlayLayout.maximumCardHeight
-            // Position against the card's measured height. The expanded
-            // policy only raises the *maximum* available to long translations;
-            // it must never force a short result to fill that viewport.
-            let positioningCardHeight = min(
-                max(cardHeight, 108),
-                maximumCardHeight
-            )
-            let automaticPosition = keyboardTop.map {
-                CGPoint(x: geometry.size.width / 2, y: $0 - 12 - positioningCardHeight / 2)
-            } ?? overlayLayout.position
-            let basePosition = keyboardTop == nil
-                ? manualPosition ?? automaticPosition
-                : automaticPosition
-            let targetPosition = clamp(
-                CGPoint(
-                    x: basePosition.x + dragState.translation.width,
-                    y: basePosition.y + dragState.translation.height
-                ),
-                in: geometry,
-                cardWidth: cardWidth,
-                cardHeight: positioningCardHeight,
-                keyboardTop: keyboardTop
-            )
+                max(min(cap ?? standardCap, $0 - 12 - topInset(in: geometry)), 108)
+            } ?? cap ?? standardCap
+            // The narrow side card (beside a vertical column) has no room for
+            // 原文 in its header.
+            let cardWidth = CGFloat(ReaderWindowPlacement.place({
+                var probe = base
+                probe.contentHeight = ReaderWindowPlacement.minimumHeight
+                return probe
+            }()).frame.width)
             ZStack {
             // 原文修订 with the keyboard up (2.6.0): a tap on the page only
             // puts the keyboard away; the card keeps what was typed (HIG,
@@ -1279,53 +1351,52 @@ private struct ReaderTranslationLayer: View {
                     }
                     .accessibilityHidden(true)
             }
-            ReaderTranslationOverlay(
-                model: model,
-                maximumCardHeight: maximumCardHeight,
-                usesCompactHeader: cardWidth < ReaderCardHeaderMetrics.sourceToggleLeastCardWidth,
-                isDragging: dragState.isActive || isSelectionMoving,
-                onOpenSettings: onOpenSettings,
-                handleGesture: dragGesture(
-                    from: basePosition,
-                    in: geometry,
-                    cardWidth: cardWidth,
-                    cardHeight: positioningCardHeight
-                ),
-                // 2.6.0: the card comes from the text it is about — rising
-                // when it sits above it, dropping when it sits below.
-                revealOffset: localSelectionFrame(in: geometry).map {
-                    targetPosition.y < $0.midY ? 12 : -12
-                } ?? 12
-            )
-            .frame(width: cardWidth)
-            // `position` otherwise proposes the whole viewport height to the
-            // card. Hugging the ideal height keeps short status/error text
-            // compact instead of turning every result into a large panel.
-            .fixedSize(horizontal: false, vertical: true)
-            .background {
-                GeometryReader { cardGeometry in
-                    Color.clear.preference(
-                        key: TranslationCardHeightKey.self,
-                        value: cardGeometry.size.height
-                    )
+            ReaderWindowLayout(
+                base: base,
+                state: layoutState,
+                lockKey: layoutLockKey(in: geometry),
+                manualOrigin: manualOrigin,
+                dragOffset: dragState.translation,
+                keyboardTop: keyboardTop,
+                maximumHeightOverride: cap,
+                prefersTop: settings.displayMode == .topBanner
+            ) {
+                ReaderTranslationOverlay(
+                    model: model,
+                    maximumCardHeight: maximumCardHeight,
+                    usesCompactHeader: cardWidth < ReaderCardHeaderMetrics.sourceToggleLeastCardWidth,
+                    isDragging: dragState.isActive || isSelectionMoving,
+                    onOpenSettings: onOpenSettings,
+                    handleGesture: dragGesture(),
+                    // 2.6.0: the card comes from the text it is about — rising
+                    // when it sits above it, dropping when it sits below.
+                    revealOffset: localSelectionFrame(in: geometry).map {
+                        layoutState.lastFrame.midY < $0.midY ? 12 : -12
+                    } ?? 12
+                )
 #if DEBUG
-                    .preference(key: TranslationCardFrameKey.self,
-                                value: cardGeometry.frame(in: .global))
-#endif
+                .background {
+                    GeometryReader { cardGeometry in
+                        Color.clear
+                            .preference(
+                                key: TranslationCardFrameKey.self,
+                                value: cardGeometry.frame(in: .global)
+                            )
+                    }
                 }
+#endif
+                // While the native selection handles are moving, make the card
+                // almost transparent and non-interactive so it cannot trap a
+                // handle underneath itself. It returns after the frame settles.
+                .opacity(isSelectionMoving ? 0.16 : 1)
+                .scaleEffect(isSelectionMoving ? 0.97 : 1)
+                .allowsHitTesting(!isSelectionMoving)
             }
-            .position(targetPosition)
-            // While the native selection handles are moving, make the card
-            // almost transparent and non-interactive so it cannot trap a
-            // handle underneath itself. It returns after the frame settles.
-            .opacity(isSelectionMoving ? 0.16 : 1)
-            .scaleEffect(isSelectionMoving ? 0.97 : 1)
-            .allowsHitTesting(!isSelectionMoving)
             .animation(
-                reduceMotion || dragState.isActive || isSelectionMoving || manualPosition != nil
+                reduceMotion || dragState.isActive || isSelectionMoving || manualOrigin != nil
                     ? nil
                     : .spring(response: 0.22, dampingFraction: 0.9),
-                value: automaticPosition
+                value: model.translationAnchorFrame
             )
             .animation(
                 reduceMotion ? nil : .easeOut(duration: 0.12),
@@ -1339,18 +1410,6 @@ private struct ReaderTranslationLayer: View {
             }
             }
         }
-        .onPreferenceChange(TranslationCardHeightKey.self) { height in
-            // SwiftUI delivers preference callbacks from a Sendable closure
-            // under Swift 6. Hop explicitly to the main actor before touching
-            // view state; the tolerance prevents measurement feedback loops.
-            Task { @MainActor in
-                guard height > 0,
-                      height.isFinite,
-                      abs(height - cardHeight) > 0.5
-                else { return }
-                cardHeight = height
-            }
-        }
 #if DEBUG
         .onPreferenceChange(TranslationCardFrameKey.self) { frame in
             guard !frame.isNull, !frame.isEmpty else { return }
@@ -1360,14 +1419,22 @@ private struct ReaderTranslationLayer: View {
         }
 #endif
         .onChange(of: model.translationAnchorFrame) {
-            manualPosition = nil
             beginSelectionAdjustment()
         }
-        .onChange(of: model.presentedTranslationRequest?.id) {
-            manualPosition = nil
+        .onChange(of: model.presentedTranslationRequest?.id) { previous, new in
+            // A selection handle moved: the window follows the new text but
+            // stays where the reader put it. Closing, or another tap, starts
+            // it over.
+            if !ReaderWindowFollow.keepsManualPosition(
+                previousRequestID: previous,
+                newRequestID: new,
+                newTrigger: model.presentedTranslationRequest?.trigger
+            ) {
+                manualOrigin = nil
+            }
         }
         .onChange(of: settings.displayMode) {
-            manualPosition = nil
+            manualOrigin = nil
             isSelectionMoving = false
             selectionSettleTask?.cancel()
             selectionSettleTask = nil
@@ -1386,16 +1453,74 @@ private struct ReaderTranslationLayer: View {
         }
         .onChange(of: model.cardAI.isComposing) { _, isComposing in
             // Back from typing, the card keeps clear of the selection again.
-            if !isComposing { manualPosition = nil }
+            if !isComposing { manualOrigin = nil }
         }
         .onChange(of: model.isRevisingComicSource) { _, isRevising in
             // The same after 原文修订 (2.6.0).
-            if !isRevising { manualPosition = nil }
+            if !isRevising { manualOrigin = nil }
         }
         .onDisappear {
             selectionSettleTask?.cancel()
             selectionSettleTask = nil
         }
+    }
+
+    /// The window's line height for the whole-line rule: the paragraph text's
+    /// line plus its spacing at the current Dynamic Type size.
+    private var bodyLineHeight: Double {
+        let font = JerreaderParagraphLayout.font(for: dynamicTypeSize, maximumPointSize: nil)
+        return Double(font.lineHeight + 5)
+    }
+
+    /// Everything `ReaderWindowPlacement` needs but the content height and
+    /// the settled side (the layout fills those in while it measures).
+    private func placementInput(
+        in geometry: GeometryProxy,
+        vertical: Bool
+    ) -> ReaderWindowPlacement.Input {
+        func rect(_ frame: CGRect?) -> ReaderWindowPlacement.Rect {
+            guard let frame, !frame.isNull, !frame.isInfinite else {
+                return ReaderWindowPlacement.Rect(x: 0, y: 0, width: 0, height: 0)
+            }
+            return ReaderWindowPlacement.Rect(
+                x: frame.minX, y: frame.minY, width: frame.width, height: frame.height
+            )
+        }
+        let selection = localSelectionFrame(in: geometry)
+        let top = topInset(in: geometry)
+        let bottom = bottomInset(in: geometry)
+        return ReaderWindowPlacement.Input(
+            screenWidth: geometry.size.width,
+            screenHeight: geometry.size.height,
+            safe: ReaderWindowPlacement.Rect(
+                x: 0,
+                y: top,
+                width: geometry.size.width,
+                height: max(geometry.size.height - top - bottom, 1)
+            ),
+            focus: rect(localFocusFrame(in: geometry) ?? selection),
+            selection: rect(selection),
+            vertical: vertical,
+            kind: .translation,
+            contentHeight: ReaderWindowPlacement.minimumHeight,
+            // The header, and under the text the action row of a long press.
+            headerHeight: 44 + (model.offersSelectionActionRow
+                ? Double(ReaderWindowActionRowMetrics.height) : 0),
+            lineHeight: bodyLineHeight,
+            paragraph: isQuickParagraphTranslation
+        )
+    }
+
+    /// What a settled side belongs to: the request and where it is anchored.
+    /// A streamed answer keeps its side; a new request or a moved selection
+    /// settles again.
+    private func layoutLockKey(in geometry: GeometryProxy) -> String {
+        let id = model.presentedTranslationRequest?.id.uuidString ?? "none"
+        let frame = localSelectionFrame(in: geometry)
+        let anchor = frame.map {
+            "\(Int($0.minX.rounded()))x\(Int($0.minY.rounded()))x\(Int($0.width.rounded()))x\(Int($0.height.rounded()))"
+        } ?? "-"
+        return "\(id)|\(anchor)|\(geometry.size)|\(geometry.safeAreaInsets)|\(localFocusFrame(in: geometry).debugDescription)"
     }
 
     /// The keyboard's top edge in this layer while a follow-up or a comic's
@@ -1413,58 +1538,6 @@ private struct ReaderTranslationLayer: View {
         // still limits the card. Leave room for the card's smallest height.
         let line = min(top, geometry.size.height - bottomInset(in: geometry) + 12)
         return max(line, topInset(in: geometry) + 120)
-    }
-
-    /// The room between the top bar and the keyboard, up to the card's usual
-    /// limit, while a follow-up is being typed.
-    private func composingMaximumCardHeight(
-        above keyboardTop: CGFloat,
-        in geometry: GeometryProxy
-    ) -> CGFloat {
-        let room = keyboardTop - 12 - topInset(in: geometry)
-        return max(min(preferredMaximumCardHeight(in: geometry), room), 108)
-    }
-
-    /// The same for every card since 2.2.3: a comic's card no longer
-    /// carries its reading and buttons above the translation.
-    private func minimumOverlayCardHeight(in geometry: GeometryProxy) -> CGFloat {
-        108
-    }
-
-    private func layout(
-        in geometry: GeometryProxy,
-        cardWidth: CGFloat
-    ) -> ReaderTranslationOverlayPlacement.Layout {
-        let usesVerticalSideAvoidance = usesVerticalSideAvoidance(in: geometry)
-        let allowsHorizontalAvoidance = usesVerticalSideAvoidance
-            || prefersExpandedMaximumHeight
-        let preferredMaximumHeight = preferredMaximumCardHeight(in: geometry)
-        let minCardHeight = minimumOverlayCardHeight(in: geometry)
-        let proposedCardHeight = min(
-            max(cardHeight, minCardHeight),
-            preferredMaximumHeight
-        )
-        return ReaderTranslationOverlayPlacement.layout(
-            selectionFrame: localSelectionFrame(in: geometry),
-            horizontalAvoidanceFrame: usesVerticalSideAvoidance
-                ? localFocusFrame(in: geometry)
-                : nil,
-            viewportSize: geometry.size,
-            cardSize: CGSize(width: cardWidth, height: proposedCardHeight),
-            topInset: topInset(in: geometry),
-            bottomInset: bottomInset(in: geometry),
-            horizontalInset: horizontalInset(in: geometry),
-            gap: ReaderTranslationLayoutPolicy.selectionGap(
-                isParagraph: isQuickParagraphTranslation,
-                usesVerticalSideAvoidance: usesVerticalSideAvoidance
-            ),
-            minimumCardHeight: minCardHeight,
-            preferredMaximumCardHeight: preferredMaximumHeight,
-            prefersTop: settings.displayMode == .topBanner
-                && !usesVerticalSideAvoidance,
-            prefersHorizontalAvoidance: allowsHorizontalAvoidance,
-            minimumHorizontalCardWidth: usesVerticalSideAvoidance ? 144 : 220
-        )
     }
 
     private func localSelectionFrame(in geometry: GeometryProxy) -> CGRect? {
@@ -1485,16 +1558,6 @@ private struct ReaderTranslationLayer: View {
         )
     }
 
-    /// As Android's card (2.2.3): as wide as the screen allows, up to 320pt,
-    /// whatever the phase or the translation's length; beside a vertical
-    /// column at most 220 (320 on a wide screen), and the placement may
-    /// narrow it further.
-    private func preferredCardWidth(in geometry: GeometryProxy) -> CGFloat {
-        let width = min(max(geometry.size.width - 32, 1), 320)
-        guard usesVerticalSideAvoidance(in: geometry) else { return width }
-        return min(width, geometry.size.width >= 700 ? 320 : 220)
-    }
-
     private func usesVerticalSideAvoidance(
         in geometry: GeometryProxy
     ) -> Bool {
@@ -1512,62 +1575,7 @@ private struct ReaderTranslationLayer: View {
             && model.quickTranslationUnit == .paragraph
     }
 
-    private var prefersExpandedMaximumHeight: Bool {
-        guard case let .success(request, result, _) = model.translationState else {
-            return false
-        }
-        return ReaderTranslationViewportPolicy.prefersExpandedMaximumHeight(
-            sourceCharacterCount: request.sourceText.count,
-            translatedCharacterCount: result.translatedText.count,
-            isParagraph: isQuickParagraphTranslation
-        )
-    }
-
-    private func preferredMaximumCardHeight(
-        in geometry: GeometryProxy
-    ) -> CGFloat {
-        // What 让 AI 看图 brought back on a comic's card may take half the
-        // height outside the safe areas; the placement still keeps the card
-        // off the selection and shrinks it to the larger side when half does
-        // not fit. (AI answers no longer open on the card since 2.5.0.)
-        // 修订 in the 原文 section the same (2.6.0): the picture strip, the
-        // field and 重新翻译 above the keyboard.
-        guard model.isRevisingComicSource
-                || (model.isComicBook && model.currentComicVision != nil)
-        else {
-            return standardMaximumCardHeight(in: geometry)
-        }
-        let available = geometry.size.height
-            - geometry.safeAreaInsets.top
-            - geometry.safeAreaInsets.bottom
-        return max(available / 2, standardMaximumCardHeight(in: geometry))
-    }
-
-    private func standardMaximumCardHeight(
-        in geometry: GeometryProxy
-    ) -> CGFloat {
-        if prefersExpandedMaximumHeight {
-            return min(
-                max(geometry.size.height * 0.38, 260),
-                geometry.size.width >= 700 ? 360 : 300
-            )
-        }
-        return min(
-            max(geometry.size.height * 0.30, 166),
-            geometry.size.width >= 700 ? 286 : 246
-        )
-    }
-
-    private func horizontalInset(in geometry: GeometryProxy) -> CGFloat {
-        usesVerticalSideAvoidance(in: geometry) ? 12 : 16
-    }
-
-    private func dragGesture(
-        from basePosition: CGPoint,
-        in geometry: GeometryProxy,
-        cardWidth: CGFloat,
-        cardHeight: CGFloat
-    ) -> some Gesture {
+    private func dragGesture() -> some Gesture {
         DragGesture(minimumDistance: 2, coordinateSpace: .global)
             .updating($dragState) { value, state, transaction in
                 transaction.disablesAnimations = true
@@ -1578,39 +1586,28 @@ private struct ReaderTranslationLayer: View {
                 )
             }
             .onEnded { value in
-                let proposed = CGPoint(
-                    x: basePosition.x + value.translation.width,
-                    y: basePosition.y + value.translation.height
-                )
+                // Thrown away by the header (2.10.0 SPEC 2.4): fast enough on
+                // release, or 40% of the window's size from where it was.
+                let frame = layoutState.lastFrame
+                if ReaderWindowDismissal.shouldDismiss(
+                    translationX: value.translation.width,
+                    translationY: value.translation.height,
+                    velocityX: value.velocity.width,
+                    velocityY: value.velocity.height,
+                    windowWidth: frame.width,
+                    windowHeight: frame.height
+                ) {
+                    model.dismissTranslation()
+                    return
+                }
+                // The last pass of the drag already holds the move, clamped
+                // into the safe area.
                 var transaction = Transaction(animation: nil)
                 transaction.disablesAnimations = true
                 withTransaction(transaction) {
-                    manualPosition = clamp(
-                        proposed,
-                        in: geometry,
-                        cardWidth: cardWidth,
-                        cardHeight: cardHeight
-                    )
+                    manualOrigin = frame.origin
                 }
             }
-    }
-
-    private func clamp(
-        _ position: CGPoint,
-        in geometry: GeometryProxy,
-        cardWidth: CGFloat,
-        cardHeight: CGFloat,
-        keyboardTop: CGFloat? = nil
-    ) -> CGPoint {
-        ReaderTranslationOverlayPlacement.clampedPosition(
-            position,
-            viewportSize: geometry.size,
-            cardSize: CGSize(width: cardWidth, height: cardHeight),
-            topInset: topInset(in: geometry),
-            bottomInset: keyboardTop.map { geometry.size.height - $0 + 12 }
-                ?? bottomInset(in: geometry),
-            horizontalInset: horizontalInset(in: geometry)
-        )
     }
 
     private func topInset(in geometry: GeometryProxy) -> CGFloat {
@@ -1666,15 +1663,6 @@ private struct TranslationOverlayDragState: Equatable {
     )
 }
 
-private struct TranslationCardHeightKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        let next = nextValue()
-        if next.isFinite, next > 0 { value = next }
-    }
-}
-
 #if DEBUG
 private struct TranslationCardFrameKey: PreferenceKey {
     static let defaultValue = CGRect.null
@@ -1714,29 +1702,97 @@ private struct ReaderSourceSectionFollower: ViewModifier {
     }
 }
 
-private struct TranslationTextHeightKey: PreferenceKey {
-    static let defaultValue: CGFloat = 54
+/// The window's scroll foot (2.10.0 SPEC 2.3): while there is more text under
+/// the visible part, its last 22pt fade out; at the end they do not.
+struct ReaderWindowFootFade: ViewModifier {
+    @State private var hasMoreBelow = false
 
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = max(value, nextValue())
+    func body(content: Content) -> some View {
+        content
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                geometry.contentOffset.y + geometry.containerSize.height
+                    < geometry.contentSize.height - 1
+            } action: { _, more in
+                hasMoreBelow = more
+            }
+            .mask {
+                VStack(spacing: 0) {
+                    Rectangle()
+                    LinearGradient(
+                        colors: [.black, hasMoreBelow ? .clear : .black],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: 22)
+                }
+            }
     }
 }
 
-/// The translate card's header widths (2.6.1).
+/// The translate card's header widths (2.6.1) and, from 2.9.0, where 原文
+/// sits. Android `TranslationCardHeaderMetrics` is the same set of numbers.
 enum ReaderCardHeaderMetrics {
+    /// Between each button's hit area and the card's edge on the right, and
+    /// on the left of the narrow header's 更多.
+    static let horizontalPadding: CGFloat = 2
+    /// One button's hit area.
+    static let buttonHitSize: CGFloat = 44
+    /// 2.9.0: the 原文 capsule's left edge is 10 from the card's edge, as the
+    /// right-hand 关闭 circle's right edge is (2 + (44 - 28) / 2). The hit
+    /// area still starts at the card's edge; the first 8 of it is room
+    /// around the capsule (before 2.9.0 the capsule's edge was at 2).
+    static let sourceToggleVisualInset: CGFloat = 10
+    /// The part of `sourceToggleVisualInset` that is hit area without being
+    /// capsule or the header's own 2.
+    static let sourceToggleLeadingSpace: CGFloat = sourceToggleVisualInset - horizontalPadding
+    /// The widest the capsule gets: 原文 at xLarge, 2, the 9 chevron, 9 each side.
+    static let sourceToggleMaxWidth: CGFloat = 60
+    /// The centred grabber.
+    static let grabberWidth: CGFloat = 36
+
     /// The narrowest card whose header holds 原文, once a book's card got it
-    /// too: 原文 (at most 60) on the left and 更多 and 关闭 (88) on the
-    /// right keep clear of the centred grabber (2.8.0). Narrower — the side
-    /// card beside a vertical column, 144 to 220 — 原文 is first in 更多,
-    /// 更多 sits on the left and 修订 types in the dialog. Android
-    /// `TranslationCardHeaderMetrics.sourceToggleLeastCardWidth` is the same.
+    /// too: 原文 (capsule at most 60, its left edge at 10) on the left and 更多
+    /// and 关闭 (88) on the right keep clear of the centred grabber (2.8.0).
+    /// Narrower — the side card beside a vertical column, 144 to 220 — 原文
+    /// is first in 更多, 更多 sits on the left and 修订 types in the dialog.
+    /// Android `TranslationCardHeaderMetrics.sourceToggleLeastCardWidth` is
+    /// the same.
+    ///
+    /// 2.9.0 re-checked 256 for the capsule moving 8 right: the capsule now
+    /// ends at 10 + 60 = 70, and at 256 the grabber (110 to 146) is 40 clear of
+    /// it; the buttons begin at 256 - 2 - 88 = 166, 20 clear of the grabber.
+    /// That right-hand gap decides the width and did not change, so 256 stays.
     static let sourceToggleLeastCardWidth: CGFloat = 256
+
+    /// Whether 原文 sits in the header at this width rather than in 更多.
+    static func headerHoldsSourceToggle(cardWidth: CGFloat) -> Bool {
+        cardWidth >= sourceToggleLeastCardWidth
+    }
+
+    /// Whether the centred grabber clears the wide header's pieces with
+    /// `gap` to spare: the capsule (`toggleWidth` wide, its left edge at
+    /// `sourceToggleVisualInset`) on the left, 更多 and 关闭 on the right.
+    static func grabberClearsSourceToggle(
+        cardWidth: CGFloat,
+        gap: CGFloat = 0,
+        toggleWidth: CGFloat = sourceToggleMaxWidth
+    ) -> Bool {
+        let grabberLeft = cardWidth / 2 - grabberWidth / 2
+        let grabberRight = cardWidth / 2 + grabberWidth / 2
+        let toggleRight = sourceToggleVisualInset + toggleWidth
+        let buttonsLeft = cardWidth - horizontalPadding - buttonHitSize * 2
+        return toggleRight + gap <= grabberLeft && grabberRight + gap <= buttonsLeft
+    }
 }
 
 private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
     @AppStorage(ReaderInterfaceDefaults.japaneseFuriganaKey)
     private var japaneseFuriganaEnabled = false
+    /// 窗口不透明度 (2.10.0): nil until the slider is moved.
+    @AppStorage(ReaderWindowSettings.opacityKey)
+    private var windowOpacity: Double?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let model: EPUBReaderViewModel
@@ -1751,7 +1807,6 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
     /// Where the card rises from as it appears: +12 below it when it sits
     /// above the text, −12 when below (2.6.0).
     let revealOffset: CGFloat
-    @State private var translatedContentHeight: CGFloat = 54
     /// 原文修订 in the system dialog (2.6.0 §5.3: accessibility text sizes,
     /// or no room above the keyboard). The dialog and its draft live on the
     /// card, so a translation arriving does not close them.
@@ -1762,6 +1817,8 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
     @State private var enlargedComicImage: ReaderComicBlockImage?
     /// The word 上次见 opened (2.7.0): its lookup key.
     @State private var previousEncounterWord: String?
+    /// 更多 › 窗口不透明度…: the small popover with the slider.
+    @State private var showsOpacityPopover = false
 
     /// The header (原文, the grabber, 更多 and 关闭), reserved above the
     /// scrolling text.
@@ -1788,26 +1845,20 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
             overlayHeader
 
             translationBody
+
+            if model.offersSelectionActionRow {
+                ReaderWindowActionRow(model: model)
+            }
         }
         .frame(minHeight: 88, alignment: .top)
-        .background(cardPaper, in: shape)
-        .clipShape(shape)
-        .overlay {
-            // Dark: a white 8% edge instead of the shadow (§4).
-            shape
-                .strokeBorder(
-                    dark ? Color.white.opacity(0.08) : JerreaderTheme.line,
-                    lineWidth: dark ? 1 : 0.75
-                )
-                .allowsHitTesting(false)
-        }
-        // e3 on light paper; none on dark paper or while the card moves.
-        .shadow(
-            color: showsShadow
-                ? JerreaderTheme.shadowTint.opacity(JerreaderElevation.floating.opacity)
-                : .clear,
-            radius: showsShadow ? JerreaderElevation.floating.radius : 0,
-            y: showsShadow ? JerreaderElevation.floating.y : 0
+        // 2.9.0: glass from iOS 26, the paper card with Reduce Transparency
+        // or before iOS 26 (JerreaderGlassCardSurface).
+        .jerreaderGlassCardSurface(
+            in: shape,
+            paper: cardPaper,
+            dark: dark,
+            hasShadow: showsShadow,
+            paperOpacity: ReaderWindowSettings.resolvedOpacity(stored: windowOpacity, hasBlur: cardIsGlass)
         )
         .animation(
             reduceMotion || isDragging ? nil : JerreaderMotion.stateChange,
@@ -1831,10 +1882,6 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
         // so the card does not shrink and grow again when it completes. A
         // comic's body keeps its height until the new request is measured
         // (2.2.0).
-        .onChange(of: model.translationState.request?.id) {
-            guard !model.isComicBook else { return }
-            translatedContentHeight = 54
-        }
         // How long the translation took, in the log (2.2.3 §4).
         .onChange(of: translationPhaseIdentity, initial: true) {
             model.noteTranslationPhase()
@@ -1885,6 +1932,11 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
 
     private var showsShadow: Bool {
         colorScheme != .dark && !isDragging
+    }
+
+    /// The card is glass (iOS 26, Reduce Transparency off) and not paper.
+    private var cardIsGlass: Bool {
+        JerreaderGlassCardSurface<RoundedRectangle>.drawsGlass(reduceTransparency: reduceTransparency)
     }
 
     /// Paper in light mode; in dark mode the raised paper of floating
@@ -1976,6 +2028,8 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
                 offersFurigana: model.comicSourceLanguage == .japanese && !source.isEmpty,
                 showsFurigana: model.comicSourceShowsFurigana,
                 isRevising: revision != nil,
+                languages: languageControls,
+                alignment: model.alignmentController,
                 onToggleFurigana: { model.toggleComicSourceFurigana() },
                 onRevise: { beginSourceRevision() },
                 onCancelRevision: { model.cancelComicSourceRevision() }
@@ -1987,6 +2041,29 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
             .id(Self.sourceSectionID)
             .transition(.opacity)
         }
+    }
+
+    /// 语言 in the 原文 section (2.9.0): 源语言 and 目标语言 of this card. A
+    /// card with no translation yet (输入原文) and a sound effect (a
+    /// dictionary answer) have none.
+    private var languageControls: ReaderCardLanguageControls? {
+        guard let request = model.translationState.request, !model.isComicSoundCard else { return nil }
+        var requested = request.sourceLanguage
+        if case let .success(_, result, _) = model.translationState {
+            requested = result.sourceLanguage
+        }
+        return ReaderCardLanguageControls(
+            sourceChoice: model.cardSourceChoice,
+            detected: ReaderCardLanguage.detectedLanguage(
+                recognized: model.cardRecognizedLanguage,
+                requested: requested
+            ),
+            target: request.targetLanguage,
+            offersBookWideSource: model.cardOffersBookWideSourceLanguage,
+            onChooseSource: { model.chooseCardSourceLanguage($0) },
+            onChooseTarget: { model.chooseCardTargetLanguage($0) },
+            onUseForBook: { model.useCardSourceLanguageForWholeBook() }
+        )
     }
 
     /// The scroll position of the 原文 section.
@@ -2013,10 +2090,15 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
                 .foregroundStyle(isOpen ? JerreaderTheme.accent : Color.secondary)
                 .padding(.horizontal, 9)
                 .frame(height: 28)
+                // Closed: the text colour at 6%, as the circles on the right.
                 .background(
                     isOpen ? JerreaderTheme.accentFill : Color.primary.opacity(0.06),
                     in: Capsule()
                 )
+                // 2.9.0: the capsule's left edge is 10 from the card's edge
+                // (the header gives this button no padding of its own); the
+                // hit area starts at the card's edge.
+                .padding(.leading, ReaderCardHeaderMetrics.sourceToggleVisualInset)
                 .frame(minWidth: ReaderChromeMetrics.hitSize, minHeight: ReaderChromeMetrics.hitSize)
                 .contentShape(Rectangle())
             }
@@ -2054,7 +2136,10 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
     private var overlayHeader: some View {
         let tone = bandTone
         return ZStack {
-            tone.color(dark: colorScheme == .dark)
+            // On a glass card (2.9.0) the 签条 has no wash of its own: the
+            // accent is not laid over the glass. A failure and 修订 still
+            // tint it, since they say something.
+            (cardIsGlass && tone == .standard ? Color.clear : tone.color(dark: colorScheme == .dark))
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
 
@@ -2072,7 +2157,10 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
                 }
                 closeButton
             }
-            .padding(.horizontal, 2)
+            // 原文 reaches to the card's edge (its capsule is inset 10 inside
+            // its hit area); the narrow header's 更多 keeps the 2.
+            .padding(.leading, usesCompactHeader ? ReaderCardHeaderMetrics.horizontalPadding : 0)
+            .padding(.trailing, ReaderCardHeaderMetrics.horizontalPadding)
 
             cardCaption
         }
@@ -2181,14 +2269,21 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
         }
     }
 
+    /// 2.10.0: the drag zone is the grabber itself with 12 above and below
+    /// (and 12 each side), not the header's whole empty width: a touch beside
+    /// it falls through to the page.
     private var dragHandle: some View {
         Color.clear
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(
+                width: ReaderCardHeaderMetrics.grabberWidth + 24,
+                height: 5 + 24
+            )
             .contentShape(Rectangle())
             .gesture(handleGesture)
             .accessibilityElement()
             .accessibilityLabel("移动翻译浮窗")
             .accessibilityHint("拖动到屏幕中的其他位置")
+            .accessibilityIdentifier("translation-card-drag-handle")
     }
 
     private var closeButton: some View {
@@ -2197,7 +2292,8 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
         } label: {
             JerreaderSymbol(name: "xmark", size: 15)
         }
-        .buttonStyle(ReaderCardIconButtonStyle(circle: 28))
+        // 2.10.0: a 30pt circle in the 44pt hit area.
+        .buttonStyle(ReaderCardIconButtonStyle(circle: 30))
         .accessibilityLabel("关闭翻译")
     }
 
@@ -2230,6 +2326,20 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
 
             if let source = model.comicCardSourceText {
                 comicMenuSection(source: source)
+            }
+
+            Section {
+                Button {
+                    // The menu is still closing: a popover raised in the same
+                    // turn is dropped, so it waits for the menu to be gone.
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(350))
+                        showsOpacityPopover = true
+                    }
+                } label: {
+                    Label("窗口不透明度…", systemImage: "circle.lefthalf.filled")
+                }
+                .accessibilityIdentifier("translation-menu-opacity")
             }
 
             Section {
@@ -2398,6 +2508,9 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
         .menuOrder(.fixed)
         .accessibilityLabel("更多翻译操作")
         .accessibilityIdentifier("translation-card-more")
+        .popover(isPresented: $showsOpacityPopover) {
+            ReaderWindowOpacityPopover()
+        }
     }
 
     /// What can be done about a comic card's reading (2.2.0, 2.2.3 §5.1,
@@ -2454,8 +2567,15 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
         }
     }
 
+    /// 已是中文 (2.9.0): a comic block read as Chinese with a Chinese
+    /// target. Not a failure: the card shows the reading under the words.
+    private var isAlreadyChinese: Bool {
+        if case .failure(_, .alreadyChinese) = model.translationState { return true }
+        return false
+    }
+
     private var isFailure: Bool {
-        if case .failure = model.translationState { return true }
+        if case .failure = model.translationState { return !isAlreadyChinese }
         return false
     }
 
@@ -2474,7 +2594,7 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
         case let .success(_, result, _):
             return directionText(from: result.sourceLanguage, to: result.targetLanguage)
         case .failure:
-            return "翻译未完成"
+            return isAlreadyChinese ? "已是中文" : "翻译未完成"
         }
     }
 
@@ -2491,7 +2611,9 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
             return spokenDirection(from: request.sourceLanguage, to: request.targetLanguage)
         case let .success(_, result, _):
             return spokenDirection(from: result.sourceLanguage, to: result.targetLanguage)
-        case .idle, .failure:
+        case .failure:
+            return isAlreadyChinese ? "已是中文，不用翻译" : nil
+        case .idle:
             return nil
         }
     }
@@ -2499,12 +2621,6 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
     private func spokenDirection(from source: LanguageCode?, to target: LanguageCode) -> String {
         guard let source else { return "自动识别语言，译为\(target.displayName)" }
         return "\(source.displayName)译为\(target.displayName)"
-    }
-
-    private var maximumContentHeight: CGFloat {
-        // The header (44) is outside the ScrollView; a long card then fills
-        // `maximumCardHeight` exactly.
-        max(maximumCardHeight - Self.headerHeight, 54)
     }
 
     /// What the body shows. A streamed translation and its result are one
@@ -2526,6 +2642,9 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
         case let .loading(request):
             guard let partial = streamingText(for: request) else { return .status }
             return .text(partial, isStreaming: true)
+        case let .failure(request, .alreadyChinese):
+            // 已是中文: the reading itself, selectable as a translation is.
+            return .text(request.sourceText, isStreaming: false)
         case .idle, .failure:
             return .status
         }
@@ -2582,7 +2701,7 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
                     }
                     .scrollBounceBehavior(.basedOnSize)
                     .scrollDismissesKeyboard(.interactively)
-                    .frame(maxHeight: maximumContentHeight)
+                    .modifier(ReaderWindowFootFade())
                 case .status:
                     ScrollView(.vertical) {
                         VStack(alignment: .leading, spacing: 0) {
@@ -2592,7 +2711,7 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
                     }
                     .scrollBounceBehavior(.basedOnSize)
                     .scrollDismissesKeyboard(.interactively)
-                    .frame(maxHeight: maximumContentHeight)
+                    .modifier(ReaderWindowFootFade())
                 }
             }
             .id(translationBodyIdentity)
@@ -2688,61 +2807,55 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
         identifier: String,
         @ViewBuilder content: () -> Content
     ) -> some View {
-        let shownHeight = ReaderTranslationContentMetric.height(
-            measured: translatedContentHeight,
-            maximum: maximumContentHeight
-        )
-        return ScrollView(.vertical) {
+        // 2.10.0: the window decides the height (`ReaderWindowLayout`: the
+        // content up to the cap, then a whole number of lines); the scroll
+        // view takes what it is given, and fades its foot while more text
+        // is below.
+        ScrollView(.vertical) {
             content()
-                .background {
-                    GeometryReader { geometry in
-                        Color.clear.preference(
-                            key: TranslationTextHeightKey.self,
-                            value: geometry.size.height
-                        )
-                    }
-                }
         }
-        .frame(height: shownHeight)
-        .scrollIndicators(
-            translatedContentHeight > maximumContentHeight + 0.5
-                ? .visible
-                : .hidden
-        )
         .scrollBounceBehavior(.basedOnSize)
         .scrollDismissesKeyboard(.interactively)
         .accessibilityIdentifier(identifier)
-        .scrollDisabled(translatedContentHeight <= shownHeight + 0.5)
-        .onPreferenceChange(TranslationTextHeightKey.self) { value in
-            Task { @MainActor in
-                guard value.isFinite,
-                      value > 0,
-                      abs(value - translatedContentHeight) > 0.5
-                else { return }
-                translatedContentHeight = value
-            }
-        }
+        .modifier(ReaderWindowFootFade())
     }
 
     /// The translation. AI answers open in the explanation page since 2.5.0
     /// (更多 › AI 解读), not under it.
+    @ViewBuilder
     private func translationTextContent(_ text: String, isStreaming: Bool) -> some View {
         translatedText(text, isStreaming: isStreaming)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16)
             .padding(.top, 2)
-            .padding(.bottom, 14)
+            .padding(.bottom, 8)
+        if !isStreaming, !isAlreadyChinese, let input = model.practiceSentence {
+            PracticeButton(input: input, fromReader: true).padding(.horizontal, 16)
+        }
     }
 
     private func translatedText(_ text: String, isStreaming: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        // 原文点词对照 (2.10.0): the words the tapped one of the 原文 matches.
+        let alignment = model.alignmentController
+        let highlights = alignment?.translationRanges
+            .map { NSRange(location: $0.start, length: $0.end - $0.start) } ?? []
+        return VStack(alignment: .leading, spacing: 10) {
             if let lookup = model.currentComicSoundLookup {
                 ReaderComicSoundLookupView(lookup: lookup)
             } else {
                 if japaneseFuriganaEnabled,
                    model.translationState.request?.targetLanguage == .japanese {
-                    JapaneseFuriganaText(text: text)
+                    JapaneseFuriganaText(text: text, highlightRanges: highlights, scrollsHighlightIntoView: true)
                 } else {
+                    if isAlreadyChinese {
+                        // 2.9.0: what the card shows is the reading, not a
+                        // translation; nothing was sent.
+                        Text("已是中文")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                            .accessibilityIdentifier("translation-card-already-chinese")
+                    }
                     // 2.6.0: while a model streams it, an accent dot pulses
                     // after the last character; it goes with the stream.
                     // 2.8.0: justified, and a long press selects any part.
@@ -2750,7 +2863,9 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
                         text: text,
                         language: model.translationState.request?.targetLanguage,
                         isStreaming: isStreaming,
-                        accessibilityText: "译文：\(text)"
+                        accessibilityText: isAlreadyChinese ? "已是中文，原文：\(text)" : "译文：\(text)",
+                        highlightRanges: highlights,
+                        scrollsHighlightIntoView: true
                     )
                 }
                 // 日语注音 from 更多: the original with its readings, under
@@ -2770,7 +2885,15 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
             cardLearningRows
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityLabel("译文：\(text)")
+        .overlay(alignment: .topTrailing) {
+            if alignment?.isWaiting == true {
+                ProgressView()
+                    .controlSize(.small)
+                    .accessibilityLabel("正在找对应的词")
+                    .accessibilityIdentifier("alignment-waiting")
+            }
+        }
+        .accessibilityLabel(isAlreadyChinese ? "已是中文，原文：\(text)" : "译文：\(text)")
     }
 
     // MARK: 学习 (2.7.0)
@@ -2899,7 +3022,17 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
                 Text(error.message)
                     .font(.subheadline)
                     .fixedSize(horizontal: false, vertical: true)
-                if error.canRetry {
+                if error == .likelyChinese {
+                    // 像是中文 (2.9.0): read the block again in Chinese,
+                    // as 原文 › 源语言 › 简体中文 does.
+                    Button {
+                        model.chooseCardSourceLanguage(.simplifiedChinese)
+                    } label: {
+                        Text("按简体中文重新识字")
+                    }
+                    .buttonStyle(ReaderCardTextButtonStyle())
+                    .accessibilityIdentifier("translation-card-reread-chinese")
+                } else if error.canRetry {
                     retryButton
                 } else {
                     Button {
@@ -3334,6 +3467,8 @@ private struct ReaderNavigationSheet: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let model: EPUBReaderViewModel
     var initialSection: ReaderNavigationSection = .contents
+    @Binding var foldedChapters: Set<UUID>
+    @Binding var lastSearchHit: UUID?
     let onNavigate: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var section: ReaderNavigationSection = .contents
@@ -3433,53 +3568,65 @@ private struct ReaderNavigationSheet: View {
             )
         } else {
             let currentID = model.currentOutlineItem?.id
+            let rows = ReaderOutlineBuilder.rows(model.outline, collapsed: foldedChapters)
             ScrollViewReader { proxy in
-                List(model.outline) { item in
-                    let isCurrent = item.id == currentID
-                    Button {
-                        model.go(to: item)
-                        onNavigate()
-                    } label: {
-                        HStack(spacing: 10) {
-                            // The marker is a filled bar rather than a check:
-                            // it reads as "you are here", not "done".
-                            RoundedRectangle(cornerRadius: 1.5)
-                                .fill(isCurrent ? JerreaderTheme.accent : .clear)
-                                .frame(width: 3)
-
-                            Text(item.title)
-                                .foregroundStyle(isCurrent ? JerreaderTheme.accent : .primary)
-                                .fontWeight(isCurrent ? .semibold : .regular)
-                                .padding(.leading, CGFloat(item.depth) * 16)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-
-                            if let start = item.startProgression {
-                                Text("\(Int((start * 100).rounded()))%")
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .listRowBackground(
-                        isCurrent
-                            ? JerreaderTheme.accent.opacity(0.10)
-                            : Color.clear
-                    )
-                    .id(item.id)
-                    .accessibilityAddTraits(isCurrent ? .isSelected : [])
+                List(rows) { row in
+                    chapterRow(row, current: row.id == currentID)
+                        .id(row.id)
+                        .listRowBackground(row.id == currentID ? JerreaderTheme.accent.opacity(0.10) : Color.clear)
                 }
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
-                .onAppear {
-                    // Opening the contents of a book you are 60% through must
-                    // not start at chapter one.
+                .task(id: currentID) {
                     guard let currentID else { return }
+                    foldedChapters.subtract(ReaderOutlineBuilder.ancestors(model.outline, of: currentID))
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
                     proxy.scrollTo(currentID, anchor: .center)
                 }
             }
         }
+    }
+
+    private func chapterRow(_ row: ReaderOutlineBuilder.Row, current: Bool) -> some View {
+        let item = row.item
+        let folded = foldedChapters.contains(item.id)
+        return HStack(spacing: 6) {
+            RoundedRectangle(cornerRadius: 1.5)
+                .fill(current ? JerreaderTheme.accent : .clear).frame(width: 3)
+            if row.hasChildren {
+                Button {
+                    withAnimation(reduceMotion ? nil : JerreaderMotion.stateChange) {
+                        if folded { foldedChapters.remove(item.id) }
+                        else { foldedChapters.insert(item.id) }
+                    }
+                } label: {
+                    Image(systemName: folded ? "chevron.right" : "chevron.down")
+                        .font(.caption.bold()).frame(width: 40, height: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel((folded ? "展开" : "收起") + item.title)
+            }
+            Button {
+                if item.link.href.isEmpty { return }
+                model.go(to: item)
+                onNavigate()
+            } label: {
+                HStack {
+                    Text(item.title)
+                        .foregroundStyle(current ? JerreaderTheme.accent : .primary)
+                        .fontWeight(current ? .semibold : .regular)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if let start = item.startProgression {
+                        Text("\(Int((start * 100).rounded()))%")
+                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                }.frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .disabled(item.link.href.isEmpty)
+            .accessibilityAddTraits(current ? .isSelected : [])
+        }
+        .padding(.leading, CGFloat(min(5, item.depth)) * 16)
+        .buttonStyle(.plain)
     }
 
     private var searchView: some View {
@@ -3529,8 +3676,10 @@ private struct ReaderNavigationSheet: View {
                     description: Text(message)
                 )
             } else if !model.searchResults.isEmpty {
-                List(model.searchResults) { result in
+                ScrollViewReader { proxy in
+                    List(model.searchResults) { result in
                     Button {
+                        lastSearchHit = result.id
                         model.go(to: result)
                         onNavigate()
                     } label: {
@@ -3538,7 +3687,7 @@ private struct ReaderNavigationSheet: View {
                             HStack {
                                 Text(result.chapterTitle)
                                     .font(.caption.weight(.semibold))
-                                    .foregroundStyle(JerreaderTheme.accent)
+                                    .foregroundStyle(.secondary)
                                     .lineLimit(1)
                                 Spacer()
                                 if let progress = result.progress {
@@ -3551,7 +3700,7 @@ private struct ReaderNavigationSheet: View {
                             let text = result.text
                             (
                                 Text(text.before ?? "") +
-                                Text(text.highlight ?? "").bold().foregroundColor(JerreaderTheme.accent) +
+                                Text(text.highlight ?? "").bold().foregroundColor(.primary) +
                                 Text(text.after ?? "")
                             )
                             .font(.subheadline)
@@ -3563,8 +3712,12 @@ private struct ReaderNavigationSheet: View {
                     }
                     .buttonStyle(.plain)
                 }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
+                    .onAppear {
+                        if let lastSearchHit { proxy.scrollTo(lastSearchHit, anchor: .center) }
+                    }
+                }
             } else if !model.lastSearchQuery.isEmpty {
                 ContentUnavailableView.search(text: model.lastSearchQuery)
             } else {
@@ -3601,7 +3754,7 @@ private struct ReaderNavigationSheet: View {
                                 Spacer()
                                 Text("\(Int((bookmark.progress * 100).rounded()))%")
                                     .font(.caption.monospacedDigit())
-                                    .foregroundStyle(JerreaderTheme.accent)
+                                    .foregroundStyle(.secondary)
                             }
                             if let excerpt = bookmark.excerpt {
                                 Text(excerpt)
@@ -3656,7 +3809,7 @@ private struct ReaderNavigationSheet: View {
                                 HStack {
                                     Text(annotation.chapterTitle)
                                         .font(.caption.weight(.semibold))
-                                        .foregroundStyle(JerreaderTheme.accent)
+                                        .foregroundStyle(.secondary)
                                         .lineLimit(1)
                                     Spacer()
                                     Text("\(Int((annotation.progress * 100).rounded()))%")

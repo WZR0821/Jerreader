@@ -199,6 +199,7 @@ struct ReaderComicSoundLookupView: View {
 
 /// Book-scoped comic settings: page direction and resetting 原文修订 / not-text marks.
 struct ReaderComicBookSettingsRows: View {
+    @AppStorage("reader.turnEffect") private var turnEffect = 1
     let model: EPUBReaderViewModel
 
     var body: some View {
@@ -219,6 +220,15 @@ struct ReaderComicBookSettingsRows: View {
                     set: { model.setComicDirection($0) }
                 )
             )
+            Picker("翻页效果", selection: $turnEffect) {
+                Text("无动画").tag(0)
+                Text("滑动").tag(1)
+                Text("仿真翻页").tag(2)
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("comic-paper-turn")
+            Text("重开漫画或图片 PDF 后生效。条漫、减少动态效果和低电量模式使用普通翻页。")
+                .font(.caption).foregroundStyle(.secondary)
             Text(Self.note(for: model.comicReadingDirection ?? .rightToLeft))
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -331,9 +341,14 @@ struct ReaderComicSourceSection<Editor: View>: View {
     let offersFurigana: Bool
     let showsFurigana: Bool
     let isRevising: Bool
+    /// 语言 under the reading (2.9.0); nil shows no row.
+    let languages: ReaderCardLanguageControls?
     let onToggleFurigana: () -> Void
     let onRevise: () -> Void
     let onCancelRevision: () -> Void
+    /// 原文点词对照 (2.10.0): a tap on a word of the reading finds it in the
+    /// translation. nil: the reading takes no taps.
+    let alignment: TapWordAlignmentController?
     let editor: Editor
 
     init(
@@ -345,6 +360,8 @@ struct ReaderComicSourceSection<Editor: View>: View {
         offersFurigana: Bool,
         showsFurigana: Bool,
         isRevising: Bool,
+        languages: ReaderCardLanguageControls? = nil,
+        alignment: TapWordAlignmentController? = nil,
         onToggleFurigana: @escaping () -> Void,
         onRevise: @escaping () -> Void,
         onCancelRevision: @escaping () -> Void,
@@ -358,6 +375,8 @@ struct ReaderComicSourceSection<Editor: View>: View {
         self.offersFurigana = offersFurigana
         self.showsFurigana = showsFurigana
         self.isRevising = isRevising
+        self.languages = languages
+        self.alignment = alignment
         self.onToggleFurigana = onToggleFurigana
         self.onRevise = onRevise
         self.onCancelRevision = onCancelRevision
@@ -374,6 +393,16 @@ struct ReaderComicSourceSection<Editor: View>: View {
                     editor
                 } else {
                     reading
+                    if let hint = alignment?.noCorrespondenceHint {
+                        Text(hint)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .transition(.opacity)
+                            .accessibilityIdentifier("alignment-no-correspondence")
+                    }
+                    if let languages {
+                        ReaderCardLanguageRow(controls: languages)
+                    }
                     actions
                 }
             }
@@ -414,8 +443,17 @@ struct ReaderComicSourceSection<Editor: View>: View {
 
     @ViewBuilder
     private var reading: some View {
+        let highlights = alignment?.sourceRange.map { [NSRange(location: $0.start, length: $0.end - $0.start)] } ?? []
+        let onTap: ((Int?) -> Void)? = alignment.map { controller in { controller.tapSource(utf16Offset: $0) } }
+        let onCompare: ((NSRange) -> Void)? = alignment.map { controller in { controller.compare(selection: $0) } }
         if showsFurigana, offersFurigana {
-            JapaneseFuriganaText(text: source, identifier: "translation-card-source-furigana")
+            JapaneseFuriganaText(
+                text: source,
+                identifier: "translation-card-source-furigana",
+                highlightRanges: highlights,
+                onTapOffset: onTap,
+                onCompare: onCompare
+            )
         } else {
             // 2.8.0: justified, and a long press selects any part.
             JerreaderParagraphText(
@@ -423,9 +461,22 @@ struct ReaderComicSourceSection<Editor: View>: View {
                 language: language,
                 lineSpacing: 3,
                 accessibilityText: "原文：\(source)",
-                identifier: "translation-card-source-text"
+                identifier: "translation-card-source-text",
+                highlightRanges: highlights,
+                onTapOffset: onTap,
+                onCompare: onCompare
             )
         }
+#if DEBUG
+        if let alignment, ProcessInfo.processInfo.arguments.contains("--jerreader-mock-alignment-ui-test") {
+            // What the UI test reads: the words found, the requests sent and the last one's text.
+            Color.clear
+                .frame(width: 1, height: 1)
+                .accessibilityElement()
+                .accessibilityLabel(alignment.diagnostic)
+                .accessibilityIdentifier("alignment-diagnostic")
+        }
+#endif
     }
 
     private var actions: some View {
@@ -456,6 +507,139 @@ struct ReaderComicSourceSection<Editor: View>: View {
             .accessibilityHint("改正识别错的字，改好后重新翻译")
             .accessibilityIdentifier("translation-card-source-revise")
         }
+    }
+}
+
+/// What the card's 语言 row shows and does (2.9.0, docs/SPEC_2.9.0.md section
+/// 3): 源语言 and 目标语言 of this one card. The model keeps the choice; the
+/// row only asks for it.
+struct ReaderCardLanguageControls {
+    let sourceChoice: TranslationSourceLanguageChoice
+    /// The language 自动 came out as, for 「自动（日语）」.
+    let detected: LanguageCode?
+    let target: LanguageCode
+    /// 本书都用这个源语言 is offered (a comic card whose language is not the book's).
+    let offersBookWideSource: Bool
+    let onChooseSource: (TranslationSourceLanguageChoice) -> Void
+    let onChooseTarget: (LanguageCode) -> Void
+    let onUseForBook: () -> Void
+}
+
+/// 语言  [源语言 ⌄] → [目标语言 ⌄]: two system menus under the reading. A
+/// card too narrow for one line puts the menus on a second one.
+struct ReaderCardLanguageRow: View {
+    let controls: ReaderCardLanguageControls
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    title
+                    menus
+                    Spacer(minLength: 0)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    title
+                    menus
+                }
+            }
+            if controls.offersBookWideSource {
+                Button(action: controls.onUseForBook) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "books.vertical")
+                            .font(.footnote.weight(.semibold))
+                        Text("本书都用这个源语言")
+                    }
+                }
+                .buttonStyle(ReaderCardTextButtonStyle())
+                .accessibilityHint("以后这本漫画都按这个语言识字和翻译")
+                .accessibilityIdentifier("translation-card-source-language-book")
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("translation-card-language-row")
+    }
+
+    private var title: some View {
+        Text("语言")
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .accessibilityHidden(true)
+    }
+
+    private var menus: some View {
+        HStack(spacing: 6) {
+            sourceMenu
+            Image(systemName: "arrow.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            targetMenu
+        }
+    }
+
+    private var sourceLabel: String {
+        ReaderCardLanguage.sourceLabel(choice: controls.sourceChoice, detected: controls.detected)
+    }
+
+    private var sourceMenu: some View {
+        Menu {
+            Picker(
+                "源语言",
+                selection: Binding(
+                    get: { controls.sourceChoice },
+                    set: { controls.onChooseSource($0) }
+                )
+            ) {
+                ForEach(ReaderCardLanguage.sourceChoices) { choice in
+                    Text(ReaderCardLanguage.menuTitle(for: choice)).tag(choice)
+                }
+            }
+        } label: {
+            menuCapsule(sourceLabel)
+        }
+        .accessibilityLabel("源语言")
+        .accessibilityValue(sourceLabel)
+        .accessibilityHint("改了就重新翻译这一张卡")
+        .accessibilityIdentifier("translation-card-source-language")
+    }
+
+    private var targetMenu: some View {
+        Menu {
+            Picker(
+                "目标语言",
+                selection: Binding(
+                    get: { controls.target },
+                    set: { controls.onChooseTarget($0) }
+                )
+            ) {
+                ForEach(ReaderCardLanguage.targetLanguages, id: \.self) { language in
+                    Text(ReaderCardLanguage.targetLabel(language)).tag(language)
+                }
+            }
+        } label: {
+            menuCapsule(ReaderCardLanguage.targetLabel(controls.target))
+        }
+        .accessibilityLabel("目标语言")
+        .accessibilityValue(ReaderCardLanguage.targetLabel(controls.target))
+        .accessibilityHint("改了就重新翻译这一张卡")
+        .accessibilityIdentifier("translation-card-target-language")
+    }
+
+    /// The text colour at 6%, as the header's circles and 原文.
+    private func menuCapsule(_ text: String) -> some View {
+        HStack(spacing: 4) {
+            Text(text)
+                .font(.footnote.weight(.medium))
+                .lineLimit(1)
+            Image(systemName: "chevron.down")
+                .font(.system(size: 9, weight: .bold))
+        }
+        .foregroundStyle(Color.secondary)
+        .padding(.horizontal, 10)
+        .frame(minHeight: 30)
+        .background(Color.primary.opacity(0.06), in: Capsule())
+        .contentShape(Capsule())
     }
 }
 

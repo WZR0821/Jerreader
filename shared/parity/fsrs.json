@@ -1,0 +1,2199 @@
+{
+  "about": "2.10.0 R3: FSRS replaces the 1/3/7/14/30/60 ladder of WordReviewState.grade. Cases are computed by tools/fsrs_ref.py, a Python 3.9 port of py-fsrs v6.3.4 (MIT) fsrs/scheduler.py; the port reproduces py-fsrs's own tests test_review_card and test_memo_state (see `official`). iOS: the new FSRS type next to WordReviewState (host-test parity-fixtures); Android: shared learning/ (ParityFixturesTest). Both run every case.",
+  "algorithm": {
+    "name": "FSRS-6",
+    "source": "https://github.com/open-spaced-repetition/py-fsrs tag v6.3.4 (fsrs/scheduler.py), MIT licence",
+    "parameters": [
+      0.212,
+      1.2931,
+      2.3065,
+      8.2956,
+      6.4133,
+      0.8334,
+      3.0194,
+      0.001,
+      1.8722,
+      0.1666,
+      0.796,
+      1.4835,
+      0.0614,
+      0.2629,
+      1.6483,
+      0.6014,
+      1.8729,
+      0.5425,
+      0.0912,
+      0.0658,
+      0.1542
+    ],
+    "parametersNote": "The 21 public default parameters of FSRS-6, DEFAULT_PARAMETERS in that file. No optimisation.",
+    "desiredRetention": 0.9,
+    "maximumIntervalDays": 36500,
+    "fuzz": false,
+    "stabilityMin": 0.001,
+    "difficultyRange": [
+      1.0,
+      10.0
+    ],
+    "formulas": {
+      "decay": "-w[20]",
+      "factor": "0.9 ** (1 / decay) - 1",
+      "retrievability": "(1 + factor * elapsedDays / S) ** decay, elapsedDays = max(0, whole days elapsed)",
+      "initialStability": "max(w[rating-1], 0.001)",
+      "initialDifficulty": "clamp(w[4] - e^(w[5]*(rating-1)) + 1, 1, 10)",
+      "nextIntervalDays": "min(max(round(S / factor * (retention ** (1/decay) - 1)), 1), 36500); round = half to even in the reference, but no case sits within 1e-6 of .5, so half up is fine",
+      "shortTermStability (elapsed < 1 whole day)": "S * (Again: e^(w17*(rating-3+w18)) * S^-w19; Hard/Good/Easy: that factor floored at 1), then max(.,0.001)",
+      "nextDifficulty": "clamp(w7 * D0(4) + (1-w7) * (D + (10-D) * (-(w6*(rating-3))) / 9), 1, 10) where D0(4) is the unclamped initial difficulty of Easy",
+      "nextStability (elapsed >= 1 day)": "Again: min(w11 * D^-w12 * ((S+1)^w13 - 1) * e^((1-R)*w14), S / e^(w17*w18)); Hard/Good/Easy: S * (1 + e^w8 * (11-D) * S^-w9 * (e^((1-R)*w10) - 1) * (Hard: w15) * (Easy: w16)); then max(.,0.001)"
+    },
+    "elapsedDays": "floor((review time - last review time) / 1 day), as timedelta.days",
+    "tolerance": 1e-07,
+    "toleranceNote": "Compare stability and difficulty with this absolute tolerance (the official tests use 1e-4); step, state, intervalMinutes and dueAtMinutes exactly (intervalMinutes in whole days is an exact integer multiple of 1440 for review state)."
+  },
+  "times": "All times are minutes on a free clock (0 = the first review, or the case's startMinutes). `atMinutes` is the absolute time of a review; `dueAtMinutes` the absolute due after it; `intervalMinutes` = due - atMinutes.",
+  "formulas": {
+    "retrievability": [
+      {
+        "stability": 1.0,
+        "elapsedDays": 0,
+        "expected": 1.0
+      },
+      {
+        "stability": 1.0,
+        "elapsedDays": 1,
+        "expected": 0.9
+      },
+      {
+        "stability": 2.3065,
+        "elapsedDays": 2,
+        "expected": 0.9094932559773545
+      },
+      {
+        "stability": 10.0,
+        "elapsedDays": 5,
+        "expected": 0.9403442888929227
+      },
+      {
+        "stability": 10.0,
+        "elapsedDays": 10,
+        "expected": 0.9
+      },
+      {
+        "stability": 53.62691,
+        "elapsedDays": 30,
+        "expected": 0.9348003995382126
+      },
+      {
+        "stability": 100.0,
+        "elapsedDays": 365,
+        "expected": 0.7908969875893878
+      },
+      {
+        "stability": 0.5,
+        "elapsedDays": 3,
+        "expected": 0.742717453487897
+      }
+    ],
+    "intervalDays": [
+      {
+        "stability": 0.001,
+        "retention": 0.9,
+        "expected": 1
+      },
+      {
+        "stability": 0.212,
+        "retention": 0.9,
+        "expected": 1
+      },
+      {
+        "stability": 1.2931,
+        "retention": 0.9,
+        "expected": 1
+      },
+      {
+        "stability": 2.3065,
+        "retention": 0.9,
+        "expected": 2
+      },
+      {
+        "stability": 8.2956,
+        "retention": 0.9,
+        "expected": 8
+      },
+      {
+        "stability": 53.62691,
+        "retention": 0.9,
+        "expected": 54
+      },
+      {
+        "stability": 498.0,
+        "retention": 0.9,
+        "expected": 498
+      },
+      {
+        "stability": 1000000.0,
+        "retention": 0.9,
+        "expected": 36500
+      },
+      {
+        "stability": 30.0,
+        "retention": 0.8,
+        "expected": 99
+      },
+      {
+        "stability": 30.0,
+        "retention": 0.95,
+        "expected": 12
+      }
+    ],
+    "initial": [
+      {
+        "rating": 1,
+        "stability": 0.212,
+        "difficulty": 6.4133
+      },
+      {
+        "rating": 2,
+        "stability": 1.2931,
+        "difficulty": 5.112170705601056
+      },
+      {
+        "rating": 3,
+        "stability": 2.3065,
+        "difficulty": 2.118103970459016
+      },
+      {
+        "rating": 4,
+        "stability": 8.2956,
+        "difficulty": 1.0
+      }
+    ]
+  },
+  "official": {
+    "source": "py-fsrs v6.3.4 tests/test_basic.py (MIT). Scheduler with the library defaults: learning steps 1 min and 10 min, relearning step 10 min, no fuzz in the first vector; fuzz is on in the second but cannot change the result there.",
+    "steps": {
+      "learningMinutes": [
+        1,
+        10
+      ],
+      "relearningMinutes": [
+        10
+      ]
+    },
+    "vectors": [
+      {
+        "name": "test_review_card: ratings Good x6, Again x2, Good x5, each review at the previous due time",
+        "startMinutes": 750.0,
+        "reviews": [
+          {
+            "grade": 3,
+            "atMinutes": 750.0
+          },
+          {
+            "grade": 3,
+            "atMinutes": 760.0
+          },
+          {
+            "grade": 3,
+            "atMinutes": 3640.0
+          },
+          {
+            "grade": 3,
+            "atMinutes": 19480.0
+          },
+          {
+            "grade": 3,
+            "atMinutes": 85720.0
+          },
+          {
+            "grade": 3,
+            "atMinutes": 320440.0
+          },
+          {
+            "grade": 1,
+            "atMinutes": 1037560.0
+          },
+          {
+            "grade": 1,
+            "atMinutes": 1037570.0
+          },
+          {
+            "grade": 3,
+            "atMinutes": 1037580.0
+          },
+          {
+            "grade": 3,
+            "atMinutes": 1040460.0
+          },
+          {
+            "grade": 3,
+            "atMinutes": 1046220.0
+          },
+          {
+            "grade": 3,
+            "atMinutes": 1056300.0
+          },
+          {
+            "grade": 3,
+            "atMinutes": 1073580.0
+          }
+        ],
+        "officialExpectedIntervalDays": [
+          0,
+          2,
+          11,
+          46,
+          163,
+          498,
+          0,
+          0,
+          2,
+          4,
+          7,
+          12,
+          21
+        ],
+        "expected": [
+          {
+            "state": "learning",
+            "step": 1,
+            "stability": 2.3065,
+            "difficulty": 2.118103970459016,
+            "dueAtMinutes": 760.0,
+            "intervalMinutes": 10.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 2.3065,
+            "difficulty": 2.111214235785395,
+            "dueAtMinutes": 3640.0,
+            "intervalMinutes": 2880.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 10.971048263078135,
+            "difficulty": 2.1043313908464483,
+            "dueAtMinutes": 19480.0,
+            "intervalMinutes": 15840.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 46.316858440073425,
+            "difficulty": 2.0974554287524403,
+            "dueAtMinutes": 85720.0,
+            "intervalMinutes": 66240.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 162.99981577472244,
+            "difficulty": 2.0905863426205262,
+            "dueAtMinutes": 320440.0,
+            "intervalMinutes": 234720.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 497.8765551245907,
+            "difficulty": 2.083724125574744,
+            "dueAtMinutes": 1037560.0,
+            "intervalMinutes": 717120.0
+          },
+          {
+            "state": "relearning",
+            "step": 0,
+            "stability": 6.890412507565338,
+            "difficulty": 7.383202320049203,
+            "dueAtMinutes": 1037570.0,
+            "intervalMinutes": 10.0
+          },
+          {
+            "state": "relearning",
+            "step": 0,
+            "stability": 2.154598374301973,
+            "difficulty": 9.125104766121234,
+            "dueAtMinutes": 1037580.0,
+            "intervalMinutes": 10.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 2.154598374301973,
+            "difficulty": 9.11120803065195,
+            "dueAtMinutes": 1040460.0,
+            "intervalMinutes": 2880.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 3.9831233795187773,
+            "difficulty": 9.097325191918136,
+            "dueAtMinutes": 1046220.0,
+            "intervalMinutes": 5760.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 7.236254476883319,
+            "difficulty": 9.083456236023055,
+            "dueAtMinutes": 1056300.0,
+            "intervalMinutes": 10080.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 12.483043578674472,
+            "difficulty": 9.06960114908387,
+            "dueAtMinutes": 1073580.0,
+            "intervalMinutes": 17280.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 20.77035728499242,
+            "difficulty": 9.055759917231622,
+            "dueAtMinutes": 1103820.0,
+            "intervalMinutes": 30240.0
+          }
+        ]
+      },
+      {
+        "name": "test_memo_state: Again then Good x5, at days 0, 0, 1, 4, 12, 33 after the start",
+        "startMinutes": 750.0,
+        "reviews": [
+          {
+            "grade": 1,
+            "atMinutes": 750.0
+          },
+          {
+            "grade": 3,
+            "atMinutes": 750.0
+          },
+          {
+            "grade": 3,
+            "atMinutes": 2190.0
+          },
+          {
+            "grade": 3,
+            "atMinutes": 6510.0
+          },
+          {
+            "grade": 3,
+            "atMinutes": 18030.0
+          },
+          {
+            "grade": 3,
+            "atMinutes": 48270.0
+          }
+        ],
+        "officialExpectedFinal": {
+          "stability": 53.62691,
+          "difficulty": 6.3574867,
+          "tolerance": 0.0001
+        },
+        "expected": [
+          {
+            "state": "learning",
+            "step": 0,
+            "stability": 0.212,
+            "difficulty": 6.4133,
+            "dueAtMinutes": 751.0,
+            "intervalMinutes": 1.0
+          },
+          {
+            "state": "learning",
+            "step": 1,
+            "stability": 0.24668918777567272,
+            "difficulty": 6.402115069296838,
+            "dueAtMinutes": 760.0,
+            "intervalMinutes": 10.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 2.021477251638192,
+            "difficulty": 6.3909413235243795,
+            "dueAtMinutes": 5070.0,
+            "intervalMinutes": 2880.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 7.863698841006282,
+            "difficulty": 6.379778751497693,
+            "dueAtMinutes": 18030.0,
+            "intervalMinutes": 11520.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 21.917713153152434,
+            "difficulty": 6.368627342043034,
+            "dueAtMinutes": 49710.0,
+            "intervalMinutes": 31680.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 53.626902917141365,
+            "difficulty": 6.357487083997829,
+            "dueAtMinutes": 126030.0,
+            "intervalMinutes": 77760.0
+          }
+        ]
+      }
+    ]
+  },
+  "app": {
+    "gradeMapping": {
+      "unknown": 1,
+      "fuzzy": 2,
+      "known": 3,
+      "note": "不认识 = Again, 模糊 = Hard, 认识 = Good; Easy is never used."
+    },
+    "steps": {
+      "learningMinutes": [
+        10
+      ],
+      "relearningMinutes": [
+        10
+      ]
+    },
+    "stepsNote": "Decided for the app (R3-P): one 10-minute step both for a new word and after a lapse, matching the old rule's 10 minutes for 不认识. A new word answered 认识 goes straight to a day interval (the one step is the last one). 模糊 on a new or relearning word waits 15 minutes (1.5 x the only step), on a review word a day interval. Everything else is py-fsrs.",
+    "cases": [
+      {
+        "name": "known x7 at each due",
+        "note": "New word, always on time.",
+        "startMinutes": 0.0,
+        "reviews": [
+          {
+            "grade": "known",
+            "atMinutes": 0.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 2880.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 18720.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 84960.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 319680.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 1035360.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 2973600.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 7714080.0
+          }
+        ],
+        "expected": [
+          {
+            "state": "review",
+            "step": null,
+            "stability": 2.3065,
+            "difficulty": 2.118103970459016,
+            "dueAtMinutes": 2880.0,
+            "intervalMinutes": 2880.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 10.964332335820698,
+            "difficulty": 2.111214235785395,
+            "dueAtMinutes": 18720.0,
+            "intervalMinutes": 15840.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 46.28021728755693,
+            "difficulty": 2.1043313908464483,
+            "dueAtMinutes": 84960.0,
+            "intervalMinutes": 66240.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 162.86220163874916,
+            "difficulty": 2.0974554287524403,
+            "dueAtMinutes": 319680.0,
+            "intervalMinutes": 234720.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 497.4471936002745,
+            "difficulty": 2.0905863426205262,
+            "dueAtMinutes": 1035360.0,
+            "intervalMinutes": 715680.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 1345.52877754259,
+            "difficulty": 2.083724125574744,
+            "dueAtMinutes": 2973600.0,
+            "intervalMinutes": 1938240.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 3292.2795956995105,
+            "difficulty": 2.0768687707460076,
+            "dueAtMinutes": 7714080.0,
+            "intervalMinutes": 4740480.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 7397.830529065618,
+            "difficulty": 2.0700202712721,
+            "dueAtMinutes": 18367200.0,
+            "intervalMinutes": 10653120.0
+          }
+        ]
+      },
+      {
+        "name": "a lapse after a good run",
+        "note": "Four knowns, one unknown, back at the 10-minute due, then known x3.",
+        "startMinutes": 0.0,
+        "reviews": [
+          {
+            "grade": "known",
+            "atMinutes": 0.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 2880.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 18720.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 84960.0
+          },
+          {
+            "grade": "unknown",
+            "atMinutes": 319680.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 319690.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 326890.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 344170.0
+          }
+        ],
+        "expected": [
+          {
+            "state": "review",
+            "step": null,
+            "stability": 2.3065,
+            "difficulty": 2.118103970459016,
+            "dueAtMinutes": 2880.0,
+            "intervalMinutes": 2880.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 10.964332335820698,
+            "difficulty": 2.111214235785395,
+            "dueAtMinutes": 18720.0,
+            "intervalMinutes": 15840.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 46.28021728755693,
+            "difficulty": 2.1043313908464483,
+            "dueAtMinutes": 84960.0,
+            "intervalMinutes": 66240.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 162.86220163874916,
+            "difficulty": 2.0974554287524403,
+            "dueAtMinutes": 319680.0,
+            "intervalMinutes": 234720.0
+          },
+          {
+            "state": "relearning",
+            "step": 0,
+            "stability": 4.716043938383379,
+            "difficulty": 7.387715706030851,
+            "dueAtMinutes": 319690.0,
+            "intervalMinutes": 10.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 4.716043938383379,
+            "difficulty": 7.375556359621658,
+            "dueAtMinutes": 326890.0,
+            "intervalMinutes": 7200.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 12.129571862305808,
+            "difficulty": 7.363409172558875,
+            "dueAtMinutes": 344170.0,
+            "intervalMinutes": 17280.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 27.69038440211927,
+            "difficulty": 7.351274132683154,
+            "dueAtMinutes": 384490.0,
+            "intervalMinutes": 40320.0
+          }
+        ]
+      },
+      {
+        "name": "fuzzy on a review word",
+        "note": "Known x3, fuzzy, known, fuzzy, known.",
+        "startMinutes": 0.0,
+        "reviews": [
+          {
+            "grade": "known",
+            "atMinutes": 0.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 2880.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 18720.0
+          },
+          {
+            "grade": "fuzzy",
+            "atMinutes": 84960.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 252000.0
+          },
+          {
+            "grade": "fuzzy",
+            "atMinutes": 675360.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 1431360.0
+          }
+        ],
+        "expected": [
+          {
+            "state": "review",
+            "step": null,
+            "stability": 2.3065,
+            "difficulty": 2.118103970459016,
+            "dueAtMinutes": 2880.0,
+            "intervalMinutes": 2880.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 10.964332335820698,
+            "difficulty": 2.111214235785395,
+            "dueAtMinutes": 18720.0,
+            "intervalMinutes": 15840.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 46.28021728755693,
+            "difficulty": 2.1043313908464483,
+            "dueAtMinutes": 84960.0,
+            "intervalMinutes": 66240.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 116.39262267636394,
+            "difficulty": 4.743715608383524,
+            "dueAtMinutes": 252000.0,
+            "intervalMinutes": 167040.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 293.57000779085377,
+            "difficulty": 4.734200262071979,
+            "dueAtMinutes": 675360.0,
+            "intervalMinutes": 423360.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 525.0875221449712,
+            "difficulty": 6.4895451169924305,
+            "dueAtMinutes": 1431360.0,
+            "intervalMinutes": 756000.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 974.4620641108575,
+            "difficulty": 6.478283941172276,
+            "dueAtMinutes": 2833920.0,
+            "intervalMinutes": 1402560.0
+          }
+        ]
+      },
+      {
+        "name": "new word starts fuzzy",
+        "note": "Fuzzy on a new word: learning step x1.5 = 15 minutes, then known.",
+        "startMinutes": 0.0,
+        "reviews": [
+          {
+            "grade": "fuzzy",
+            "atMinutes": 0.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 15.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 1455.0
+          }
+        ],
+        "expected": [
+          {
+            "state": "learning",
+            "step": 0,
+            "stability": 1.2931,
+            "difficulty": 5.112170705601056,
+            "dueAtMinutes": 15.0,
+            "intervalMinutes": 15.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 1.3358997622047517,
+            "difficulty": 5.102286904192293,
+            "dueAtMinutes": 1455.0,
+            "intervalMinutes": 1440.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 4.602246321894656,
+            "difficulty": 5.0924129865849395,
+            "dueAtMinutes": 8655.0,
+            "intervalMinutes": 7200.0
+          }
+        ]
+      },
+      {
+        "name": "new word starts unknown",
+        "note": "Unknown on a new word: 10 minutes, then known x2.",
+        "startMinutes": 0.0,
+        "reviews": [
+          {
+            "grade": "unknown",
+            "atMinutes": 0.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 10.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 1450.0
+          }
+        ],
+        "expected": [
+          {
+            "state": "learning",
+            "step": 0,
+            "stability": 0.212,
+            "difficulty": 6.4133,
+            "dueAtMinutes": 10.0,
+            "intervalMinutes": 10.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 0.24668918777567272,
+            "difficulty": 6.402115069296838,
+            "dueAtMinutes": 1450.0,
+            "intervalMinutes": 1440.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 2.021477251638192,
+            "difficulty": 6.3909413235243795,
+            "dueAtMinutes": 4330.0,
+            "intervalMinutes": 2880.0
+          }
+        ]
+      },
+      {
+        "name": "late review",
+        "note": "Known x3, then the fourth review is 20 days after it was due.",
+        "startMinutes": 0.0,
+        "reviews": [
+          {
+            "grade": "known",
+            "atMinutes": 0.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 2880.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 18720.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 113760.0
+          }
+        ],
+        "expected": [
+          {
+            "state": "review",
+            "step": null,
+            "stability": 2.3065,
+            "difficulty": 2.118103970459016,
+            "dueAtMinutes": 2880.0,
+            "intervalMinutes": 2880.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 10.964332335820698,
+            "difficulty": 2.111214235785395,
+            "dueAtMinutes": 18720.0,
+            "intervalMinutes": 15840.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 46.28021728755693,
+            "difficulty": 2.1043313908464483,
+            "dueAtMinutes": 84960.0,
+            "intervalMinutes": 66240.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 195.5860591839183,
+            "difficulty": 2.0974554287524403,
+            "dueAtMinutes": 396000.0,
+            "intervalMinutes": 282240.0
+          }
+        ]
+      },
+      {
+        "name": "early review",
+        "note": "Known x4 (due ~14 days out), then reviewed 3 days after the previous answer.",
+        "startMinutes": 0.0,
+        "reviews": [
+          {
+            "grade": "known",
+            "atMinutes": 0.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 2880.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 18720.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 84960.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 89280.0
+          }
+        ],
+        "expected": [
+          {
+            "state": "review",
+            "step": null,
+            "stability": 2.3065,
+            "difficulty": 2.118103970459016,
+            "dueAtMinutes": 2880.0,
+            "intervalMinutes": 2880.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 10.964332335820698,
+            "difficulty": 2.111214235785395,
+            "dueAtMinutes": 18720.0,
+            "intervalMinutes": 15840.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 46.28021728755693,
+            "difficulty": 2.1043313908464483,
+            "dueAtMinutes": 84960.0,
+            "intervalMinutes": 66240.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 162.86220163874916,
+            "difficulty": 2.0974554287524403,
+            "dueAtMinutes": 319680.0,
+            "intervalMinutes": 234720.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 171.72548188270474,
+            "difficulty": 2.0905863426205262,
+            "dueAtMinutes": 336960.0,
+            "intervalMinutes": 247680.0
+          }
+        ]
+      },
+      {
+        "name": "same-day second answer",
+        "note": "Known, then known again 30 minutes later (short-term stability), then at due.",
+        "startMinutes": 0.0,
+        "reviews": [
+          {
+            "grade": "known",
+            "atMinutes": 0.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 30.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 2910.0
+          },
+          {
+            "grade": "fuzzy",
+            "atMinutes": 3030.0
+          }
+        ],
+        "expected": [
+          {
+            "state": "review",
+            "step": null,
+            "stability": 2.3065,
+            "difficulty": 2.118103970459016,
+            "dueAtMinutes": 2880.0,
+            "intervalMinutes": 2880.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 2.3065,
+            "difficulty": 2.111214235785395,
+            "dueAtMinutes": 2910.0,
+            "intervalMinutes": 2880.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 10.971048263078135,
+            "difficulty": 2.1043313908464483,
+            "dueAtMinutes": 18750.0,
+            "intervalMinutes": 15840.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 10.971048263078135,
+            "difficulty": 4.743715608383524,
+            "dueAtMinutes": 18870.0,
+            "intervalMinutes": 15840.0
+          }
+        ]
+      },
+      {
+        "name": "same-day answers on a review word",
+        "note": "Known x3, then unknown 2 hours later, then known 5 minutes later (relearning), then due.",
+        "startMinutes": 0.0,
+        "reviews": [
+          {
+            "grade": "known",
+            "atMinutes": 0.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 2880.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 18720.0
+          },
+          {
+            "grade": "unknown",
+            "atMinutes": 18840.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 18845.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 37565.0
+          }
+        ],
+        "expected": [
+          {
+            "state": "review",
+            "step": null,
+            "stability": 2.3065,
+            "difficulty": 2.118103970459016,
+            "dueAtMinutes": 2880.0,
+            "intervalMinutes": 2880.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 10.964332335820698,
+            "difficulty": 2.111214235785395,
+            "dueAtMinutes": 18720.0,
+            "intervalMinutes": 15840.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 46.28021728755693,
+            "difficulty": 2.1043313908464483,
+            "dueAtMinutes": 84960.0,
+            "intervalMinutes": 66240.0
+          },
+          {
+            "state": "relearning",
+            "step": 0,
+            "stability": 12.767033960681852,
+            "difficulty": 7.389975788014609,
+            "dueAtMinutes": 18850.0,
+            "intervalMinutes": 10.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 12.767033960681852,
+            "difficulty": 7.377814181523433,
+            "dueAtMinutes": 37565.0,
+            "intervalMinutes": 18720.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 29.27851715289173,
+            "difficulty": 7.365664736638748,
+            "dueAtMinutes": 79325.0,
+            "intervalMinutes": 41760.0
+          }
+        ]
+      },
+      {
+        "name": "unknown x6 in a row",
+        "note": "Stability floor and difficulty at 10; each unknown at its due.",
+        "startMinutes": 0.0,
+        "reviews": [
+          {
+            "grade": "unknown",
+            "atMinutes": 0.0
+          },
+          {
+            "grade": "unknown",
+            "atMinutes": 10.0
+          },
+          {
+            "grade": "unknown",
+            "atMinutes": 20.0
+          },
+          {
+            "grade": "unknown",
+            "atMinutes": 30.0
+          },
+          {
+            "grade": "unknown",
+            "atMinutes": 40.0
+          },
+          {
+            "grade": "unknown",
+            "atMinutes": 50.0
+          }
+        ],
+        "expected": [
+          {
+            "state": "learning",
+            "step": 0,
+            "stability": 0.212,
+            "difficulty": 6.4133,
+            "dueAtMinutes": 10.0,
+            "intervalMinutes": 10.0
+          },
+          {
+            "state": "learning",
+            "step": 0,
+            "stability": 0.08335671711031604,
+            "difficulty": 8.806304468856837,
+            "dueAtMinutes": 20.0,
+            "intervalMinutes": 10.0
+          },
+          {
+            "state": "learning",
+            "step": 0,
+            "stability": 0.03485140985964798,
+            "difficulty": 9.592868765339693,
+            "dueAtMinutes": 30.0,
+            "intervalMinutes": 10.0
+          },
+          {
+            "state": "learning",
+            "step": 0,
+            "stability": 0.01543191751473265,
+            "difficulty": 9.85140710095639,
+            "dueAtMinutes": 40.0,
+            "intervalMinutes": 10.0
+          },
+          {
+            "state": "learning",
+            "step": 0,
+            "stability": 0.007209406358391926,
+            "difficulty": 9.936386893812918,
+            "dueAtMinutes": 50.0,
+            "intervalMinutes": 10.0
+          },
+          {
+            "state": "learning",
+            "step": 0,
+            "stability": 0.003541011675383867,
+            "difficulty": 9.964319173862265,
+            "dueAtMinutes": 60.0,
+            "intervalMinutes": 10.0
+          }
+        ]
+      },
+      {
+        "name": "known x25 hits the cap path",
+        "note": "Known x25 on time: difficulty falls, stability grows, intervals become very long.",
+        "startMinutes": 0.0,
+        "reviews": [
+          {
+            "grade": "known",
+            "atMinutes": 0.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 2880.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 18720.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 84960.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 319680.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 1035360.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 2973600.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 7714080.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 18367200.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 40638240.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 84405600.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 136965600.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 189525600.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 242085600.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 294645600.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 347205600.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 399765600.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 452325600.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 504885600.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 557445600.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 610005600.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 662565600.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 715125600.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 767685600.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 820245600.0
+          }
+        ],
+        "expected": [
+          {
+            "state": "review",
+            "step": null,
+            "stability": 2.3065,
+            "difficulty": 2.118103970459016,
+            "dueAtMinutes": 2880.0,
+            "intervalMinutes": 2880.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 10.964332335820698,
+            "difficulty": 2.111214235785395,
+            "dueAtMinutes": 18720.0,
+            "intervalMinutes": 15840.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 46.28021728755693,
+            "difficulty": 2.1043313908464483,
+            "dueAtMinutes": 84960.0,
+            "intervalMinutes": 66240.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 162.86220163874916,
+            "difficulty": 2.0974554287524403,
+            "dueAtMinutes": 319680.0,
+            "intervalMinutes": 234720.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 497.4471936002745,
+            "difficulty": 2.0905863426205262,
+            "dueAtMinutes": 1035360.0,
+            "intervalMinutes": 715680.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 1345.52877754259,
+            "difficulty": 2.083724125574744,
+            "dueAtMinutes": 2973600.0,
+            "intervalMinutes": 1938240.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 3292.2795956995105,
+            "difficulty": 2.0768687707460076,
+            "dueAtMinutes": 7714080.0,
+            "intervalMinutes": 4740480.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 7397.830529065618,
+            "difficulty": 2.0700202712721,
+            "dueAtMinutes": 18367200.0,
+            "intervalMinutes": 10653120.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 15465.868623106442,
+            "difficulty": 2.0631786202976663,
+            "dueAtMinutes": 40638240.0,
+            "intervalMinutes": 22271040.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 30394.12337483417,
+            "difficulty": 2.056343810974207,
+            "dueAtMinutes": 84405600.0,
+            "intervalMinutes": 43767360.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 56628.42300851843,
+            "difficulty": 2.049515836460071,
+            "dueAtMinutes": 136965600.0,
+            "intervalMinutes": 52560000.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 88353.94090464058,
+            "difficulty": 2.0426946899204492,
+            "dueAtMinutes": 189525600.0,
+            "intervalMinutes": 52560000.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 120378.89351227705,
+            "difficulty": 2.035880364527367,
+            "dueAtMinutes": 242085600.0,
+            "intervalMinutes": 52560000.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 152165.12850888263,
+            "difficulty": 2.0290728534596782,
+            "dueAtMinutes": 294645600.0,
+            "intervalMinutes": 52560000.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 183573.79072275644,
+            "difficulty": 2.022272149903057,
+            "dueAtMinutes": 347205600.0,
+            "intervalMinutes": 52560000.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 214581.45802366393,
+            "difficulty": 2.0154782470499923,
+            "dueAtMinutes": 399765600.0,
+            "intervalMinutes": 52560000.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 245201.23729004772,
+            "difficulty": 2.0086911380997807,
+            "dueAtMinutes": 452325600.0,
+            "intervalMinutes": 52560000.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 275457.4093161426,
+            "difficulty": 2.0019108162585195,
+            "dueAtMinutes": 504885600.0,
+            "intervalMinutes": 52560000.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 305376.5115411668,
+            "difficulty": 1.9951372747390992,
+            "dueAtMinutes": 557445600.0,
+            "intervalMinutes": 52560000.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 334984.11680450756,
+            "difficulty": 1.9883705067611983,
+            "dueAtMinutes": 610005600.0,
+            "intervalMinutes": 52560000.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 364303.75121742673,
+            "difficulty": 1.9816105055512754,
+            "dueAtMinutes": 662565600.0,
+            "intervalMinutes": 52560000.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 393356.6495328286,
+            "difficulty": 1.9748572643425624,
+            "dueAtMinutes": 715125600.0,
+            "intervalMinutes": 52560000.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 422161.8367476059,
+            "difficulty": 1.968110776375058,
+            "dueAtMinutes": 767685600.0,
+            "intervalMinutes": 52560000.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 450736.3259377895,
+            "difficulty": 1.9613710348955211,
+            "dueAtMinutes": 820245600.0,
+            "intervalMinutes": 52560000.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 479095.3445948744,
+            "difficulty": 1.9546380331574638,
+            "dueAtMinutes": 872805600.0,
+            "intervalMinutes": 52560000.0
+          }
+        ]
+      },
+      {
+        "name": "unknown x4 then known x4",
+        "note": "Relearning loop then climb.",
+        "startMinutes": 0.0,
+        "reviews": [
+          {
+            "grade": "known",
+            "atMinutes": 0.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 2880.0
+          },
+          {
+            "grade": "unknown",
+            "atMinutes": 18720.0
+          },
+          {
+            "grade": "unknown",
+            "atMinutes": 18730.0
+          },
+          {
+            "grade": "unknown",
+            "atMinutes": 18740.0
+          },
+          {
+            "grade": "unknown",
+            "atMinutes": 18750.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 18760.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 20200.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 21640.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 23080.0
+          }
+        ],
+        "expected": [
+          {
+            "state": "review",
+            "step": null,
+            "stability": 2.3065,
+            "difficulty": 2.118103970459016,
+            "dueAtMinutes": 2880.0,
+            "intervalMinutes": 2880.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 10.964332335820698,
+            "difficulty": 2.111214235785395,
+            "dueAtMinutes": 18720.0,
+            "intervalMinutes": 15840.0
+          },
+          {
+            "state": "relearning",
+            "step": 0,
+            "stability": 1.5383372358832694,
+            "difficulty": 7.392238132342694,
+            "dueAtMinutes": 18730.0,
+            "intervalMinutes": 10.0
+          },
+          {
+            "state": "relearning",
+            "step": 0,
+            "stability": 0.5309103613058592,
+            "difficulty": 9.128074776178583,
+            "dueAtMinutes": 18740.0,
+            "intervalMinutes": 10.0
+          },
+          {
+            "state": "relearning",
+            "step": 0,
+            "stability": 0.19651352549163847,
+            "difficulty": 9.69863247731826,
+            "dueAtMinutes": 18750.0,
+            "intervalMinutes": 10.0
+          },
+          {
+            "state": "relearning",
+            "step": 0,
+            "stability": 0.07765418480716865,
+            "difficulty": 9.886170913890505,
+            "dueAtMinutes": 18760.0,
+            "intervalMinutes": 10.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 0.0965337485065252,
+            "difficulty": 9.871513112273451,
+            "dueAtMinutes": 20200.0,
+            "intervalMinutes": 1440.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 0.38982978039478666,
+            "difficulty": 9.856869968458016,
+            "dueAtMinutes": 21640.0,
+            "intervalMinutes": 1440.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 0.9002723062029574,
+            "difficulty": 9.842241467786396,
+            "dueAtMinutes": 23080.0,
+            "intervalMinutes": 1440.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 1.5157365053746878,
+            "difficulty": 9.827627595615446,
+            "dueAtMinutes": 25960.0,
+            "intervalMinutes": 2880.0
+          }
+        ]
+      }
+    ]
+  },
+  "legacy": {
+    "about": "An old record (WordReviewState: step 0...5, dueAt, answers) becomes an FSRS card without being rescheduled. The ladder days are [1, 3, 7, 14, 30, 60] (WordReviewState.grade); a step outside 0...5 is clamped first, as grade() does. No answers = a new word: no FSRS state, the first answer starts it as above. With answers: state review, stability = ladderDays[step], difficulty = initial difficulty of Hard (rating 2) = 5.112170705601056, lastReview = the time of the latest answer, due unchanged (dueAt), step null. An old unknown (10-minute) due stays a 10-minute due: only the numbers are set, the due is not touched.",
+    "ladderDays": [
+      1,
+      3,
+      7,
+      14,
+      30,
+      60
+    ],
+    "initialDifficultyRating": 2,
+    "initialDifficulty": 5.112170705601056,
+    "cases": [
+      {
+        "name": "step 0, answered known at its due",
+        "note": "",
+        "input": {
+          "step": 0,
+          "answerCount": 3,
+          "lastAnswerAtMinutes": 1440000.0,
+          "dueAtMinutes": 1441440.0
+        },
+        "expectedConverted": {
+          "state": "review",
+          "step": null,
+          "stability": 1.0,
+          "difficulty": 5.112170705601056,
+          "lastReviewAtMinutes": 1440000.0,
+          "dueAtMinutes": 1441440.0
+        },
+        "reviews": [
+          {
+            "grade": "known",
+            "atMinutes": 1441440.0
+          }
+        ],
+        "expected": [
+          {
+            "state": "review",
+            "step": null,
+            "stability": 4.172151916142852,
+            "difficulty": 5.102286904192293,
+            "dueAtMinutes": 1447200.0,
+            "intervalMinutes": 5760.0
+          }
+        ]
+      },
+      {
+        "name": "step 1, answered known at its due",
+        "note": "",
+        "input": {
+          "step": 1,
+          "answerCount": 3,
+          "lastAnswerAtMinutes": 1440000.0,
+          "dueAtMinutes": 1441440.0
+        },
+        "expectedConverted": {
+          "state": "review",
+          "step": null,
+          "stability": 3.0,
+          "difficulty": 5.112170705601056,
+          "lastReviewAtMinutes": 1440000.0,
+          "dueAtMinutes": 1441440.0
+        },
+        "reviews": [
+          {
+            "grade": "known",
+            "atMinutes": 1441440.0
+          }
+        ],
+        "expected": [
+          {
+            "state": "review",
+            "step": null,
+            "stability": 6.304047300118558,
+            "difficulty": 5.102286904192293,
+            "dueAtMinutes": 1450080.0,
+            "intervalMinutes": 8640.0
+          }
+        ]
+      },
+      {
+        "name": "step 2, answered known at its due",
+        "note": "",
+        "input": {
+          "step": 2,
+          "answerCount": 3,
+          "lastAnswerAtMinutes": 1440000.0,
+          "dueAtMinutes": 1444320.0
+        },
+        "expectedConverted": {
+          "state": "review",
+          "step": null,
+          "stability": 7.0,
+          "difficulty": 5.112170705601056,
+          "lastReviewAtMinutes": 1440000.0,
+          "dueAtMinutes": 1444320.0
+        },
+        "reviews": [
+          {
+            "grade": "known",
+            "atMinutes": 1444320.0
+          }
+        ],
+        "expected": [
+          {
+            "state": "review",
+            "step": null,
+            "stability": 15.294605856935085,
+            "difficulty": 5.102286904192293,
+            "dueAtMinutes": 1465920.0,
+            "intervalMinutes": 21600.0
+          }
+        ]
+      },
+      {
+        "name": "step 3, answered known at its due",
+        "note": "",
+        "input": {
+          "step": 3,
+          "answerCount": 3,
+          "lastAnswerAtMinutes": 1440000.0,
+          "dueAtMinutes": 1450080.0
+        },
+        "expectedConverted": {
+          "state": "review",
+          "step": null,
+          "stability": 14.0,
+          "difficulty": 5.112170705601056,
+          "lastReviewAtMinutes": 1440000.0,
+          "dueAtMinutes": 1450080.0
+        },
+        "reviews": [
+          {
+            "grade": "known",
+            "atMinutes": 1450080.0
+          }
+        ],
+        "expected": [
+          {
+            "state": "review",
+            "step": null,
+            "stability": 30.793521867178285,
+            "difficulty": 5.102286904192293,
+            "dueAtMinutes": 1494720.0,
+            "intervalMinutes": 44640.0
+          }
+        ]
+      },
+      {
+        "name": "step 4, answered known at its due",
+        "note": "",
+        "input": {
+          "step": 4,
+          "answerCount": 3,
+          "lastAnswerAtMinutes": 1440000.0,
+          "dueAtMinutes": 1460160.0
+        },
+        "expectedConverted": {
+          "state": "review",
+          "step": null,
+          "stability": 30.0,
+          "difficulty": 5.112170705601056,
+          "lastReviewAtMinutes": 1440000.0,
+          "dueAtMinutes": 1460160.0
+        },
+        "reviews": [
+          {
+            "grade": "known",
+            "atMinutes": 1460160.0
+          }
+        ],
+        "expected": [
+          {
+            "state": "review",
+            "step": null,
+            "stability": 59.94523002119301,
+            "difficulty": 5.102286904192293,
+            "dueAtMinutes": 1546560.0,
+            "intervalMinutes": 86400.0
+          }
+        ]
+      },
+      {
+        "name": "step 5, answered known at its due",
+        "note": "",
+        "input": {
+          "step": 5,
+          "answerCount": 3,
+          "lastAnswerAtMinutes": 1440000.0,
+          "dueAtMinutes": 1483200.0
+        },
+        "expectedConverted": {
+          "state": "review",
+          "step": null,
+          "stability": 60.0,
+          "difficulty": 5.112170705601056,
+          "lastReviewAtMinutes": 1440000.0,
+          "dueAtMinutes": 1483200.0
+        },
+        "reviews": [
+          {
+            "grade": "known",
+            "atMinutes": 1483200.0
+          }
+        ],
+        "expected": [
+          {
+            "state": "review",
+            "step": null,
+            "stability": 116.47678047029694,
+            "difficulty": 5.102286904192293,
+            "dueAtMinutes": 1650240.0,
+            "intervalMinutes": 167040.0
+          }
+        ]
+      },
+      {
+        "name": "step 5, answered known at its due",
+        "note": "",
+        "input": {
+          "step": 5,
+          "answerCount": 3,
+          "lastAnswerAtMinutes": 1440000.0,
+          "dueAtMinutes": 1526400.0
+        },
+        "expectedConverted": {
+          "state": "review",
+          "step": null,
+          "stability": 60.0,
+          "difficulty": 5.112170705601056,
+          "lastReviewAtMinutes": 1440000.0,
+          "dueAtMinutes": 1526400.0
+        },
+        "reviews": [
+          {
+            "grade": "known",
+            "atMinutes": 1526400.0
+          }
+        ],
+        "expected": [
+          {
+            "state": "review",
+            "step": null,
+            "stability": 156.2199728051054,
+            "difficulty": 5.102286904192293,
+            "dueAtMinutes": 1751040.0,
+            "intervalMinutes": 224640.0
+          }
+        ]
+      },
+      {
+        "name": "step 3, fuzzy at its due",
+        "note": "",
+        "input": {
+          "step": 3,
+          "answerCount": 5,
+          "lastAnswerAtMinutes": 1440000.0,
+          "dueAtMinutes": 1450080.0
+        },
+        "expectedConverted": {
+          "state": "review",
+          "step": null,
+          "stability": 14.0,
+          "difficulty": 5.112170705601056,
+          "lastReviewAtMinutes": 1440000.0,
+          "dueAtMinutes": 1450080.0
+        },
+        "reviews": [
+          {
+            "grade": "fuzzy",
+            "atMinutes": 1450080.0
+          }
+        ],
+        "expected": [
+          {
+            "state": "review",
+            "step": null,
+            "stability": 24.099624050921022,
+            "difficulty": 6.7404595108297,
+            "dueAtMinutes": 1484640.0,
+            "intervalMinutes": 34560.0
+          }
+        ]
+      },
+      {
+        "name": "step 3, unknown at its due",
+        "note": "",
+        "input": {
+          "step": 3,
+          "answerCount": 5,
+          "lastAnswerAtMinutes": 1440000.0,
+          "dueAtMinutes": 1450080.0
+        },
+        "expectedConverted": {
+          "state": "review",
+          "step": null,
+          "stability": 14.0,
+          "difficulty": 5.112170705601056,
+          "lastReviewAtMinutes": 1440000.0,
+          "dueAtMinutes": 1450080.0
+        },
+        "reviews": [
+          {
+            "grade": "unknown",
+            "atMinutes": 1450080.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 1450090.0
+          }
+        ],
+        "expected": [
+          {
+            "state": "relearning",
+            "step": 0,
+            "stability": 1.536956995236937,
+            "difficulty": 8.378632117467106,
+            "dueAtMinutes": 1450090.0,
+            "intervalMinutes": 10.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 1.5698802607429077,
+            "difficulty": 8.365481854646477,
+            "dueAtMinutes": 1452970.0,
+            "intervalMinutes": 2880.0
+          }
+        ]
+      },
+      {
+        "name": "step 4, known five days late",
+        "note": "",
+        "input": {
+          "step": 4,
+          "answerCount": 8,
+          "lastAnswerAtMinutes": 1440000.0,
+          "dueAtMinutes": 1460160.0
+        },
+        "expectedConverted": {
+          "state": "review",
+          "step": null,
+          "stability": 30.0,
+          "difficulty": 5.112170705601056,
+          "lastReviewAtMinutes": 1440000.0,
+          "dueAtMinutes": 1460160.0
+        },
+        "reviews": [
+          {
+            "grade": "known",
+            "atMinutes": 1467360.0
+          }
+        ],
+        "expected": [
+          {
+            "state": "review",
+            "step": null,
+            "stability": 68.31661628198026,
+            "difficulty": 5.102286904192293,
+            "dueAtMinutes": 1565280.0,
+            "intervalMinutes": 97920.0
+          }
+        ]
+      },
+      {
+        "name": "step 2, known two days early",
+        "note": "",
+        "input": {
+          "step": 2,
+          "answerCount": 4,
+          "lastAnswerAtMinutes": 1440000.0,
+          "dueAtMinutes": 1444320.0
+        },
+        "expectedConverted": {
+          "state": "review",
+          "step": null,
+          "stability": 7.0,
+          "difficulty": 5.112170705601056,
+          "lastReviewAtMinutes": 1440000.0,
+          "dueAtMinutes": 1444320.0
+        },
+        "reviews": [
+          {
+            "grade": "known",
+            "atMinutes": 1441440.0
+          }
+        ],
+        "expected": [
+          {
+            "state": "review",
+            "step": null,
+            "stability": 10.111243160473348,
+            "difficulty": 5.102286904192293,
+            "dueAtMinutes": 1455840.0,
+            "intervalMinutes": 14400.0
+          }
+        ]
+      },
+      {
+        "name": "step 0 after an unknown (10-minute due)",
+        "note": "Old step is 0 after an unknown; due is 10 minutes after the answer. Converted S = 1 day.",
+        "input": {
+          "step": 0,
+          "answerCount": 9,
+          "lastAnswerAtMinutes": 1440000.0,
+          "dueAtMinutes": 1440010.0
+        },
+        "expectedConverted": {
+          "state": "review",
+          "step": null,
+          "stability": 1.0,
+          "difficulty": 5.112170705601056,
+          "lastReviewAtMinutes": 1440000.0,
+          "dueAtMinutes": 1440010.0
+        },
+        "reviews": [
+          {
+            "grade": "known",
+            "atMinutes": 1440010.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 1441450.0
+          }
+        ],
+        "expected": [
+          {
+            "state": "review",
+            "step": null,
+            "stability": 1.0507203746232234,
+            "difficulty": 5.102286904192293,
+            "dueAtMinutes": 1441450.0,
+            "intervalMinutes": 1440.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 4.2462650981171315,
+            "difficulty": 5.0924129865849395,
+            "dueAtMinutes": 1447210.0,
+            "intervalMinutes": 5760.0
+          }
+        ]
+      },
+      {
+        "name": "step above the ladder reads as the top",
+        "note": "",
+        "input": {
+          "step": 9,
+          "answerCount": 12,
+          "lastAnswerAtMinutes": 1440000.0,
+          "dueAtMinutes": 1526400.0
+        },
+        "expectedConverted": {
+          "state": "review",
+          "step": null,
+          "stability": 60.0,
+          "difficulty": 5.112170705601056,
+          "lastReviewAtMinutes": 1440000.0,
+          "dueAtMinutes": 1526400.0
+        },
+        "reviews": [
+          {
+            "grade": "known",
+            "atMinutes": 1526400.0
+          }
+        ],
+        "expected": [
+          {
+            "state": "review",
+            "step": null,
+            "stability": 156.2199728051054,
+            "difficulty": 5.102286904192293,
+            "dueAtMinutes": 1751040.0,
+            "intervalMinutes": 224640.0
+          }
+        ]
+      },
+      {
+        "name": "negative step reads as the first rung",
+        "note": "",
+        "input": {
+          "step": -2,
+          "answerCount": 2,
+          "lastAnswerAtMinutes": 1440000.0,
+          "dueAtMinutes": 1441440.0
+        },
+        "expectedConverted": {
+          "state": "review",
+          "step": null,
+          "stability": 1.0,
+          "difficulty": 5.112170705601056,
+          "lastReviewAtMinutes": 1440000.0,
+          "dueAtMinutes": 1441440.0
+        },
+        "reviews": [
+          {
+            "grade": "known",
+            "atMinutes": 1441440.0
+          }
+        ],
+        "expected": [
+          {
+            "state": "review",
+            "step": null,
+            "stability": 4.172151916142852,
+            "difficulty": 5.102286904192293,
+            "dueAtMinutes": 1447200.0,
+            "intervalMinutes": 5760.0
+          }
+        ]
+      },
+      {
+        "name": "never answered",
+        "note": "answerCount 0: no conversion; the first known starts a new FSRS card at startMinutes.",
+        "input": {
+          "step": 0,
+          "answerCount": 0,
+          "lastAnswerAtMinutes": null,
+          "dueAtMinutes": null
+        },
+        "expectedConverted": null,
+        "reviews": [
+          {
+            "grade": "known",
+            "atMinutes": 1440000.0
+          },
+          {
+            "grade": "known",
+            "atMinutes": 1442880.0
+          }
+        ],
+        "expected": [
+          {
+            "state": "review",
+            "step": null,
+            "stability": 2.3065,
+            "difficulty": 2.118103970459016,
+            "dueAtMinutes": 1442880.0,
+            "intervalMinutes": 2880.0
+          },
+          {
+            "state": "review",
+            "step": null,
+            "stability": 10.964332335820698,
+            "difficulty": 2.111214235785395,
+            "dueAtMinutes": 1458720.0,
+            "intervalMinutes": 15840.0
+          }
+        ]
+      }
+    ]
+  }
+}

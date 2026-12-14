@@ -21,11 +21,13 @@ import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.jerreader.android.translation.AndroidTranslationSettingsStore
 import com.jerreader.shared.domain.LanguageCode
 import com.jerreader.shared.library.ReaderOutlinePathCommand
+import com.jerreader.shared.library.ReaderTapArbitration
 import com.jerreader.shared.library.ReaderSelectionOutline
 import com.jerreader.shared.library.ReaderSelectionRect
 import com.jerreader.shared.manga.MangaTextLanguage
 import com.jerreader.shared.manga.MangaTextPolicy
 import com.jerreader.shared.pdf.PdfOcrBox
+import com.jerreader.shared.pdf.PdfOcrWordProbe
 import com.jerreader.shared.pdf.PdfOcrTextSelector
 import com.jerreader.shared.translation.QuickTranslationUnit
 import com.jerreader.shared.translation.ReaderCrossPageContextBuilder
@@ -33,6 +35,7 @@ import com.jerreader.shared.translation.ReaderCrossPageTextFragment
 import com.jerreader.shared.translation.ReaderTextNormalizer
 import com.jerreader.shared.translation.ReaderTranslationContext
 import com.jerreader.shared.translation.TranslationInputPolicy
+import com.jerreader.shared.translation.ReadingOrigin
 import com.jerreader.shared.translation.TranslationRequest
 import com.jerreader.shared.translation.TranslationService
 import com.jerreader.shared.ui.TranslationCardState
@@ -66,8 +69,13 @@ class PdfTapTranslationController(
     private val paperModeEnabled: () -> Boolean,
     private val onStateChanged: (TranslationCardState) -> Unit,
     private val onHapticFeedback: (() -> Unit)? = null,
-    private val onPreviousPageRequested: (() -> Unit)? = null,
-    private val onNextPageRequested: (() -> Unit)? = null,
+    /**
+     * 2.10.0: what a tap does while a window is open, and the edges that turn the page (84 dp or
+     * 22% of the width, like the book's), are decided by [com.jerreader.shared.library.ReaderTapArbitration]
+     * through this gate; it replaced the 12% edge zone and the tap that closed one window and
+     * opened the next. Null in tests that drive the controller without a reader.
+     */
+    private val tapGate: ReaderWindowTapGate? = null,
     private val onHighlightChanged: ((List<RectF>) -> Unit)? = null,
     private val onSelectionInvalidated: (() -> Unit)? = null,
     /**
@@ -75,7 +83,17 @@ class PdfTapTranslationController(
      * tap, so the reader can show or hide its bars the way iOS does.
      */
     private val onBlankTap: (() -> Unit)? = null,
-    private val timeSource: () -> Long = System::currentTimeMillis
+    private val timeSource: () -> Long = System::currentTimeMillis,
+    /** Where the reader is, for 读过的句子 (2.10.0): the book and its position; null in tests without a reader. */
+    private val readingOrigin: (() -> ReadingOrigin?)? = null,
+    /**
+     * 2.10.0 R1-窗口-5: with quick translation off a tap is a word tap, as in a book. The word is cut by the
+     * tap segmentation ([tapWords]) from the character the tap landed on in its OCR line, and [onWordTap]
+     * (the book's word-window entry) gets the word, its sentence and its language. Both null = the tap only
+     * shows or hides the bars, as before.
+     */
+    private val tapWords: TapWordService? = null,
+    private val onWordTap: (suspend (word: String, sentence: String?, language: LanguageCode?) -> Unit)? = null
 ) : Closeable {
     private val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
     private val renderer = PdfRenderer(descriptor)
@@ -89,6 +107,8 @@ class PdfTapTranslationController(
     private var navigator: PdfNavigatorFragment<*, *>? = null
     private var job: Job? = null
     private var lastRequest: TranslationRequest? = null
+    /** As [ReaderTapTranslationController.activeRequest]. */
+    internal val activeRequest: TranslationRequest? get() = lastRequest
     /** Prevents an uncancellable OCR/network result from replacing a newer tap. */
     private var requestToken = 0L
     private var lastTapPoint: PointF? = null
@@ -145,29 +165,47 @@ class PdfTapTranslationController(
     private val inputListener = object : InputListener {
         override fun onTap(event: TapEvent): Boolean {
             val preferences = settings.preferences.value
+            tapGate?.let { gate ->
+                val view = navigator?.publicationView ?: return false
+                val density = view.resources.displayMetrics.density.takeIf { it > 0f } ?: 1f
+                if (view.width <= 0) return false
+                val action = gate.handle(
+                    xDp = (event.point.x / density).toDouble(),
+                    viewWidthDp = (view.width / density).toDouble(),
+                    tapTranslate = preferences.quickTranslationEnabled,
+                    edgeTapNoPageTurn = preferences.disablesTapPageTurnsDuringQuickTranslation
+                )
+                when (action) {
+                    ReaderTapArbitration.Action.TRANSLATE,
+                    ReaderTapArbitration.Action.TOGGLE_BARS,
+                    ReaderTapArbitration.Action.LOOKUP_WORD -> Unit
+                    ReaderTapArbitration.Action.FOLLOW_LINK -> return false
+                    // Closed the window, turned the page, or a tap that does nothing (a protection window).
+                    else -> return true
+                }
+            }
             if (!preferences.quickTranslationEnabled) {
+                if (tapWords != null && onWordTap != null) {
+                    invalidateForNewTap()
+                    lastTapPoint = PointF(event.point.x, event.point.y)
+                    requestToken++
+                    job?.cancel()
+                    job = scope.launch {
+                        if (turnOnBlank(event.point)) return@launch
+                        if (!lookupWordAt(event.point)) onBlankTap?.invoke()
+                    }
+                    return true
+                }
                 // Nothing else claims a PDF tap here; iOS toggles the bars.
                 onBlankTap?.invoke()
                 return onBlankTap != null
-            }
-            if (!preferences.disablesTapPageTurnsDuringQuickTranslation) {
-                val width = navigator?.publicationView?.width?.takeIf { it > 0 } ?: 0
-                if (width > 0 && event.point.x <= width * EDGE_PAGE_TURN_RATIO) {
-                    invalidateForNewTap()
-                    onPreviousPageRequested?.invoke()
-                    return true
-                }
-                if (width > 0 && event.point.x >= width * (1f - EDGE_PAGE_TURN_RATIO)) {
-                    invalidateForNewTap()
-                    onNextPageRequested?.invoke()
-                    return true
-                }
             }
             invalidateForNewTap()
             lastTapPoint = PointF(event.point.x, event.point.y)
             requestToken++
             job?.cancel()
             job = scope.launch {
+                if (turnOnBlank(event.point)) return@launch
                 if (translateAt(event.point) == null) onBlankTap?.invoke()
             }
             return true
@@ -223,20 +261,7 @@ class PdfTapTranslationController(
         lastTapPoint = PointF(point.x, point.y)
         val viewWidth = navigator.publicationView.width
         val viewHeight = navigator.publicationView.height
-        val current = currentPageIndex().coerceIn(0, (renderer.pageCount - 1).coerceAtLeast(0))
-        // The PDF scrolls continuously, so the end of the page before the
-        // current one, or the start of the next, is usually on screen as well.
-        // Only the current page used to be looked at: a tap on the others did
-        // nothing but toggle the bars, after recognizing the wrong page.
-        val (pageIndex, pageRect) = withContext(Dispatchers.Main.immediate) {
-            listOf(current, current - 1, current + 1)
-                .filter { it in 0 until renderer.pageCount }
-                .firstNotNullOfOrNull { index ->
-                    pageRectFor(index, viewWidth, viewHeight)
-                        ?.takeIf { it.contains(point.x, point.y) }
-                        ?.let { index to it }
-                }
-        } ?: return null
+        val (pageIndex, pageRect) = pageUnder(point, viewWidth, viewHeight) ?: return null
         val extracted = extractText(
             pageIndex = pageIndex,
             point = point,
@@ -260,6 +285,104 @@ class PdfTapTranslationController(
             context = extracted.context
         )
         return translate(request, token)
+    }
+
+    /**
+     * The page under [point] and where it sits in the view. The PDF scrolls continuously, so the end of the
+     * page before the current one, or the start of the next, is usually on screen as well: only the current
+     * page used to be looked at, and a tap on the others did nothing but toggle the bars.
+     */
+    private suspend fun pageUnder(point: PointF, viewWidth: Int, viewHeight: Int): Pair<Int, RectF>? {
+        val current = currentPageIndex().coerceIn(0, (renderer.pageCount - 1).coerceAtLeast(0))
+        return withContext(Dispatchers.Main.immediate) {
+            listOf(current, current - 1, current + 1)
+                .filter { it in 0 until renderer.pageCount }
+                .firstNotNullOfOrNull { index ->
+                    pageRectFor(index, viewWidth, viewHeight)
+                        ?.takeIf { it.contains(point.x, point.y) }
+                        ?.let { index to it }
+                }
+        }
+    }
+
+    private suspend fun turnOnBlank(point: PointF): Boolean {
+        val view = navigator?.publicationView ?: return false
+        val gate = tapGate ?: return false
+        val width = view.width
+        val height = view.height
+        return gate.turnIfBlank(point, view) { _, _ ->
+            val (index, rect) = pageUnder(point, width, height) ?: return@turnIfBlank false
+            withContext(Dispatchers.Default) {
+                val ocr = ocrPage(index, width, height) ?: return@withContext false
+                val lines = ocr.columns?.lines ?: pdfOcrLines(ocr.text.recognizedLineBoxes(), ocr.width, ocr.height)
+                val x = (point.x - rect.left) / rect.width()
+                val y = (point.y - rect.top) / rect.height()
+                lines.isNotEmpty() && lines.none {
+                    x >= it.left - .02 && x <= it.left + it.width + .02 && y >= it.top - .01 && y <= it.top + it.height + .01
+                }
+            }
+        }
+    }
+
+    private class WordHit(val probe: PdfOcrWordProbe, val pageRect: RectF)
+
+    /**
+     * 2.10.0 R1-窗口-5: a word tap on a recognized page. OCR the page (cached), find the line under the tap
+     * and the character in it, cut the word with the tap segmentation, highlight it and hand it to the word
+     * window. False = no word there (the caller shows or hides the bars); a symbol counts as none, a particle does not (2.10.0 R3).
+     */
+    private suspend fun lookupWordAt(point: PointF): Boolean {
+        val token = requestToken
+        val service = tapWords ?: return false
+        val open = onWordTap ?: return false
+        val navigator = navigator ?: return false
+        val viewWidth = navigator.publicationView.width
+        val viewHeight = navigator.publicationView.height
+        val (pageIndex, pageRect) = pageUnder(point, viewWidth, viewHeight) ?: return false
+        val hit = withContext(Dispatchers.Default) {
+            if (viewWidth <= 0 || viewHeight <= 0 || renderer.pageCount <= 0) return@withContext null
+            val ocr = ocrPage(pageIndex, viewWidth, viewHeight) ?: return@withContext null
+            val pdfLines = ocr.columns?.lines
+                ?: pdfOcrLines(ocr.text.recognizedLineBoxes(), ocr.width, ocr.height)
+            if (pdfLines.isEmpty()) return@withContext null
+            val pageHasKana = ocr.fullText.any { char -> char in 'ぁ'..'ゖ' || char in 'ァ'..'ヺ' }
+            val language = ocrLanguageHint() ?: LanguageCode.JAPANESE.takeIf { pageHasKana }
+            val tapX = ((point.x - pageRect.left) / pageRect.width()).toDouble()
+            val tapY = ((point.y - pageRect.top) / pageRect.height()).toDouble()
+            PdfOcrTextSelector.word(tapX, tapY, pdfLines, language, paperModeEnabled())
+                ?.let { WordHit(it, pageRect) }
+        } ?: return false
+        if (token != requestToken) return true
+        val probe = hit.probe
+        val language = probe.language ?: return false
+        val resolved = service.unitAt(probe.lineText, language, probe.offset)
+        if (token != requestToken) return true
+        val unit = resolved.unit ?: return false
+        // 2.10.0 R3 第一组补齐: a particle or ending opens the word window too, as in an EPUB and on iOS; the card
+        // only asks the local dictionary and sends no 对照 request, so a function word costs nothing.
+        val end = unit.end.coerceAtMost(probe.lineText.length)
+        val word = probe.lineText.substring(unit.start.coerceIn(0, end), end).trim()
+        if (word.isEmpty()) return false
+        // The word's box, in the view for the highlight and in the page's own space for following a pan.
+        val box = probe.boxOf(unit.start, end)
+        val inView = RectF(
+            hit.pageRect.left + (box.left * hit.pageRect.width()).toFloat(),
+            hit.pageRect.top + (box.top * hit.pageRect.height()).toFloat(),
+            hit.pageRect.left + ((box.left + box.width) * hit.pageRect.width()).toFloat(),
+            hit.pageRect.top + ((box.top + box.height) * hit.pageRect.height()).toFloat()
+        )
+        val normalized = RectF(
+            box.left.toFloat().coerceIn(0f, 1f), box.top.toFloat().coerceIn(0f, 1f),
+            (box.left + box.width).toFloat().coerceIn(0f, 1f), (box.top + box.height).toFloat().coerceIn(0f, 1f)
+        )
+        lastSelectionGeometry = RectF(normalized)
+        lastSelectionLines = listOf(RectF(normalized))
+        lastSelectionPageIndex = pageIndex
+        lastSelectionAtPageEdge = false
+        onHighlightChanged?.invoke(listOf(inView))
+        if (settings.preferences.value.translationHapticsEnabled) onHapticFeedback?.invoke()
+        open(word, probe.context ?: probe.lineText, language)
+        return true
     }
 
     fun focusPoint(): PointF? = lastTapPoint?.let { PointF(it.x, it.y) }
@@ -703,9 +826,11 @@ class PdfTapTranslationController(
     }
 
     private suspend fun translate(
-        request: TranslationRequest,
+        asked: TranslationRequest,
         token: Long = ++requestToken
     ): TranslationCardState {
+        // 读过的句子 (2.10.0): every request of a card carries the book it was read in.
+        val request = if (asked.reading == null) asked.copy(reading = readingOrigin?.invoke()) else asked
         lastRequest = request
         if (token == requestToken) {
             publish(TranslationCardState.Loading(request.text))
@@ -853,7 +978,6 @@ class PdfTapTranslationController(
         const val RETRY_COOLDOWN_MILLIS = 5_000L
         const val RETRY_KEY_LIMIT = 128
         const val OCR_CACHE_LIMIT = 8
-        const val EDGE_PAGE_TURN_RATIO = 0.12f
     }
 }
 

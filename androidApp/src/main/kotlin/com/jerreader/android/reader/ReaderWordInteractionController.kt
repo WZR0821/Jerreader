@@ -1,6 +1,7 @@
 package com.jerreader.android.reader
 
 import android.graphics.PointF
+import android.graphics.RectF
 import android.view.ActionMode
 import android.view.Menu
 import android.view.MenuItem
@@ -11,6 +12,10 @@ import com.jerreader.shared.lexical.WordAnalysis
 import com.jerreader.shared.lexical.WordAnalysisRequest
 import com.jerreader.shared.lexical.WordMorphologyAnalyzer
 import com.jerreader.shared.lexical.WordSelectionSource
+import com.jerreader.shared.library.ReaderSelectionRect
+import com.jerreader.shared.library.ReaderSelectionRectMerger
+import com.jerreader.shared.library.ReaderTapArbitration
+import com.jerreader.shared.ui.ReaderWordWindowText
 import com.jerreader.shared.ui.WordLookupCardState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -37,8 +42,14 @@ class ReaderWordInteractionController(
     private val onSelectionInvalidated: (() -> Unit)? = null,
     /** A short tap that landed on no word, so the reader can show or hide its bars. */
     private val onBlankTap: (() -> Unit)? = null,
-    /** Unified with iOS: directly opens the full contextual lookup sheet for a tapped/selected word. */
-    private val onDirectLookupRequested: ((word: String, context: String?, language: LanguageCode?) -> Unit)? = null
+    /**
+     * 2.10.0: where the tapped word sits (device pixels in the page's coordinates, as the tap
+     * translation's tiles), and the tile of it nearest the finger, so the word window can clear it.
+     * It is called before the first state of the lookup.
+     */
+    private val onWordAnchor: ((tiles: List<RectF>, focus: RectF?) -> Unit)? = null,
+    /** 2.10.0: the same gate as the translation controller's; see [ReaderWindowTapGate]. */
+    private val tapGate: ReaderWindowTapGate? = null
 ) {
     private val analyzer = WordMorphologyAnalyzer(AndroidWordBoundaryTokenizer())
     private var navigator: EpubNavigatorFragment? = null
@@ -67,9 +78,28 @@ class ReaderWordInteractionController(
     private val inputListener = object : InputListener {
         override fun onTap(event: TapEvent): Boolean {
             if (!shortTapEnabled()) return false
+            tapGate?.let { gate ->
+                val view = navigator?.publicationView ?: return false
+                val density = view.resources.displayMetrics.density.takeIf { it > 0f } ?: 1f
+                if (view.width <= 0) return false
+                val action = gate.handle(
+                    xDp = (event.point.x / density).toDouble(),
+                    viewWidthDp = (view.width / density).toDouble(),
+                    tapTranslate = false,
+                    edgeTapNoPageTurn = false
+                )
+                when (action) {
+                    ReaderTapArbitration.Action.LOOKUP_WORD,
+                    ReaderTapArbitration.Action.TOGGLE_BARS,
+                    ReaderTapArbitration.Action.TRANSLATE -> Unit
+                    ReaderTapArbitration.Action.FOLLOW_LINK -> return false
+                    else -> return true
+                }
+            }
             invalidateForNewLookup()
             lookupJob?.cancel()
             lookupJob = scope.launch {
+                if (tapGate?.turnOnEpubBlank(event.point, navigator) == true) return@launch
                 lookupAt(event.point, pointIsReadiumPixels = true, reportsBlankTap = true)
             }
             // Readium filters links and other interactive elements before this
@@ -153,10 +183,27 @@ class ReaderWordInteractionController(
                 source = WordSelectionSource.SHORT_TAP
             )
         )?.copy(sentenceContext = selected.context) ?: return null
-        if (reportsBlankTap && onDirectLookupRequested != null) {
-            onDirectLookupRequested.invoke(analysis.surfaceForm, analysis.sentenceContext, analysis.language)
-            return null
-        }
+        reportWordAnchor(navigator, selected, point, pointIsReadiumPixels)
+        return lookupNow(analysis)
+    }
+
+    /**
+     * 2.10.0 R1-窗口-5: a word the caller already found (a PDF tap, cut by the tap segmentation), with its
+     * sentence: the same analysis and local lookup, and the same window states, as a tap on a book's word.
+     * [language] is the page's, when it is known better than the book's hint.
+     */
+    internal suspend fun lookupResolved(
+        word: String,
+        sentence: String?,
+        language: LanguageCode? = null
+    ): WordLookupCardState? {
+        val analysis = analyzer.analyze(
+            WordAnalysisRequest(
+                text = word,
+                languageHint = language ?: languageHint(),
+                source = WordSelectionSource.SHORT_TAP
+            )
+        )?.copy(sentenceContext = sentence?.trim()?.takeIf(String::isNotBlank)) ?: return null
         return lookupNow(analysis)
     }
 
@@ -176,7 +223,54 @@ class ReaderWordInteractionController(
             append(highlight)
             append(json.optString("after"))
         }.trim().takeIf(String::isNotBlank)
-        return SelectedWord(highlight = highlight, context = context)
+        val rects = json.optJSONArray("rects")?.let { array ->
+            (0 until array.length()).mapNotNull { index ->
+                val item = array.optJSONObject(index) ?: return@mapNotNull null
+                ReaderSelectionRect(
+                    x = item.optDouble("x"),
+                    y = item.optDouble("y"),
+                    width = item.optDouble("w"),
+                    height = item.optDouble("h")
+                )
+            }
+        }.orEmpty()
+        return SelectedWord(
+            highlight = highlight,
+            context = context,
+            rects = rects,
+            vertical = json.optBoolean("vertical")
+        )
+    }
+
+    /**
+     * The word the script selected, as tiles in device pixels (the page script's CSS pixels times
+     * the density, as the tap translation's), for the word window to clear; [onWordAnchor] also
+     * gets the tile nearest the finger, which is the column a vertical word window must not cover.
+     */
+    private fun reportWordAnchor(
+        navigator: EpubNavigatorFragment,
+        selected: SelectedWord,
+        point: PointF,
+        pointIsReadiumPixels: Boolean
+    ) {
+        val report = onWordAnchor ?: return
+        if (selected.rects.isEmpty()) return
+        val density = navigator.publicationView.resources.displayMetrics.density.takeIf { it > 0f } ?: 1f
+        val tiles = ReaderSelectionRectMerger.merge(selected.rects, vertical = selected.vertical).map { rect ->
+            RectF(
+                (rect.x * density).toFloat(), (rect.y * density).toFloat(),
+                (rect.right * density).toFloat(), (rect.bottom * density).toFloat()
+            )
+        }
+        if (tiles.isEmpty()) return
+        val fingerX = if (pointIsReadiumPixels) point.x else point.x * density
+        val fingerY = if (pointIsReadiumPixels) point.y else point.y * density
+        val focus = tiles.minByOrNull { tile ->
+            val dx = maxOf(tile.left - fingerX, 0f, fingerX - tile.right)
+            val dy = maxOf(tile.top - fingerY, 0f, fingerY - tile.bottom)
+            dx * dx + dy * dy
+        }
+        report(tiles, focus)
     }
 
     internal fun analyzeSelectedTextForTesting(
@@ -206,10 +300,6 @@ class ReaderWordInteractionController(
         // text, with the rest of its paragraph as the sentence, as iOS does.
         val page = ReaderRubySelectionText.read { script -> navigator.evaluateJavascript(script) }
         val analysis = analyzeSelection(selection, WordSelectionSource.NATIVE_SELECTION, page) ?: return null
-        if (onDirectLookupRequested != null) {
-            onDirectLookupRequested.invoke(analysis.surfaceForm, analysis.sentenceContext, analysis.language)
-            return null
-        }
         return lookupNow(analysis)
     }
 
@@ -265,17 +355,18 @@ class ReaderWordInteractionController(
             }
         } catch (error: CancellationException) {
             throw error
-        } catch (error: LexicalLookupFailure) {
+        } catch (_: LexicalLookupFailure) {
+            // The word window asks the local dictionary only: any answer of "no" is 查不到.
             WordLookupCardState.Failure(
                 analysis = analysis,
-                message = error.message ?: "查词失败。"
+                message = ReaderWordWindowText.NOT_FOUND
             ).also {
                 if (token == requestToken) onStateChanged(it)
             }
         } catch (_: Exception) {
             WordLookupCardState.Failure(
                 analysis = analysis,
-                message = "词典服务暂时不可用，请稍后重试。"
+                message = ReaderWordWindowText.UNAVAILABLE
             ).also {
                 if (token == requestToken) onStateChanged(it)
             }
@@ -903,14 +994,21 @@ class ReaderWordInteractionController(
               Math.min(node.data.length, selectedRange.endOffset + ${CONTEXT_SIDE_LIMIT})
             );
           }
-          return JSON.stringify({highlight: selectedText, before, after});
+          // The word's boxes, for the word window to keep clear of it (2.10.0).
+          const rects = Array.from(selectedRange.getClientRects())
+            .filter((rect) => rect.width > 0.5 || rect.height > 0.5)
+            .map((rect) => ({x: rect.left, y: rect.top, w: rect.width, h: rect.height}));
+          return JSON.stringify({highlight: selectedText, before, after, rects, vertical: verticalTap});
         })()
         """.trimIndent()
     }
 
     private data class SelectedWord(
         val highlight: String,
-        val context: String?
+        val context: String?,
+        /** The word's client rects in the page, CSS pixels. */
+        val rects: List<ReaderSelectionRect> = emptyList(),
+        val vertical: Boolean = false
     )
 
     private companion object {

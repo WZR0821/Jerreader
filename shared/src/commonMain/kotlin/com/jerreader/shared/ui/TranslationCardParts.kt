@@ -17,13 +17,13 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -92,6 +92,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jerreader.shared.domain.LanguageCode
+import com.jerreader.shared.library.ReaderWindowSettings
 import com.jerreader.shared.translation.ReaderTextNormalizer
 import kotlinx.coroutines.delay
 
@@ -108,6 +109,8 @@ import kotlinx.coroutines.delay
  * section under the translation shows the reading over as many lines as it
  * takes, with its 拟声词 / 部分 / 已修订 labels, then 注音 and 修订
  * ([onRevise], 原文修订, which edits it in that section). A book card has none.
+ * 2.9.0: [languages] adds the 语言 row under the reading (a book's card has
+ * 原文 too, since 2.6.1).
  */
 class TranslationCardSource(
     val text: String,
@@ -130,7 +133,14 @@ class TranslationCardSource(
     /** The reading with kana over it, drawn by the app from its dictionary. */
     val furigana: (@Composable () -> Unit)? = null,
     /** 修订; null when the reading cannot be revised. */
-    val onRevise: (() -> Unit)? = null
+    val onRevise: (() -> Unit)? = null,
+    /**
+     * The 语言 row (2.9.0), between the reading and 注音 / 修订: the source and
+     * target language of this card, changed for this card alone. Null shows none.
+     */
+    val languages: TranslationCardLanguages? = null,
+    /** 点词对照 (2.10.0): taps on the reading, the washes, the one-line hint. Null (修订, 输入原文) leaves the reading plain. */
+    val alignment: SourceAlignment? = null
 ) {
     /** 原文 shows in the header only for a reading (输入原文 has none yet). */
     val hasReading: Boolean get() = text.isNotBlank()
@@ -139,6 +149,19 @@ class TranslationCardSource(
     val offersFurigana: Boolean
         get() = hasReading && language == LanguageCode.JAPANESE && furigana != null && onToggleFurigana != null
 }
+
+/**
+ * 点词对照 on a card (2.10.0): [highlights] are UTF-16 ranges of the reading as the card shows it
+ * ([ReaderTextNormalizer.normalized] of the source text), [onTap] gets a tapped offset, [onCompare] the
+ * selected range from the menu's 对照, [noCorrespondenceLine] is the small line under the reading
+ * ("这个词在译文里没有单独对应"), shown once per card.
+ */
+class SourceAlignment(
+    val highlights: List<IntRange>,
+    val onTap: (Int) -> Unit,
+    val onCompare: (Int, Int) -> Unit,
+    val noCorrespondenceLine: String? = null
+)
 
 /**
  * 修订 in the 原文 section (2.6.0): while it is passed, the section's title
@@ -190,17 +213,27 @@ class TranslationSourceEditorState(
 }
 
 /**
- * The paper under the floating cards (2.6.0, shared by the book and comic
- * readers): radius 20; on light paper a 0.75dp hairline and the e3 shadow
- * (none while dragged); on dark the raised paper #20242A with a white 8% edge,
- * so the card stands off a dark page. It appears with [jerreaderReveal],
- * rising by [rise] (negative: coming down towards what it is about).
+ * The surface under the floating cards (2.6.0, shared by the book and comic
+ * readers): radius 20, since 2.9.0 liquid glass in the paper colour
+ * ([GlassRole.Card]) with its own 0.5dp edge, the whole card (its buttons stay
+ * solid, not glass on glass). The book reader's card has no backdrop to blur
+ * (the page is a WebView), so there it is the paper at 92%; the comic
+ * reader's blurs the page, under the paper at 25% (2.10.0 窗口不透明度, [windowOpacity]). On light paper it keeps the e3 shadow (none while
+ * dragged); on dark the raised paper #20242A. It appears with
+ * [jerreaderReveal], rising by [rise] (negative: coming down towards what it
+ * is about).
  */
 @Composable
 fun TranslationCardSurface(
     modifier: Modifier,
     dragging: Boolean = false,
     rise: Dp = 12.dp,
+    /**
+     * 窗口不透明度 (2.10.0): the stored number, null when it was never moved. The
+     * paper is laid over the blur (or, where nothing blurs, over the page) at
+     * [ReaderWindowSettings.resolvedOpacity] of it; the text is always opaque.
+     */
+    windowOpacity: Double? = null,
     content: @Composable () -> Unit
 ) {
     val palette = jerreaderPalette
@@ -210,16 +243,18 @@ fun TranslationCardSurface(
             .jerreaderReveal(order = 0, rise = rise)
             .then(
                 if (palette.isDark || dragging) Modifier
-                else Modifier.jerreaderElevation(JerreaderElevation.FLOATING, shape)
+                else Modifier.jerreaderOutsideShadow(JerreaderGlassShadow.WINDOW, shape)
+            )
+            .glassSurface(
+                shape,
+                GlassRole.Card,
+                translationCardPaper(palette),
+                paperAlpha = ReaderWindowSettings.resolvedOpacity(windowOpacity, surfaceHasBlur()).toFloat()
+                    .coerceAtLeast(if (!surfaceHasBlur() && readerBlurLevel.value > 0) 0.85f else 0f)
             ),
         shape = shape,
-        color = translationCardPaper(palette),
+        color = Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onSurface,
-        border = if (palette.isDark) {
-            BorderStroke(1.dp, Color.White.copy(alpha = 0.08f))
-        } else {
-            BorderStroke(0.75.dp, palette.line)
-        },
         content = content
     )
 }
@@ -249,7 +284,11 @@ fun TranslationCardText(
     text: String,
     isStreaming: Boolean,
     modifier: Modifier = Modifier,
-    language: LanguageCode? = null
+    language: LanguageCode? = null,
+    /** 点词对照: where the tapped word of 原文 is in this text (UTF-16 ranges), washed in the accent. */
+    highlights: List<IntRange> = emptyList(),
+    /** 点词对照 is waiting for the model: a small spinner at the top right. */
+    waiting: Boolean = false
 ) {
     val reduceMotion = LocalJerreaderReduceMotion.current
     val presence by animateFloatAsState(
@@ -269,14 +308,24 @@ fun TranslationCardText(
         )
     }
     val showsDot = isStreaming || presence > 0f
-    CardParagraphText(
-        text = text,
-        language = language,
-        accessibilityText = "译文：$text",
-        modifier = modifier,
-        // Read where the dot is drawn, so a pulse redraws the dot and nothing else.
-        inkDotAlpha = if (showsDot) ({ (pulse.value * presence).coerceIn(0f, 1f) }) else null
-    )
+    Box(modifier) {
+        CardParagraphText(
+            text = text,
+            language = language,
+            accessibilityText = "译文：$text",
+            modifier = Modifier,
+            // Read where the dot is drawn, so a pulse redraws the dot and nothing else.
+            inkDotAlpha = if (showsDot) ({ (pulse.value * presence).coerceIn(0f, 1f) }) else null,
+            highlights = highlights
+        )
+        if (waiting) {
+            androidx.compose.material3.CircularProgressIndicator(
+                modifier = Modifier.align(Alignment.TopEnd).size(12.dp).testTag("translation-card-align-spinner"),
+                strokeWidth = 1.5.dp,
+                color = jerreaderPalette.accent
+            )
+        }
+    }
 }
 
 /**
@@ -524,12 +573,22 @@ internal fun TranslationCardTag(text: String, fill: Color, modifier: Modifier = 
 /**
  * 原文 before 关闭 on a comic's card (2.6.0): 原文 and ⌄ (⌃ while open) in a
  * capsule [TranslationCardHeaderMetrics.sourceToggleHeight] high — the text
- * colour at 6% behind secondary words while closed, the accent tint behind
- * the accent while open — in a 44 target. It sits in the header's row, so the
- * card is no taller for it. TalkBack reads 原文, 已展开 or 已收起.
+ * colour at 6% (12% pressed, as the 更多 and 关闭 circles) behind secondary
+ * words while closed, the accent tint behind the accent while open — in a 44
+ * target. It sits in the header's row, so the card is no taller for it.
+ *
+ * 2.9.0: the capsule's left edge is [leadingInset] (10) from the card's edge,
+ * as 关闭's circle is from the right one. The header gives the toggle the card's
+ * own edge, so the target starts there and the first 8 of it is room around the
+ * capsule. TalkBack reads 原文, 已展开 or 已收起.
  */
 @Composable
-internal fun TranslationCardSourceToggle(isExpanded: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier) {
+internal fun TranslationCardSourceToggle(
+    isExpanded: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+    leadingInset: Dp = 0.dp
+) {
     val metrics = TranslationCardHeaderMetrics
     val palette = jerreaderPalette
     val reduceMotion = LocalJerreaderReduceMotion.current
@@ -542,11 +601,14 @@ internal fun TranslationCardSourceToggle(isExpanded: Boolean, onToggle: () -> Un
         animationSpec = spec,
         label = "sourceToggleTint"
     )
+    val pressed by source.collectIsPressedAsState()
     val fill by animateColorAsState(
         targetValue = if (isExpanded) {
             palette.accentFill
         } else {
-            MaterialTheme.colorScheme.onSurface.copy(alpha = metrics.BUTTON_WASH_ALPHA)
+            MaterialTheme.colorScheme.onSurface.copy(
+                alpha = if (pressed) metrics.BUTTON_PRESSED_WASH_ALPHA else metrics.BUTTON_WASH_ALPHA
+            )
         },
         animationSpec = spec,
         label = "sourceToggleFill"
@@ -555,7 +617,7 @@ internal fun TranslationCardSourceToggle(isExpanded: Boolean, onToggle: () -> Un
         modifier = modifier
             .testTag("translation-card-source-toggle")
             .height(metrics.buttonHitSize)
-            .widthIn(min = metrics.buttonHitSize)
+            .widthIn(min = metrics.buttonHitSize + leadingInset)
             .clickable(interactionSource = source, indication = null, role = Role.Button) {
                 haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
                 toggle()
@@ -569,10 +631,11 @@ internal fun TranslationCardSourceToggle(isExpanded: Boolean, onToggle: () -> Un
                     true
                 }
             },
-        contentAlignment = Alignment.Center
+        contentAlignment = Alignment.CenterStart
     ) {
         Row(
             modifier = Modifier
+                .padding(start = leadingInset)
                 .height(metrics.sourceToggleHeight)
                 .jerreaderPressScale(source, pressedScale = 0.92f)
                 .drawBehind {
@@ -678,6 +741,7 @@ internal fun TranslationCardSourceSection(
             } else {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     TranslationCardSourceReading(source)
+                    source.languages?.let { languages -> TranslationCardLanguageRow(languages) }
                     TranslationCardSourceActions(source)
                 }
             }
@@ -749,13 +813,25 @@ private fun TranslationCardSourceReading(source: TranslationCardSource) {
     if (source.showsFurigana && source.offersFurigana && furigana != null) {
         Box(Modifier.fillMaxWidth().testTag("translation-card-source-furigana")) { furigana() }
     } else {
+        val alignment = source.alignment
         CardParagraphText(
             text = text,
             // Japanese when it is not known, a comic's default.
             language = source.language ?: LanguageCode.JAPANESE,
             accessibilityText = "原文：$text",
-            modifier = Modifier.fillMaxWidth().testTag("translation-card-source-text")
+            modifier = Modifier.fillMaxWidth().testTag("translation-card-source-text"),
+            highlights = alignment?.highlights.orEmpty(),
+            onTapOffset = alignment?.onTap,
+            onCompareSelection = alignment?.onCompare
         )
+        alignment?.noCorrespondenceLine?.let { line ->
+            Text(
+                text = line,
+                style = MaterialTheme.typography.labelMedium,
+                color = jerreaderPalette.secondaryText,
+                modifier = Modifier.padding(top = 4.dp).testTag("translation-card-align-none")
+            )
+        }
     }
 }
 

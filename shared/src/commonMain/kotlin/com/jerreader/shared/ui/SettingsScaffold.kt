@@ -140,9 +140,24 @@ class GroupedFormSpacing(val footerOverlap: Dp, val untitledTop: Dp)
 /** Provided by a page that lays its groups out like a plain `Form`; null elsewhere. */
 val LocalGroupedFormSpacing = staticCompositionLocalOf<GroupedFormSpacing?> { null }
 
-/** Measured on the iOS settings pages: 37.7 points from a card to the next title's ink, 32.5 from a footer's. */
-val PlainFormSpacing = GroupedFormSpacing(footerOverlap = 6.33.dp, untitledTop = 3.dp)
-val PlainFormGroupSpacing = 32.33.dp
+/**
+ * 2.10.0 A2, re-measured against iOS at 430x932 (reader-defaults, privacy, backup agree): a card's bottom
+ * to the next title's ink is 32.7, a footer's ink to the next title's ink 19.7, a title's ink to its card
+ * 15.0 and a card to its footer's ink 13.0. With the title's own padding below ([FormHeaderBottom]) and the
+ * footer's extra top ([FormFooterTopExtra]) these are the group gap and footer overlap.
+ */
+val PlainFormSpacing = GroupedFormSpacing(footerOverlap = 15.7.dp, untitledTop = 3.dp)
+val PlainFormGroupSpacing = 29.2.dp
+private val FormHeaderBottom = 12.4.dp
+private val FormFooterTopExtra = 5.2.dp
+/** The corner of an iOS 26 Form card (the home page's paper cards use JerreaderRadius.card, 20). */
+val FormCardRadius = 26.dp
+
+/**
+ * A Form row on iOS 26 is 52.3 from separator to separator (measured, 430 wide); the older
+ * 44 was the iOS 18 figure. Every row of the settings sub-pages that used 44 uses this.
+ */
+val FormRowMinHeight = 52.dp
 
 @Composable
 fun SettingsRootLayout(preferences: @Composable () -> Unit, support: @Composable () -> Unit, about: @Composable () -> Unit) {
@@ -180,7 +195,7 @@ fun SettingsGroup(
             // sits at the far end in `.caption`, as the backup list's count does.
             modifier = Modifier
                 .then(if (headerDetail != null) Modifier.fillMaxWidth().padding(end = 20.dp) else Modifier)
-                .padding(start = 20.dp, bottom = 5.5.dp)
+                .padding(start = 20.dp, bottom = FormHeaderBottom)
                 .semantics { heading() },
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -206,14 +221,14 @@ fun SettingsGroup(
         } else if (formSpacing != null) Spacer(Modifier.height(formSpacing.untitledTop))
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(if (compact) 15.dp else 10.dp),
+            shape = RoundedCornerShape(if (compact) 15.dp else FormCardRadius),
             border = if (compact) BorderStroke(0.7.dp, MaterialTheme.colorScheme.outline) else null,
             color = if (compact) MaterialTheme.colorScheme.surface else if (MaterialTheme.colorScheme.onSurface == Color.Black) Color.White else Color(0xFF1C1C1E)
         ) {
             Column { content() }
         }
         footer?.let {
-            SettingsGroupFooter(it, if (formSpacing != null) Modifier.trimHeight(bottom = formSpacing.footerOverlap) else Modifier)
+            SettingsGroupFooter(it, if (formSpacing != null) Modifier.padding(top = FormFooterTopExtra).trimHeight(bottom = formSpacing.footerOverlap) else Modifier)
         }
     }
 }
@@ -303,7 +318,7 @@ private fun SettingsRowFrame(
             modifier = Modifier
                 .fillMaxWidth()
                 .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-                .heightIn(min = 44.dp)
+                .heightIn(min = FormRowMinHeight)
                 .padding(horizontal = 20.dp, vertical = verticalPadding),
             verticalAlignment = Alignment.CenterVertically,
             content = content
@@ -340,7 +355,10 @@ fun SettingsToggleRow(
     }
 }
 
-/** `Picker` in its default Form style: label, current value, chevron, menu. */
+/**
+ * `Picker` in its default Form style: label, current value, chevron, menu. With [menuLabel] it is a `Menu` whose label
+ * is a `LabeledContent` instead (iOS 学习用的模型): the title in the accent colour, the value grey, no chevron.
+ */
 @Composable
 fun <T> SettingsMenuRow(
     title: String,
@@ -349,7 +367,8 @@ fun <T> SettingsMenuRow(
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    showDivider: Boolean = true
+    showDivider: Boolean = true,
+    menuLabel: Boolean = false
 ) {
     var expanded by remember { mutableStateOf(false) }
     Column(modifier = modifier.fillMaxWidth()) {
@@ -358,7 +377,7 @@ fun <T> SettingsMenuRow(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable(enabled = enabled) { expanded = true }
-                    .heightIn(min = 44.dp)
+                    .heightIn(min = FormRowMinHeight)
                     .padding(rowPadding),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -366,18 +385,20 @@ fun <T> SettingsMenuRow(
                     title,
                     modifier = Modifier.weight(1f).padding(end = 12.dp),
                     style = MaterialTheme.typography.bodyLarge,
-                    color = if (enabled) {
-                        MaterialTheme.colorScheme.onSurface
-                    } else {
+                    color = if (!enabled) {
                         MaterialTheme.colorScheme.onSurfaceVariant
+                    } else if (menuLabel) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
                     }
                 )
                 Text(
                     options.firstOrNull { it.first == selected }?.second.orEmpty(),
                     style = MaterialTheme.typography.bodyLarge,
-                    color = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    color = if (enabled && !menuLabel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                JerreaderUpDownChevron(
+                if (!menuLabel) JerreaderUpDownChevron(
                     tint = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(start = 4.2.dp).size(13.dp)
                 )
@@ -496,7 +517,7 @@ fun SettingsBareSliderRow(
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
-            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 20.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = FormRowMinHeight).padding(horizontal = 20.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -571,7 +592,9 @@ fun SettingsFootnote(
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
         Box(
-            Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 20.dp, vertical = 6.dp),
+            // iOS: a footnote row is at least 52 tall and keeps 14 above and below its text
+            // (two lines measure 60, one line 52); the 44 / 6 it had here ran 8 to 14 short.
+            Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 20.dp, vertical = 13.dp),
             contentAlignment = Alignment.CenterStart
         ) {
             // Every line exactly 16 tall, as SwiftUI sets Chinese, and the
@@ -634,7 +657,7 @@ fun SettingsDisclosureGroup(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable { expanded = !expanded }
-                .heightIn(min = 44.dp)
+                .heightIn(min = FormRowMinHeight)
                 .padding(rowPadding),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -665,7 +688,9 @@ fun SettingsActionRow(
     enabled: Boolean = true,
     showDivider: Boolean = true,
     icon: JerreaderIcon? = null,
-    disclosureExpanded: Boolean? = null
+    disclosureExpanded: Boolean? = null,
+    /** A destructive `Button(role: .destructive)`: red while enabled. */
+    destructive: Boolean = false
 ) {
     SettingsRowFrame(
         modifier = modifier,
@@ -683,6 +708,8 @@ fun SettingsActionRow(
             style = MaterialTheme.typography.bodyLarge,
             color = if (disclosureExpanded != null) {
                 MaterialTheme.colorScheme.onSurface
+            } else if (enabled && destructive) {
+                MaterialTheme.colorScheme.error
             } else if (enabled) {
                 MaterialTheme.colorScheme.primary
             } else {
@@ -691,7 +718,8 @@ fun SettingsActionRow(
         )
         if (disclosureExpanded != null) {
             Spacer(Modifier.weight(1f))
-            JerreaderDisclosureChevron(disclosureExpanded)
+            // iOS 26 draws a DisclosureGroup's chevron in the label colour, not the accent (A2 F: 更多备份选项).
+            JerreaderDisclosureChevron(disclosureExpanded, tint = MaterialTheme.colorScheme.onSurface)
         }
     }
 }
@@ -779,7 +807,7 @@ fun SettingsLabelRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 44.dp)
+                .heightIn(min = FormRowMinHeight)
                 .padding(horizontal = 20.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp)

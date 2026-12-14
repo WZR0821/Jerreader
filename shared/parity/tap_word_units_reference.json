@@ -1,0 +1,9091 @@
+{
+"about": "segment.py output on tap_word_units.json; UTF-16 offsets; null = no unit",
+"cases": [
+{
+"id": "ja-01",
+"units": [
+[
+0,
+2,
+false
+],
+[
+2,
+3,
+true
+],
+[
+3,
+5,
+false
+],
+[
+5,
+6,
+true
+],
+[
+6,
+8,
+false
+],
+[
+8,
+9,
+true
+],
+[
+9,
+11,
+false
+],
+[
+11,
+12,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+2,
+false
+]
+},
+{
+"on": "text",
+"at": 1,
+"rubyIndex": null,
+"textAt": 1,
+"unit": [
+0,
+2,
+false
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+2,
+3,
+true
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": [
+3,
+5,
+false
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": [
+3,
+5,
+false
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": [
+5,
+6,
+true
+]
+},
+{
+"on": "text",
+"at": 6,
+"rubyIndex": null,
+"textAt": 6,
+"unit": [
+6,
+8,
+false
+]
+},
+{
+"on": "text",
+"at": 7,
+"rubyIndex": null,
+"textAt": 7,
+"unit": [
+6,
+8,
+false
+]
+},
+{
+"on": "text",
+"at": 8,
+"rubyIndex": null,
+"textAt": 8,
+"unit": [
+8,
+9,
+true
+]
+},
+{
+"on": "text",
+"at": 9,
+"rubyIndex": null,
+"textAt": 9,
+"unit": [
+9,
+11,
+false
+]
+},
+{
+"on": "text",
+"at": 10,
+"rubyIndex": null,
+"textAt": 10,
+"unit": [
+9,
+11,
+false
+]
+},
+{
+"on": "text",
+"at": 11,
+"rubyIndex": null,
+"textAt": 11,
+"unit": [
+11,
+12,
+true
+]
+}
+]
+},
+{
+"id": "ja-02",
+"units": [
+[
+0,
+2,
+false
+],
+[
+2,
+3,
+true
+],
+[
+3,
+4,
+false
+],
+[
+4,
+5,
+true
+],
+[
+5,
+11,
+false
+],
+[
+11,
+12,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+2,
+false
+]
+},
+{
+"on": "text",
+"at": 1,
+"rubyIndex": null,
+"textAt": 1,
+"unit": [
+0,
+2,
+false
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+2,
+3,
+true
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": [
+3,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": [
+4,
+5,
+true
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": [
+5,
+11,
+false
+]
+},
+{
+"on": "text",
+"at": 8,
+"rubyIndex": null,
+"textAt": 8,
+"unit": [
+5,
+11,
+false
+]
+},
+{
+"on": "text",
+"at": 10,
+"rubyIndex": null,
+"textAt": 10,
+"unit": [
+5,
+11,
+false
+]
+},
+{
+"on": "text",
+"at": 11,
+"rubyIndex": null,
+"textAt": 11,
+"unit": [
+11,
+12,
+true
+]
+}
+]
+},
+{
+"id": "ja-03",
+"units": [
+[
+0,
+2,
+false
+],
+[
+2,
+3,
+true
+],
+[
+3,
+4,
+false
+],
+[
+4,
+5,
+true
+],
+[
+5,
+10,
+false
+],
+[
+10,
+11,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+2,
+false
+]
+},
+{
+"on": "text",
+"at": 1,
+"rubyIndex": null,
+"textAt": 1,
+"unit": [
+0,
+2,
+false
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+2,
+3,
+true
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": [
+3,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": [
+4,
+5,
+true
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": [
+5,
+10,
+false
+]
+},
+{
+"on": "text",
+"at": 7,
+"rubyIndex": null,
+"textAt": 7,
+"unit": [
+5,
+10,
+false
+]
+},
+{
+"on": "text",
+"at": 9,
+"rubyIndex": null,
+"textAt": 9,
+"unit": [
+5,
+10,
+false
+]
+},
+{
+"on": "text",
+"at": 10,
+"rubyIndex": null,
+"textAt": 10,
+"unit": [
+10,
+11,
+true
+]
+}
+]
+},
+{
+"id": "ja-04",
+"units": [
+[
+0,
+1,
+false
+],
+[
+1,
+2,
+true
+],
+[
+2,
+4,
+false
+],
+[
+4,
+6,
+false
+],
+[
+6,
+9,
+false
+],
+[
+9,
+10,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+1,
+false
+]
+},
+{
+"on": "text",
+"at": 1,
+"rubyIndex": null,
+"textAt": 1,
+"unit": [
+1,
+2,
+true
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+2,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": [
+2,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": [
+4,
+6,
+false
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": [
+4,
+6,
+false
+]
+},
+{
+"on": "text",
+"at": 6,
+"rubyIndex": null,
+"textAt": 6,
+"unit": [
+6,
+9,
+false
+]
+},
+{
+"on": "text",
+"at": 8,
+"rubyIndex": null,
+"textAt": 8,
+"unit": [
+6,
+9,
+false
+]
+},
+{
+"on": "text",
+"at": 9,
+"rubyIndex": null,
+"textAt": 9,
+"unit": [
+9,
+10,
+true
+]
+}
+]
+},
+{
+"id": "ja-05",
+"units": [
+[
+0,
+1,
+false
+],
+[
+1,
+2,
+true
+],
+[
+2,
+5,
+false
+],
+[
+5,
+9,
+false
+],
+[
+9,
+10,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+1,
+false
+]
+},
+{
+"on": "text",
+"at": 1,
+"rubyIndex": null,
+"textAt": 1,
+"unit": [
+1,
+2,
+true
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+2,
+5,
+false
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": [
+2,
+5,
+false
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": [
+5,
+9,
+false
+]
+},
+{
+"on": "text",
+"at": 7,
+"rubyIndex": null,
+"textAt": 7,
+"unit": [
+5,
+9,
+false
+]
+},
+{
+"on": "text",
+"at": 8,
+"rubyIndex": null,
+"textAt": 8,
+"unit": [
+5,
+9,
+false
+]
+},
+{
+"on": "text",
+"at": 9,
+"rubyIndex": null,
+"textAt": 9,
+"unit": [
+9,
+10,
+true
+]
+}
+]
+},
+{
+"id": "ja-06",
+"units": [
+[
+0,
+1,
+false
+],
+[
+1,
+2,
+true
+],
+[
+2,
+7,
+false
+],
+[
+7,
+8,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+1,
+false
+]
+},
+{
+"on": "text",
+"at": 1,
+"rubyIndex": null,
+"textAt": 1,
+"unit": [
+1,
+2,
+true
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+2,
+7,
+false
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": [
+2,
+7,
+false
+]
+},
+{
+"on": "text",
+"at": 6,
+"rubyIndex": null,
+"textAt": 6,
+"unit": [
+2,
+7,
+false
+]
+},
+{
+"on": "text",
+"at": 7,
+"rubyIndex": null,
+"textAt": 7,
+"unit": [
+7,
+8,
+true
+]
+}
+]
+},
+{
+"id": "ja-07",
+"units": [
+[
+0,
+2,
+false
+],
+[
+2,
+3,
+true
+],
+[
+3,
+6,
+false
+],
+[
+6,
+7,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+2,
+false
+]
+},
+{
+"on": "text",
+"at": 1,
+"rubyIndex": null,
+"textAt": 1,
+"unit": [
+0,
+2,
+false
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+2,
+3,
+true
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": [
+3,
+6,
+false
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": [
+3,
+6,
+false
+]
+},
+{
+"on": "text",
+"at": 6,
+"rubyIndex": null,
+"textAt": 6,
+"unit": [
+6,
+7,
+true
+]
+}
+]
+},
+{
+"id": "ja-08",
+"units": [
+[
+0,
+2,
+false
+],
+[
+2,
+3,
+true
+],
+[
+3,
+5,
+false
+],
+[
+5,
+6,
+true
+],
+[
+6,
+11,
+false
+],
+[
+11,
+12,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+2,
+false
+]
+},
+{
+"on": "text",
+"at": 1,
+"rubyIndex": null,
+"textAt": 1,
+"unit": [
+0,
+2,
+false
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+2,
+3,
+true
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": [
+3,
+5,
+false
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": [
+3,
+5,
+false
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": [
+5,
+6,
+true
+]
+},
+{
+"on": "text",
+"at": 6,
+"rubyIndex": null,
+"textAt": 6,
+"unit": [
+6,
+11,
+false
+]
+},
+{
+"on": "text",
+"at": 8,
+"rubyIndex": null,
+"textAt": 8,
+"unit": [
+6,
+11,
+false
+]
+},
+{
+"on": "text",
+"at": 10,
+"rubyIndex": null,
+"textAt": 10,
+"unit": [
+6,
+11,
+false
+]
+},
+{
+"on": "text",
+"at": 11,
+"rubyIndex": null,
+"textAt": 11,
+"unit": [
+11,
+12,
+true
+]
+}
+]
+},
+{
+"id": "ja-09",
+"units": [
+[
+0,
+1,
+false
+],
+[
+1,
+2,
+true
+],
+[
+2,
+4,
+false
+],
+[
+4,
+6,
+false
+],
+[
+6,
+7,
+true
+],
+[
+7,
+11,
+false
+],
+[
+11,
+12,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+1,
+false
+]
+},
+{
+"on": "text",
+"at": 1,
+"rubyIndex": null,
+"textAt": 1,
+"unit": [
+1,
+2,
+true
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+2,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": [
+2,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": [
+4,
+6,
+false
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": [
+4,
+6,
+false
+]
+},
+{
+"on": "text",
+"at": 6,
+"rubyIndex": null,
+"textAt": 6,
+"unit": [
+6,
+7,
+true
+]
+},
+{
+"on": "text",
+"at": 7,
+"rubyIndex": null,
+"textAt": 7,
+"unit": [
+7,
+11,
+false
+]
+},
+{
+"on": "text",
+"at": 9,
+"rubyIndex": null,
+"textAt": 9,
+"unit": [
+7,
+11,
+false
+]
+},
+{
+"on": "text",
+"at": 10,
+"rubyIndex": null,
+"textAt": 10,
+"unit": [
+7,
+11,
+false
+]
+},
+{
+"on": "text",
+"at": 11,
+"rubyIndex": null,
+"textAt": 11,
+"unit": [
+11,
+12,
+true
+]
+}
+]
+},
+{
+"id": "ja-10",
+"units": [
+[
+0,
+5,
+false
+],
+[
+5,
+6,
+false
+],
+[
+6,
+7,
+true
+],
+[
+7,
+9,
+false
+],
+[
+9,
+10,
+true
+],
+[
+10,
+13,
+false
+],
+[
+13,
+14,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+5,
+false
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+0,
+5,
+false
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": [
+0,
+5,
+false
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": [
+5,
+6,
+false
+]
+},
+{
+"on": "text",
+"at": 6,
+"rubyIndex": null,
+"textAt": 6,
+"unit": [
+6,
+7,
+true
+]
+},
+{
+"on": "text",
+"at": 7,
+"rubyIndex": null,
+"textAt": 7,
+"unit": [
+7,
+9,
+false
+]
+},
+{
+"on": "text",
+"at": 8,
+"rubyIndex": null,
+"textAt": 8,
+"unit": [
+7,
+9,
+false
+]
+},
+{
+"on": "text",
+"at": 9,
+"rubyIndex": null,
+"textAt": 9,
+"unit": [
+9,
+10,
+true
+]
+},
+{
+"on": "text",
+"at": 10,
+"rubyIndex": null,
+"textAt": 10,
+"unit": [
+10,
+13,
+false
+]
+},
+{
+"on": "text",
+"at": 12,
+"rubyIndex": null,
+"textAt": 12,
+"unit": [
+10,
+13,
+false
+]
+},
+{
+"on": "text",
+"at": 13,
+"rubyIndex": null,
+"textAt": 13,
+"unit": [
+13,
+14,
+true
+]
+},
+{
+"on": "ruby",
+"at": 0,
+"rubyIndex": 0,
+"textAt": 0,
+"unit": [
+0,
+5,
+false
+]
+},
+{
+"on": "ruby",
+"at": 0,
+"rubyIndex": 1,
+"textAt": 2,
+"unit": [
+0,
+5,
+false
+]
+},
+{
+"on": "ruby",
+"at": 1,
+"rubyIndex": 1,
+"textAt": 2,
+"unit": [
+0,
+5,
+false
+]
+}
+]
+},
+{
+"id": "ja-11",
+"units": [
+[
+0,
+1,
+false
+],
+[
+1,
+2,
+true
+],
+[
+2,
+10,
+false
+],
+[
+10,
+11,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+1,
+false
+]
+},
+{
+"on": "text",
+"at": 1,
+"rubyIndex": null,
+"textAt": 1,
+"unit": [
+1,
+2,
+true
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+2,
+10,
+false
+]
+},
+{
+"on": "text",
+"at": 6,
+"rubyIndex": null,
+"textAt": 6,
+"unit": [
+2,
+10,
+false
+]
+},
+{
+"on": "text",
+"at": 9,
+"rubyIndex": null,
+"textAt": 9,
+"unit": [
+2,
+10,
+false
+]
+},
+{
+"on": "text",
+"at": 10,
+"rubyIndex": null,
+"textAt": 10,
+"unit": [
+10,
+11,
+true
+]
+}
+]
+},
+{
+"id": "ja-12",
+"units": [
+[
+0,
+3,
+false
+],
+[
+3,
+4,
+false
+],
+[
+4,
+5,
+true
+],
+[
+5,
+10,
+false
+],
+[
+10,
+11,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+3,
+false
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+0,
+3,
+false
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": [
+3,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": [
+4,
+5,
+true
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": [
+5,
+10,
+false
+]
+},
+{
+"on": "text",
+"at": 7,
+"rubyIndex": null,
+"textAt": 7,
+"unit": [
+5,
+10,
+false
+]
+},
+{
+"on": "text",
+"at": 9,
+"rubyIndex": null,
+"textAt": 9,
+"unit": [
+5,
+10,
+false
+]
+},
+{
+"on": "text",
+"at": 10,
+"rubyIndex": null,
+"textAt": 10,
+"unit": [
+10,
+11,
+true
+]
+}
+]
+},
+{
+"id": "ja-13",
+"units": [
+[
+0,
+2,
+false
+],
+[
+2,
+4,
+false
+],
+[
+4,
+5,
+true
+],
+[
+5,
+10,
+false
+],
+[
+10,
+11,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+2,
+false
+]
+},
+{
+"on": "text",
+"at": 1,
+"rubyIndex": null,
+"textAt": 1,
+"unit": [
+0,
+2,
+false
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+2,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": [
+2,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": [
+4,
+5,
+true
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": [
+5,
+10,
+false
+]
+},
+{
+"on": "text",
+"at": 7,
+"rubyIndex": null,
+"textAt": 7,
+"unit": [
+5,
+10,
+false
+]
+},
+{
+"on": "text",
+"at": 9,
+"rubyIndex": null,
+"textAt": 9,
+"unit": [
+5,
+10,
+false
+]
+},
+{
+"on": "text",
+"at": 10,
+"rubyIndex": null,
+"textAt": 10,
+"unit": [
+10,
+11,
+true
+]
+},
+{
+"on": "ruby",
+"at": 0,
+"rubyIndex": 0,
+"textAt": 2,
+"unit": [
+2,
+4,
+false
+]
+},
+{
+"on": "ruby",
+"at": 1,
+"rubyIndex": 0,
+"textAt": 2,
+"unit": [
+2,
+4,
+false
+]
+},
+{
+"on": "ruby",
+"at": 0,
+"rubyIndex": 1,
+"textAt": 5,
+"unit": [
+5,
+10,
+false
+]
+},
+{
+"on": "ruby",
+"at": 1,
+"rubyIndex": 1,
+"textAt": 5,
+"unit": [
+5,
+10,
+false
+]
+}
+]
+},
+{
+"id": "ja-14",
+"units": [
+[
+0,
+3,
+false
+],
+[
+3,
+4,
+false
+],
+[
+4,
+5,
+true
+],
+[
+5,
+9,
+false
+],
+[
+9,
+10,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+3,
+false
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+0,
+3,
+false
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": [
+3,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": [
+4,
+5,
+true
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": [
+5,
+9,
+false
+]
+},
+{
+"on": "text",
+"at": 7,
+"rubyIndex": null,
+"textAt": 7,
+"unit": [
+5,
+9,
+false
+]
+},
+{
+"on": "text",
+"at": 8,
+"rubyIndex": null,
+"textAt": 8,
+"unit": [
+5,
+9,
+false
+]
+},
+{
+"on": "text",
+"at": 9,
+"rubyIndex": null,
+"textAt": 9,
+"unit": [
+9,
+10,
+true
+]
+}
+]
+},
+{
+"id": "ja-15",
+"units": [
+[
+0,
+6,
+false
+],
+[
+6,
+8,
+true
+],
+[
+8,
+11,
+false
+],
+[
+11,
+12,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+6,
+false
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": [
+0,
+6,
+false
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": [
+0,
+6,
+false
+]
+},
+{
+"on": "text",
+"at": 6,
+"rubyIndex": null,
+"textAt": 6,
+"unit": [
+6,
+8,
+true
+]
+},
+{
+"on": "text",
+"at": 7,
+"rubyIndex": null,
+"textAt": 7,
+"unit": [
+6,
+8,
+true
+]
+},
+{
+"on": "text",
+"at": 8,
+"rubyIndex": null,
+"textAt": 8,
+"unit": [
+8,
+11,
+false
+]
+},
+{
+"on": "text",
+"at": 10,
+"rubyIndex": null,
+"textAt": 10,
+"unit": [
+8,
+11,
+false
+]
+},
+{
+"on": "text",
+"at": 11,
+"rubyIndex": null,
+"textAt": 11,
+"unit": [
+11,
+12,
+true
+]
+}
+]
+},
+{
+"id": "ja-16",
+"units": [
+[
+0,
+2,
+false
+],
+[
+2,
+3,
+true
+],
+[
+3,
+4,
+false
+],
+[
+4,
+5,
+true
+],
+[
+5,
+9,
+false
+],
+[
+9,
+10,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+2,
+false
+]
+},
+{
+"on": "text",
+"at": 1,
+"rubyIndex": null,
+"textAt": 1,
+"unit": [
+0,
+2,
+false
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+2,
+3,
+true
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": [
+3,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": [
+4,
+5,
+true
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": [
+5,
+9,
+false
+]
+},
+{
+"on": "text",
+"at": 7,
+"rubyIndex": null,
+"textAt": 7,
+"unit": [
+5,
+9,
+false
+]
+},
+{
+"on": "text",
+"at": 8,
+"rubyIndex": null,
+"textAt": 8,
+"unit": [
+5,
+9,
+false
+]
+},
+{
+"on": "text",
+"at": 9,
+"rubyIndex": null,
+"textAt": 9,
+"unit": [
+9,
+10,
+true
+]
+}
+]
+},
+{
+"id": "ja-17",
+"units": [
+[
+0,
+6,
+false
+],
+[
+6,
+7,
+false
+],
+[
+7,
+8,
+true
+],
+[
+8,
+11,
+false
+],
+[
+11,
+12,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+6,
+false
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": [
+0,
+6,
+false
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": [
+0,
+6,
+false
+]
+},
+{
+"on": "text",
+"at": 6,
+"rubyIndex": null,
+"textAt": 6,
+"unit": [
+6,
+7,
+false
+]
+},
+{
+"on": "text",
+"at": 7,
+"rubyIndex": null,
+"textAt": 7,
+"unit": [
+7,
+8,
+true
+]
+},
+{
+"on": "text",
+"at": 8,
+"rubyIndex": null,
+"textAt": 8,
+"unit": [
+8,
+11,
+false
+]
+},
+{
+"on": "text",
+"at": 10,
+"rubyIndex": null,
+"textAt": 10,
+"unit": [
+8,
+11,
+false
+]
+},
+{
+"on": "text",
+"at": 11,
+"rubyIndex": null,
+"textAt": 11,
+"unit": [
+11,
+12,
+true
+]
+},
+{
+"on": "ruby",
+"at": 0,
+"rubyIndex": 0,
+"textAt": 0,
+"unit": [
+0,
+6,
+false
+]
+},
+{
+"on": "ruby",
+"at": 0,
+"rubyIndex": 1,
+"textAt": 6,
+"unit": [
+6,
+7,
+false
+]
+},
+{
+"on": "ruby",
+"at": 1,
+"rubyIndex": 1,
+"textAt": 6,
+"unit": [
+6,
+7,
+false
+]
+}
+]
+},
+{
+"id": "ja-18",
+"units": [
+[
+0,
+3,
+false
+],
+[
+3,
+4,
+false
+],
+[
+4,
+5,
+true
+],
+[
+5,
+8,
+false
+],
+[
+8,
+9,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+3,
+false
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+0,
+3,
+false
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": [
+3,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": [
+4,
+5,
+true
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": [
+5,
+8,
+false
+]
+},
+{
+"on": "text",
+"at": 7,
+"rubyIndex": null,
+"textAt": 7,
+"unit": [
+5,
+8,
+false
+]
+},
+{
+"on": "text",
+"at": 8,
+"rubyIndex": null,
+"textAt": 8,
+"unit": [
+8,
+9,
+true
+]
+}
+]
+},
+{
+"id": "ja-19",
+"units": [
+[
+0,
+2,
+false
+],
+[
+2,
+4,
+false
+],
+[
+4,
+5,
+true
+],
+[
+5,
+6,
+false
+],
+[
+6,
+7,
+true
+],
+[
+7,
+9,
+false
+],
+[
+9,
+10,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+2,
+false
+]
+},
+{
+"on": "text",
+"at": 1,
+"rubyIndex": null,
+"textAt": 1,
+"unit": [
+0,
+2,
+false
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+2,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": [
+2,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": [
+4,
+5,
+true
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": [
+5,
+6,
+false
+]
+},
+{
+"on": "text",
+"at": 6,
+"rubyIndex": null,
+"textAt": 6,
+"unit": [
+6,
+7,
+true
+]
+},
+{
+"on": "text",
+"at": 7,
+"rubyIndex": null,
+"textAt": 7,
+"unit": [
+7,
+9,
+false
+]
+},
+{
+"on": "text",
+"at": 8,
+"rubyIndex": null,
+"textAt": 8,
+"unit": [
+7,
+9,
+false
+]
+},
+{
+"on": "text",
+"at": 9,
+"rubyIndex": null,
+"textAt": 9,
+"unit": [
+9,
+10,
+true
+]
+}
+]
+},
+{
+"id": "ja-20",
+"units": [
+[
+0,
+1,
+false
+],
+[
+1,
+3,
+true
+],
+[
+3,
+6,
+false
+],
+[
+6,
+9,
+false
+],
+[
+9,
+10,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+1,
+false
+]
+},
+{
+"on": "text",
+"at": 1,
+"rubyIndex": null,
+"textAt": 1,
+"unit": [
+1,
+3,
+true
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+1,
+3,
+true
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": [
+3,
+6,
+false
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": [
+3,
+6,
+false
+]
+},
+{
+"on": "text",
+"at": 6,
+"rubyIndex": null,
+"textAt": 6,
+"unit": [
+6,
+9,
+false
+]
+},
+{
+"on": "text",
+"at": 8,
+"rubyIndex": null,
+"textAt": 8,
+"unit": [
+6,
+9,
+false
+]
+},
+{
+"on": "text",
+"at": 9,
+"rubyIndex": null,
+"textAt": 9,
+"unit": [
+9,
+10,
+true
+]
+}
+]
+},
+{
+"id": "ja-21",
+"units": [
+[
+0,
+1,
+false
+],
+[
+1,
+2,
+true
+],
+[
+2,
+4,
+false
+],
+[
+4,
+5,
+true
+],
+[
+5,
+6,
+false
+],
+[
+6,
+7,
+true
+],
+[
+7,
+10,
+false
+],
+[
+10,
+11,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+1,
+false
+]
+},
+{
+"on": "text",
+"at": 1,
+"rubyIndex": null,
+"textAt": 1,
+"unit": [
+1,
+2,
+true
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+2,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": [
+2,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": [
+4,
+5,
+true
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": [
+5,
+6,
+false
+]
+},
+{
+"on": "text",
+"at": 6,
+"rubyIndex": null,
+"textAt": 6,
+"unit": [
+6,
+7,
+true
+]
+},
+{
+"on": "text",
+"at": 7,
+"rubyIndex": null,
+"textAt": 7,
+"unit": [
+7,
+10,
+false
+]
+},
+{
+"on": "text",
+"at": 9,
+"rubyIndex": null,
+"textAt": 9,
+"unit": [
+7,
+10,
+false
+]
+},
+{
+"on": "text",
+"at": 10,
+"rubyIndex": null,
+"textAt": 10,
+"unit": [
+10,
+11,
+true
+]
+}
+]
+},
+{
+"id": "ja-22",
+"units": [
+[
+0,
+4,
+false
+],
+[
+4,
+5,
+true
+],
+[
+5,
+8,
+false
+],
+[
+8,
+9,
+true
+],
+[
+9,
+11,
+false
+],
+[
+11,
+12,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+0,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": [
+0,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": [
+4,
+5,
+true
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": [
+5,
+8,
+false
+]
+},
+{
+"on": "text",
+"at": 7,
+"rubyIndex": null,
+"textAt": 7,
+"unit": [
+5,
+8,
+false
+]
+},
+{
+"on": "text",
+"at": 8,
+"rubyIndex": null,
+"textAt": 8,
+"unit": [
+8,
+9,
+true
+]
+},
+{
+"on": "text",
+"at": 9,
+"rubyIndex": null,
+"textAt": 9,
+"unit": [
+9,
+11,
+false
+]
+},
+{
+"on": "text",
+"at": 10,
+"rubyIndex": null,
+"textAt": 10,
+"unit": [
+9,
+11,
+false
+]
+},
+{
+"on": "text",
+"at": 11,
+"rubyIndex": null,
+"textAt": 11,
+"unit": [
+11,
+12,
+true
+]
+},
+{
+"on": "ruby",
+"at": 0,
+"rubyIndex": 0,
+"textAt": 0,
+"unit": [
+0,
+4,
+false
+]
+},
+{
+"on": "ruby",
+"at": 8,
+"rubyIndex": 0,
+"textAt": 0,
+"unit": [
+0,
+4,
+false
+]
+}
+]
+},
+{
+"id": "ja-23",
+"units": [
+[
+0,
+4,
+false
+],
+[
+4,
+5,
+true
+],
+[
+5,
+12,
+false
+],
+[
+12,
+13,
+true
+],
+[
+13,
+16,
+false
+],
+[
+16,
+17,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+0,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": [
+0,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": [
+4,
+5,
+true
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": [
+5,
+12,
+false
+]
+},
+{
+"on": "text",
+"at": 8,
+"rubyIndex": null,
+"textAt": 8,
+"unit": [
+5,
+12,
+false
+]
+},
+{
+"on": "text",
+"at": 11,
+"rubyIndex": null,
+"textAt": 11,
+"unit": [
+5,
+12,
+false
+]
+},
+{
+"on": "text",
+"at": 12,
+"rubyIndex": null,
+"textAt": 12,
+"unit": [
+12,
+13,
+true
+]
+},
+{
+"on": "text",
+"at": 13,
+"rubyIndex": null,
+"textAt": 13,
+"unit": [
+13,
+16,
+false
+]
+},
+{
+"on": "text",
+"at": 15,
+"rubyIndex": null,
+"textAt": 15,
+"unit": [
+13,
+16,
+false
+]
+},
+{
+"on": "text",
+"at": 16,
+"rubyIndex": null,
+"textAt": 16,
+"unit": [
+16,
+17,
+true
+]
+}
+]
+},
+{
+"id": "ja-24",
+"units": [
+[
+0,
+9,
+false
+],
+[
+9,
+10,
+true
+],
+[
+10,
+17,
+false
+],
+[
+17,
+18,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+9,
+false
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": [
+0,
+9,
+false
+]
+},
+{
+"on": "text",
+"at": 8,
+"rubyIndex": null,
+"textAt": 8,
+"unit": [
+0,
+9,
+false
+]
+},
+{
+"on": "text",
+"at": 9,
+"rubyIndex": null,
+"textAt": 9,
+"unit": [
+9,
+10,
+true
+]
+},
+{
+"on": "text",
+"at": 10,
+"rubyIndex": null,
+"textAt": 10,
+"unit": [
+10,
+17,
+false
+]
+},
+{
+"on": "text",
+"at": 13,
+"rubyIndex": null,
+"textAt": 13,
+"unit": [
+10,
+17,
+false
+]
+},
+{
+"on": "text",
+"at": 16,
+"rubyIndex": null,
+"textAt": 16,
+"unit": [
+10,
+17,
+false
+]
+},
+{
+"on": "text",
+"at": 17,
+"rubyIndex": null,
+"textAt": 17,
+"unit": [
+17,
+18,
+true
+]
+}
+]
+},
+{
+"id": "ja-25",
+"units": [
+[
+0,
+4,
+false
+],
+[
+4,
+5,
+true
+],
+[
+5,
+8,
+false
+],
+[
+8,
+9,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+0,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": [
+0,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": [
+4,
+5,
+true
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": [
+5,
+8,
+false
+]
+},
+{
+"on": "text",
+"at": 7,
+"rubyIndex": null,
+"textAt": 7,
+"unit": [
+5,
+8,
+false
+]
+},
+{
+"on": "text",
+"at": 8,
+"rubyIndex": null,
+"textAt": 8,
+"unit": [
+8,
+9,
+true
+]
+}
+]
+},
+{
+"id": "ja-26",
+"units": [
+[
+0,
+2,
+false
+],
+[
+2,
+3,
+true
+],
+[
+3,
+9,
+false
+],
+[
+9,
+10,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+2,
+false
+]
+},
+{
+"on": "text",
+"at": 1,
+"rubyIndex": null,
+"textAt": 1,
+"unit": [
+0,
+2,
+false
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+2,
+3,
+true
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": [
+3,
+9,
+false
+]
+},
+{
+"on": "text",
+"at": 6,
+"rubyIndex": null,
+"textAt": 6,
+"unit": [
+3,
+9,
+false
+]
+},
+{
+"on": "text",
+"at": 8,
+"rubyIndex": null,
+"textAt": 8,
+"unit": [
+3,
+9,
+false
+]
+},
+{
+"on": "text",
+"at": 9,
+"rubyIndex": null,
+"textAt": 9,
+"unit": [
+9,
+10,
+true
+]
+},
+{
+"on": "ruby",
+"at": 0,
+"rubyIndex": 0,
+"textAt": 1,
+"unit": [
+0,
+2,
+false
+]
+},
+{
+"on": "ruby",
+"at": 1,
+"rubyIndex": 0,
+"textAt": 1,
+"unit": [
+0,
+2,
+false
+]
+},
+{
+"on": "ruby",
+"at": 0,
+"rubyIndex": 1,
+"textAt": 3,
+"unit": [
+3,
+9,
+false
+]
+}
+]
+},
+{
+"id": "ja-27",
+"units": [
+[
+0,
+2,
+false
+],
+[
+2,
+3,
+true
+],
+[
+3,
+4,
+false
+],
+[
+4,
+5,
+true
+],
+[
+5,
+10,
+false
+],
+[
+10,
+11,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+2,
+false
+]
+},
+{
+"on": "text",
+"at": 1,
+"rubyIndex": null,
+"textAt": 1,
+"unit": [
+0,
+2,
+false
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+2,
+3,
+true
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": [
+3,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": [
+4,
+5,
+true
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": [
+5,
+10,
+false
+]
+},
+{
+"on": "text",
+"at": 7,
+"rubyIndex": null,
+"textAt": 7,
+"unit": [
+5,
+10,
+false
+]
+},
+{
+"on": "text",
+"at": 9,
+"rubyIndex": null,
+"textAt": 9,
+"unit": [
+5,
+10,
+false
+]
+},
+{
+"on": "text",
+"at": 10,
+"rubyIndex": null,
+"textAt": 10,
+"unit": [
+10,
+11,
+true
+]
+}
+]
+},
+{
+"id": "ja-28",
+"units": [
+[
+0,
+3,
+false
+],
+[
+3,
+4,
+true
+],
+[
+4,
+7,
+false
+],
+[
+7,
+8,
+true
+],
+[
+8,
+11,
+false
+],
+[
+11,
+12,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+3,
+false
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+0,
+3,
+false
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": [
+3,
+4,
+true
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": [
+4,
+7,
+false
+]
+},
+{
+"on": "text",
+"at": 6,
+"rubyIndex": null,
+"textAt": 6,
+"unit": [
+4,
+7,
+false
+]
+},
+{
+"on": "text",
+"at": 7,
+"rubyIndex": null,
+"textAt": 7,
+"unit": [
+7,
+8,
+true
+]
+},
+{
+"on": "text",
+"at": 8,
+"rubyIndex": null,
+"textAt": 8,
+"unit": [
+8,
+11,
+false
+]
+},
+{
+"on": "text",
+"at": 10,
+"rubyIndex": null,
+"textAt": 10,
+"unit": [
+8,
+11,
+false
+]
+},
+{
+"on": "text",
+"at": 11,
+"rubyIndex": null,
+"textAt": 11,
+"unit": [
+11,
+12,
+true
+]
+}
+]
+},
+{
+"id": "ja-29",
+"units": [
+[
+0,
+4,
+false
+],
+[
+4,
+5,
+false
+],
+[
+5,
+6,
+true
+],
+[
+6,
+10,
+false
+],
+[
+10,
+11,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+0,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": [
+0,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": [
+4,
+5,
+false
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": [
+5,
+6,
+true
+]
+},
+{
+"on": "text",
+"at": 6,
+"rubyIndex": null,
+"textAt": 6,
+"unit": [
+6,
+10,
+false
+]
+},
+{
+"on": "text",
+"at": 8,
+"rubyIndex": null,
+"textAt": 8,
+"unit": [
+6,
+10,
+false
+]
+},
+{
+"on": "text",
+"at": 9,
+"rubyIndex": null,
+"textAt": 9,
+"unit": [
+6,
+10,
+false
+]
+},
+{
+"on": "text",
+"at": 10,
+"rubyIndex": null,
+"textAt": 10,
+"unit": [
+10,
+11,
+true
+]
+}
+]
+},
+{
+"id": "ja-30",
+"units": [
+[
+0,
+1,
+false
+],
+[
+1,
+2,
+true
+],
+[
+2,
+5,
+false
+],
+[
+5,
+7,
+false
+],
+[
+7,
+8,
+true
+],
+[
+8,
+11,
+false
+],
+[
+11,
+12,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+1,
+false
+]
+},
+{
+"on": "text",
+"at": 1,
+"rubyIndex": null,
+"textAt": 1,
+"unit": [
+1,
+2,
+true
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+2,
+5,
+false
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": [
+2,
+5,
+false
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": [
+5,
+7,
+false
+]
+},
+{
+"on": "text",
+"at": 6,
+"rubyIndex": null,
+"textAt": 6,
+"unit": [
+5,
+7,
+false
+]
+},
+{
+"on": "text",
+"at": 7,
+"rubyIndex": null,
+"textAt": 7,
+"unit": [
+7,
+8,
+true
+]
+},
+{
+"on": "text",
+"at": 8,
+"rubyIndex": null,
+"textAt": 8,
+"unit": [
+8,
+11,
+false
+]
+},
+{
+"on": "text",
+"at": 10,
+"rubyIndex": null,
+"textAt": 10,
+"unit": [
+8,
+11,
+false
+]
+},
+{
+"on": "text",
+"at": 11,
+"rubyIndex": null,
+"textAt": 11,
+"unit": [
+11,
+12,
+true
+]
+}
+]
+},
+{
+"id": "ja-31",
+"units": [
+[
+0,
+1,
+false
+],
+[
+1,
+3,
+true
+],
+[
+3,
+4,
+false
+],
+[
+4,
+6,
+true
+],
+[
+6,
+9,
+false
+],
+[
+9,
+10,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+1,
+false
+]
+},
+{
+"on": "text",
+"at": 1,
+"rubyIndex": null,
+"textAt": 1,
+"unit": [
+1,
+3,
+true
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+1,
+3,
+true
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": [
+3,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": [
+4,
+6,
+true
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": [
+4,
+6,
+true
+]
+},
+{
+"on": "text",
+"at": 6,
+"rubyIndex": null,
+"textAt": 6,
+"unit": [
+6,
+9,
+false
+]
+},
+{
+"on": "text",
+"at": 8,
+"rubyIndex": null,
+"textAt": 8,
+"unit": [
+6,
+9,
+false
+]
+},
+{
+"on": "text",
+"at": 9,
+"rubyIndex": null,
+"textAt": 9,
+"unit": [
+9,
+10,
+true
+]
+}
+]
+},
+{
+"id": "ja-32",
+"units": [
+[
+0,
+4,
+false
+],
+[
+4,
+5,
+true
+],
+[
+5,
+7,
+false
+],
+[
+7,
+8,
+true
+],
+[
+8,
+13,
+false
+],
+[
+13,
+14,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+0,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": [
+0,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": [
+4,
+5,
+true
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": [
+5,
+7,
+false
+]
+},
+{
+"on": "text",
+"at": 6,
+"rubyIndex": null,
+"textAt": 6,
+"unit": [
+5,
+7,
+false
+]
+},
+{
+"on": "text",
+"at": 7,
+"rubyIndex": null,
+"textAt": 7,
+"unit": [
+7,
+8,
+true
+]
+},
+{
+"on": "text",
+"at": 8,
+"rubyIndex": null,
+"textAt": 8,
+"unit": [
+8,
+13,
+false
+]
+},
+{
+"on": "text",
+"at": 10,
+"rubyIndex": null,
+"textAt": 10,
+"unit": [
+8,
+13,
+false
+]
+},
+{
+"on": "text",
+"at": 12,
+"rubyIndex": null,
+"textAt": 12,
+"unit": [
+8,
+13,
+false
+]
+},
+{
+"on": "text",
+"at": 13,
+"rubyIndex": null,
+"textAt": 13,
+"unit": [
+13,
+14,
+true
+]
+}
+]
+},
+{
+"id": "ja-33",
+"units": [
+[
+0,
+4,
+false
+],
+[
+4,
+5,
+false
+],
+[
+5,
+6,
+true
+],
+[
+6,
+8,
+false
+],
+[
+8,
+9,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+0,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": [
+0,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": [
+4,
+5,
+false
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": [
+5,
+6,
+true
+]
+},
+{
+"on": "text",
+"at": 6,
+"rubyIndex": null,
+"textAt": 6,
+"unit": [
+6,
+8,
+false
+]
+},
+{
+"on": "text",
+"at": 7,
+"rubyIndex": null,
+"textAt": 7,
+"unit": [
+6,
+8,
+false
+]
+},
+{
+"on": "text",
+"at": 8,
+"rubyIndex": null,
+"textAt": 8,
+"unit": [
+8,
+9,
+true
+]
+}
+]
+},
+{
+"id": "ja-34",
+"units": [
+[
+0,
+1,
+false
+],
+[
+1,
+2,
+true
+],
+[
+2,
+6,
+false
+],
+[
+6,
+7,
+true
+],
+[
+7,
+8,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+1,
+false
+]
+},
+{
+"on": "text",
+"at": 1,
+"rubyIndex": null,
+"textAt": 1,
+"unit": [
+1,
+2,
+true
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+2,
+6,
+false
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": [
+2,
+6,
+false
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": [
+2,
+6,
+false
+]
+},
+{
+"on": "text",
+"at": 6,
+"rubyIndex": null,
+"textAt": 6,
+"unit": [
+6,
+7,
+true
+]
+},
+{
+"on": "text",
+"at": 7,
+"rubyIndex": null,
+"textAt": 7,
+"unit": [
+7,
+8,
+true
+]
+}
+]
+},
+{
+"id": "ja-35",
+"units": [
+[
+0,
+4,
+false
+],
+[
+4,
+5,
+true
+],
+[
+5,
+7,
+false
+],
+[
+7,
+8,
+true
+],
+[
+8,
+11,
+false
+],
+[
+11,
+12,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": [
+0,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": [
+4,
+5,
+true
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": [
+5,
+7,
+false
+]
+},
+{
+"on": "text",
+"at": 6,
+"rubyIndex": null,
+"textAt": 6,
+"unit": [
+5,
+7,
+false
+]
+},
+{
+"on": "text",
+"at": 7,
+"rubyIndex": null,
+"textAt": 7,
+"unit": [
+7,
+8,
+true
+]
+},
+{
+"on": "text",
+"at": 8,
+"rubyIndex": null,
+"textAt": 8,
+"unit": [
+8,
+11,
+false
+]
+},
+{
+"on": "text",
+"at": 10,
+"rubyIndex": null,
+"textAt": 10,
+"unit": [
+8,
+11,
+false
+]
+},
+{
+"on": "text",
+"at": 11,
+"rubyIndex": null,
+"textAt": 11,
+"unit": [
+11,
+12,
+true
+]
+}
+]
+},
+{
+"id": "ja-36",
+"units": [
+[
+0,
+3,
+false
+],
+[
+3,
+4,
+true
+],
+[
+4,
+5,
+true
+],
+[
+5,
+6,
+false
+],
+[
+6,
+7,
+true
+],
+[
+7,
+11,
+false
+],
+[
+11,
+13,
+false
+],
+[
+13,
+14,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+3,
+false
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+0,
+3,
+false
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": [
+3,
+4,
+true
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": [
+4,
+5,
+true
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": [
+5,
+6,
+false
+]
+},
+{
+"on": "text",
+"at": 6,
+"rubyIndex": null,
+"textAt": 6,
+"unit": [
+6,
+7,
+true
+]
+},
+{
+"on": "text",
+"at": 7,
+"rubyIndex": null,
+"textAt": 7,
+"unit": [
+7,
+11,
+false
+]
+},
+{
+"on": "text",
+"at": 9,
+"rubyIndex": null,
+"textAt": 9,
+"unit": [
+7,
+11,
+false
+]
+},
+{
+"on": "text",
+"at": 10,
+"rubyIndex": null,
+"textAt": 10,
+"unit": [
+7,
+11,
+false
+]
+},
+{
+"on": "text",
+"at": 11,
+"rubyIndex": null,
+"textAt": 11,
+"unit": [
+11,
+13,
+false
+]
+},
+{
+"on": "text",
+"at": 12,
+"rubyIndex": null,
+"textAt": 12,
+"unit": [
+11,
+13,
+false
+]
+},
+{
+"on": "text",
+"at": 13,
+"rubyIndex": null,
+"textAt": 13,
+"unit": [
+13,
+14,
+true
+]
+}
+]
+},
+{
+"id": "ja-37",
+"units": [
+[
+0,
+2,
+false
+],
+[
+2,
+3,
+true
+],
+[
+3,
+4,
+false
+],
+[
+4,
+5,
+true
+],
+[
+5,
+10,
+false
+],
+[
+10,
+12,
+false
+],
+[
+12,
+13,
+true
+],
+[
+13,
+16,
+false
+],
+[
+16,
+17,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+2,
+false
+]
+},
+{
+"on": "text",
+"at": 1,
+"rubyIndex": null,
+"textAt": 1,
+"unit": [
+0,
+2,
+false
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+2,
+3,
+true
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": [
+3,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": [
+4,
+5,
+true
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": [
+5,
+10,
+false
+]
+},
+{
+"on": "text",
+"at": 7,
+"rubyIndex": null,
+"textAt": 7,
+"unit": [
+5,
+10,
+false
+]
+},
+{
+"on": "text",
+"at": 9,
+"rubyIndex": null,
+"textAt": 9,
+"unit": [
+5,
+10,
+false
+]
+},
+{
+"on": "text",
+"at": 10,
+"rubyIndex": null,
+"textAt": 10,
+"unit": [
+10,
+12,
+false
+]
+},
+{
+"on": "text",
+"at": 11,
+"rubyIndex": null,
+"textAt": 11,
+"unit": [
+10,
+12,
+false
+]
+},
+{
+"on": "text",
+"at": 12,
+"rubyIndex": null,
+"textAt": 12,
+"unit": [
+12,
+13,
+true
+]
+},
+{
+"on": "text",
+"at": 13,
+"rubyIndex": null,
+"textAt": 13,
+"unit": [
+13,
+16,
+false
+]
+},
+{
+"on": "text",
+"at": 15,
+"rubyIndex": null,
+"textAt": 15,
+"unit": [
+13,
+16,
+false
+]
+},
+{
+"on": "text",
+"at": 16,
+"rubyIndex": null,
+"textAt": 16,
+"unit": [
+16,
+17,
+true
+]
+}
+]
+},
+{
+"id": "ja-38",
+"units": [
+[
+0,
+1,
+false
+],
+[
+1,
+2,
+true
+],
+[
+2,
+5,
+false
+],
+[
+5,
+6,
+true
+],
+[
+6,
+7,
+true
+],
+[
+7,
+8,
+false
+],
+[
+8,
+9,
+true
+],
+[
+9,
+12,
+false
+],
+[
+12,
+14,
+true
+],
+[
+14,
+15,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+1,
+false
+]
+},
+{
+"on": "text",
+"at": 1,
+"rubyIndex": null,
+"textAt": 1,
+"unit": [
+1,
+2,
+true
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+2,
+5,
+false
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": [
+2,
+5,
+false
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": [
+5,
+6,
+true
+]
+},
+{
+"on": "text",
+"at": 6,
+"rubyIndex": null,
+"textAt": 6,
+"unit": [
+6,
+7,
+true
+]
+},
+{
+"on": "text",
+"at": 7,
+"rubyIndex": null,
+"textAt": 7,
+"unit": [
+7,
+8,
+false
+]
+},
+{
+"on": "text",
+"at": 8,
+"rubyIndex": null,
+"textAt": 8,
+"unit": [
+8,
+9,
+true
+]
+},
+{
+"on": "text",
+"at": 9,
+"rubyIndex": null,
+"textAt": 9,
+"unit": [
+9,
+12,
+false
+]
+},
+{
+"on": "text",
+"at": 11,
+"rubyIndex": null,
+"textAt": 11,
+"unit": [
+9,
+12,
+false
+]
+},
+{
+"on": "text",
+"at": 12,
+"rubyIndex": null,
+"textAt": 12,
+"unit": [
+12,
+14,
+true
+]
+},
+{
+"on": "text",
+"at": 13,
+"rubyIndex": null,
+"textAt": 13,
+"unit": [
+12,
+14,
+true
+]
+},
+{
+"on": "text",
+"at": 14,
+"rubyIndex": null,
+"textAt": 14,
+"unit": [
+14,
+15,
+true
+]
+}
+]
+},
+{
+"id": "ja-39",
+"units": [
+[
+0,
+2,
+false
+],
+[
+2,
+3,
+true
+],
+[
+3,
+6,
+false
+],
+[
+6,
+7,
+true
+],
+[
+7,
+9,
+false
+],
+[
+9,
+11,
+false
+],
+[
+11,
+13,
+true
+],
+[
+13,
+14,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+2,
+false
+]
+},
+{
+"on": "text",
+"at": 1,
+"rubyIndex": null,
+"textAt": 1,
+"unit": [
+0,
+2,
+false
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+2,
+3,
+true
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": [
+3,
+6,
+false
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": [
+3,
+6,
+false
+]
+},
+{
+"on": "text",
+"at": 6,
+"rubyIndex": null,
+"textAt": 6,
+"unit": [
+6,
+7,
+true
+]
+},
+{
+"on": "text",
+"at": 7,
+"rubyIndex": null,
+"textAt": 7,
+"unit": [
+7,
+9,
+false
+]
+},
+{
+"on": "text",
+"at": 8,
+"rubyIndex": null,
+"textAt": 8,
+"unit": [
+7,
+9,
+false
+]
+},
+{
+"on": "text",
+"at": 9,
+"rubyIndex": null,
+"textAt": 9,
+"unit": [
+9,
+11,
+false
+]
+},
+{
+"on": "text",
+"at": 10,
+"rubyIndex": null,
+"textAt": 10,
+"unit": [
+9,
+11,
+false
+]
+},
+{
+"on": "text",
+"at": 11,
+"rubyIndex": null,
+"textAt": 11,
+"unit": [
+11,
+13,
+true
+]
+},
+{
+"on": "text",
+"at": 12,
+"rubyIndex": null,
+"textAt": 12,
+"unit": [
+11,
+13,
+true
+]
+},
+{
+"on": "text",
+"at": 13,
+"rubyIndex": null,
+"textAt": 13,
+"unit": [
+13,
+14,
+true
+]
+}
+]
+},
+{
+"id": "ja-40",
+"units": [
+[
+0,
+2,
+false
+],
+[
+2,
+3,
+true
+],
+[
+3,
+5,
+false
+],
+[
+5,
+7,
+true
+],
+[
+7,
+11,
+false
+],
+[
+11,
+12,
+true
+],
+[
+12,
+13,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+2,
+false
+]
+},
+{
+"on": "text",
+"at": 1,
+"rubyIndex": null,
+"textAt": 1,
+"unit": [
+0,
+2,
+false
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+2,
+3,
+true
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": [
+3,
+5,
+false
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": [
+3,
+5,
+false
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": [
+5,
+7,
+true
+]
+},
+{
+"on": "text",
+"at": 6,
+"rubyIndex": null,
+"textAt": 6,
+"unit": [
+5,
+7,
+true
+]
+},
+{
+"on": "text",
+"at": 7,
+"rubyIndex": null,
+"textAt": 7,
+"unit": [
+7,
+11,
+false
+]
+},
+{
+"on": "text",
+"at": 9,
+"rubyIndex": null,
+"textAt": 9,
+"unit": [
+7,
+11,
+false
+]
+},
+{
+"on": "text",
+"at": 10,
+"rubyIndex": null,
+"textAt": 10,
+"unit": [
+7,
+11,
+false
+]
+},
+{
+"on": "text",
+"at": 11,
+"rubyIndex": null,
+"textAt": 11,
+"unit": [
+11,
+12,
+true
+]
+},
+{
+"on": "text",
+"at": 12,
+"rubyIndex": null,
+"textAt": 12,
+"unit": [
+12,
+13,
+true
+]
+}
+]
+},
+{
+"id": "en-01",
+"units": [
+[
+0,
+3,
+true
+],
+[
+4,
+11,
+false
+],
+[
+12,
+19,
+false
+],
+[
+20,
+24,
+false
+],
+[
+25,
+27,
+false
+],
+[
+28,
+35,
+false
+],
+[
+35,
+36,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+3,
+true
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+0,
+3,
+true
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": [
+4,
+11,
+false
+]
+},
+{
+"on": "text",
+"at": 7,
+"rubyIndex": null,
+"textAt": 7,
+"unit": [
+4,
+11,
+false
+]
+},
+{
+"on": "text",
+"at": 10,
+"rubyIndex": null,
+"textAt": 10,
+"unit": [
+4,
+11,
+false
+]
+},
+{
+"on": "text",
+"at": 12,
+"rubyIndex": null,
+"textAt": 12,
+"unit": [
+12,
+19,
+false
+]
+},
+{
+"on": "text",
+"at": 15,
+"rubyIndex": null,
+"textAt": 15,
+"unit": [
+12,
+19,
+false
+]
+},
+{
+"on": "text",
+"at": 18,
+"rubyIndex": null,
+"textAt": 18,
+"unit": [
+12,
+19,
+false
+]
+},
+{
+"on": "text",
+"at": 20,
+"rubyIndex": null,
+"textAt": 20,
+"unit": [
+20,
+24,
+false
+]
+},
+{
+"on": "text",
+"at": 22,
+"rubyIndex": null,
+"textAt": 22,
+"unit": [
+20,
+24,
+false
+]
+},
+{
+"on": "text",
+"at": 23,
+"rubyIndex": null,
+"textAt": 23,
+"unit": [
+20,
+24,
+false
+]
+},
+{
+"on": "text",
+"at": 25,
+"rubyIndex": null,
+"textAt": 25,
+"unit": [
+25,
+27,
+false
+]
+},
+{
+"on": "text",
+"at": 26,
+"rubyIndex": null,
+"textAt": 26,
+"unit": [
+25,
+27,
+false
+]
+},
+{
+"on": "text",
+"at": 28,
+"rubyIndex": null,
+"textAt": 28,
+"unit": [
+28,
+35,
+false
+]
+},
+{
+"on": "text",
+"at": 31,
+"rubyIndex": null,
+"textAt": 31,
+"unit": [
+28,
+35,
+false
+]
+},
+{
+"on": "text",
+"at": 34,
+"rubyIndex": null,
+"textAt": 34,
+"unit": [
+28,
+35,
+false
+]
+},
+{
+"on": "text",
+"at": 35,
+"rubyIndex": null,
+"textAt": 35,
+"unit": [
+35,
+36,
+true
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": null
+}
+]
+},
+{
+"id": "en-02",
+"units": [
+[
+0,
+5,
+false
+],
+[
+6,
+12,
+false
+],
+[
+13,
+15,
+false
+],
+[
+16,
+17,
+true
+],
+[
+18,
+28,
+false
+],
+[
+29,
+35,
+false
+],
+[
+35,
+36,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+5,
+false
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+0,
+5,
+false
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": [
+0,
+5,
+false
+]
+},
+{
+"on": "text",
+"at": 6,
+"rubyIndex": null,
+"textAt": 6,
+"unit": [
+6,
+12,
+false
+]
+},
+{
+"on": "text",
+"at": 9,
+"rubyIndex": null,
+"textAt": 9,
+"unit": [
+6,
+12,
+false
+]
+},
+{
+"on": "text",
+"at": 11,
+"rubyIndex": null,
+"textAt": 11,
+"unit": [
+6,
+12,
+false
+]
+},
+{
+"on": "text",
+"at": 13,
+"rubyIndex": null,
+"textAt": 13,
+"unit": [
+13,
+15,
+false
+]
+},
+{
+"on": "text",
+"at": 14,
+"rubyIndex": null,
+"textAt": 14,
+"unit": [
+13,
+15,
+false
+]
+},
+{
+"on": "text",
+"at": 16,
+"rubyIndex": null,
+"textAt": 16,
+"unit": [
+16,
+17,
+true
+]
+},
+{
+"on": "text",
+"at": 18,
+"rubyIndex": null,
+"textAt": 18,
+"unit": [
+18,
+28,
+false
+]
+},
+{
+"on": "text",
+"at": 23,
+"rubyIndex": null,
+"textAt": 23,
+"unit": [
+18,
+28,
+false
+]
+},
+{
+"on": "text",
+"at": 27,
+"rubyIndex": null,
+"textAt": 27,
+"unit": [
+18,
+28,
+false
+]
+},
+{
+"on": "text",
+"at": 29,
+"rubyIndex": null,
+"textAt": 29,
+"unit": [
+29,
+35,
+false
+]
+},
+{
+"on": "text",
+"at": 32,
+"rubyIndex": null,
+"textAt": 32,
+"unit": [
+29,
+35,
+false
+]
+},
+{
+"on": "text",
+"at": 34,
+"rubyIndex": null,
+"textAt": 34,
+"unit": [
+29,
+35,
+false
+]
+},
+{
+"on": "text",
+"at": 35,
+"rubyIndex": null,
+"textAt": 35,
+"unit": [
+35,
+36,
+true
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": null
+}
+]
+},
+{
+"id": "en-03",
+"units": [
+[
+0,
+1,
+false
+],
+[
+2,
+7,
+false
+],
+[
+8,
+15,
+false
+],
+[
+16,
+20,
+false
+],
+[
+21,
+24,
+false
+],
+[
+25,
+32,
+false
+],
+[
+32,
+33,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+1,
+false
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+2,
+7,
+false
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": [
+2,
+7,
+false
+]
+},
+{
+"on": "text",
+"at": 6,
+"rubyIndex": null,
+"textAt": 6,
+"unit": [
+2,
+7,
+false
+]
+},
+{
+"on": "text",
+"at": 8,
+"rubyIndex": null,
+"textAt": 8,
+"unit": [
+8,
+15,
+false
+]
+},
+{
+"on": "text",
+"at": 11,
+"rubyIndex": null,
+"textAt": 11,
+"unit": [
+8,
+15,
+false
+]
+},
+{
+"on": "text",
+"at": 14,
+"rubyIndex": null,
+"textAt": 14,
+"unit": [
+8,
+15,
+false
+]
+},
+{
+"on": "text",
+"at": 16,
+"rubyIndex": null,
+"textAt": 16,
+"unit": [
+16,
+20,
+false
+]
+},
+{
+"on": "text",
+"at": 18,
+"rubyIndex": null,
+"textAt": 18,
+"unit": [
+16,
+20,
+false
+]
+},
+{
+"on": "text",
+"at": 19,
+"rubyIndex": null,
+"textAt": 19,
+"unit": [
+16,
+20,
+false
+]
+},
+{
+"on": "text",
+"at": 21,
+"rubyIndex": null,
+"textAt": 21,
+"unit": [
+21,
+24,
+false
+]
+},
+{
+"on": "text",
+"at": 23,
+"rubyIndex": null,
+"textAt": 23,
+"unit": [
+21,
+24,
+false
+]
+},
+{
+"on": "text",
+"at": 25,
+"rubyIndex": null,
+"textAt": 25,
+"unit": [
+25,
+32,
+false
+]
+},
+{
+"on": "text",
+"at": 28,
+"rubyIndex": null,
+"textAt": 28,
+"unit": [
+25,
+32,
+false
+]
+},
+{
+"on": "text",
+"at": 31,
+"rubyIndex": null,
+"textAt": 31,
+"unit": [
+25,
+32,
+false
+]
+},
+{
+"on": "text",
+"at": 32,
+"rubyIndex": null,
+"textAt": 32,
+"unit": [
+32,
+33,
+true
+]
+},
+{
+"on": "text",
+"at": 1,
+"rubyIndex": null,
+"textAt": 1,
+"unit": null
+}
+]
+},
+{
+"id": "en-04",
+"units": [
+[
+0,
+3,
+false
+],
+[
+4,
+10,
+false
+],
+[
+11,
+13,
+true
+],
+[
+14,
+19,
+false
+],
+[
+20,
+23,
+false
+],
+[
+24,
+27,
+false
+],
+[
+28,
+43,
+false
+],
+[
+44,
+49,
+false
+],
+[
+49,
+50,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+3,
+false
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+0,
+3,
+false
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": [
+4,
+10,
+false
+]
+},
+{
+"on": "text",
+"at": 7,
+"rubyIndex": null,
+"textAt": 7,
+"unit": [
+4,
+10,
+false
+]
+},
+{
+"on": "text",
+"at": 9,
+"rubyIndex": null,
+"textAt": 9,
+"unit": [
+4,
+10,
+false
+]
+},
+{
+"on": "text",
+"at": 11,
+"rubyIndex": null,
+"textAt": 11,
+"unit": [
+11,
+13,
+true
+]
+},
+{
+"on": "text",
+"at": 12,
+"rubyIndex": null,
+"textAt": 12,
+"unit": [
+11,
+13,
+true
+]
+},
+{
+"on": "text",
+"at": 14,
+"rubyIndex": null,
+"textAt": 14,
+"unit": [
+14,
+19,
+false
+]
+},
+{
+"on": "text",
+"at": 16,
+"rubyIndex": null,
+"textAt": 16,
+"unit": [
+14,
+19,
+false
+]
+},
+{
+"on": "text",
+"at": 18,
+"rubyIndex": null,
+"textAt": 18,
+"unit": [
+14,
+19,
+false
+]
+},
+{
+"on": "text",
+"at": 20,
+"rubyIndex": null,
+"textAt": 20,
+"unit": [
+20,
+23,
+false
+]
+},
+{
+"on": "text",
+"at": 22,
+"rubyIndex": null,
+"textAt": 22,
+"unit": [
+20,
+23,
+false
+]
+},
+{
+"on": "text",
+"at": 24,
+"rubyIndex": null,
+"textAt": 24,
+"unit": [
+24,
+27,
+false
+]
+},
+{
+"on": "text",
+"at": 26,
+"rubyIndex": null,
+"textAt": 26,
+"unit": [
+24,
+27,
+false
+]
+},
+{
+"on": "text",
+"at": 28,
+"rubyIndex": null,
+"textAt": 28,
+"unit": [
+28,
+43,
+false
+]
+},
+{
+"on": "text",
+"at": 35,
+"rubyIndex": null,
+"textAt": 35,
+"unit": [
+28,
+43,
+false
+]
+},
+{
+"on": "text",
+"at": 42,
+"rubyIndex": null,
+"textAt": 42,
+"unit": [
+28,
+43,
+false
+]
+},
+{
+"on": "text",
+"at": 44,
+"rubyIndex": null,
+"textAt": 44,
+"unit": [
+44,
+49,
+false
+]
+},
+{
+"on": "text",
+"at": 46,
+"rubyIndex": null,
+"textAt": 46,
+"unit": [
+44,
+49,
+false
+]
+},
+{
+"on": "text",
+"at": 48,
+"rubyIndex": null,
+"textAt": 48,
+"unit": [
+44,
+49,
+false
+]
+},
+{
+"on": "text",
+"at": 49,
+"rubyIndex": null,
+"textAt": 49,
+"unit": [
+49,
+50,
+true
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": null
+}
+]
+},
+{
+"id": "en-05",
+"units": [
+[
+0,
+1,
+true
+],
+[
+1,
+6,
+false
+],
+[
+7,
+12,
+false
+],
+[
+12,
+13,
+true
+],
+[
+13,
+14,
+true
+],
+[
+15,
+17,
+false
+],
+[
+18,
+22,
+false
+],
+[
+22,
+23,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+1,
+true
+]
+},
+{
+"on": "text",
+"at": 1,
+"rubyIndex": null,
+"textAt": 1,
+"unit": [
+1,
+6,
+false
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": [
+1,
+6,
+false
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": [
+1,
+6,
+false
+]
+},
+{
+"on": "text",
+"at": 7,
+"rubyIndex": null,
+"textAt": 7,
+"unit": [
+7,
+12,
+false
+]
+},
+{
+"on": "text",
+"at": 9,
+"rubyIndex": null,
+"textAt": 9,
+"unit": [
+7,
+12,
+false
+]
+},
+{
+"on": "text",
+"at": 11,
+"rubyIndex": null,
+"textAt": 11,
+"unit": [
+7,
+12,
+false
+]
+},
+{
+"on": "text",
+"at": 12,
+"rubyIndex": null,
+"textAt": 12,
+"unit": [
+12,
+13,
+true
+]
+},
+{
+"on": "text",
+"at": 13,
+"rubyIndex": null,
+"textAt": 13,
+"unit": [
+13,
+14,
+true
+]
+},
+{
+"on": "text",
+"at": 15,
+"rubyIndex": null,
+"textAt": 15,
+"unit": [
+15,
+17,
+false
+]
+},
+{
+"on": "text",
+"at": 16,
+"rubyIndex": null,
+"textAt": 16,
+"unit": [
+15,
+17,
+false
+]
+},
+{
+"on": "text",
+"at": 18,
+"rubyIndex": null,
+"textAt": 18,
+"unit": [
+18,
+22,
+false
+]
+},
+{
+"on": "text",
+"at": 20,
+"rubyIndex": null,
+"textAt": 20,
+"unit": [
+18,
+22,
+false
+]
+},
+{
+"on": "text",
+"at": 21,
+"rubyIndex": null,
+"textAt": 21,
+"unit": [
+18,
+22,
+false
+]
+},
+{
+"on": "text",
+"at": 22,
+"rubyIndex": null,
+"textAt": 22,
+"unit": [
+22,
+23,
+true
+]
+},
+{
+"on": "text",
+"at": 6,
+"rubyIndex": null,
+"textAt": 6,
+"unit": null
+}
+]
+},
+{
+"id": "en-06",
+"units": [
+[
+0,
+2,
+false
+],
+[
+3,
+6,
+false
+],
+[
+7,
+9,
+false
+],
+[
+10,
+13,
+true
+],
+[
+14,
+17,
+false
+],
+[
+18,
+20,
+false
+],
+[
+21,
+24,
+false
+],
+[
+24,
+25,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+2,
+false
+]
+},
+{
+"on": "text",
+"at": 1,
+"rubyIndex": null,
+"textAt": 1,
+"unit": [
+0,
+2,
+false
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": [
+3,
+6,
+false
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": [
+3,
+6,
+false
+]
+},
+{
+"on": "text",
+"at": 7,
+"rubyIndex": null,
+"textAt": 7,
+"unit": [
+7,
+9,
+false
+]
+},
+{
+"on": "text",
+"at": 8,
+"rubyIndex": null,
+"textAt": 8,
+"unit": [
+7,
+9,
+false
+]
+},
+{
+"on": "text",
+"at": 10,
+"rubyIndex": null,
+"textAt": 10,
+"unit": [
+10,
+13,
+true
+]
+},
+{
+"on": "text",
+"at": 12,
+"rubyIndex": null,
+"textAt": 12,
+"unit": [
+10,
+13,
+true
+]
+},
+{
+"on": "text",
+"at": 14,
+"rubyIndex": null,
+"textAt": 14,
+"unit": [
+14,
+17,
+false
+]
+},
+{
+"on": "text",
+"at": 16,
+"rubyIndex": null,
+"textAt": 16,
+"unit": [
+14,
+17,
+false
+]
+},
+{
+"on": "text",
+"at": 18,
+"rubyIndex": null,
+"textAt": 18,
+"unit": [
+18,
+20,
+false
+]
+},
+{
+"on": "text",
+"at": 19,
+"rubyIndex": null,
+"textAt": 19,
+"unit": [
+18,
+20,
+false
+]
+},
+{
+"on": "text",
+"at": 21,
+"rubyIndex": null,
+"textAt": 21,
+"unit": [
+21,
+24,
+false
+]
+},
+{
+"on": "text",
+"at": 23,
+"rubyIndex": null,
+"textAt": 23,
+"unit": [
+21,
+24,
+false
+]
+},
+{
+"on": "text",
+"at": 24,
+"rubyIndex": null,
+"textAt": 24,
+"unit": [
+24,
+25,
+true
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": null
+}
+]
+},
+{
+"id": "en-07",
+"units": [
+[
+0,
+2,
+false
+],
+[
+3,
+8,
+false
+],
+[
+9,
+14,
+false
+],
+[
+15,
+18,
+false
+],
+[
+18,
+19,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+2,
+false
+]
+},
+{
+"on": "text",
+"at": 1,
+"rubyIndex": null,
+"textAt": 1,
+"unit": [
+0,
+2,
+false
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": [
+3,
+8,
+false
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": [
+3,
+8,
+false
+]
+},
+{
+"on": "text",
+"at": 7,
+"rubyIndex": null,
+"textAt": 7,
+"unit": [
+3,
+8,
+false
+]
+},
+{
+"on": "text",
+"at": 9,
+"rubyIndex": null,
+"textAt": 9,
+"unit": [
+9,
+14,
+false
+]
+},
+{
+"on": "text",
+"at": 11,
+"rubyIndex": null,
+"textAt": 11,
+"unit": [
+9,
+14,
+false
+]
+},
+{
+"on": "text",
+"at": 13,
+"rubyIndex": null,
+"textAt": 13,
+"unit": [
+9,
+14,
+false
+]
+},
+{
+"on": "text",
+"at": 15,
+"rubyIndex": null,
+"textAt": 15,
+"unit": [
+15,
+18,
+false
+]
+},
+{
+"on": "text",
+"at": 17,
+"rubyIndex": null,
+"textAt": 17,
+"unit": [
+15,
+18,
+false
+]
+},
+{
+"on": "text",
+"at": 18,
+"rubyIndex": null,
+"textAt": 18,
+"unit": [
+18,
+19,
+true
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": null
+}
+]
+},
+{
+"id": "en-08",
+"units": [
+[
+0,
+3,
+false
+],
+[
+4,
+8,
+false
+],
+[
+9,
+11,
+true
+],
+[
+12,
+18,
+false
+],
+[
+19,
+24,
+false
+],
+[
+25,
+33,
+false
+],
+[
+33,
+34,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+3,
+false
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+0,
+3,
+false
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": [
+4,
+8,
+false
+]
+},
+{
+"on": "text",
+"at": 6,
+"rubyIndex": null,
+"textAt": 6,
+"unit": [
+4,
+8,
+false
+]
+},
+{
+"on": "text",
+"at": 7,
+"rubyIndex": null,
+"textAt": 7,
+"unit": [
+4,
+8,
+false
+]
+},
+{
+"on": "text",
+"at": 9,
+"rubyIndex": null,
+"textAt": 9,
+"unit": [
+9,
+11,
+true
+]
+},
+{
+"on": "text",
+"at": 10,
+"rubyIndex": null,
+"textAt": 10,
+"unit": [
+9,
+11,
+true
+]
+},
+{
+"on": "text",
+"at": 12,
+"rubyIndex": null,
+"textAt": 12,
+"unit": [
+12,
+18,
+false
+]
+},
+{
+"on": "text",
+"at": 15,
+"rubyIndex": null,
+"textAt": 15,
+"unit": [
+12,
+18,
+false
+]
+},
+{
+"on": "text",
+"at": 17,
+"rubyIndex": null,
+"textAt": 17,
+"unit": [
+12,
+18,
+false
+]
+},
+{
+"on": "text",
+"at": 19,
+"rubyIndex": null,
+"textAt": 19,
+"unit": [
+19,
+24,
+false
+]
+},
+{
+"on": "text",
+"at": 21,
+"rubyIndex": null,
+"textAt": 21,
+"unit": [
+19,
+24,
+false
+]
+},
+{
+"on": "text",
+"at": 23,
+"rubyIndex": null,
+"textAt": 23,
+"unit": [
+19,
+24,
+false
+]
+},
+{
+"on": "text",
+"at": 25,
+"rubyIndex": null,
+"textAt": 25,
+"unit": [
+25,
+33,
+false
+]
+},
+{
+"on": "text",
+"at": 29,
+"rubyIndex": null,
+"textAt": 29,
+"unit": [
+25,
+33,
+false
+]
+},
+{
+"on": "text",
+"at": 32,
+"rubyIndex": null,
+"textAt": 32,
+"unit": [
+25,
+33,
+false
+]
+},
+{
+"on": "text",
+"at": 33,
+"rubyIndex": null,
+"textAt": 33,
+"unit": [
+33,
+34,
+true
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": null
+}
+]
+},
+{
+"id": "en-09",
+"units": [
+[
+0,
+4,
+false
+],
+[
+5,
+8,
+false
+],
+[
+9,
+11,
+true
+],
+[
+12,
+20,
+false
+],
+[
+20,
+21,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+0,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": [
+0,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": [
+5,
+8,
+false
+]
+},
+{
+"on": "text",
+"at": 7,
+"rubyIndex": null,
+"textAt": 7,
+"unit": [
+5,
+8,
+false
+]
+},
+{
+"on": "text",
+"at": 9,
+"rubyIndex": null,
+"textAt": 9,
+"unit": [
+9,
+11,
+true
+]
+},
+{
+"on": "text",
+"at": 12,
+"rubyIndex": null,
+"textAt": 12,
+"unit": [
+12,
+20,
+false
+]
+},
+{
+"on": "text",
+"at": 16,
+"rubyIndex": null,
+"textAt": 16,
+"unit": [
+12,
+20,
+false
+]
+},
+{
+"on": "text",
+"at": 19,
+"rubyIndex": null,
+"textAt": 19,
+"unit": [
+12,
+20,
+false
+]
+},
+{
+"on": "text",
+"at": 20,
+"rubyIndex": null,
+"textAt": 20,
+"unit": [
+20,
+21,
+true
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": null
+}
+]
+},
+{
+"id": "en-10",
+"units": [
+[
+0,
+3,
+false
+],
+[
+4,
+11,
+false
+],
+[
+12,
+15,
+false
+],
+[
+16,
+21,
+false
+],
+[
+21,
+22,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+3,
+false
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+0,
+3,
+false
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": [
+4,
+11,
+false
+]
+},
+{
+"on": "text",
+"at": 7,
+"rubyIndex": null,
+"textAt": 7,
+"unit": [
+4,
+11,
+false
+]
+},
+{
+"on": "text",
+"at": 10,
+"rubyIndex": null,
+"textAt": 10,
+"unit": [
+4,
+11,
+false
+]
+},
+{
+"on": "text",
+"at": 12,
+"rubyIndex": null,
+"textAt": 12,
+"unit": [
+12,
+15,
+false
+]
+},
+{
+"on": "text",
+"at": 14,
+"rubyIndex": null,
+"textAt": 14,
+"unit": [
+12,
+15,
+false
+]
+},
+{
+"on": "text",
+"at": 16,
+"rubyIndex": null,
+"textAt": 16,
+"unit": [
+16,
+21,
+false
+]
+},
+{
+"on": "text",
+"at": 18,
+"rubyIndex": null,
+"textAt": 18,
+"unit": [
+16,
+21,
+false
+]
+},
+{
+"on": "text",
+"at": 20,
+"rubyIndex": null,
+"textAt": 20,
+"unit": [
+16,
+21,
+false
+]
+},
+{
+"on": "text",
+"at": 21,
+"rubyIndex": null,
+"textAt": 21,
+"unit": [
+21,
+22,
+true
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": null
+}
+]
+},
+{
+"id": "zh-01",
+"units": [
+[
+0,
+2,
+false
+],
+[
+2,
+4,
+false
+],
+[
+4,
+5,
+false
+],
+[
+5,
+7,
+false
+],
+[
+7,
+9,
+false
+],
+[
+9,
+10,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+2,
+false
+]
+},
+{
+"on": "text",
+"at": 1,
+"rubyIndex": null,
+"textAt": 1,
+"unit": [
+0,
+2,
+false
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+2,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": [
+2,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": [
+4,
+5,
+false
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": [
+5,
+7,
+false
+]
+},
+{
+"on": "text",
+"at": 7,
+"rubyIndex": null,
+"textAt": 7,
+"unit": [
+7,
+9,
+false
+]
+},
+{
+"on": "text",
+"at": 8,
+"rubyIndex": null,
+"textAt": 8,
+"unit": [
+7,
+9,
+false
+]
+},
+{
+"on": "text",
+"at": 9,
+"rubyIndex": null,
+"textAt": 9,
+"unit": [
+9,
+10,
+true
+]
+}
+]
+},
+{
+"id": "zh-02",
+"units": [
+[
+0,
+1,
+false
+],
+[
+1,
+3,
+false
+],
+[
+3,
+4,
+false
+],
+[
+4,
+6,
+false
+],
+[
+6,
+7,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+1,
+false
+]
+},
+{
+"on": "text",
+"at": 1,
+"rubyIndex": null,
+"textAt": 1,
+"unit": [
+1,
+3,
+false
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+1,
+3,
+false
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": [
+3,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": [
+4,
+6,
+false
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": [
+4,
+6,
+false
+]
+},
+{
+"on": "text",
+"at": 6,
+"rubyIndex": null,
+"textAt": 6,
+"unit": [
+6,
+7,
+true
+]
+}
+]
+},
+{
+"id": "zh-03",
+"units": [
+[
+0,
+3,
+false
+],
+[
+3,
+4,
+false
+],
+[
+4,
+5,
+false
+],
+[
+5,
+7,
+false
+],
+[
+7,
+8,
+false
+],
+[
+8,
+9,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+3,
+false
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+0,
+3,
+false
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": [
+3,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": [
+4,
+5,
+false
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": [
+5,
+7,
+false
+]
+},
+{
+"on": "text",
+"at": 6,
+"rubyIndex": null,
+"textAt": 6,
+"unit": [
+5,
+7,
+false
+]
+},
+{
+"on": "text",
+"at": 7,
+"rubyIndex": null,
+"textAt": 7,
+"unit": [
+7,
+8,
+false
+]
+},
+{
+"on": "text",
+"at": 8,
+"rubyIndex": null,
+"textAt": 8,
+"unit": [
+8,
+9,
+true
+]
+}
+]
+},
+{
+"id": "zh-04",
+"units": [
+[
+0,
+2,
+false
+],
+[
+2,
+4,
+false
+],
+[
+4,
+5,
+true
+],
+[
+5,
+7,
+false
+],
+[
+7,
+8,
+false
+],
+[
+8,
+9,
+false
+],
+[
+9,
+10,
+false
+],
+[
+10,
+11,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+2,
+false
+]
+},
+{
+"on": "text",
+"at": 1,
+"rubyIndex": null,
+"textAt": 1,
+"unit": [
+0,
+2,
+false
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+2,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": [
+2,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": [
+4,
+5,
+true
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": [
+5,
+7,
+false
+]
+},
+{
+"on": "text",
+"at": 6,
+"rubyIndex": null,
+"textAt": 6,
+"unit": [
+5,
+7,
+false
+]
+},
+{
+"on": "text",
+"at": 7,
+"rubyIndex": null,
+"textAt": 7,
+"unit": [
+7,
+8,
+false
+]
+},
+{
+"on": "text",
+"at": 8,
+"rubyIndex": null,
+"textAt": 8,
+"unit": [
+8,
+9,
+false
+]
+},
+{
+"on": "text",
+"at": 9,
+"rubyIndex": null,
+"textAt": 9,
+"unit": [
+9,
+10,
+false
+]
+},
+{
+"on": "text",
+"at": 10,
+"rubyIndex": null,
+"textAt": 10,
+"unit": [
+10,
+11,
+true
+]
+}
+]
+},
+{
+"id": "zh-05",
+"units": [
+[
+0,
+1,
+false
+],
+[
+1,
+2,
+false
+],
+[
+2,
+3,
+false
+],
+[
+3,
+4,
+true
+],
+[
+4,
+6,
+false
+],
+[
+6,
+7,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+1,
+false
+]
+},
+{
+"on": "text",
+"at": 1,
+"rubyIndex": null,
+"textAt": 1,
+"unit": [
+1,
+2,
+false
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+2,
+3,
+false
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": [
+3,
+4,
+true
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": [
+4,
+6,
+false
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": [
+4,
+6,
+false
+]
+},
+{
+"on": "text",
+"at": 6,
+"rubyIndex": null,
+"textAt": 6,
+"unit": [
+6,
+7,
+true
+]
+}
+]
+},
+{
+"id": "zh-06",
+"units": [
+[
+0,
+1,
+false
+],
+[
+1,
+3,
+false
+],
+[
+3,
+4,
+true
+],
+[
+4,
+5,
+true
+],
+[
+5,
+6,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+1,
+false
+]
+},
+{
+"on": "text",
+"at": 1,
+"rubyIndex": null,
+"textAt": 1,
+"unit": [
+1,
+3,
+false
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+1,
+3,
+false
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": [
+3,
+4,
+true
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": [
+4,
+5,
+true
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": [
+5,
+6,
+true
+]
+}
+]
+},
+{
+"id": "zh-07",
+"units": [
+[
+0,
+4,
+false
+],
+[
+4,
+6,
+false
+],
+[
+6,
+7,
+true
+],
+[
+7,
+8,
+false
+],
+[
+8,
+9,
+false
+],
+[
+9,
+10,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+0,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": [
+0,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": [
+4,
+6,
+false
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": [
+4,
+6,
+false
+]
+},
+{
+"on": "text",
+"at": 6,
+"rubyIndex": null,
+"textAt": 6,
+"unit": [
+6,
+7,
+true
+]
+},
+{
+"on": "text",
+"at": 7,
+"rubyIndex": null,
+"textAt": 7,
+"unit": [
+7,
+8,
+false
+]
+},
+{
+"on": "text",
+"at": 8,
+"rubyIndex": null,
+"textAt": 8,
+"unit": [
+8,
+9,
+false
+]
+},
+{
+"on": "text",
+"at": 9,
+"rubyIndex": null,
+"textAt": 9,
+"unit": [
+9,
+10,
+true
+]
+}
+]
+},
+{
+"id": "zh-08",
+"units": [
+[
+0,
+1,
+false
+],
+[
+1,
+2,
+false
+],
+[
+2,
+4,
+false
+],
+[
+4,
+6,
+false
+],
+[
+6,
+7,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+1,
+false
+]
+},
+{
+"on": "text",
+"at": 1,
+"rubyIndex": null,
+"textAt": 1,
+"unit": [
+1,
+2,
+false
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+2,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": [
+2,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": [
+4,
+6,
+false
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": [
+4,
+6,
+false
+]
+},
+{
+"on": "text",
+"at": 6,
+"rubyIndex": null,
+"textAt": 6,
+"unit": [
+6,
+7,
+true
+]
+}
+]
+},
+{
+"id": "zh-09",
+"units": [
+[
+0,
+1,
+false
+],
+[
+1,
+2,
+false
+],
+[
+2,
+4,
+false
+],
+[
+4,
+5,
+false
+],
+[
+5,
+6,
+false
+],
+[
+6,
+8,
+false
+],
+[
+8,
+9,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+1,
+false
+]
+},
+{
+"on": "text",
+"at": 1,
+"rubyIndex": null,
+"textAt": 1,
+"unit": [
+1,
+2,
+false
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+2,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": [
+2,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": [
+4,
+5,
+false
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": [
+5,
+6,
+false
+]
+},
+{
+"on": "text",
+"at": 6,
+"rubyIndex": null,
+"textAt": 6,
+"unit": [
+6,
+8,
+false
+]
+},
+{
+"on": "text",
+"at": 7,
+"rubyIndex": null,
+"textAt": 7,
+"unit": [
+6,
+8,
+false
+]
+},
+{
+"on": "text",
+"at": 8,
+"rubyIndex": null,
+"textAt": 8,
+"unit": [
+8,
+9,
+true
+]
+}
+]
+},
+{
+"id": "zh-10",
+"units": [
+[
+0,
+2,
+false
+],
+[
+2,
+4,
+false
+],
+[
+4,
+6,
+false
+],
+[
+6,
+7,
+false
+],
+[
+7,
+8,
+false
+],
+[
+8,
+9,
+true
+]
+],
+"taps": [
+{
+"on": "text",
+"at": 0,
+"rubyIndex": null,
+"textAt": 0,
+"unit": [
+0,
+2,
+false
+]
+},
+{
+"on": "text",
+"at": 1,
+"rubyIndex": null,
+"textAt": 1,
+"unit": [
+0,
+2,
+false
+]
+},
+{
+"on": "text",
+"at": 2,
+"rubyIndex": null,
+"textAt": 2,
+"unit": [
+2,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 3,
+"rubyIndex": null,
+"textAt": 3,
+"unit": [
+2,
+4,
+false
+]
+},
+{
+"on": "text",
+"at": 4,
+"rubyIndex": null,
+"textAt": 4,
+"unit": [
+4,
+6,
+false
+]
+},
+{
+"on": "text",
+"at": 5,
+"rubyIndex": null,
+"textAt": 5,
+"unit": [
+4,
+6,
+false
+]
+},
+{
+"on": "text",
+"at": 6,
+"rubyIndex": null,
+"textAt": 6,
+"unit": [
+6,
+7,
+false
+]
+},
+{
+"on": "text",
+"at": 7,
+"rubyIndex": null,
+"textAt": 7,
+"unit": [
+7,
+8,
+false
+]
+},
+{
+"on": "text",
+"at": 8,
+"rubyIndex": null,
+"textAt": 8,
+"unit": [
+8,
+9,
+true
+]
+}
+]
+}
+]
+}

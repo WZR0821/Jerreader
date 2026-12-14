@@ -43,6 +43,18 @@ class ReaderPreferencesMapperTest {
     }
 
     @Test
+    @OptIn(org.readium.r2.shared.ExperimentalReadiumApi::class)
+    fun aStoredOldCoolGrayStillReadsBackAsCoolGray() {
+        for (argb in listOf(0xFFEEF3F6.toInt(), 0xFFEEF3F8.toInt())) {
+            val appearance = org.readium.r2.navigator.epub.EpubPreferences(
+                backgroundColor = org.readium.r2.navigator.preferences.Color(argb)
+            ).toReaderAppearance()
+            assertEquals(ReaderThemeOption.COOL_GRAY, appearance.theme)
+            assertEquals("", appearance.customBackgroundHex)
+        }
+    }
+
+    @Test
     fun withoutACustomPageTheThemeKeepsItsOwnInk() {
         val expected = mapOf(
             ReaderThemeOption.LIGHT to Theme.LIGHT,
@@ -52,7 +64,9 @@ class ReaderPreferencesMapperTest {
         )
         for ((theme, readium) in expected) {
             val preferences = ReaderAppearance(theme = theme).toEpubPreferences()
-            assertNull(preferences.textColor)
+            // 2.10.0: the cool-grey page brings 17212B ink, as on iOS; the others keep their theme's.
+            if (theme == ReaderThemeOption.COOL_GRAY) assertEquals(0xFF17212B.toInt(), preferences.textColor?.int)
+            else assertNull(preferences.textColor)
             assertEquals(readium, preferences.theme)
         }
         // An unusable colour is no colour.

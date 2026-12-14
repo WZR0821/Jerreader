@@ -1,5 +1,6 @@
 package com.jerreader.android.reader
 
+import com.jerreader.android.ui.interfaceDensity
 import android.content.Context
 import android.content.Intent
 import android.graphics.PointF
@@ -213,7 +214,7 @@ class ReaderTapTranslationTest {
         val graph = (instrumentation.targetContext.applicationContext as JerreaderApplication).graph
         val original = graph.appSettings.preferences.value
         val display = graph.translationSettings.preferences.value.displayMode
-        val density = instrumentation.targetContext.resources.displayMetrics.density
+        val density = instrumentation.targetContext.interfaceDensity
         val viewport = withContext(Dispatchers.Main) { android.graphics.RectF(checkNotNull(activity.translationViewportForTesting)) }
         val width = viewport.width() / density
         val height = viewport.height() / density
@@ -295,11 +296,13 @@ class ReaderTapTranslationTest {
      */
     private suspend fun verifyCrampedOverlayAndDrag(activity: ReaderActivity) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val density = instrumentation.targetContext.resources.displayMetrics.density
+        val density = instrumentation.targetContext.interfaceDensity
         val viewport = withContext(Dispatchers.Main) { android.graphics.RectF(checkNotNull(activity.translationViewportForTesting)) }
         val safeArea = withContext(Dispatchers.Main) { android.graphics.RectF(checkNotNull(activity.translationSafeAreaForTesting)) }
-        val safe = android.graphics.RectF(viewport.left + 12 * density, safeArea.top,
-            viewport.right - 12 * density, safeArea.bottom)
+        // 2.10.0: the window's room is ReaderWindowPlacement's, whose edge gap on a horizontal page is
+        // 16 dp (12 dp beside a vertical column); this selection is horizontal.
+        val safe = android.graphics.RectF(viewport.left + 16 * density, safeArea.top,
+            viewport.right - 16 * density, safeArea.bottom)
         val (topBar, bottomBar) = withContext(Dispatchers.Main) { activity.chromeFramesForTesting() }
         checkNotNull(topBar) { "The standard layout lost its top bar" }
         checkNotNull(bottomBar) { "The standard layout lost its bottom bar" }

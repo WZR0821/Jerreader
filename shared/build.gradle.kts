@@ -32,6 +32,10 @@ kotlin {
             implementation(libs.compose.material3)
             implementation(libs.compose.ui)
             implementation(libs.coroutines.core)
+            // 2.9.0 liquid glass for Android (ui/JerreaderGlass.kt). Kept in commonMain
+            // because the bars and cards that wear it live in shared/ui; the iOS
+            // actuals never turn it on.
+            implementation(libs.kyant.backdrop)
         }
         commonTest.dependencies {
             implementation(kotlin("test"))
@@ -47,8 +51,15 @@ kotlin {
 // The fixtures are test inputs: editing one must rerun the host tests even
 // when no Kotlin source changed.
 tasks.withType<Test>().configureEach {
+    // 2.10.0 R5: the scan core tests (com.jerreader.shared.scan) hold several Float planes of the 1200x900
+    // fixtures and of 3000 px pages at once; the prework run needed 3 GB.
+    maxHeapSize = "3g"
     inputs.dir(layout.projectDirectory.dir("parity"))
         .withPropertyName("parityFixtures")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    // The tap-word tables (ja_lexicon.tsv, zh_words.txt) (the Android app bundles them from here).
+    inputs.dir(layout.projectDirectory.dir("data"))
+        .withPropertyName("tapWordData")
         .withPathSensitivity(PathSensitivity.RELATIVE)
     // MangaTextRealPageParityTest (2.6.0) runs only when this variable names a
     // directory of exported pages; the worker inherits it from the build

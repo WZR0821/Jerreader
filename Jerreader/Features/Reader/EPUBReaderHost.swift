@@ -13,6 +13,7 @@ private final class ReaderScrollViewObservations {
     let paging: NSKeyValueObservation
     var pageAlignmentTask: Task<Void, Never>?
     var wasUserPaging = false
+    var tapAnchor: (x: CGFloat, size: CGSize, viewport: CGSize, until: TimeInterval)?
 
     init(offset: NSKeyValueObservation, size: NSKeyValueObservation, paging: NSKeyValueObservation) {
         self.offset = offset
@@ -25,7 +26,7 @@ private final class ReaderScrollViewObservations {
 
 @MainActor
 final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
-    PublicationReaderController, UIGestureRecognizerDelegate
+    PublicationReaderController, UIGestureRecognizerDelegate, ReaderWindowTapGated
 {
     let navigator: EPUBNavigatorViewController
     private let publication: Publication
@@ -34,6 +35,15 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
     var onSelectedText: ((ReaderSelectionPayload) -> Void)?
     var onSelectionFrameChange: ((CGRect?) -> Void)?
     var onContentTap: (() -> Void)?
+    /// 2.10.0 SPEC 2.4: whether a window (the translation card) is on screen.
+    /// A tap that reaches this view is outside it, since the window is a
+    /// SwiftUI layer over the page.
+    var isWindowOpen: (() -> Bool)?
+    /// 窗口打开时点别处; nil reads as 只关闭.
+    var windowOutsideTapSetting: (() -> ReaderTapArbitration.OutsideTapSetting)?
+    /// Milliseconds since the window closed, nil when it never has.
+    var millisecondsSinceWindowClosed: (() -> Double?)?
+    var onOutsideTapClose: (() -> Void)?
     var onReaderError: ((String) -> Void)?
     var onReaderActivityChange: ((String?) -> Void)?
     var onPaginationModeChange: ((Bool) -> Void)?
@@ -61,6 +71,7 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
     private var nativeSelectionFallbackPoint: CGPoint?
     private var nativeSelectionFallbackStartSequence = 0
     private var nativeSelectionCallbackSequence = 0
+    private var annotationTapTime: TimeInterval = -.infinity
     private var quickSentenceTask: Task<Void, Never>?
     private var quickSentenceRequestID: UUID?
     private var quickSentenceHighlightToken: String?
@@ -202,6 +213,9 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
             inGroup: Self.annotationDecorationGroup
         ) { [weak self] event in
             guard let id = UUID(uuidString: event.decoration.id) else { return }
+            self?.annotationTapTime = ProcessInfo.processInfo.systemUptime
+            self?.quickSentenceTask?.cancel()
+            self?.quickSentenceRequestID = nil
             self?.onAnnotationActivated?(id)
         }
         navigationAdapter.bind(to: navigator)
@@ -277,6 +291,7 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
             readingMode: readingMode,
             customBackgroundHex: customBackgroundHex
         )
+        if isViewLoaded { clearVerticalTapAnchors() }
         let orientationChanged = appliedTextOrientation != textOrientation
         submittedPreferences = preferences
         appliedTextOrientation = textOrientation
@@ -510,6 +525,7 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
               let scrollView = visibleContentWebViews().first?.scrollView
         else { return false }
 
+        verticalOffsetObservations.object(forKey: scrollView)?.tapAnchor = nil
         let width = scrollView.bounds.width
         guard width > 1 else { return false }
 
@@ -536,7 +552,19 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
     }
 
     private func handlePageTurnActivation(at point: CGPoint) async -> Bool {
-        if suppressesTapPageTurns { return true }
+        // 2.10.0: a tap away from an open window only closes it.
+        // `didTapAt` can close the window before this (async) observer reads
+        // the state, so a window that closed a moment ago counts as open:
+        // the tap that closed it must not also turn the page.
+        let windowJustClosed = (millisecondsSinceWindowClosed?() ?? .infinity)
+            < ReaderTapArbitration.windowCloseProtectionMs
+        if isWindowOpen?() == true || windowJustClosed,
+           (windowOutsideTapSetting?() ?? .closeOnly) == .closeOnly {
+            return true
+        }
+        // Reserve the adapter's wider edge even when this tap is outside our smaller zone.
+        guard isPageTurnTap(point), ReaderEdgeMode.read() == .full,
+              ProcessInfo.processInfo.systemUptime - annotationTapTime > 0.25 else { return true }
         guard usesVerticalPageSnapping, isPageTurnTap(point) else { return false }
         guard pendingSelectionRequestID == nil,
               !selectionGestureGate.shouldSuppressTap(at: ProcessInfo.processInfo.systemUptime)
@@ -551,11 +579,19 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
         return true
     }
 
+    private func clearVerticalTapAnchors() {
+        for web in navigator.view.descendantWebViews {
+            verticalOffsetObservations.object(forKey: web.scrollView)?.tapAnchor = nil
+        }
+    }
+
     func navigate(to link: ReadiumShared.Link) {
+        clearVerticalTapAnchors()
         Task { await navigator.go(to: link, options: .animated) }
     }
 
     func navigate(to locator: Locator) {
+        clearVerticalTapAnchors()
         Task { await navigator.go(to: locator, options: .animated) }
     }
 
@@ -846,23 +882,47 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
             return
         }
 
-        guard isQuickSentenceTranslationEnabled else {
-            // Edge taps are reserved for Readium's page-turn adapter. Keeping
-            // this callback silent avoids also toggling the reader controls.
-            guard !isPageTurnTap(point) else { return }
-            // With quick translation off a tap on a word looks it up, as on
-            // Android; a tap that lands on no word still toggles the controls.
-            startQuickHit(at: point, granularity: .word)
-            return
+        // 2.10.0: a window is open (or just closed): the tap goes through the
+        // shared arbitration. Away from the window it only closes it, and the
+        // same touch neither turns the page, looks up nor toggles the bars.
+        if isWindowOpen?() == true || millisecondsSinceWindowClosed?() != nil {
+            switch windowTapAction(at: point) {
+            case .closeWindow:
+                onOutsideTapClose?()
+                return
+            case .none:
+                return
+            default:
+                break
+            }
         }
 
-        // With the compatibility option off, the edge remains a dedicated page
-        // zone. With it on (the default), the observer installed before the
-        // adapter consumes this same activation and text at any x-position can
-        // safely participate in the sentence hit-test below.
-        guard suppressesTapPageTurns || !isPageTurnTap(point) else { return }
+        guard uptime - annotationTapTime > 0.25 else { return }
+        if ReaderEdgeMode.read() == .full, isPageTurnTap(point) { return }
+        startQuickHit(at: point, granularity: isQuickSentenceTranslationEnabled ? .translationUnit : .word)
+    }
 
-        startQuickHit(at: point, granularity: .translationUnit)
+    /// What `ReaderTapArbitration` says of a tap while a window is open or
+    /// just closed. Only `closeWindow` and `none` are acted on here; the
+    /// ordinary taps keep to the code below, whose rules (edge 84 / 22%) the
+    /// arbitration shares.
+    private func windowTapAction(at point: CGPoint) -> ReaderTapArbitration.Action {
+        var input = ReaderTapArbitration.Input()
+        input.windowOpen = isWindowOpen?() == true
+        input.inWindow = false
+        input.outsideTapSetting = windowOutsideTapSetting?() ?? .closeOnly
+        input.readingMode = isPaginated ? .paged : .scroll
+        input.vertical = usesVerticalPageSnapping
+        input.pageDirection = navigator.settings.readingProgression == .rtl ? .rightToLeft : .leftToRight
+        input.surface = .book
+        input.x = Double(point.x)
+        input.startX = Double(point.x)
+        input.viewWidth = Double(max(navigator.view.bounds.width, 1))
+        input.hit = .word
+        input.msSinceWindowClosed = millisecondsSinceWindowClosed?()
+        input.tapTranslate = isQuickSentenceTranslationEnabled
+        input.edgeTapNoPageTurn = disablesTapPageTurnsDuringQuickTranslation
+        return ReaderTapArbitration.decide(input)
     }
 
     private enum QuickHitGranularity {
@@ -873,14 +933,34 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
     }
 
     private func startQuickHit(at point: CGPoint, granularity: QuickHitGranularity) {
+        // A delayed WebKit callback can outlive the touch-down interval. Keep
+        // the original column through lookup, including the first card layout.
+        if usesVerticalPageSnapping, let (web, _) = webView(at: point),
+           let state = verticalOffsetObservations.object(forKey: web.scrollView),
+           state.tapAnchor != nil, !web.scrollView.isDragging, !web.scrollView.isDecelerating {
+            state.tapAnchor?.until = ProcessInfo.processInfo.systemUptime + 1.2
+        }
         resetNativeSelectionTracking()
-        self.navigator.clearSelection()
-
+        // Clearing a non-existent selection also asks WebKit to reveal the caret.
+        if navigator.currentSelection != nil { navigator.clearSelection() }
         quickSentenceTask?.cancel()
         let requestID = UUID()
         quickSentenceRequestID = requestID
         quickSentenceTask = Task { @MainActor [weak self] in
             guard let self else { return }
+            if self.isPageTurnTap(point), ReaderEdgeMode.read() == .blank,
+               let (web, local) = self.webView(at: point) {
+                let blank = try? await web.evaluateJavaScript(Self.blankAtEdge(local)) as? Bool
+                guard self.isActiveQuickSentenceRequest(requestID) else { return }
+                if blank == true {
+                    self.quickSentenceRequestID = nil
+                    self.quickSentenceTask = nil
+                    if (point.x < self.navigator.view.bounds.midX) == (self.navigator.settings.readingProgression == .rtl) {
+                        self.navigateForward()
+                    } else { self.navigateBackward() }
+                    return
+                }
+            }
             let payload = await self.quickSentencePayload(
                 at: point,
                 requestID: requestID,
@@ -1235,6 +1315,7 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
     ) {
         switch gesture.state {
         case .began:
+            clearVerticalTapAnchors()
             nativeSelectionFallbackTask?.cancel()
             nativeSelectionFallbackTask = nil
             nativeSelectionFallbackPoint = gesture.location(in: navigator.view)
@@ -1358,12 +1439,145 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
         )
     }
 
+    // Capture the resting page before WebKit accepts a touch. UIKit rounds paging
+    // from the left, while vertical-rl is aligned from the right of a short last page.
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if gestureRecognizer === nativeSelectionFallbackGesture, usesVerticalPageSnapping,
+           let (web, _) = webView(at: touch.location(in: navigator.view)) {
+            let scroll = web.scrollView
+            if let state = verticalOffsetObservations.object(forKey: scroll) {
+                state.tapAnchor = nil
+                if !scroll.isDragging && !scroll.isDecelerating && navigator.currentSelection == nil {
+                    state.pageAlignmentTask?.cancel()
+                    state.wasUserPaging = false
+                    state.tapAnchor = (scroll.contentOffset.x, scroll.contentSize, scroll.bounds.size,
+                                       ProcessInfo.processInfo.systemUptime + 1.2)
+                }
+            }
+        }
+        return true
+    }
+
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard gestureRecognizer === nativeSelectionFallbackGesture else { return true }
         return webView(at: gestureRecognizer.location(in: navigator.view)) != nil
     }
 
 #if DEBUG
+    /// 2.10.0 R2 (R1 遗留 6, 选区矩阵): selects the first block of running text
+    /// whose first five lines (columns, in vertical text) are all on the page and
+    /// hold at least two rubies (one in vertical text, where a page has fewer), turning pages until one is found (at most 60),
+    /// and returns "<lines>/<rubies>/<characters>/<pages turned>" (never any text
+    /// of the book). The same script as Android's ReaderRealBookSelectionMatrixTest.
+    func selectFiveLinesForUITest() async -> String? {
+        var totals: [String: Int] = [:]
+        var modes = Set<String>()
+        var pages = 0
+        var script = "no-web-view"
+        for turned in 0 ... 60 {
+            for webView in visibleContentWebViews() {
+                guard let found = try? await webView.evaluateJavaScript(Self.fiveLinesSelectionScript) as? String else {
+                    script = "script-failed"
+                    continue
+                }
+                if found.hasPrefix("{") {
+                    let counts = (try? JSONSerialization.jsonObject(with: Data(found.utf8))) as? [String: Any] ?? [:]
+                    return "\(counts["lines"] ?? 0)/\(counts["rubies"] ?? 0)/\(counts["chars"] ?? 0)/\(turned)"
+                }
+                script = "ok"
+                pages += 1
+                for part in found.split(separator: ",") {
+                    let pair = part.split(separator: "=", maxSplits: 1).map(String.init)
+                    guard pair.count == 2 else { continue }
+                    if let number = Int(pair[1]) { totals[pair[0], default: 0] += number } else { modes.insert(pair[1]) }
+                }
+            }
+            // At the end of a chapter the next one may still be loading: ask again a few times.
+            var moved = false
+            if turned < 60 {
+                for _ in 0 ..< 4 {
+                    if await navigator.goForward(options: .none) { moved = true; break }
+                    try? await Task.sleep(for: .milliseconds(1200))
+                }
+            }
+            guard moved else {
+                script += ";stopped-at-\(turned)"
+                break
+            }
+            try? await Task.sleep(for: .milliseconds(700))
+        }
+        let sums = totals.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ",")
+        return "none(\(script);pages=\(pages);\(sums);modes=\(modes.sorted().joined(separator: "|")))"
+    }
+
+    private static let fiveLinesSelectionScript = #"""
+    (() => {
+      const visible = (rect) => rect.width > 0.5 && rect.height > 0.5;
+      const inView = (rect) => rect.left >= 2 && rect.top >= 2 && rect.right <= innerWidth - 2 && rect.bottom <= innerHeight - 2;
+      const blocks = Array.from(document.querySelectorAll('p,div,li,blockquote,dd'));
+      let rubyBlocks = 0, maxLines = 0, tooFew = 0, offPage = 0, fewRubies = 0, offL = 0, offR = 0, offT = 0, offB = 0, onPage = 0;
+      for (const block of blocks) {
+        if (block.querySelector('p,div,li,blockquote,dd')) continue;
+        if (block.closest('h1,h2,h3,h4,h5,h6,rt,rp,a,nav,script,style')) continue;
+        if (!block.querySelector('ruby')) continue;
+        rubyBlocks++;
+        const vertical = (getComputedStyle(block).writingMode || '').startsWith('vertical');
+        const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT, {
+          acceptNode: (node) => node.data.trim() && !node.parentElement?.closest('rt,rp,script,style')
+            ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT
+        });
+        const lines = [];
+        let previous = null;
+        let done = false;
+        while (!done && walker.nextNode()) {
+          const node = walker.currentNode;
+          for (let offset = 0; offset < node.data.length; offset++) {
+            if (/\s/.test(node.data[offset])) continue;
+            const one = document.createRange();
+            one.setStart(node, offset);
+            one.setEnd(node, offset + 1);
+            const rect = Array.from(one.getClientRects()).find(visible);
+            if (!rect) continue;
+            const newLine = !previous || (vertical
+              ? Math.abs(rect.left - previous.left) > previous.width * 0.5 || rect.top < previous.top - previous.height * 2
+              : Math.abs(rect.top - previous.top) > previous.height * 0.5 || rect.left < previous.left - previous.width * 2);
+            if (newLine) {
+              if (lines.length === 5) { done = true; break; }
+              lines.push([]);
+            }
+            lines[lines.length - 1].push({node, offset, rect});
+            previous = rect;
+          }
+        }
+        maxLines = Math.max(maxLines, lines.length);
+        if (lines.length < 5) { tooFew++; continue; }
+        if (!lines.slice(0, 5).every((line) => line.every((c) => inView(c.rect)))) {
+          offPage++;
+          const bad = lines.slice(0, 5).flat().find((c) => !inView(c.rect)).rect;
+          if (bad.left < 2) offL++; else if (bad.right > innerWidth - 2) offR++; else if (bad.top < 2) offT++; else offB++;
+          continue;
+        }
+        onPage++;
+        const first = lines[0][0];
+        const lastLine = lines[4];
+        const last = lastLine[lastLine.length - 1];
+        const range = document.createRange();
+        range.setStart(first.node, first.offset);
+        range.setEnd(last.node, last.offset + 1);
+        const rubies = Array.from(block.querySelectorAll('ruby')).filter((ruby) => range.intersectsNode(ruby)).length;
+        // R6-T3: vertical text carries fewer furigana per five columns on the page; one is enough there.
+        if (rubies < (vertical ? 1 : 2)) { fewRubies++; continue; }
+        const selection = getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        return JSON.stringify({
+          lines: 5, rubies: rubies, chars: lines.slice(0, 5).reduce((sum, line) => sum + line.length, 0)
+        });
+      }
+      return 'blocks=' + blocks.length + ',ruby=' + rubyBlocks + ',maxLines=' + maxLines + ',tooFew=' + tooFew + ',offPage=' + offPage + ',fewRubies=' + fewRubies + ',offL=' + offL + ',offR=' + offR + ',offT=' + offT + ',offB=' + offB + ',onPage=' + onPage + ',vertical=' + document.documentElement.style.writingMode + '/' + getComputedStyle(document.body).writingMode + ',w=' + innerWidth + 'x' + innerHeight;
+    })()
+    """#
+
     /// Waits (at most 20 seconds) until the page on screen is served in the
     /// submitted direction (2.5.0): a real book can come up in its own
     /// direction first and is laid out again by
@@ -1703,7 +1917,9 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
                 "vertical": page["vertical"] as? Bool ?? false,
                 "lines": (page["lines"] as? NSNumber)?.intValue ?? -1,
                 "tiles": kind == "quick" ? markers : (kind == "native" ? selectionTiles : []),
-                "rubies": rubies
+                "rubies": rubies,
+                // How many outlines the tapped sentence was painted as.
+                "rings": (page["rings"] as? NSNumber)?.intValue ?? 0
             ]
             if let target = page["target"] as? [String: Any],
                let first = windowFrame(target["first"]),
@@ -1714,6 +1930,8 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
                     "frame": whole
                 ]
             }
+            result["lineEndCounts"] = page["lineEndCounts"] as? [Int] ?? []
+            result["lineEndSentences"] = (page["lineEndSentences"] as? [Any] ?? []).compactMap { windowFrame($0) }
             if let wide = page["twoKanji"] as? [String: Any],
                let whole = windowFrame(wide["frame"]) {
                 result["twoKanji"] = [
@@ -2155,6 +2373,90 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
         }
       });
 
+      // 2.10.0 (selection across a line break): where a sentence begins in
+      // the last few characters of a line, with a reading among them, and
+      // goes on in the next. The check taps the first of them to see the
+      // sentence painted as one block. Horizontal text; frames only, no text
+      // leaves the page.
+      const lineEndSentences = [];
+      const lineEndCounts = [0, 0, 0, 0, 0];
+      if (!vertical && rubies.length) {
+        const sentenceEnds = '。！？!?」』';
+        const nodes = [];
+        const bases = document.createTreeWalker(
+          document.body || document.documentElement,
+          NodeFilter.SHOW_TEXT,
+          { acceptNode: (node) => isBase(node) && node.data.trim()
+            ? NodeFilter.FILTER_ACCEPT
+            : NodeFilter.FILTER_REJECT }
+        );
+        while (bases.nextNode()) nodes.push(bases.currentNode);
+        const after = (nodeIndex, offset, count) => {
+          let at = nodeIndex;
+          let from = offset;
+          let left = count;
+          while (at < nodes.length) {
+            const data = nodes[at].data;
+            while (from < data.length) {
+              if (data[from].trim()) {
+                if (left === 0) return { node: nodes[at], offset: from };
+                left -= 1;
+              }
+              from += 1;
+            }
+            at += 1;
+            from = 0;
+          }
+          return null;
+        };
+        const midY = (rect) => rect.top + rect.height / 2;
+        for (let n = 0; n < nodes.length && lineEndSentences.length < 6; n += 1) {
+          const data = nodes[n].data;
+          for (let i = 0; i < data.length && lineEndSentences.length < 6; i += 1) {
+            if (!sentenceEnds.includes(data[i])) continue;
+            lineEndCounts[0] += 1;
+            const start = after(n, i + 1, 0);
+            // The sentence's last character: the next full stop.
+            let end = null;
+            for (let count = 1; count < 160 && !end; count += 1) {
+              const next = after(n, i + 1, count);
+              if (!next) break;
+              if ('。！？!?'.includes(next.node.data[next.offset])) end = next;
+            }
+            if (!start || !end) continue;
+            const one = document.createRange();
+            one.setStart(start.node, start.offset);
+            one.setEnd(start.node, start.offset + 1);
+            const first = Array.from(one.getClientRects()).find(visible);
+            if (!first) continue;
+            lineEndCounts[1] += 1;
+            const span = document.createRange();
+            span.setStart(start.node, start.offset);
+            span.setEnd(end.node, end.offset + 1);
+            const rects = Array.from(span.getClientRects()).filter(visible);
+            const head = rects.filter((r) => Math.abs(midY(r) - midY(first)) < first.height * 0.5);
+            const wraps = rects.some((r) => midY(r) > midY(first) + first.height * 0.5);
+            if (!wraps || !head.length) continue;
+            lineEndCounts[2] += 1;
+            const left = Math.min(...head.map((r) => r.left));
+            const right = Math.max(...head.map((r) => r.right));
+            if (right - left > first.height * 4) continue;
+            lineEndCounts[3] += 1;
+            // The next line runs on under the first fragment: one block.
+            const under = rects.some((r) => midY(r) > midY(first) + first.height * 0.5
+              && r.right > left + 1 && r.left < right - 1);
+            if (!under) continue;
+            lineEndCounts[4] += 1;
+            const holdsReading = rubies.some((r) => {
+              const x = r.kanji[0] + r.kanji[2] / 2;
+              const y = r.kanji[1] + r.kanji[3] / 2;
+              return x >= left - 1 && x <= right + 1 && Math.abs(y - midY(first)) < first.height;
+            });
+            if (holdsReading) lineEndSentences.push(box(first));
+          }
+        }
+      }
+
       let target = null;
       const ruby = jerreaderUITestVisibleRuby();
       const rects = ruby ? jerreaderUITestBaseRects(ruby) : [];
@@ -2214,6 +2516,9 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
         rubies,
         target,
         twoKanji,
+        rings: overlay ? overlay.querySelectorAll('svg').length : 0,
+        lineEndSentences,
+        lineEndCounts,
         page
       });
     })()
@@ -2261,6 +2566,7 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
         marker.isAccessibilityElement = true
         marker.accessibilityIdentifier = "translation-card-diagnostic"
         marker.accessibilityLabel = "翻译浮窗测试区域"
+        marker.accessibilityValue = String(Double(window.bounds.inset(by: window.safeAreaInsets).height))
         if marker.superview !== window {
             marker.removeFromSuperview()
             window.addSubview(marker)
@@ -2346,18 +2652,26 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
 #endif
 
     private func isPageTurnTap(_ point: CGPoint) -> Bool {
-        guard isPaginated else { return false }
-        let width = max(navigator.view.bounds.width, 1)
-        let edge = max(84, width * 0.22)
-        return point.x <= edge || point.x >= width - edge
+        isPaginated && ReaderEdgeMode.read().includes(x: point.x, width: navigator.view.bounds.width)
     }
 
-    private var suppressesTapPageTurns: Bool {
-        ReaderTapInteractionPolicy.suppressesPageTurn(
-            quickSentenceTranslationEnabled: isQuickSentenceTranslationEnabled,
-            disablesTapPageTurnsDuringQuickTranslation:
-                disablesTapPageTurnsDuringQuickTranslation
-        )
+    private static func blankAtEdge(_ point: CGPoint) -> String {
+        """
+        (() => {
+          const x = \(point.x), y = \(point.y);
+          const el = document.elementFromPoint(x,y);
+          if (!el || el.closest('a,button,img,svg,video,canvas,ruby,input')) return false;
+          const caret = document.caretRangeFromPoint(x,y);
+          if (!caret) return false;
+          const node = caret.startContainer;
+          if (node.nodeType !== 3) return !el.textContent.trim();
+          const range = document.createRange();
+          range.setStart(node, Math.max(0, caret.startOffset - 1));
+          range.setEnd(node, Math.min(node.length, caret.startOffset + 1));
+          return !Array.from(range.getClientRects()).some(r =>
+            x >= r.left-6 && x <= r.right+6 && y >= r.top-6 && y <= r.bottom+6);
+        })()
+        """
     }
 
     private func quickSentencePayload(
@@ -2450,8 +2764,13 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
             to: navigator.view
         )
         let windowFrame = navigator.view.convert(navigatorFrame, to: nil)
+        // Keep the tapped glyph inside the exclusion band even if the caret resolved
+        // to the neighbouring column or to a small ruby annotation.
+        let focus = rendersVerticalText
+            ? probeRect.union(CGRect(x: localPoint.x - 9, y: localPoint.y - 1, width: 18, height: 2))
+            : probeRect
         let focusNavigatorFrame = EPUBSelectionBridge.convertViewportRect(
-            probeRect,
+            focus,
             from: webView,
             to: navigator.view
         )
@@ -2855,9 +3174,32 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
     private func scheduleVerticalPageAlignment(in scrollView: UIScrollView) {
         guard let observation = verticalOffsetObservations.object(forKey: scrollView) else { return }
         observation.pageAlignmentTask?.cancel()
-        guard usesVerticalPageSnapping else { observation.wasUserPaging = false; return }
-        if scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating {
+        guard usesVerticalPageSnapping else {
+            observation.tapAnchor = nil
+            observation.wasUserPaging = false
+            return
+        }
+        if scrollView.isDragging || scrollView.panGestureRecognizer.state == .began ||
+            scrollView.panGestureRecognizer.state == .changed {
+            observation.tapAnchor = nil
             observation.wasUserPaging = true
+        }
+        if let anchor = observation.tapAnchor {
+            let delta = abs(scrollView.contentOffset.x - anchor.x)
+            if ProcessInfo.processInfo.systemUptime <= anchor.until, anchor.size == scrollView.contentSize,
+               anchor.viewport == scrollView.bounds.size,
+               ReaderTapInteractionPolicy.preservesVerticalTap(
+                   from: anchor.x, to: scrollView.contentOffset.x, width: anchor.viewport.width,
+                   maximum: anchor.size.width - anchor.viewport.width,
+                   rtl: navigator.settings.readingProgression == .rtl
+               ) {
+                if delta > 0.5 {
+                    scrollView.setContentOffset(CGPoint(x: anchor.x, y: scrollView.contentOffset.y), animated: false)
+                }
+                // Do not run the locator floor operation on a tap or its KVO echo.
+                return
+            }
+            observation.tapAnchor = nil
         }
         observation.pageAlignmentTask = Task { @MainActor [weak self, weak scrollView] in
             do { try await Task.sleep(for: .milliseconds(180)) } catch { return }

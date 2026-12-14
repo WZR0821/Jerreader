@@ -985,7 +985,15 @@ final class ComicPageView: UIScrollView, UIScrollViewDelegate {
     }
 
     @objc private func handleBoxPan(_ gesture: UIPanGestureRecognizer) {
-        dragBox(gesture.state, at: gesture.location(in: imageView))
+        // UIPan starts after its movement threshold. Recover the touch-down
+        // position in the same image coordinates as the end of the drag.
+        var point = gesture.location(in: imageView)
+        if gesture.state == .began {
+            let shift = gesture.translation(in: imageView)
+            point.x -= shift.x
+            point.y -= shift.y
+        }
+        dragBox(gesture.state, at: point)
         if gesture.state == .ended || gesture.state == .cancelled || gesture.state == .failed {
             isBoxModeArmed = false
         }
@@ -1060,7 +1068,11 @@ final class ComicPageView: UIScrollView, UIScrollViewDelegate {
             restorePan()
             onBoxDragActive?(false)
             defer { dragStart = nil }
-            guard let box = overlay.selection, box.width * size.width >= 12, box.height * size.height >= 12 else {
+            guard let start = dragStart else { return }
+            let end = unit(point)
+            let box = CGRect(x: min(start.x, end.x), y: min(start.y, end.y),
+                             width: abs(end.x - start.x), height: abs(end.y - start.y))
+            guard box.width * size.width * zoomScale >= 12, box.height * size.height * zoomScale >= 12 else {
                 overlay.selection = nil
                 return
             }
@@ -1160,12 +1172,21 @@ final class ComicPageViewController: UIViewController {
 
 @MainActor
 final class ComicReaderViewController: UIViewController, PublicationReaderController,
-    UIPageViewControllerDataSource, UIPageViewControllerDelegate
+    UIPageViewControllerDataSource, UIPageViewControllerDelegate, ReaderWindowTapGated
 {
     var onLocationChange: ((Locator) -> Void)?
     var onSelectedText: ((ReaderSelectionPayload) -> Void)?
     var onSelectionFrameChange: ((CGRect?) -> Void)?
     var onContentTap: (() -> Void)?
+    /// 2.10.0 SPEC 2.4: whether a window (the translation card) is on screen.
+    /// A tap that reaches a page is outside it, since the window is a SwiftUI
+    /// layer over the pages.
+    var isWindowOpen: (() -> Bool)?
+    /// 窗口打开时点别处; nil reads as 只关闭.
+    var windowOutsideTapSetting: (() -> ReaderTapArbitration.OutsideTapSetting)?
+    /// Milliseconds since the window closed, nil when it never has.
+    var millisecondsSinceWindowClosed: (() -> Double?)?
+    var onOutsideTapClose: (() -> Void)?
     var onReaderError: ((String) -> Void)?
     var onReaderActivityChange: ((String?) -> Void)?
     var onPaginationModeChange: ((Bool) -> Void)?
@@ -1179,15 +1200,23 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
     let bookID: UUID
     /// The book's language, which the page is read with before there is any
     /// text (furigana, vertical columns); Japanese when it has no tag.
-    let language: MangaTextLanguage
+    private(set) var language: MangaTextLanguage
     /// The book's language tag; nil when it has none, and then each reading
     /// goes by the language it points to (`MangaTextLanguage.resolved`).
-    private let bookLanguageTag: String?
+    private var bookLanguageTag: String?
     private let publication: Publication
     private let source: any ComicPageSource
     private let isPDF: Bool
-    private let detectedDirection: ComicReadingDirection
-    private let textReader: MangaPageTextReader
+    /// What the file says about the page direction (a stored layout, a
+    /// declared right-to-left progression, a detected strip); nil when only
+    /// the book's language decides.
+    private let explicitDirection: ComicReadingDirection?
+    private var detectedDirection: ComicReadingDirection
+    private var textReader: MangaPageTextReader
+    /// The page reader of another language a card was read again with
+    /// (2.9.0), kept so choosing back and forth does not analyse the page
+    /// again; cleared when the book's own language changes.
+    private var rereaders: [MangaTextLanguage: MangaPageTextReader] = [:]
     private let stateStore: ComicBookStateStore
     /// The reader's 改字, 这不是字 and direction, each saved before the page
     /// acts on it (2.2.2).
@@ -1196,6 +1225,10 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
     /// page's reading is corrected once it is.
     private var correctionBlocks: [ComicStateEditor.Action: MangaReadBlock] = [:]
     private let pageController: UIPageViewController
+    private let instantTurn: Bool
+    private var pageSwipes: [UISwipeGestureRecognizer] = []
+    private var warmPages: Task<Void, Never>?
+    private var discardFolds = false
     /// 竖向条漫 (2.6.0): the pages as one strip scrolled up and down, in
     /// place of the page controller.
     private var strip: ComicWebtoonStripView?
@@ -1214,6 +1247,7 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
     private var scanTask: Task<Void, Never>?
     private var noticeTask: Task<Void, Never>?
     private var flashTask: Task<Void, Never>?
+    private static let boxHint = "拖出一个框，只框住要翻的字。"
     private var activeNotice: String?
     /// The block whose translation is on the card.
     private(set) var presented: (page: Int, block: MangaReadBlock)?
@@ -1224,6 +1258,7 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
     /// Where taps during a running animated turn have taken the reader; it
     /// is shown when that turn lands.
     private var queuedTurn: Int?
+    private var curlDestination: Int?
     /// Until when an animated turn counts as running. The page controller
     /// reports its end; this bounds the wait should it never do so.
     private var turnAnimationDeadline: Date?
@@ -1257,6 +1292,10 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
     /// The service and language the reader's settings name now: a page's
     /// translations are shown (tiles, card) only while they still match.
     var pageTranslationIdentity: (() -> ComicPageTranslationIdentity?)?
+    /// A block of a page came back translated (2.10.0): the page, the block's
+    /// text and region (0 to 1 of the page), its translation, and the service.
+    /// The reader keeps it as a read sentence.
+    var onPageSentenceTranslated: ((_ page: Int, _ sourceText: String, _ regionJSON: String?, _ translated: String, _ providerIdentifier: String, _ sourceLanguage: LanguageCode) -> Void)?
     /// A page as read for 整页翻译 and what it has been translated into.
     fileprivate final class PageTranslationRecord {
         var scan: ComicPageScanRecord
@@ -1350,27 +1389,26 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
             source = ComicPublicationImageSource(publication: publication)
         }
         let declared: ComicReadingDirection? = publication.metadata.readingProgression == .rtl ? .rightToLeft : nil
-        self.detectedDirection = detectedDirection ?? declared
-            ?? .fallback(language: bookLanguage ?? publication.metadata.languages.first)
+        explicitDirection = detectedDirection ?? declared
+        self.detectedDirection = ComicReadingDirection.opening(
+            explicit: explicitDirection,
+            language: bookLanguage ?? publication.metadata.languages.first
+        )
         direction = stateStore.state(for: bookID).directionOverride ?? self.detectedDirection
-#if DEBUG
-        // The 整页翻译 UI test (2.5.0) reads its drawn page with a scripted
-        // recognizer, so what each balloon says does not depend on the
-        // simulator's Live Text.
-        textReader = ComicPageTranslationUITest.isActive
-            ? MangaPageTextReader(bookLanguage: languageTag, recognizer: ComicPageTranslationUITest.Recognizer())
-            : MangaPageTextReader(bookLanguage: languageTag)
-#else
-        textReader = MangaPageTextReader(bookLanguage: languageTag)
-#endif
+        textReader = Self.makePageTextReader(bookLanguage: languageTag)
         // 2.5.0: the page is white paper whatever the app's theme, so a
         // comic's selection is worked out on the light theme, in the reader's
         // own selection colour when one is set (Android uses the same rule).
         palette = ComicSelectionColors.palette(customSelectionColorHex: customSelectionColorHex)
+        let effect = UserDefaults.standard.object(forKey: "reader.turnEffect") as? Int ?? 1
+        instantTurn = effect == 0 || UIAccessibility.isReduceMotionEnabled
+        let curls = effect == 2
+            && !UIAccessibility.isReduceMotionEnabled && !ProcessInfo.processInfo.isLowPowerModeEnabled
+            && ProcessInfo.processInfo.physicalMemory >= 3_000_000_000 && source.pageCount > 1
         pageController = UIPageViewController(
-            transitionStyle: .scroll,
+            transitionStyle: curls ? .pageCurl : .scroll,
             navigationOrientation: .horizontal,
-            options: [.interPageSpacing: 12]
+            options: curls ? [.spineLocation: UIPageViewController.SpineLocation.min.rawValue] : [.interPageSpacing: 12]
         )
         currentIndex = 0
         super.init(nibName: nil, bundle: nil)
@@ -1424,12 +1462,36 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         pageController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(pageController.view)
         pageController.didMove(toParent: self)
+        if instantTurn && pageSwipes.isEmpty {
+            for edge in [UISwipeGestureRecognizer.Direction.left, .right] {
+                let gesture = UISwipeGestureRecognizer(target: self, action: #selector(instantSwipe(_:)))
+                gesture.direction = edge
+                pageController.view.addGestureRecognizer(gesture)
+                pageSwipes.append(gesture)
+            }
+        }
         pageController.setViewControllers([makePage(currentIndex)], direction: .forward, animated: false)
+        setPageTurning(enabled: true)
+    }
+
+    @objc private func instantSwipe(_ gesture: UISwipeGestureRecognizer) {
+        guard gesture.state == .ended, strip == nil else { return }
+        turn(by: (gesture.direction == .right) == (direction == .rightToLeft) ? 1 : -1)
+    }
+
+    override func didReceiveMemoryWarning() {
+        super.didReceiveMemoryWarning()
+        warmPages?.cancel()
+        discardFolds = true
+        images = images.filter { $0.key == currentIndex }
+        imageOrder.removeAll { $0 != currentIndex }
     }
 
     private func removePageController() {
+        warmPages?.cancel()
         guard pageController.parent != nil else { return }
         queuedTurn = nil
+        curlDestination = nil
         turnAnimationDeadline = nil
         pageController.willMove(toParent: nil)
         pageController.view.removeFromSuperview()
@@ -1579,6 +1641,7 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        warmPages?.cancel()
         cancelRead()
         scanTask?.cancel()
         closePageTranslation()
@@ -1610,6 +1673,8 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         }
         pageView.onBoxDragActive = { [weak self, weak pageView] active in
             guard let self else { return }
+            // Dismiss only the drag instruction, including a tap to cancel it.
+            self.hideActivity(Self.boxHint)
             if active {
                 self.flashTask?.cancel()
             } else {
@@ -1673,9 +1738,15 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
             strip.isScrollEnabled = enabled
             return
         }
-        for case let scrollView as UIScrollView in pageController.view.subviews {
-            scrollView.isScrollEnabled = enabled
+        if pageController.transitionStyle == .pageCurl {
+            for gesture in pageController.gestureRecognizers {
+                gesture.isEnabled = enabled && !(gesture is UITapGestureRecognizer)
+            }
         }
+        for case let scrollView as UIScrollView in pageController.view.subviews {
+            scrollView.isScrollEnabled = enabled && !instantTurn
+        }
+        for swipe in pageSwipes { swipe.isEnabled = enabled }
     }
 
     func pageViewController(
@@ -1703,7 +1774,7 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         previousViewControllers: [UIViewController],
         transitionCompleted completed: Bool
     ) {
-        guard completed, let page = currentPage, page.index != currentIndex else { return }
+        guard finished, completed, let page = currentPage, page.index != currentIndex else { return }
         for case let previous as ComicPageViewController in previousViewControllers {
             previous.pageView.resetZoom()
         }
@@ -1726,8 +1797,28 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         case (true, .leftToRight), (false, .rightToLeft): navigation = .forward
         default: navigation = .reverse
         }
+        let wantsCurl = pageController.transitionStyle == .pageCurl
+        let animate = animated && !instantTurn && !UIAccessibility.isReduceMotionEnabled &&
+            (!wantsCurl || (!discardFolds && images[index] != nil && view.window != nil &&
+                UIApplication.shared.applicationState == .active && !ProcessInfo.processInfo.isLowPowerModeEnabled))
+        if animate, wantsCurl {
+            curlDestination = index
+            turnAnimationDeadline = Date().addingTimeInterval(1)
+            pageController.setViewControllers([makePage(index)], direction: navigation, animated: true) { [weak self] finished in
+                MainActor.assumeIsolated {
+                    guard let self, self.curlDestination == index else { return }
+                    self.curlDestination = nil
+                    if finished, self.currentPage?.index == index, self.currentIndex != index {
+                        self.currentIndex = index
+                        self.pageDidChange()
+                    }
+                    self.turnDidLand()
+                }
+            }
+            return
+        }
         currentIndex = index
-        if animated {
+        if animate {
             turnAnimationDeadline = Date().addingTimeInterval(1)
             pageController.setViewControllers([makePage(index)], direction: navigation, animated: true) { [weak self] _ in
                 MainActor.assumeIsolated {
@@ -1736,6 +1827,7 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
             }
         } else {
             queuedTurn = nil
+            curlDestination = nil
             turnAnimationDeadline = nil
             pageController.setViewControllers([makePage(index)], direction: navigation, animated: false)
         }
@@ -1763,9 +1855,10 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
             strip.scroll(toPage: target, animated: true)
             return
         }
-        let target = min(max((queuedTurn ?? currentIndex) + delta, 0), pageCount - 1)
+        let destination = curlDestination ?? currentIndex
+        let target = min(max((queuedTurn ?? destination) + delta, 0), pageCount - 1)
         if isTurnAnimating {
-            queuedTurn = target == currentIndex ? nil : target
+            queuedTurn = target == destination ? nil : target
             return
         }
         queuedTurn = nil
@@ -1795,6 +1888,19 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
     /// A tap pauses this (2.2.3 §4) and starts it again at once when its
     /// own read is done; what was read before is kept, so nothing is read twice.
     private func pageDidSettle(after delay: Int = 450) {
+        warmPages?.cancel()
+        if strip == nil, pageController.transitionStyle == .pageCurl, !discardFolds {
+            let origin = currentIndex
+            let neighbors = [origin + 1, origin - 1].filter { (0..<pageCount).contains($0) }
+            images = images.filter { abs($0.key - origin) <= 1 }
+            imageOrder.removeAll { abs($0 - origin) > 1 }
+            warmPages = Task(priority: .utility) { [weak self] in
+                for index in neighbors {
+                    guard !Task.isCancelled, let self, self.currentIndex == origin, self.view.window != nil else { return }
+                    _ = await self.pageImage(index)
+                }
+            }
+        }
         scanTask?.cancel()
         let index = currentIndex
         scanTask = Task { [weak self] in
@@ -1869,8 +1975,8 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
     private func tapZone(at pointInPage: CGPoint) -> TapZone {
         if strip != nil { return .middle }
         let width = max(view.bounds.width, 1)
-        let edge = max(44, width * 0.12)
-        return pointInPage.x <= edge ? .left : pointInPage.x >= width - edge ? .right : .middle
+        guard ReaderEdgeMode.read().includes(x: pointInPage.x, width: width, comic: true) else { return .middle }
+        return pointInPage.x < width / 2 ? .left : .right
     }
 
     /// Adds blocks (read ones, or balloons found by geometry) to what an edge
@@ -1891,7 +1997,43 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         return bounds.contains { $0.contains(unitPoint) && !state.isNotText(page: page, bounds: $0) }
     }
 
+    /// What `ReaderTapArbitration` says of a tap while a window is open or
+    /// just closed. Only `closeWindow` and `none` are acted on here; the
+    /// ordinary taps (balloon read, page turn, bars) keep to `handleTap`.
+    private func windowTapAction(at pointInPage: CGPoint) -> ReaderTapArbitration.Action {
+        var input = ReaderTapArbitration.Input()
+        input.windowOpen = isWindowOpen?() == true
+        input.inWindow = false
+        input.outsideTapSetting = windowOutsideTapSetting?() ?? .closeOnly
+        input.readingMode = .paged
+        input.pageDirection = direction == .rightToLeft ? .rightToLeft : .leftToRight
+        input.surface = .comic
+        input.x = Double(pointInPage.x)
+        input.startX = Double(pointInPage.x)
+        input.viewWidth = Double(max(view.bounds.width, 1))
+        input.hit = .word
+        input.msSinceWindowClosed = millisecondsSinceWindowClosed?()
+        // A comic tap always reads the balloon under it; no quick translation.
+        input.tapTranslate = false
+        return ReaderTapArbitration.decide(input)
+    }
+
     private func handleTap(page: Int, unitPoint: CGPoint?, pointInPage: CGPoint) {
+        // 2.10.0: a window is open (or just closed): the tap goes through the
+        // shared arbitration. Away from the window it only closes it, and the
+        // same touch neither reads a balloon, turns the page nor toggles the
+        // bars.
+        if isWindowOpen?() == true || millisecondsSinceWindowClosed?() != nil {
+            switch windowTapAction(at: pointInPage) {
+            case .closeWindow:
+                onOutsideTapClose?()
+                return
+            case .none:
+                return
+            default:
+                break
+            }
+        }
         // A tap puts a text selection away first (2.2.3 §7).
         if let pageView = pageView(for: page), pageView.textSelection != nil {
             pageView.clearTextSelection()
@@ -1905,7 +2047,7 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         // An edge tap turns the page at once, without locating or reading,
         // unless it is on a block this page already knows. Zoomed in, the
         // edges do not turn pages, so every tap is read as in the middle.
-        if zone != .middle, pageView(for: page)?.isZoomedIn != true,
+        if ReaderEdgeMode.read() == .full, zone != .middle, pageView(for: page)?.isZoomedIn != true,
            !isOnKnownBlock(page: page, unitPoint: unitPoint)
         {
             turnOrToggle(zone, page: page)
@@ -1975,9 +2117,11 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
                 self.locatedForRead = (page, located)
                 self.pageView(for: page)?.overlay.preview = ComicSelectionShape(block: located)
             }
-            let outcome = await self.textReader.read(page: page, in: unitRect)
-            self.pageView(for: page)?.overlay.selection = nil
             guard !Task.isCancelled, self.isCurrent(request) else { return }
+            let image = await self.pageImage(page)?.cgImage
+            let outcome = await self.textReader.read(page: page, in: unitRect, original: image)
+            guard !Task.isCancelled, self.isCurrent(request) else { return }
+            self.pageView(for: page)?.overlay.selection = nil
             self.finishRead(request)
             self.handle(outcome, page: page, zone: .middle, manual: true)
             self.logStage(request, "box shown", since: touched)
@@ -2110,7 +2254,7 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
             pageView.isBoxModeArmed = true
         }
         setPageTurning(enabled: false)
-        showNotice("拖出一个框，只框住要翻的字。", forMilliseconds: 6_000)
+        showNotice(Self.boxHint, forMilliseconds: 6_000)
     }
 
     /// 手输 (2.2.3 §4): the read under way stops; the block it had located,
@@ -2423,12 +2567,150 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         )
     }
 
-    /// For a book without a language tag, the language the reading on the
-    /// card was judged in, which its translation goes from; nil for a tagged
-    /// book, whose translations pick their source language as before.
+    /// The language the reading on the card was judged in, which its
+    /// translation goes from: for a book without a language tag, and
+    /// (2.9.0) for a block judged another CJK language than the book's, a
+    /// Chinese balloon in a Japanese book. Nil for any other block of a
+    /// tagged book, whose translations pick their source language as before.
     var presentedResolvedLanguage: MangaTextLanguage? {
-        guard bookLanguageTag == nil else { return nil }
-        return presented?.block.language
+        guard let block = presented?.block else { return nil }
+        guard bookLanguageTag == nil || block.languageJudgement == .script else { return nil }
+        return block.resolvedLanguage
+    }
+
+    /// How the language of the card's block was decided (2.9.0); `.book`
+    /// with no card.
+    var presentedLanguageJudgement: MangaLanguageJudgement {
+        presented?.block.languageJudgement ?? .book
+    }
+
+    /// The page reader for a language tag. `judgesEachBlock` off reads every
+    /// block in that language (a language chosen on the card, 2.9.0).
+    private static func makePageTextReader(bookLanguage: String?, judgesEachBlock: Bool = true) -> MangaPageTextReader {
+#if DEBUG
+        // The 整页翻译 UI test (2.5.0) reads its drawn page with a scripted
+        // recognizer, so what each balloon says does not depend on the
+        // simulator's Live Text.
+        if ComicPageTranslationUITest.isActive {
+            return MangaPageTextReader(
+                bookLanguage: bookLanguage,
+                judgesEachBlock: judgesEachBlock,
+                recognizer: ComicPageTranslationUITest.Recognizer()
+            )
+        }
+#endif
+        return MangaPageTextReader(bookLanguage: bookLanguage, judgesEachBlock: judgesEachBlock)
+    }
+
+    /// The language the card's block was read in, as the translation
+    /// language it goes from (2.9.0: the card's 自动 label, and what later
+    /// shows 已是中文). Nil with no card.
+    var presentedRecognizedLanguage: LanguageCode? {
+        presented?.block.language.translationLanguage
+    }
+
+    /// 本书都用这个源语言 (2.9.0): the book's language changes to `tag`, and
+    /// the pages are read in it from the next tap on. What was read before
+    /// stays as it was on the page.
+    func setBookLanguage(_ tag: String?) {
+        let cleaned = tag.flatMap { $0.isEmpty ? nil : $0 }
+        guard cleaned != bookLanguageTag else { return }
+        bookLanguageTag = cleaned
+        // What setDirection compares a choice with is what the book opens
+        // as by itself from now on.
+        detectedDirection = ComicReadingDirection.opening(
+            explicit: explicitDirection,
+            language: cleaned ?? publication.metadata.languages.first
+        )
+        language = MangaTextLanguage(bookLanguage: cleaned)
+        textReader = Self.makePageTextReader(bookLanguage: cleaned)
+        rereaders = [:]
+    }
+
+    /// A comic with no direction of its own turns its pages by the book's
+    /// language; the direction it has now is stored as the reader's choice
+    /// before the language changes, so the pages keep turning the same way
+    /// (also the next time the book opens).
+    /// - Returns: false when the choice could not be stored; the language
+    ///   then stays as it is (the card says why).
+    func keepDirectionBeforeLanguageChange() -> Bool {
+        let stored = stateStore.state(for: bookID).directionOverride
+        guard let keep = ComicReadingDirection.overrideToKeep(
+            explicit: explicitDirection,
+            storedOverride: stored,
+            current: direction
+        ) else { return true }
+        return stateEditor.setDirectionOverride(keep).isSaved
+    }
+
+    /// What reading the card's block again in another language came to.
+    enum CardReread {
+        /// The block read again; the card translates this.
+        case read(ReaderSelectionPayload)
+        /// The reading stays as it is: typed text, or one the reader
+        /// corrected, which no recognition replaces.
+        case kept
+        /// The page holds no believable reading in that language.
+        case nothingFound
+    }
+
+    /// The card's block read again in `language` (2.9.0 §3: the source
+    /// language chosen in the card's 原文 section); nil reads it as the book
+    /// does. The page is the same, the recognition follows the language
+    /// (furigana, vertical columns, the recognizer's locale). The card moves
+    /// to what is read; nothing is saved for the block.
+    func rereadPresentedBlock(as language: MangaTextLanguage?) async -> CardReread {
+        guard let current = presented else { return .kept }
+        let page = current.page
+        let old = current.block
+        // The reader's own correction of the block is what it says.
+        if stateStore.state(for: bookID).correction(page: page, bounds: old.bounds, recognized: old.text) != nil {
+            return .kept
+        }
+        guard let image = await pageImage(page)?.cgImage else { return .nothingFound }
+        let reader: MangaPageTextReader
+        // A language chosen on the card is read as chosen, even the book's
+        // own: the book's reader may judge a block another language (2.9.0),
+        // which the choice is there to overrule.
+        if let language {
+            if let known = rereaders[language] {
+                reader = known
+            } else {
+                reader = Self.makePageTextReader(bookLanguage: Self.languageTag(for: language), judgesEachBlock: false)
+                rereaders[language] = reader
+            }
+        } else {
+            reader = textReader
+        }
+        let isPrepared = await reader.isPrepared(page: page)
+        if !isPrepared {
+            await reader.prepare(page: page, image: image)
+        }
+        let outcome = await reader.read(page: page, in: old.bounds, original: image)
+        guard let now = presented, now.page == page, now.block == old else { return .kept }
+        guard case let .found(found) = outcome,
+              !found.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { return .nothingFound }
+        presented = (page, found)
+        if let pageView = pageView(for: page) {
+            pageView.overlay.highlight = highlightShape(for: found, page: page)
+        }
+        onSelectionFrameChange?(frameInWindow(for: found, page: page))
+        let rightToLeft = readsBlocksRightToLeft
+        let bookState = stateStore.state(for: bookID)
+        let context = await textReader.context(page: page, for: found, rightToLeft: rightToLeft) { bounds in
+            bookState.isNotText(page: page, bounds: bounds)
+        }
+        guard let after = presented, after.page == page, after.block == found else { return .kept }
+        return .read(payload(for: found, page: page, context: context))
+    }
+
+    private static func languageTag(for language: MangaTextLanguage) -> String {
+        switch language {
+        case .japanese: return "ja"
+        case .english: return "en"
+        case .chinese: return "zh-Hans"
+        }
     }
 
     /// The language a reading (or the reader's correction of one) goes by.
@@ -3423,6 +3705,12 @@ extension ComicReaderViewController {
             record.answeredBy = result.providerIdentifier
             let bookID = self.bookID
             let source = result.providerIdentifier
+            for (blockKey, text) in finished {
+                guard let item = batch.items.first(where: { $0.key == blockKey }) else { continue }
+                onPageSentenceTranslated?(
+                    page, item.text, LearningRegion(item.bounds).jsonString, text, source, batch.source
+                )
+            }
             Task.detached(priority: .utility) {
                 ComicPageTranslationStore.shared.save(finished, source: source, for: key, bookID: bookID)
             }

@@ -14,8 +14,36 @@ import java.text.Normalizer
 
 class TranslationCacheRepository(
     private val dao: TranslationCacheDao,
+    /** 翻译缓存上限 (2.10.0): the most rows kept, 0 = no limit; read at each trim. */
+    private val maxEntries: () -> Int = { 0 },
     private val now: () -> Long = System::currentTimeMillis
 ) {
+    private var writes = 0
+
+    suspend fun entryCount(): Int = dao.count()
+
+    /**
+     * Removes the rows used longest ago until the cache is at 90% of [limit] (so the next writes do not trim again at once).
+     * A [limit] of 0 or less keeps everything. Returns how many rows went.
+     */
+    suspend fun trimToLimit(limit: Int = maxEntries()): Int {
+        if (limit <= 0) return 0
+        val total = dao.count()
+        if (total <= limit) return 0
+        var remaining = total - (limit * 9 / 10)
+        var removed = 0
+        while (remaining > 0) {
+            val keys = dao.oldestKeys(minOf(remaining, 400))
+            if (keys.isEmpty()) break
+            removed += dao.deleteKeys(keys)
+            remaining -= keys.size
+        }
+        return removed
+    }
+
+    /** 清空翻译缓存 (the 讲解 rows too: they live in the same table). */
+    suspend fun clear(): Int = dao.clear()
+
     suspend fun find(request: TranslationRequest, serviceNamespace: String): TranslationResult? {
         val key = key(request, serviceNamespace)
         val record = dao.cache(key) ?: return null
@@ -39,6 +67,7 @@ class TranslationCacheRepository(
         result: TranslationResult
     ) {
         val timestamp = now()
+        if (++writes % TRIM_EVERY == 0) runCatching { trimToLimit() }
         dao.upsert(
             TranslationCacheEntity(
                 cacheKey = key(request, serviceNamespace),
@@ -145,4 +174,6 @@ class TranslationCacheRepository(
     private fun sha256(value: String): String = MessageDigest.getInstance("SHA-256")
         .digest(value.encodeToByteArray())
         .joinToString("") { byte -> "%02x".format(byte) }
+
+    private companion object { const val TRIM_EVERY = 100 }
 }

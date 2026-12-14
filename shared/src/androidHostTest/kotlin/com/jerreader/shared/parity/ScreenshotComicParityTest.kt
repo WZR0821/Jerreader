@@ -243,7 +243,9 @@ class ScreenshotComicParityTest {
         out.put("nearIdentical", JSONArray(root.getJSONArray("nearIdentical").objects().map { case ->
             ScreenshotComicRules.nearIdentical(sig(case.getString("a")), sig(case.getString("b")))
         }))
-        out.put("batch", JSONArray(root.getJSONArray("batch").objects().map { case ->
+        fun batchResult(label: String, case: JSONObject): JSONObject {
+            // `"mode": "photo"` (拍照导入, 2.10.0): the photo rules; no known bands, no webtoon.
+            val photo = case.optString("mode") == "photo"
             val names = case.getJSONArray("pictures").strings()
             val existing = (case.optJSONArray("existing") ?: JSONArray()).objects().map {
                 val s = sig(it.getString("picture"))
@@ -255,19 +257,23 @@ class ScreenshotComicParityTest {
                     ScreenshotSizeBands(v[0], v[1], ScreenshotBands(v[2], v[3]))
                 }
             }
-            val batch = ScreenshotComicRules.analyzeBatch(names.map { sig(it) }, existing, known)
+            val batch = if (photo) {
+                ScreenshotComicRules.analyzePhotoBatch(names.map { sig(it) }, existing)
+            } else {
+                ScreenshotComicRules.analyzeBatch(names.map { sig(it) }, existing, known)
+            }
             for ((i, item) in batch.items.withIndex()) {
                 val s = sig(names[i])
                 val b = item.box
                 checks.expect(!b.isEmpty && b.x0 >= 0 && b.y0 >= 0 && b.x1 <= s.width && b.y1 <= s.height) {
-                    "batch ${case.getString("name")} #$i: box $b outside the picture"
+                    "$label ${case.getString("name")} #$i: box $b outside the picture"
                 }
                 val u = item.unifiedBox
                 checks.expect(u.x0 <= b.x0 && u.y0 <= b.y0 && u.x1 >= b.x1 && u.y1 >= b.y1) {
-                    "batch ${case.getString("name")} #$i: unified $u does not hold $b"
+                    "$label ${case.getString("name")} #$i: unified $u does not hold $b"
                 }
             }
-            JSONObject()
+            return JSONObject()
                 .put("items", JSONArray(batch.items.map {
                     JSONObject()
                         .put("blank", it.blank.raw)
@@ -280,6 +286,16 @@ class ScreenshotComicParityTest {
                 }))
                 .put("suggestWebtoon", batch.suggestWebtoon)
                 .put("bands", JSONArray(batch.bands.map { JSONArray(listOf(it.width, it.height, it.bands.top, it.bands.bottom)) }))
+        }
+        out.put("batch", JSONArray(root.getJSONArray("batch").objects().map { batchResult("batch", it) }))
+        // 拍照导入 (2.10.0): the same results under the photo rules; absent in a fixture from before.
+        out.put("photoBatch", JSONArray((root.optJSONArray("photoBatch") ?: JSONArray()).objects().map { case ->
+            checks.expect(case.optString("mode") == "photo") { "photoBatch ${case.optString("name")}: mode is not photo" }
+            val result = batchResult("photoBatch", case)
+            checks.expect(!result.getBoolean("suggestWebtoon") && result.getJSONArray("bands").length() == 0) {
+                "photoBatch ${case.optString("name")}: photo rules must not suggest a webtoon or find bands"
+            }
+            result
         }))
         out.put("overlap", JSONArray(root.getJSONArray("overlap").objects().map { case ->
             val boxA = box(case.getJSONArray("boxA"))
@@ -414,7 +430,7 @@ class ScreenshotComicParityTest {
     companion object {
         val SECTIONS = listOf(
             "sort", "filenameTime", "naturalCompare", "signature", "blank", "solidCrop", "stableBands", "fingerprint",
-            "compare", "nearIdentical", "batch", "overlap", "slice", "webtoon", "suggest", "defaultWebtoon"
+            "compare", "nearIdentical", "batch", "photoBatch", "overlap", "slice", "webtoon", "suggest", "defaultWebtoon"
         )
     }
 }

@@ -1,0 +1,1750 @@
+{
+ "about": "2.10.0 R3 原文点词、译文同步高亮 (SPEC 4). Four groups, all pure functions: `prompt` (the request text), `parse` (the model's reply), `noRequest` (taps that send nothing), `fallback` (no AI: dictionary glosses searched in the translation); plus `tapSequences` for the 250 ms rule and the per-card cache. Both ends run every case: iOS in host-test parity-fixtures, Android in ParityFixturesTest. All offsets are UTF-16 code units, start inclusive, end exclusive. Sentences are the author's own.",
+ "rules": {
+  "prompt": [
+   "system = the one sentence in `prompt.system`, byte for byte, nothing else (no example, no format note).",
+   "user = \"译文：\" + translation + \"\\n原文：\" + source with 【 inserted at the tapped range's start and 】 at its end. Two lines, the translation first, no other text. For the several taps on one card everything before the 【 is identical.",
+   "Text already containing 【 or 】 is sent unchanged (no escaping). The tapped range is the unit from tap_word_units, or the user's long-press selection (菜单“对照”).",
+   "Request parameters (not part of the strings): plain text, no JSON mode, max 32 output tokens, temperature 0, reasoning off or the model's non-reasoning mode; usage is recorded under feature `translate`."
+  ],
+  "parse": [
+   "t = reply with leading and trailing white space removed. t == \"无\" or \"无。\" -> no correspondence, even if the translation itself contains 无.",
+   "Otherwise split t on the ASCII | only (the full-width ｜ is not a separator), trim each piece, drop empty pieces; no pieces -> no correspondence.",
+   "Each piece must occur in the translation exactly (case sensitive, no normalisation, no quote stripping). Pieces are placed in the order given: the first occurrence at or after the end of the previous piece; if there is none, the first occurrence anywhere (it may overlap a piece placed earlier; overlaps are merged below). A piece that cannot be found anywhere in the translation is dropped (decided by the planning session 12-10: the pieces that are found still count); only when NO piece can be found is the answer no correspondence. A cursor is advanced only by placed pieces. No second request.",
+   "The placed ranges are sorted by start and ranges that overlap or touch are merged. `ranges` is that list.",
+   "No correspondence (no piece found, or 无) -> the source word stays highlighted, the translation is not highlighted, and the small line 这个词在译文里没有单独对应 is shown under the 原文 area (once per card)."
+  ],
+  "noRequest": [
+   "No request when the recognised unit is a function word (tap_word_units `function` true) or the tap hit no unit (white space).",
+   "The line 这个词在译文里没有单独对应 is shown for a function word; a white-space tap shows nothing and highlights nothing.",
+   "While the 原文 area is in revision (修订) state a tap does nothing at all (`ignoresTap`).",
+   "When the translation is not an AI translation (system or on-device translation, offline, or the request failed) the `fallback` rules apply and no AI request is made."
+  ],
+  "fallback": [
+   "Entry = the first dictionary entry of the tapped unit's dictionary form (ja: ja-zh `zh` field; en: ecdict translation lines). Gloss candidates: delete text in （） or () (an opening bracket of either kind pairs with the nearest following closing bracket of either kind; brackets are NOT nested, so （用（水）） leaves a stray ）; an unclosed bracket stays as text); for en also delete the part-of-speech tags at the START of each line only (such as n. v. adj. adv.; a tag after ； or in the middle of a line stays in the candidate); split on ； ; ， , 、 / and newlines; split again on … ～ 〜 ~; trim; drop empty; drop duplicates (keep first).",
+   "Candidates shorter than 2 UTF-16 units are discarded unless every candidate is that short (then they are all kept).",
+   "Search the candidates in order of length (longest first; equal length keep dictionary order) in the translation as exact substrings. The first candidate with any occurrence is the match; the others are ignored.",
+   "Occurrences are found one by one from every position (overlapping occurrences all count: 哈哈 occurs at 0 and 1 in 哈哈哈). Several occurrences: take the one whose centre is nearest, as a fraction of the translation length T (at least 1), to the centre of the tapped range as a fraction of the source length S (at least 1); the comparison is EXACT in integers: minimise |(2*j + n) * S - (start + end) * T| (j = occurrence start, n = candidate length), a tie takes the earlier one. Do not use floating point (it picks the wrong one on exact ties, see the cases).",
+   "No candidate occurs: only the source word is highlighted and the hint line is shown, the first time on this card only (`fallback.hintOnce`)."
+  ],
+  "tapSequences": [
+   "Event order at one instant: a request whose time (tap + 250 ms) is <= the time of a tap or tapEmpty is sent BEFORE that event is applied. So a tap exactly 250 ms after the previous one does not replace it: the earlier request counts as already sent.",
+   "A range whose request is in flight (sent, no answer and no failure yet) is not requested again when tapped; the tap just selects it and waits for the answer. Only after `requestFailed` for that range may a later tap send it again.",
+   "A tap selects its unit at once (source highlight). A request for the unit goes out 250 ms after the tap if no further tap happened in that time; a tap inside the 250 ms replaces the pending one (only the last is sent).",
+   "A request already sent is not cancelled: its answer is stored in the card's cache under the tapped range; it is shown only if that range is the current selection.",
+   "A range already in the card's cache (also a cached no-correspondence) sends nothing and shows the cached result at once. The cache key is the tapped source range [start, end) on that card's translation.",
+   "Tapping the current selection again, or empty space, clears the selection (nothing is sent)."
+  ]
+ },
+ "prompt": {
+  "system": "从译文中找出与原文【】内词语对应的部分，原样摘出；多段用|分隔；没有对应输出：无。原文是活用形或带助动词时，返回译文里对应的短语。只输出结果。",
+  "cases": [
+   {
+    "name": "ja verb with okurigana",
+    "translation": "他回头看了看，笑了。",
+    "source": "振り返った顔を見て、笑った。",
+    "start": 0,
+    "end": 5,
+    "expectedUser": "译文：他回头看了看，笑了。\n原文：【振り返った】顔を見て、笑った。"
+   },
+   {
+    "name": "ja noun in the middle",
+    "translation": "我在东京大学的图书馆学习。",
+    "source": "東京大学の図書館で勉強した。",
+    "start": 5,
+    "end": 8,
+    "expectedUser": "译文：我在东京大学的图书馆学习。\n原文：東京大学の【図書館】で勉強した。"
+   },
+   {
+    "name": "last content word before the full stop",
+    "translation": "I opened the window.",
+    "source": "窓を開けた。",
+    "start": 2,
+    "end": 5,
+    "expectedUser": "译文：I opened the window.\n原文：窓を【開けた】。"
+   },
+   {
+    "name": "english hyphenated word",
+    "translation": "他的姐姐是一位著名作家。",
+    "source": "Tom's sister is a well-known writer.",
+    "start": 18,
+    "end": 28,
+    "expectedUser": "译文：他的姐姐是一位著名作家。\n原文：Tom's sister is a 【well-known】 writer."
+   },
+   {
+    "name": "source holding a newline",
+    "translation": "他说：\n你好。",
+    "source": "彼は言った。\nこんにちは。",
+    "start": 7,
+    "end": 12,
+    "expectedUser": "译文：他说：\n你好。\n原文：彼は言った。\n【こんにちは】。"
+   },
+   {
+    "name": "source already containing brackets",
+    "translation": "标题是《书》。",
+    "source": "題は【本】だ。",
+    "start": 3,
+    "end": 4,
+    "expectedUser": "译文：标题是《书》。\n原文：題は【【本】】だ。",
+    "note": "Nothing is escaped or removed: the source's own 【】 stay, and the brackets go around 本 only."
+   },
+   {
+    "name": "range containing a surrogate pair",
+    "translation": "吉野家的牛肉饭很好吃。",
+    "source": "𠮷野家の牛丼はおいしい。",
+    "start": 0,
+    "end": 4,
+    "expectedUser": "译文：吉野家的牛肉饭很好吃。\n原文：【𠮷野家】の牛丼はおいしい。"
+   },
+   {
+    "name": "a user selection of several words",
+    "translation": "他在图书馆学习。",
+    "source": "彼は図書館で勉強した。",
+    "start": 2,
+    "end": 8,
+    "expectedUser": "译文：他在图书馆学习。\n原文：彼は【図書館で勉強】した。",
+    "note": "A long-press selection (菜单“对照”) is used as is."
+   },
+   {
+    "name": "the same word twice: the second one is tapped",
+    "translation": "我喜欢你，你也喜欢我。",
+    "source": "私は好きだ、彼も好きだ。",
+    "start": 8,
+    "end": 10,
+    "expectedUser": "译文：我喜欢你，你也喜欢我。\n原文：私は好きだ、彼も【好き】だ。",
+    "note": "Only the position of 【】 differs from the first tap: the text before it is the same."
+   },
+   {
+    "name": "first word of the source",
+    "translation": "猫在那里。",
+    "source": "猫がいる。",
+    "start": 0,
+    "end": 1,
+    "expectedUser": "译文：猫在那里。\n原文：【猫】がいる。"
+   },
+   {
+    "name": "a long-press selection that is a single particle is assembled like any other",
+    "translation": "今天我不去学校。",
+    "source": "今日は学校へ行きません。",
+    "start": 2,
+    "end": 3,
+    "expectedUser": "译文：今天我不去学校。\n原文：今日【は】学校へ行きません。",
+    "note": "菜单“对照”: the function-word rule does not apply to a user selection (noRequest kind selection)."
+   },
+   {
+    "name": "empty translation is still assembled",
+    "translation": "",
+    "source": "猫がいる。",
+    "start": 0,
+    "end": 1,
+    "expectedUser": "译文：\n原文：【猫】がいる。"
+   }
+  ]
+ },
+ "parse": {
+  "cases": [
+   {
+    "name": "single piece",
+    "translation": "我们明天去北京大学。",
+    "reply": "北京大学",
+    "expected": {
+     "correspondence": true,
+     "ranges": [
+      [
+       5,
+       9
+      ]
+     ]
+    }
+   },
+   {
+    "name": "two pieces",
+    "translation": "他回头看了看，笑了。",
+    "reply": "回头|看了看",
+    "expected": {
+     "correspondence": true,
+     "ranges": [
+      [
+       1,
+       6
+      ]
+     ]
+    }
+   },
+   {
+    "name": "pieces given out of order are sorted",
+    "translation": "他回头看了看，笑了。",
+    "reply": "笑了|回头",
+    "expected": {
+     "correspondence": true,
+     "ranges": [
+      [
+       1,
+       3
+      ],
+      [
+       7,
+       9
+      ]
+     ]
+    }
+   },
+   {
+    "name": "pieces with spaces and a newline",
+    "translation": "他回头看了看，笑了。",
+    "reply": " 回头 | 看了看\n",
+    "expected": {
+     "correspondence": true,
+     "ranges": [
+      [
+       1,
+       6
+      ]
+     ]
+    }
+   },
+   {
+    "name": "none",
+    "translation": "他回头看了看，笑了。",
+    "reply": "无",
+    "expected": {
+     "correspondence": false,
+     "ranges": []
+    }
+   },
+   {
+    "name": "none with a full stop",
+    "translation": "他回头看了看，笑了。",
+    "reply": "无。",
+    "expected": {
+     "correspondence": false,
+     "ranges": []
+    }
+   },
+   {
+    "name": "none even when the translation contains 无",
+    "translation": "无人机飞过去了。",
+    "reply": "无",
+    "expected": {
+     "correspondence": false,
+     "ranges": []
+    }
+   },
+   {
+    "name": "a word that merely starts with 无 is a piece",
+    "translation": "无人机飞过去了。",
+    "reply": "无人机",
+    "expected": {
+     "correspondence": true,
+     "ranges": [
+      [
+       0,
+       3
+      ]
+     ]
+    }
+   },
+   {
+    "name": "piece not found -> none",
+    "translation": "他回头看了看，笑了。",
+    "reply": "转身",
+    "expected": {
+     "correspondence": false,
+     "ranges": []
+    }
+   },
+   {
+    "name": "one of two pieces missing -> the found piece still counts",
+    "translation": "他回头看了看，笑了。",
+    "reply": "回头|转身",
+    "expected": {
+     "correspondence": true,
+     "ranges": [
+      [
+       1,
+       3
+      ]
+     ]
+    }
+   },
+   {
+    "name": "missing piece first, found piece second",
+    "translation": "他回头看了看，笑了。",
+    "reply": "转身|笑了",
+    "expected": {
+     "correspondence": true,
+     "ranges": [
+      [
+       7,
+       9
+      ]
+     ]
+    }
+   },
+   {
+    "name": "all pieces missing -> none",
+    "translation": "他回头看了看，笑了。",
+    "reply": "转身|离开",
+    "expected": {
+     "correspondence": false,
+     "ranges": []
+    }
+   },
+   {
+    "name": "piece wrapped in quotes is not found",
+    "translation": "他回头看了看，笑了。",
+    "reply": "“回头”",
+    "expected": {
+     "correspondence": false,
+     "ranges": []
+    }
+   },
+   {
+    "name": "empty reply",
+    "translation": "他回头看了看，笑了。",
+    "reply": "",
+    "expected": {
+     "correspondence": false,
+     "ranges": []
+    }
+   },
+   {
+    "name": "only separators",
+    "translation": "他回头看了看，笑了。",
+    "reply": "|||",
+    "expected": {
+     "correspondence": false,
+     "ranges": []
+    }
+   },
+   {
+    "name": "full-width bar is not a separator",
+    "translation": "他回头看了看，笑了。",
+    "reply": "回头｜看了看",
+    "expected": {
+     "correspondence": false,
+     "ranges": []
+    }
+   },
+   {
+    "name": "repeated word: first occurrence",
+    "translation": "我喜欢你，你也喜欢我。",
+    "reply": "喜欢",
+    "expected": {
+     "correspondence": true,
+     "ranges": [
+      [
+       1,
+       3
+      ]
+     ]
+    }
+   },
+   {
+    "name": "repeated piece: second takes the next occurrence",
+    "translation": "我喜欢你，你也喜欢我。",
+    "reply": "喜欢|喜欢",
+    "expected": {
+     "correspondence": true,
+     "ranges": [
+      [
+       1,
+       3
+      ],
+      [
+       7,
+       9
+      ]
+     ]
+    }
+   },
+   {
+    "name": "second piece only occurs before the first: placed at its first occurrence",
+    "translation": "你好，我也好。",
+    "reply": "我也好|你好",
+    "expected": {
+     "correspondence": true,
+     "ranges": [
+      [
+       0,
+       2
+      ],
+      [
+       3,
+       6
+      ]
+     ]
+    }
+   },
+   {
+    "name": "overlapping pieces merge",
+    "translation": "他是一位著名作家。",
+    "reply": "著名作|名作家",
+    "expected": {
+     "correspondence": true,
+     "ranges": [
+      [
+       4,
+       8
+      ]
+     ]
+    },
+    "note": "著名作 is placed first, 名作家 only occurs earlier than its end so it takes the first occurrence at 5..8; the two overlap and merge."
+   },
+   {
+    "name": "touching pieces merge",
+    "translation": "他是一位著名作家。",
+    "reply": "著名|作家",
+    "expected": {
+     "correspondence": true,
+     "ranges": [
+      [
+       4,
+       8
+      ]
+     ]
+    }
+   },
+   {
+    "name": "case sensitive",
+    "translation": "He opened the Window.",
+    "reply": "window",
+    "expected": {
+     "correspondence": false,
+     "ranges": []
+    }
+   },
+   {
+    "name": "english piece",
+    "translation": "She sent an e-mail about the plan.",
+    "reply": "e-mail",
+    "expected": {
+     "correspondence": true,
+     "ranges": [
+      [
+       12,
+       18
+      ]
+     ]
+    }
+   },
+   {
+    "name": "surrogate pair in the translation",
+    "translation": "他发了👍然后走了。",
+    "reply": "👍然后",
+    "expected": {
+     "correspondence": true,
+     "ranges": [
+      [
+       3,
+       7
+      ]
+     ]
+    }
+   }
+  ]
+ },
+ "noRequest": {
+  "cases": [
+   {
+    "name": "ja particle は",
+    "language": "ja",
+    "source": "今日は学校へ行きません。",
+    "start": 2,
+    "end": 3,
+    "unitIsFunctionWord": true,
+    "kind": "tap",
+    "expected": {
+     "sendsRequest": false,
+     "showsNoCorrespondenceLine": true,
+     "highlightsSource": true
+    }
+   },
+   {
+    "name": "ja punctuation 。",
+    "language": "ja",
+    "source": "今日は学校へ行きません。",
+    "start": 11,
+    "end": 12,
+    "unitIsFunctionWord": true,
+    "kind": "tap",
+    "expected": {
+     "sendsRequest": false,
+     "showsNoCorrespondenceLine": true,
+     "highlightsSource": true
+    }
+   },
+   {
+    "name": "en article the",
+    "language": "en",
+    "source": "We met on the 2nd of May.",
+    "start": 10,
+    "end": 13,
+    "unitIsFunctionWord": true,
+    "kind": "tap",
+    "expected": {
+     "sendsRequest": false,
+     "showsNoCorrespondenceLine": true,
+     "highlightsSource": true
+    }
+   },
+   {
+    "name": "en punctuation",
+    "language": "en",
+    "source": "She said, \"Hello\".",
+    "start": 8,
+    "end": 9,
+    "unitIsFunctionWord": true,
+    "kind": "tap",
+    "expected": {
+     "sendsRequest": false,
+     "showsNoCorrespondenceLine": true,
+     "highlightsSource": true
+    }
+   },
+   {
+    "name": "zh particle 的",
+    "language": "zh",
+    "source": "这是我的朋友。",
+    "start": 3,
+    "end": 4,
+    "unitIsFunctionWord": true,
+    "kind": "tap",
+    "expected": {
+     "sendsRequest": false,
+     "showsNoCorrespondenceLine": true,
+     "highlightsSource": true
+    }
+   },
+   {
+    "name": "ja content word sends",
+    "language": "ja",
+    "source": "今日は学校へ行きません。",
+    "start": 3,
+    "end": 5,
+    "unitIsFunctionWord": false,
+    "kind": "tap",
+    "expected": {
+     "sendsRequest": true,
+     "showsNoCorrespondenceLine": false,
+     "highlightsSource": true
+    }
+   },
+   {
+    "name": "en content word sends",
+    "language": "en",
+    "source": "We met on the 2nd of May.",
+    "start": 3,
+    "end": 6,
+    "unitIsFunctionWord": false,
+    "kind": "tap",
+    "expected": {
+     "sendsRequest": true,
+     "showsNoCorrespondenceLine": false,
+     "highlightsSource": true
+    }
+   },
+   {
+    "name": "white space tap finds no unit",
+    "language": "en",
+    "source": "We met on the 2nd of May.",
+    "start": null,
+    "end": null,
+    "unitIsFunctionWord": null,
+    "kind": "tap",
+    "expected": {
+     "sendsRequest": false,
+     "showsNoCorrespondenceLine": false,
+     "highlightsSource": false
+    }
+   },
+   {
+    "name": "tap while the 原文 area is in revision state",
+    "language": "ja",
+    "source": "今日は学校へ行きません。",
+    "start": 3,
+    "end": 5,
+    "unitIsFunctionWord": false,
+    "kind": "revisionState",
+    "expected": {
+     "ignoresTap": true,
+     "sendsRequest": false,
+     "showsNoCorrespondenceLine": false,
+     "highlightsSource": false
+    }
+   },
+   {
+    "name": "translation is not AI (system translation): no AI request, dictionary fallback",
+    "language": "ja",
+    "source": "今日は学校へ行きません。",
+    "start": 3,
+    "end": 5,
+    "unitIsFunctionWord": false,
+    "kind": "nonAITranslation",
+    "expected": {
+     "sendsRequest": false,
+     "usesFallback": true
+    }
+   },
+   {
+    "name": "long-press selection sends even when it is a lone punctuation",
+    "language": "ja",
+    "source": "今日は学校へ行きません。",
+    "start": 11,
+    "end": 12,
+    "unitIsFunctionWord": true,
+    "kind": "selection",
+    "expected": {
+     "sendsRequest": true,
+     "showsNoCorrespondenceLine": false,
+     "highlightsSource": true
+    },
+    "note": "菜单“对照” on a function word still sends the request: the user chose it (the same tap as a plain tap sends nothing, see the cases above)."
+   },
+   {
+    "name": "long-press selection sends even when it is a lone English article",
+    "language": "en",
+    "source": "We met on the 2nd of May.",
+    "start": 10,
+    "end": 13,
+    "unitIsFunctionWord": true,
+    "kind": "selection",
+    "expected": {
+     "sendsRequest": true,
+     "showsNoCorrespondenceLine": false,
+     "highlightsSource": true
+    },
+    "note": "菜单“对照” on a function word still sends the request: the user chose it (the same tap as a plain tap sends nothing, see the cases above)."
+   },
+   {
+    "name": "long-press selection sends even when it is a lone Chinese particle",
+    "language": "zh",
+    "source": "这是我的朋友。",
+    "start": 3,
+    "end": 4,
+    "unitIsFunctionWord": true,
+    "kind": "selection",
+    "expected": {
+     "sendsRequest": true,
+     "showsNoCorrespondenceLine": false,
+     "highlightsSource": true
+    },
+    "note": "菜单“对照” on a function word still sends the request: the user chose it (the same tap as a plain tap sends nothing, see the cases above)."
+   },
+   {
+    "name": "long-press selection sends even when it is a single particle",
+    "language": "ja",
+    "source": "今日は学校へ行きません。",
+    "start": 2,
+    "end": 3,
+    "unitIsFunctionWord": true,
+    "kind": "selection",
+    "expected": {
+     "sendsRequest": true,
+     "showsNoCorrespondenceLine": false,
+     "highlightsSource": true
+    },
+    "note": "菜单“对照”: the user chose these characters, so the function-word rule does not apply (SPEC 4: 用选中的这段代替自动认的词发同样的请求)."
+   }
+  ]
+ },
+ "fallback": {
+  "hint": "这个词在译文里没有单独对应",
+  "hintOnce": "On one card the hint line is shown for the first unmatched tap only, not again for later unmatched taps on the same card.",
+  "cases": [
+   {
+    "name": "longest candidate first even when a shorter one comes first in the dictionary",
+    "language": "ja",
+    "entryZh": "学习；学习成绩",
+    "translation": "学习成绩很好，学习也认真。",
+    "source": "勉強の成績は良い。",
+    "start": 3,
+    "end": 5,
+    "expected": {
+     "candidates": [
+      "学习",
+      "学习成绩"
+     ],
+     "matched": "学习成绩",
+     "range": [
+      0,
+      4
+     ],
+     "showsNoCorrespondenceLine": false
+    },
+    "note": "学习成绩 (4) is searched before 学习 (2) and matches."
+   },
+   {
+    "name": "equal length: dictionary order",
+    "language": "ja",
+    "entryZh": "里面；内部",
+    "translation": "图书馆里面很安静，内部装修很新。",
+    "source": "図書館の中は静かだ。",
+    "start": 4,
+    "end": 5,
+    "expected": {
+     "candidates": [
+      "里面",
+      "内部"
+     ],
+     "matched": "里面",
+     "range": [
+      3,
+      5
+     ],
+     "showsNoCorrespondenceLine": false
+    }
+   },
+   {
+    "name": "a shorter candidate is used when the longer one is absent",
+    "language": "ja",
+    "entryZh": "里面；内部；内部构造",
+    "translation": "内部很安静。",
+    "source": "中は静かだ。",
+    "start": 0,
+    "end": 1,
+    "expected": {
+     "candidates": [
+      "里面",
+      "内部",
+      "内部构造"
+     ],
+     "matched": "内部",
+     "range": [
+      0,
+      2
+     ],
+     "showsNoCorrespondenceLine": false
+    },
+    "note": "Candidates by length: 内部构造 (4, absent), 里面 (2, absent), 内部 (2, present)."
+   },
+   {
+    "name": "several occurrences: the one nearest to the tap, tap late in the source",
+    "language": "ja",
+    "entryZh": "书本",
+    "translation": "书本很有趣，我喜欢读书本。",
+    "source": "本は面白い。私は本を読む。",
+    "start": 8,
+    "end": 9,
+    "expected": {
+     "candidates": [
+      "书本"
+     ],
+     "matched": "书本",
+     "range": [
+      10,
+      12
+     ],
+     "showsNoCorrespondenceLine": false
+    }
+   },
+   {
+    "name": "several occurrences: the one nearest to the tap, tap early in the source",
+    "language": "ja",
+    "entryZh": "书本",
+    "translation": "书本很有趣，我喜欢读书本。",
+    "source": "本は面白い。私は本を読む。",
+    "start": 0,
+    "end": 1,
+    "expected": {
+     "candidates": [
+      "书本"
+     ],
+     "matched": "书本",
+     "range": [
+      0,
+      2
+     ],
+     "showsNoCorrespondenceLine": false
+    }
+   },
+   {
+    "name": "several occurrences of the matched gloss: nearest wins",
+    "language": "ja",
+    "entryZh": "喜欢；爱好",
+    "translation": "我喜欢你，你也喜欢我。",
+    "source": "私はあなたが好きで、あなたも私が好きだ。",
+    "start": 16,
+    "end": 18,
+    "expected": {
+     "candidates": [
+      "喜欢",
+      "爱好"
+     ],
+     "matched": "喜欢",
+     "range": [
+      7,
+      9
+     ],
+     "showsNoCorrespondenceLine": false
+    }
+   },
+   {
+    "name": "a tie takes the earlier occurrence",
+    "language": "ja",
+    "entryZh": "你好",
+    "translation": "你好你好",
+    "source": "こんにちは",
+    "start": 0,
+    "end": 5,
+    "expected": {
+     "candidates": [
+      "你好"
+     ],
+     "matched": "你好",
+     "range": [
+      0,
+      2
+     ],
+     "showsNoCorrespondenceLine": false
+    },
+    "note": "Occurrence centres are 1/4 and 3/4 of the translation, the tap centre is 1/2 of the source: equal distance, the earlier one wins."
+   },
+   {
+    "name": "brackets and … are removed, one-unit pieces dropped",
+    "language": "ja",
+    "entryZh": "趁…时；在…期间；以内",
+    "translation": "在假期期间我去了京都。",
+    "source": "休みのうちに京都へ行った。",
+    "start": 3,
+    "end": 5,
+    "expected": {
+     "candidates": [
+      "期间",
+      "以内"
+     ],
+     "matched": "期间",
+     "range": [
+      3,
+      5
+     ],
+     "showsNoCorrespondenceLine": false
+    },
+    "note": "趁…时 -> 趁, 时; 在…期间 -> 在, 期间; so candidates are 期间 and 以内 once the one-unit pieces are dropped."
+   },
+   {
+    "name": "part-of-speech tags removed for English",
+    "language": "en",
+    "entryZh": "n. 图书馆, 藏书室\nv. 借书",
+    "translation": "他在图书馆里借书。",
+    "source": "He borrows books in the library.",
+    "start": 24,
+    "end": 31,
+    "expected": {
+     "candidates": [
+      "图书馆",
+      "藏书室",
+      "借书"
+     ],
+     "matched": "图书馆",
+     "range": [
+      2,
+      5
+     ],
+     "showsNoCorrespondenceLine": false
+    }
+   },
+   {
+    "name": "no candidate occurs: only the source is highlighted",
+    "language": "ja",
+    "entryZh": "里面；内部",
+    "translation": "他很高兴。",
+    "source": "中は静かだ。",
+    "start": 0,
+    "end": 1,
+    "expected": {
+     "candidates": [
+      "里面",
+      "内部"
+     ],
+     "matched": null,
+     "range": null,
+     "showsNoCorrespondenceLine": true
+    }
+   },
+   {
+    "name": "a one-unit candidate is dropped when a longer one exists, so a lone 书 does not match",
+    "language": "ja",
+    "entryZh": "书；书本",
+    "translation": "我在读一本书。",
+    "source": "本を読む。",
+    "start": 0,
+    "end": 1,
+    "expected": {
+     "candidates": [
+      "书本"
+     ],
+     "matched": null,
+     "range": null,
+     "showsNoCorrespondenceLine": true
+    },
+    "note": "Candidates: 书本 only (书 dropped); 书本 is not in the translation, so there is no match although 书 is."
+   },
+   {
+    "name": "only one-unit candidates: they are kept",
+    "language": "ja",
+    "entryZh": "书",
+    "translation": "我在读一本书。",
+    "source": "本を読む。",
+    "start": 0,
+    "end": 1,
+    "expected": {
+     "candidates": [
+      "书"
+     ],
+     "matched": "书",
+     "range": [
+      5,
+      6
+     ],
+     "showsNoCorrespondenceLine": false
+    }
+   },
+   {
+    "name": "all candidates one unit: dictionary order, nearest occurrence of the first present",
+    "language": "ja",
+    "entryZh": "书；本",
+    "translation": "这本书很好，我读书。",
+    "source": "本を読む。",
+    "start": 0,
+    "end": 1,
+    "expected": {
+     "candidates": [
+      "书",
+      "本"
+     ],
+     "matched": "书",
+     "range": [
+      2,
+      3
+     ],
+     "showsNoCorrespondenceLine": false
+    },
+    "note": "Equal length keeps dictionary order: 书 is searched first and is present."
+   },
+   {
+    "name": "parenthesised note removed",
+    "language": "ja",
+    "entryZh": "饮（用）；喝",
+    "translation": "他喝了一杯水。",
+    "source": "水を飲んだ。",
+    "start": 2,
+    "end": 5,
+    "expected": {
+     "candidates": [
+      "饮",
+      "喝"
+     ],
+     "matched": "喝",
+     "range": [
+      1,
+      2
+     ],
+     "showsNoCorrespondenceLine": false
+    }
+   },
+   {
+    "name": "surrogate pair in the translation shifts offsets",
+    "language": "ja",
+    "entryZh": "喝；饮",
+    "translation": "👍他喝了水。",
+    "source": "水を飲んだ。",
+    "start": 2,
+    "end": 5,
+    "expected": {
+     "candidates": [
+      "喝",
+      "饮"
+     ],
+     "matched": "喝",
+     "range": [
+      3,
+      4
+     ],
+     "showsNoCorrespondenceLine": false
+    }
+   },
+   {
+    "name": "exact tie with overlapping occurrences takes the earlier one (floating point would pick the later)",
+    "language": "ja",
+    "entryZh": "哈哈",
+    "translation": "哈哈哈",
+    "source": "ははは",
+    "start": 0,
+    "end": 3,
+    "expected": {
+     "candidates": [
+      "哈哈"
+     ],
+     "matched": "哈哈",
+     "range": [
+      0,
+      2
+     ],
+     "showsNoCorrespondenceLine": false
+    },
+    "note": "哈哈 occurs at 0 and 1 (overlapping); centres 1 and 2 are equally far from the middle of the translation (tap covers the whole source). (2j+n)*S-(start+end)*T = 3 for both; the earlier wins. Doubles give 0.1666..69 vs 0.1666..63 and pick j=1."
+   },
+   {
+    "name": "exact tie, three-unit candidate overlapping itself",
+    "language": "ja",
+    "entryZh": "哈呀哈",
+    "translation": "哈呀哈呀哈",
+    "source": "ははは",
+    "start": 0,
+    "end": 3,
+    "expected": {
+     "candidates": [
+      "哈呀哈"
+     ],
+     "matched": "哈呀哈",
+     "range": [
+      0,
+      3
+     ],
+     "showsNoCorrespondenceLine": false
+    },
+    "note": "哈呀哈 occurs at 0 and 2 (overlapping at the shared 哈); both are 6 away in the integer measure, the earlier wins; doubles pick 2."
+   },
+   {
+    "name": "part-of-speech tag only at the start of a line: a later tag stays in its candidate",
+    "language": "en",
+    "entryZh": "n. 图书馆；v. 借书",
+    "translation": "他在图书馆里借书。",
+    "source": "He borrows books in the library.",
+    "start": 24,
+    "end": 31,
+    "expected": {
+     "candidates": [
+      "图书馆",
+      "v. 借书"
+     ],
+     "matched": "图书馆",
+     "range": [
+      2,
+      5
+     ],
+     "showsNoCorrespondenceLine": false
+    },
+    "note": "Candidates: 图书馆 and 'v. 借书' (the second tag is not at the start of a line, so it is kept; ' v. 借书' trimmed)."
+   },
+   {
+    "name": "brackets are not nested: a stray closing bracket stays",
+    "language": "ja",
+    "entryZh": "饮（用（水））；喝水",
+    "translation": "他喝水。",
+    "source": "水を飲んだ。",
+    "start": 2,
+    "end": 5,
+    "expected": {
+     "candidates": [
+      "饮）",
+      "喝水"
+     ],
+     "matched": "喝水",
+     "range": [
+      1,
+      3
+     ],
+     "showsNoCorrespondenceLine": false
+    },
+    "note": "（用（水） is removed (the first opening bracket pairs with the first closing one), leaving 饮）; candidates 饮） and 喝水, both of length 2, dictionary order; only 喝水 occurs."
+   },
+   {
+    "name": "an unclosed bracket stays as text",
+    "language": "ja",
+    "entryZh": "饮（用；喝水",
+    "translation": "他喝水。",
+    "source": "水を飲んだ。",
+    "start": 2,
+    "end": 5,
+    "expected": {
+     "candidates": [
+      "饮（用",
+      "喝水"
+     ],
+     "matched": "喝水",
+     "range": [
+      1,
+      3
+     ],
+     "showsNoCorrespondenceLine": false
+    },
+    "note": "No closing bracket follows, so nothing is deleted: candidates 饮（用 and 喝水."
+   }
+  ]
+ },
+ "tapSequences": {
+  "debounceMs": 250,
+  "cases": [
+   {
+    "name": "one tap, nothing else: sent after 250 ms",
+    "source": "彼は毎朝コーヒーを飲む。",
+    "events": [
+     {
+      "type": "tap",
+      "atMs": 0,
+      "range": [
+       2,
+       4
+      ]
+     },
+     {
+      "type": "response",
+      "atMs": 600,
+      "range": [
+       2,
+       4
+      ],
+      "reply": "每天早上"
+     }
+    ],
+    "expected": {
+     "requestsSent": [
+      {
+       "atMs": 250,
+       "range": [
+        2,
+        4
+       ]
+      }
+     ],
+     "cacheKeysAtEnd": [
+      [
+       2,
+       4
+      ]
+     ],
+     "selectionAtEnd": [
+      2,
+      4
+     ]
+    }
+   },
+   {
+    "name": "three quick taps: only the last is sent",
+    "source": "彼は毎朝コーヒーを飲む。",
+    "events": [
+     {
+      "type": "tap",
+      "atMs": 0,
+      "range": [
+       0,
+       1
+      ]
+     },
+     {
+      "type": "tap",
+      "atMs": 100,
+      "range": [
+       2,
+       4
+      ]
+     },
+     {
+      "type": "tap",
+      "atMs": 200,
+      "range": [
+       4,
+       9
+      ]
+     },
+     {
+      "type": "response",
+      "atMs": 700,
+      "range": [
+       4,
+       9
+      ],
+      "reply": "咖啡"
+     }
+    ],
+    "expected": {
+     "requestsSent": [
+      {
+       "atMs": 450,
+       "range": [
+        4,
+        9
+       ]
+      }
+     ],
+     "cacheKeysAtEnd": [
+      [
+       4,
+       9
+      ]
+     ],
+     "selectionAtEnd": [
+      4,
+      9
+     ]
+    }
+   },
+   {
+    "name": "a tap after the 250 ms window: both are sent",
+    "source": "彼は毎朝コーヒーを飲む。",
+    "events": [
+     {
+      "type": "tap",
+      "atMs": 0,
+      "range": [
+       2,
+       4
+      ]
+     },
+     {
+      "type": "tap",
+      "atMs": 300,
+      "range": [
+       4,
+       9
+      ]
+     },
+     {
+      "type": "response",
+      "atMs": 400,
+      "range": [
+       2,
+       4
+      ],
+      "reply": "每天早上"
+     },
+     {
+      "type": "response",
+      "atMs": 800,
+      "range": [
+       4,
+       9
+      ],
+      "reply": "咖啡"
+     }
+    ],
+    "expected": {
+     "requestsSent": [
+      {
+       "atMs": 250,
+       "range": [
+        2,
+        4
+       ]
+      },
+      {
+       "atMs": 550,
+       "range": [
+        4,
+        9
+       ]
+      }
+     ],
+     "cacheKeysAtEnd": [
+      [
+       2,
+       4
+      ],
+      [
+       4,
+       9
+      ]
+     ],
+     "selectionAtEnd": [
+      4,
+      9
+     ]
+    },
+    "note": "The answer for 毎朝 arrives while 咖啡 is selected: it goes to the cache, nothing is highlighted for it."
+   },
+   {
+    "name": "tap the same unit again after its answer: cached, nothing sent",
+    "source": "彼は毎朝コーヒーを飲む。",
+    "events": [
+     {
+      "type": "tap",
+      "atMs": 0,
+      "range": [
+       2,
+       4
+      ]
+     },
+     {
+      "type": "response",
+      "atMs": 500,
+      "range": [
+       2,
+       4
+      ],
+      "reply": "每天早上"
+     },
+     {
+      "type": "tap",
+      "atMs": 1000,
+      "range": [
+       2,
+       4
+      ]
+     },
+     {
+      "type": "tap",
+      "atMs": 2000,
+      "range": [
+       4,
+       9
+      ]
+     },
+     {
+      "type": "response",
+      "atMs": 2500,
+      "range": [
+       4,
+       9
+      ],
+      "reply": "无"
+     },
+     {
+      "type": "tap",
+      "atMs": 3000,
+      "range": [
+       2,
+       4
+      ]
+     },
+     {
+      "type": "tap",
+      "atMs": 4000,
+      "range": [
+       4,
+       9
+      ]
+     }
+    ],
+    "expected": {
+     "requestsSent": [
+      {
+       "atMs": 250,
+       "range": [
+        2,
+        4
+       ]
+      },
+      {
+       "atMs": 2250,
+       "range": [
+        4,
+        9
+       ]
+      }
+     ],
+     "cacheKeysAtEnd": [
+      [
+       2,
+       4
+      ],
+      [
+       4,
+       9
+      ]
+     ],
+     "selectionAtEnd": [
+      4,
+      9
+     ]
+    },
+    "note": "The second tap on 毎朝 at 1000 ms clears the selection (same unit tapped again), the one at 3000 ms selects it again from the cache; 4000 ms shows the cached no-correspondence of コーヒー without a request."
+   },
+   {
+    "name": "tap on empty space clears the selection",
+    "source": "彼は毎朝コーヒーを飲む。",
+    "events": [
+     {
+      "type": "tap",
+      "atMs": 0,
+      "range": [
+       2,
+       4
+      ]
+     },
+     {
+      "type": "response",
+      "atMs": 400,
+      "range": [
+       2,
+       4
+      ],
+      "reply": "每天早上"
+     },
+     {
+      "type": "tapEmpty",
+      "atMs": 1000
+     }
+    ],
+    "expected": {
+     "requestsSent": [
+      {
+       "atMs": 250,
+       "range": [
+        2,
+        4
+       ]
+      }
+     ],
+     "cacheKeysAtEnd": [
+      [
+       2,
+       4
+      ]
+     ],
+     "selectionAtEnd": null
+    }
+   },
+   {
+    "name": "a pending tap is dropped when the selection is cleared inside 250 ms",
+    "source": "彼は毎朝コーヒーを飲む。",
+    "events": [
+     {
+      "type": "tap",
+      "atMs": 0,
+      "range": [
+       2,
+       4
+      ]
+     },
+     {
+      "type": "tapEmpty",
+      "atMs": 100
+     }
+    ],
+    "expected": {
+     "requestsSent": [],
+     "cacheKeysAtEnd": [],
+     "selectionAtEnd": null
+    }
+   },
+   {
+    "name": "a word whose request is still in flight is not requested again",
+    "source": "彼は毎朝コーヒーを飲む。",
+    "events": [
+     {
+      "type": "tap",
+      "atMs": 0,
+      "range": [
+       2,
+       4
+      ]
+     },
+     {
+      "type": "tap",
+      "atMs": 300,
+      "range": [
+       4,
+       9
+      ]
+     },
+     {
+      "type": "tap",
+      "atMs": 400,
+      "range": [
+       2,
+       4
+      ]
+     },
+     {
+      "type": "response",
+      "atMs": 500,
+      "range": [
+       2,
+       4
+      ],
+      "reply": "每天早上"
+     }
+    ],
+    "expected": {
+     "requestsSent": [
+      {
+       "atMs": 250,
+       "range": [
+        2,
+        4
+       ]
+      }
+     ],
+     "cacheKeysAtEnd": [
+      [
+       2,
+       4
+      ]
+     ],
+     "selectionAtEnd": [
+      2,
+      4
+     ]
+    },
+    "note": "毎朝 is sent at 250; コーヒー (pending since 300) is dropped when the selection moves back to 毎朝 at 400; 毎朝 is in flight, so nothing is sent; its answer at 500 is shown."
+   },
+   {
+    "name": "after a failed request the word may be sent again",
+    "source": "彼は毎朝コーヒーを飲む。",
+    "events": [
+     {
+      "type": "tap",
+      "atMs": 0,
+      "range": [
+       2,
+       4
+      ]
+     },
+     {
+      "type": "tap",
+      "atMs": 300,
+      "range": [
+       4,
+       9
+      ]
+     },
+     {
+      "type": "requestFailed",
+      "atMs": 400,
+      "range": [
+       2,
+       4
+      ]
+     },
+     {
+      "type": "tap",
+      "atMs": 700,
+      "range": [
+       2,
+       4
+      ]
+     },
+     {
+      "type": "response",
+      "atMs": 800,
+      "range": [
+       4,
+       9
+      ],
+      "reply": "咖啡"
+     },
+     {
+      "type": "response",
+      "atMs": 1200,
+      "range": [
+       2,
+       4
+      ],
+      "reply": "每天早上"
+     }
+    ],
+    "expected": {
+     "requestsSent": [
+      {
+       "atMs": 250,
+       "range": [
+        2,
+        4
+       ]
+      },
+      {
+       "atMs": 550,
+       "range": [
+        4,
+        9
+       ]
+      },
+      {
+       "atMs": 950,
+       "range": [
+        2,
+        4
+       ]
+      }
+     ],
+     "cacheKeysAtEnd": [
+      [
+       4,
+       9
+      ],
+      [
+       2,
+       4
+      ]
+     ],
+     "selectionAtEnd": [
+      2,
+      4
+     ]
+    },
+    "note": "A failed request caches nothing; the second tap on 毎朝 (700) sends it again at 950. コーヒー was sent at 550 and its answer at 800 goes to the cache without being shown."
+   },
+   {
+    "name": "a tap exactly 250 ms after the previous one: the earlier request is already sent",
+    "source": "彼は毎朝コーヒーを飲む。",
+    "events": [
+     {
+      "type": "tap",
+      "atMs": 0,
+      "range": [
+       2,
+       4
+      ]
+     },
+     {
+      "type": "tap",
+      "atMs": 250,
+      "range": [
+       4,
+       9
+      ]
+     },
+     {
+      "type": "response",
+      "atMs": 400,
+      "range": [
+       2,
+       4
+      ],
+      "reply": "每天早上"
+     },
+     {
+      "type": "response",
+      "atMs": 700,
+      "range": [
+       4,
+       9
+      ],
+      "reply": "咖啡"
+     }
+    ],
+    "expected": {
+     "requestsSent": [
+      {
+       "atMs": 250,
+       "range": [
+        2,
+        4
+       ]
+      },
+      {
+       "atMs": 500,
+       "range": [
+        4,
+        9
+       ]
+      }
+     ],
+     "cacheKeysAtEnd": [
+      [
+       2,
+       4
+      ],
+      [
+       4,
+       9
+      ]
+     ],
+     "selectionAtEnd": [
+      4,
+      9
+     ]
+    }
+   },
+   {
+    "name": "tap on empty space exactly 250 ms after a tap: the request is already sent",
+    "source": "彼は毎朝コーヒーを飲む。",
+    "events": [
+     {
+      "type": "tap",
+      "atMs": 0,
+      "range": [
+       2,
+       4
+      ]
+     },
+     {
+      "type": "tapEmpty",
+      "atMs": 250
+     },
+     {
+      "type": "response",
+      "atMs": 400,
+      "range": [
+       2,
+       4
+      ],
+      "reply": "每天早上"
+     }
+    ],
+    "expected": {
+     "requestsSent": [
+      {
+       "atMs": 250,
+       "range": [
+        2,
+        4
+       ]
+      }
+     ],
+     "cacheKeysAtEnd": [
+      [
+       2,
+       4
+      ]
+     ],
+     "selectionAtEnd": null
+    }
+   },
+   {
+    "name": "a tap 1 ms before the 250 ms point replaces the pending one",
+    "source": "彼は毎朝コーヒーを飲む。",
+    "events": [
+     {
+      "type": "tap",
+      "atMs": 0,
+      "range": [
+       2,
+       4
+      ]
+     },
+     {
+      "type": "tap",
+      "atMs": 249,
+      "range": [
+       4,
+       9
+      ]
+     },
+     {
+      "type": "response",
+      "atMs": 800,
+      "range": [
+       4,
+       9
+      ],
+      "reply": "咖啡"
+     }
+    ],
+    "expected": {
+     "requestsSent": [
+      {
+       "atMs": 499,
+       "range": [
+        4,
+        9
+       ]
+      }
+     ],
+     "cacheKeysAtEnd": [
+      [
+       4,
+       9
+      ]
+     ],
+     "selectionAtEnd": [
+      4,
+      9
+     ]
+    }
+   }
+  ]
+ }
+}

@@ -4,6 +4,9 @@ import com.jerreader.android.translation.AIAPIStyle
 import com.jerreader.android.translation.AIModelEntry
 import com.jerreader.android.translation.AIProviderEntry
 import com.jerreader.android.translation.AIProviderKind
+import com.jerreader.shared.translation.AIUsage
+import com.jerreader.shared.translation.AIUsageAccumulator
+import com.jerreader.shared.translation.AIUsageWire
 import com.jerreader.shared.translation.TranslationFailure
 import org.json.JSONArray
 import org.json.JSONObject
@@ -786,6 +789,30 @@ object ChatGPTPlanStream {
             }
         }
         return ChatGPTPlanStreamOutcome.Interrupted
+    }
+
+    /**
+     * What the answer cost (2.9.0), from the last `response.completed`,
+     * `response.incomplete` or `response.failed` of a whole stream; null when
+     * the stream names none.
+     */
+    fun usage(text: String): AIUsage? {
+        val reader = AIUsageAccumulator(AIUsageWire.RESPONSES)
+        val normalized = text.replace("\r\n", "\n").replace('\r', '\n')
+        for (block in normalized.split("\n\n")) {
+            var eventName: String? = null
+            val lines = ArrayList<String>()
+            for (line in block.split('\n')) {
+                if (line.startsWith("data:")) lines.add(line.substring(5).removePrefix(" "))
+                else if (line.startsWith("event:")) eventName = line.substring(6).trim()
+            }
+            if (lines.isEmpty()) continue
+            val json = planJsonObject(lines.joinToString("\n")) ?: continue
+            when ((json.opt("type") as? String) ?: eventName ?: "") {
+                "response.completed", "response.incomplete", "response.failed" -> reader.feed(json)
+            }
+        }
+        return reader.usage
     }
 
     private fun outputText(response: JSONObject?): String {

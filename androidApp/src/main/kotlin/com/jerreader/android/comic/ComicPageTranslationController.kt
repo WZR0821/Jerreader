@@ -95,6 +95,11 @@ internal class ComicPageTranslationController(
         fun requireText(page: Int)
         fun releaseText(page: Int)
         fun showNotice(message: String, forMillis: Long)
+        /**
+         * The blocks of [page] the service translated, each with its translation (2.10.0 读过的句子); the
+         * saved ones shown again later are not announced again.
+         */
+        fun blocksTranslated(page: Int, blocks: List<Pair<ComicPageTranslationItem, String>>, providerIdentifier: String) {}
     }
 
     var confirmation by mutableStateOf<ComicPageTranslationConfirmation?>(null)
@@ -821,6 +826,11 @@ internal class ComicPageTranslationController(
         done.keys.forEach { record.answeredBy[it] = result.providerIdentifier }
         draw(page)
         persist(done, result.providerIdentifier, key)
+        host.blocksTranslated(
+            page,
+            byNumber.values.mapNotNull { item -> done[item.key]?.let { item to it } },
+            result.providerIdentifier
+        )
         val error = result.failure
         if (error != null) {
             Log.w(LOG_TAG, "page $page was translated in part", error)
@@ -952,6 +962,8 @@ internal class ComicPageTranslationController(
         for (item in items) {
             if (records[page] !== record || record.scan !== scan) return
             val text = record.shown()[item.key] ?: continue
+            // 2.9.0: a block already in the target language (已是中文) stays as the page has it, whatever was kept for it.
+            if (ComicPageTranslationPolicy.isAlreadyInTarget(item.language, language)) continue
             if (record.drawn[item.key]?.first == text) continue
             val erase = scan.blocks.getOrNull(item.scanIndex)?.erase ?: continue
             val tile = withContext(Dispatchers.Default) {

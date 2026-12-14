@@ -170,6 +170,13 @@ enum ReaderSelectionOutline {
         // comic's furigana or emphasis dots down a column read as one strip,
         // not a row of scallops; a book keeps one bump per word.
         let bridgeGap = comic ? t : 0.25 * t
+        // A reading longer than its text spaces the text out (2.10.0): a gap
+        // of up to T next to a piece with a reading still belongs to the run.
+        var withReading = Set<Int>()
+        for pair in pairAnnotations(boxes, annotations, vertical: vertical)
+        where pair.index >= 0 && itemAt[pair.index] != nil {
+            withReading.insert(pair.index)
+        }
         for (k, line) in lines.enumerated() {
             line.k = k
             let pieces = line.items.sorted { a, b in
@@ -177,11 +184,20 @@ enum ReaderSelectionOutline {
                 return a.index < b.index
             }
             for item in pieces {
-                if let last = line.runs.last, item.u0 <= last.e + runGap {
-                    last.e = max(last.e, item.u1)
+                let reading = withReading.contains(item.index)
+                if let last = line.runs.last,
+                   item.u0 <= last.e + runGap
+                    || (item.u0 - last.e <= t && (last.reading || reading)) {
+                    if item.u1 > last.e {
+                        last.e = item.u1
+                        last.reading = reading
+                    } else if item.u1 == last.e && reading {
+                        last.reading = true
+                    }
                     item.run = last
                 } else {
                     let run = Run(s: item.u0, e: item.u1, k: line.runs.count)
+                    run.reading = reading
                     line.runs.append(run)
                     item.run = run
                 }
@@ -199,18 +215,33 @@ enum ReaderSelectionOutline {
             pitches.append(centre(lines[k]) - centre(lines[k - 1]))
         }
         let pitchP = lines.count >= 3 && !pitches.isEmpty ? median(pitches) : 0
+        // The gap leaves out the readings standing in it (2.10.0): a line's
+        // readings on the side facing its neighbour are not leading.
+        var readingsBefore = [Double](repeating: 0, count: lines.count)
+        var readingsAfter = [Double](repeating: 0, count: lines.count)
+        for pair in pairAnnotations(boxes, annotations, vertical: vertical) {
+            guard pair.index >= 0, let line = itemAt[pair.index]?.line else { continue }
+            let v0 = q(crossStart(pair.rect, vertical))
+            let v1 = q(crossEnd(pair.rect, vertical))
+            if (v0 + v1) / 2 < (line.v0 + line.v1) / 2 {
+                readingsBefore[line.k] = max(readingsBefore[line.k], line.v0 - v0)
+            } else {
+                readingsAfter[line.k] = max(readingsAfter[line.k], v1 - line.v1)
+            }
+        }
         let joined: [Bool] = lines.indices.map { k in
             if k == 0 || lines[k].page != lines[k - 1].page { return false }
             let previous = lines[k - 1]
             let line = lines[k]
-            let gap = line.v0 - previous.v1
+            let gap = max(0, line.v0 - previous.v1 - readingsAfter[k - 1] - readingsBefore[k])
             let pitch = centre(line) - centre(previous)
             if pitchP > 0 && pitch > 1.35 * pitchP { return false }
             if gap <= 1.25 * t { return true }
             return pitchP > 0 && pitch <= 1.2 * pitchP && gap <= 2.5 * t
         }
-        // Runs of joined lines overlapping by T or more are bridged; their
-        // starts (ends) within 0.3T of each other move out to the outer one.
+        // Runs of joined lines overlapping by T or more line up: their starts
+        // (ends) within 0.3T of each other move out to the outer one. Any
+        // overlap at all is bridged below (2.10.0; until 2.9.0 it took T).
         for k in lines.indices.dropFirst() where joined[k] {
             for a in lines[k - 1].runs {
                 for b in lines[k].runs {
@@ -320,13 +351,13 @@ enum ReaderSelectionOutline {
             }
         }
 
-        // Leading between joined lines, where their runs overlap by T or more.
+        // Leading between joined lines, wherever their runs overlap.
         for k in lines.indices.dropFirst() where joined[k] && lines[k].v0 > lines[k - 1].v1 {
             for a in lines[k - 1].runs {
                 for b in lines[k].runs {
                     let s = max(a.s, b.s)
                     let e = min(a.e, b.e)
-                    if e - s >= t { add(s, e, lines[k - 1].v1, lines[k].v0, 0) }
+                    if e - s > 0 { add(s, e, lines[k - 1].v1, lines[k].v0, 0) }
                 }
             }
         }
@@ -896,6 +927,8 @@ enum ReaderSelectionOutline {
         var s: Double
         var e: Double
         let k: Int
+        /// Whether the piece ending the run so far carries a reading.
+        var reading = false
 
         init(s: Double, e: Double, k: Int) {
             self.s = s

@@ -26,6 +26,7 @@ struct GrammarNotebookView: View {
         let bookIDs = Set(books.map(\.id))
         LearningPage {
             LearningHint(text: "在解析结果中保存已有解释，可在这里编辑标题、语言、解释和标签。")
+            GrammarPointLibrarySection()
             LearningTextField(title: "搜索标题、原句、解释或标签", text: $search, systemImage: "magnifyingglass")
                 .accessibilityIdentifier("grammar-search")
             if let error { Text(error).font(.subheadline).foregroundStyle(JerreaderTheme.vermilion) }

@@ -16,7 +16,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -27,7 +26,6 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
@@ -54,6 +52,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -103,9 +102,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
@@ -121,6 +121,7 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Constraints
@@ -137,6 +138,10 @@ import com.jerreader.android.reader.ComicSheetSettings
 import com.jerreader.android.reader.PreviousEncounterRow
 import com.jerreader.android.reader.ReaderAIActions
 import com.jerreader.android.reader.ReaderSettingsSheet
+import com.jerreader.android.reader.ReaderWindowLayoutRequest
+import com.jerreader.android.reader.ReaderWindowLayoutState
+import com.jerreader.android.reader.ReaderWindowOpacityPanel
+import com.jerreader.android.reader.readerWindowPlacement
 import com.jerreader.android.translation.chatgptplan.ChatGPTPlanError
 import com.jerreader.android.ui.AIBarAction
 import com.jerreader.android.ui.AIModelsScreen
@@ -145,6 +150,7 @@ import com.jerreader.android.ui.AISheetBar
 import com.jerreader.android.ui.ChatGPTPlanActions
 import com.jerreader.android.ui.ContextualLookupSheet
 import com.jerreader.android.ui.GrammarNoteEditor
+import com.jerreader.android.reader.asSourceAlignment
 import com.jerreader.android.ui.JapaneseFuriganaText
 import com.jerreader.android.ui.SaveGrammarNoteButton
 import com.jerreader.shared.domain.LanguageCode
@@ -152,6 +158,9 @@ import com.jerreader.shared.library.ReaderAppearance
 import com.jerreader.shared.library.ReaderInterfaceDefaults
 import com.jerreader.shared.library.ReaderLayoutMode
 import com.jerreader.shared.library.ReaderSelectionVisualStyle
+import com.jerreader.shared.library.ReaderTapArbitration
+import com.jerreader.shared.library.ReaderWindowDismissal
+import com.jerreader.shared.library.ReaderWindowPlacement
 import com.jerreader.shared.library.ReaderThemeOption
 import com.jerreader.shared.translation.AIReadingActionPolicy
 import com.jerreader.shared.translation.ContextExplanationService
@@ -165,6 +174,8 @@ import com.jerreader.shared.ui.JerreaderDivider
 import com.jerreader.shared.ui.JerreaderElevation
 import com.jerreader.shared.ui.JerreaderGlyph
 import com.jerreader.shared.ui.JerreaderIcon
+import com.jerreader.shared.ui.GlassRole
+import com.jerreader.shared.ui.JerreaderGlassScope
 import com.jerreader.shared.ui.JerreaderMotion
 import com.jerreader.shared.ui.JerreaderRadius
 import com.jerreader.shared.ui.JerreaderSpacing
@@ -176,7 +187,9 @@ import com.jerreader.shared.ui.ReaderPageTranslationToggle
 import com.jerreader.shared.ui.ReaderToastHost
 import com.jerreader.shared.ui.ReaderTopChrome
 import com.jerreader.shared.ui.TranslationMenuEntry
+import com.jerreader.shared.ui.CardBodyText
 import com.jerreader.shared.ui.TranslationCard
+import com.jerreader.shared.ui.TranslationCardScrollProbe
 import com.jerreader.shared.ui.TranslationCardState
 // 2.6.0: the card's new frame, its 原文 section with 原文修订, and 减弱动态效果.
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -186,6 +199,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import com.jerreader.shared.ui.LocalJerreaderReduceMotion
+import com.jerreader.shared.ui.TranslationCardLanguages
 import com.jerreader.shared.ui.TranslationCardSource
 import com.jerreader.shared.ui.TranslationCardSurface
 import com.jerreader.shared.ui.TranslationCardText
@@ -194,6 +208,8 @@ import com.jerreader.shared.ui.TranslationSourceEditorState
 import com.jerreader.shared.ui.jerreaderCanvasBackground
 import com.jerreader.shared.ui.jerreaderElevation
 import com.jerreader.shared.ui.jerreaderPalette
+import com.jerreader.shared.ui.glassSource
+import com.jerreader.shared.ui.glassSurface
 import com.jerreader.shared.ui.jerreaderPaperCard
 import com.jerreader.shared.ui.jerreaderReveal
 import kotlin.math.abs
@@ -369,8 +385,6 @@ private fun ComicSystemBarsEffect(
     }
 }
 
-private data class ComicPopupShift(val dx: Float, val dy: Float)
-
 private class ComicFloatingPlacement {
     var originX = 0f
     var originY = 0f
@@ -380,6 +394,7 @@ private class ComicFloatingPlacement {
     var maxY = 0f
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ComicReaderScreen(
     activity: ComponentActivity,
@@ -395,6 +410,11 @@ private fun ComicReaderScreen(
     val statusBarTopPx = WindowInsets.statusBars.union(WindowInsets.displayCutout).getTop(density)
     val navBarBottomPx = WindowInsets.navigationBars.getBottom(density)
     val statusBarTopDp = with(density) { statusBarTopPx.toDp() }
+    // The top bar's capsules start below the status bar's band even while it is hidden, as iOS keeps
+    // its top safe area under a hidden status bar (A2 丁); the pages still run under it.
+    val chromeTopInsetDp = with(density) {
+        WindowInsets.statusBarsIgnoringVisibility.union(WindowInsets.displayCutout).getTop(density).toDp()
+    }
     val navBarBottomDp = with(density) { navBarBottomPx.toDp() }
 
     var topChromeHeightPx by remember { mutableIntStateOf(0) }
@@ -407,7 +427,12 @@ private fun ComicReaderScreen(
     val topReservedDp = with(density) { if (isStandardLayout) topChromeHeightPx.toDp() else 0.dp }
     val bottomReservedDp = with(density) { if (isStandardLayout) bottomChromeHeightPx.toDp() else 0.dp }
 
+    JerreaderGlassScope {
     Box(Modifier.fillMaxSize().background(pageColor)) {
+        // 2.9.0: the pages are what the bars, the notices and the card show
+        // through (blur at Android 12+); the page colour is part of it, so the
+        // bars over an edge still have the paper behind them.
+        Box(Modifier.fillMaxSize().background(pageColor).glassSource()) {
         Box(
             Modifier
                 .fillMaxSize()
@@ -430,6 +455,7 @@ private fun ComicReaderScreen(
                     ComicPages(session = session, pageCount = load.pageCount)
                 }
             }
+        }
         }
 
         // Immersive edge reveal zones (aligned with ReaderActivity & iOS)
@@ -479,11 +505,12 @@ private fun ComicReaderScreen(
                     isBookmarked = session.isCurrentPageBookmarked,
                     onClose = onClose,
                     onTableOfContents = { session.showsBookmarks = true },
+                    tableOfContentsLabel = "书签列表",
                     onToggleBookmark = session::toggleBookmark,
                     onAppearance = { session.openSettings(atTranslation = false) },
                     pageColor = pageColor,
                     transparency = appPreferences.topBarTransparency,
-                    topInset = statusBarTopDp,
+                    topInset = chromeTopInsetDp,
                     onCompanion = null,
                     // 整页翻译 (2.5.0), where books have the AI companion.
                     onPageTranslate = if (load is ComicLoadState.Ready) {
@@ -535,6 +562,8 @@ private fun ComicReaderScreen(
                         transparency = appPreferences.bottomBarTransparency,
                         bottomInset = navBarBottomDp,
                         showQuickTranslationToggle = false,
+                        onSelectBox = if (session.pageTranslation.showsTranslation(session.currentPage)) null
+                            else session::beginBoxSelection,
                         leftPageLabel = if (isRtl) "下一页" else "上一页",
                         rightPageLabel = if (isRtl) "上一页" else "下一页",
                         progressRightToLeft = isRtl,
@@ -642,10 +671,11 @@ private fun ComicReaderScreen(
                 val pillShape = CircleShape
                 val action = stateNotice.notice.action
                 Surface(
-                    modifier = Modifier.jerreaderElevation(JerreaderElevation.CARD, pillShape),
+                    modifier = Modifier
+                        .jerreaderElevation(JerreaderElevation.CARD, pillShape)
+                        .glassSurface(pillShape, GlassRole.Pill, palette.raisedPaper),
                     shape = pillShape,
-                    color = palette.raisedPaper,
-                    border = BorderStroke(0.75.dp, palette.line)
+                    color = Color.Transparent
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -668,6 +698,7 @@ private fun ComicReaderScreen(
                 }
             }
         }
+    }
     }
 
     if (session.showsBookmarks) {
@@ -717,52 +748,74 @@ private fun ComicPageTranslationDialog(
     onKeepOn: () -> Unit,
     onCancel: () -> Unit
 ) {
-    AlertDialog(
-        onDismissRequest = onCancel,
-        title = { Text("整页翻译这一页？") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(JerreaderSpacing.sm)) {
-                Text(
-                    message,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = jerreaderPalette.secondaryText
-                )
-                if (hint != null) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(JerreaderSpacing.xs),
-                        modifier = Modifier
-                            .testTag("comic-page-translate-hint")
-                            .semantics(mergeDescendants = true) {}
-                    ) {
-                        if (isReading) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(14.dp),
-                                strokeWidth = 1.8.dp,
-                                color = jerreaderPalette.accent
-                            )
-                        }
-                        Text(
-                            hint,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = jerreaderPalette.secondaryText
+    // 2.10.0: a short bottom sheet as iOS's (ComicPageTranslationConfirmationSheet), not an alert:
+    // headline, the message, the hint, then three full-width buttons.
+    com.jerreader.shared.ui.JerreaderActionSheetDialog(onDismiss = onCancel) {
+        Column(verticalArrangement = Arrangement.spacedBy(JerreaderSpacing.xs)) {
+            Text(
+                "整页翻译这一页？",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.semantics { heading() }.testTag("comic-page-translate-title")
+            )
+            Text(
+                message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = jerreaderPalette.secondaryText,
+                modifier = Modifier.testTag("comic-page-translate-message")
+            )
+            if (hint != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(JerreaderSpacing.xs),
+                    modifier = Modifier
+                        .testTag("comic-page-translate-hint")
+                        .semantics(mergeDescendants = true) {}
+                ) {
+                    if (isReading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 1.8.dp,
+                            color = jerreaderPalette.accent
                         )
                     }
+                    Text(
+                        hint,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = jerreaderPalette.secondaryText
+                    )
                 }
             }
-        },
-        confirmButton = {
-            Column(horizontalAlignment = Alignment.End) {
-                TextButton(onClick = onOnce, modifier = Modifier.testTag("comic-page-translate-once")) {
-                    Text("只翻这一页")
-                }
-                TextButton(onClick = onKeepOn, modifier = Modifier.testTag("comic-page-translate-session")) {
-                    Text("本次阅读一直开着")
-                }
-                TextButton(onClick = onCancel) { Text("取消") }
+            Spacer(Modifier.height(JerreaderSpacing.xs))
+            com.jerreader.shared.ui.JerreaderPrimaryButton(
+                text = "只翻这一页",
+                onClick = onOnce,
+                modifier = Modifier.testTag("comic-page-translate-once")
+            )
+            com.jerreader.shared.ui.JerreaderTintedButton(
+                text = "本次阅读一直开着",
+                onClick = onKeepOn,
+                modifier = Modifier.testTag("comic-page-translate-session"),
+                height = 50.dp,
+                fullWidth = true
+            )
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 44.dp)
+                    .testTag("comic-page-translate-cancel")
+                    .clickable(role = Role.Button, onClick = onCancel),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    "取消",
+                    color = jerreaderPalette.accent,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
         }
-    )
+    }
 }
 
 /**
@@ -779,10 +832,11 @@ private fun ComicNoticePill(
     val palette = jerreaderPalette
     val pillShape = CircleShape
     Surface(
-        modifier = modifier.jerreaderElevation(JerreaderElevation.CARD, pillShape),
+        modifier = modifier
+            .jerreaderElevation(JerreaderElevation.CARD, pillShape)
+            .glassSurface(pillShape, GlassRole.Pill, palette.raisedPaper),
         shape = pillShape,
-        color = palette.raisedPaper,
-        border = BorderStroke(0.75.dp, palette.line)
+        color = Color.Transparent
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -835,6 +889,13 @@ private fun copyComicTextToClipboard(context: Context, session: ComicReaderSessi
 @Composable
 private fun ComicPages(session: ComicReaderSession, pageCount: Int) {
     val pagerState = rememberPagerState(initialPage = session.currentPage) { pageCount }
+    val context = LocalContext.current
+    val effect = remember(context) { context.getSharedPreferences("reader.surface", 0).getInt("turnEffect", 1) }
+    val instant = effect == 0 || android.provider.Settings.Global.getFloat(context.contentResolver,
+        android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+    val curls = !instant && effect == 2 && pageCount > 1 &&
+        context.getSystemService(android.app.ActivityManager::class.java)?.isLowRamDevice == false
+    val ready = remember(session) { androidx.compose.runtime.mutableStateMapOf<Int, Boolean>() }
     var zoomed by remember { mutableStateOf(false) }
     var boxing by remember { mutableStateOf(false) }
 
@@ -851,7 +912,8 @@ private fun ComicPages(session: ComicReaderSession, pageCount: Int) {
         val target = session.pageRequest ?: return@LaunchedEffect
         zoomed = false
         try {
-            pagerState.animateScrollToPage(target)
+            if (instant || (curls && ready[target] != true)) pagerState.scrollToPage(target)
+            else pagerState.animateScrollToPage(target)
         } finally {
             // Also when cut short: a request left behind would make asking
             // for the same page again do nothing.
@@ -872,12 +934,22 @@ private fun ComicPages(session: ComicReaderSession, pageCount: Int) {
             turnUnderWay = session.pageRequest != null
         ),
         beyondViewportPageCount = 1,
+        flingBehavior = if (instant) androidx.compose.foundation.pager.PagerDefaults.flingBehavior(
+            state = pagerState, snapAnimationSpec = androidx.compose.animation.core.snap()
+        ) else androidx.compose.foundation.pager.PagerDefaults.flingBehavior(state = pagerState),
         modifier = Modifier.fillMaxSize()
     ) { page ->
         ComicPage(
             session = session,
             page = page,
             isCurrentPage = page == pagerState.settledPage,
+            onBitmapReady = if (!curls) null else { loaded -> if (loaded) ready[page] = true else ready.remove(page) },
+            modifier = if (!curls || zoomed || boxing || session.boxSelectionMode) Modifier else Modifier.paperFold {
+                val shift = pagerState.currentPage - page + pagerState.currentPageOffsetFraction
+                if (ready[page] != true || ready[page + if (shift > 0) 1 else -1] != true) return@paperFold 0f
+                val sign = if (session.direction == ComicReadingDirection.RIGHT_TO_LEFT) -1f else 1f
+                (pagerState.currentPage - page + pagerState.currentPageOffsetFraction) * sign
+            },
             onZoomChange = { if (page == pagerState.currentPage) zoomed = it },
             onBoxing = { boxing = it }
         )
@@ -898,7 +970,8 @@ internal fun ComicPage(
      * long press or a box, first makes this the page read; the card avoids
      * the text where the slot sits in the list now.
      */
-    webtoon: ComicWebtoonSlot? = null
+    webtoon: ComicWebtoonSlot? = null,
+    onBitmapReady: ((Boolean) -> Unit)? = null
 ) {
     var reloadAttempt by remember(page) { mutableIntStateOf(0) }
     var loadingPage by remember(page, reloadAttempt) { mutableStateOf(true) }
@@ -906,6 +979,10 @@ internal fun ComicPage(
         loadingPage = true
         value = session.bitmap(page)
         loadingPage = false
+    }
+    androidx.compose.runtime.DisposableEffect(page, bitmap != null, onBitmapReady != null) {
+        onBitmapReady?.invoke(bitmap != null)
+        onDispose { onBitmapReady?.invoke(false) }
     }
     var scale by remember(page) { mutableFloatStateOf(1f) }
     var offset by remember(page) { mutableStateOf(Offset.Zero) }
@@ -1048,12 +1125,26 @@ internal fun ComicPage(
                     // As iOS `ComicTapArbiter` (2.2.3 §6.6): an edge tap on a page
                     // not zoomed in acts at once; only the middle, or a zoomed
                     // page, waits to see whether a second tap makes it a zoom.
-                    val edge = ComicTapArbiter.edgeWidth(width, 44.dp.toPx())
+                    fun zoneAt(x: Float, zoomed: Boolean): ComicTapZone {
+                        val policy = session.graph.translationSettings.preferences.value.readerEdgeMode
+                        if (!policy.contains((x / density).toDouble(), (width / density).toDouble(), comic = true))
+                            return ComicTapZone.MIDDLE
+                        return ComicTapArbiter.zone(x, width, ComicTapArbiter.edgeWidth(width, 44.dp.toPx()), zoomed)
+                    }
                     awaitEachGesture {
                         val down = awaitFirstDown()
                         down.consume()
                         val first = waitForUpOrCancellation() ?: return@awaitEachGesture
                         first.consume()
+                        // 2.10.0: while a card is open, or just closed, the tap is ReaderTapArbitration's
+                        // first: a tap away from the card only closes it (and no page turns, no new card).
+                        if (session.windowTapNeedsArbitration()) {
+                            when (session.arbitrateWindowTap((first.position.x / density).toDouble(), (width / density).toDouble())) {
+                                ReaderTapArbitration.Action.CLOSE_WINDOW,
+                                ReaderTapArbitration.Action.NONE -> return@awaitEachGesture
+                                else -> Unit
+                            }
+                        }
                         if (webtoon != null) {
                             // 竖向条漫: no edges to turn and no zoom to wait for.
                             session.focusPage(page)
@@ -1061,7 +1152,7 @@ internal fun ComicPage(
                             return@awaitEachGesture
                         }
                         val zoomedIn = scale > 1.01f
-                        val zone = ComicTapArbiter.zone(first.position.x, width, edge, zoomedIn)
+                        val zone = zoneAt(first.position.x, zoomedIn)
                         val tapped = first.position
                         fun single() = session.tap(page, unitPoint(tapped, clamped = false), zone, down.uptimeMillis)
                         if (!ComicTapArbiter.waitsForDoubleTap(zone, zoomedIn)) {
@@ -1076,7 +1167,7 @@ internal fun ComicPage(
                             return@awaitEachGesture
                         }
                         secondDown.consume()
-                        val secondZone = ComicTapArbiter.zone(secondDown.position.x, width, edge, zoomedIn)
+                        val secondZone = zoneAt(secondDown.position.x, zoomedIn)
                         if (!ComicTapArbiter.waitsForDoubleTap(secondZone, zoomedIn)) {
                             // As iOS: a touch on an edge is never half of a
                             // double tap, so both are taps of their own.
@@ -1086,7 +1177,7 @@ internal fun ComicPage(
                             session.tap(
                                 page,
                                 unitPoint(edgeUp.position, clamped = false),
-                                ComicTapArbiter.zone(edgeUp.position.x, width, edge, scale > 1.01f),
+                                zoneAt(edgeUp.position.x, scale > 1.01f),
                                 secondDown.uptimeMillis
                             )
                             return@awaitEachGesture
@@ -1112,111 +1203,55 @@ internal fun ComicPage(
                     }
                 }
                 .pointerInput(page, image, width, height, boxMode) {
-                    val startBox: (Offset) -> Unit = { point ->
+                    // Keep both endpoints even when the finger lifts before the
+                    // locator completes. A second pointer cancels the gesture.
+                    awaitEachGesture {
+                        val down = awaitFirstDown()
+                        val press = if (boxMode) down else
+                            awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
+                        val start = unitPoint(press.position, clamped = true) ?: return@awaitEachGesture
+                        press.consume()
                         if (webtoon != null) session.focusPage(page)
-                        boxStart = unitPoint(point, clamped = true)
-                        boxEnd = boxStart
                         onBoxing(true)
-                    }
-                    val dragBox: (PointerInputChange, Offset) -> Unit = { change, _ ->
-                        change.consume()
-                        boxEnd = unitPoint(change.position, clamped = true)
-                    }
-                    val endBox: () -> Unit = {
-                        val start = boxStart
-                        val end = boxEnd
-                        boxStart = null
-                        boxEnd = null
-                        onBoxing(false)
-                        if (start != null && end != null) {
-                            val rect = ComicUnitRect(
-                                min(start.x, end.x).toDouble(),
-                                min(start.y, end.y).toDouble(),
-                                abs(end.x - start.x).toDouble(),
-                                abs(end.y - start.y).toDouble()
-                            )
-                            if (rect.width * drawn.width >= 12f && rect.height * drawn.height >= 12f) {
-                                session.box(page, rect)
-                            }
-                        }
-                    }
-                    val cancelBox: () -> Unit = {
-                        boxStart = null
-                        boxEnd = null
-                        onBoxing(false)
-                    }
-                    if (boxMode) {
-                        // 框选模式 (2.2.3 §4.4): a plain drag draws the box.
-                        detectDragGestures(
-                            onDragStart = startBox,
-                            onDragEnd = endBox,
-                            onDragCancel = cancelBox,
-                            onDrag = dragBox
-                        )
-                    } else {
-                        // A long press (2.2.3 §7.2): on text, the word or line under
-                        // the finger is selected and a drag extends it piece by
-                        // piece; on no text, the drag draws a free box as before.
-                        awaitEachGesture {
-                            // Unconsumed only: a selection handle takes its own touches.
-                            val down = awaitFirstDown()
-                            val press = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
-                            val pressPoint = unitPoint(press.position, clamped = true) ?: return@awaitEachGesture
+                        if (boxMode) {
+                            boxStart = start
+                            boxEnd = start
+                        } else {
                             selectingText = true
-                            onBoxing(true)
-                            if (webtoon != null) session.focusPage(page)
-                            session.pressText(page, pressPoint)
-                            var drawingFreeBox = false
-                            val lifted = try {
-                                drag(press.id) { change ->
-                                    change.consume()
-                                    val point = unitPoint(change.position, clamped = true) ?: return@drag
-                                    when (session.pressPhase) {
-                                        ComicReaderSession.PressPhase.FOUND -> session.extendPressedSelection(point)
-                                        ComicReaderSession.PressPhase.MISSING -> {
-                                            if (!drawingFreeBox) {
-                                                drawingFreeBox = true
-                                                boxStart = pressPoint
-                                            }
-                                            boxEnd = point
-                                        }
-                                        else -> Unit
-                                    }
-                                }
-                            } finally {
-                                selectingText = false
-                                onBoxing(false)
-                            }
-                            if (lifted) {
-                                // The lift ends the press: no tap after it.
-                                currentEvent.changes.forEach { if (it.changedToUp()) it.consume() }
-                            }
-                            if (drawingFreeBox) {
-                                session.abandonPress()
-                                val start = boxStart
-                                val end = boxEnd
-                                boxStart = null
-                                boxEnd = null
-                                val rect = if (start != null && end != null) {
-                                    ComicUnitRect(
-                                        min(start.x, end.x).toDouble(),
-                                        min(start.y, end.y).toDouble(),
-                                        abs(end.x - start.x).toDouble(),
-                                        abs(end.y - start.y).toDouble()
-                                    )
+                            session.pressText(page, start)
+                        }
+                        var released = false
+                        var end = start
+                        try {
+                            while (true) {
+                                val change = awaitPointerEvent().changes.singleOrNull() ?: break
+                                if (change.id != press.id || change.isConsumed) break
+                                change.consume()
+                                end = unitPoint(change.position, clamped = true) ?: break
+                                if (!boxMode && session.pressPhase == ComicReaderSession.PressPhase.FOUND) {
+                                    boxStart = null
+                                    boxEnd = null
+                                    session.extendPressedSelection(end)
                                 } else {
-                                    null
+                                    boxStart = start
+                                    boxEnd = end
                                 }
-                                if (lifted && rect != null &&
-                                    rect.width * drawn.width >= 12f && rect.height * drawn.height >= 12f
-                                ) {
-                                    session.box(page, rect)
-                                } else {
-                                    session.endPress()
+                                if (!change.pressed) {
+                                    released = true
+                                    break
                                 }
-                            } else {
-                                session.endPress()
                             }
+                        } finally {
+                            selectingText = false
+                            boxStart = null
+                            boxEnd = null
+                            onBoxing(false)
+                            if (!released && !boxMode) session.clearSelection()
+                        }
+                        if (released) {
+                            val rect = draggedComicBox(start, end, drawn, scale)
+                            if (!boxMode) session.endPress(end, rect)
+                            else if (rect != null) session.box(page, rect)
                         }
                     }
                 }
@@ -1622,8 +1657,6 @@ private fun ComicFloatingTranslationLayer(
     val placement = remember { ComicFloatingPlacement() }
     var cardDragX by remember(cardState?.id) { mutableFloatStateOf(0f) }
     var cardDragY by remember(cardState?.id) { mutableFloatStateOf(0f) }
-    var popupAvoidanceX by remember(cardState?.id) { mutableFloatStateOf(0f) }
-    var popupAvoidanceY by remember(cardState?.id) { mutableFloatStateOf(0f) }
     var floatingCardDragging by remember(cardState?.id) { mutableStateOf(false) }
     // 原文修订 of this card (2.6.0): edited in the card itself, which then
     // keeps above the keyboard as 追问 did (2.1.0); see `aiInputFocused` below.
@@ -1634,9 +1667,31 @@ private fun ComicFloatingTranslationLayer(
     var showsBlockPicture by remember(cardState?.id) { mutableStateOf(false) }
     var showStandaloneAIModels by remember { mutableStateOf<(() -> Unit)?>(null) }
 
+    // 2.10.0: the card's size as last placed (px), for the throw-to-dismiss rule's "four tenths of the window".
+    val floatingCardSizePx = remember { IntArray(2) }
+    val dragDensity = LocalDensity.current.density
+    // 更多 › 窗口不透明度…: the small panel with the slider is open.
+    var showsOpacityPanel by remember(cardState?.id) { mutableStateOf(false) }
+
+    /**
+     * The finger let go of the header after a drag: a fast enough throw, or a drag past 40% of the
+     * card's own width or height, closes it (ReaderWindowDismissal, as the book's window). dp, dp/s.
+     */
+    fun finishFloatingCardDrag(dragX: Float, dragY: Float, velocityX: Float, velocityY: Float) {
+        val dismisses = ReaderWindowDismissal.shouldDismiss(
+            dragX = dragX.toDouble(),
+            dragY = dragY.toDouble(),
+            velocityX = velocityX.toDouble(),
+            velocityY = velocityY.toDouble(),
+            windowWidth = (floatingCardSizePx[0] / dragDensity).toDouble(),
+            windowHeight = (floatingCardSizePx[1] / dragDensity).toDouble()
+        )
+        if (dismisses) session.dismissCard()
+    }
+
     fun dragFloatingCard(dx: Float, dy: Float) {
-        val restX = placement.originX + popupAvoidanceX
-        val restY = placement.originY + popupAvoidanceY
+        val restX = placement.originX
+        val restY = placement.originY
         val x = (restX + cardDragX).coerceIn(placement.minX, placement.maxX)
         val y = (restY + cardDragY).coerceIn(placement.minY, placement.maxY)
         cardDragX = (x + dx).coerceIn(placement.minX, placement.maxX) - restX
@@ -1812,7 +1867,6 @@ private fun ComicFloatingTranslationLayer(
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val density = LocalDensity.current
         val availableHeight = maxHeight
-        val availableWidth = maxWidth
         val selectionGap = 14.dp
 
         // Opening the card hides the immersive bars; the standard ones stay.
@@ -1864,8 +1918,6 @@ private fun ComicFloatingTranslationLayer(
         }
         val rawAnchorTop = anchorBounds?.let { with(density) { it.top.toDp() }.coerceIn(0.dp, availableHeight) } ?: safeTop
         val rawAnchorBottom = anchorBounds?.let { with(density) { it.bottom.toDp() }.coerceIn(0.dp, availableHeight) } ?: safeTop
-        val rawAnchorLeft = anchorBounds?.let { with(density) { it.left.toDp() }.coerceIn(0.dp, availableWidth) } ?: 12.dp
-        val rawAnchorRight = anchorBounds?.let { with(density) { it.right.toDp() }.coerceIn(rawAnchorLeft, availableWidth) } ?: 12.dp
 
         val selectionTop = rawAnchorTop.coerceIn(safeTop, safeBottom)
         val selectionBottom = rawAnchorBottom.coerceIn(selectionTop, safeBottom)
@@ -1893,146 +1945,72 @@ private fun ComicFloatingTranslationLayer(
             aboveFits -> false
             else -> roomBelow > roomAbove
         }
-        val availableCardRoom = if (placeBelow) roomBelow else roomAbove
-        val cardHeight = if (aiInputFocused) preferredCardHeight else minOf(
-            preferredCardHeight,
-            maxOf(availableCardRoom, minimumCardHeight)
-        )
 
-        val safeHorizontalInset = 12.dp
         val topBannerHeight = if (aiResultUnfolded) preferredCardHeight else minOf(preferredCardHeight, availableHeight * 0.30f)
         val topBannerCollides = anchorBounds != null &&
             rawAnchorTop < safeTop + topBannerHeight + selectionGap &&
             rawAnchorBottom > safeTop - selectionGap
         val useTopBanner = translationPreferences.displayMode == TranslationDisplayMode.TOP_BANNER && !topBannerCollides
 
-        val safeLeftPx = with(density) { safeHorizontalInset.toPx() }
-        val safeRightPx = with(density) { availableWidth.toPx() } - safeLeftPx
+        // 2.10.0 (R1-窗口-2): the book's window placement, ReaderWindowPlacement through
+        // readerWindowPlacement, as iOS gives the comic's card the same ReaderWindowLayout as a book's:
+        // the block is the focus and the selection (a comic has no vertical columns), the header is 44
+        // and no action row. The exceptions stay with this caller, as on iOS: 让 AI 看图, an open 原文
+        // and 原文修订 lift the cap to half the safe area (preferredCardHeight, raisedLimitDp), the
+        // keyboard of 原文修订 (aboveKeyboard) and 顶部悬浮 (atTop).
+        val windowLayout = remember(cardState.id) { ReaderWindowLayoutState() }
+        val scrollProbe = remember(cardState.id) { TranslationCardScrollProbe() }
         val safeTopPx = with(density) { safeTop.toPx() }
         val safeBottomPx = with(density) { safeBottom.toPx() }
-        val gapPx = with(density) { selectionGap.toPx() }
-
-        val selectionLeftPx = anchorBounds?.left ?: 0f
-        val selectionRightPx = anchorBounds?.right ?: 0f
-        val selectionTopPx = anchorBounds?.top ?: 0f
-        val selectionBottomPx = anchorBounds?.bottom ?: 0f
-        val expandedSelectionLeft = selectionLeftPx - gapPx
-        val expandedSelectionRight = selectionRightPx + gapPx
-        val expandedSelectionTop = selectionTopPx - gapPx
-        val expandedSelectionBottom = selectionBottomPx + gapPx
-
-        val popupCollisionModifier = Modifier.onGloballyPositioned { coordinates ->
-            if (anchorBounds == null) return@onGloballyPositioned
-            if (cardDragX != 0f || cardDragY != 0f) return@onGloballyPositioned
-            if (aiInputFocused) return@onGloballyPositioned
-            val bounds = coordinates.boundsInParent()
-
-            fun withinSafeArea(shift: ComicPopupShift) = ComicPopupShift(
-                (bounds.left + shift.dx).coerceIn(placement.minX, placement.maxX) - bounds.left,
-                (bounds.top + shift.dy).coerceIn(placement.minY, placement.maxY) - bounds.top
-            )
-
-            fun isClear(shift: ComicPopupShift): Boolean {
-                val left = bounds.left + shift.dx
-                val top = bounds.top + shift.dy
-                val right = bounds.right + shift.dx
-                val bottom = bounds.bottom + shift.dy
-                val withinSafeBounds = left >= safeLeftPx - 1f &&
-                    right <= safeRightPx + 1f &&
-                    top >= safeTopPx - 1f &&
-                    bottom <= safeBottomPx + 1f
-                val intersectsSelection = left < expandedSelectionRight &&
-                    right > expandedSelectionLeft &&
-                    top < expandedSelectionBottom &&
-                    bottom > expandedSelectionTop
-                return withinSafeBounds && !intersectsSelection
-            }
-
-            fun overlapArea(shift: ComicPopupShift): Float {
-                val left = bounds.left + shift.dx
-                val top = bounds.top + shift.dy
-                val right = bounds.right + shift.dx
-                val bottom = bounds.bottom + shift.dy
-                val overlapWidth = (minOf(right, expandedSelectionRight) -
-                    maxOf(left, expandedSelectionLeft)).coerceAtLeast(0f)
-                val overlapHeight = (minOf(bottom, expandedSelectionBottom) -
-                    maxOf(top, expandedSelectionTop)).coerceAtLeast(0f)
-                return overlapWidth * overlapHeight
-            }
-
-            val current = ComicPopupShift(0f, 0f)
-            if (isClear(current)) return@onGloballyPositioned
-
-            val candidates = listOf(
-                ComicPopupShift(0f, expandedSelectionBottom - bounds.top),
-                ComicPopupShift(0f, expandedSelectionTop - bounds.bottom),
-                ComicPopupShift(expandedSelectionLeft - bounds.right, 0f),
-                ComicPopupShift(expandedSelectionRight - bounds.left, 0f)
-            ).map(::withinSafeArea)
-
-            val worthMoving = overlapArea(current) - (bounds.width + bounds.height)
-            val shift = candidates
-                .filter(::isClear)
-                .minByOrNull { abs(it.dx) + abs(it.dy) }
-                ?: candidates
-                    .filter { overlapArea(it) < worthMoving }
-                    .minByOrNull(::overlapArea)
-                ?: return@onGloballyPositioned
-
-            val nextX = bounds.left + shift.dx - placement.originX
-            val nextY = bounds.top + shift.dy - placement.originY
-            if (abs(nextX - popupAvoidanceX) > 0.5f || abs(nextY - popupAvoidanceY) > 0.5f) {
-                popupAvoidanceX = nextX
-                popupAvoidanceY = nextY
-            }
+        val layerWidthPx = constraints.maxWidth.toFloat()
+        val layerHeightPx = constraints.maxHeight.toFloat()
+        val bodyLineHeightDp = with(density) {
+            CardBodyText.LINE_HEIGHT_SP.sp.toPx().roundToInt() / density.density.toDouble()
         }
-
-        fun placedCard(origin: (width: Int, height: Int) -> Offset) =
-            Modifier.layout { measurable, layerConstraints ->
-                val placeable = measurable.measure(
-                    Constraints(
-                        maxWidth = (safeRightPx - safeLeftPx).toInt().coerceAtLeast(0),
-                        maxHeight = layerConstraints.maxHeight
-                    )
+        val raisedLimit = if (aiResultUnfolded) with(density) { preferredCardHeight.toPx() } / density.density else null
+        val cardModifier = Modifier.readerWindowPlacement(
+            state = windowLayout,
+            request = {
+                val block = anchorBounds ?: RectF(0f, 0f, 0f, 0f)
+                ReaderWindowLayoutRequest(
+                    density = density.density,
+                    layerWidthPx = layerWidthPx,
+                    layerHeightPx = layerHeightPx,
+                    safe = RectF(0f, safeTopPx, layerWidthPx, safeBottomPx),
+                    focus = block,
+                    selection = block,
+                    vertical = false,
+                    kind = ReaderWindowPlacement.Kind.TRANSLATION,
+                    // The header (44) and the body's top padding (2).
+                    fixedHeightDp = 46.0,
+                    lineHeightDp = bodyLineHeightDp,
+                    userOriginPx = if (cardDragX != 0f || cardDragY != 0f) {
+                        Offset(placement.originX + cardDragX, placement.originY + cardDragY)
+                    } else null,
+                    raisedLimitDp = raisedLimit?.toDouble(),
+                    aboveKeyboard = aiInputFocused,
+                    atTop = useTopBanner
                 )
-                layout(layerConstraints.maxWidth, layerConstraints.maxHeight) {
-                    val start = origin(placeable.width, placeable.height)
-                    placement.originX = start.x
-                    placement.originY = start.y
-                    placement.minX = safeLeftPx
-                    placement.maxX = maxOf(safeLeftPx, safeRightPx - placeable.width)
-                    placement.minY = safeTopPx
-                    placement.maxY = maxOf(safeTopPx, safeBottomPx - placeable.height)
-                    placeable.place(
-                        (start.x + cardDragX + popupAvoidanceX)
-                            .coerceIn(placement.minX, placement.maxX).roundToInt(),
-                        (start.y + cardDragY + popupAvoidanceY)
-                            .coerceIn(placement.minY, placement.maxY).roundToInt()
-                    )
+            },
+            probe = scrollProbe,
+            onPlaced = { x, y, width, height ->
+                floatingCardSizePx[0] = width
+                floatingCardSizePx[1] = height
+                // The corner the window would have with no drag: what a drag starts from and adds to.
+                if (cardDragX == 0f && cardDragY == 0f) {
+                    placement.originX = x.toFloat()
+                    placement.originY = y.toFloat()
+                }
+                placement.minX = windowLayout.minX
+                placement.maxX = windowLayout.maxX
+                placement.minY = windowLayout.minY
+                placement.maxY = windowLayout.maxY
+                if (com.jerreader.android.BuildConfig.DEBUG) {
+                    session.cardFrameForTesting = RectF(x.toFloat(), y.toFloat(), (x + width).toFloat(), (y + height).toFloat())
+                    session.cardAnchorForTesting = anchorBounds?.let { RectF(it) }
                 }
             }
-
-        val layerWidthPx = constraints.maxWidth.toFloat()
-        val cardModifier = if (useTopBanner) {
-            placedCard { width, _ -> Offset((layerWidthPx - width) / 2f, safeTopPx) }
-                // 320, as iOS: 顶部悬浮 uses the same card, only placed at the top.
-                .widthIn(max = 320.dp)
-                .fillMaxWidth()
-                .heightIn(max = topBannerHeight)
-                .then(popupCollisionModifier)
-        } else {
-            val belowPx = with(density) { (selectionBottom + selectionGap).toPx() }
-            val abovePx = with(density) { (selectionTop - selectionGap).toPx() }
-            placedCard { width, height ->
-                val x = ((layerWidthPx - width) / 2f).coerceIn(safeLeftPx, maxOf(safeLeftPx, safeRightPx - width))
-                Offset(x, if (placeBelow) belowPx else abovePx - height)
-            }
-                // As wide as the reader's card (2.2.3).
-                .widthIn(max = 320.dp)
-                .fillMaxWidth()
-                .heightIn(max = cardHeight)
-                .then(popupCollisionModifier)
-        }
+        )
 
         val soundLookup = cardState.soundLookup
         val isSoundCard = soundLookup != null ||
@@ -2064,13 +2042,26 @@ private fun ComicFloatingTranslationLayer(
         TranslationCardSurface(
             modifier = cardModifier.testTag("comic_floating_translation_card"),
             dragging = floatingCardDragging,
-            // From where it came (2.6.0): under the balloon it comes down, above it rises.
-            rise = if (!useTopBanner && placeBelow) (-12).dp else 12.dp
+            // From where it came (2.6.0): under the balloon it comes down, above it rises (the side the
+            // placement is expected to take: the more roomy one, which it keeps once settled).
+            rise = if (!useTopBanner && placeBelow) (-12).dp else 12.dp,
+            // 窗口不透明度 (2.10.0): the paper over the blurred page, as the book's window.
+            windowOpacity = translationPreferences.windowOpacity
         ) {
+            // 点词对照 (2.10.0): not while it streams, a sound effect's dictionary card or 修订 is open.
+            val comicSuccess = translation as? TranslationCardState.Success
+            val alignment = com.jerreader.android.reader.rememberWindowAlignment(
+                graph = graph,
+                sourceText = if (isSoundCard) "" else cardState.block.text,
+                translatedText = comicSuccess?.takeUnless { it.isStreaming }?.result?.translatedText.orEmpty(),
+                sourceLanguage = cardState.sourceLanguage,
+                isAiTranslation = comicSuccess?.result?.answerSource?.isAIModel == true,
+                revising = revisionDraft != null
+            )
             TranslationCard(
                 state = translation,
                 requestSourceLanguage = cardState.sourceLanguage,
-                requestTargetLanguage = translationPreferences.targetLanguage,
+                requestTargetLanguage = cardState.targetLanguage ?: translationPreferences.targetLanguage,
                 // iOS `loadingTitle` / `loadingDetail`, as on the reader's card.
                 loadingDetail = when {
                     cardState.prefersSoundLookup -> "正在查询本地词典…"
@@ -2080,7 +2071,13 @@ private fun ComicFloatingTranslationLayer(
                 },
                 // The caption says what a book card's does (2.6.0); a sound
                 // effect's says 拟声词 · 词典 and names no translator.
-                directionOverride = if (isSoundCard) "拟声词 · 词典" else null,
+                // 2.9.0: a block already in Chinese for a Chinese target says 已是中文 and shows what was read.
+                directionOverride = when {
+                    isSoundCard -> "拟声词 · 词典"
+                    (translation as? TranslationCardState.Success)?.result?.let(ComicCardLanguages::isAlreadyChinese) == true ->
+                        ComicPageTranslationPolicy.ALREADY_CHINESE
+                    else -> null
+                },
                 // What was read off the page (2.6.0; the caption's 原文：… in
                 // 2.5.0): 原文 before 关闭 opens it under the translation,
                 // with 注音 and 修订 (原文修订, edited in that section).
@@ -2097,7 +2094,18 @@ private fun ComicFloatingTranslationLayer(
                     furigana = {
                         JapaneseFuriganaText(cardState.block.text, graph.offlineDictionary, Modifier.fillMaxWidth())
                     },
-                    onRevise = { session.beginCorrection() }
+                    onRevise = { session.beginCorrection() },
+                    alignment = alignment?.takeIf { revisionDraft == null }?.asSourceAlignment(),
+                    // 语言 (2.9.0): this card's source and target, and 本书都用这个源语言.
+                    languages = TranslationCardLanguages(
+                        sourceChoice = cardState.sourceChoice,
+                        detectedSource = cardState.sourceLanguage,
+                        target = cardState.targetLanguage ?: translationPreferences.targetLanguage,
+                        recognisedSource = cardState.recognisedLanguage,
+                        bookSourceLanguage = session.bookSourceLanguage,
+                        onUseSourceForBook = session::useSourceLanguageForBook,
+                        onChange = session::changeCardLanguages
+                    )
                 ),
                 sourceEditor = revisionDraft?.takeIf { editsInCard }?.let { draft ->
                     TranslationSourceEditorState(
@@ -2123,7 +2131,14 @@ private fun ComicFloatingTranslationLayer(
                 },
                 // What can be done about the reading, in 更多 since 2.2.3 (it
                 // was the card's first layer in 2.2.3 §6.6).
-                subjectMenuEntries = comicReadingMenuEntries(
+                subjectMenuEntries = listOf<TranslationMenuEntry>(
+                    // 更多 › 窗口不透明度… (2.10.0, first, as the book's window).
+                    TranslationMenuEntry.Action(
+                        title = "窗口不透明度…",
+                        icon = com.jerreader.shared.ui.JerreaderIcon.SLIDERS,
+                        identifier = "translation-menu-opacity"
+                    ) { showsOpacityPanel = true }
+                ) + comicReadingMenuEntries(
                     session = session,
                     card = cardState,
                     onShowBlockPicture = { showsBlockPicture = true }
@@ -2137,7 +2152,8 @@ private fun ComicFloatingTranslationLayer(
                 // writes Japanese, on any card but a sound effect's.
                 onToggleFurigana = if (!isSoundCard && (
                     ((translation as? TranslationCardState.Success)?.result?.sourceLanguage ?: cardState.sourceLanguage) == LanguageCode.JAPANESE ||
-                        ((translation as? TranslationCardState.Success)?.result?.targetLanguage ?: translationPreferences.targetLanguage) == LanguageCode.JAPANESE
+                        ((translation as? TranslationCardState.Success)?.result?.targetLanguage
+                            ?: cardState.targetLanguage ?: translationPreferences.targetLanguage) == LanguageCode.JAPANESE
                     )
                 ) {
                     { graph.appSettings.updateJapaneseFurigana(!interfacePreferences.japaneseFuriganaEnabled) }
@@ -2161,7 +2177,9 @@ private fun ComicFloatingTranslationLayer(
                             TranslationCardText(
                                 text = success.result.translatedText,
                                 isStreaming = success.isStreaming,
-                                language = success.result.targetLanguage
+                                language = success.result.targetLanguage,
+                                highlights = alignment?.translationHighlights.orEmpty(),
+                                waiting = alignment?.waiting == true
                             )
                         }
                         // With 日语注音 on, the source's furigana under the translation (2.2.3).
@@ -2186,7 +2204,16 @@ private fun ComicFloatingTranslationLayer(
                 onRetry = session::retry,
                 onCopy = onCopy,
                 onOpenSettings = { session.openSettings(atTranslation = true) },
-                onFavorite = if (soundLookup == null) session::favoriteCurrentTranslation else null,
+                // 2.9.0: 已是中文 has no translation to keep (it would store the reading as its own translation).
+                onFavorite = if (
+                    soundLookup == null &&
+                    (translation as? TranslationCardState.Success)?.result?.let(ComicCardLanguages::isAlreadyChinese) != true
+                ) {
+                    session::favoriteCurrentTranslation
+                } else {
+                    null
+                },
+                practice = { result -> session.practiceLine(result)?.let { com.jerreader.android.ui.PracticeButton(graph, it, true) } },
                 isFavorited = session.isCurrentCardFavorited,
                 isSpeaking = com.jerreader.android.speech.SpeechFeatureAvailability.IS_ENABLED &&
                     graph.speechService.isSpeaking.collectAsState().value &&
@@ -2242,8 +2269,18 @@ private fun ComicFloatingTranslationLayer(
                 } else {
                     null
                 },
+                scrollProbe = scrollProbe,
                 onDrag = ::dragFloatingCard,
-                onDraggingChange = { floatingCardDragging = it }
+                onDraggingChange = { floatingCardDragging = it },
+                onDragEnd = ::finishFloatingCardDrag
+            )
+        }
+        if (showsOpacityPanel) {
+            ReaderWindowOpacityPanel(
+                stored = translationPreferences.windowOpacity,
+                hasBlur = com.jerreader.shared.ui.surfaceHasBlur(),
+                onChange = graph.translationSettings::updateWindowOpacity,
+                onDismiss = { showsOpacityPanel = false }
             )
         }
     }
@@ -2268,7 +2305,10 @@ private fun ComicFloatingTranslationLayer(
                 },
                 onAnswered = {
                     if (translationPreferences.translationHapticsEnabled) {
-                        view.performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK)
+                        view.performHapticFeedback(
+                            if (android.os.Build.VERSION.SDK_INT >= 30) android.view.HapticFeedbackConstants.CONFIRM
+                            else android.view.HapticFeedbackConstants.CONTEXT_CLICK
+                        )
                     }
                 }
             )
@@ -2428,23 +2468,12 @@ private fun ComicBookmarksSheet(
     onDismiss: () -> Unit
 ) {
     val palette = jerreaderPalette
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = palette.canvas,
-        dragHandle = null
+    com.jerreader.shared.ui.JerreaderSheetDialog(
+        title = "书签",
+        onDismiss = onDismiss,
+        initialDetent = com.jerreader.shared.ui.JerreaderSheetDetent.Medium
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(bottom = JerreaderSpacing.xl)
-        ) {
-            AISheetBar(
-                "书签",
-                trailing = AIBarAction("完成", emphasized = true, onClick = onDismiss)
-            )
+        run {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2549,3 +2578,46 @@ private fun ComicBookmarksSheet(
  * not grow with it.
  */
 private const val AccessibilityFontScale = 1.5f
+
+/** Coordinates have already been unzoomed. Reject tiny drags in display pixels. */
+internal fun draggedComicBox(start: Offset, end: Offset, drawn: Size, zoom: Float): ComicUnitRect? {
+    val width = abs(end.x - start.x)
+    val height = abs(end.y - start.y)
+    if (width * drawn.width * zoom < 12f || height * drawn.height * zoom < 12f) return null
+    return ComicUnitRect(
+        min(start.x, end.x).toDouble(), min(start.y, end.y).toDouble(),
+        width.toDouble(), height.toDouble()
+    )
+}
+
+// The pager owns the two real pages and all input. Paint the fold from the
+// visible page only. Returning to zero leaves both pixels and progress intact.
+private fun Modifier.paperFold(offset: () -> Float) = drawWithContent {
+    val distance = offset().coerceIn(-1f, 1f)
+    val progress = kotlin.math.abs(distance)
+    drawContent()
+    if (progress > 0.001f && progress < 0.999f) {
+        val width = size.width * 0.12f * kotlin.math.sin(Math.PI * progress).toFloat()
+        val right = distance > 0
+        val boundary = if (right) size.width else 0f
+        val side = if (right) -1f else 1f
+        val left = if (right) boundary - width else 0f
+        // One overlay per side. Drawing the underlying page repeatedly here also
+        // repaints every translated tile and the selection layer on each frame.
+        val tip = boundary + side * width
+        val fold = androidx.compose.ui.graphics.Path().apply {
+            moveTo(boundary, 0f)
+            lineTo(tip, size.height * .035f)
+            cubicTo(tip - side * width * .42f, size.height * .33f,
+                tip - side * width * .42f, size.height * .67f, tip, size.height * .965f)
+            lineTo(boundary, size.height)
+            close()
+        }
+        val shadow = listOf(Color.Transparent, Color.Black.copy(alpha = .24f))
+        val shades = listOf(Color.White.copy(alpha = .90f), Color(0xfff7f3ed).copy(alpha = .72f),
+            Color.White.copy(alpha = .90f), Color.Black.copy(alpha = .22f))
+        drawRect(Brush.horizontalGradient(if (right) shadow else shadow.reversed(), left, left + width),
+            topLeft = Offset(left, 0f), size = Size(width, size.height))
+        drawPath(fold, Brush.horizontalGradient(if (right) shades else shades.reversed(), left, left + width))
+    }
+}

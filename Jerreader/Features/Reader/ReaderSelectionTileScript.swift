@@ -381,15 +381,28 @@ enum ReaderSelectionTileScript {
       // comic's furigana or emphasis dots down a column read as one strip,
       // not a row of scallops; a book keeps one bump per word.
       const bridgeGap = comic ? T : 0.25 * T;
+      // A reading longer than its text spaces the text out (2.10.0): a gap of
+      // up to T next to a piece with a reading still belongs to the run.
+      const withReading = new Set();
+      jerreaderSelectionPairAnnotations(base, annotations, vertical).forEach((pair) => {
+        if (pair.index >= 0 && itemAt.has(pair.index)) withReading.add(pair.index);
+      });
       lines.forEach((line, k) => {
         line.k = k;
         line.items.slice().sort((a, b) => a.u0 - b.u0 || a.index - b.index).forEach((item) => {
           const last = line.runs.length ? line.runs[line.runs.length - 1] : null;
-          if (last && item.u0 <= last.e + runGap) {
-            last.e = Math.max(last.e, item.u1);
+          const reading = withReading.has(item.index);
+          if (last && (item.u0 <= last.e + runGap ||
+              (item.u0 - last.e <= T && (last.reading || reading)))) {
+            if (item.u1 > last.e) {
+              last.e = item.u1;
+              last.reading = reading;
+            } else if (item.u1 === last.e && reading) {
+              last.reading = true;
+            }
             item.run = last;
           } else {
-            item.run = { s: item.u0, e: item.u1, k: line.runs.length };
+            item.run = { s: item.u0, e: item.u1, k: line.runs.length, reading: reading };
             line.runs.push(item.run);
           }
           item.line = line;
@@ -400,6 +413,22 @@ enum ReaderSelectionTileScript {
       // 1.25T, or, with three lines or more, when their pitch is at most 1.2
       // times the usual pitch P and the gap at most 2.5T (generous leading).
       // With three lines or more a pitch over 1.35P is a paragraph break.
+      // The gap leaves out the readings standing in it (2.10.0): a line's
+      // readings on the side facing its neighbour are not leading.
+      const readingsBefore = lines.map(() => 0);
+      const readingsAfter = lines.map(() => 0);
+      jerreaderSelectionPairAnnotations(base, annotations, vertical).forEach((pair) => {
+        const item = pair.index >= 0 ? itemAt.get(pair.index) : null;
+        if (!item) return;
+        const line = item.line;
+        const v0 = q(crossStart(pair.rect));
+        const v1 = q(crossEnd(pair.rect));
+        if ((v0 + v1) / 2 < (line.v0 + line.v1) / 2) {
+          readingsBefore[line.k] = Math.max(readingsBefore[line.k], line.v0 - v0);
+        } else {
+          readingsAfter[line.k] = Math.max(readingsAfter[line.k], v1 - line.v1);
+        }
+      });
       const centre = (line) => (line.v0 + line.v1) / 2;
       const pitches = [];
       for (let k = 1; k < lines.length; k += 1) {
@@ -409,7 +438,7 @@ enum ReaderSelectionTileScript {
       const joined = lines.map((line, k) => {
         if (k === 0 || line.page !== lines[k - 1].page) return false;
         const previous = lines[k - 1];
-        const gap = line.v0 - previous.v1;
+        const gap = Math.max(0, line.v0 - previous.v1 - readingsAfter[k - 1] - readingsBefore[k]);
         const pitch = centre(line) - centre(previous);
         if (P > 0 && pitch > 1.35 * P) return false;
         if (gap <= 1.25 * T) return true;
@@ -418,8 +447,9 @@ enum ReaderSelectionTileScript {
       const runPairs = (k, visit) => {
         lines[k - 1].runs.forEach((a) => lines[k].runs.forEach((b) => visit(a, b)));
       };
-      // Runs of joined lines that overlap by at least T are bridged; their
-      // starts (ends) within 0.3T of each other move out to the outer one.
+      // Runs of joined lines that overlap by at least T line up: their starts
+      // (ends) within 0.3T of each other move out to the outer one. Any overlap
+      // at all is bridged further down (2.10.0; until 2.9.0 it took T).
       for (let k = 1; k < lines.length; k += 1) {
         if (!joined[k]) continue;
         runPairs(k, (a, b) => {
@@ -521,7 +551,7 @@ enum ReaderSelectionTileScript {
         runPairs(k, (a, b) => {
           const s = Math.max(a.s, b.s);
           const e = Math.min(a.e, b.e);
-          if (e - s >= T) add(s, e, lines[k - 1].v1, lines[k].v0, 0);
+          if (e - s > 0) add(s, e, lines[k - 1].v1, lines[k].v0, 0);
         });
       }
       // A reading too far from its text is a block of its own.

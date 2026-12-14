@@ -107,7 +107,7 @@ object ReaderInterfaceDefaults {
         return when (appearance.theme) {
             ReaderThemeOption.LIGHT -> 0xFFFFFFFFL
             ReaderThemeOption.SEPIA -> 0xFFFAF4E8L
-            ReaderThemeOption.COOL_GRAY -> 0xFFEEF3F6L
+            ReaderThemeOption.COOL_GRAY -> 0xFFEEF3F8L
             ReaderThemeOption.DARK -> 0xFF000000L
         }
     }

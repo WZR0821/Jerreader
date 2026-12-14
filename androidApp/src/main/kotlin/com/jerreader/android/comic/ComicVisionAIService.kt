@@ -4,6 +4,12 @@ import android.util.Base64
 import com.jerreader.android.translation.AIAPIStyle
 import com.jerreader.android.translation.AIRequestTuning
 import com.jerreader.android.translation.DirectAIConfiguration
+import com.jerreader.android.translation.usageTarget
+import com.jerreader.android.translation.usageWire
+import com.jerreader.android.usage.AIUsageMeter
+import com.jerreader.android.usage.declaringAIFeature
+import com.jerreader.shared.translation.AIFeature
+import com.jerreader.shared.translation.AIUsageAccumulator
 import com.jerreader.shared.domain.LanguageCode
 import java.net.HttpURLConnection
 import java.net.URL
@@ -33,8 +39,19 @@ sealed class ComicVisionException(message: String) : Exception(message) {
  * and only then, the picture of one block goes to the AI model they set up.
  * A whole page or volume is never sent.
  */
-class ComicVisionAIService(private val configuration: DirectAIConfiguration) {
+class ComicVisionAIService(
+    private val configuration: DirectAIConfiguration,
+    /** Counts the request (2.9.0); the app's own sink gets the record. */
+    private val meter: AIUsageMeter = AIUsageMeter()
+) {
     suspend fun read(
+        imageJpeg: ByteArray,
+        recognized: String?,
+        context: String?,
+        targetLanguage: LanguageCode
+    ): ComicVisionAnswer = declaringAIFeature(AIFeature.VISION) { reading(imageJpeg, recognized, context, targetLanguage) }
+
+    private suspend fun reading(
         imageJpeg: ByteArray,
         recognized: String?,
         context: String?,
@@ -58,17 +75,27 @@ class ComicVisionAIService(private val configuration: DirectAIConfiguration) {
             throw ComicVisionException.Failed
         }
         try {
-            connection.outputStream.use { it.write(request.third.toByteArray()) }
-            when (connection.responseCode) {
-                in 200..299 -> Unit
-                401, 403 -> throw ComicVisionException.AuthenticationFailed
-                404 -> throw ComicVisionException.NotFound
-                400, 413, 415, 422 -> throw ComicVisionException.ImageRejected
-                else -> throw ComicVisionException.Failed
+            // The picture is not text: the estimate counts the instructions and the question.
+            meter.track(usageTarget(configuration), system + question) { counted ->
+                connection.outputStream.use { it.write(request.third.toByteArray()) }
+                val status = connection.responseCode
+                // A refused request is a failure with no tokens, nothing estimated.
+                if (status !in 200..299) counted.refused()
+                when (status) {
+                    in 200..299 -> Unit
+                    401, 403 -> throw ComicVisionException.AuthenticationFailed
+                    404 -> throw ComicVisionException.NotFound
+                    400, 413, 415, 422 -> throw ComicVisionException.ImageRejected
+                    else -> throw ComicVisionException.Failed
+                }
+                val body = connection.inputStream.use { it.readBytes() }.decodeToString()
+                counted.usage = AIUsageAccumulator.ofBody(configuration.style.usageWire, body)
+                val text = answerText(body, configuration.style) ?: throw ComicVisionException.UnreadableAnswer
+                counted.received = { text }
+                val answer = parse(text) ?: throw ComicVisionException.UnreadableAnswer
+                counted.succeeded = true
+                answer
             }
-            val body = connection.inputStream.use { it.readBytes() }.decodeToString()
-            val text = answerText(body, configuration.style) ?: throw ComicVisionException.UnreadableAnswer
-            parse(text) ?: throw ComicVisionException.UnreadableAnswer
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: ComicVisionException) {

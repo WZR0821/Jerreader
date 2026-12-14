@@ -1,0 +1,225 @@
+package com.jerreader.android.reader
+
+import android.graphics.RectF
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
+import com.jerreader.shared.library.ReaderWindowPlacement
+import com.jerreader.shared.ui.TranslationCardScrollProbe
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/**
+ * 窗口位置 (2.10.0): what [ReaderWindowPlacement] is given, in pixels of the
+ * floating layer (the pure function reads dp, so [density] converts). The
+ * rules live in the pure function and its parity cases; this only gathers the
+ * inputs and carries the old callers' exceptions (the window above the
+ * keyboard, 顶部悬浮, an open AI answer) by swapping the limit and clamping.
+ */
+class ReaderWindowLayoutRequest(
+    val density: Float,
+    val layerWidthPx: Float,
+    val layerHeightPx: Float,
+    /** The area a window may use: the layer less the bars, the keyboard and the edge gap. */
+    val safe: RectF,
+    /** The tapped line or column (the whole selection when only that is known). */
+    val focus: RectF,
+    /** The selection's outer frame. */
+    val selection: RectF,
+    val vertical: Boolean,
+    val kind: ReaderWindowPlacement.Kind,
+    /** The header and the action row: what does not scroll. */
+    val fixedHeightDp: Double,
+    /** The part of [fixedHeightDp] that is a fixed row the cap grows by (the word window's actions, 44); 0 for none. */
+    val footerDp: Double = 0.0,
+    val lineHeightDp: Double,
+    val contentWidthDp: Double = 240.0,
+    val paragraph: Boolean = false,
+    /** The reader's own place for the window (top left, px), after a drag. */
+    val userOriginPx: androidx.compose.ui.geometry.Offset? = null,
+    /** An open AI answer or 原文 lets a window grow to this many dp (half the safe area). */
+    val raisedLimitDp: Double? = null,
+    /** 追问 has the keyboard: the window sits on the bottom of [safe], which ends above it. */
+    val aboveKeyboard: Boolean = false,
+    /** 顶部悬浮: the window sits on the top of [safe]. */
+    val atTop: Boolean = false
+)
+
+/** What one window remembers between passes: the side it was first put on, and the height it was last measured at. */
+class ReaderWindowLayoutState {
+    var lockedSide: ReaderWindowPlacement.Edge? = null
+    var lockedAnchor: ReaderWindowPlacement.Anchor? = null
+    private var lockKey: Any? = null
+
+    /** A bound for the next measurement (px); content taller than it scrolls, and it follows the placed height. */
+    var heightHintPx by mutableIntStateOf(Int.MAX_VALUE)
+
+    /** Where the window was last placed (px, layer coordinates) and what it may be dragged within. */
+    var placedX = 0f
+    var placedY = 0f
+    var minX = 0f
+    var maxX = 0f
+    var minY = 0f
+    var maxY = 0f
+    var placedWidthPx = 0
+    var placedHeightPx = 0
+    var placedEdge: ReaderWindowPlacement.Edge = ReaderWindowPlacement.Edge.OVERLAY
+
+    fun reset() {
+        lockedSide = null
+        lockedAnchor = null
+        lockKey = null
+        heightHintPx = Int.MAX_VALUE
+    }
+
+    internal fun relockIfAnchorMoved(key: Any) {
+        if (lockKey != key) {
+            lockKey = key
+            heightHintPx = Int.MAX_VALUE
+            lockedSide = null
+            lockedAnchor = null
+        }
+    }
+}
+
+private fun RectF.toRect(density: Float) = ReaderWindowPlacement.Rect(
+    x = (left / density).toDouble(), y = (top / density).toDouble(),
+    width = (width() / density).toDouble(), height = (height() / density).toDouble()
+)
+
+/**
+ * Places the window it is on: measured once at a bound, its height worked out
+ * from what the body would need (the body's scroll state says how much more
+ * than it shows it holds, [TranslationCardScrollProbe]), placed by
+ * [ReaderWindowPlacement]. When the placed height differs from the measured
+ * one (a bound was too generous, or room is short) the bound follows it and
+ * the next pass is exact; the pass in between shows the window, anchored on
+ * the edge facing the text, at the height it was measured at.
+ */
+fun Modifier.readerWindowPlacement(
+    state: ReaderWindowLayoutState,
+    request: () -> ReaderWindowLayoutRequest,
+    probe: TranslationCardScrollProbe?,
+    onPlaced: (x: Int, y: Int, width: Int, height: Int) -> Unit = { _, _, _, _ -> }
+): Modifier = layout { measurable, constraints ->
+    val req = request()
+    val d = req.density
+    val screenH = (req.layerHeightPx / d).toDouble()
+    val safeRect = req.safe.toRect(d)
+    val focus = req.focus.toRect(d)
+    val selection = req.selection.toRect(d)
+    state.relockIfAnchorMoved(listOf(req.selection.toShortString(), req.focus.toShortString(), req.vertical, req.kind, req.safe.toShortString(), req.raisedLimitDp))
+    val fixed = req.fixedHeightDp
+    fun input(contentDp: Double) = ReaderWindowPlacement.Input(
+        screenWidth = (req.layerWidthPx / d).toDouble(),
+        screenHeight = screenH,
+        safe = safeRect,
+        focus = focus,
+        selection = selection,
+        vertical = req.vertical,
+        kind = req.kind,
+        contentHeight = contentDp,
+        headerHeight = fixed,
+        lineHeight = req.lineHeightDp,
+        contentWidth = req.contentWidthDp,
+        lockedSide = state.lockedSide,
+        lockedAnchor = state.lockedAnchor,
+        // Determine usable height at the selection before applying the user's drag,
+        // as in ReaderWindowLayout.swift. Moving away must not grow a cramped card.
+        userOrigin = null,
+        paragraph = req.paragraph,
+        footerHeight = req.footerDp
+    )
+    // The width first (a vertical page's side window narrows to its room),
+    // with the least height: the width does not depend on the text.
+    val widthPx = (ReaderWindowPlacement.place(input(108.0)).frame.width * d).roundToInt()
+        .coerceIn(0, constraints.maxWidth)
+    val capDp = max(
+        ReaderWindowPlacement.maximumHeight(req.kind, screenH) + req.footerDp,
+        req.raisedLimitDp ?: 0.0
+    )
+    val boundPx = min(min((capDp * d).roundToInt(), req.safe.height().roundToInt().coerceAtLeast(1)), state.heightHintPx)
+    val placeable = measurable.measure(
+        Constraints(minWidth = widthPx, maxWidth = widthPx, minHeight = 0, maxHeight = boundPx.coerceAtLeast(0))
+    )
+    val contentDp = (placeable.height + (probe?.hiddenPx ?: 0)) / d.toDouble()
+    var out = ReaderWindowPlacement.place(input(contentDp))
+    if (state.lockedSide == null && out.edge != ReaderWindowPlacement.Edge.OVERLAY) {
+        state.lockedSide = out.edge
+        state.lockedAnchor = out.anchor
+    }
+    var frame = out.frame
+    // An open AI answer lifts the limit on the side already chosen.
+    req.raisedLimitDp?.let { raised ->
+        if (out.needsScroll && raised > frame.height) {
+            val room = when (out.edge) {
+                ReaderWindowPlacement.Edge.ABOVE -> frame.maxY - safeRect.minY
+                ReaderWindowPlacement.Edge.BELOW -> safeRect.maxY - frame.minY
+                else -> safeRect.height
+            }
+            val limit = min(raised, room).coerceAtLeast(frame.height)
+            val line = max(1.0, req.lineHeightDp)
+            val grown = if (contentDp <= limit) contentDp else
+                max(frame.height, fixed + kotlin.math.floor((limit - fixed) / line) * line)
+            val y = when (out.edge) {
+                ReaderWindowPlacement.Edge.ABOVE -> frame.maxY - grown
+                ReaderWindowPlacement.Edge.LEFT, ReaderWindowPlacement.Edge.RIGHT -> frame.y - (grown - frame.height) / 2
+                else -> frame.y
+            }
+            frame = ReaderWindowPlacement.Rect(
+                frame.x, y.coerceIn(safeRect.minY, max(safeRect.minY, safeRect.maxY - grown)), frame.width, grown
+            )
+        }
+    }
+    if (req.atTop && !req.vertical) {
+        // 顶部悬浮 is a preference, not permission to cover the sentence being translated
+        // (iOS ReaderWindowLayout.swift, the same rule): the top of the safe area when that is
+        // clear of the selection, else wherever the placement put the window.
+        val gap = if (req.paragraph) ReaderWindowPlacement.PARAGRAPH_GAP else ReaderWindowPlacement.WORD_GAP
+        val anchor = if (selection.isUsable) selection else focus
+        val atTop = frame.copy(y = safeRect.minY)
+        val covers = anchor.isUsable && atTop.intersection(
+            ReaderWindowPlacement.Rect(
+                anchor.x - gap, anchor.y - gap, anchor.width + 2 * gap, anchor.height + 2 * gap
+            )
+        ) != null
+        if (!covers) frame = atTop
+    }
+    req.userOriginPx?.let { origin ->
+        val margin = if (req.vertical) 12.0 else 16.0
+        frame = frame.copy(
+            x = (origin.x / d).toDouble().coerceIn(margin, max(margin, req.layerWidthPx / d.toDouble() - margin - frame.width)),
+            y = (origin.y / d).toDouble().coerceIn(safeRect.minY, max(safeRect.minY, safeRect.maxY - frame.height))
+        )
+    }
+    if (req.aboveKeyboard) frame = frame.copy(y = max(safeRect.minY, safeRect.maxY - frame.height))
+    val placedHeightPx = (frame.height * d).roundToInt()
+    if (kotlin.math.abs(placedHeightPx - placeable.height) > 1 && placedHeightPx != state.heightHintPx) {
+        state.heightHintPx = placedHeightPx
+    }
+    // While the bound catches up, keep the edge that faces the text where it will be.
+    val shownHeight = placeable.height
+    val x = (frame.x * d).roundToInt()
+    var y = (frame.y * d).roundToInt()
+    if (shownHeight != placedHeightPx && out.edge == ReaderWindowPlacement.Edge.ABOVE) {
+        y += placedHeightPx - shownHeight
+    }
+    state.placedX = x.toFloat()
+    state.placedY = y.toFloat()
+    state.placedWidthPx = placeable.width
+    state.placedHeightPx = shownHeight
+    state.placedEdge = out.edge
+    val margin = (if (req.vertical) 12f else 16f) * d
+    state.minX = margin
+    state.maxX = max(margin, req.layerWidthPx - placeable.width - margin)
+    state.minY = req.safe.top
+    state.maxY = max(req.safe.top, req.safe.bottom - shownHeight)
+    onPlaced(x, y, placeable.width, shownHeight)
+    layout(constraints.maxWidth, constraints.maxHeight) {
+        placeable.place(x, y)
+    }
+}

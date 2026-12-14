@@ -30,6 +30,29 @@ struct MangaReadBlock: Equatable, Sendable {
     /// The inked readings (furigana) beside the lines, one box per blob, in
     /// the same coordinates: the selection's outline takes them in (2.5.0).
     var furigana: [CGRect] = []
+    /// 2.9.0: a white balloon holding one short line
+    /// (`MangaTextLocator.isShortBalloon`), where 整页翻译 believes a
+    /// reading of one letter and marks (あ…, `MangaTextPolicy.isPlausiblePageText`).
+    var isShortBalloon = false
+    /// 2.9.0: how `language` was decided. `language` is the block's own:
+    /// `.script` when it is the other CJK language than the book's (a
+    /// balloon in a Japanese or untagged book that read again in Chinese is
+    /// clearly Chinese is `.chinese`; kana in a Chinese book are
+    /// `.japanese`; a reader's correction by its script), `.likelyChinese`
+    /// when a tap's fallback (Vision) reading looked like Chinese forced
+    /// into kanji and could not be settled (`language` stays the book's).
+    var languageJudgement: MangaLanguageJudgement = .book
+
+    /// 2.9.0: the language the block was judged to be in (`language`), for
+    /// the card's 已是中文 and 整页翻译 leaving such blocks as they are.
+    var resolvedLanguage: MangaTextLanguage { language }
+
+    /// 2.9.0: what 整页翻译 believes of this reading
+    /// (`MangaTextPolicy.isPlausiblePageText` in its own language, short
+    /// balloons included).
+    var isPlausiblePageText: Bool {
+        MangaTextPolicy.isPlausiblePageText(text, languageTag: language.pageTextTag, shortBalloon: isShortBalloon)
+    }
 
     /// What the page highlights: the text's own lines, or its glyph box.
     var highlightRects: [CGRect] {
@@ -232,6 +255,8 @@ actor MangaPageTextReader {
         /// `MangaTextPolicy.completeness` of the reading against its block.
         var completeness: Double = 1
         var isPartial = false
+        /// 2.9.0: how `language` was decided.
+        var judgement: MangaLanguageJudgement = .book
     }
 
     /// What the page is read with before there is any text: furigana,
@@ -241,6 +266,11 @@ actor MangaPageTextReader {
     /// The book's language tag, nil when it has none. Then every reading is
     /// tidied, judged and translated in the language it points to.
     private let bookLanguage: String?
+    /// Whether a block may be judged another CJK language than the book's
+    /// (2.9.0: a Chinese balloon in a Japanese book, kana in a Chinese one).
+    /// Off for a reader made for a language the reader chose on the card:
+    /// every block is then read in that language, as chosen.
+    private let judgesEachBlock: Bool
     private let recognizer: any MangaTextRecognizer
     private var pages: [Int: PageState] = [:]
     private var recency: [Int] = []
@@ -253,16 +283,53 @@ actor MangaPageTextReader {
     private var early: [Int: (readings: [ReadingKey: Reading], blocks: [MangaReadBlock])] = [:]
     nonisolated static let log = Logger(subsystem: "com.jerreader.app", category: "ComicRead")
 
-    init(bookLanguage: String?, recognizer: any MangaTextRecognizer = MangaRecognizers.preferred()) {
+    init(
+        bookLanguage: String?,
+        judgesEachBlock: Bool = true,
+        recognizer: any MangaTextRecognizer = MangaRecognizers.preferred()
+    ) {
         let tag = bookLanguage.flatMap { $0.isEmpty ? nil : $0 }
         self.bookLanguage = tag
         language = MangaTextLanguage(bookLanguage: tag)
+        self.judgesEachBlock = judgesEachBlock
         self.recognizer = recognizer
     }
 
-    /// The language a transcript is tidied and judged in.
+    /// The language a recogniser's transcript is tidied and judged in: the
+    /// book's (or for an untagged book the one the reading points to),
+    /// except that 2.9.0 kana in a Chinese book are judged Japanese
+    /// (`kanaInChineseBook`). Chinese in a Japanese or untagged book is not
+    /// taken from a transcript alone (Live Text's Japanese model reads 単
+    /// as 单, and a face as 台吧): only from a reading again in Chinese that
+    /// is clearly Chinese (`read`, `MangaTextPolicy.isClearlyChinese`).
     private func readingLanguage(for transcript: String) -> MangaTextLanguage {
-        MangaTextLanguage.resolved(bookLanguage: bookLanguage, recognized: transcript)
+        kanaInChineseBook(transcript) ?? MangaTextLanguage.resolved(bookLanguage: bookLanguage, recognized: transcript)
+    }
+
+    /// How `readingLanguage(for:)` decided (2.9.0).
+    private func judgement(for transcript: String) -> MangaLanguageJudgement {
+        kanaInChineseBook(transcript) == nil ? .book : .script
+    }
+
+    /// Japanese for a transcript of a Chinese book whose kana lead
+    /// (`MangaTextPolicy.scriptLanguage`, 2.9.0); nil otherwise.
+    private func kanaInChineseBook(_ transcript: String) -> MangaTextLanguage? {
+        guard judgesEachBlock, language == .chinese,
+              MangaTextPolicy.scriptLanguage(of: transcript) == .japanese
+        else { return nil }
+        return .japanese
+    }
+
+    /// The other CJK language text the reader typed points to (2.9.0,
+    /// `MangaTextPolicy.scriptLanguage`): Chinese in a Japanese or untagged
+    /// book (no kana, a simplified-only character), Japanese in a Chinese
+    /// one; nil when it is the book's own or the book is English. A
+    /// correction is what the reader means, so its script settles it.
+    private func typedScript(_ text: String) -> MangaTextLanguage? {
+        guard language != .english, let script = MangaTextPolicy.scriptLanguage(of: text),
+              script != language, script != .english
+        else { return nil }
+        return script
     }
 
     /// Labels a page once; later calls for the same page are free, and a
@@ -468,7 +535,7 @@ actor MangaPageTextReader {
             let half = max(analysis.scaled(MangaTextRules.windowCropHalf), 24)
             let rect = MangaPixelRect(minX: x - half, minY: y - half, maxX: x + half, maxY: y + half)
                 .clipped(width: analysis.width, height: analysis.height) ?? MangaPixelRect(x: x, y: y, width: 1, height: 1)
-            let block = MangaReadBlock(
+            var block = MangaReadBlock(
                 text: text,
                 source: .freeText,
                 isSoundEffect: MangaTextPolicy.isSoundEffect(text, source: .freeText, language: readLanguage),
@@ -477,6 +544,7 @@ actor MangaPageTextReader {
                 isVertical: readLanguage.supportsVerticalText,
                 language: readLanguage
             )
+            block.languageJudgement = judgement(for: raw)
             remember(block, page: page)
             return .found(block)
         }
@@ -486,8 +554,8 @@ actor MangaPageTextReader {
         MangaPixelRect(
             minX: Int(rect.minX * CGFloat(analysis.width)),
             minY: Int(rect.minY * CGFloat(analysis.height)),
-            maxX: Int(rect.maxX * CGFloat(analysis.width)),
-            maxY: Int(rect.maxY * CGFloat(analysis.height))
+            maxX: min(analysis.width - 1, Int(ceil(rect.maxX * CGFloat(analysis.width))) - 1),
+            maxY: min(analysis.height - 1, Int(ceil(rect.maxY * CGFloat(analysis.height))) - 1)
         )
     }
 
@@ -521,12 +589,69 @@ actor MangaPageTextReader {
     }
 
     /// Reads the ink inside a rectangle the reader dragged (unit coordinates).
-    func read(page: Int, in rect: CGRect) async -> MangaReadOutcome {
-        guard let state = pages[page] else { return .nothing }
-        guard let target = manualTarget(page: page, in: rect) else {
-            return .unreadable(bounds: unitRect(manualPixelRect(rect, state.analysis), state.analysis), source: .manual)
+    func read(page: Int, in rect: CGRect, original: CGImage? = nil) async -> MangaReadOutcome {
+        let box = rect.standardized.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+        guard !box.isEmpty, !box.isNull, let state = pages[page] else { return .nothing }
+        if let target = manualTarget(page: page, in: box) {
+            let pixels = offsetRect(target.location.textBounds, by: target.offset)
+            let selectedPixels = manualPixelRect(box, state.analysis)
+            if pixels.minX >= selectedPixels.minX, pixels.maxX <= selectedPixels.maxX,
+               pixels.minY >= selectedPixels.minY, pixels.maxY <= selectedPixels.maxY {
+                let result = await read(target.location, in: target.analysis, page: page, tap: nil, offset: target.offset)
+                guard !Task.isCancelled else { return .nothing }
+                if case .found(let block) = result {
+                    var selected = MangaReadBlock(text: block.text, source: .manual, isSoundEffect: block.isSoundEffect,
+                        bounds: box, textBounds: box.intersection(block.textBounds), isVertical: block.isVertical,
+                        language: block.language, lines: block.lines.filter { box.contains($0.bounds) })
+                    selected.furigana = block.furigana.filter { box.contains($0) }
+                    selected.isPartial = block.isPartial
+                    selected.languageJudgement = block.languageJudgement
+                    return .found(selected)
+                }
+            }
         }
-        return await read(target.location, in: target.analysis, page: page, tap: nil, offset: target.offset)
+        // An explicit box can contain a single character or a caption that has
+        // no balloon. Use only its pixels, never the neighbouring page text.
+        let missed = MangaReadOutcome.unreadable(bounds: box, source: .manual)
+        guard !Task.isCancelled else { return .nothing }
+        let gray: MangaGrayImage
+        if let original {
+            let crop = box.applying(CGAffineTransform(scaleX: CGFloat(original.width), y: CGFloat(original.height))).integral
+            guard let tile = original.cropping(to: crop),
+                  let input = Self.grayImage(from: tile, maximumSide: 1600) else { return missed }
+            gray = input
+        } else {
+            let source = state.analysis.image
+            let pixels = manualPixelRect(box, state.analysis)
+            guard pixels.width > 0, pixels.height > 0 else { return missed }
+            var values: [UInt8] = []
+            for y in pixels.minY...pixels.maxY {
+                let i = y * source.width + pixels.minX
+                values.append(contentsOf: source.pixels[i..<(i + pixels.width)])
+            }
+            gray = MangaGrayImage(width: pixels.width, height: pixels.height, pixels: values)
+        }
+        let full = MangaPixelRect(x: 0, y: 0, width: gray.width, height: gray.height)
+        let light = gray.meanValue(in: full) < MangaTextRules.darkMean ? gray.inverted() : gray
+        let vertical = language.supportsVerticalText && gray.height > gray.width
+        let longest = Double(max(gray.width, gray.height))
+        for attempt in 0...1 {
+            guard !Task.isCancelled else { return .nothing }
+            let factor = min(2000 / longest, attempt == 0 ? max(1, min(4, 640 / longest)) : 2.5)
+            let tile = attempt == 0 ? light : light.inverted()
+            guard let image = Self.cgImage(from: tile, factor: factor) else { continue }
+            let raw = await recognizer.transcript(of: image, language: language) ?? ""
+            guard !Task.isCancelled else { return .nothing }
+            let resolved = readingLanguage(for: raw)
+            let text = Self.cleaned(raw, language: resolved, vertical: vertical, shapes: [])
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+            var block = MangaReadBlock(text: text, source: .manual, isSoundEffect: false, bounds: box,
+                textBounds: box, isVertical: vertical, language: resolved)
+            block.languageJudgement = judgement(for: raw)
+            block.isPartial = !plausible(text, freeText: true, language: resolved)
+            return .found(block)
+        }
+        return missed
     }
 
     // MARK: - A tap before the page is analysed (2.2.3 §4)
@@ -740,7 +865,7 @@ actor MangaPageTextReader {
                 let isPlausible = plausible(text, freeText: true, language: readLanguage)
                 Self.log.debug("page \(page) selection try \(number + 1) \(name, privacy: .public): raw «\(raw, privacy: .public)» → «\(text, privacy: .public)»\(isPlausible ? " used" : "", privacy: .public)")
                 if isPlausible {
-                    found = Reading(text: text, language: readLanguage)
+                    found = Reading(text: text, language: readLanguage, judgement: judgement(for: raw))
                     break
                 }
             }
@@ -751,7 +876,7 @@ actor MangaPageTextReader {
         guard let reading, !reading.text.isEmpty else {
             return .unreadable(bounds: unitBounds, source: .manual)
         }
-        return .found(MangaReadBlock(
+        var selected = MangaReadBlock(
             text: reading.text,
             source: .manual,
             isSoundEffect: false,
@@ -761,7 +886,9 @@ actor MangaPageTextReader {
             language: reading.language,
             lines: chosen.map { MangaReadLine(bounds: unitRect(offsetRect($0.rect, by: target.offset), analysis)) },
             furigana: chosenFurigana
-        ))
+        )
+        selected.languageJudgement = reading.judgement
+        return .found(selected)
     }
 
     /// The reading of the block a selection was made in, when the page has
@@ -897,6 +1024,8 @@ actor MangaPageTextReader {
                     target: target
                 )
                 block.isPartial = reading.isPartial
+                // 2.9.0: and how its language was decided.
+                block.languageJudgement = reading.judgement
             }
             items.append(MangaPageScanItem(
                 block: block,
@@ -932,9 +1061,10 @@ actor MangaPageTextReader {
     func correct(page: Int, block: MangaReadBlock, text: String) {
         guard var state = pages[page] else { return }
         let target = ComicUnitRect(block.bounds)
-        let correctedLanguage = readingLanguage(for: text)
+        let typed = typedScript(text)
+        let correctedLanguage = typed ?? MangaTextLanguage.resolved(bookLanguage: bookLanguage, recognized: text)
         if let index = state.blocks.firstIndex(where: { target.matches($0.bounds) }) {
-            state.blocks[index] = MangaReadBlock(
+            var corrected = MangaReadBlock(
                 text: text,
                 source: block.source,
                 isSoundEffect: false,
@@ -945,6 +1075,9 @@ actor MangaPageTextReader {
                 lines: state.blocks[index].lines,
                 furigana: state.blocks[index].furigana
             )
+            corrected.isShortBalloon = state.blocks[index].isShortBalloon
+            corrected.languageJudgement = typed == nil ? .book : .script
+            state.blocks[index] = corrected
         }
         pages[page] = state
     }
@@ -987,9 +1120,18 @@ actor MangaPageTextReader {
         var bestTry = "none"
         var crops = 0
         let started = Date()
-        func consider(_ raw: String, try name: String) -> Bool {
+        // 2.9.0: `forced` is the language a re-reading was made in (its
+        // reading is judged in it), `judged` how the language was decided
+        // when not by the transcript itself.
+        func consider(
+            _ raw: String,
+            try name: String,
+            in forced: MangaTextLanguage? = nil,
+            judged: MangaLanguageJudgement? = nil
+        ) -> Bool {
             crops += 1
-            let readLanguage = readingLanguage(for: raw)
+            let readLanguage = forced ?? readingLanguage(for: raw)
+            let readJudgement = judged ?? (forced.map { $0 == language ? MangaLanguageJudgement.book : .script } ?? judgement(for: raw))
             let text = Self.cleaned(raw, language: readLanguage, vertical: location.layout.isVertical, shapes: shapes)
             // 2.5.0: which crop, what the recogniser returned and what was
             // made of it, so a misreading can be traced to its source.
@@ -1005,16 +1147,52 @@ actor MangaPageTextReader {
             {
                 return current.completeness >= MangaTextPolicy.partialReading
             }
-            best = Reading(text: text, language: readLanguage, completeness: completeness)
+            best = Reading(text: text, language: readLanguage, completeness: completeness, judgement: readJudgement)
             bestTry = "\(crops) \(name)"
             return completeness >= MangaTextPolicy.partialReading
         }
+        // 2.9.0: whether the block is a short balloon, worked out the first
+        // time a reading again in Chinese needs it (呃… is clearly Chinese
+        // there only).
+        var shortBalloonCache: Bool?
+        func shortBalloon() -> Bool {
+            if let known = shortBalloonCache { return known }
+            let known = MangaTextLocator.isShortBalloon(analysis, location: location)
+            shortBalloonCache = known
+            return known
+        }
+        // 2.9.0: a block is read again in the other CJK language once at most.
+        var readAgain = false
         for (name, attempt) in attempts(for: location, in: analysis, tap: tap, readsVerticalText: recognizer.readsVerticalText) {
             if Task.isCancelled { return .nothing }
             guard let image = attempt() else { continue }
             // Recognised in the book's language (Japanese when untagged);
             // tidied and judged in the language the transcript points to.
             let raw = await recognizer.transcript(of: image, language: language) ?? ""
+            // 2.9.0: what the Japanese model makes of a simplified Chinese
+            // balloon is kanji and few kana (清向, 不孩是送的啊), so such a
+            // reading in a Japanese or untagged book is read again in Chinese;
+            // a clearly Chinese reading (`isClearlyChinese`) is taken and
+            // judged Chinese, past the Shift_JIS check. Kana in a Chinese
+            // book are read again in Japanese. Otherwise the first reading is
+            // judged as before.
+            if judgesEachBlock, !readAgain, language == .japanese, MangaTextPolicy.mayBeChinese(raw) {
+                readAgain = true
+                let again = await recognizer.transcript(of: image, language: .chinese) ?? ""
+                if MangaTextPolicy.isClearlyChinese(again, shortBalloon: shortBalloon()),
+                   consider(again, try: name + " as zh", in: .chinese)
+                {
+                    break
+                }
+            } else if !readAgain, kanaInChineseBook(raw) != nil {
+                readAgain = true
+                let again = await recognizer.transcript(of: image, language: .japanese) ?? ""
+                if MangaTextPolicy.scriptLanguage(of: again) == .japanese,
+                   consider(again, try: name + " as ja", in: .japanese)
+                {
+                    break
+                }
+            }
             if consider(raw, try: name) { break }
         }
         // 2.6.0: the page scan (no tap, not a dragged box) reads many blocks;
@@ -1025,10 +1203,31 @@ actor MangaPageTextReader {
         // using horizontal-first crops (with vertical Japanese restacked).
         if best == nil, !scanning, !Task.isCancelled, recognizer is LiveTextMangaRecognizer {
             let vision = VisionMangaRecognizer()
+            var visionReadAgain = false
             for (name, attempt) in attempts(for: location, in: analysis, tap: tap, readsVerticalText: false) {
                 if Task.isCancelled { return .nothing }
                 guard let image = attempt() else { continue }
                 let raw = await vision.transcript(of: image, language: language) ?? ""
+                // 2.9.0: kanji and few kana from Vision in a Japanese (or
+                // untagged) book, where Live Text read nothing believable,
+                // may be simplified Chinese forced into Japanese kanji
+                // (量人群 for 晕人群): read again in Chinese (Live Text) and
+                // taken when clearly Chinese; otherwise kept as Vision read
+                // it, marked likely Chinese (像是中文) when either reading has
+                // a character only simplified Chinese prints.
+                if judgesEachBlock, !visionReadAgain, language == .japanese, MangaTextPolicy.mayBeChinese(raw) {
+                    visionReadAgain = true
+                    let again = await recognizer.transcript(of: image, language: .chinese) ?? ""
+                    if MangaTextPolicy.isClearlyChinese(again, shortBalloon: shortBalloon()),
+                       consider(again, try: "vision " + name + " as zh", in: .chinese)
+                    {
+                        break
+                    }
+                    let hint = MangaTextPolicy.scriptLanguage(of: again) == .chinese
+                        || MangaTextPolicy.scriptLanguage(of: raw) == .chinese
+                    if consider(raw, try: "vision " + name, judged: hint ? .likelyChinese : nil) { break }
+                    continue
+                }
                 if consider(raw, try: "vision " + name) { break }
             }
         }
@@ -1096,6 +1295,7 @@ actor MangaPageTextReader {
             target: LocatedTarget(location: location, analysis: analysis, tap: nil, offset: offset)
         )
         block.isPartial = reading.isPartial
+        block.languageJudgement = reading.judgement
         let known = pages[page]?.blocks ?? early[page]?.blocks ?? []
         if remembers || !known.contains(where: { $0.bounds == block.bounds }) {
             remember(block, page: page)
@@ -1119,7 +1319,7 @@ actor MangaPageTextReader {
         let furigana = location.layout.furiganaIDs.sorted().map {
             unitRect(offsetRect(analysis.inkBlobs[Int($0)].rect, by: target.offset), analysis)
         }
-        return MangaReadBlock(
+        var block = MangaReadBlock(
             text: text,
             source: location.source,
             isSoundEffect: isSoundEffect,
@@ -1130,6 +1330,8 @@ actor MangaPageTextReader {
             lines: lines,
             furigana: furigana
         )
+        block.isShortBalloon = MangaTextLocator.isShortBalloon(analysis, location: location)
+        return block
     }
 
     private func remember(_ block: MangaReadBlock, page: Int) {
@@ -1194,9 +1396,12 @@ actor MangaPageTextReader {
             crops.append(("box", prepared {
                 MangaTextCrops.box(analysis, rect: textBounds, padding: max(Int(layout.glyphSize * 0.8), 24))
             }))
-            crops.append(("wide box", prepared {
-                MangaTextCrops.box(analysis, rect: textBounds.expanded(by: size), padding: 0)
-            }))
+            // Widening a manual crop would read ink beyond the user's box.
+            if location.source != .manual {
+                crops.append(("wide box", prepared {
+                    MangaTextCrops.box(analysis, rect: textBounds.expanded(by: size), padding: 0)
+                }))
+            }
         }
         if readsVerticalText && verticalCjk {
             crops.append(("restacked", prepared { MangaTextCrops.restackedVertical(analysis, location: location) }))

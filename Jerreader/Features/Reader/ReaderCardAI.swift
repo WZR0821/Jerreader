@@ -1102,6 +1102,7 @@ private struct ReaderAISetupSheet: View {
                     }
                 }
             }
+            .jerreaderSheetListBackground()
             .navigationTitle("先接入一个 AI 模型")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

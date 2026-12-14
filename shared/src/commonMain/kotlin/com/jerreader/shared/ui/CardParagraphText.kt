@@ -27,13 +27,32 @@ import com.jerreader.shared.domain.LanguageCode
  * the opacity it returns each time it is read (the caller animates it); null
  * leaves it off. Reading a state in [inkDotAlpha] redraws the dot alone.
  */
+/**
+ * The card paragraph's type (2.10.0): the size and the line it sets on, in sp. The reader places a
+ * window by whole lines of this height (`ReaderWindowPlacement.lineHeight`), so the number it
+ * reads is this one and not an estimate.
+ */
+object CardBodyText {
+    const val SIZE_SP = 17f
+    const val LINE_HEIGHT_SP = 25.5f
+}
+
 @Composable
 internal expect fun CardParagraphText(
     text: String,
     language: LanguageCode?,
     accessibilityText: String,
     modifier: Modifier = Modifier,
-    inkDotAlpha: (() -> Float)? = null
+    inkDotAlpha: (() -> Float)? = null,
+    /**
+     * 2.10.0 点词对照: UTF-16 ranges of [text] to wash in the accent colour (原文 and 译文 use the same one).
+     * Android draws them; iOS (this framework's stand-in) ignores the four 点词对照 parameters.
+     */
+    highlights: List<IntRange> = emptyList(),
+    /** A single tap on a character: its UTF-16 offset in [text] (the selection keeps working). Null leaves taps alone. */
+    onTapOffset: ((Int) -> Unit)? = null,
+    /** 对照 in the selection menu (after 拷贝、全选、翻译): the selected [start, end). Null adds no item. */
+    onCompareSelection: ((Int, Int) -> Unit)? = null
 )
 
 /**

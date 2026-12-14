@@ -32,6 +32,14 @@ enum BundledDictionaryTests {
         let digits = await store.english("2026")
         precondition(digits == nil, "no letters, no English lookup")
 
+        // 2.10.0 (R3 batch 2): ECDICT's exam tags come out with the entry, and a Japanese hit has its JMdict id.
+        precondition(run?.examTags == ["中考", "高考"] && ExamTags.level(run?.examTags ?? []) == nil, "run: tags, no exam level")
+        let abandon = await store.english("abandon")
+        precondition(ExamTags.level(abandon?.examTags ?? []) == "CET4" && ExamTags.labels(abandon?.examTags ?? []) == ["CET4", "CET6", "考研", "TOEFL", "GRE"],
+                     "abandon: the easiest exam is its level")
+        let taberu = await store.japanese("食べる")
+        precondition(taberu?.entryID == 1358280 && taberu?.examTags.isEmpty == true, "食べる: entry id")
+
         // Japanese: Chinese with English glosses, a conjugated verb, a later
         // sense, a reading, a word usually written in kana and a miss.
         let kabushiki = await store.japanese("株式")

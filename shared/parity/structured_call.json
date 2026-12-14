@@ -1,0 +1,2833 @@
+{
+  "about": "2.10.0 R3 通用结构化调用口 (SPEC 4 地基): 要求结构化输出 -> 解析 -> 本机核对 -> 格式重试一次 -> 降级. New code on both ends (split out of the multi-turn text path: iOS DirectAITranslationService, Android's counterpart); the cases are provider response bodies fed through the fake HTTP client, so no network. Every request that is sent, retries included, leaves one usage record (requestCount) under the caller's feature id.",
+  "flow": [
+    "1. Send the request (see `requests`). A non-2xx status, a network error or a cancelled call ends the call: outcome degraded, degradedReason requestFailed, NO format retry.",
+    "2. Answer text = the format's text extraction (see `textExtraction`). Empty text is treated as notJSON (step 3).",
+    "3. JSON = `jsonExtraction` rules, parsed STRICTLY (RFC 8259: no single quotes, comments, trailing commas, unquoted keys; Android's org.json is lenient, so use a strict parser). Result must be an object. Failure: retry reason notJSON.",
+    "4. Structure check by the validator (see `validators`). Failure: retry reason badStructure.",
+    "5. Local check per item (see `validators`). Items that fail are dropped one by one and listed in `dropped` (index = position in the model's array). If the model gave at least one item and none survives: retry reason noValidItems. An empty array from the model is a valid empty result.",
+    "6. Retry: exactly one, same system message, the user message plus `retry.userSuffix` with {reason} replaced by retry.reasons[reasonCode]; no earlier answer is sent back. A second failure of steps 3-5 (any reason): outcome degraded, degradedReason = the second failure's code, retryReason = the first failure's code. The retry's own HTTP failure: degraded, degradedReason requestFailed.",
+    "7. After degraded the caller falls back to its local rule (SPEC 4 地基, 规划 F); this call never retries again."
+  ],
+  "retry": {
+    "userSuffix": "\n\n上一次的回答不符合要求：{reason}。请只输出符合要求的 JSON，不要加说明。",
+    "reasons": {
+      "notJSON": "不是有效的 JSON",
+      "badStructure": "缺少必须的字段或字段类型不对",
+      "noValidItems": "内容在原文里找不到"
+    }
+  },
+  "validators": {
+    "terms": {
+      "about": "The reference validator used by every case (the real features add their own on the same plumbing). Input: `sentences` (array of strings).",
+      "structure": "Object with key `terms`: array; each element an object with `sentence` (JSON integer, no fraction, not a boolean or string), `surface` (string, not empty after trimming) and optional `reading` (string, or absent/null). Extra keys are ignored. Anything else: badStructure (one bad element fails the whole answer).",
+      "localCheck": "sentence is an integer literal of any size (no fraction, no exponent); one outside the platform integer range is saturated to the maximum or minimum, so it is simply out of range (not badStructure). sentence must be 0 <= n < sentences.count, else the item is dropped with reason sentenceOutOfRange; surface must occur in sentences[sentence] as an exact substring (no normalisation), else surfaceNotInSentence. Surviving items keep the model's order; `reading` null when absent."
+    }
+  },
+  "requests": {
+    "about": "The body of the structured request, non-streaming. `subset`: every listed field must be present with exactly this value; extra fields (model tuning, reasoning, max tokens) are allowed. The model name goes into the Gemini address, not the body.",
+    "system": "你是学习助手。从给定的句子里挑出值得学的词。只输出 JSON，格式：{\"terms\":[{\"sentence\":句子序号(从0开始),\"surface\":原文里的写法,\"reading\":读音(可省)}]}。",
+    "user": "0. 彼は毎朝コーヒーを飲む。\n1. The library opens at nine.\n2. 我们明天去公园。",
+    "model": "test-model",
+    "cases": [
+      {
+        "format": "chatCompletions",
+        "subset": {
+          "model": "test-model",
+          "stream": false,
+          "messages": [
+            {
+              "role": "system",
+              "content": "你是学习助手。从给定的句子里挑出值得学的词。只输出 JSON，格式：{\"terms\":[{\"sentence\":句子序号(从0开始),\"surface\":原文里的写法,\"reading\":读音(可省)}]}。"
+            },
+            {
+              "role": "user",
+              "content": "0. 彼は毎朝コーヒーを飲む。\n1. The library opens at nine.\n2. 我们明天去公园。"
+            }
+          ]
+        }
+      },
+      {
+        "format": "responses",
+        "subset": {
+          "model": "test-model",
+          "stream": false,
+          "instructions": "你是学习助手。从给定的句子里挑出值得学的词。只输出 JSON，格式：{\"terms\":[{\"sentence\":句子序号(从0开始),\"surface\":原文里的写法,\"reading\":读音(可省)}]}。",
+          "input": "0. 彼は毎朝コーヒーを飲む。\n1. The library opens at nine.\n2. 我们明天去公园。"
+        }
+      },
+      {
+        "format": "anthropicMessages",
+        "subset": {
+          "model": "test-model",
+          "stream": false,
+          "system": "你是学习助手。从给定的句子里挑出值得学的词。只输出 JSON，格式：{\"terms\":[{\"sentence\":句子序号(从0开始),\"surface\":原文里的写法,\"reading\":读音(可省)}]}。",
+          "messages": [
+            {
+              "role": "user",
+              "content": "0. 彼は毎朝コーヒーを飲む。\n1. The library opens at nine.\n2. 我们明天去公园。"
+            }
+          ]
+        }
+      },
+      {
+        "format": "geminiNative",
+        "subset": {
+          "systemInstruction": {
+            "parts": [
+              {
+                "text": "你是学习助手。从给定的句子里挑出值得学的词。只输出 JSON，格式：{\"terms\":[{\"sentence\":句子序号(从0开始),\"surface\":原文里的写法,\"reading\":读音(可省)}]}。"
+              }
+            ]
+          },
+          "contents": [
+            {
+              "role": "user",
+              "parts": [
+                {
+                  "text": "0. 彼は毎朝コーヒーを飲む。\n1. The library opens at nine.\n2. 我们明天去公园。"
+                }
+              ]
+            }
+          ]
+        },
+        "absent": [
+          "model",
+          "stream"
+        ]
+      }
+    ]
+  },
+  "textExtraction": [
+    {
+      "name": "chat: first choice",
+      "format": "chatCompletions",
+      "body": {
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "A"
+            },
+            "finish_reason": "stop"
+          }
+        ]
+      },
+      "text": "A"
+    },
+    {
+      "name": "chat: no choices",
+      "format": "chatCompletions",
+      "body": {
+        "choices": []
+      },
+      "text": ""
+    },
+    {
+      "name": "chat: null content",
+      "format": "chatCompletions",
+      "body": {
+        "choices": [
+          {
+            "message": {
+              "content": null
+            }
+          }
+        ]
+      },
+      "text": ""
+    },
+    {
+      "name": "responses: output_text wins",
+      "format": "responses",
+      "body": {
+        "output_text": "A",
+        "output": [
+          {
+            "content": [
+              {
+                "text": "B"
+              }
+            ]
+          }
+        ]
+      },
+      "text": "A"
+    },
+    {
+      "name": "responses: blank output_text falls to output",
+      "format": "responses",
+      "body": {
+        "output_text": "  ",
+        "output": [
+          {
+            "content": [
+              {
+                "text": "B"
+              }
+            ]
+          }
+        ]
+      },
+      "text": "B"
+    },
+    {
+      "name": "responses: reasoning item without content is skipped, texts joined",
+      "format": "responses",
+      "body": {
+        "output": [
+          {
+            "type": "reasoning"
+          },
+          {
+            "content": [
+              {
+                "text": "A"
+              },
+              {
+                "text": "B"
+              }
+            ]
+          }
+        ]
+      },
+      "text": "AB"
+    },
+    {
+      "name": "anthropic: blocks joined, non-text blocks skipped",
+      "format": "anthropicMessages",
+      "body": {
+        "content": [
+          {
+            "type": "text",
+            "text": "A"
+          },
+          {
+            "type": "tool_use",
+            "id": "x"
+          },
+          {
+            "type": "text",
+            "text": "B"
+          }
+        ]
+      },
+      "text": "AB"
+    },
+    {
+      "name": "gemini: thought parts skipped",
+      "format": "geminiNative",
+      "body": {
+        "candidates": [
+          {
+            "content": {
+              "parts": [
+                {
+                  "text": "t",
+                  "thought": true
+                },
+                {
+                  "text": "A"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "text": "A"
+    },
+    {
+      "name": "gemini: no candidates",
+      "format": "geminiNative",
+      "body": {
+        "promptFeedback": {
+          "blockReason": "SAFETY"
+        }
+      },
+      "text": ""
+    }
+  ],
+  "jsonExtraction": {
+    "rules": "Trim white space and U+FEFF at both ends. If the text contains ``` take the content after the first ``` (skip an optional language word up to the first newline) up to the next ``` or the end; call that the candidate, otherwise the candidate is the whole text. In the candidate take the substring from the first { to the last }; none -> not JSON. Parse it strictly (at most 256 nested levels, the top-level object counts as 1; a lone surrogate escape such as \\uD800 in a string becomes U+FFFD); the top level must be an object.",
+    "cases": [
+      {
+        "name": "plain object",
+        "text": "{\"terms\":[{\"sentence\":0,\"surface\":\"飲む\",\"reading\":\"のむ\"},{\"sentence\":1,\"surface\":\"library\"}]}",
+        "json": "{\"terms\":[{\"sentence\":0,\"surface\":\"飲む\",\"reading\":\"のむ\"},{\"sentence\":1,\"surface\":\"library\"}]}"
+      },
+      {
+        "name": "surrounding whitespace and BOM",
+        "text": "﻿ \n{\"terms\":[{\"sentence\":0,\"surface\":\"飲む\",\"reading\":\"のむ\"},{\"sentence\":1,\"surface\":\"library\"}]}\n ",
+        "json": "{\"terms\":[{\"sentence\":0,\"surface\":\"飲む\",\"reading\":\"のむ\"},{\"sentence\":1,\"surface\":\"library\"}]}"
+      },
+      {
+        "name": "fence with language tag",
+        "text": "```json\n{\"terms\":[{\"sentence\":0,\"surface\":\"飲む\",\"reading\":\"のむ\"},{\"sentence\":1,\"surface\":\"library\"}]}\n```",
+        "json": "{\"terms\":[{\"sentence\":0,\"surface\":\"飲む\",\"reading\":\"のむ\"},{\"sentence\":1,\"surface\":\"library\"}]}"
+      },
+      {
+        "name": "fence without language tag",
+        "text": "```\n{\"terms\":[{\"sentence\":0,\"surface\":\"飲む\",\"reading\":\"のむ\"},{\"sentence\":1,\"surface\":\"library\"}]}\n```",
+        "json": "{\"terms\":[{\"sentence\":0,\"surface\":\"飲む\",\"reading\":\"のむ\"},{\"sentence\":1,\"surface\":\"library\"}]}"
+      },
+      {
+        "name": "prose before and after, no fence",
+        "text": "结果如下：\n{\"terms\":[{\"sentence\":0,\"surface\":\"飲む\",\"reading\":\"のむ\"},{\"sentence\":1,\"surface\":\"library\"}]}\n希望有帮助。",
+        "json": "{\"terms\":[{\"sentence\":0,\"surface\":\"飲む\",\"reading\":\"のむ\"},{\"sentence\":1,\"surface\":\"library\"}]}"
+      },
+      {
+        "name": "fence after prose",
+        "text": "好的：\n```json\n{\"terms\":[{\"sentence\":0,\"surface\":\"飲む\",\"reading\":\"のむ\"},{\"sentence\":1,\"surface\":\"library\"}]}\n```\n以上。",
+        "json": "{\"terms\":[{\"sentence\":0,\"surface\":\"飲む\",\"reading\":\"のむ\"},{\"sentence\":1,\"surface\":\"library\"}]}"
+      },
+      {
+        "name": "unclosed fence reads to the end",
+        "text": "```json\n{\"terms\":[{\"sentence\":0,\"surface\":\"飲む\",\"reading\":\"のむ\"},{\"sentence\":1,\"surface\":\"library\"}]}",
+        "json": "{\"terms\":[{\"sentence\":0,\"surface\":\"飲む\",\"reading\":\"のむ\"},{\"sentence\":1,\"surface\":\"library\"}]}"
+      },
+      {
+        "name": "two fences: the first one",
+        "text": "```json\n{\"a\":1}\n```\n```json\n{\"b\":2}\n```",
+        "json": "{\"a\":1}"
+      },
+      {
+        "name": "no braces",
+        "text": "没有可挑的词",
+        "json": null
+      },
+      {
+        "name": "top-level array: the object inside is taken, structure check then fails",
+        "text": "[{\"a\":1}]",
+        "json": "{\"a\":1}"
+      },
+      {
+        "name": "single quotes are not JSON",
+        "text": "{'terms': []}",
+        "json": null
+      },
+      {
+        "name": "trailing comma is not JSON",
+        "text": "{\"terms\":[{\"sentence\":0,\"surface\":\"飲む\"},]}",
+        "json": null
+      },
+      {
+        "name": "unquoted keys are not JSON",
+        "text": "{terms: []}",
+        "json": null
+      },
+      {
+        "name": "comments are not JSON",
+        "text": "{\"terms\": [] // none\n}",
+        "json": null
+      },
+      {
+        "name": "prose with braces before the object breaks it",
+        "text": "例如 {x} 这样。\n{\"terms\":[{\"sentence\":0,\"surface\":\"飲む\",\"reading\":\"のむ\"},{\"sentence\":1,\"surface\":\"library\"}]}",
+        "json": null
+      },
+      {
+        "name": "empty string",
+        "text": "",
+        "json": null
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "chatCompletions: clean JSON",
+      "format": "chatCompletions",
+      "validator": "terms",
+      "sentences": [
+        "彼は毎朝コーヒーを飲む。",
+        "The library opens at nine.",
+        "我们明天去公园。"
+      ],
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "choices": [
+              {
+                "index": 0,
+                "message": {
+                  "role": "assistant",
+                  "content": "{\"terms\":[{\"sentence\":0,\"surface\":\"飲む\",\"reading\":\"のむ\"},{\"sentence\":1,\"surface\":\"library\"}]}"
+                },
+                "finish_reason": "stop"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "parsed",
+        "requestCount": 1,
+        "result": [
+          {
+            "sentence": 0,
+            "surface": "飲む",
+            "reading": "のむ"
+          },
+          {
+            "sentence": 1,
+            "surface": "library",
+            "reading": null
+          }
+        ],
+        "dropped": [],
+        "retryReason": null,
+        "degradedReason": null
+      }
+    },
+    {
+      "name": "chatCompletions: fenced JSON is read without a retry",
+      "format": "chatCompletions",
+      "validator": "terms",
+      "sentences": [
+        "彼は毎朝コーヒーを飲む。",
+        "The library opens at nine.",
+        "我们明天去公园。"
+      ],
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "choices": [
+              {
+                "index": 0,
+                "message": {
+                  "role": "assistant",
+                  "content": "```json\n{\"terms\":[{\"sentence\":0,\"surface\":\"飲む\",\"reading\":\"のむ\"},{\"sentence\":1,\"surface\":\"library\"}]}\n```"
+                },
+                "finish_reason": "stop"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "parsed",
+        "requestCount": 1,
+        "result": [
+          {
+            "sentence": 0,
+            "surface": "飲む",
+            "reading": "のむ"
+          },
+          {
+            "sentence": 1,
+            "surface": "library",
+            "reading": null
+          }
+        ],
+        "dropped": [],
+        "retryReason": null,
+        "degradedReason": null
+      }
+    },
+    {
+      "name": "chatCompletions: prose instead of JSON, the retry answers",
+      "format": "chatCompletions",
+      "validator": "terms",
+      "sentences": [
+        "彼は毎朝コーヒーを飲む。",
+        "The library opens at nine.",
+        "我们明天去公园。"
+      ],
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "choices": [
+              {
+                "index": 0,
+                "message": {
+                  "role": "assistant",
+                  "content": "好的，我挑了这几个词：飲む、library。"
+                },
+                "finish_reason": "stop"
+              }
+            ]
+          }
+        },
+        {
+          "status": 200,
+          "body": {
+            "choices": [
+              {
+                "index": 0,
+                "message": {
+                  "role": "assistant",
+                  "content": "{\"terms\":[{\"sentence\":0,\"surface\":\"飲む\",\"reading\":\"のむ\"},{\"sentence\":1,\"surface\":\"library\"}]}"
+                },
+                "finish_reason": "stop"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "parsed",
+        "requestCount": 2,
+        "result": [
+          {
+            "sentence": 0,
+            "surface": "飲む",
+            "reading": "のむ"
+          },
+          {
+            "sentence": 1,
+            "surface": "library",
+            "reading": null
+          }
+        ],
+        "dropped": [],
+        "retryReason": "notJSON",
+        "degradedReason": null,
+        "secondUserMessage": "0. 彼は毎朝コーヒーを飲む。\n1. The library opens at nine.\n2. 我们明天去公园。\n\n上一次的回答不符合要求：不是有效的 JSON。请只输出符合要求的 JSON，不要加说明。"
+      }
+    },
+    {
+      "name": "chatCompletions: wrong field names twice degrade",
+      "format": "chatCompletions",
+      "validator": "terms",
+      "sentences": [
+        "彼は毎朝コーヒーを飲む。",
+        "The library opens at nine.",
+        "我们明天去公园。"
+      ],
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "choices": [
+              {
+                "index": 0,
+                "message": {
+                  "role": "assistant",
+                  "content": "{\"words\":[{\"sentence\":0,\"surface\":\"飲む\"}]}"
+                },
+                "finish_reason": "stop"
+              }
+            ]
+          }
+        },
+        {
+          "status": 200,
+          "body": {
+            "choices": [
+              {
+                "index": 0,
+                "message": {
+                  "role": "assistant",
+                  "content": "{\"words\":[{\"sentence\":0,\"surface\":\"飲む\"}]}"
+                },
+                "finish_reason": "stop"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "degraded",
+        "requestCount": 2,
+        "result": null,
+        "dropped": [],
+        "retryReason": "badStructure",
+        "degradedReason": "badStructure",
+        "secondUserMessage": "0. 彼は毎朝コーヒーを飲む。\n1. The library opens at nine.\n2. 我们明天去公园。\n\n上一次的回答不符合要求：缺少必须的字段或字段类型不对。请只输出符合要求的 JSON，不要加说明。"
+      }
+    },
+    {
+      "name": "chatCompletions: every item missing from the sentences, retry fixes it",
+      "format": "chatCompletions",
+      "validator": "terms",
+      "sentences": [
+        "彼は毎朝コーヒーを飲む。",
+        "The library opens at nine.",
+        "我们明天去公园。"
+      ],
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "choices": [
+              {
+                "index": 0,
+                "message": {
+                  "role": "assistant",
+                  "content": "{\"terms\":[{\"sentence\":0,\"surface\":\"珈琲\"},{\"sentence\":1,\"surface\":\"libary\"}]}"
+                },
+                "finish_reason": "stop"
+              }
+            ]
+          }
+        },
+        {
+          "status": 200,
+          "body": {
+            "choices": [
+              {
+                "index": 0,
+                "message": {
+                  "role": "assistant",
+                  "content": "{\"terms\":[{\"sentence\":0,\"surface\":\"飲む\",\"reading\":\"のむ\"},{\"sentence\":1,\"surface\":\"library\"}]}"
+                },
+                "finish_reason": "stop"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "parsed",
+        "requestCount": 2,
+        "result": [
+          {
+            "sentence": 0,
+            "surface": "飲む",
+            "reading": "のむ"
+          },
+          {
+            "sentence": 1,
+            "surface": "library",
+            "reading": null
+          }
+        ],
+        "dropped": [],
+        "retryReason": "noValidItems",
+        "degradedReason": null,
+        "secondUserMessage": "0. 彼は毎朝コーヒーを飲む。\n1. The library opens at nine.\n2. 我们明天去公园。\n\n上一次的回答不符合要求：内容在原文里找不到。请只输出符合要求的 JSON，不要加说明。"
+      }
+    },
+    {
+      "name": "chatCompletions: items not found twice degrade",
+      "format": "chatCompletions",
+      "validator": "terms",
+      "sentences": [
+        "彼は毎朝コーヒーを飲む。",
+        "The library opens at nine.",
+        "我们明天去公园。"
+      ],
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "choices": [
+              {
+                "index": 0,
+                "message": {
+                  "role": "assistant",
+                  "content": "{\"terms\":[{\"sentence\":0,\"surface\":\"珈琲\"},{\"sentence\":1,\"surface\":\"libary\"}]}"
+                },
+                "finish_reason": "stop"
+              }
+            ]
+          }
+        },
+        {
+          "status": 200,
+          "body": {
+            "choices": [
+              {
+                "index": 0,
+                "message": {
+                  "role": "assistant",
+                  "content": "{\"terms\":[{\"sentence\":0,\"surface\":\"珈琲\"},{\"sentence\":1,\"surface\":\"libary\"}]}"
+                },
+                "finish_reason": "stop"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "degraded",
+        "requestCount": 2,
+        "result": null,
+        "dropped": [],
+        "retryReason": "noValidItems",
+        "degradedReason": "noValidItems",
+        "secondUserMessage": "0. 彼は毎朝コーヒーを飲む。\n1. The library opens at nine.\n2. 我们明天去公园。\n\n上一次的回答不符合要求：内容在原文里找不到。请只输出符合要求的 JSON，不要加说明。"
+      }
+    },
+    {
+      "name": "chatCompletions: some items fail the local check and are dropped, no retry",
+      "format": "chatCompletions",
+      "validator": "terms",
+      "sentences": [
+        "彼は毎朝コーヒーを飲む。",
+        "The library opens at nine.",
+        "我们明天去公园。"
+      ],
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "choices": [
+              {
+                "index": 0,
+                "message": {
+                  "role": "assistant",
+                  "content": "{\"terms\":[{\"sentence\":0,\"surface\":\"飲む\"},{\"sentence\":1,\"surface\":\"libary\"},{\"sentence\":7,\"surface\":\"公园\"},{\"sentence\":2,\"surface\":\"公园\"}]}"
+                },
+                "finish_reason": "stop"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "parsed",
+        "requestCount": 1,
+        "result": [
+          {
+            "sentence": 0,
+            "surface": "飲む",
+            "reading": null
+          },
+          {
+            "sentence": 2,
+            "surface": "公园",
+            "reading": null
+          }
+        ],
+        "dropped": [
+          {
+            "index": 1,
+            "reason": "surfaceNotInSentence"
+          },
+          {
+            "index": 2,
+            "reason": "sentenceOutOfRange"
+          }
+        ],
+        "retryReason": null,
+        "degradedReason": null
+      }
+    },
+    {
+      "name": "chatCompletions: HTTP 429 is not retried here",
+      "format": "chatCompletions",
+      "validator": "terms",
+      "sentences": [
+        "彼は毎朝コーヒーを飲む。",
+        "The library opens at nine.",
+        "我们明天去公园。"
+      ],
+      "responses": [
+        {
+          "status": 429,
+          "body": {
+            "error": {
+              "message": "rate limit"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "degraded",
+        "requestCount": 1,
+        "result": null,
+        "dropped": [],
+        "retryReason": null,
+        "degradedReason": "requestFailed"
+      },
+      "note": "A refused or failed request ends the call; the background queue has its own single retry (SPEC 4 地基)."
+    },
+    {
+      "name": "chatCompletions: an empty answer counts as not JSON and gets the one retry",
+      "format": "chatCompletions",
+      "validator": "terms",
+      "sentences": [
+        "彼は毎朝コーヒーを飲む。",
+        "The library opens at nine.",
+        "我们明天去公园。"
+      ],
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "choices": [
+              {
+                "index": 0,
+                "message": {
+                  "role": "assistant",
+                  "content": ""
+                },
+                "finish_reason": "stop"
+              }
+            ]
+          }
+        },
+        {
+          "status": 200,
+          "body": {
+            "choices": [
+              {
+                "index": 0,
+                "message": {
+                  "role": "assistant",
+                  "content": "{\"terms\":[{\"sentence\":0,\"surface\":\"飲む\",\"reading\":\"のむ\"},{\"sentence\":1,\"surface\":\"library\"}]}"
+                },
+                "finish_reason": "stop"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "parsed",
+        "requestCount": 2,
+        "result": [
+          {
+            "sentence": 0,
+            "surface": "飲む",
+            "reading": "のむ"
+          },
+          {
+            "sentence": 1,
+            "surface": "library",
+            "reading": null
+          }
+        ],
+        "dropped": [],
+        "retryReason": "notJSON",
+        "degradedReason": null,
+        "secondUserMessage": "0. 彼は毎朝コーヒーを飲む。\n1. The library opens at nine.\n2. 我们明天去公园。\n\n上一次的回答不符合要求：不是有效的 JSON。请只输出符合要求的 JSON，不要加说明。"
+      }
+    },
+    {
+      "name": "responses: clean JSON",
+      "format": "responses",
+      "validator": "terms",
+      "sentences": [
+        "彼は毎朝コーヒーを飲む。",
+        "The library opens at nine.",
+        "我们明天去公园。"
+      ],
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "output": [
+              {
+                "type": "reasoning",
+                "summary": []
+              },
+              {
+                "type": "message",
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "output_text",
+                    "text": "{\"terms\":[{\"sentence\":0,\"surface\":\"飲む\",\"reading\":\"のむ\"},{\"sentence\":1,\"surface\":\"library\"}]}"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "parsed",
+        "requestCount": 1,
+        "result": [
+          {
+            "sentence": 0,
+            "surface": "飲む",
+            "reading": "のむ"
+          },
+          {
+            "sentence": 1,
+            "surface": "library",
+            "reading": null
+          }
+        ],
+        "dropped": [],
+        "retryReason": null,
+        "degradedReason": null
+      }
+    },
+    {
+      "name": "responses: fenced JSON is read without a retry",
+      "format": "responses",
+      "validator": "terms",
+      "sentences": [
+        "彼は毎朝コーヒーを飲む。",
+        "The library opens at nine.",
+        "我们明天去公园。"
+      ],
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "output": [
+              {
+                "type": "reasoning",
+                "summary": []
+              },
+              {
+                "type": "message",
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "output_text",
+                    "text": "```json\n{\"terms\":[{\"sentence\":0,\"surface\":\"飲む\",\"reading\":\"のむ\"},{\"sentence\":1,\"surface\":\"library\"}]}\n```"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "parsed",
+        "requestCount": 1,
+        "result": [
+          {
+            "sentence": 0,
+            "surface": "飲む",
+            "reading": "のむ"
+          },
+          {
+            "sentence": 1,
+            "surface": "library",
+            "reading": null
+          }
+        ],
+        "dropped": [],
+        "retryReason": null,
+        "degradedReason": null
+      }
+    },
+    {
+      "name": "responses: prose instead of JSON, the retry answers",
+      "format": "responses",
+      "validator": "terms",
+      "sentences": [
+        "彼は毎朝コーヒーを飲む。",
+        "The library opens at nine.",
+        "我们明天去公园。"
+      ],
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "output": [
+              {
+                "type": "reasoning",
+                "summary": []
+              },
+              {
+                "type": "message",
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "output_text",
+                    "text": "好的，我挑了这几个词：飲む、library。"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "status": 200,
+          "body": {
+            "output": [
+              {
+                "type": "reasoning",
+                "summary": []
+              },
+              {
+                "type": "message",
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "output_text",
+                    "text": "{\"terms\":[{\"sentence\":0,\"surface\":\"飲む\",\"reading\":\"のむ\"},{\"sentence\":1,\"surface\":\"library\"}]}"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "parsed",
+        "requestCount": 2,
+        "result": [
+          {
+            "sentence": 0,
+            "surface": "飲む",
+            "reading": "のむ"
+          },
+          {
+            "sentence": 1,
+            "surface": "library",
+            "reading": null
+          }
+        ],
+        "dropped": [],
+        "retryReason": "notJSON",
+        "degradedReason": null,
+        "secondUserMessage": "0. 彼は毎朝コーヒーを飲む。\n1. The library opens at nine.\n2. 我们明天去公园。\n\n上一次的回答不符合要求：不是有效的 JSON。请只输出符合要求的 JSON，不要加说明。"
+      }
+    },
+    {
+      "name": "responses: wrong field names twice degrade",
+      "format": "responses",
+      "validator": "terms",
+      "sentences": [
+        "彼は毎朝コーヒーを飲む。",
+        "The library opens at nine.",
+        "我们明天去公园。"
+      ],
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "output": [
+              {
+                "type": "reasoning",
+                "summary": []
+              },
+              {
+                "type": "message",
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "output_text",
+                    "text": "{\"words\":[{\"sentence\":0,\"surface\":\"飲む\"}]}"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "status": 200,
+          "body": {
+            "output": [
+              {
+                "type": "reasoning",
+                "summary": []
+              },
+              {
+                "type": "message",
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "output_text",
+                    "text": "{\"words\":[{\"sentence\":0,\"surface\":\"飲む\"}]}"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "degraded",
+        "requestCount": 2,
+        "result": null,
+        "dropped": [],
+        "retryReason": "badStructure",
+        "degradedReason": "badStructure",
+        "secondUserMessage": "0. 彼は毎朝コーヒーを飲む。\n1. The library opens at nine.\n2. 我们明天去公园。\n\n上一次的回答不符合要求：缺少必须的字段或字段类型不对。请只输出符合要求的 JSON，不要加说明。"
+      }
+    },
+    {
+      "name": "responses: every item missing from the sentences, retry fixes it",
+      "format": "responses",
+      "validator": "terms",
+      "sentences": [
+        "彼は毎朝コーヒーを飲む。",
+        "The library opens at nine.",
+        "我们明天去公园。"
+      ],
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "output": [
+              {
+                "type": "reasoning",
+                "summary": []
+              },
+              {
+                "type": "message",
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "output_text",
+                    "text": "{\"terms\":[{\"sentence\":0,\"surface\":\"珈琲\"},{\"sentence\":1,\"surface\":\"libary\"}]}"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "status": 200,
+          "body": {
+            "output": [
+              {
+                "type": "reasoning",
+                "summary": []
+              },
+              {
+                "type": "message",
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "output_text",
+                    "text": "{\"terms\":[{\"sentence\":0,\"surface\":\"飲む\",\"reading\":\"のむ\"},{\"sentence\":1,\"surface\":\"library\"}]}"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "parsed",
+        "requestCount": 2,
+        "result": [
+          {
+            "sentence": 0,
+            "surface": "飲む",
+            "reading": "のむ"
+          },
+          {
+            "sentence": 1,
+            "surface": "library",
+            "reading": null
+          }
+        ],
+        "dropped": [],
+        "retryReason": "noValidItems",
+        "degradedReason": null,
+        "secondUserMessage": "0. 彼は毎朝コーヒーを飲む。\n1. The library opens at nine.\n2. 我们明天去公园。\n\n上一次的回答不符合要求：内容在原文里找不到。请只输出符合要求的 JSON，不要加说明。"
+      }
+    },
+    {
+      "name": "responses: items not found twice degrade",
+      "format": "responses",
+      "validator": "terms",
+      "sentences": [
+        "彼は毎朝コーヒーを飲む。",
+        "The library opens at nine.",
+        "我们明天去公园。"
+      ],
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "output": [
+              {
+                "type": "reasoning",
+                "summary": []
+              },
+              {
+                "type": "message",
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "output_text",
+                    "text": "{\"terms\":[{\"sentence\":0,\"surface\":\"珈琲\"},{\"sentence\":1,\"surface\":\"libary\"}]}"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "status": 200,
+          "body": {
+            "output": [
+              {
+                "type": "reasoning",
+                "summary": []
+              },
+              {
+                "type": "message",
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "output_text",
+                    "text": "{\"terms\":[{\"sentence\":0,\"surface\":\"珈琲\"},{\"sentence\":1,\"surface\":\"libary\"}]}"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "degraded",
+        "requestCount": 2,
+        "result": null,
+        "dropped": [],
+        "retryReason": "noValidItems",
+        "degradedReason": "noValidItems",
+        "secondUserMessage": "0. 彼は毎朝コーヒーを飲む。\n1. The library opens at nine.\n2. 我们明天去公园。\n\n上一次的回答不符合要求：内容在原文里找不到。请只输出符合要求的 JSON，不要加说明。"
+      }
+    },
+    {
+      "name": "responses: some items fail the local check and are dropped, no retry",
+      "format": "responses",
+      "validator": "terms",
+      "sentences": [
+        "彼は毎朝コーヒーを飲む。",
+        "The library opens at nine.",
+        "我们明天去公园。"
+      ],
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "output": [
+              {
+                "type": "reasoning",
+                "summary": []
+              },
+              {
+                "type": "message",
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "output_text",
+                    "text": "{\"terms\":[{\"sentence\":0,\"surface\":\"飲む\"},{\"sentence\":1,\"surface\":\"libary\"},{\"sentence\":7,\"surface\":\"公园\"},{\"sentence\":2,\"surface\":\"公园\"}]}"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "parsed",
+        "requestCount": 1,
+        "result": [
+          {
+            "sentence": 0,
+            "surface": "飲む",
+            "reading": null
+          },
+          {
+            "sentence": 2,
+            "surface": "公园",
+            "reading": null
+          }
+        ],
+        "dropped": [
+          {
+            "index": 1,
+            "reason": "surfaceNotInSentence"
+          },
+          {
+            "index": 2,
+            "reason": "sentenceOutOfRange"
+          }
+        ],
+        "retryReason": null,
+        "degradedReason": null
+      }
+    },
+    {
+      "name": "responses: HTTP 429 is not retried here",
+      "format": "responses",
+      "validator": "terms",
+      "sentences": [
+        "彼は毎朝コーヒーを飲む。",
+        "The library opens at nine.",
+        "我们明天去公园。"
+      ],
+      "responses": [
+        {
+          "status": 429,
+          "body": {
+            "error": {
+              "message": "rate limit"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "degraded",
+        "requestCount": 1,
+        "result": null,
+        "dropped": [],
+        "retryReason": null,
+        "degradedReason": "requestFailed"
+      },
+      "note": "A refused or failed request ends the call; the background queue has its own single retry (SPEC 4 地基)."
+    },
+    {
+      "name": "responses: an empty answer counts as not JSON and gets the one retry",
+      "format": "responses",
+      "validator": "terms",
+      "sentences": [
+        "彼は毎朝コーヒーを飲む。",
+        "The library opens at nine.",
+        "我们明天去公园。"
+      ],
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "output": [
+              {
+                "type": "reasoning",
+                "summary": []
+              },
+              {
+                "type": "message",
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "output_text",
+                    "text": ""
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "status": 200,
+          "body": {
+            "output": [
+              {
+                "type": "reasoning",
+                "summary": []
+              },
+              {
+                "type": "message",
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "output_text",
+                    "text": "{\"terms\":[{\"sentence\":0,\"surface\":\"飲む\",\"reading\":\"のむ\"},{\"sentence\":1,\"surface\":\"library\"}]}"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "parsed",
+        "requestCount": 2,
+        "result": [
+          {
+            "sentence": 0,
+            "surface": "飲む",
+            "reading": "のむ"
+          },
+          {
+            "sentence": 1,
+            "surface": "library",
+            "reading": null
+          }
+        ],
+        "dropped": [],
+        "retryReason": "notJSON",
+        "degradedReason": null,
+        "secondUserMessage": "0. 彼は毎朝コーヒーを飲む。\n1. The library opens at nine.\n2. 我们明天去公园。\n\n上一次的回答不符合要求：不是有效的 JSON。请只输出符合要求的 JSON，不要加说明。"
+      }
+    },
+    {
+      "name": "anthropicMessages: clean JSON",
+      "format": "anthropicMessages",
+      "validator": "terms",
+      "sentences": [
+        "彼は毎朝コーヒーを飲む。",
+        "The library opens at nine.",
+        "我们明天去公园。"
+      ],
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\"terms\":[{\"sentence\":0,\"surface\":\"飲む\",\"reading\":\"のむ\"},{\"sentence\":1,\"surface\":\"library\"}]}"
+              }
+            ],
+            "stop_reason": "end_turn"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "parsed",
+        "requestCount": 1,
+        "result": [
+          {
+            "sentence": 0,
+            "surface": "飲む",
+            "reading": "のむ"
+          },
+          {
+            "sentence": 1,
+            "surface": "library",
+            "reading": null
+          }
+        ],
+        "dropped": [],
+        "retryReason": null,
+        "degradedReason": null
+      }
+    },
+    {
+      "name": "anthropicMessages: fenced JSON is read without a retry",
+      "format": "anthropicMessages",
+      "validator": "terms",
+      "sentences": [
+        "彼は毎朝コーヒーを飲む。",
+        "The library opens at nine.",
+        "我们明天去公园。"
+      ],
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "content": [
+              {
+                "type": "text",
+                "text": "```json\n{\"terms\":[{\"sentence\":0,\"surface\":\"飲む\",\"reading\":\"のむ\"},{\"sentence\":1,\"surface\":\"library\"}]}\n```"
+              }
+            ],
+            "stop_reason": "end_turn"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "parsed",
+        "requestCount": 1,
+        "result": [
+          {
+            "sentence": 0,
+            "surface": "飲む",
+            "reading": "のむ"
+          },
+          {
+            "sentence": 1,
+            "surface": "library",
+            "reading": null
+          }
+        ],
+        "dropped": [],
+        "retryReason": null,
+        "degradedReason": null
+      }
+    },
+    {
+      "name": "anthropicMessages: prose instead of JSON, the retry answers",
+      "format": "anthropicMessages",
+      "validator": "terms",
+      "sentences": [
+        "彼は毎朝コーヒーを飲む。",
+        "The library opens at nine.",
+        "我们明天去公园。"
+      ],
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "content": [
+              {
+                "type": "text",
+                "text": "好的，我挑了这几个词：飲む、library。"
+              }
+            ],
+            "stop_reason": "end_turn"
+          }
+        },
+        {
+          "status": 200,
+          "body": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\"terms\":[{\"sentence\":0,\"surface\":\"飲む\",\"reading\":\"のむ\"},{\"sentence\":1,\"surface\":\"library\"}]}"
+              }
+            ],
+            "stop_reason": "end_turn"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "parsed",
+        "requestCount": 2,
+        "result": [
+          {
+            "sentence": 0,
+            "surface": "飲む",
+            "reading": "のむ"
+          },
+          {
+            "sentence": 1,
+            "surface": "library",
+            "reading": null
+          }
+        ],
+        "dropped": [],
+        "retryReason": "notJSON",
+        "degradedReason": null,
+        "secondUserMessage": "0. 彼は毎朝コーヒーを飲む。\n1. The library opens at nine.\n2. 我们明天去公园。\n\n上一次的回答不符合要求：不是有效的 JSON。请只输出符合要求的 JSON，不要加说明。"
+      }
+    },
+    {
+      "name": "anthropicMessages: wrong field names twice degrade",
+      "format": "anthropicMessages",
+      "validator": "terms",
+      "sentences": [
+        "彼は毎朝コーヒーを飲む。",
+        "The library opens at nine.",
+        "我们明天去公园。"
+      ],
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\"words\":[{\"sentence\":0,\"surface\":\"飲む\"}]}"
+              }
+            ],
+            "stop_reason": "end_turn"
+          }
+        },
+        {
+          "status": 200,
+          "body": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\"words\":[{\"sentence\":0,\"surface\":\"飲む\"}]}"
+              }
+            ],
+            "stop_reason": "end_turn"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "degraded",
+        "requestCount": 2,
+        "result": null,
+        "dropped": [],
+        "retryReason": "badStructure",
+        "degradedReason": "badStructure",
+        "secondUserMessage": "0. 彼は毎朝コーヒーを飲む。\n1. The library opens at nine.\n2. 我们明天去公园。\n\n上一次的回答不符合要求：缺少必须的字段或字段类型不对。请只输出符合要求的 JSON，不要加说明。"
+      }
+    },
+    {
+      "name": "anthropicMessages: every item missing from the sentences, retry fixes it",
+      "format": "anthropicMessages",
+      "validator": "terms",
+      "sentences": [
+        "彼は毎朝コーヒーを飲む。",
+        "The library opens at nine.",
+        "我们明天去公园。"
+      ],
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\"terms\":[{\"sentence\":0,\"surface\":\"珈琲\"},{\"sentence\":1,\"surface\":\"libary\"}]}"
+              }
+            ],
+            "stop_reason": "end_turn"
+          }
+        },
+        {
+          "status": 200,
+          "body": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\"terms\":[{\"sentence\":0,\"surface\":\"飲む\",\"reading\":\"のむ\"},{\"sentence\":1,\"surface\":\"library\"}]}"
+              }
+            ],
+            "stop_reason": "end_turn"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "parsed",
+        "requestCount": 2,
+        "result": [
+          {
+            "sentence": 0,
+            "surface": "飲む",
+            "reading": "のむ"
+          },
+          {
+            "sentence": 1,
+            "surface": "library",
+            "reading": null
+          }
+        ],
+        "dropped": [],
+        "retryReason": "noValidItems",
+        "degradedReason": null,
+        "secondUserMessage": "0. 彼は毎朝コーヒーを飲む。\n1. The library opens at nine.\n2. 我们明天去公园。\n\n上一次的回答不符合要求：内容在原文里找不到。请只输出符合要求的 JSON，不要加说明。"
+      }
+    },
+    {
+      "name": "anthropicMessages: items not found twice degrade",
+      "format": "anthropicMessages",
+      "validator": "terms",
+      "sentences": [
+        "彼は毎朝コーヒーを飲む。",
+        "The library opens at nine.",
+        "我们明天去公园。"
+      ],
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\"terms\":[{\"sentence\":0,\"surface\":\"珈琲\"},{\"sentence\":1,\"surface\":\"libary\"}]}"
+              }
+            ],
+            "stop_reason": "end_turn"
+          }
+        },
+        {
+          "status": 200,
+          "body": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\"terms\":[{\"sentence\":0,\"surface\":\"珈琲\"},{\"sentence\":1,\"surface\":\"libary\"}]}"
+              }
+            ],
+            "stop_reason": "end_turn"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "degraded",
+        "requestCount": 2,
+        "result": null,
+        "dropped": [],
+        "retryReason": "noValidItems",
+        "degradedReason": "noValidItems",
+        "secondUserMessage": "0. 彼は毎朝コーヒーを飲む。\n1. The library opens at nine.\n2. 我们明天去公园。\n\n上一次的回答不符合要求：内容在原文里找不到。请只输出符合要求的 JSON，不要加说明。"
+      }
+    },
+    {
+      "name": "anthropicMessages: some items fail the local check and are dropped, no retry",
+      "format": "anthropicMessages",
+      "validator": "terms",
+      "sentences": [
+        "彼は毎朝コーヒーを飲む。",
+        "The library opens at nine.",
+        "我们明天去公园。"
+      ],
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\"terms\":[{\"sentence\":0,\"surface\":\"飲む\"},{\"sentence\":1,\"surface\":\"libary\"},{\"sentence\":7,\"surface\":\"公园\"},{\"sentence\":2,\"surface\":\"公园\"}]}"
+              }
+            ],
+            "stop_reason": "end_turn"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "parsed",
+        "requestCount": 1,
+        "result": [
+          {
+            "sentence": 0,
+            "surface": "飲む",
+            "reading": null
+          },
+          {
+            "sentence": 2,
+            "surface": "公园",
+            "reading": null
+          }
+        ],
+        "dropped": [
+          {
+            "index": 1,
+            "reason": "surfaceNotInSentence"
+          },
+          {
+            "index": 2,
+            "reason": "sentenceOutOfRange"
+          }
+        ],
+        "retryReason": null,
+        "degradedReason": null
+      }
+    },
+    {
+      "name": "anthropicMessages: HTTP 429 is not retried here",
+      "format": "anthropicMessages",
+      "validator": "terms",
+      "sentences": [
+        "彼は毎朝コーヒーを飲む。",
+        "The library opens at nine.",
+        "我们明天去公园。"
+      ],
+      "responses": [
+        {
+          "status": 429,
+          "body": {
+            "error": {
+              "message": "rate limit"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "degraded",
+        "requestCount": 1,
+        "result": null,
+        "dropped": [],
+        "retryReason": null,
+        "degradedReason": "requestFailed"
+      },
+      "note": "A refused or failed request ends the call; the background queue has its own single retry (SPEC 4 地基)."
+    },
+    {
+      "name": "anthropicMessages: an empty answer counts as not JSON and gets the one retry",
+      "format": "anthropicMessages",
+      "validator": "terms",
+      "sentences": [
+        "彼は毎朝コーヒーを飲む。",
+        "The library opens at nine.",
+        "我们明天去公园。"
+      ],
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "content": [
+              {
+                "type": "text",
+                "text": ""
+              }
+            ],
+            "stop_reason": "end_turn"
+          }
+        },
+        {
+          "status": 200,
+          "body": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\"terms\":[{\"sentence\":0,\"surface\":\"飲む\",\"reading\":\"のむ\"},{\"sentence\":1,\"surface\":\"library\"}]}"
+              }
+            ],
+            "stop_reason": "end_turn"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "parsed",
+        "requestCount": 2,
+        "result": [
+          {
+            "sentence": 0,
+            "surface": "飲む",
+            "reading": "のむ"
+          },
+          {
+            "sentence": 1,
+            "surface": "library",
+            "reading": null
+          }
+        ],
+        "dropped": [],
+        "retryReason": "notJSON",
+        "degradedReason": null,
+        "secondUserMessage": "0. 彼は毎朝コーヒーを飲む。\n1. The library opens at nine.\n2. 我们明天去公园。\n\n上一次的回答不符合要求：不是有效的 JSON。请只输出符合要求的 JSON，不要加说明。"
+      }
+    },
+    {
+      "name": "geminiNative: clean JSON",
+      "format": "geminiNative",
+      "validator": "terms",
+      "sentences": [
+        "彼は毎朝コーヒーを飲む。",
+        "The library opens at nine.",
+        "我们明天去公园。"
+      ],
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "candidates": [
+              {
+                "content": {
+                  "role": "model",
+                  "parts": [
+                    {
+                      "text": "{\"terms\":[{\"sentence\":0,\"surface\":\"飲む\",\"reading\":\"のむ\"},{\"sentence\":1,\"surface\":\"library\"}]}"
+                    }
+                  ]
+                },
+                "finishReason": "STOP"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "parsed",
+        "requestCount": 1,
+        "result": [
+          {
+            "sentence": 0,
+            "surface": "飲む",
+            "reading": "のむ"
+          },
+          {
+            "sentence": 1,
+            "surface": "library",
+            "reading": null
+          }
+        ],
+        "dropped": [],
+        "retryReason": null,
+        "degradedReason": null
+      }
+    },
+    {
+      "name": "geminiNative: fenced JSON is read without a retry",
+      "format": "geminiNative",
+      "validator": "terms",
+      "sentences": [
+        "彼は毎朝コーヒーを飲む。",
+        "The library opens at nine.",
+        "我们明天去公园。"
+      ],
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "candidates": [
+              {
+                "content": {
+                  "role": "model",
+                  "parts": [
+                    {
+                      "text": "```json\n{\"terms\":[{\"sentence\":0,\"surface\":\"飲む\",\"reading\":\"のむ\"},{\"sentence\":1,\"surface\":\"library\"}]}\n```"
+                    }
+                  ]
+                },
+                "finishReason": "STOP"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "parsed",
+        "requestCount": 1,
+        "result": [
+          {
+            "sentence": 0,
+            "surface": "飲む",
+            "reading": "のむ"
+          },
+          {
+            "sentence": 1,
+            "surface": "library",
+            "reading": null
+          }
+        ],
+        "dropped": [],
+        "retryReason": null,
+        "degradedReason": null
+      }
+    },
+    {
+      "name": "geminiNative: prose instead of JSON, the retry answers",
+      "format": "geminiNative",
+      "validator": "terms",
+      "sentences": [
+        "彼は毎朝コーヒーを飲む。",
+        "The library opens at nine.",
+        "我们明天去公园。"
+      ],
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "candidates": [
+              {
+                "content": {
+                  "role": "model",
+                  "parts": [
+                    {
+                      "text": "好的，我挑了这几个词：飲む、library。"
+                    }
+                  ]
+                },
+                "finishReason": "STOP"
+              }
+            ]
+          }
+        },
+        {
+          "status": 200,
+          "body": {
+            "candidates": [
+              {
+                "content": {
+                  "role": "model",
+                  "parts": [
+                    {
+                      "text": "{\"terms\":[{\"sentence\":0,\"surface\":\"飲む\",\"reading\":\"のむ\"},{\"sentence\":1,\"surface\":\"library\"}]}"
+                    }
+                  ]
+                },
+                "finishReason": "STOP"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "parsed",
+        "requestCount": 2,
+        "result": [
+          {
+            "sentence": 0,
+            "surface": "飲む",
+            "reading": "のむ"
+          },
+          {
+            "sentence": 1,
+            "surface": "library",
+            "reading": null
+          }
+        ],
+        "dropped": [],
+        "retryReason": "notJSON",
+        "degradedReason": null,
+        "secondUserMessage": "0. 彼は毎朝コーヒーを飲む。\n1. The library opens at nine.\n2. 我们明天去公园。\n\n上一次的回答不符合要求：不是有效的 JSON。请只输出符合要求的 JSON，不要加说明。"
+      }
+    },
+    {
+      "name": "geminiNative: wrong field names twice degrade",
+      "format": "geminiNative",
+      "validator": "terms",
+      "sentences": [
+        "彼は毎朝コーヒーを飲む。",
+        "The library opens at nine.",
+        "我们明天去公园。"
+      ],
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "candidates": [
+              {
+                "content": {
+                  "role": "model",
+                  "parts": [
+                    {
+                      "text": "{\"words\":[{\"sentence\":0,\"surface\":\"飲む\"}]}"
+                    }
+                  ]
+                },
+                "finishReason": "STOP"
+              }
+            ]
+          }
+        },
+        {
+          "status": 200,
+          "body": {
+            "candidates": [
+              {
+                "content": {
+                  "role": "model",
+                  "parts": [
+                    {
+                      "text": "{\"words\":[{\"sentence\":0,\"surface\":\"飲む\"}]}"
+                    }
+                  ]
+                },
+                "finishReason": "STOP"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "degraded",
+        "requestCount": 2,
+        "result": null,
+        "dropped": [],
+        "retryReason": "badStructure",
+        "degradedReason": "badStructure",
+        "secondUserMessage": "0. 彼は毎朝コーヒーを飲む。\n1. The library opens at nine.\n2. 我们明天去公园。\n\n上一次的回答不符合要求：缺少必须的字段或字段类型不对。请只输出符合要求的 JSON，不要加说明。"
+      }
+    },
+    {
+      "name": "geminiNative: every item missing from the sentences, retry fixes it",
+      "format": "geminiNative",
+      "validator": "terms",
+      "sentences": [
+        "彼は毎朝コーヒーを飲む。",
+        "The library opens at nine.",
+        "我们明天去公园。"
+      ],
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "candidates": [
+              {
+                "content": {
+                  "role": "model",
+                  "parts": [
+                    {
+                      "text": "{\"terms\":[{\"sentence\":0,\"surface\":\"珈琲\"},{\"sentence\":1,\"surface\":\"libary\"}]}"
+                    }
+                  ]
+                },
+                "finishReason": "STOP"
+              }
+            ]
+          }
+        },
+        {
+          "status": 200,
+          "body": {
+            "candidates": [
+              {
+                "content": {
+                  "role": "model",
+                  "parts": [
+                    {
+                      "text": "{\"terms\":[{\"sentence\":0,\"surface\":\"飲む\",\"reading\":\"のむ\"},{\"sentence\":1,\"surface\":\"library\"}]}"
+                    }
+                  ]
+                },
+                "finishReason": "STOP"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "parsed",
+        "requestCount": 2,
+        "result": [
+          {
+            "sentence": 0,
+            "surface": "飲む",
+            "reading": "のむ"
+          },
+          {
+            "sentence": 1,
+            "surface": "library",
+            "reading": null
+          }
+        ],
+        "dropped": [],
+        "retryReason": "noValidItems",
+        "degradedReason": null,
+        "secondUserMessage": "0. 彼は毎朝コーヒーを飲む。\n1. The library opens at nine.\n2. 我们明天去公园。\n\n上一次的回答不符合要求：内容在原文里找不到。请只输出符合要求的 JSON，不要加说明。"
+      }
+    },
+    {
+      "name": "geminiNative: items not found twice degrade",
+      "format": "geminiNative",
+      "validator": "terms",
+      "sentences": [
+        "彼は毎朝コーヒーを飲む。",
+        "The library opens at nine.",
+        "我们明天去公园。"
+      ],
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "candidates": [
+              {
+                "content": {
+                  "role": "model",
+                  "parts": [
+                    {
+                      "text": "{\"terms\":[{\"sentence\":0,\"surface\":\"珈琲\"},{\"sentence\":1,\"surface\":\"libary\"}]}"
+                    }
+                  ]
+                },
+                "finishReason": "STOP"
+              }
+            ]
+          }
+        },
+        {
+          "status": 200,
+          "body": {
+            "candidates": [
+              {
+                "content": {
+                  "role": "model",
+                  "parts": [
+                    {
+                      "text": "{\"terms\":[{\"sentence\":0,\"surface\":\"珈琲\"},{\"sentence\":1,\"surface\":\"libary\"}]}"
+                    }
+                  ]
+                },
+                "finishReason": "STOP"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "degraded",
+        "requestCount": 2,
+        "result": null,
+        "dropped": [],
+        "retryReason": "noValidItems",
+        "degradedReason": "noValidItems",
+        "secondUserMessage": "0. 彼は毎朝コーヒーを飲む。\n1. The library opens at nine.\n2. 我们明天去公园。\n\n上一次的回答不符合要求：内容在原文里找不到。请只输出符合要求的 JSON，不要加说明。"
+      }
+    },
+    {
+      "name": "geminiNative: some items fail the local check and are dropped, no retry",
+      "format": "geminiNative",
+      "validator": "terms",
+      "sentences": [
+        "彼は毎朝コーヒーを飲む。",
+        "The library opens at nine.",
+        "我们明天去公园。"
+      ],
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "candidates": [
+              {
+                "content": {
+                  "role": "model",
+                  "parts": [
+                    {
+                      "text": "{\"terms\":[{\"sentence\":0,\"surface\":\"飲む\"},{\"sentence\":1,\"surface\":\"libary\"},{\"sentence\":7,\"surface\":\"公园\"},{\"sentence\":2,\"surface\":\"公园\"}]}"
+                    }
+                  ]
+                },
+                "finishReason": "STOP"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "parsed",
+        "requestCount": 1,
+        "result": [
+          {
+            "sentence": 0,
+            "surface": "飲む",
+            "reading": null
+          },
+          {
+            "sentence": 2,
+            "surface": "公园",
+            "reading": null
+          }
+        ],
+        "dropped": [
+          {
+            "index": 1,
+            "reason": "surfaceNotInSentence"
+          },
+          {
+            "index": 2,
+            "reason": "sentenceOutOfRange"
+          }
+        ],
+        "retryReason": null,
+        "degradedReason": null
+      }
+    },
+    {
+      "name": "geminiNative: HTTP 429 is not retried here",
+      "format": "geminiNative",
+      "validator": "terms",
+      "sentences": [
+        "彼は毎朝コーヒーを飲む。",
+        "The library opens at nine.",
+        "我们明天去公园。"
+      ],
+      "responses": [
+        {
+          "status": 429,
+          "body": {
+            "error": {
+              "message": "rate limit"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "degraded",
+        "requestCount": 1,
+        "result": null,
+        "dropped": [],
+        "retryReason": null,
+        "degradedReason": "requestFailed"
+      },
+      "note": "A refused or failed request ends the call; the background queue has its own single retry (SPEC 4 地基)."
+    },
+    {
+      "name": "geminiNative: an empty answer counts as not JSON and gets the one retry",
+      "format": "geminiNative",
+      "validator": "terms",
+      "sentences": [
+        "彼は毎朝コーヒーを飲む。",
+        "The library opens at nine.",
+        "我们明天去公园。"
+      ],
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "candidates": [
+              {
+                "content": {
+                  "role": "model",
+                  "parts": [
+                    {
+                      "text": ""
+                    }
+                  ]
+                },
+                "finishReason": "STOP"
+              }
+            ]
+          }
+        },
+        {
+          "status": 200,
+          "body": {
+            "candidates": [
+              {
+                "content": {
+                  "role": "model",
+                  "parts": [
+                    {
+                      "text": "{\"terms\":[{\"sentence\":0,\"surface\":\"飲む\",\"reading\":\"のむ\"},{\"sentence\":1,\"surface\":\"library\"}]}"
+                    }
+                  ]
+                },
+                "finishReason": "STOP"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "parsed",
+        "requestCount": 2,
+        "result": [
+          {
+            "sentence": 0,
+            "surface": "飲む",
+            "reading": "のむ"
+          },
+          {
+            "sentence": 1,
+            "surface": "library",
+            "reading": null
+          }
+        ],
+        "dropped": [],
+        "retryReason": "notJSON",
+        "degradedReason": null,
+        "secondUserMessage": "0. 彼は毎朝コーヒーを飲む。\n1. The library opens at nine.\n2. 我们明天去公园。\n\n上一次的回答不符合要求：不是有效的 JSON。请只输出符合要求的 JSON，不要加说明。"
+      }
+    },
+    {
+      "name": "chatCompletions: integers beyond the 64-bit range are out of range (dropped), not a structure error",
+      "format": "chatCompletions",
+      "validator": "terms",
+      "sentences": [
+        "彼は毎朝コーヒーを飲む。",
+        "The library opens at nine.",
+        "我们明天去公园。"
+      ],
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "choices": [
+              {
+                "index": 0,
+                "message": {
+                  "role": "assistant",
+                  "content": "{\"terms\":[{\"sentence\":0,\"surface\":\"飲む\"},{\"sentence\":99999999999999999999999999,\"surface\":\"library\"},{\"sentence\":-99999999999999999999999999,\"surface\":\"公园\"},{\"sentence\":9223372036854775808,\"surface\":\"公园\"},{\"sentence\":-9223372036854775809,\"surface\":\"公园\"},{\"sentence\":2,\"surface\":\"公园\"}]}"
+                },
+                "finish_reason": "stop"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "parsed",
+        "requestCount": 1,
+        "result": [
+          {
+            "sentence": 0,
+            "surface": "飲む",
+            "reading": null
+          },
+          {
+            "sentence": 2,
+            "surface": "公园",
+            "reading": null
+          }
+        ],
+        "dropped": [
+          {
+            "index": 1,
+            "reason": "sentenceOutOfRange"
+          },
+          {
+            "index": 2,
+            "reason": "sentenceOutOfRange"
+          },
+          {
+            "index": 3,
+            "reason": "sentenceOutOfRange"
+          },
+          {
+            "index": 4,
+            "reason": "sentenceOutOfRange"
+          }
+        ],
+        "retryReason": null,
+        "degradedReason": null
+      },
+      "note": "A huge integer is still a JSON integer (no fraction, no exponent): the app saturates it to the platform maximum/minimum (Int.max / Int.min, Long.MAX_VALUE / MIN_VALUE) and the range check drops it. It must not raise badStructure and must not crash."
+    },
+    {
+      "name": "chatCompletions: every item has a huge sentence number, noValidItems then the retry fixes it",
+      "format": "chatCompletions",
+      "validator": "terms",
+      "sentences": [
+        "彼は毎朝コーヒーを飲む。",
+        "The library opens at nine.",
+        "我们明天去公园。"
+      ],
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "choices": [
+              {
+                "index": 0,
+                "message": {
+                  "role": "assistant",
+                  "content": "{\"terms\":[{\"sentence\":99999999999999999999999999,\"surface\":\"飲む\"},{\"sentence\":-99999999999999999999999999,\"surface\":\"library\"}]}"
+                },
+                "finish_reason": "stop"
+              }
+            ]
+          }
+        },
+        {
+          "status": 200,
+          "body": {
+            "choices": [
+              {
+                "index": 0,
+                "message": {
+                  "role": "assistant",
+                  "content": "{\"terms\":[{\"sentence\":0,\"surface\":\"飲む\",\"reading\":\"のむ\"},{\"sentence\":1,\"surface\":\"library\"}]}"
+                },
+                "finish_reason": "stop"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "parsed",
+        "requestCount": 2,
+        "result": [
+          {
+            "sentence": 0,
+            "surface": "飲む",
+            "reading": "のむ"
+          },
+          {
+            "sentence": 1,
+            "surface": "library",
+            "reading": null
+          }
+        ],
+        "dropped": [],
+        "retryReason": "noValidItems",
+        "degradedReason": null,
+        "secondUserMessage": "0. 彼は毎朝コーヒーを飲む。\n1. The library opens at nine.\n2. 我们明天去公园。\n\n上一次的回答不符合要求：内容在原文里找不到。请只输出符合要求的 JSON，不要加说明。"
+      }
+    },
+    {
+      "name": "chatCompletions: sentence 1.0 is not an integer, badStructure",
+      "format": "chatCompletions",
+      "validator": "terms",
+      "sentences": [
+        "彼は毎朝コーヒーを飲む。",
+        "The library opens at nine.",
+        "我们明天去公园。"
+      ],
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "choices": [
+              {
+                "index": 0,
+                "message": {
+                  "role": "assistant",
+                  "content": "{\"terms\":[{\"sentence\":1.0,\"surface\":\"library\"}]}"
+                },
+                "finish_reason": "stop"
+              }
+            ]
+          }
+        },
+        {
+          "status": 200,
+          "body": {
+            "choices": [
+              {
+                "index": 0,
+                "message": {
+                  "role": "assistant",
+                  "content": "{\"terms\":[{\"sentence\":0,\"surface\":\"飲む\",\"reading\":\"のむ\"},{\"sentence\":1,\"surface\":\"library\"}]}"
+                },
+                "finish_reason": "stop"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "parsed",
+        "requestCount": 2,
+        "result": [
+          {
+            "sentence": 0,
+            "surface": "飲む",
+            "reading": "のむ"
+          },
+          {
+            "sentence": 1,
+            "surface": "library",
+            "reading": null
+          }
+        ],
+        "dropped": [],
+        "retryReason": "badStructure",
+        "degradedReason": null,
+        "secondUserMessage": "0. 彼は毎朝コーヒーを飲む。\n1. The library opens at nine.\n2. 我们明天去公园。\n\n上一次的回答不符合要求：缺少必须的字段或字段类型不对。请只输出符合要求的 JSON，不要加说明。"
+      },
+      "note": "A literal with a fraction or exponent (1.0, 1e0) is a number but not an integer."
+    },
+    {
+      "name": "chatCompletions: a lone surrogate escape becomes U+FFFD (a valid pair stays a pair)",
+      "format": "chatCompletions",
+      "validator": "terms",
+      "sentences": [
+        "a�b 😀"
+      ],
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "choices": [
+              {
+                "index": 0,
+                "message": {
+                  "role": "assistant",
+                  "content": "{\"terms\":[{\"sentence\":0,\"surface\":\"\\ud800\"},{\"sentence\":0,\"surface\":\"\\udc00b\"},{\"sentence\":0,\"surface\":\"\\ud83d\\ude00\"}]}"
+                },
+                "finish_reason": "stop"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "parsed",
+        "requestCount": 1,
+        "result": [
+          {
+            "sentence": 0,
+            "surface": "�",
+            "reading": null
+          },
+          {
+            "sentence": 0,
+            "surface": "�b",
+            "reading": null
+          },
+          {
+            "sentence": 0,
+            "surface": "😀",
+            "reading": null
+          }
+        ],
+        "dropped": [],
+        "retryReason": null,
+        "degradedReason": null
+      },
+      "note": "The model wrote \\ud800, \\udc00b and the pair \\ud83d\\ude00 inside JSON strings. Parsing replaces each unpaired surrogate by U+FFFD (both ends); the pair is one emoji. The sentence below contains U+FFFD and the emoji so every surface is found."
+    },
+    {
+      "name": "chatCompletions: nesting depth 256 still parses (then badStructure)",
+      "format": "chatCompletions",
+      "validator": "terms",
+      "sentences": [
+        "彼は毎朝コーヒーを飲む。",
+        "The library opens at nine.",
+        "我们明天去公园。"
+      ],
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "choices": [
+              {
+                "index": 0,
+                "message": {
+                  "role": "assistant",
+                  "content": "{\"terms\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}"
+                },
+                "finish_reason": "stop"
+              }
+            ]
+          }
+        },
+        {
+          "status": 200,
+          "body": {
+            "choices": [
+              {
+                "index": 0,
+                "message": {
+                  "role": "assistant",
+                  "content": "{\"terms\":[{\"sentence\":0,\"surface\":\"飲む\",\"reading\":\"のむ\"},{\"sentence\":1,\"surface\":\"library\"}]}"
+                },
+                "finish_reason": "stop"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "parsed",
+        "requestCount": 2,
+        "result": [
+          {
+            "sentence": 0,
+            "surface": "飲む",
+            "reading": "のむ"
+          },
+          {
+            "sentence": 1,
+            "surface": "library",
+            "reading": null
+          }
+        ],
+        "dropped": [],
+        "retryReason": "badStructure",
+        "degradedReason": null,
+        "secondUserMessage": "0. 彼は毎朝コーヒーを飲む。\n1. The library opens at nine.\n2. 我们明天去公园。\n\n上一次的回答不符合要求：缺少必须的字段或字段类型不对。请只输出符合要求的 JSON，不要加说明。"
+      },
+      "note": "Depth counts nested arrays and objects: the top-level object is level 1."
+    },
+    {
+      "name": "chatCompletions: nesting depth 257 is not JSON",
+      "format": "chatCompletions",
+      "validator": "terms",
+      "sentences": [
+        "彼は毎朝コーヒーを飲む。",
+        "The library opens at nine.",
+        "我们明天去公园。"
+      ],
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "choices": [
+              {
+                "index": 0,
+                "message": {
+                  "role": "assistant",
+                  "content": "{\"terms\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}"
+                },
+                "finish_reason": "stop"
+              }
+            ]
+          }
+        },
+        {
+          "status": 200,
+          "body": {
+            "choices": [
+              {
+                "index": 0,
+                "message": {
+                  "role": "assistant",
+                  "content": "{\"terms\":[{\"sentence\":0,\"surface\":\"飲む\",\"reading\":\"のむ\"},{\"sentence\":1,\"surface\":\"library\"}]}"
+                },
+                "finish_reason": "stop"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "parsed",
+        "requestCount": 2,
+        "result": [
+          {
+            "sentence": 0,
+            "surface": "飲む",
+            "reading": "のむ"
+          },
+          {
+            "sentence": 1,
+            "surface": "library",
+            "reading": null
+          }
+        ],
+        "dropped": [],
+        "retryReason": "notJSON",
+        "degradedReason": null,
+        "secondUserMessage": "0. 彼は毎朝コーヒーを飲む。\n1. The library opens at nine.\n2. 我们明天去公园。\n\n上一次的回答不符合要求：不是有效的 JSON。请只输出符合要求的 JSON，不要加说明。"
+      },
+      "note": "More than 256 nested levels: the parser gives up (both ends use 256)."
+    },
+    {
+      "name": "gemini: a thought part is not the answer",
+      "format": "geminiNative",
+      "validator": "terms",
+      "sentences": [
+        "彼は毎朝コーヒーを飲む。",
+        "The library opens at nine.",
+        "我们明天去公园。"
+      ],
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "candidates": [
+              {
+                "content": {
+                  "role": "model",
+                  "parts": [
+                    {
+                      "text": "先想一想……",
+                      "thought": true
+                    },
+                    {
+                      "text": "{\"terms\":[{\"sentence\":0,\"surface\":\"飲む\",\"reading\":\"のむ\"},{\"sentence\":1,\"surface\":\"library\"}]}"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "parsed",
+        "requestCount": 1,
+        "result": [
+          {
+            "sentence": 0,
+            "surface": "飲む",
+            "reading": "のむ"
+          },
+          {
+            "sentence": 1,
+            "surface": "library",
+            "reading": null
+          }
+        ],
+        "dropped": [],
+        "retryReason": null,
+        "degradedReason": null
+      }
+    },
+    {
+      "name": "anthropic: text blocks are joined",
+      "format": "anthropicMessages",
+      "validator": "terms",
+      "sentences": [
+        "彼は毎朝コーヒーを飲む。",
+        "The library opens at nine.",
+        "我们明天去公园。"
+      ],
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\"terms\":[{\"sentence\":0,\"surfa"
+              },
+              {
+                "type": "text",
+                "text": "ce\":\"飲む\",\"reading\":\"のむ\"},{\"sentence\":1,\"surface\":\"library\"}]}"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "parsed",
+        "requestCount": 1,
+        "result": [
+          {
+            "sentence": 0,
+            "surface": "飲む",
+            "reading": "のむ"
+          },
+          {
+            "sentence": 1,
+            "surface": "library",
+            "reading": null
+          }
+        ],
+        "dropped": [],
+        "retryReason": null,
+        "degradedReason": null
+      }
+    },
+    {
+      "name": "responses: output_text shortcut",
+      "format": "responses",
+      "validator": "terms",
+      "sentences": [
+        "彼は毎朝コーヒーを飲む。",
+        "The library opens at nine.",
+        "我们明天去公园。"
+      ],
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "output_text": "{\"terms\":[{\"sentence\":0,\"surface\":\"飲む\",\"reading\":\"のむ\"},{\"sentence\":1,\"surface\":\"library\"}]}",
+            "output": []
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "parsed",
+        "requestCount": 1,
+        "result": [
+          {
+            "sentence": 0,
+            "surface": "飲む",
+            "reading": "のむ"
+          },
+          {
+            "sentence": 1,
+            "surface": "library",
+            "reading": null
+          }
+        ],
+        "dropped": [],
+        "retryReason": null,
+        "degradedReason": null
+      }
+    },
+    {
+      "name": "chatCompletions: null content is empty, retried",
+      "format": "chatCompletions",
+      "validator": "terms",
+      "sentences": [
+        "彼は毎朝コーヒーを飲む。",
+        "The library opens at nine.",
+        "我们明天去公园。"
+      ],
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "choices": [
+              {
+                "message": {
+                  "role": "assistant",
+                  "content": null
+                }
+              }
+            ]
+          }
+        },
+        {
+          "status": 200,
+          "body": {
+            "choices": [
+              {
+                "index": 0,
+                "message": {
+                  "role": "assistant",
+                  "content": "{\"terms\":[{\"sentence\":0,\"surface\":\"飲む\",\"reading\":\"のむ\"},{\"sentence\":1,\"surface\":\"library\"}]}"
+                },
+                "finish_reason": "stop"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "parsed",
+        "requestCount": 2,
+        "result": [
+          {
+            "sentence": 0,
+            "surface": "飲む",
+            "reading": "のむ"
+          },
+          {
+            "sentence": 1,
+            "surface": "library",
+            "reading": null
+          }
+        ],
+        "dropped": [],
+        "retryReason": "notJSON",
+        "degradedReason": null,
+        "secondUserMessage": "0. 彼は毎朝コーヒーを飲む。\n1. The library opens at nine.\n2. 我们明天去公园。\n\n上一次的回答不符合要求：不是有效的 JSON。请只输出符合要求的 JSON，不要加说明。"
+      }
+    }
+  ]
+}

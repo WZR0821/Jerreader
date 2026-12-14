@@ -24,8 +24,10 @@ struct AppGuideView: View {
         Section {
             GuideStepRow(number: 1, title: "导入书籍", detail: JerreaderFormatCopy.importStep)
             GuideStepRow(number: 2, title: "打开阅读", detail: "轻点封面进入阅读器；应用会自动保存每本书的阅读位置和排版偏好。")
-            GuideStepRow(number: 3, title: "选择翻译", detail: "在阅读设置中选择“点句”或“点段”，再轻点正文即可一次翻译一个句子或段落；长按会智能补全，拖动手柄后则严格按最终选区翻译。")
-            GuideStepRow(number: 4, title: "保存学习内容", detail: "译文浮窗只显示译文，顶部一行小字写着语言方向、翻译来源和第几次查：拖顶部横条移动，右上角关闭；点关闭旁的“原文”（竖排时在“更多”里）展开原文，可加注音，认错或想改的字可以修订后重新翻译；收藏、朗读、AI 解读、划线与笔记、加入生词本等都在左上角“更多”里。译文收藏与生词统一放在“学习”栏。")
+            GuideStepRow(number: 3, title: "选择翻译", detail: "在设置的“翻译与 AI”中选择“句子”或“段落”，再轻点正文即可一次翻译一个句子或段落；长按选词或选一段会直接出窗口，拖动手柄可调整范围，窗口跟着更新。")
+            GuideStepRow(number: 4, title: "从翻译缓存出题", detail: "在书里点译后，点「用这句练习」。也可以在「学习」里从翻译缓存出题，最近点过的排在前面。对照译文补全原句，卡住时点「提示」或「看答案」。收藏方便查找，加入复习后才会提醒。自评不改复习时间，在「今天复习」里评级才会调整。")
+            GuideStepRow(number: 5, title: "管理学习隐私", detail: "缓存出题在本机完成。手动换题和译后自动用 AI 出题会发送原句与译文，可能计费。自动出题默认关闭，与自动整理分开设置。漫画整页翻译只发送识别出的文字，另选看图时才会请求图片授权。")
+            GuideStepRow(number: 6, title: "编辑页面", detail: "截图和照片都能在成册确认页点「编辑页面」。调整明暗，涂抹消除或恢复。要拼两页，先排在一起，再选「和下一页拼合」。可以交换左右、调整重叠和高度。点「应用」后仍能撤销。")
         } header: {
             Text("快速开始").settingsHeader()
         }
@@ -35,7 +37,7 @@ struct AppGuideView: View {
         Section {
             GuideItem(
                 title: "从“文件”导入",
-                detail: "书架 → 切到“书籍”或“漫画” → 右上角“＋” → 选格式 → 选择文件。选 PDF 时系统文件列表里只有 PDF 能选，其他格式会变灰；导入后直接进入阅读，重复文件会打开书架中的现有副本。支持“在我的 iPhone”、iCloud Drive、下载目录和外接存储。",
+                detail: "点格式直接选择文件。系统没有显示目标文件时，可用「兼容模式」。授权文件夹后可以只看所选格式、进入子文件夹或忘记授权。导入始终检查内容并使用副本。支持“在我的 iPhone”、iCloud Drive、下载目录和外接存储。",
                 systemImage: "folder.fill", tint: JerreaderTheme.accent
             )
             GuideItem(

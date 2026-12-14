@@ -1,6 +1,6 @@
 package com.jerreader.android.comic
 
-import kotlin.math.max
+import com.jerreader.shared.library.ReaderTapArbitration
 
 /**
  * Which gesture a touch on a comic page is (2.2.3 §6.6), as iOS
@@ -11,10 +11,17 @@ import kotlin.math.max
  * being dragged, 框选模式 and a zoomed page keep the pager still.
  */
 internal object ComicTapArbiter {
-    /** Edges at least 44 dp wide, or 12% of the page. */
-    const val EDGE_FRACTION = 0.12f
+    /**
+     * Edges at least 44 dp wide, or 12% of the page: the number is
+     * [ReaderTapArbitration.edgeWidth] for the comic (2.10.0, one place for every reader),
+     * worked in dp and given back in pixels. [minimumEdgePx] is 44 dp in pixels.
+     */
+    fun edgeWidth(pageWidth: Float, minimumEdgePx: Float): Float {
+        val pixelsPerDp = (minimumEdgePx / COMIC_MINIMUM_EDGE_DP).toDouble().takeIf { it > 0.0 } ?: return pageWidth * 0.12f
+        return (ReaderTapArbitration.edgeWidth(ReaderTapArbitration.Surface.COMIC, pageWidth / pixelsPerDp) * pixelsPerDp).toFloat()
+    }
 
-    fun edgeWidth(pageWidth: Float, minimumEdgePx: Float): Float = max(minimumEdgePx, pageWidth * EDGE_FRACTION)
+    private const val COMIC_MINIMUM_EDGE_DP = 44f
 
     fun zone(x: Float, pageWidth: Float, edgeWidth: Float, zoomedIn: Boolean): ComicTapZone = when {
         zoomedIn -> ComicTapZone.MIDDLE

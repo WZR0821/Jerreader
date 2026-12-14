@@ -29,6 +29,16 @@ class TranslationCardHeaderMetricsTests {
         assertTrue(metrics.buttonGlyph < metrics.buttonCircle)
     }
 
+    /** 2.10.0: 关闭 is a 30 circle in its 44 target, as on iOS; 更多 and 原文 keep 28. */
+    @Test
+    fun theCloseCircleIs30InA44Target() {
+        assertEquals(30.dp, metrics.closeCircle)
+        assertEquals(44.dp, metrics.buttonHitSize)
+        assertTrue(metrics.closeCircle < metrics.buttonHitSize)
+        assertTrue(metrics.buttonGlyph < metrics.closeCircle)
+        assertEquals(28.dp, metrics.buttonCircle)
+    }
+
     @Test
     fun theButtonsNeverMeet() {
         for (width in cardWidths) {
@@ -130,6 +140,50 @@ class TranslationCardHeaderMetricsTests {
         assertTrue(metrics.narrowestComicCard >= least)
         // A phone's side card is at most 220 (ReaderActivity, iOS overlay).
         assertFalse(metrics.headerHoldsSourceToggle(220.dp))
+    }
+
+    /**
+     * 2.9.0: the 原文 capsule's left edge is 10 from the card's edge, as the 关闭
+     * circle's right edge is (2 + (44 − 28) / 2); the target still starts at
+     * the card's edge, so the 8 before the capsule is target and the capsule
+     * is no harder to hit than before. iOS `ReaderCardHeaderMetrics` has the same numbers.
+     */
+    @Test
+    fun theSourceCapsuleSitsAsFarFromTheLeftEdgeAsTheCloseCircleDoesFromTheRight() {
+        val closeCircleFromRightEdge = metrics.horizontalPadding + (metrics.buttonHitSize - metrics.buttonCircle) / 2
+        assertEquals(10.dp, closeCircleFromRightEdge)
+        assertEquals(closeCircleFromRightEdge, metrics.sourceToggleVisualInset)
+        // The target runs from the card's edge: the capsule's inset is 2 of the header's padding and 8 of target.
+        assertEquals(8.dp, metrics.sourceToggleLeadingSpace)
+        assertEquals(metrics.sourceToggleVisualInset, metrics.horizontalPadding + metrics.sourceToggleLeadingSpace)
+        // The capsule is 28 high in a 44 target, as the circle is.
+        assertEquals(metrics.buttonCircle, metrics.sourceToggleHeight)
+    }
+
+    /**
+     * 2.9.0 re-check of 256 for the capsule moving 8 right: it ends at 10 + 60 = 70,
+     * so at 256 the grabber (110 to 146) is 40 clear of it, and the buttons start at
+     * 256 − 2 − 88 = 166, 20 clear of the grabber. The right-hand gap decides the width,
+     * not the capsule: the left needs only 176 + 2 × gap, the right 216 + 2 × gap.
+     */
+    @Test
+    fun theLeastCardWidthIsStillSetByTheButtonsOnTheRight() {
+        val least = metrics.sourceToggleLeastCardWidth
+        assertEquals(256.dp, least)
+        val grabberLeft = least / 2 - metrics.grabberWidth / 2
+        val grabberRight = least / 2 + metrics.grabberWidth / 2
+        val capsuleRight = metrics.sourceToggleVisualInset + metrics.sourceToggleMaxWidth
+        val buttonsLeft = least - metrics.horizontalPadding - metrics.buttonHitSize * 2
+        assertEquals(70.dp, capsuleRight)
+        assertEquals(40.dp, grabberLeft - capsuleRight)
+        assertEquals(20.dp, buttonsLeft - grabberRight)
+        assertTrue(buttonsLeft - grabberRight < grabberLeft - capsuleRight)
+        // The same gap on both sides is the first width at which it is 20 on the right.
+        for (gap in listOf(4, 8, 16, 20)) {
+            assertTrue(metrics.grabberClearsSourceToggle(least, gap = gap.dp), "gap=$gap")
+        }
+        assertFalse(metrics.grabberClearsSourceToggle(least, gap = 21.dp))
+        assertFalse(metrics.grabberClearsSourceToggle(255.dp, gap = 20.dp))
     }
 
     /** The band is a wash of the accent: stronger in the dark, and again while the reading is revised. */

@@ -126,9 +126,29 @@ enum LearningStore {
         at now: Date = Date(),
         in modelContext: ModelContext
     ) throws {
-        var review = state(of: favorite)
-        review.grade(grade, at: now, bookID: favorite.bookID)
+        // 2.10.0: FSRS decides the next due time; the old record keeps the answers and the same due time.
+        let review = FSRSReviewService(context: modelContext).grade(
+            itemKind: FSRSRows.sentence, itemKey: favorite.favoriteKey, legacy: state(of: favorite),
+            grade: grade, at: now, bookID: favorite.bookID
+        )
         favorite.reviewData = try JSONEncoder().encode(review)
+        try save(modelContext)
+    }
+
+    /// Answers one favorite word (2.10.0): FSRS decides the next due time; the old record keeps the answers, the
+    /// ladder step and the same due time.
+    static func gradeWord(
+        _ word: WordLookupRecord,
+        _ grade: ReviewGrade,
+        at now: Date = Date(),
+        bookID: UUID? = nil,
+        in modelContext: ModelContext
+    ) throws {
+        let review = FSRSReviewService(context: modelContext).grade(
+            itemKind: FSRSRows.word, itemKey: word.lookupKey, legacy: state(of: word),
+            grade: grade, at: now, bookID: bookID
+        )
+        word.reviewData = try JSONEncoder().encode(review)
         try save(modelContext)
     }
 

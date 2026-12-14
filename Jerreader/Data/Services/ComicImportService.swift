@@ -55,6 +55,28 @@ enum ComicReadingDirection: String, Codable, Sendable, CaseIterable {
         if tag.isEmpty || tag.hasPrefix("ja") { return .rightToLeft }
         return .leftToRight
     }
+
+    /// The direction a comic opens in: the one the file or the reader set
+    /// (`explicit`: a stored layout, a declared right-to-left progression, a
+    /// detected strip), else the one its language implies.
+    static func opening(explicit: ComicReadingDirection?, language: String?) -> ComicReadingDirection {
+        explicit ?? .fallback(language: language)
+    }
+
+    /// The choice to store before a comic's language changes (2.9.0, the
+    /// card's 本书都用这个源语言): a comic whose direction only the language
+    /// decides would turn its pages the other way once the language
+    /// changes, so the direction it has now is stored as the reader's own
+    /// choice first. Nil when nothing needs storing: the direction is
+    /// already explicit or already the reader's choice.
+    static func overrideToKeep(
+        explicit: ComicReadingDirection?,
+        storedOverride: ComicReadingDirection?,
+        current: ComicReadingDirection
+    ) -> ComicReadingDirection? {
+        guard explicit == nil, storedOverride == nil else { return nil }
+        return current
+    }
 }
 
 /// Turns comics into the library's comic copy (2.2.0): a CBZ of the page

@@ -19,8 +19,14 @@ room = "2.8.5"
 ksp = "2.3.13"
 mlkitTextRecognition = "16.0.1"
 mlkitTranslate = "17.0.3"
+# 2.10.0 R5 photo scan: runs the UVDoc page-flattening model (assets/scan/uvdoc_grid2d.onnx). MIT. The AAR is 59 MB with
+# every ABI; the arm64-v8a / x86_64 APK splits keep only their own native library.
+onnxruntime = "1.32.0"
 androidPdfViewer = "3.2.8"
 androidxDocumentFile = "1.1.0"
+# Kyant0/AndroidLiquidGlass (Apache-2.0). 2.0.1 is built against Compose 1.12.0 and
+# Kotlin 2.4.10; 2.0.2 needs Compose 1.13, which the 1.12.2 plugin does not match.
+kyantBackdrop = "2.0.1"
 
 [libraries]
 json = { module = "org.json:json", version.ref = "json" }
@@ -53,6 +59,8 @@ mlkit-text-recognition = { module = "com.google.mlkit:text-recognition", version
 mlkit-text-recognition-chinese = { module = "com.google.mlkit:text-recognition-chinese", version.ref = "mlkitTextRecognition" }
 mlkit-text-recognition-japanese = { module = "com.google.mlkit:text-recognition-japanese", version.ref = "mlkitTextRecognition" }
 mlkit-translate = { module = "com.google.mlkit:translate", version.ref = "mlkitTranslate" }
+onnxruntime-android = { module = "com.microsoft.onnxruntime:onnxruntime-android", version.ref = "onnxruntime" }
+kyant-backdrop = { module = "io.github.kyant0:backdrop", version.ref = "kyantBackdrop" }
 android-pdf-viewer = { module = "com.github.marain87:AndroidPdfViewer", version.ref = "androidPdfViewer" }
 
 [plugins]

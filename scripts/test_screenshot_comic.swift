@@ -14,7 +14,7 @@ struct ScreenshotComicTests {
     static var failures = 0
 
     static let sections = ["sort", "filenameTime", "naturalCompare", "signature", "blank", "solidCrop", "stableBands",
-                           "fingerprint", "compare", "nearIdentical", "batch", "overlap", "slice", "webtoon", "suggest",
+                           "fingerprint", "compare", "nearIdentical", "batch", "photoBatch", "overlap", "slice", "webtoon", "suggest",
                            "defaultWebtoon"]
 
     static func expect(_ condition: Bool, _ message: @autoclosure () -> String) {
@@ -281,7 +281,7 @@ struct ScreenshotComicTests {
         out["nearIdentical"] = objects(root["nearIdentical"]).map {
             ScreenshotComicRules.nearIdentical(sig($0["a"] as! String), sig($0["b"] as! String))
         }
-        out["batch"] = objects(root["batch"]).map { c -> Any in
+        func batchResult(_ c: [String: Any], mode: ScreenshotBatchMode) -> Any {
             let names = strings(c["pictures"])
             let existing = objects(c["existing"]).map { e -> ScreenshotFingerprint in
                 let s = sig(e["picture"] as! String)
@@ -291,7 +291,7 @@ struct ScreenshotComicTests {
                 let v = ints(value)
                 return ScreenshotSizeBands(width: v[0], height: v[1], bands: ScreenshotBands(top: v[2], bottom: v[3]))
             }
-            let batch = ScreenshotComicRules.analyzeBatch(names.map { sig($0) }, existing: existing, knownBands: known)
+            let batch = ScreenshotComicRules.analyzeBatch(names.map { sig($0) }, existing: existing, knownBands: known, mode: mode)
             let label = c["name"] as? String ?? ""
             for (i, item) in batch.items.enumerated() {
                 let s = sig(names[i])
@@ -310,6 +310,23 @@ struct ScreenshotComicTests {
                 "suggestWebtoon": batch.suggestWebtoon,
                 "bands": batch.bands.map { [$0.width, $0.height, $0.bands.top, $0.bands.bottom] }
             ] as [String: Any]
+        }
+        out["batch"] = objects(root["batch"]).map { batchResult($0, mode: .screenshot) }
+        // Photo pages (2.10.0): the same result shape; the case says "mode": "photo".
+        out["photoBatch"] = objects(root["photoBatch"]).map { c -> Any in
+            expect(c["mode"] as? String == "photo", "photoBatch \(c["name"] ?? ""): mode is not photo")
+            let result = batchResult(c, mode: .photo)
+            let names = strings(c["pictures"])
+            let items = (result as? [String: Any])?["items"] as? [[String: Any]] ?? []
+            for (i, item) in items.enumerated() {
+                let s = sig(names[i])
+                expect(boxJSON(.full(width: s.width, height: s.height)) == item["box"] as? [Int]
+                    && item["unified"] as? [Int] == item["box"] as? [Int],
+                       "photoBatch \(c["name"] ?? "") #\(i): box is not the whole picture")
+                expect(item["duplicate"] as? String != "identical", "photoBatch \(c["name"] ?? "") #\(i): identical in photo mode")
+                expect(item["overlap"] as? Int == 0, "photoBatch \(c["name"] ?? "") #\(i): overlap in photo mode")
+            }
+            return result
         }
         out["overlap"] = objects(root["overlap"]).map { c -> Any in
             let boxA = box(c["boxA"])

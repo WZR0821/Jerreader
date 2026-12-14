@@ -14,6 +14,9 @@ struct LibraryView: View {
     @Namespace private var coverTransition
 
     @Binding private var incomingBookURL: URL?
+    /// The book the 继续阅读 bar over the tab bar (iOS 26) asked to open
+    /// (2.9.0). The shelf opens it and clears this.
+    @Binding private var openBookRequest: UUID?
     @ObservedObject private var translationSettings: TranslationSettingsStore
 
     /// 书籍 or 漫画 (2.5.0), remembered between launches.
@@ -50,17 +53,23 @@ struct LibraryView: View {
     @State private var pendingScreenshotImport: ScreenshotImportRequest?
     @State private var screenshotImport: ScreenshotImportRequest?
     @State private var screenshotOutcome: ScreenshotImportOutcome?
+    /// 拍照扫描 (2.10.0 R5): the 校对照片 page opens (full screen) once the import sheet has gone.
+    @State private var pendingPhotoScan: PhotoScanRequest?
+    @State private var photoScan: PhotoScanRequest?
 #if DEBUG
     @State private var didStartSelectionUITestImport = false
+    @State private var didStartPhotoScanHook = false
 #endif
 
     private let importer = EPUBImportService.shared
 
     init(
         incomingBookURL: Binding<URL?> = .constant(nil),
+        openBookRequest: Binding<UUID?> = .constant(nil),
         translationSettings: TranslationSettingsStore
     ) {
         _incomingBookURL = incomingBookURL
+        _openBookRequest = openBookRequest
         _translationSettings = ObservedObject(wrappedValue: translationSettings)
 #if DEBUG
         LibraryShelfUITestDefaults.resetIfTesting()
@@ -218,6 +227,17 @@ struct LibraryView: View {
         LibraryShelfPolicy.formatOptions(shelfBooks.map(formatKey(of:)))
     }
 
+    /// The 继续阅读 bar over the tab bar asked for this book (2.9.0). Kept
+    /// out of `body`: one more multi-statement closure there was past what
+    /// the type checker finishes in time.
+    private func handleOpenBookRequest(_ id: UUID?) {
+        guard let id else { return }
+        openBookRequest = nil
+        guard readerSession == nil, let book = books.first(where: { $0.id == id }) else { return }
+        showSection(of: book)
+        open(book)
+    }
+
     /// 漫画里有 N 个结果, when this section has nothing for the search. Both
     /// counts go by the search words alone, never by a section's folder or
     /// format filter (as on Android), so the two sections are counted alike.
@@ -233,7 +253,9 @@ struct LibraryView: View {
         )
     }
 
-    var body: some View {
+    /// The shelf with its sheets and alerts. `body` adds the lifecycle hooks;
+    /// as one chain the type checker could not finish it in time (2.9.0).
+    private var shelfWithSheets: some View {
         NavigationStack {
             Group {
                 if books.isEmpty {
@@ -321,6 +343,11 @@ struct LibraryView: View {
         .tint(JerreaderTheme.accent)
         .sheet(isPresented: $isShowingImportOptions, onDismiss: {
             // 截图成册 opens only once the import sheet has gone.
+            if let pendingScan = pendingPhotoScan {
+                pendingPhotoScan = nil
+                photoScan = pendingScan
+                return
+            }
             guard let pending = pendingScreenshotImport else { return }
             pendingScreenshotImport = nil
             screenshotImport = pending
@@ -333,6 +360,10 @@ struct LibraryView: View {
                 },
                 onScreenshots: { source in
                     pendingScreenshotImport = ScreenshotImportRequest(source: source)
+                    isShowingImportOptions = false
+                },
+                onPhotoScan: { start in
+                    pendingPhotoScan = PhotoScanRequest(start: start)
                     isShowingImportOptions = false
                 }
             )
@@ -349,6 +380,13 @@ struct LibraryView: View {
             )
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
+        }
+        .fullScreenCover(item: $photoScan, onDismiss: { showScreenshotOutcome() }) { request in
+            PhotoScanReviewView(
+                request: request,
+                screenshotBooks: books.filter(\.isScreenshotComic),
+                onFinish: { outcome in screenshotOutcome = outcome }
+            )
         }
         .sheet(isPresented: $isShowingBackupRestore) {
             NavigationStack {
@@ -420,6 +458,10 @@ struct LibraryView: View {
                 dismissButton: .default(Text("好"))
             )
         }
+    }
+
+    var body: some View {
+        shelfWithSheets
         .onAppear {
             importIncomingBookIfNeeded()
             Task {
@@ -431,10 +473,14 @@ struct LibraryView: View {
             startSelectionUITestImportIfNeeded()
             startSampleBookUITestImportIfNeeded()
             startScreenshotComicUITestIfNeeded()
+            startPhotoScanUITestIfNeeded()
 #endif
         }
         .onChange(of: incomingBookURL) {
             importIncomingBookIfNeeded()
+        }
+        .onChange(of: openBookRequest) { _, id in
+            handleOpenBookRequest(id)
         }
         // The folder or format being filtered on can lose its last book
         // (moved, renamed, deleted, or moved to the other section). The
@@ -801,6 +847,16 @@ struct LibraryView: View {
     }
 
 #if DEBUG
+    /// 拍照扫描 UI hook (2.10.0 R5): with JERREADER_PHOTO_IMPORT_DIR the 校对照片
+    /// page opens at once on the pictures in that folder (by file name), as if
+    /// they had been picked from the library. Debug builds only.
+    @MainActor
+    private func startPhotoScanUITestIfNeeded() {
+        guard let folder = PhotoScanDebugHook.folder, photoScan == nil, !didStartPhotoScanHook else { return }
+        didStartPhotoScanHook = true
+        photoScan = PhotoScanRequest(start: .directory(folder))
+    }
+
     /// 截图成册 UI test (2.6.0): the drawn screenshots are made into a fresh
     /// vertical comic (the one a run before left is deleted first) and opened.
     @MainActor
@@ -902,6 +958,7 @@ struct LibraryView: View {
                 return
             }
             Task {
+                defer { BookDirectoryAccess.removeStagedCopy(url) }
                 await importBook(
                     from: url,
                     opensAfterImport: true,
@@ -1005,6 +1062,20 @@ struct LibraryView: View {
             guard let comic = try? ComicPageTranslationUITest.fixtureURL(in: temporary) else { return }
             Task { @MainActor in
                 await importBook(from: comic, opensAfterImport: true, asComic: true)
+            }
+            return
+        }
+        // 2.10.0 R6: a PDF the UI test drew itself (UIGraphicsPDFRenderer) and
+        // named with `--jerreader-sample-pdf-path=<file>`; a copy of it is
+        // imported and opened (a second launch reopens the one already kept).
+        let samplePDFPrefix = "--jerreader-sample-pdf-path="
+        if let argument = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix(samplePDFPrefix) }) {
+            let source = URL(fileURLWithPath: String(argument.dropFirst(samplePDFPrefix.count)))
+            let copy = temporary.appendingPathComponent("JerreaderUITestSample-import.pdf")
+            try? fileManager.removeItem(at: copy)
+            guard (try? fileManager.copyItem(at: source, to: copy)) != nil else { return }
+            Task { @MainActor in
+                await importBook(from: copy, opensAfterImport: true)
             }
             return
         }
@@ -1125,10 +1196,21 @@ struct LibraryView: View {
                )
             {
 #if DEBUG
+                // 2.10.0: the furigana-region checks (real book, `-ruby-region-
+                // ui-test`) reopen the book an earlier test left in the store.
+                // Each of them must start as a first open would: from the
+                // chapter's first page, in the shipped default look. Without
+                // this the page a test lands on (and the paper and size the
+                // fill tests left) depended on which test ran before it.
+                if ProcessInfo.processInfo.arguments.contains("--jerreader-ruby-region-ui-test") {
+                    existingBook.lastReadLocatorJSON = nil
+                    existingBook.lastReadProgress = 0
+                    ReaderAppearanceDefaults.apply(ReaderAppearanceDefaults.current(), to: existingBook)
+                }
                 if let orientation = selectionUITestOrientation {
                     existingBook.readerTextOrientation = orientation.rawValue
-                    try? modelContext.save()
                 }
+                try? modelContext.save()
 #endif
                 alert = nil
                 showSection(of: existingBook)
@@ -1705,7 +1787,7 @@ private struct BookManagementView: View {
     }
 
     private var parsedTags: [String] {
-        tagsText.components(separatedBy: CharacterSet(charactersIn: ",，、\n"))
+        BookTagInput.pieces(from: tagsText)
     }
 
     private func loadSelectedCover() {
@@ -1936,7 +2018,7 @@ private struct BatchBookManagementView: View {
     }
 
     private var parsedTags: [String] {
-        tagsText.components(separatedBy: CharacterSet(charactersIn: ",，、\n"))
+        BookTagInput.pieces(from: tagsText)
     }
 
     private var hasChanges: Bool {
@@ -2107,11 +2189,68 @@ private struct BookImportOptionsView: View {
     /// 截图／图片 (2.6.0): the pictures (or folder) picked; the shelf opens
     /// 截图成册 with them once this sheet has gone.
     let onScreenshots: (ScreenshotImportSource) -> Void
+    /// 拍照扫描 (2.10.0 R5): the page is opened with the camera or the picked photos.
+    let onPhotoScan: (PhotoScanStart) -> Void
 
     @State private var isShowingFileImporter = false
+    @AppStorage("library.directoryMode") private var lastDirectoryMode = false
+    @State private var directoryMode = false
+    @State private var compatibility = false
+    @State private var showDirectory = false
+    @State private var activePick: UUID?
+    @State private var didLoadMode = false
+
+    private func chooseFile(compatible: Bool = false) {
+        guard !isImporting else { return }
+        pickProblem = nil
+        if directoryMode && !compatible { showDirectory = true; return }
+        #if DEBUG
+        if Self.wrongPickFixture {
+            if selectedFormat == .pdf { finishPick(.success([URL(fileURLWithPath: "/tmp/wrong-file.txt")])) }
+            return
+        }
+        #endif
+        compatibility = compatible
+        if !compatible && selectedFormat.allowedContentTypes(on: shelf).isEmpty {
+            pickProblem = "系统无法识别此格式，请使用兼容模式。"
+            return
+        }
+        activePick = UUID()
+        isShowingFileImporter = true
+    }
+    /// 拍照扫描 sits beside the format buttons on 漫画 but is not a file format
+    /// (so it is not in `LibraryShelfPolicy.importChoices`, which both apps check).
+    @State private var photoScanSelected = false
+    @State private var photoScanItems: [PhotosPickerItem] = []
     @State private var selectedFormat: LibraryImportChoice = .all
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var screenshotPickerMode: ScreenshotPickerMode?
+    /// 2.10.0 R2 (R1-导入-1): why the last pick was not taken ("这不是 PDF
+    /// 文件，请重新选择。"); the page stays open until a good one is picked.
+    @State private var pickProblem: String?
+
+    /// What the picker handed back. A file whose name is not of the chosen
+    /// format keeps this page open and says why, so the next pick is one tap
+    /// away (as on Android); anything else ends the page as it always did.
+    private func finishPick(_ result: Result<[URL], Error>) {
+        guard case let .success(picked) = result else { pickProblem = "无法读取文件，请重选。"; return }
+        guard !picked.isEmpty else { return }
+        if case let .success(urls) = result, let url = urls.first,
+           !LibraryShelfPolicy.accepts(fileName: url.lastPathComponent, choice: selectedFormat, on: shelf) {
+            pickProblem = LibraryShelfPolicy.wrongFileMessage(selectedFormat, on: shelf)
+            return
+        }
+        lastDirectoryMode = directoryMode && !compatibility
+        dismiss()
+        onImporterResult(result, selectedFormat, shelf)
+    }
+
+#if DEBUG
+    /// UI tests cannot drive the system picker: with this argument 选择文件
+    /// answers at once with a file of the wrong kind.
+    private static let wrongPickFixture = ProcessInfo.processInfo.arguments
+        .contains("--jerreader-import-wrong-pick-ui-test")
+#endif
 
     var body: some View {
         NavigationStack {
@@ -2131,11 +2270,22 @@ private struct BookImportOptionsView: View {
                     }
 
                     VStack(alignment: .leading, spacing: 10) {
+                        Picker("选择方式", selection: $directoryMode) {
+                            Text("系统文件").tag(false)
+                            Text("只看指定格式").tag(true)
+                        }.pickerStyle(.segmented)
                         Text("先选择文件格式")
                             .font(.headline)
-                        Text("系统文件选择器里，其他格式的文件会变灰、不能选。")
+                        Text("选到不支持的文件时会提示，不会导入。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                        if let pickProblem {
+                            Text(pickProblem)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(JerreaderTheme.vermilion)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityIdentifier("import-pick-problem")
+                        }
 
                         LazyVGrid(
                             columns: [
@@ -2147,9 +2297,12 @@ private struct BookImportOptionsView: View {
                         ) {
                             ForEach(LibraryShelfPolicy.importChoices(for: shelf)) { format in
                                 Button {
+                                    pickProblem = nil
                                     withAnimation(reduceMotion ? nil : JerreaderMotion.stateChange) {
                                         selectedFormat = format
+                                        photoScanSelected = false
                                     }
+                                    if format != .all && format != .screenshots { chooseFile() }
                                 } label: {
                                     VStack(spacing: 7) {
                                         JerreaderSymbol(name: format.icon, size: 20)
@@ -2157,12 +2310,12 @@ private struct BookImportOptionsView: View {
                                             .font(.caption.weight(.semibold))
                                     }
                                     .foregroundStyle(
-                                        selectedFormat == format ? JerreaderTheme.onPrimaryAction : JerreaderTheme.accent
+                                        isChosen(format) ? JerreaderTheme.onPrimaryAction : JerreaderTheme.accent
                                     )
                                     .frame(maxWidth: .infinity)
                                     .frame(height: 66)
                                     .background(
-                                        selectedFormat == format
+                                        isChosen(format)
                                             ? JerreaderTheme.accent
                                             : JerreaderTheme.accentFill,
                                         in: RoundedRectangle(cornerRadius: 13)
@@ -2170,22 +2323,29 @@ private struct BookImportOptionsView: View {
                                 }
                                 .buttonStyle(JerreaderPressButtonStyle(pressedScale: 0.97))
                                 .accessibilityLabel("只选 \(format.accessibilityTitle(on: shelf))")
-                                .accessibilityAddTraits(selectedFormat == format ? .isSelected : [])
+                                .accessibilityAddTraits(isChosen(format) ? .isSelected : [])
+                            }
+                            if shelf == .comics {
+                                photoScanCell
                             }
                         }
                     }
                     .jerreaderPaperCard(padding: 16)
 
-                    if selectedFormat == .screenshots {
+                    if photoScanSelected {
+                        photoScanMethods
+                    } else if selectedFormat == .screenshots {
                         screenshotMethods
                     } else {
                         fileMethods
                     }
 
                     JerreaderLabel(
-                        title: selectedFormat == .screenshots
-                            ? ScreenshotComicMarker.importFootnote
-                            : JerreaderFormatCopy.importFootnote(for: shelf),
+                        title: photoScanSelected
+                            ? "照片在本机处理，生成漫画后即删。打开“云端看图辅助”后，自动找边拿不准的照片才会发缩小图给你配置的看图模型。"
+                            : selectedFormat == .screenshots
+                                ? ScreenshotComicMarker.importFootnote
+                                : JerreaderFormatCopy.importFootnote(for: shelf),
                         icon: "INFO",
                         size: 13
                     )
@@ -2213,11 +2373,26 @@ private struct BookImportOptionsView: View {
         // stamp it with a fresh modification date, which is why importing used
         // to "touch" the books sitting in Files. `asCopy: true` makes iOS
         // produce the copy itself, so the original is never opened by this app.
-        .sheet(isPresented: $isShowingFileImporter) {
-            CopyingDocumentPicker(contentTypes: selectedFormat.allowedContentTypes(on: shelf)) { result in
+        .onAppear {
+            if !didLoadMode { directoryMode = lastDirectoryMode; didLoadMode = true }
+        }
+        .sheet(isPresented: $showDirectory) {
+            BookDirectoryBrowser(shelf: shelf, format: $selectedFormat) { url in
+                showDirectory = false
+                compatibility = false
+                Task { @MainActor in
+                    await Task.yield()
+                    finishPick(.success([url]))
+                }
+            }
+        }
+        .sheet(isPresented: $isShowingFileImporter, onDismiss: { activePick = nil }) {
+            let token = activePick
+            CopyingDocumentPicker(contentTypes: compatibility ? [.data] : selectedFormat.allowedContentTypes(on: shelf)) { result in
+                guard let token, activePick == token else { return }
+                activePick = nil
                 isShowingFileImporter = false
-                dismiss()
-                onImporterResult(result, selectedFormat, shelf)
+                finishPick(result)
             }
             .ignoresSafeArea()
         }
@@ -2242,6 +2417,80 @@ private struct BookImportOptionsView: View {
             photoItems = []
             onScreenshots(.photos(items))
         }
+        .onChange(of: photoScanItems) { _, items in
+            guard !items.isEmpty else { return }
+            photoScanItems = []
+            onPhotoScan(.library(items))
+        }
+    }
+
+    private func isChosen(_ format: LibraryImportChoice) -> Bool {
+        !photoScanSelected && selectedFormat == format
+    }
+
+    /// 拍照扫描 (2.10.0 R5), beside 截图／图片 in the format grid.
+    private var photoScanCell: some View {
+        Button {
+            pickProblem = nil
+            withAnimation(reduceMotion ? nil : JerreaderMotion.stateChange) {
+                photoScanSelected = true
+            }
+        } label: {
+            VStack(spacing: 7) {
+                JerreaderSymbol(name: "camera", size: 20)
+                Text("拍照扫描")
+                    .font(.caption.weight(.semibold))
+            }
+            .foregroundStyle(photoScanSelected ? JerreaderTheme.onPrimaryAction : JerreaderTheme.accent)
+            .frame(maxWidth: .infinity)
+            .frame(height: 66)
+            .background(
+                photoScanSelected ? JerreaderTheme.accent : JerreaderTheme.accentFill,
+                in: RoundedRectangle(cornerRadius: 13)
+            )
+        }
+        .buttonStyle(JerreaderPressButtonStyle(pressedScale: 0.97))
+        .accessibilityLabel("拍照扫描")
+        .accessibilityAddTraits(photoScanSelected ? .isSelected : [])
+        .accessibilityIdentifier("import.photoScan")
+    }
+
+    /// 拍照扫描: the system camera (when the device has one) or several photos
+    /// from the library (no permission asked), then the 校对照片 page.
+    @ViewBuilder
+    private var photoScanMethods: some View {
+        if PhotoScanLimits.cameraAvailable {
+            Button {
+                onPhotoScan(.camera)
+            } label: {
+                TransferMethodCard(
+                    title: "拍照",
+                    description: "用系统相机一张张拍书页，拍完回到校对页，可以继续拍。",
+                    icon: "camera",
+                    showsDisclosure: true
+                )
+            }
+            .buttonStyle(JerreaderPressButtonStyle(pressedScale: 0.985))
+            .disabled(isImporting)
+            .accessibilityIdentifier("photoScan.source.camera")
+        }
+        PhotosPicker(
+            selection: $photoScanItems,
+            maxSelectionCount: PhotoScanLimits.maximumPhotos,
+            selectionBehavior: .ordered,
+            matching: .images,
+            preferredItemEncoding: .current
+        ) {
+            TransferMethodCard(
+                title: "从相册选择",
+                description: "一次选最多 \(PhotoScanLimits.maximumPhotos) 张书页照片，自动找出页面并矫正。不需要相册权限，不会改动原照片。",
+                icon: "photo.on.rectangle",
+                showsDisclosure: true
+            )
+        }
+        .buttonStyle(JerreaderPressButtonStyle(pressedScale: 0.985))
+        .disabled(isImporting)
+        .accessibilityIdentifier("photoScan.source.library")
     }
 
     /// 截图／图片 (2.6.0): the photo picker (no photo library permission),
@@ -2297,12 +2546,10 @@ private struct BookImportOptionsView: View {
 
     @ViewBuilder
     private var fileMethods: some View {
-        Button {
-            isShowingFileImporter = true
-        } label: {
+        Button { chooseFile() } label: {
             TransferMethodCard(
                 title: "选择\(selectedFormat.filePickerTitle(on: shelf))",
-                description: "从“文件”、iCloud Drive、下载目录或外接存储中选择。系统会交给Jerreader一个只读副本，不会直接打开或写回原文件；当前只能选\(selectedFormat.filePickerDescription(on: shelf))，其他格式会变灰。",
+                description: "从“文件”、iCloud Drive、下载目录或外接存储中选择。系统会交给Jerreader一个只读副本，不会直接打开或写回原文件；当前支持\(selectedFormat.filePickerDescription(on: shelf))；选到不支持的文件时会提示，不会导入。",
                 icon: "FOLDER",
                 showsDisclosure: true
             )
@@ -2310,6 +2557,10 @@ private struct BookImportOptionsView: View {
         .buttonStyle(JerreaderPressButtonStyle(pressedScale: 0.985))
         .disabled(isImporting)
 
+        Button { chooseFile(compatible: true) } label: {
+            TransferMethodCard(title: "兼容模式", description: "包含类型未知的文件，导入前仍会检查格式及内容。",
+                               icon: "FOLDER", showsDisclosure: true)
+        }.buttonStyle(.plain)
         TransferMethodCard(
             title: "其他 App 与隔空投送",
             description: "在微信、Safari、邮件或 AirDrop 收到支持的文档后，选择“用Jerreader打开”即可导入。",
@@ -2479,11 +2730,11 @@ private extension LibraryImportChoice {
                 .filter(\.isInAll)
                 .flatMap { $0.allowedContentTypes(on: shelf) }
         case .epub:
-            return [UTType(filenameExtension: "epub") ?? .data]
+            return [UTType(filenameExtension: "epub", conformingTo: .data)].compactMap { $0 }
         case .pdf:
             return [.pdf]
         case .docx:
-            return [UTType(filenameExtension: "docx") ?? .data]
+            return [UTType(filenameExtension: "docx", conformingTo: .data)].compactMap { $0 }
         case .txt:
             return [.plainText]
         case .azw3, .mobi, .cbz:
@@ -2581,3 +2832,182 @@ private enum SampleBookUITestText {
     """
 }
 #endif
+
+/// Only enumerates metadata. The selected file is coordinated and copied while the tree grant is held.
+enum BookDirectoryAccess {
+    struct Entry: Identifiable, Sendable {
+        let url: URL
+        let folder: Bool
+        let path: String
+        var id: URL { url }
+    }
+
+    static func list(root: URL, folder: URL, format: LibraryImportChoice, shelf: LibraryShelfKind, recursive: Bool) throws -> [Entry] {
+        let scoped = root.startAccessingSecurityScopedResource()
+        defer { if scoped { root.stopAccessingSecurityScopedResource() } }
+        let manager = FileManager.default
+        var result: [Entry] = []
+        var pending = [(folder, 0)]
+        var seen = 0
+        let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey, .isRegularFileKey]
+        while let (dir, depth) = pending.popLast() {
+            let children = try manager.contentsOfDirectory(at: dir, includingPropertiesForKeys: Array(keys),
+                                                            options: [.skipsHiddenFiles, .skipsPackageDescendants])
+            for child in children {
+                try Task.checkCancellation()
+                seen += 1
+                guard seen <= 50_000, result.count < 2000 else { throw CocoaError(.fileReadTooLarge) }
+                let properties = try child.resourceValues(forKeys: keys)
+                if properties.isSymbolicLink == true { continue }
+                let isDir = properties.isDirectory == true
+                if isDir && recursive && depth < 6 { pending.append((child, depth + 1)) }
+                if isDir ? depth == 0 : (properties.isRegularFile == true && LibraryShelfPolicy.accepts(
+                    fileName: child.lastPathComponent, choice: format, on: shelf)) {
+                    result.append(Entry(url: child, folder: isDir, path: String(child.path.dropFirst(folder.path.count + 1))))
+                }
+            }
+        }
+        return result.sorted { $0.folder != $1.folder ? $0.folder : $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+    }
+
+    private static var staging: URL { FileManager.default.temporaryDirectory.appendingPathComponent("JerreaderDirectoryCopies", isDirectory: true) }
+
+    static func removeStagedCopy(_ url: URL) {
+        let parent = url.deletingLastPathComponent()
+        guard parent.deletingLastPathComponent().standardizedFileURL == staging.standardizedFileURL,
+              UUID(uuidString: parent.lastPathComponent) != nil else { return }
+        try? FileManager.default.removeItem(at: parent)
+    }
+
+    static func copy(root: URL, file: URL) throws -> URL {
+        let scoped = root.startAccessingSecurityScopedResource()
+        defer { if scoped { root.stopAccessingSecurityScopedResource() } }
+        let manager = FileManager.default
+        let resolved = file.resolvingSymlinksInPath().standardizedFileURL
+        guard resolved.path.hasPrefix(root.resolvingSymlinksInPath().standardizedFileURL.path + "/"),
+              try resolved.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true
+        else { throw CocoaError(.fileReadNoPermission) }
+        let dir = staging.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try manager.createDirectory(at: dir, withIntermediateDirectories: true)
+        let target = dir.appendingPathComponent(file.lastPathComponent)
+        var coordination: NSError?
+        var failure: Error?
+        NSFileCoordinator().coordinate(readingItemAt: file, options: .withoutChanges, error: &coordination) { source in
+            do {
+                try manager.copyItem(at: source, to: target)
+                guard (try target.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) > 0 else { throw CocoaError(.fileReadCorruptFile) }
+            } catch { failure = error }
+        }
+        if let error = failure ?? coordination { removeStagedCopy(target); throw error }
+        return target
+    }
+}
+
+private struct BookDirectoryBrowser: View {
+    let shelf: LibraryShelfKind
+    @Binding var format: LibraryImportChoice
+    let onPick: (URL) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("library.authorizedDirectory") private var bookmark = Data()
+    @State private var root: URL?
+    @State private var folder: URL?
+    @State private var entries: [BookDirectoryAccess.Entry] = []
+    @State private var recursive = false
+    @State private var picking = false
+    @State private var failure: String?
+    @State private var busy = false
+    @State private var generation = UUID()
+    @State private var worker: Task<Void, Never>?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Picker("格式", selection: $format) {
+                        ForEach(LibraryShelfPolicy.importChoices(for: shelf).filter { $0 != .screenshots }) {
+                            Text($0.title).tag($0)
+                        }
+                    }
+                    Toggle("包含子文件夹", isOn: $recursive)
+                    if let folder {
+                        Text(folder.pathComponents.suffix(from: max(0, (root?.pathComponents.count ?? 1) - 1)).joined(separator: " / "))
+                        if folder != root { Button("上一级") { self.folder = folder.deletingLastPathComponent(); refresh() } }
+                    }
+                    Button(root == nil ? "选择文件夹" : "换文件夹") { picking = true }
+                    if !bookmark.isEmpty || root != nil {
+                        Button("忘记授权", role: .destructive) {
+                            bookmark = Data(); root = nil; folder = nil; refresh()
+                        }
+                    }
+                }
+                if busy { ProgressView() }
+                if let failure { Text(failure).foregroundStyle(.red); Button("重试") { refresh() } }
+                if !busy && failure == nil && entries.isEmpty && root != nil { Text("这里没有所选格式的文件") }
+                ForEach(entries) { entry in
+                    Button {
+                        if entry.folder { folder = entry.url; refresh() } else { select(entry.url) }
+                    } label: {
+                        Label(entry.path, systemImage: entry.folder ? "folder" : "doc")
+                    }.disabled(busy)
+                }
+            }
+            .navigationTitle("只看指定格式")
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
+        }
+        .onChange(of: format) { _, _ in refresh() }
+        .onChange(of: recursive) { _, _ in refresh() }
+        .onDisappear { generation = UUID(); worker?.cancel() }
+        .task {
+            guard root == nil else { return }
+            var stale = false
+            if !bookmark.isEmpty, let url = try? URL(resolvingBookmarkData: bookmark, options: [.withoutUI],
+                                                      relativeTo: nil, bookmarkDataIsStale: &stale), !stale {
+                root = url; folder = url; refresh()
+            } else { picking = true }
+        }
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { result in
+            guard let url = try? result.get() else { return }
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            bookmark = (try? url.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)) ?? Data()
+            root = url; folder = url; refresh()
+        }
+    }
+
+    private func refresh() {
+        generation = UUID(); worker?.cancel(); busy = false; entries = []; failure = nil
+        guard let root, let folder else { return }
+        let token = generation, choice = format, kind = shelf, deep = recursive
+        busy = true
+        worker = Task {
+            let listing = Task.detached(priority: .userInitiated) {
+                try BookDirectoryAccess.list(root: root, folder: folder, format: choice, shelf: kind, recursive: deep)
+            }
+            let result = await withTaskCancellationHandler(operation: { await listing.result }, onCancel: { listing.cancel() })
+            guard generation == token else { return }
+            busy = false
+            switch result {
+            case .success(let files): entries = files
+            case .failure: failure = "目录过大、没有读取权限或暂不可用，请重新选择文件夹。"
+            }
+        }
+    }
+
+    private func select(_ file: URL) {
+        guard let root, !busy else { return }
+        let token = UUID()
+        generation = token; busy = true; failure = nil
+        worker = Task {
+            let result = await Task.detached(priority: .userInitiated) { try BookDirectoryAccess.copy(root: root, file: file) }.result
+            guard generation == token else {
+                if case let .success(url) = result { BookDirectoryAccess.removeStagedCopy(url) }
+                return
+            }
+            busy = false
+            switch result {
+            case .success(let url): onPick(url)
+            case .failure: failure = "文件为空、未下载或读取权限已失效，请重选或使用系统文件。"
+            }
+        }
+    }
+}

@@ -853,15 +853,18 @@ struct LookupView: View {
                 }
             }
             do {
-                let rawResult = try await service.explain(
-                    ContextExplanationRequest(
-                        focusedText: focusedText,
-                        contextText: context,
-                        sourceLanguage: snapshot.language,
-                        responseLanguage: .simplifiedChinese,
-                        isWordLookup: true, dictionaryEntry: dictionaryEntry
+                // Counted under 讲解 (2.9.0).
+                let rawResult = try await AIUsageContext.$feature.withValue(.explain) {
+                    try await service.explain(
+                        ContextExplanationRequest(
+                            focusedText: focusedText,
+                            contextText: context,
+                            sourceLanguage: snapshot.language,
+                            responseLanguage: .simplifiedChinese,
+                            isWordLookup: true, dictionaryEntry: dictionaryEntry
+                        )
                     )
-                )
+                }
                 try Task.checkCancellation()
                 guard aiRequestID == token, resultID == recordID,
                       lookupRecords.contains(where: { $0.id == recordID }),

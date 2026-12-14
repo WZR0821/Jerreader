@@ -24,7 +24,12 @@ struct AIModelsView: View {
                     // The line under the card runs its whole width, not from the text beside the icon.
                     .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
                     .accessibilityIdentifier("activeModelCard")
+                    .jerreaderGlassListRow()
+                // 2.9.0: today's and the month's tokens, and DeepSeek's balance.
+                AIUsageSummaryRow(store: store)
+                    .jerreaderGlassListRow()
                 Button("换模型") { showSwitcher = true }.accessibilityIdentifier("switchModelButton")
+                    .jerreaderGlassListRow()
                 if activeHasKey, store.provider != .directAPI {
                     Button("用它翻译") {
                         store.provider = .directAPI
@@ -32,6 +37,7 @@ struct AIModelsView: View {
                         error = nil
                     }
                     .accessibilityIdentifier("useAIModelsButton")
+                    .jerreaderGlassListRow()
                 }
             } footer: { activeFooter }
 

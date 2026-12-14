@@ -1,6 +1,9 @@
 package com.jerreader.android.ui
 
+import com.jerreader.shared.translation.ReaderEdgeMode
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.EaseOut
 import androidx.compose.animation.core.animateFloatAsState
@@ -20,6 +23,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -43,6 +47,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.animation.togetherWith
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -110,6 +115,7 @@ import com.jerreader.shared.ui.LocalSettingsHeader
 import com.jerreader.shared.ui.SettingsActionRow
 import com.jerreader.shared.ui.SettingsDisclosureGroup
 import com.jerreader.shared.ui.SettingsFootnote
+import com.jerreader.shared.ui.FormRowMinHeight
 import com.jerreader.shared.ui.SettingsGroup
 import com.jerreader.shared.ui.SettingsInsetRow
 import com.jerreader.shared.ui.SettingsValueRow
@@ -165,12 +171,30 @@ enum class SettingsRoute {
     /** AI 大模型, opened from 翻译与 AI: back returns there. */
     TRANSLATION_AI_MODELS,
     OFFLINE,
+
+    /** 学习与 AI (2.10.0), opened from 翻译与 AI: back returns there. */
+    LEARNING_AI,
     BACKUP,
 
     /** The backup centre reached from an empty shelf: opens the picker itself. */
     BACKUP_IMPORT,
+
     GUIDE,
     PRIVACY
+}
+
+/** The page back leads to from [route] (iOS NavigationStack pop). */
+internal fun settingsParentRoute(route: SettingsRoute): SettingsRoute = when (route) {
+    SettingsRoute.OFFLINE, SettingsRoute.TRANSLATION_AI_MODELS, SettingsRoute.LEARNING_AI -> SettingsRoute.TRANSLATION
+    SettingsRoute.THEME_READER_DEFAULTS -> SettingsRoute.THEME
+    else -> SettingsRoute.ROOT
+}
+
+/** How deep [route] sits in the settings stack: tells a push from a pop. */
+internal fun settingsRouteDepth(route: SettingsRoute): Int = when (route) {
+    SettingsRoute.ROOT -> 0
+    SettingsRoute.OFFLINE, SettingsRoute.TRANSLATION_AI_MODELS, SettingsRoute.LEARNING_AI, SettingsRoute.THEME_READER_DEFAULTS -> 2
+    else -> 1
 }
 
 /**
@@ -178,6 +202,7 @@ enum class SettingsRoute {
  *   service picked on 翻译与 AI, and returns why it failed, or `null` when it
  *   came back translated.
  */
+@OptIn(androidx.compose.animation.core.ExperimentalTransitionApi::class)
 @Composable
 fun SettingsScreen(
     graph: com.jerreader.android.AppGraph,
@@ -196,11 +221,20 @@ fun SettingsScreen(
     bottomBar: @Composable () -> Unit,
     bookCount: Int = 0
 ) {
-    BackHandler(enabled = route == SettingsRoute.OFFLINE || route == SettingsRoute.TRANSLATION_AI_MODELS) {
-        onRouteChanged(SettingsRoute.TRANSLATION)
-    }
-    BackHandler(enabled = route == SettingsRoute.THEME_READER_DEFAULTS) {
-        onRouteChanged(SettingsRoute.THEME)
+    // 2.10.0 (R2 A5): the system back gesture drags the page back with the finger (iOS's
+    // interactive pop). The pages' push transition is a seekable one: the gesture seeks it
+    // towards the parent page, committing lets it finish, cancelling snaps it back.
+    val seekState = remember { androidx.compose.animation.core.SeekableTransitionState(route) }
+    val pushTransition = androidx.compose.animation.core.rememberTransition(seekState, label = "settingsPush")
+    androidx.compose.runtime.LaunchedEffect(route) { seekState.animateTo(route) }
+    PredictiveBackHandler(enabled = route != SettingsRoute.ROOT) { progress ->
+        val parent = settingsParentRoute(route)
+        try {
+            progress.collect { event -> seekState.seekTo(event.progress, targetState = parent) }
+            onRouteChanged(parent)
+        } catch (cancelled: kotlin.coroutines.cancellation.CancellationException) {
+            seekState.snapTo(route)
+        }
     }
     val context = LocalContext.current
     val versionName = remember(context) {
@@ -211,6 +245,35 @@ fun SettingsScreen(
     val back = { onRouteChanged(SettingsRoute.ROOT) }
     val requests = remember(graph) { AIProviderRequests.live(graph.configuredTranslationService) }
 
+    // 2.10.0 (A5): pages push in from the right like iOS, the old one drifting left a third of
+    // the way and dimming. The tab bar stays where it is: it is drawn once, outside the
+    // pages, and the pages reserve its height.
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    var barHeightPx by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val barReserve: @Composable () -> Unit = {
+        androidx.compose.foundation.layout.Spacer(Modifier.height(with(density) { barHeightPx.toDp() }))
+    }
+    val outerBottomBar = bottomBar
+    androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
+    pushTransition.AnimatedContent(
+        transitionSpec = {
+            val forward = settingsRouteDepth(targetState) >= settingsRouteDepth(initialState)
+            val push = if (forward) {
+                (androidx.compose.animation.slideInHorizontally(JerreaderMotion.stateChange()) { it } +
+                    androidx.compose.animation.fadeIn(JerreaderMotion.quick(), 0.9f)) togetherWith
+                    (androidx.compose.animation.slideOutHorizontally(JerreaderMotion.stateChange()) { -(it * 0.3f).toInt() } +
+                        androidx.compose.animation.fadeOut(JerreaderMotion.stateChange(), 0.6f))
+            } else {
+                (androidx.compose.animation.slideInHorizontally(JerreaderMotion.stateChange()) { -(it * 0.3f).toInt() } +
+                    androidx.compose.animation.fadeIn(JerreaderMotion.stateChange(), 0.6f)) togetherWith
+                    (androidx.compose.animation.slideOutHorizontally(JerreaderMotion.stateChange()) { it } +
+                        androidx.compose.animation.fadeOut(JerreaderMotion.quick(), 0.9f))
+            }
+            push.using(androidx.compose.animation.SizeTransform(clip = false))
+        }
+    ) { shownRoute ->
+    val route = shownRoute
+    val bottomBar = barReserve
     when (route) {
         SettingsRoute.ROOT -> SettingsHome(
             store = graph.translationSettings,
@@ -228,7 +291,10 @@ fun SettingsScreen(
         // paper reaches the books.
         SettingsRoute.THEME -> SettingsPage(title = "界面主题", onBack = back, bottomBar = bottomBar) {
             SettingsGroup(title = "预览", icon = JerreaderIcon.PALETTE) {
-                ThemePreviewCard(themeTitle = appPreferences.theme.title)
+                ThemePreviewCard(
+                    themeTitle = appPreferences.theme.title,
+                    readerTheme = appPreferences.defaultReaderAppearance.theme
+                )
             }
             SettingsGroup(
                 title = "外观模式",
@@ -291,7 +357,7 @@ fun SettingsScreen(
             var didApply by remember { mutableStateOf(false) }
             // iOS asks before overwriting every book's own layout, then says so.
             if (confirmingApply) {
-                androidx.compose.material3.AlertDialog(
+                com.jerreader.shared.ui.JerreaderAlertDialog(
                     onDismissRequest = { confirmingApply = false },
                     title = { Text("将当前默认排版应用到所有现有书籍？") },
                     text = { Text("会覆盖现有书籍各自保存的排版，但不会修改阅读位置、书签、划线、批注或笔记。") },
@@ -308,7 +374,7 @@ fun SettingsScreen(
                 )
             }
             if (didApply) {
-                androidx.compose.material3.AlertDialog(
+                com.jerreader.shared.ui.JerreaderAlertDialog(
                     onDismissRequest = { didApply = false },
                     title = { Text("排版已应用") },
                     text = { Text("以后仍可在每本书的阅读设置中单独调整。") },
@@ -367,9 +433,26 @@ fun SettingsScreen(
                 onTestConnection = onTestConnection,
                 showsQuickSentenceToggle = true,
                 onOpenAIModels = { onRouteChanged(SettingsRoute.TRANSLATION_AI_MODELS) },
-                onOpenOffline = { onRouteChanged(SettingsRoute.OFFLINE) }
+                onOpenOffline = { onRouteChanged(SettingsRoute.OFFLINE) },
+                onOpenLearningAI = { onRouteChanged(SettingsRoute.LEARNING_AI) }
             )
         }
+
+        SettingsRoute.LEARNING_AI -> LearningAISettingsPage(
+            graph = graph,
+            backTitle = "翻译与 AI",
+            onBack = { onRouteChanged(SettingsRoute.TRANSLATION) },
+            bottomBar = bottomBar,
+            aiModels = { closeModels ->
+                AIModelsScreen(
+                    store = graph.translationSettings,
+                    requests = requests,
+                    backTitle = "学习与 AI",
+                    onBack = closeModels,
+                    bottomBar = bottomBar
+                )
+            }
+        )
 
         SettingsRoute.AI_MODELS -> AIModelsScreen(
             store = graph.translationSettings,
@@ -427,7 +510,32 @@ fun SettingsScreen(
             ) {
                 PrivacyFact("备份需要你先授权一个文件夹", JerreaderIcon.DOWNLOAD, SettingsTint.backup, showDivider = false)
             }
+            // iOS `LearningPrivacyFacts`: 功能 on the left, what it sends in small grey type at the right.
+            SettingsGroup(
+                title = "哪些功能会发送什么",
+                icon = JerreaderIcon.SHIELD,
+                footer = "不发送：书籍文件、整章内容、API Key、备份。"
+            ) {
+                val sends = listOf(
+                    "点句翻译" to "选中的句子和少量上下文",
+                    "原文点词对照" to "被点的词、译文和原文那一句",
+                    "整理" to "读过的句子，不含整章；需你先同意",
+                    "出题" to "你接受的词和语法点，加上它们的原句",
+                    "讲题" to "这一道题和你的答案",
+                    "分级" to "语法点的名称",
+                    "拍照辅助" to "缩小的照片，默认关闭"
+                )
+                sends.forEachIndexed { index, (feature, what) ->
+                    PrivacySendRow(feature, what, showDivider = index != sends.lastIndex)
+                }
+            }
+            PhotoScanSettingsGroups(graph, appPreferences)
         }
+    }
+    }
+    androidx.compose.foundation.layout.Box(
+        Modifier.align(Alignment.BottomCenter).onSizeChanged { barHeightPx = it.height }
+    ) { outerBottomBar() }
     }
 }
 
@@ -612,7 +720,8 @@ private fun ThemeSwatches(
         // Eight colours, four to a row, as on iOS.
         Column(
             Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            // iOS (measured 2.10.0 A2): 90 from one swatch row to the next; 14 here made it 94.
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             AppThemeChoice.entries.chunked(THEME_SWATCH_COLUMNS).forEach { rowChoices ->
                 Row(Modifier.fillMaxWidth()) {
@@ -638,9 +747,11 @@ private fun ThemeSwatches(
         Column(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 10.dp)
+                // iOS: the name and its line sit 16.5 from the separator and the card's end, with no gap
+                // between them (the 10 and 3 here left the block 10 short).
+                .padding(horizontal = 20.dp, vertical = 16.5.dp)
                 .semantics(mergeDescendants = true) {},
-            verticalArrangement = Arrangement.spacedBy(3.dp)
+            verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
             Text(selected.title, style = MaterialTheme.typography.titleMedium)
             Text(
@@ -653,115 +764,6 @@ private fun ThemeSwatches(
 }
 
 private const val THEME_SWATCH_COLUMNS = 4
-
-/**
- * The preview at the top of 界面主题: the continue-reading hero card and the
- * two kinds of button in the current colours, which follow a swatch the
- * moment it is tapped. Nothing here can be pressed; TalkBack reads it as one
- * description.
- */
-@Composable
-private fun ThemePreviewCard(themeTitle: String, modifier: Modifier = Modifier) {
-    val colors = jerreaderPalette
-    val heroShape = RoundedCornerShape(JerreaderRadius.control)
-    Column(
-        modifier
-            .fillMaxWidth()
-            .padding(14.dp)
-            .clearAndSetSemantics { contentDescription = "${themeTitle}主题的界面预览" }
-            .testTag("themePreview"),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .clip(heroShape)
-                // The hero gradient of 继续阅读 and 今日练习.
-                .background(
-                    Brush.linearGradient(
-                        colors = listOf(colors.accentDeep, colors.ink),
-                        start = Offset.Zero,
-                        end = Offset.Infinite
-                    )
-                )
-                .drawWithContent {
-                    drawRect(
-                        Brush.radialGradient(
-                            colors = listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0f)),
-                            center = Offset.Zero,
-                            radius = maxOf(size.width * 0.9f, 1f)
-                        )
-                    )
-                    drawContent()
-                }
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Text(
-                "继续阅读",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = 0.6.sp,
-                color = Color.White.copy(alpha = 0.76f),
-                maxLines = 1
-            )
-            Text(
-                "こころ",
-                style = MaterialTheme.typography.titleLarge,
-                fontFamily = FontFamily.Serif,
-                fontWeight = FontWeight.SemiBold,
-                color = Color.White,
-                maxLines = 1
-            )
-            Row(
-                Modifier.padding(top = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .height(4.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.22f))
-                ) {
-                    Box(Modifier.fillMaxWidth(0.42f).fillMaxHeight().background(Color.White, CircleShape))
-                }
-                Text(
-                    "42%",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White.copy(alpha = 0.86f),
-                    maxLines = 1
-                )
-            }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ThemePreviewPill("开始练习", background = colors.accent, content = colors.onAccent)
-            ThemePreviewPill("加入生词本", background = colors.accentFill, content = colors.accent)
-        }
-    }
-}
-
-/** A 34dp capsule of the preview: the filled action, or the tinted one. */
-@Composable
-private fun ThemePreviewPill(text: String, background: Color, content: Color) {
-    Box(
-        Modifier
-            .heightIn(min = 34.dp)
-            .background(background, CircleShape)
-            .padding(horizontal = 16.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = content,
-            maxLines = 1
-        )
-    }
-}
 
 /** A 44dp colour circle inside a 54dp ring, with the colour's name under it. */
 @Composable
@@ -839,7 +841,7 @@ private fun ThemeSwatch(
  * iOS's 0.45 and takes no touches.
  */
 @Composable
-private fun <T> SettingsPillRow(
+internal fun <T> SettingsPillRow(
     title: String,
     options: List<Pair<T, String>>,
     selected: T,
@@ -849,7 +851,8 @@ private fun <T> SettingsPillRow(
     showDivider: Boolean = true
 ) {
     Column(modifier.fillMaxWidth().semantics { contentDescription = title }) {
-        Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp)) {
+        // iOS: the 44-tall pill keeps 14.5 above and below it (row 74 from separator to separator).
+        Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.5.dp)) {
             JerreaderPillPicker(
                 options = options.map { (value, label) -> JerreaderPillOption(value, label) },
                 selected = selected,
@@ -913,7 +916,8 @@ private fun PrivacyFact(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 44.dp)
-                .padding(horizontal = 20.dp, vertical = 13.dp)
+                // iOS (measured 2.10.0 A2): 16 above and below, so a one-line fact is 62 tall and a two-line one 76.
+                .padding(horizontal = 20.dp, vertical = 16.dp)
                 .semantics(mergeDescendants = true) {},
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp)
@@ -926,6 +930,32 @@ private fun PrivacyFact(
     }
 }
 
+/** One line of 哪些功能会发送什么, as iOS `LabeledContent`: the feature, and what it sends at the trailing side. */
+@Composable
+private fun PrivacySendRow(feature: String, what: String, showDivider: Boolean = true) {
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = FormRowMinHeight)
+                .padding(horizontal = 20.dp, vertical = 8.dp)
+                .semantics(mergeDescendants = true) {},
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Text(feature, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                what,
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.End
+            )
+        }
+        if (showDivider) JerreaderRowSeparator(start = 20.dp)
+    }
+}
+
 /** The sliders step by 0.1; floating point drift would show up in the label. */
 private fun roundedTenth(value: Float): Double = kotlin.math.round(value * 10.0) / 10.0
 
@@ -935,6 +965,9 @@ private fun oneDecimal(value: Double): String {
 }
 
 // MARK: Settings home
+
+/** One row of the settings home, separator to separator, as measured on the iOS home at 430x932. */
+private val SettingsHomeRowHeight = 55.33.dp
 
 /**
  * The rows of one settings-home group. Those after the first report their
@@ -956,9 +989,9 @@ private class HomeGroup(val size: Int) {
 /**
  * The settings home, laid out as the iOS `AppSettingsView`: a brand card, the
  * rows of the system Settings app in three groups on paper cards, and the
- * credit. It fills one screen exactly: the brand card, group titles and rows
- * share whatever height a taller phone leaves over (up to 20, 8 and 22dp each,
- * as on iOS), so nothing scrolls and no gap is left above the tab bar. Large
+ * credit. It fills one screen exactly: the brand card and group titles share
+ * whatever height a taller phone leaves over (up to 20 and 8dp each, as on
+ * iOS); the rows are a fixed [SettingsHomeRowHeight]. Large
  * text or a short screen still scrolls.
  */
 @Composable
@@ -996,7 +1029,8 @@ private fun SettingsHome(
             modifier = Modifier.padding(padding).consumeWindowInsets(padding),
             horizontalPadding = margin
         ) {
-            val row = Modifier.stretch(22.dp)
+            // iOS rows are 55.33 apart on a 430x932 phone (measured, 2.10.0 A2): fixed, not stretched.
+            val row = Modifier.height(SettingsHomeRowHeight)
             val title = Modifier.stretch(8.dp)
             HomeBrand(Modifier.stretch(20.dp))
             HomeGroupTitle("阅读", title)
@@ -1046,6 +1080,77 @@ private fun SettingsHome(
             )
             HomeCredit(versionName)
         }
+    }
+}
+
+/**
+ * 拍照导入 (2.10.0), in 数据与隐私 below 写出副本 as on iOS (`PhotoScanSettingsSection` in
+ * `DataPrivacySettingsView`): two groups of one switch, the first titled 拍照导入, each with its footnote.
+ * Same keys, words and defaults as iOS. 云端看图辅助 says once what it sends before it turns on.
+ */
+@Composable
+private fun PhotoScanSettingsGroups(
+    graph: com.jerreader.android.AppGraph,
+    appPreferences: AndroidAppPreferences
+) {
+    var explaining by remember { mutableStateOf(false) }
+    SettingsGroup(
+        title = "拍照导入",
+        icon = JerreaderIcon.PHOTO_FILLED,
+        footer = "弯曲的书页用内置模型拉平，更慢但更平整。"
+    ) {
+        SettingsToggleRow(
+            "本机模型展平",
+            appPreferences.photoScanLocalModelFlatten,
+            graph.appSettings::updatePhotoScanLocalModelFlatten,
+            modifier = Modifier.testTag("photoScanLocalModelToggle"),
+            showDivider = false
+        )
+    }
+    SettingsGroup(
+        title = "",
+        footer = "自动找边拿不准时，把缩小的照片发给你配置的看图模型，给出建议边框，仍由你确认。计入 AI 用量（拍照辅助）。"
+    ) {
+        SettingsToggleRow(
+            "云端看图辅助",
+            appPreferences.photoScanCloudAssist,
+            { wanted ->
+                if (!wanted) {
+                    graph.appSettings.updatePhotoScanCloudAssist(false)
+                } else if (appPreferences.photoScanCloudAssistDisclosed) {
+                    graph.appSettings.updatePhotoScanCloudAssist(true)
+                } else {
+                    explaining = true
+                }
+            },
+            modifier = Modifier.testTag("photoScanCloudAssistToggle"),
+            showDivider = false
+        )
+    }
+    if (explaining) {
+        com.jerreader.shared.ui.JerreaderAlertDialog(
+            onDismissRequest = { explaining = false },
+            title = { Text("把照片发给看图模型？") },
+            text = {
+                Text(
+                    "打开后，自动找边拿不准的页，会把这张照片缩小（长边不超过 1024 像素）后发给你在“AI 大模型”里配置的看图模型，" +
+                        "请它给出建议边框。建议只显示在“调整边框”页里，由你确认；每次发送都计入 AI 用量（拍照辅助）。不打开就不会发送任何照片。"
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        graph.appSettings.updatePhotoScanCloudAssistDisclosed(true)
+                        graph.appSettings.updatePhotoScanCloudAssist(true)
+                        explaining = false
+                    },
+                    modifier = Modifier.testTag("photoScanCloudAssistConfirm")
+                ) { Text("打开") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { explaining = false }) { Text("取消") }
+            }
+        )
     }
 }
 
@@ -1255,10 +1360,11 @@ private fun HomeCredit(versionName: String) {
             style = MaterialTheme.typography.bodySmall,
             fontFamily = FontFamily.Serif,
             fontWeight = FontWeight.SemiBold,
-            color = jerreaderPalette.accent
+            // iOS draws the name in the label colour (2.10.0 A2); the data credits live on 离线资源.
+            color = MaterialTheme.colorScheme.onSurface
         )
         Text(
-            "Jerreader $versionName",
+            "Jerreader $versionName 测试版",
             modifier = Modifier.testTag("appVersionLabel"),
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1301,7 +1407,8 @@ internal fun TranslationSettingsContent(
     onTestConnection: suspend () -> String?,
     showsQuickSentenceToggle: Boolean,
     onOpenAIModels: () -> Unit,
-    onOpenOffline: () -> Unit
+    onOpenOffline: () -> Unit,
+    onOpenLearningAI: (() -> Unit)? = null
 ) {
     // The 2.0 section titles wherever this page opens, the reader's sheet included, as on iOS.
     CompositionLocalProvider(LocalSettingsHeader provides true) {
@@ -1315,7 +1422,12 @@ internal fun TranslationSettingsContent(
             showsQuickSentenceToggle = showsQuickSentenceToggle
         )
         SettingsGroup(title = "", footer = "基础查词无需下载；句段翻译语言包和扩展词典按需准备。") {
-            SettingsLinkRow("离线资源", "", onOpenOffline, showDivider = false)
+            SettingsLinkRow("离线资源", "", onOpenOffline, showDivider = onOpenLearningAI != null)
+            onOpenLearningAI?.let { open ->
+                androidx.compose.foundation.layout.Box(Modifier.testTag("learningAISettingsLink")) {
+                    SettingsLinkRow("学习与 AI", "", open, showDivider = false)
+                }
+            }
         }
     }
 }
@@ -1371,10 +1483,10 @@ internal suspend fun testTranslationConnection(
 /** iOS `quickSentenceInteractionDescription`. */
 private fun quickTranslationDescription(preferences: TranslationPreferences): String {
     val target = if (preferences.quickTranslationUnit == QuickTranslationUnit.SENTENCE) "句子" else "段落"
-    return if (preferences.disablesTapPageTurnsDuringQuickTranslation) {
-        "轻点模式下单击翻译当前$target，滑动仍可翻页。关闭后，长按框选与左右点按翻页可同时使用。"
-    } else {
-        "轻点正文翻译当前$target；点按左右边缘翻页。长按可智能补全，拖动手柄后按最终框选内容翻译。"
+    return when (preferences.readerEdgeMode) {
+        ReaderEdgeMode.OFF -> "轻点正文翻译当前$target，轻扫或用上下页按钮翻页。"
+        ReaderEdgeMode.BLANK -> "只在两侧空白处轻点翻页，文字仍可查词或翻译。"
+        ReaderEdgeMode.FULL -> "轻点正文中间翻译当前$target，点按两侧翻页。"
     }
 }
 
@@ -1466,11 +1578,12 @@ private fun TranslationSettings(
                 onSelect = actions.updateQuickUnit,
                 enabled = quick
             )
-            SettingsToggleRow(
-                "轻点翻译时禁用点按翻页",
-                preferences.disablesTapPageTurnsDuringQuickTranslation,
-                actions.updateDisablesTapPageTurns,
-                enabled = quick
+            SettingsPillRow(
+                title = "边缘轻点翻页",
+                options = ReaderEdgeMode.entries.map { it to it.title },
+                selected = preferences.readerEdgeMode,
+                onSelect = store::updateEdgeMode,
+                enabled = true
             )
             SettingsFootnote(
                 if (quick) {
@@ -1676,13 +1789,13 @@ private fun fallbackDescription(
 
 /** `NavigationLink { LabeledContent(title) { value } }`: a row that opens a page. */
 @Composable
-private fun SettingsLinkRow(title: String, value: String, onClick: () -> Unit, showDivider: Boolean = true) {
+internal fun SettingsLinkRow(title: String, value: String, onClick: () -> Unit, showDivider: Boolean = true, minHeight: Dp = 44.dp) {
     Column(Modifier.fillMaxWidth()) {
         Row(
             Modifier
                 .fillMaxWidth()
                 .clickable(role = Role.Button, onClick = onClick)
-                .heightIn(min = 44.dp)
+                .heightIn(min = minHeight)
                 .padding(horizontal = 20.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1795,8 +1908,8 @@ private fun ConnectionTest(
             when (state) {
                 ConnectionTestState.Testing -> CircularProgressIndicator(Modifier.size(16.dp), color = accent, strokeWidth = 2.dp)
                 ConnectionTestState.Success -> AIGlyphIcon(AIGlyph.CHECK_CIRCLE_FILLED, accent, Modifier.size(16.dp))
-                is ConnectionTestState.Failure -> JerreaderGlyph(JerreaderIcon.RESTORE, accent, Modifier.size(16.dp))
-                ConnectionTestState.Idle -> JerreaderGlyph(JerreaderIcon.SWAP, accent, Modifier.size(16.dp))
+                is ConnectionTestState.Failure -> JerreaderGlyph(JerreaderIcon.ARROW_CLOCKWISE_CIRCLE, accent, Modifier.size(16.dp))
+                ConnectionTestState.Idle -> JerreaderGlyph(JerreaderIcon.BOLT_HORIZONTAL_CIRCLE, accent, Modifier.size(16.dp))
             }
             Text(title, color = accent, fontSize = 15.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         }

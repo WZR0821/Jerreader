@@ -45,7 +45,7 @@ final class WordEncounterTests: XCTestCase {
             container.mainContext.insert(note)
             try container.mainContext.save()
         }
-        let schema = Schema(versionedSchema: JerreaderSchemaV3.self)
+        let schema = Schema(versionedSchema: JerreaderSchemaV5.self)
         let upgraded = try ModelContainer(for: schema, migrationPlan: JerreaderMigrationPlan.self,
             configurations: [ModelConfiguration(schema: schema, url: url)])
         let context = upgraded.mainContext
@@ -386,7 +386,7 @@ final class WordEncounterTests: XCTestCase {
     private var heldContainers: [ModelContainer] = []
 
     private func makeContainer() throws -> ModelContainer {
-        let schema = Schema(versionedSchema: JerreaderSchemaV3.self)
+        let schema = Schema(versionedSchema: JerreaderSchemaV5.self)
         let container = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
         heldContainers.append(container)
         return container

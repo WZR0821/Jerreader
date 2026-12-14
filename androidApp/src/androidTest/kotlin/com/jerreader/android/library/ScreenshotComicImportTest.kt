@@ -49,6 +49,34 @@ class ScreenshotComicImportTest {
         get() = ApplicationProvider.getApplicationContext()
 
     @Test
+    fun editorUsesSameSeamsInPreviewAndExportAndLeavesSourcesIntact() = runBlocking {
+        ScreenshotTestLibrary(context).use { library ->
+            val files = listOf(library.picture("first.png", screenshot(1)), library.picture("second.png", screenshot(2)))
+            val before = files.map { it.readBytes() to it.lastModified() }
+            val picks = library.service.readPicks(files.map { Uri.fromFile(it) })
+            for (seam in listOf(0f, .05f, .15f, -.05f)) {
+                val recipe = EditPage(merge = true, joint = seam, swap = seam < 0f, rise = .02f)
+                val preview = recipe.render(library.service, picks[0], picks[1], true)
+                val export = recipe.render(library.service, picks[0], picks[1], false)
+                assertEquals(preview.width.toDouble()/preview.height, export.width.toDouble()/export.height, .008)
+                preview.recycle()
+                export.recycle()
+            }
+            val mesh = EditPage(edge = .09f, gutter = -.09f, spine = .3f).mesh(720,1080)
+            for (i in 0..100) for (j in 1..100) {
+                val x = i / 100.0
+                val y = j / 100.0
+                assertTrue(mesh.point(x,y).y > mesh.point(x,y-.01).y)
+                assertTrue(mesh.point(y,x).x > mesh.point(y-.01,x).x)
+            }
+            files.forEachIndexed { i, file ->
+                assertTrue(before[i].first.contentEquals(file.readBytes()))
+                assertEquals(before[i].second, file.lastModified())
+            }
+        }
+    }
+
+    @Test
     fun aNewComicKeepsThePicturesInOrderWithoutTheBlackOne() = runBlocking {
         ScreenshotTestLibrary(context).use { library ->
             // Picked out of order; the names say when they were taken.
@@ -100,8 +128,8 @@ class ScreenshotComicImportTest {
             val pages = library.pages(file)
             assertEquals(3, pages.size)
             pages.zip(order).forEach { (bytes, picture) ->
-                val box = items[picture].box
-                assertEquals(box.width to box.height, size(bytes))
+                val raw = analysis.pictures[picture].signature
+                assertEquals("No trimming unless requested", raw.width to raw.height, size(bytes))
             }
             ComicArchive.open(file).use { zip ->
                 val xml = zip.getInputStream(zip.getEntry("ComicInfo.xml")).use { it.readBytes() }.decodeToString()

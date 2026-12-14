@@ -142,10 +142,18 @@ struct MockTranslationService: StreamingTranslationService, StreamingContextExpl
             "zh-Hans|ja|他打开了窗户。": "彼は窓を開けた。",
         ]
         let key = "\(detectedLanguage.rawValue)|\(targetLanguage.rawValue)|\(normalizedText)"
+        var answer = knownTranslations[key] ?? "这是 Mock 翻译结果，用于离线开发与界面测试。"
+#if DEBUG
+        // UI tests of a window that has to scroll (`--jerreader-mock-long-translation`):
+        // the answer repeats a sentence of the tester's own until it is long.
+        if ProcessInfo.processInfo.arguments.contains("--jerreader-mock-long-translation") {
+            answer += String(repeating: "这是一段为了检查窗口滚动而写的很长的 Mock 译文，不出自任何书籍，只用来让浮窗里的文字多过一屏。", count: 7)
+        }
+#endif
 
         return TranslationResult(
             sourceText: normalizedText,
-            translatedText: knownTranslations[key] ?? "这是 Mock 翻译结果，用于离线开发与界面测试。",
+            translatedText: answer,
             sourceLanguage: detectedLanguage,
             targetLanguage: targetLanguage,
             providerIdentifier: "mock",

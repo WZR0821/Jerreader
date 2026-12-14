@@ -103,6 +103,16 @@ class AIProviderSettingsStoreTest {
         assertEquals("new-key", settings.apiKey("kimi"))
     }
 
+    @Test fun aStoredCopyOfTheOldGrammarDefaultFollowsTheNewDefault() {
+        // R6-RM-3: the default is now the iOS text; an old stored default is "not customised", an edited one stays.
+        val name = preferencesName()
+        context.getSharedPreferences(name, Context.MODE_PRIVATE).edit()
+            .putString("grammar.prompt", TranslationPreferences.LEGACY_GRAMMAR_PROMPT).commit()
+        assertEquals(TranslationPreferences.DEFAULT_GRAMMAR_PROMPT, store(name = name).preferences.value.grammarAnalysisPromptTemplate)
+        context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().putString("grammar.prompt", "我自己的讲解提示词").commit()
+        assertEquals("我自己的讲解提示词", store(name = name).preferences.value.grammarAnalysisPromptTemplate)
+    }
+
     @Test fun formatAndReasoningTakePartInTheCacheIdentity() {
         val settings = store()
         settings.saveKey("ds-key", "deepSeek")
@@ -416,6 +426,59 @@ class AIProviderSettingsStoreTest {
         assertEquals("本机译文", answer.translatedText)
         assertEquals(TranslationProviderMode.ON_DEVICE, answer.fallbackProvider)
         assertEquals(1, fallback.calls)
+    }
+
+    /**
+     * 2.10.0 窗口不透明度 and 窗口打开时点别处: not stored until the slider moves,
+     * written under the keys iOS uses, read back by a new store on the same
+     * file, clamped to 0–1, and carried by a backup (an older archive without
+     * them leaves both as they are).
+     */
+    @Test fun theWindowSettingsAreStoredReadBackAndTravelInBackups() {
+        val name = preferencesName()
+        val first = store(name = name)
+        assertNull("never moved: no stored opacity", first.preferences.value.windowOpacity)
+        assertEquals(
+            com.jerreader.shared.library.ReaderTapArbitration.OutsideTapSetting.CLOSE_ONLY,
+            first.preferences.value.windowOutsideTap
+        )
+        first.updateWindowOpacity(0.35)
+        first.updateWindowOutsideTap(com.jerreader.shared.library.ReaderTapArbitration.OutsideTapSetting.LOOKUP_NEW)
+        assertEquals(0.35, first.preferences.value.windowOpacity!!, 1e-6)
+        val shared = context.getSharedPreferences(name, Context.MODE_PRIVATE)
+        assertEquals(0.35f, shared.getFloat("reader.window.opacity", -1f), 1e-6f)
+        assertEquals("lookupNew", shared.getString("reader.window.outsideTap", null))
+
+        val second = store(name = name)
+        assertEquals("a new store reads the stored opacity", 0.35, second.preferences.value.windowOpacity!!, 1e-6)
+        assertEquals(
+            com.jerreader.shared.library.ReaderTapArbitration.OutsideTapSetting.LOOKUP_NEW,
+            second.preferences.value.windowOutsideTap
+        )
+        second.updateWindowOpacity(7.0)
+        assertEquals("above 1 is clamped", 1.0, second.preferences.value.windowOpacity!!, 1e-6)
+        second.updateWindowOpacity(-3.0)
+        assertEquals("below 0 is clamped", 0.0, second.preferences.value.windowOpacity!!, 1e-6)
+        second.updateWindowOpacity(0.6)
+
+        val archive = second.backupJson()
+        assertEquals(0.6, archive.getDouble("windowOpacity"), 1e-6)
+        assertEquals("lookupNew", archive.getString("windowOutsideTap"))
+        val restored = store()
+        restored.restoreFromBackup(archive)
+        assertEquals(0.6, restored.preferences.value.windowOpacity!!, 1e-6)
+        assertEquals(
+            com.jerreader.shared.library.ReaderTapArbitration.OutsideTapSetting.LOOKUP_NEW,
+            restored.preferences.value.windowOutsideTap
+        )
+        // An archive from before 2.10.0 has neither key: both stay as they are.
+        val older = JSONObject(archive.toString()).apply { remove("windowOpacity"); remove("windowOutsideTap") }
+        restored.restoreFromBackup(older)
+        assertEquals(0.6, restored.preferences.value.windowOpacity!!, 1e-6)
+        assertEquals(
+            com.jerreader.shared.library.ReaderTapArbitration.OutsideTapSetting.LOOKUP_NEW,
+            restored.preferences.value.windowOutsideTap
+        )
     }
 }
 

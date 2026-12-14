@@ -97,13 +97,39 @@ struct BackendTranslationService: TranslationService, ContextExplanationService,
 
     let configuration: BackendTranslationConfiguration
     private let client: any BackendTranslationHTTPClient
+    private let usageRecorder: any AIUsageRecording
 
     init(
         configuration: BackendTranslationConfiguration,
-        client: any BackendTranslationHTTPClient = URLSessionBackendTranslationHTTPClient()
+        client: any BackendTranslationHTTPClient = URLSessionBackendTranslationHTTPClient(),
+        usageRecorder: any AIUsageRecording = AIUsageRecorder.shared
     ) {
         self.configuration = configuration
         self.client = client
+        self.usageRecorder = usageRecorder
+    }
+
+    /// Counts one request the proxy was sent (2.9.0). The proxy reports no
+    /// usage, so both sides are estimated from the text.
+    private func recordRequest(sent: [String?], received: String, succeeded: Bool) {
+        usageRecorder.record(AIUsageRecord.make(
+            feature: AIUsageContext.feature,
+            providerID: AIUsageRecord.proxyID,
+            model: configuration.model ?? "default",
+            reported: nil,
+            inputText: sent.compactMap { $0 }.joined(),
+            outputText: received,
+            succeeded: succeeded
+        ))
+    }
+
+    /// A non-2xx answer: one failure, no tokens, nothing estimated.
+    private func recordRefused() {
+        usageRecorder.record(AIUsageRecord.refused(
+            feature: AIUsageContext.feature,
+            providerID: AIUsageRecord.proxyID,
+            model: configuration.model ?? "default"
+        ))
     }
 
     var providerVersion: String {
@@ -195,21 +221,26 @@ struct BackendTranslationService: TranslationService, ContextExplanationService,
         }
         request.httpBody = try JSONEncoder().encode(body)
 
+        let sent = [body.prompt, body.text, body.context]
         let data: Data
         let response: HTTPURLResponse
         do {
             (data, response) = try await client.data(for: request)
         } catch is CancellationError {
+            recordRequest(sent: sent, received: "", succeeded: false)
             throw CancellationError()
         } catch let error as ServiceError {
+            recordRequest(sent: sent, received: "", succeeded: false)
             throw error
         } catch {
+            recordRequest(sent: sent, received: "", succeeded: false)
             throw ServiceError.temporarilyUnavailable
         }
 
         // 401/403 a key, 400/404/405/415/422 the settings, 402/429 or a
         // quota, rate or billing code a used-up balance (2.5.0), else passing.
         guard (200 ..< 300).contains(response.statusCode) else {
+            recordRefused()
             throw AIProviderFailureKind.error(statusCode: response.statusCode, body: data)
         }
 
@@ -217,13 +248,16 @@ struct BackendTranslationService: TranslationService, ContextExplanationService,
         do {
             payload = try JSONDecoder().decode(ResponseBody.self, from: data)
         } catch {
+            recordRequest(sent: sent, received: "", succeeded: false)
             throw ServiceError.resultNotFound
         }
         guard let translatedText = TranslationOutputPolicy.displayText(
             payload.translatedText ?? payload.translation ?? ""
         ) else {
+            recordRequest(sent: sent, received: "", succeeded: false)
             throw ServiceError.resultNotFound
         }
+        recordRequest(sent: sent, received: translatedText, succeeded: true)
 
         return TranslationResult(
             sourceText: sourceText,
@@ -268,41 +302,45 @@ struct BackendTranslationService: TranslationService, ContextExplanationService,
         if let token = configuration.accessToken, !token.isEmpty {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
-        request.httpBody = try JSONEncoder().encode(
-            ExplanationRequestBody(
-                task: "explain",
-                analysisMode: explanationRequest.lens?.mode.rawValue ?? "grammar",
-                text: focusedText,
-                context: context,
-                sourceLanguage: explanationRequest.sourceLanguage?.rawValue,
-                responseLanguage: explanationRequest.responseLanguage.rawValue,
-                model: configuration.model,
-                prompt: explanationRequest.systemInstruction(
-                    grammarPrompt: AIPromptTemplateDefaults.rendered(
-                        configuration.grammarAnalysisPromptTemplate,
-                        sourceLanguage: explanationRequest.sourceLanguage,
-                        responseLanguage: explanationRequest.responseLanguage,
-                        fallback: AIPromptTemplateDefaults.grammarAnalysis
-                    )
+        let body = ExplanationRequestBody(
+            task: "explain",
+            analysisMode: explanationRequest.lens?.mode.rawValue ?? "grammar",
+            text: focusedText,
+            context: context,
+            sourceLanguage: explanationRequest.sourceLanguage?.rawValue,
+            responseLanguage: explanationRequest.responseLanguage.rawValue,
+            model: configuration.model,
+            prompt: explanationRequest.systemInstruction(
+                grammarPrompt: AIPromptTemplateDefaults.rendered(
+                    configuration.grammarAnalysisPromptTemplate,
+                    sourceLanguage: explanationRequest.sourceLanguage,
+                    responseLanguage: explanationRequest.responseLanguage,
+                    fallback: AIPromptTemplateDefaults.grammarAnalysis
                 )
             )
         )
+        request.httpBody = try JSONEncoder().encode(body)
+        let sent = [body.prompt, body.text, body.context]
 
         let data: Data
         let response: HTTPURLResponse
         do {
             (data, response) = try await client.data(for: request)
         } catch is CancellationError {
+            recordRequest(sent: sent, received: "", succeeded: false)
             throw CancellationError()
         } catch let error as ServiceError {
+            recordRequest(sent: sent, received: "", succeeded: false)
             throw error
         } catch {
+            recordRequest(sent: sent, received: "", succeeded: false)
             throw ServiceError.temporarilyUnavailable
         }
 
         // 401/403 a key, 400/404/405/415/422 the settings, 402/429 or a
         // quota, rate or billing code a used-up balance (2.5.0), else passing.
         guard (200 ..< 300).contains(response.statusCode) else {
+            recordRefused()
             throw AIProviderFailureKind.error(statusCode: response.statusCode, body: data)
         }
 
@@ -310,6 +348,7 @@ struct BackendTranslationService: TranslationService, ContextExplanationService,
         do {
             payload = try JSONDecoder().decode(ExplanationResponseBody.self, from: data)
         } catch {
+            recordRequest(sent: sent, received: "", succeeded: false)
             throw ServiceError.resultNotFound
         }
         guard let explanation = TranslationOutputPolicy.displayText(
@@ -319,8 +358,10 @@ struct BackendTranslationService: TranslationService, ContextExplanationService,
                 ?? payload.translation
                 ?? ""
         ) else {
+            recordRequest(sent: sent, received: "", succeeded: false)
             throw ServiceError.resultNotFound
         }
+        recordRequest(sent: sent, received: explanation, succeeded: true)
         return ContextExplanationResult(
             explanation: explanation,
             providerIdentifier: Self.providerIdentifier,
@@ -352,46 +393,53 @@ struct BackendTranslationService: TranslationService, ContextExplanationService,
         if let token = configuration.accessToken, !token.isEmpty {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
-        request.httpBody = try JSONEncoder().encode(
-            ExplanationRequestBody(
-                task: "explain",
-                analysisMode: actionRequest.action.rawValue,
-                text: text,
-                context: nil,
-                sourceLanguage: actionRequest.sourceLanguage?.rawValue,
-                responseLanguage: actionRequest.responseLanguage.rawValue,
-                model: configuration.model,
-                prompt: actionRequest.instruction
-            )
+        let body = ExplanationRequestBody(
+            task: "explain",
+            analysisMode: actionRequest.action.rawValue,
+            text: text,
+            context: nil,
+            sourceLanguage: actionRequest.sourceLanguage?.rawValue,
+            responseLanguage: actionRequest.responseLanguage.rawValue,
+            model: configuration.model,
+            prompt: actionRequest.instruction
         )
+        request.httpBody = try JSONEncoder().encode(body)
+        let sent = [body.prompt, body.text]
 
         let data: Data
         let response: HTTPURLResponse
         do {
             (data, response) = try await client.data(for: request)
         } catch is CancellationError {
+            recordRequest(sent: sent, received: "", succeeded: false)
             throw CancellationError()
         } catch let error as ServiceError {
+            recordRequest(sent: sent, received: "", succeeded: false)
             throw error
         } catch {
+            recordRequest(sent: sent, received: "", succeeded: false)
             throw ServiceError.temporarilyUnavailable
         }
         // 401/403 a key, 400/404/405/415/422 the settings, 402/429 or a
         // quota, rate or billing code a used-up balance (2.5.0), else passing.
         guard (200 ..< 300).contains(response.statusCode) else {
+            recordRefused()
             throw AIProviderFailureKind.error(statusCode: response.statusCode, body: data)
         }
         let payload: ExplanationResponseBody
         do {
             payload = try JSONDecoder().decode(ExplanationResponseBody.self, from: data)
         } catch {
+            recordRequest(sent: sent, received: "", succeeded: false)
             throw ServiceError.resultNotFound
         }
         guard let answer = TranslationOutputPolicy.displayText(
             payload.explanation ?? payload.answer ?? payload.translatedText ?? payload.translation ?? ""
         ) else {
+            recordRequest(sent: sent, received: "", succeeded: false)
             throw ServiceError.resultNotFound
         }
+        recordRequest(sent: sent, received: answer, succeeded: true)
         return AICompletion(text: answer)
     }
 
@@ -443,17 +491,54 @@ struct DirectAITranslationService: StreamingTranslationService, StreamingContext
     /// Called when OpenAI says the plan's use was never granted, so the next
     /// sign-in shows the consent page again.
     private let planConsentNeeded: @Sendable () -> Void
+    /// Takes the record of every request that goes out (2.9.0).
+    private let usageRecorder: any AIUsageRecording
 
     init(
         configuration: DirectAITranslationConfiguration,
         client: any BackendTranslationHTTPClient = URLSessionBackendTranslationHTTPClient(),
         planSession: ChatGPTPlanSession = .shared,
-        planConsentNeeded: @escaping @Sendable () -> Void = { ChatGPTPlanRegistration.setConsentNeeded(true) }
+        planConsentNeeded: @escaping @Sendable () -> Void = { ChatGPTPlanRegistration.setConsentNeeded(true) },
+        usageRecorder: any AIUsageRecording = AIUsageRecorder.shared
     ) {
         self.configuration = configuration
         self.client = client
         self.planSession = planSession
         self.planConsentNeeded = planConsentNeeded
+        self.usageRecorder = usageRecorder
+    }
+
+    /// Counts one request that went out (2.9.0): success, failure or a break
+    /// in the stream alike, and each try of a retry. `reported` is what the
+    /// service said it cost; without it the sides are estimated from the
+    /// text sent (`conversation` and the instruction) and the text received.
+    private func recordRequest(
+        reported: AIUsage?,
+        systemInstruction: String,
+        conversation: [AIChatMessage],
+        received: String,
+        succeeded: Bool
+    ) {
+        let sent = systemInstruction + conversation.filter { $0.role != .system }.map(\.text).joined()
+        usageRecorder.record(AIUsageRecord.make(
+            feature: AIUsageContext.feature,
+            providerID: configuration.usageProviderID,
+            model: configuration.model,
+            reported: reported,
+            inputText: sent,
+            outputText: received,
+            succeeded: succeeded
+        ))
+    }
+
+    /// A non-2xx answer: one failure, no tokens, nothing estimated (2.9.0:
+    /// a refused request is not billed, so it is not estimated either).
+    private func recordRefused() {
+        usageRecorder.record(AIUsageRecord.refused(
+            feature: AIUsageContext.feature,
+            providerID: configuration.usageProviderID,
+            model: configuration.model
+        ))
     }
 
     var providerIdentifier: String {
@@ -701,38 +786,79 @@ struct DirectAITranslationService: StreamingTranslationService, StreamingContext
         // failure; `AIProviderFailureKind` reads it with the status.
         var refusedStatus: Int?
         var refusedBody = ""
-        try await streamLines(for: request) { response in
-            if !(200 ..< 300).contains(response.statusCode) { refusedStatus = response.statusCode }
-        } line: { line in
+        // From here the request is sent, and whatever happens is counted (2.9.0).
+        func count(_ usage: AIUsage?, received: String, succeeded: Bool) {
+            recordRequest(
+                reported: usage, systemInstruction: systemInstruction, conversation: conversation,
+                received: received, succeeded: succeeded
+            )
+        }
+        do {
+            try await streamLines(for: request) { response in
+                if !(200 ..< 300).contains(response.statusCode) { refusedStatus = response.statusCode }
+            } line: { line in
+                if refusedStatus != nil {
+                    refusedBody += line + "\n"
+                    return refusedBody.utf8.count < 16_384
+                }
+                if reader.read(line), let onPartialText {
+                    await onPartialText(reader.decoder.text)
+                }
+                return !reader.isFinished
+            }
+        } catch {
             if refusedStatus != nil {
-                refusedBody += line + "\n"
-                return refusedBody.utf8.count < 16_384
+                // The answer was a refusal; its body broke off.
+                recordRefused()
+            } else {
+                // 2xx, then cancelled, dropped or timed out: the usage that
+                // came and the text so far are counted, the rest estimated.
+                count(reader.decoder.usage, received: reader.decoder.answer, succeeded: false)
             }
-            if reader.read(line), let onPartialText {
-                await onPartialText(reader.decoder.text)
-            }
-            return !reader.isFinished
+            throw error
         }
         if let refusedStatus {
+            recordRefused()
             throw AIProviderFailureKind.error(statusCode: refusedStatus, body: Data(refusedBody.utf8))
         }
         if let body = reader.plainBody {
-            return AICompletion(text: try decodedText(from: body))
+            let usage = AIUsageAccumulator.usage(inBody: body, format: AIStreamFormat(configuration.style))
+            do {
+                let text = try decodedText(from: body)
+                // An answer with no text is a failure that keeps its usage.
+                count(usage, received: text, succeeded: Self.hasAnswerText(text))
+                return AICompletion(text: text, usage: usage)
+            } catch {
+                count(usage, received: "", succeeded: false)
+                throw error
+            }
         }
         let decoder = reader.decoder
+        let usage = decoder.usage
         switch decoder.finish() {
         case .completed:
-            return AICompletion(text: decoder.answer, usage: decoder.usage)
+            count(usage, received: decoder.answer, succeeded: Self.hasAnswerText(decoder.answer))
+            return AICompletion(text: decoder.answer, usage: usage)
         case .incomplete:
             // Cut short by a length or safety stop: not the whole answer, so
             // it is neither shown as a result nor cached (2.1.0), as on the
-            // plan path and on Android. Its text so far was only shown.
+            // plan path and on Android. Its text so far was only shown. For
+            // the count it is a success (2.9.0): the request ended normally
+            // and its tokens were spent.
+            count(usage, received: decoder.answer, succeeded: true)
             throw ServiceError.resultNotFound
         case .failed(let code, _):
+            count(usage, received: decoder.answer, succeeded: false)
             throw Self.streamError(code: code)
         case .interrupted:
+            count(usage, received: decoder.answer, succeeded: false)
             throw ServiceError.temporarilyUnavailable
         }
+    }
+
+    /// Whether an answer has text to show: an empty one is counted as a failure.
+    private static func hasAnswerText(_ text: String) -> Bool {
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// An error event in a stream that began with a 2xx status: a key, the
@@ -771,11 +897,19 @@ struct DirectAITranslationService: StreamingTranslationService, StreamingContext
                 extra: extra, timeoutInterval: timeoutInterval
             )
         }
+        // Each request that goes out is counted, the one retried with a fresh
+        // token too (2.9.0).
         var token = try await planAccessToken(rejected: nil)
-        var attempt = try await planAttempt(try request(token), onPartialText: onPartialText)
+        var attempt = try await planAttempt(
+            try request(token), systemInstruction: systemInstruction, conversation: conversation,
+            onPartialText: onPartialText
+        )
         if case .refused(401, _, _) = attempt {
             token = try await planAccessToken(rejected: token)
-            attempt = try await planAttempt(try request(token), onPartialText: onPartialText)
+            attempt = try await planAttempt(
+                try request(token), systemInstruction: systemInstruction, conversation: conversation,
+                onPartialText: onPartialText
+            )
         }
         switch attempt {
         case .refused(let status, let body, let requestID):
@@ -784,12 +918,12 @@ struct DirectAITranslationService: StreamingTranslationService, StreamingContext
             throw Self.serviceError(ChatGPTPlanRefusal.classify(
                 status: status, body: body, requestID: requestID
             ))
-        case .streamed(let outcome):
+        case .streamed(let outcome, let usage):
             switch outcome {
             case .completed(let text):
                 let answer = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !answer.isEmpty else { throw ServiceError.resultNotFound }
-                return AICompletion(text: answer)
+                return AICompletion(text: answer, usage: usage)
             case .failed(let code, let message):
                 throw Self.serviceError(ChatGPTPlanRefusal.streamFailure(code: code, message: message))
             case .incomplete:
@@ -802,12 +936,16 @@ struct DirectAITranslationService: StreamingTranslationService, StreamingContext
 
     private enum PlanAttempt {
         case refused(status: Int, body: Data, requestID: String?)
-        case streamed(ChatGPTPlanStreamOutcome)
+        /// How the stream ended, and what it said the answer cost.
+        case streamed(ChatGPTPlanStreamOutcome, AIUsage)
     }
 
     /// One plan request: a refusal's body, or the stream read as it arrives.
+    /// The request is counted here (2.9.0), whichever way it ends.
     private func planAttempt(
         _ request: URLRequest,
+        systemInstruction: String,
+        conversation: [AIChatMessage],
         onPartialText: AIPartialTextHandler?
     ) async throws -> PlanAttempt {
         var status = 0
@@ -815,25 +953,53 @@ struct DirectAITranslationService: StreamingTranslationService, StreamingContext
         var refusal: [String] = []
         var refusalBytes = 0
         var decoder = ChatGPTPlanStreamDecoder()
-        try await streamLines(for: request) { response in
-            status = response.statusCode
-            requestID = response.value(forHTTPHeaderField: "x-request-id")
-        } line: { line in
-            guard (200 ..< 300).contains(status) else {
-                // An error body is small; more than this is not read.
-                refusal.append(line)
-                refusalBytes += line.utf8.count + 1
-                return refusalBytes < 65_536
+        func count(succeeded: Bool) {
+            recordRequest(
+                reported: decoder.usage, systemInstruction: systemInstruction, conversation: conversation,
+                received: decoder.text, succeeded: succeeded
+            )
+        }
+        do {
+            try await streamLines(for: request) { response in
+                status = response.statusCode
+                requestID = response.value(forHTTPHeaderField: "x-request-id")
+            } line: { line in
+                guard (200 ..< 300).contains(status) else {
+                    // An error body is small; more than this is not read.
+                    refusal.append(line)
+                    refusalBytes += line.utf8.count + 1
+                    return refusalBytes < 65_536
+                }
+                if decoder.feed(line), let onPartialText {
+                    await onPartialText(decoder.text)
+                }
+                return decoder.outcome == nil
             }
-            if decoder.feed(line), let onPartialText {
-                await onPartialText(decoder.text)
+        } catch {
+            if status != 0, !(200 ..< 300).contains(status) {
+                recordRefused()
+            } else {
+                count(succeeded: false)
             }
-            return decoder.outcome == nil
+            throw error
         }
         guard (200 ..< 300).contains(status) else {
+            recordRefused()
             return .refused(status: status, body: Data(refusal.joined(separator: "\n").utf8), requestID: requestID)
         }
-        return .streamed(decoder.finish())
+        let outcome = decoder.finish()
+        // A length cut-off (`response.incomplete`) ended normally: a success
+        // for the count, though it is not shown (2.9.0). A failed or broken
+        // stream is a failure.
+        // A stop for a content filter or the output limit counts as a success
+        // whatever came; a normal end with no text is a failure that keeps
+        // its usage (shared/parity/ai_usage.json `recording`).
+        switch outcome {
+        case .completed(let text): count(succeeded: Self.hasAnswerText(text))
+        case .incomplete: count(succeeded: true)
+        case .failed, .interrupted: count(succeeded: false)
+        }
+        return .streamed(outcome, decoder.usage)
     }
 
     private static func serviceError(_ refusal: ChatGPTPlanRefusal) -> ServiceError {
@@ -927,6 +1093,11 @@ struct DirectAITranslationService: StreamingTranslationService, StreamingContext
                 "messages": [system] + messages,
                 "stream": true,
             ]
+            // The last chunk reports the usage only when asked (2.9.0), and
+            // only for the providers known to accept the option.
+            if AIStreamOptions.sendsIncludeUsage(provider: configuration.provider, style: .chatCompletions) {
+                body["stream_options"] = ["include_usage": true]
+            }
 
         case .geminiNative:
             request.setValue(configuration.apiKey, forHTTPHeaderField: "x-goog-api-key")

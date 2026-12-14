@@ -1,0 +1,7573 @@
+{
+ "about": "2.10.0 R3: 识词 (SPEC 4). Which unit a tap on a character selects when the translation window sends 【词】 to the model, and whether that unit is a function word (no request is sent). Both ends run every case: iOS = the new merge layer over NLTokenizer (host-test parity-fixtures), Android = the same layer over android.icu BreakIterator and JapaneseWordBreaks (ParityFixturesTest or an instrumented test, since ICU needs the device); the reader's present tap segmentation is run over the same cases too (SPEC: report its accuracy, do not change it). Sentences are the author's own.",
+ "offsets": "All positions are UTF-16 code unit offsets into `text` (what Swift NSString/Kotlin String count), start inclusive, end exclusive. A tap `at` always sits on the first UTF-16 unit of a scalar. Supplementary-plane characters (ja-35 𠮷, en-09 👍) take 2 units.",
+ "tapKinds": {
+  "text": "The user taps the character at `at` in the text (the 原文 area). Expect the unit [start, end) and `function`. When start is null the tap is on white space and no unit is recognised (nothing highlights, no request).",
+  "ruby": "Ruby is on: `ruby[rubyIndex]` is the annotation over base range [start, end) with `reading`. Tapping its reading (any character; `at` is the UTF-16 offset inside the reading string: its first and last character are tapped) equals tapping the first character of its base, so the expectation is the unit that contains base.start (SPEC: 点读音等于点它下面那个词)."
+ },
+ "decisions": {
+  "D1": "Japanese content word + okurigana + conjugation ending + following auxiliary verbs/auxiliaries (ない, た, ます, ません, ました, たい, れる, られる, せる, させる, そうだ, だろう, です after an adjective or na-adjective) = one unit. Consecutive kanji = one unit (東京大学, 山田太郎), katakana run incl. ー and ・ = one unit, number + counter = one unit (三冊, 2匹, 二十分, 十月, 二日). お/ご + noun = one unit.",
+  "D2": "Decided by the planning session (12-10): a te/de-form verb followed by one of いる ある おく しまう みる くる いく くれる もらう あげる (any inflection, e.g. いた, います, しまった) is ONE unit (咲いている, 遊んでいた). Other auxiliary verbs after a te-form (ください, ほしい, ...) stay separate units (開けて | ください). The former uncertain marks on these cases are removed.",
+  "D3": "サ変 noun + する forms (勉強した) one unit. Uncertain.",
+  "D4": "Name + polite suffix one unit. Uncertain.",
+  "D5": "には is two particle units. Uncertain.",
+  "D6": "ながら joins the preceding verb stem. Uncertain.",
+  "D7": "A lone copula after a noun (で, です) is a function word. Uncertain: SPEC 4 lists only particles and punctuation as function words, so this widens the list.",
+  "D8": "Symbols and emoji are function words like punctuation. Uncertain.",
+  "D9": "An English abbreviation keeps its period in the unit (Mr.). Uncertain.",
+  "D10": "Chinese: longest dictionary match decides; the cases assume the listed multi-character words are headwords of the built-in dictionary. Uncertain where marked.",
+  "D11": "Chinese structural particles (的 地 得 了 着 过 吗 呢 吧 啊) are function words. Uncertain: SPEC 4 names none for Chinese.",
+  "functionWords": "ja: single particles (は が を に で と も へ の から まで より や か ね よ ので etc.) and punctuation（、。！？「」…）; en: the articles a, an, the and punctuation (quotes, commas, periods, dashes), apostrophes and hyphens inside a word do not count; zh: punctuation and the D11 particles."
+ },
+ "scoring": "Per tap: correct when start, end and function all equal the expectation. Report accuracy over all taps and over taps without `uncertain`; the gate (SPEC 4) is 95% on the non-uncertain taps, mistakes listed one by one in the R3 hand-off. Uncertain taps are expected to be decided by the host session and then either kept or flipped in this file.",
+ "counts": {
+  "ja": 40,
+  "en": 10,
+  "zh": 10
+ },
+ "cases": [
+  {
+   "id": "ja-01",
+   "language": "ja",
+   "tags": [
+    "past verb",
+    "particle と を",
+    "punctuation"
+   ],
+   "text": "昨日、友達と映画を見た。",
+   "utf16Length": 12,
+   "units": [
+    {
+     "start": 0,
+     "end": 2,
+     "surface": "昨日",
+     "function": false
+    },
+    {
+     "start": 2,
+     "end": 3,
+     "surface": "、",
+     "function": true
+    },
+    {
+     "start": 3,
+     "end": 5,
+     "surface": "友達",
+     "function": false
+    },
+    {
+     "start": 5,
+     "end": 6,
+     "surface": "と",
+     "function": true
+    },
+    {
+     "start": 6,
+     "end": 8,
+     "surface": "映画",
+     "function": false
+    },
+    {
+     "start": 8,
+     "end": 9,
+     "surface": "を",
+     "function": true
+    },
+    {
+     "start": 9,
+     "end": 11,
+     "surface": "見た",
+     "function": false
+    },
+    {
+     "start": 11,
+     "end": 12,
+     "surface": "。",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 2,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 1,
+     "start": 0,
+     "end": 2,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 2,
+     "end": 3,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": 3,
+     "end": 5,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": 3,
+     "end": 5,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": 5,
+     "end": 6,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 6,
+     "start": 6,
+     "end": 8,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 7,
+     "start": 6,
+     "end": 8,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 8,
+     "start": 8,
+     "end": 9,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 9,
+     "start": 9,
+     "end": 11,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 10,
+     "start": 9,
+     "end": 11,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 11,
+     "start": 11,
+     "end": 12,
+     "function": true
+    }
+   ]
+  },
+  {
+   "id": "ja-02",
+   "language": "ja",
+   "tags": [
+    "negative past",
+    "particle は も"
+   ],
+   "text": "彼女は何も食べなかった。",
+   "utf16Length": 12,
+   "units": [
+    {
+     "start": 0,
+     "end": 2,
+     "surface": "彼女",
+     "function": false
+    },
+    {
+     "start": 2,
+     "end": 3,
+     "surface": "は",
+     "function": true
+    },
+    {
+     "start": 3,
+     "end": 4,
+     "surface": "何",
+     "function": false
+    },
+    {
+     "start": 4,
+     "end": 5,
+     "surface": "も",
+     "function": true
+    },
+    {
+     "start": 5,
+     "end": 11,
+     "surface": "食べなかった",
+     "function": false
+    },
+    {
+     "start": 11,
+     "end": 12,
+     "surface": "。",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 2,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 1,
+     "start": 0,
+     "end": 2,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 2,
+     "end": 3,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": 3,
+     "end": 4,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": 4,
+     "end": 5,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": 5,
+     "end": 11,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 8,
+     "start": 5,
+     "end": 11,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 10,
+     "start": 5,
+     "end": 11,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 11,
+     "start": 11,
+     "end": 12,
+     "function": true
+    }
+   ]
+  },
+  {
+   "id": "ja-03",
+   "language": "ja",
+   "tags": [
+    "causative passive"
+   ],
+   "text": "先生に本を読まされた。",
+   "utf16Length": 11,
+   "units": [
+    {
+     "start": 0,
+     "end": 2,
+     "surface": "先生",
+     "function": false
+    },
+    {
+     "start": 2,
+     "end": 3,
+     "surface": "に",
+     "function": true
+    },
+    {
+     "start": 3,
+     "end": 4,
+     "surface": "本",
+     "function": false
+    },
+    {
+     "start": 4,
+     "end": 5,
+     "surface": "を",
+     "function": true
+    },
+    {
+     "start": 5,
+     "end": 10,
+     "surface": "読まされた",
+     "function": false
+    },
+    {
+     "start": 10,
+     "end": 11,
+     "surface": "。",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 2,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 1,
+     "start": 0,
+     "end": 2,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 2,
+     "end": 3,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": 3,
+     "end": 4,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": 4,
+     "end": 5,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": 5,
+     "end": 10,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 7,
+     "start": 5,
+     "end": 10,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 9,
+     "start": 5,
+     "end": 10,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 10,
+     "start": 10,
+     "end": 11,
+     "function": true
+    }
+   ]
+  },
+  {
+   "id": "ja-04",
+   "language": "ja",
+   "tags": [
+    "adverb",
+    "plain verb"
+   ],
+   "text": "父は毎朝早く起きる。",
+   "utf16Length": 10,
+   "units": [
+    {
+     "start": 0,
+     "end": 1,
+     "surface": "父",
+     "function": false
+    },
+    {
+     "start": 1,
+     "end": 2,
+     "surface": "は",
+     "function": true
+    },
+    {
+     "start": 2,
+     "end": 4,
+     "surface": "毎朝",
+     "function": false
+    },
+    {
+     "start": 4,
+     "end": 6,
+     "surface": "早く",
+     "function": false
+    },
+    {
+     "start": 6,
+     "end": 9,
+     "surface": "起きる",
+     "function": false
+    },
+    {
+     "start": 9,
+     "end": 10,
+     "surface": "。",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 1,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 1,
+     "start": 1,
+     "end": 2,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 2,
+     "end": 4,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": 2,
+     "end": 4,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": 4,
+     "end": 6,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": 4,
+     "end": 6,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 6,
+     "start": 6,
+     "end": 9,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 8,
+     "start": 6,
+     "end": 9,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 9,
+     "start": 9,
+     "end": 10,
+     "function": true
+    }
+   ]
+  },
+  {
+   "id": "ja-05",
+   "language": "ja",
+   "tags": [
+    "te-form + auxiliary verb"
+   ],
+   "text": "窓を開けてください。",
+   "utf16Length": 10,
+   "units": [
+    {
+     "start": 0,
+     "end": 1,
+     "surface": "窓",
+     "function": false
+    },
+    {
+     "start": 1,
+     "end": 2,
+     "surface": "を",
+     "function": true
+    },
+    {
+     "start": 2,
+     "end": 5,
+     "surface": "開けて",
+     "function": false
+    },
+    {
+     "start": 5,
+     "end": 9,
+     "surface": "ください",
+     "function": false
+    },
+    {
+     "start": 9,
+     "end": 10,
+     "surface": "。",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 1,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 1,
+     "start": 1,
+     "end": 2,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 2,
+     "end": 5,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": 2,
+     "end": 5,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": 5,
+     "end": 9,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 7,
+     "start": 5,
+     "end": 9,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 8,
+     "start": 5,
+     "end": 9,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 9,
+     "start": 9,
+     "end": 10,
+     "function": true
+    }
+   ]
+  },
+  {
+   "id": "ja-06",
+   "language": "ja",
+   "tags": [
+    "appearance auxiliary そうだ"
+   ],
+   "text": "雨が降りそうだ。",
+   "utf16Length": 8,
+   "units": [
+    {
+     "start": 0,
+     "end": 1,
+     "surface": "雨",
+     "function": false
+    },
+    {
+     "start": 1,
+     "end": 2,
+     "surface": "が",
+     "function": true
+    },
+    {
+     "start": 2,
+     "end": 7,
+     "surface": "降りそうだ",
+     "function": false
+    },
+    {
+     "start": 7,
+     "end": 8,
+     "surface": "。",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 1,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 1,
+     "start": 1,
+     "end": 2,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 2,
+     "end": 7,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": 2,
+     "end": 7,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 6,
+     "start": 2,
+     "end": 7,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 7,
+     "start": 7,
+     "end": 8,
+     "function": true
+    }
+   ]
+  },
+  {
+   "id": "ja-07",
+   "language": "ja",
+   "tags": [
+    "noun + に",
+    "volitional"
+   ],
+   "text": "一緒に行こう。",
+   "utf16Length": 7,
+   "units": [
+    {
+     "start": 0,
+     "end": 2,
+     "surface": "一緒",
+     "function": false
+    },
+    {
+     "start": 2,
+     "end": 3,
+     "surface": "に",
+     "function": true
+    },
+    {
+     "start": 3,
+     "end": 6,
+     "surface": "行こう",
+     "function": false
+    },
+    {
+     "start": 6,
+     "end": 7,
+     "surface": "。",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 2,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 1,
+     "start": 0,
+     "end": 2,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 2,
+     "end": 3,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": 3,
+     "end": 6,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": 3,
+     "end": 6,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 6,
+     "start": 6,
+     "end": 7,
+     "function": true
+    }
+   ]
+  },
+  {
+   "id": "ja-08",
+   "language": "ja",
+   "tags": [
+    "polite negative",
+    "particle へ"
+   ],
+   "text": "今日は学校へ行きません。",
+   "utf16Length": 12,
+   "units": [
+    {
+     "start": 0,
+     "end": 2,
+     "surface": "今日",
+     "function": false
+    },
+    {
+     "start": 2,
+     "end": 3,
+     "surface": "は",
+     "function": true
+    },
+    {
+     "start": 3,
+     "end": 5,
+     "surface": "学校",
+     "function": false
+    },
+    {
+     "start": 5,
+     "end": 6,
+     "surface": "へ",
+     "function": true
+    },
+    {
+     "start": 6,
+     "end": 11,
+     "surface": "行きません",
+     "function": false
+    },
+    {
+     "start": 11,
+     "end": 12,
+     "surface": "。",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 2,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 1,
+     "start": 0,
+     "end": 2,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 2,
+     "end": 3,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": 3,
+     "end": 5,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": 3,
+     "end": 5,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": 5,
+     "end": 6,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 6,
+     "start": 6,
+     "end": 11,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 8,
+     "start": 6,
+     "end": 11,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 10,
+     "start": 6,
+     "end": 11,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 11,
+     "start": 11,
+     "end": 12,
+     "function": true
+    }
+   ]
+  },
+  {
+   "id": "ja-09",
+   "language": "ja",
+   "tags": [
+    "polite past",
+    "particle へ"
+   ],
+   "text": "彼は先月日本へ来ました。",
+   "utf16Length": 12,
+   "units": [
+    {
+     "start": 0,
+     "end": 1,
+     "surface": "彼",
+     "function": false
+    },
+    {
+     "start": 1,
+     "end": 2,
+     "surface": "は",
+     "function": true
+    },
+    {
+     "start": 2,
+     "end": 4,
+     "surface": "先月",
+     "function": false
+    },
+    {
+     "start": 4,
+     "end": 6,
+     "surface": "日本",
+     "function": false
+    },
+    {
+     "start": 6,
+     "end": 7,
+     "surface": "へ",
+     "function": true
+    },
+    {
+     "start": 7,
+     "end": 11,
+     "surface": "来ました",
+     "function": false
+    },
+    {
+     "start": 11,
+     "end": 12,
+     "surface": "。",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 1,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 1,
+     "start": 1,
+     "end": 2,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 2,
+     "end": 4,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": 2,
+     "end": 4,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": 4,
+     "end": 6,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": 4,
+     "end": 6,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 6,
+     "start": 6,
+     "end": 7,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 7,
+     "start": 7,
+     "end": 11,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 9,
+     "start": 7,
+     "end": 11,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 10,
+     "start": 7,
+     "end": 11,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 11,
+     "start": 11,
+     "end": 12,
+     "function": true
+    }
+   ]
+  },
+  {
+   "id": "ja-10",
+   "language": "ja",
+   "tags": [
+    "okurigana",
+    "ruby",
+    "past verb"
+   ],
+   "text": "振り返った顔を見て、笑った。",
+   "ruby": [
+    {
+     "start": 0,
+     "end": 1,
+     "reading": "ふ"
+    },
+    {
+     "start": 2,
+     "end": 3,
+     "reading": "かえ"
+    }
+   ],
+   "utf16Length": 14,
+   "units": [
+    {
+     "start": 0,
+     "end": 5,
+     "surface": "振り返った",
+     "function": false
+    },
+    {
+     "start": 5,
+     "end": 6,
+     "surface": "顔",
+     "function": false
+    },
+    {
+     "start": 6,
+     "end": 7,
+     "surface": "を",
+     "function": true
+    },
+    {
+     "start": 7,
+     "end": 9,
+     "surface": "見て",
+     "function": false
+    },
+    {
+     "start": 9,
+     "end": 10,
+     "surface": "、",
+     "function": true
+    },
+    {
+     "start": 10,
+     "end": 13,
+     "surface": "笑った",
+     "function": false
+    },
+    {
+     "start": 13,
+     "end": 14,
+     "surface": "。",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 5,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 0,
+     "end": 5,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": 0,
+     "end": 5,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": 5,
+     "end": 6,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 6,
+     "start": 6,
+     "end": 7,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 7,
+     "start": 7,
+     "end": 9,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 8,
+     "start": 7,
+     "end": 9,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 9,
+     "start": 9,
+     "end": 10,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 10,
+     "start": 10,
+     "end": 13,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 12,
+     "start": 10,
+     "end": 13,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 13,
+     "start": 13,
+     "end": 14,
+     "function": true
+    },
+    {
+     "on": "ruby",
+     "rubyIndex": 0,
+     "at": 0,
+     "start": 0,
+     "end": 5,
+     "function": false
+    },
+    {
+     "on": "ruby",
+     "rubyIndex": 1,
+     "at": 0,
+     "start": 0,
+     "end": 5,
+     "function": false
+    },
+    {
+     "on": "ruby",
+     "rubyIndex": 1,
+     "at": 1,
+     "start": 0,
+     "end": 5,
+     "function": false
+    }
+   ]
+  },
+  {
+   "id": "ja-11",
+   "language": "ja",
+   "tags": [
+    "potential negative past"
+   ],
+   "text": "彼は食べられなかった。",
+   "utf16Length": 11,
+   "units": [
+    {
+     "start": 0,
+     "end": 1,
+     "surface": "彼",
+     "function": false
+    },
+    {
+     "start": 1,
+     "end": 2,
+     "surface": "は",
+     "function": true
+    },
+    {
+     "start": 2,
+     "end": 10,
+     "surface": "食べられなかった",
+     "function": false
+    },
+    {
+     "start": 10,
+     "end": 11,
+     "surface": "。",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 1,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 1,
+     "start": 1,
+     "end": 2,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 2,
+     "end": 10,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 6,
+     "start": 2,
+     "end": 10,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 9,
+     "start": 2,
+     "end": 10,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 10,
+     "start": 10,
+     "end": 11,
+     "function": true
+    }
+   ]
+  },
+  {
+   "id": "ja-12",
+   "language": "ja",
+   "tags": [
+    "i-adjective",
+    "te-form + いる"
+   ],
+   "text": "美しい花が咲いている。",
+   "utf16Length": 11,
+   "units": [
+    {
+     "start": 0,
+     "end": 3,
+     "surface": "美しい",
+     "function": false
+    },
+    {
+     "start": 3,
+     "end": 4,
+     "surface": "花",
+     "function": false
+    },
+    {
+     "start": 4,
+     "end": 5,
+     "surface": "が",
+     "function": true
+    },
+    {
+     "start": 5,
+     "end": 10,
+     "surface": "咲いている",
+     "function": false
+    },
+    {
+     "start": 10,
+     "end": 11,
+     "surface": "。",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 3,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 0,
+     "end": 3,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": 3,
+     "end": 4,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": 4,
+     "end": 5,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": 5,
+     "end": 10,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 7,
+     "start": 5,
+     "end": 10,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 9,
+     "start": 5,
+     "end": 10,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 10,
+     "start": 10,
+     "end": 11,
+     "function": true
+    }
+   ]
+  },
+  {
+   "id": "ja-13",
+   "language": "ja",
+   "tags": [
+    "na-adjective + でした",
+    "pre-noun この",
+    "ruby on the stem only"
+   ],
+   "text": "この部屋は静かでした。",
+   "ruby": [
+    {
+     "start": 2,
+     "end": 4,
+     "reading": "へや"
+    },
+    {
+     "start": 5,
+     "end": 6,
+     "reading": "しず"
+    }
+   ],
+   "utf16Length": 11,
+   "units": [
+    {
+     "start": 0,
+     "end": 2,
+     "surface": "この",
+     "function": false
+    },
+    {
+     "start": 2,
+     "end": 4,
+     "surface": "部屋",
+     "function": false
+    },
+    {
+     "start": 4,
+     "end": 5,
+     "surface": "は",
+     "function": true
+    },
+    {
+     "start": 5,
+     "end": 10,
+     "surface": "静かでした",
+     "function": false
+    },
+    {
+     "start": 10,
+     "end": 11,
+     "surface": "。",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 2,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 1,
+     "start": 0,
+     "end": 2,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 2,
+     "end": 4,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": 2,
+     "end": 4,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": 4,
+     "end": 5,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": 5,
+     "end": 10,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 7,
+     "start": 5,
+     "end": 10,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 9,
+     "start": 5,
+     "end": 10,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 10,
+     "start": 10,
+     "end": 11,
+     "function": true
+    },
+    {
+     "on": "ruby",
+     "rubyIndex": 0,
+     "at": 0,
+     "start": 2,
+     "end": 4,
+     "function": false
+    },
+    {
+     "on": "ruby",
+     "rubyIndex": 0,
+     "at": 1,
+     "start": 2,
+     "end": 4,
+     "function": false
+    },
+    {
+     "on": "ruby",
+     "rubyIndex": 1,
+     "at": 0,
+     "start": 5,
+     "end": 10,
+     "function": false
+    },
+    {
+     "on": "ruby",
+     "rubyIndex": 1,
+     "at": 1,
+     "start": 5,
+     "end": 10,
+     "function": false
+    }
+   ]
+  },
+  {
+   "id": "ja-14",
+   "language": "ja",
+   "tags": [
+    "na-adjective + な",
+    "tai-form"
+   ],
+   "text": "静かな町に住みたい。",
+   "utf16Length": 10,
+   "units": [
+    {
+     "start": 0,
+     "end": 3,
+     "surface": "静かな",
+     "function": false
+    },
+    {
+     "start": 3,
+     "end": 4,
+     "surface": "町",
+     "function": false
+    },
+    {
+     "start": 4,
+     "end": 5,
+     "surface": "に",
+     "function": true
+    },
+    {
+     "start": 5,
+     "end": 9,
+     "surface": "住みたい",
+     "function": false
+    },
+    {
+     "start": 9,
+     "end": 10,
+     "surface": "。",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 3,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 0,
+     "end": 3,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": 3,
+     "end": 4,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": 4,
+     "end": 5,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": 5,
+     "end": 9,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 7,
+     "start": 5,
+     "end": 9,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 8,
+     "start": 5,
+     "end": 9,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 9,
+     "start": 9,
+     "end": 10,
+     "function": true
+    }
+   ]
+  },
+  {
+   "id": "ja-15",
+   "language": "ja",
+   "tags": [
+    "i-adjective negative past",
+    "ので"
+   ],
+   "text": "高くなかったので買った。",
+   "utf16Length": 12,
+   "units": [
+    {
+     "start": 0,
+     "end": 6,
+     "surface": "高くなかった",
+     "function": false
+    },
+    {
+     "start": 6,
+     "end": 8,
+     "surface": "ので",
+     "function": true
+    },
+    {
+     "start": 8,
+     "end": 11,
+     "surface": "買った",
+     "function": false
+    },
+    {
+     "start": 11,
+     "end": 12,
+     "surface": "。",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 6,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": 0,
+     "end": 6,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": 0,
+     "end": 6,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 6,
+     "start": 6,
+     "end": 8,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 7,
+     "start": 6,
+     "end": 8,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 8,
+     "start": 8,
+     "end": 11,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 10,
+     "start": 8,
+     "end": 11,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 11,
+     "start": 11,
+     "end": 12,
+     "function": true
+    }
+   ]
+  },
+  {
+   "id": "ja-16",
+   "language": "ja",
+   "tags": [
+    "na-adjective + です"
+   ],
+   "text": "彼女は歌が上手です。",
+   "utf16Length": 10,
+   "units": [
+    {
+     "start": 0,
+     "end": 2,
+     "surface": "彼女",
+     "function": false
+    },
+    {
+     "start": 2,
+     "end": 3,
+     "surface": "は",
+     "function": true
+    },
+    {
+     "start": 3,
+     "end": 4,
+     "surface": "歌",
+     "function": false
+    },
+    {
+     "start": 4,
+     "end": 5,
+     "surface": "が",
+     "function": true
+    },
+    {
+     "start": 5,
+     "end": 9,
+     "surface": "上手です",
+     "function": false
+    },
+    {
+     "start": 9,
+     "end": 10,
+     "surface": "。",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 2,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 1,
+     "start": 0,
+     "end": 2,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 2,
+     "end": 3,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": 3,
+     "end": 4,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": 4,
+     "end": 5,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": 5,
+     "end": 9,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 7,
+     "start": 5,
+     "end": 9,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 8,
+     "start": 5,
+     "end": 9,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 9,
+     "start": 9,
+     "end": 10,
+     "function": true
+    }
+   ]
+  },
+  {
+   "id": "ja-17",
+   "language": "ja",
+   "tags": [
+    "tai-form past",
+    "noun",
+    "ruby on a verb stem"
+   ],
+   "text": "読みたかった本を買った。",
+   "ruby": [
+    {
+     "start": 0,
+     "end": 1,
+     "reading": "よ"
+    },
+    {
+     "start": 6,
+     "end": 7,
+     "reading": "ほん"
+    }
+   ],
+   "utf16Length": 12,
+   "units": [
+    {
+     "start": 0,
+     "end": 6,
+     "surface": "読みたかった",
+     "function": false
+    },
+    {
+     "start": 6,
+     "end": 7,
+     "surface": "本",
+     "function": false
+    },
+    {
+     "start": 7,
+     "end": 8,
+     "surface": "を",
+     "function": true
+    },
+    {
+     "start": 8,
+     "end": 11,
+     "surface": "買った",
+     "function": false
+    },
+    {
+     "start": 11,
+     "end": 12,
+     "surface": "。",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 6,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": 0,
+     "end": 6,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": 0,
+     "end": 6,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 6,
+     "start": 6,
+     "end": 7,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 7,
+     "start": 7,
+     "end": 8,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 8,
+     "start": 8,
+     "end": 11,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 10,
+     "start": 8,
+     "end": 11,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 11,
+     "start": 11,
+     "end": 12,
+     "function": true
+    },
+    {
+     "on": "ruby",
+     "rubyIndex": 0,
+     "at": 0,
+     "start": 0,
+     "end": 6,
+     "function": false
+    },
+    {
+     "on": "ruby",
+     "rubyIndex": 1,
+     "at": 0,
+     "start": 6,
+     "end": 7,
+     "function": false
+    },
+    {
+     "on": "ruby",
+     "rubyIndex": 1,
+     "at": 1,
+     "start": 6,
+     "end": 7,
+     "function": false
+    }
+   ]
+  },
+  {
+   "id": "ja-18",
+   "language": "ja",
+   "tags": [
+    "i-adjective",
+    "particle で"
+   ],
+   "text": "小さい声で話した。",
+   "utf16Length": 9,
+   "units": [
+    {
+     "start": 0,
+     "end": 3,
+     "surface": "小さい",
+     "function": false
+    },
+    {
+     "start": 3,
+     "end": 4,
+     "surface": "声",
+     "function": false
+    },
+    {
+     "start": 4,
+     "end": 5,
+     "surface": "で",
+     "function": true
+    },
+    {
+     "start": 5,
+     "end": 8,
+     "surface": "話した",
+     "function": false
+    },
+    {
+     "start": 8,
+     "end": 9,
+     "surface": "。",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 3,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 0,
+     "end": 3,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": 3,
+     "end": 4,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": 4,
+     "end": 5,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": 5,
+     "end": 8,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 7,
+     "start": 5,
+     "end": 8,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 8,
+     "start": 8,
+     "end": 9,
+     "function": true
+    }
+   ]
+  },
+  {
+   "id": "ja-19",
+   "language": "ja",
+   "tags": [
+    "numeral + counter",
+    "particle の"
+   ],
+   "text": "毎日三冊の本を読む。",
+   "utf16Length": 10,
+   "units": [
+    {
+     "start": 0,
+     "end": 2,
+     "surface": "毎日",
+     "function": false
+    },
+    {
+     "start": 2,
+     "end": 4,
+     "surface": "三冊",
+     "function": false
+    },
+    {
+     "start": 4,
+     "end": 5,
+     "surface": "の",
+     "function": true
+    },
+    {
+     "start": 5,
+     "end": 6,
+     "surface": "本",
+     "function": false
+    },
+    {
+     "start": 6,
+     "end": 7,
+     "surface": "を",
+     "function": true
+    },
+    {
+     "start": 7,
+     "end": 9,
+     "surface": "読む",
+     "function": false
+    },
+    {
+     "start": 9,
+     "end": 10,
+     "surface": "。",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 2,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 1,
+     "start": 0,
+     "end": 2,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 2,
+     "end": 4,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": 2,
+     "end": 4,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": 4,
+     "end": 5,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": 5,
+     "end": 6,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 6,
+     "start": 6,
+     "end": 7,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 7,
+     "start": 7,
+     "end": 9,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 8,
+     "start": 7,
+     "end": 9,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 9,
+     "start": 9,
+     "end": 10,
+     "function": true
+    }
+   ]
+  },
+  {
+   "id": "ja-20",
+   "language": "ja",
+   "tags": [
+    "numeral + counter 分",
+    "particle まで"
+   ],
+   "text": "駅まで二十分かかる。",
+   "utf16Length": 10,
+   "units": [
+    {
+     "start": 0,
+     "end": 1,
+     "surface": "駅",
+     "function": false
+    },
+    {
+     "start": 1,
+     "end": 3,
+     "surface": "まで",
+     "function": true
+    },
+    {
+     "start": 3,
+     "end": 6,
+     "surface": "二十分",
+     "function": false
+    },
+    {
+     "start": 6,
+     "end": 9,
+     "surface": "かかる",
+     "function": false
+    },
+    {
+     "start": 9,
+     "end": 10,
+     "surface": "。",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 1,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 1,
+     "start": 1,
+     "end": 3,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 1,
+     "end": 3,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": 3,
+     "end": 6,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": 3,
+     "end": 6,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 6,
+     "start": 6,
+     "end": 9,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 8,
+     "start": 6,
+     "end": 9,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 9,
+     "start": 9,
+     "end": 10,
+     "function": true
+    }
+   ]
+  },
+  {
+   "id": "ja-21",
+   "language": "ja",
+   "tags": [
+    "ASCII digit + counter",
+    "na-adjective + だ"
+   ],
+   "text": "私は2匹の猫が好きだ。",
+   "utf16Length": 11,
+   "units": [
+    {
+     "start": 0,
+     "end": 1,
+     "surface": "私",
+     "function": false
+    },
+    {
+     "start": 1,
+     "end": 2,
+     "surface": "は",
+     "function": true
+    },
+    {
+     "start": 2,
+     "end": 4,
+     "surface": "2匹",
+     "function": false
+    },
+    {
+     "start": 4,
+     "end": 5,
+     "surface": "の",
+     "function": true
+    },
+    {
+     "start": 5,
+     "end": 6,
+     "surface": "猫",
+     "function": false
+    },
+    {
+     "start": 6,
+     "end": 7,
+     "surface": "が",
+     "function": true
+    },
+    {
+     "start": 7,
+     "end": 10,
+     "surface": "好きだ",
+     "function": false
+    },
+    {
+     "start": 10,
+     "end": 11,
+     "surface": "。",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 1,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 1,
+     "start": 1,
+     "end": 2,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 2,
+     "end": 4,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": 2,
+     "end": 4,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": 4,
+     "end": 5,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": 5,
+     "end": 6,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 6,
+     "start": 6,
+     "end": 7,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 7,
+     "start": 7,
+     "end": 10,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 9,
+     "start": 7,
+     "end": 10,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 10,
+     "start": 10,
+     "end": 11,
+     "function": true
+    }
+   ]
+  },
+  {
+   "id": "ja-22",
+   "language": "ja",
+   "tags": [
+    "compound noun (kanji run)",
+    "particle の は",
+    "ruby over a whole compound"
+   ],
+   "text": "東京大学の図書館は広い。",
+   "ruby": [
+    {
+     "start": 0,
+     "end": 4,
+     "reading": "とうきょうだいがく"
+    }
+   ],
+   "utf16Length": 12,
+   "units": [
+    {
+     "start": 0,
+     "end": 4,
+     "surface": "東京大学",
+     "function": false
+    },
+    {
+     "start": 4,
+     "end": 5,
+     "surface": "の",
+     "function": true
+    },
+    {
+     "start": 5,
+     "end": 8,
+     "surface": "図書館",
+     "function": false
+    },
+    {
+     "start": 8,
+     "end": 9,
+     "surface": "は",
+     "function": true
+    },
+    {
+     "start": 9,
+     "end": 11,
+     "surface": "広い",
+     "function": false
+    },
+    {
+     "start": 11,
+     "end": 12,
+     "surface": "。",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 4,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 0,
+     "end": 4,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": 0,
+     "end": 4,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": 4,
+     "end": 5,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": 5,
+     "end": 8,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 7,
+     "start": 5,
+     "end": 8,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 8,
+     "start": 8,
+     "end": 9,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 9,
+     "start": 9,
+     "end": 11,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 10,
+     "start": 9,
+     "end": 11,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 11,
+     "start": 11,
+     "end": 12,
+     "function": true
+    },
+    {
+     "on": "ruby",
+     "rubyIndex": 0,
+     "at": 0,
+     "start": 0,
+     "end": 4,
+     "function": false
+    },
+    {
+     "on": "ruby",
+     "rubyIndex": 0,
+     "at": 8,
+     "start": 0,
+     "end": 4,
+     "function": false
+    }
+   ]
+  },
+  {
+   "id": "ja-23",
+   "language": "ja",
+   "tags": [
+    "katakana loanwords",
+    "long vowel mark"
+   ],
+   "text": "コンビニでアイスクリームを買った。",
+   "utf16Length": 17,
+   "units": [
+    {
+     "start": 0,
+     "end": 4,
+     "surface": "コンビニ",
+     "function": false
+    },
+    {
+     "start": 4,
+     "end": 5,
+     "surface": "で",
+     "function": true
+    },
+    {
+     "start": 5,
+     "end": 12,
+     "surface": "アイスクリーム",
+     "function": false
+    },
+    {
+     "start": 12,
+     "end": 13,
+     "surface": "を",
+     "function": true
+    },
+    {
+     "start": 13,
+     "end": 16,
+     "surface": "買った",
+     "function": false
+    },
+    {
+     "start": 16,
+     "end": 17,
+     "surface": "。",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 4,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 0,
+     "end": 4,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": 0,
+     "end": 4,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": 4,
+     "end": 5,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": 5,
+     "end": 12,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 8,
+     "start": 5,
+     "end": 12,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 11,
+     "start": 5,
+     "end": 12,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 12,
+     "start": 12,
+     "end": 13,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 13,
+     "start": 13,
+     "end": 16,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 15,
+     "start": 13,
+     "end": 16,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 16,
+     "start": 16,
+     "end": 17,
+     "function": true
+    }
+   ]
+  },
+  {
+   "id": "ja-24",
+   "language": "ja",
+   "tags": [
+    "person name + さん",
+    "katakana middle dot"
+   ],
+   "text": "ジョン・スミスさんは来ませんでした。",
+   "utf16Length": 18,
+   "units": [
+    {
+     "start": 0,
+     "end": 9,
+     "surface": "ジョン・スミスさん",
+     "function": false,
+     "uncertain": true,
+     "note": "D4: a name with the middle dot is one unit and a polite suffix (さん) joins the name."
+    },
+    {
+     "start": 9,
+     "end": 10,
+     "surface": "は",
+     "function": true
+    },
+    {
+     "start": 10,
+     "end": 17,
+     "surface": "来ませんでした",
+     "function": false
+    },
+    {
+     "start": 17,
+     "end": 18,
+     "surface": "。",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 9,
+     "function": false,
+     "uncertain": true
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": 0,
+     "end": 9,
+     "function": false,
+     "uncertain": true
+    },
+    {
+     "on": "text",
+     "at": 8,
+     "start": 0,
+     "end": 9,
+     "function": false,
+     "uncertain": true
+    },
+    {
+     "on": "text",
+     "at": 9,
+     "start": 9,
+     "end": 10,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 10,
+     "start": 10,
+     "end": 17,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 13,
+     "start": 10,
+     "end": 17,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 16,
+     "start": 10,
+     "end": 17,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 17,
+     "start": 17,
+     "end": 18,
+     "function": true
+    }
+   ]
+  },
+  {
+   "id": "ja-25",
+   "language": "ja",
+   "tags": [
+    "person name + さん"
+   ],
+   "text": "田中さんに会った。",
+   "utf16Length": 9,
+   "units": [
+    {
+     "start": 0,
+     "end": 4,
+     "surface": "田中さん",
+     "function": false,
+     "uncertain": true,
+     "note": "D4: a polite suffix (さん, 先生, 君, ちゃん) joins the name before it; 田中 | さん is the alternative."
+    },
+    {
+     "start": 4,
+     "end": 5,
+     "surface": "に",
+     "function": true
+    },
+    {
+     "start": 5,
+     "end": 8,
+     "surface": "会った",
+     "function": false
+    },
+    {
+     "start": 8,
+     "end": 9,
+     "surface": "。",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 4,
+     "function": false,
+     "uncertain": true
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 0,
+     "end": 4,
+     "function": false,
+     "uncertain": true
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": 0,
+     "end": 4,
+     "function": false,
+     "uncertain": true
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": 4,
+     "end": 5,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": 5,
+     "end": 8,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 7,
+     "start": 5,
+     "end": 8,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 8,
+     "start": 8,
+     "end": 9,
+     "function": true
+    }
+   ]
+  },
+  {
+   "id": "ja-26",
+   "language": "ja",
+   "tags": [
+    "polite negative + か",
+    "prefix お",
+    "ruby"
+   ],
+   "text": "お茶を飲みませんか。",
+   "ruby": [
+    {
+     "start": 1,
+     "end": 2,
+     "reading": "ちゃ"
+    },
+    {
+     "start": 3,
+     "end": 4,
+     "reading": "の"
+    }
+   ],
+   "utf16Length": 10,
+   "units": [
+    {
+     "start": 0,
+     "end": 2,
+     "surface": "お茶",
+     "function": false
+    },
+    {
+     "start": 2,
+     "end": 3,
+     "surface": "を",
+     "function": true
+    },
+    {
+     "start": 3,
+     "end": 9,
+     "surface": "飲みませんか",
+     "function": false
+    },
+    {
+     "start": 9,
+     "end": 10,
+     "surface": "。",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 2,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 1,
+     "start": 0,
+     "end": 2,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 2,
+     "end": 3,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": 3,
+     "end": 9,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 6,
+     "start": 3,
+     "end": 9,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 8,
+     "start": 3,
+     "end": 9,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 9,
+     "start": 9,
+     "end": 10,
+     "function": true
+    },
+    {
+     "on": "ruby",
+     "rubyIndex": 0,
+     "at": 0,
+     "start": 0,
+     "end": 2,
+     "function": false
+    },
+    {
+     "on": "ruby",
+     "rubyIndex": 0,
+     "at": 1,
+     "start": 0,
+     "end": 2,
+     "function": false
+    },
+    {
+     "on": "ruby",
+     "rubyIndex": 1,
+     "at": 0,
+     "start": 3,
+     "end": 9,
+     "function": false
+    }
+   ]
+  },
+  {
+   "id": "ja-27",
+   "language": "ja",
+   "tags": [
+    "conjecture だろう"
+   ],
+   "text": "明日は雨が降るだろう。",
+   "utf16Length": 11,
+   "units": [
+    {
+     "start": 0,
+     "end": 2,
+     "surface": "明日",
+     "function": false
+    },
+    {
+     "start": 2,
+     "end": 3,
+     "surface": "は",
+     "function": true
+    },
+    {
+     "start": 3,
+     "end": 4,
+     "surface": "雨",
+     "function": false
+    },
+    {
+     "start": 4,
+     "end": 5,
+     "surface": "が",
+     "function": true
+    },
+    {
+     "start": 5,
+     "end": 10,
+     "surface": "降るだろう",
+     "function": false
+    },
+    {
+     "start": 10,
+     "end": 11,
+     "surface": "。",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 2,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 1,
+     "start": 0,
+     "end": 2,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 2,
+     "end": 3,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": 3,
+     "end": 4,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": 4,
+     "end": 5,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": 5,
+     "end": 10,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 7,
+     "start": 5,
+     "end": 10,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 9,
+     "start": 5,
+     "end": 10,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 10,
+     "start": 10,
+     "end": 11,
+     "function": true
+    }
+   ]
+  },
+  {
+   "id": "ja-28",
+   "language": "ja",
+   "tags": [
+    "particle か",
+    "particle や",
+    "hiragana nouns"
+   ],
+   "text": "りんごやみかんを買った。",
+   "utf16Length": 12,
+   "units": [
+    {
+     "start": 0,
+     "end": 3,
+     "surface": "りんご",
+     "function": false
+    },
+    {
+     "start": 3,
+     "end": 4,
+     "surface": "や",
+     "function": true
+    },
+    {
+     "start": 4,
+     "end": 7,
+     "surface": "みかん",
+     "function": false
+    },
+    {
+     "start": 7,
+     "end": 8,
+     "surface": "を",
+     "function": true
+    },
+    {
+     "start": 8,
+     "end": 11,
+     "surface": "買った",
+     "function": false
+    },
+    {
+     "start": 11,
+     "end": 12,
+     "surface": "。",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 3,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 0,
+     "end": 3,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": 3,
+     "end": 4,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": 4,
+     "end": 7,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 6,
+     "start": 4,
+     "end": 7,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 7,
+     "start": 7,
+     "end": 8,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 8,
+     "start": 8,
+     "end": 11,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 10,
+     "start": 8,
+     "end": 11,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 11,
+     "start": 11,
+     "end": 12,
+     "function": true
+    }
+   ]
+  },
+  {
+   "id": "ja-29",
+   "language": "ja",
+   "tags": [
+    "na-adjective + な (kana)"
+   ],
+   "text": "きれいな花を見つけた。",
+   "utf16Length": 11,
+   "units": [
+    {
+     "start": 0,
+     "end": 4,
+     "surface": "きれいな",
+     "function": false
+    },
+    {
+     "start": 4,
+     "end": 5,
+     "surface": "花",
+     "function": false
+    },
+    {
+     "start": 5,
+     "end": 6,
+     "surface": "を",
+     "function": true
+    },
+    {
+     "start": 6,
+     "end": 10,
+     "surface": "見つけた",
+     "function": false
+    },
+    {
+     "start": 10,
+     "end": 11,
+     "surface": "。",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 4,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 0,
+     "end": 4,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": 0,
+     "end": 4,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": 4,
+     "end": 5,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": 5,
+     "end": 6,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 6,
+     "start": 6,
+     "end": 10,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 8,
+     "start": 6,
+     "end": 10,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 9,
+     "start": 6,
+     "end": 10,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 10,
+     "start": 10,
+     "end": 11,
+     "function": true
+    }
+   ]
+  },
+  {
+   "id": "ja-30",
+   "language": "ja",
+   "tags": [
+    "te-form",
+    "past verb"
+   ],
+   "text": "彼は走って学校に行った。",
+   "utf16Length": 12,
+   "units": [
+    {
+     "start": 0,
+     "end": 1,
+     "surface": "彼",
+     "function": false
+    },
+    {
+     "start": 1,
+     "end": 2,
+     "surface": "は",
+     "function": true
+    },
+    {
+     "start": 2,
+     "end": 5,
+     "surface": "走って",
+     "function": false
+    },
+    {
+     "start": 5,
+     "end": 7,
+     "surface": "学校",
+     "function": false
+    },
+    {
+     "start": 7,
+     "end": 8,
+     "surface": "に",
+     "function": true
+    },
+    {
+     "start": 8,
+     "end": 11,
+     "surface": "行った",
+     "function": false
+    },
+    {
+     "start": 11,
+     "end": 12,
+     "surface": "。",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 1,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 1,
+     "start": 1,
+     "end": 2,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 2,
+     "end": 5,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": 2,
+     "end": 5,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": 5,
+     "end": 7,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 6,
+     "start": 5,
+     "end": 7,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 7,
+     "start": 7,
+     "end": 8,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 8,
+     "start": 8,
+     "end": 11,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 10,
+     "start": 8,
+     "end": 11,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 11,
+     "start": 11,
+     "end": 12,
+     "function": true
+    }
+   ]
+  },
+  {
+   "id": "ja-31",
+   "language": "ja",
+   "tags": [
+    "particle から まで"
+   ],
+   "text": "家から駅まで歩いた。",
+   "utf16Length": 10,
+   "units": [
+    {
+     "start": 0,
+     "end": 1,
+     "surface": "家",
+     "function": false
+    },
+    {
+     "start": 1,
+     "end": 3,
+     "surface": "から",
+     "function": true
+    },
+    {
+     "start": 3,
+     "end": 4,
+     "surface": "駅",
+     "function": false
+    },
+    {
+     "start": 4,
+     "end": 6,
+     "surface": "まで",
+     "function": true
+    },
+    {
+     "start": 6,
+     "end": 9,
+     "surface": "歩いた",
+     "function": false
+    },
+    {
+     "start": 9,
+     "end": 10,
+     "surface": "。",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 1,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 1,
+     "start": 1,
+     "end": 3,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 1,
+     "end": 3,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": 3,
+     "end": 4,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": 4,
+     "end": 6,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": 4,
+     "end": 6,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 6,
+     "start": 6,
+     "end": 9,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 8,
+     "start": 6,
+     "end": 9,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 9,
+     "start": 9,
+     "end": 10,
+     "function": true
+    }
+   ]
+  },
+  {
+   "id": "ja-32",
+   "language": "ja",
+   "tags": [
+    "te-form + いた",
+    "plural たち"
+   ],
+   "text": "子供たちが公園で遊んでいた。",
+   "utf16Length": 14,
+   "units": [
+    {
+     "start": 0,
+     "end": 4,
+     "surface": "子供たち",
+     "function": false
+    },
+    {
+     "start": 4,
+     "end": 5,
+     "surface": "が",
+     "function": true
+    },
+    {
+     "start": 5,
+     "end": 7,
+     "surface": "公園",
+     "function": false
+    },
+    {
+     "start": 7,
+     "end": 8,
+     "surface": "で",
+     "function": true
+    },
+    {
+     "start": 8,
+     "end": 13,
+     "surface": "遊んでいた",
+     "function": false
+    },
+    {
+     "start": 13,
+     "end": 14,
+     "surface": "。",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 4,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 0,
+     "end": 4,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": 0,
+     "end": 4,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": 4,
+     "end": 5,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": 5,
+     "end": 7,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 6,
+     "start": 5,
+     "end": 7,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 7,
+     "start": 7,
+     "end": 8,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 8,
+     "start": 8,
+     "end": 13,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 10,
+     "start": 8,
+     "end": 13,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 12,
+     "start": 8,
+     "end": 13,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 13,
+     "start": 13,
+     "end": 14,
+     "function": true
+    }
+   ]
+  },
+  {
+   "id": "ja-33",
+   "language": "ja",
+   "tags": [
+    "suru-verb"
+   ],
+   "text": "勉強した後で寝た。",
+   "utf16Length": 9,
+   "units": [
+    {
+     "start": 0,
+     "end": 4,
+     "surface": "勉強した",
+     "function": false,
+     "uncertain": true,
+     "note": "D3: サ変 noun + する forms are one unit (SPEC 4 does not say; 勉強 | した is the alternative)."
+    },
+    {
+     "start": 4,
+     "end": 5,
+     "surface": "後",
+     "function": false
+    },
+    {
+     "start": 5,
+     "end": 6,
+     "surface": "で",
+     "function": true
+    },
+    {
+     "start": 6,
+     "end": 8,
+     "surface": "寝た",
+     "function": false
+    },
+    {
+     "start": 8,
+     "end": 9,
+     "surface": "。",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 4,
+     "function": false,
+     "uncertain": true
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 0,
+     "end": 4,
+     "function": false,
+     "uncertain": true
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": 0,
+     "end": 4,
+     "function": false,
+     "uncertain": true
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": 4,
+     "end": 5,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": 5,
+     "end": 6,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 6,
+     "start": 6,
+     "end": 8,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 7,
+     "start": 6,
+     "end": 8,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 8,
+     "start": 8,
+     "end": 9,
+     "function": true
+    }
+   ]
+  },
+  {
+   "id": "ja-34",
+   "language": "ja",
+   "tags": [
+    "particle も よ"
+   ],
+   "text": "私も行きますよ。",
+   "utf16Length": 8,
+   "units": [
+    {
+     "start": 0,
+     "end": 1,
+     "surface": "私",
+     "function": false
+    },
+    {
+     "start": 1,
+     "end": 2,
+     "surface": "も",
+     "function": true
+    },
+    {
+     "start": 2,
+     "end": 6,
+     "surface": "行きます",
+     "function": false
+    },
+    {
+     "start": 6,
+     "end": 7,
+     "surface": "よ",
+     "function": true
+    },
+    {
+     "start": 7,
+     "end": 8,
+     "surface": "。",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 1,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 1,
+     "start": 1,
+     "end": 2,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 2,
+     "end": 6,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": 2,
+     "end": 6,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": 2,
+     "end": 6,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 6,
+     "start": 6,
+     "end": 7,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 7,
+     "start": 7,
+     "end": 8,
+     "function": true
+    }
+   ]
+  },
+  {
+   "id": "ja-35",
+   "language": "ja",
+   "tags": [
+    "supplementary-plane kanji (UTF-16 surrogates)",
+    "compound noun"
+   ],
+   "text": "𠮷野家で牛丼を食べた。",
+   "utf16Length": 12,
+   "units": [
+    {
+     "start": 0,
+     "end": 4,
+     "surface": "𠮷野家",
+     "function": false
+    },
+    {
+     "start": 4,
+     "end": 5,
+     "surface": "で",
+     "function": true
+    },
+    {
+     "start": 5,
+     "end": 7,
+     "surface": "牛丼",
+     "function": false
+    },
+    {
+     "start": 7,
+     "end": 8,
+     "surface": "を",
+     "function": true
+    },
+    {
+     "start": 8,
+     "end": 11,
+     "surface": "食べた",
+     "function": false
+    },
+    {
+     "start": 11,
+     "end": 12,
+     "surface": "。",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 4,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": 0,
+     "end": 4,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": 4,
+     "end": 5,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": 5,
+     "end": 7,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 6,
+     "start": 5,
+     "end": 7,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 7,
+     "start": 7,
+     "end": 8,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 8,
+     "start": 8,
+     "end": 11,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 10,
+     "start": 8,
+     "end": 11,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 11,
+     "start": 11,
+     "end": 12,
+     "function": true
+    }
+   ]
+  },
+  {
+   "id": "ja-36",
+   "language": "ja",
+   "tags": [
+    "compound particle には",
+    "adverb たくさん"
+   ],
+   "text": "北海道には雪がたくさん降る。",
+   "utf16Length": 14,
+   "units": [
+    {
+     "start": 0,
+     "end": 3,
+     "surface": "北海道",
+     "function": false
+    },
+    {
+     "start": 3,
+     "end": 4,
+     "surface": "に",
+     "function": true,
+     "uncertain": true,
+     "note": "D5: には is two particles に | は (the alternative is one function unit には)."
+    },
+    {
+     "start": 4,
+     "end": 5,
+     "surface": "は",
+     "function": true,
+     "uncertain": true,
+     "note": "D5: には is two particles に | は (the alternative is one function unit には)."
+    },
+    {
+     "start": 5,
+     "end": 6,
+     "surface": "雪",
+     "function": false
+    },
+    {
+     "start": 6,
+     "end": 7,
+     "surface": "が",
+     "function": true
+    },
+    {
+     "start": 7,
+     "end": 11,
+     "surface": "たくさん",
+     "function": false
+    },
+    {
+     "start": 11,
+     "end": 13,
+     "surface": "降る",
+     "function": false
+    },
+    {
+     "start": 13,
+     "end": 14,
+     "surface": "。",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 3,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 0,
+     "end": 3,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": 3,
+     "end": 4,
+     "function": true,
+     "uncertain": true
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": 4,
+     "end": 5,
+     "function": true,
+     "uncertain": true
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": 5,
+     "end": 6,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 6,
+     "start": 6,
+     "end": 7,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 7,
+     "start": 7,
+     "end": 11,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 9,
+     "start": 7,
+     "end": 11,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 10,
+     "start": 7,
+     "end": 11,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 11,
+     "start": 11,
+     "end": 13,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 12,
+     "start": 11,
+     "end": 13,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 13,
+     "start": 13,
+     "end": 14,
+     "function": true
+    }
+   ]
+  },
+  {
+   "id": "ja-37",
+   "language": "ja",
+   "tags": [
+    "ながら"
+   ],
+   "text": "先生の話を聞きながらメモを取った。",
+   "utf16Length": 17,
+   "units": [
+    {
+     "start": 0,
+     "end": 2,
+     "surface": "先生",
+     "function": false
+    },
+    {
+     "start": 2,
+     "end": 3,
+     "surface": "の",
+     "function": true
+    },
+    {
+     "start": 3,
+     "end": 4,
+     "surface": "話",
+     "function": false
+    },
+    {
+     "start": 4,
+     "end": 5,
+     "surface": "を",
+     "function": true
+    },
+    {
+     "start": 5,
+     "end": 10,
+     "surface": "聞きながら",
+     "function": false,
+     "uncertain": true,
+     "note": "D6: ながら joins the verb stem (it is a conjunctive particle in UniDic, so 聞き | ながら is the alternative)."
+    },
+    {
+     "start": 10,
+     "end": 12,
+     "surface": "メモ",
+     "function": false
+    },
+    {
+     "start": 12,
+     "end": 13,
+     "surface": "を",
+     "function": true
+    },
+    {
+     "start": 13,
+     "end": 16,
+     "surface": "取った",
+     "function": false
+    },
+    {
+     "start": 16,
+     "end": 17,
+     "surface": "。",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 2,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 1,
+     "start": 0,
+     "end": 2,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 2,
+     "end": 3,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": 3,
+     "end": 4,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": 4,
+     "end": 5,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": 5,
+     "end": 10,
+     "function": false,
+     "uncertain": true
+    },
+    {
+     "on": "text",
+     "at": 7,
+     "start": 5,
+     "end": 10,
+     "function": false,
+     "uncertain": true
+    },
+    {
+     "on": "text",
+     "at": 9,
+     "start": 5,
+     "end": 10,
+     "function": false,
+     "uncertain": true
+    },
+    {
+     "on": "text",
+     "at": 10,
+     "start": 10,
+     "end": 12,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 11,
+     "start": 10,
+     "end": 12,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 12,
+     "start": 12,
+     "end": 13,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 13,
+     "start": 13,
+     "end": 16,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 15,
+     "start": 13,
+     "end": 16,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 16,
+     "start": 16,
+     "end": 17,
+     "function": true
+    }
+   ]
+  },
+  {
+   "id": "ja-38",
+   "language": "ja",
+   "tags": [
+    "noun + copula で / です"
+   ],
+   "text": "彼は大学生で、私は高校生です。",
+   "utf16Length": 15,
+   "units": [
+    {
+     "start": 0,
+     "end": 1,
+     "surface": "彼",
+     "function": false
+    },
+    {
+     "start": 1,
+     "end": 2,
+     "surface": "は",
+     "function": true
+    },
+    {
+     "start": 2,
+     "end": 5,
+     "surface": "大学生",
+     "function": false
+    },
+    {
+     "start": 5,
+     "end": 6,
+     "surface": "で",
+     "function": true,
+     "uncertain": true,
+     "note": "D7: noun + で (copula, 'is ... and') as a lone particle-like word is a function word."
+    },
+    {
+     "start": 6,
+     "end": 7,
+     "surface": "、",
+     "function": true
+    },
+    {
+     "start": 7,
+     "end": 8,
+     "surface": "私",
+     "function": false
+    },
+    {
+     "start": 8,
+     "end": 9,
+     "surface": "は",
+     "function": true
+    },
+    {
+     "start": 9,
+     "end": 12,
+     "surface": "高校生",
+     "function": false
+    },
+    {
+     "start": 12,
+     "end": 14,
+     "surface": "です",
+     "function": true,
+     "uncertain": true,
+     "note": "D7: a lone copula after a noun (です, だ, でした) is a function word (SPEC 4 lists only particles and punctuation, so this widens it)."
+    },
+    {
+     "start": 14,
+     "end": 15,
+     "surface": "。",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 1,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 1,
+     "start": 1,
+     "end": 2,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 2,
+     "end": 5,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": 2,
+     "end": 5,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": 5,
+     "end": 6,
+     "function": true,
+     "uncertain": true
+    },
+    {
+     "on": "text",
+     "at": 6,
+     "start": 6,
+     "end": 7,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 7,
+     "start": 7,
+     "end": 8,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 8,
+     "start": 8,
+     "end": 9,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 9,
+     "start": 9,
+     "end": 12,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 11,
+     "start": 9,
+     "end": 12,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 12,
+     "start": 12,
+     "end": 14,
+     "function": true,
+     "uncertain": true
+    },
+    {
+     "on": "text",
+     "at": 13,
+     "start": 12,
+     "end": 14,
+     "function": true,
+     "uncertain": true
+    },
+    {
+     "on": "text",
+     "at": 14,
+     "start": 14,
+     "end": 15,
+     "function": true
+    }
+   ]
+  },
+  {
+   "id": "ja-39",
+   "language": "ja",
+   "tags": [
+    "date numeral + counter"
+   ],
+   "text": "彼女の誕生日は十月二日です。",
+   "utf16Length": 14,
+   "units": [
+    {
+     "start": 0,
+     "end": 2,
+     "surface": "彼女",
+     "function": false
+    },
+    {
+     "start": 2,
+     "end": 3,
+     "surface": "の",
+     "function": true
+    },
+    {
+     "start": 3,
+     "end": 6,
+     "surface": "誕生日",
+     "function": false
+    },
+    {
+     "start": 6,
+     "end": 7,
+     "surface": "は",
+     "function": true
+    },
+    {
+     "start": 7,
+     "end": 9,
+     "surface": "十月",
+     "function": false
+    },
+    {
+     "start": 9,
+     "end": 11,
+     "surface": "二日",
+     "function": false
+    },
+    {
+     "start": 11,
+     "end": 13,
+     "surface": "です",
+     "function": true,
+     "uncertain": true,
+     "note": "D7: a lone copula after a noun (です, だ, でした) is a function word (SPEC 4 lists only particles and punctuation, so this widens it)."
+    },
+    {
+     "start": 13,
+     "end": 14,
+     "surface": "。",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 2,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 1,
+     "start": 0,
+     "end": 2,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 2,
+     "end": 3,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": 3,
+     "end": 6,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": 3,
+     "end": 6,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 6,
+     "start": 6,
+     "end": 7,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 7,
+     "start": 7,
+     "end": 9,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 8,
+     "start": 7,
+     "end": 9,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 9,
+     "start": 9,
+     "end": 11,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 10,
+     "start": 9,
+     "end": 11,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 11,
+     "start": 11,
+     "end": 13,
+     "function": true,
+     "uncertain": true
+    },
+    {
+     "on": "text",
+     "at": 12,
+     "start": 11,
+     "end": 13,
+     "function": true,
+     "uncertain": true
+    },
+    {
+     "on": "text",
+     "at": 13,
+     "start": 13,
+     "end": 14,
+     "function": true
+    }
+   ]
+  },
+  {
+   "id": "ja-40",
+   "language": "ja",
+   "tags": [
+    "particle の よ ね",
+    "adjective + です"
+   ],
+   "text": "今日は昨日より暑いですね。",
+   "utf16Length": 13,
+   "units": [
+    {
+     "start": 0,
+     "end": 2,
+     "surface": "今日",
+     "function": false
+    },
+    {
+     "start": 2,
+     "end": 3,
+     "surface": "は",
+     "function": true
+    },
+    {
+     "start": 3,
+     "end": 5,
+     "surface": "昨日",
+     "function": false
+    },
+    {
+     "start": 5,
+     "end": 7,
+     "surface": "より",
+     "function": true
+    },
+    {
+     "start": 7,
+     "end": 11,
+     "surface": "暑いです",
+     "function": false
+    },
+    {
+     "start": 11,
+     "end": 12,
+     "surface": "ね",
+     "function": true
+    },
+    {
+     "start": 12,
+     "end": 13,
+     "surface": "。",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 2,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 1,
+     "start": 0,
+     "end": 2,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 2,
+     "end": 3,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": 3,
+     "end": 5,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": 3,
+     "end": 5,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": 5,
+     "end": 7,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 6,
+     "start": 5,
+     "end": 7,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 7,
+     "start": 7,
+     "end": 11,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 9,
+     "start": 7,
+     "end": 11,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 10,
+     "start": 7,
+     "end": 11,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 11,
+     "start": 11,
+     "end": 12,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 12,
+     "start": 12,
+     "end": 13,
+     "function": true
+    }
+   ]
+  },
+  {
+   "id": "en-01",
+   "language": "en",
+   "tags": [
+    "negative contraction",
+    "article",
+    "punctuation"
+   ],
+   "text": "The library doesn't open on Sundays.",
+   "utf16Length": 36,
+   "units": [
+    {
+     "start": 0,
+     "end": 3,
+     "surface": "The",
+     "function": true
+    },
+    {
+     "start": 4,
+     "end": 11,
+     "surface": "library",
+     "function": false
+    },
+    {
+     "start": 12,
+     "end": 19,
+     "surface": "doesn't",
+     "function": false
+    },
+    {
+     "start": 20,
+     "end": 24,
+     "surface": "open",
+     "function": false
+    },
+    {
+     "start": 25,
+     "end": 27,
+     "surface": "on",
+     "function": false
+    },
+    {
+     "start": 28,
+     "end": 35,
+     "surface": "Sundays",
+     "function": false
+    },
+    {
+     "start": 35,
+     "end": 36,
+     "surface": ".",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 3,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 0,
+     "end": 3,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": 4,
+     "end": 11,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 7,
+     "start": 4,
+     "end": 11,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 10,
+     "start": 4,
+     "end": 11,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 12,
+     "start": 12,
+     "end": 19,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 15,
+     "start": 12,
+     "end": 19,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 18,
+     "start": 12,
+     "end": 19,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 20,
+     "start": 20,
+     "end": 24,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 22,
+     "start": 20,
+     "end": 24,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 23,
+     "start": 20,
+     "end": 24,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 25,
+     "start": 25,
+     "end": 27,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 26,
+     "start": 25,
+     "end": 27,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 28,
+     "start": 28,
+     "end": 35,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 31,
+     "start": 28,
+     "end": 35,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 34,
+     "start": 28,
+     "end": 35,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 35,
+     "start": 35,
+     "end": 36,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": null,
+     "end": null,
+     "function": null
+    }
+   ]
+  },
+  {
+   "id": "en-02",
+   "language": "en",
+   "tags": [
+    "possessive 's",
+    "hyphenated",
+    "article"
+   ],
+   "text": "Tom's sister is a well-known writer.",
+   "utf16Length": 36,
+   "units": [
+    {
+     "start": 0,
+     "end": 5,
+     "surface": "Tom's",
+     "function": false
+    },
+    {
+     "start": 6,
+     "end": 12,
+     "surface": "sister",
+     "function": false
+    },
+    {
+     "start": 13,
+     "end": 15,
+     "surface": "is",
+     "function": false
+    },
+    {
+     "start": 16,
+     "end": 17,
+     "surface": "a",
+     "function": true
+    },
+    {
+     "start": 18,
+     "end": 28,
+     "surface": "well-known",
+     "function": false
+    },
+    {
+     "start": 29,
+     "end": 35,
+     "surface": "writer",
+     "function": false
+    },
+    {
+     "start": 35,
+     "end": 36,
+     "surface": ".",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 5,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 0,
+     "end": 5,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": 0,
+     "end": 5,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 6,
+     "start": 6,
+     "end": 12,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 9,
+     "start": 6,
+     "end": 12,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 11,
+     "start": 6,
+     "end": 12,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 13,
+     "start": 13,
+     "end": 15,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 14,
+     "start": 13,
+     "end": 15,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 16,
+     "start": 16,
+     "end": 17,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 18,
+     "start": 18,
+     "end": 28,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 23,
+     "start": 18,
+     "end": 28,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 27,
+     "start": 18,
+     "end": 28,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 29,
+     "start": 29,
+     "end": 35,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 32,
+     "start": 29,
+     "end": 35,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 34,
+     "start": 29,
+     "end": 35,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 35,
+     "start": 35,
+     "end": 36,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": null,
+     "end": null,
+     "function": null
+    }
+   ]
+  },
+  {
+   "id": "en-03",
+   "language": "en",
+   "tags": [
+    "contraction it's",
+    "decimal number"
+   ],
+   "text": "I can't believe it's 3.5 percent.",
+   "utf16Length": 33,
+   "units": [
+    {
+     "start": 0,
+     "end": 1,
+     "surface": "I",
+     "function": false
+    },
+    {
+     "start": 2,
+     "end": 7,
+     "surface": "can't",
+     "function": false
+    },
+    {
+     "start": 8,
+     "end": 15,
+     "surface": "believe",
+     "function": false
+    },
+    {
+     "start": 16,
+     "end": 20,
+     "surface": "it's",
+     "function": false
+    },
+    {
+     "start": 21,
+     "end": 24,
+     "surface": "3.5",
+     "function": false
+    },
+    {
+     "start": 25,
+     "end": 32,
+     "surface": "percent",
+     "function": false
+    },
+    {
+     "start": 32,
+     "end": 33,
+     "surface": ".",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 1,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 2,
+     "end": 7,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": 2,
+     "end": 7,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 6,
+     "start": 2,
+     "end": 7,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 8,
+     "start": 8,
+     "end": 15,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 11,
+     "start": 8,
+     "end": 15,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 14,
+     "start": 8,
+     "end": 15,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 16,
+     "start": 16,
+     "end": 20,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 18,
+     "start": 16,
+     "end": 20,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 19,
+     "start": 16,
+     "end": 20,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 21,
+     "start": 21,
+     "end": 24,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 23,
+     "start": 21,
+     "end": 24,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 25,
+     "start": 25,
+     "end": 32,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 28,
+     "start": 25,
+     "end": 32,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 31,
+     "start": 25,
+     "end": 32,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 32,
+     "start": 32,
+     "end": 33,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 1,
+     "start": null,
+     "end": null,
+     "function": null
+    }
+   ]
+  },
+  {
+   "id": "en-04",
+   "language": "en",
+   "tags": [
+    "hyphenated + possessive",
+    "article"
+   ],
+   "text": "She bought an apple for her mother-in-law's party.",
+   "utf16Length": 50,
+   "units": [
+    {
+     "start": 0,
+     "end": 3,
+     "surface": "She",
+     "function": false
+    },
+    {
+     "start": 4,
+     "end": 10,
+     "surface": "bought",
+     "function": false
+    },
+    {
+     "start": 11,
+     "end": 13,
+     "surface": "an",
+     "function": true
+    },
+    {
+     "start": 14,
+     "end": 19,
+     "surface": "apple",
+     "function": false
+    },
+    {
+     "start": 20,
+     "end": 23,
+     "surface": "for",
+     "function": false
+    },
+    {
+     "start": 24,
+     "end": 27,
+     "surface": "her",
+     "function": false
+    },
+    {
+     "start": 28,
+     "end": 43,
+     "surface": "mother-in-law's",
+     "function": false
+    },
+    {
+     "start": 44,
+     "end": 49,
+     "surface": "party",
+     "function": false
+    },
+    {
+     "start": 49,
+     "end": 50,
+     "surface": ".",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 3,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 0,
+     "end": 3,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": 4,
+     "end": 10,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 7,
+     "start": 4,
+     "end": 10,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 9,
+     "start": 4,
+     "end": 10,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 11,
+     "start": 11,
+     "end": 13,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 12,
+     "start": 11,
+     "end": 13,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 14,
+     "start": 14,
+     "end": 19,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 16,
+     "start": 14,
+     "end": 19,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 18,
+     "start": 14,
+     "end": 19,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 20,
+     "start": 20,
+     "end": 23,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 22,
+     "start": 20,
+     "end": 23,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 24,
+     "start": 24,
+     "end": 27,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 26,
+     "start": 24,
+     "end": 27,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 28,
+     "start": 28,
+     "end": 43,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 35,
+     "start": 28,
+     "end": 43,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 42,
+     "start": 28,
+     "end": 43,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 44,
+     "start": 44,
+     "end": 49,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 46,
+     "start": 44,
+     "end": 49,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 48,
+     "start": 44,
+     "end": 49,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 49,
+     "start": 49,
+     "end": 50,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": null,
+     "end": null,
+     "function": null
+    }
+   ]
+  },
+  {
+   "id": "en-05",
+   "language": "en",
+   "tags": [
+    "curly quotes and apostrophe"
+   ],
+   "text": "“Don’t worry,” he said.",
+   "utf16Length": 23,
+   "units": [
+    {
+     "start": 0,
+     "end": 1,
+     "surface": "“",
+     "function": true
+    },
+    {
+     "start": 1,
+     "end": 6,
+     "surface": "Don’t",
+     "function": false
+    },
+    {
+     "start": 7,
+     "end": 12,
+     "surface": "worry",
+     "function": false
+    },
+    {
+     "start": 12,
+     "end": 13,
+     "surface": ",",
+     "function": true
+    },
+    {
+     "start": 13,
+     "end": 14,
+     "surface": "”",
+     "function": true
+    },
+    {
+     "start": 15,
+     "end": 17,
+     "surface": "he",
+     "function": false
+    },
+    {
+     "start": 18,
+     "end": 22,
+     "surface": "said",
+     "function": false
+    },
+    {
+     "start": 22,
+     "end": 23,
+     "surface": ".",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 1,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 1,
+     "start": 1,
+     "end": 6,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": 1,
+     "end": 6,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": 1,
+     "end": 6,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 7,
+     "start": 7,
+     "end": 12,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 9,
+     "start": 7,
+     "end": 12,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 11,
+     "start": 7,
+     "end": 12,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 12,
+     "start": 12,
+     "end": 13,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 13,
+     "start": 13,
+     "end": 14,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 15,
+     "start": 15,
+     "end": 17,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 16,
+     "start": 15,
+     "end": 17,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 18,
+     "start": 18,
+     "end": 22,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 20,
+     "start": 18,
+     "end": 22,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 21,
+     "start": 18,
+     "end": 22,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 22,
+     "start": 22,
+     "end": 23,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 6,
+     "start": null,
+     "end": null,
+     "function": null
+    }
+   ]
+  },
+  {
+   "id": "en-06",
+   "language": "en",
+   "tags": [
+    "ordinal number",
+    "article"
+   ],
+   "text": "We met on the 2nd of May.",
+   "utf16Length": 25,
+   "units": [
+    {
+     "start": 0,
+     "end": 2,
+     "surface": "We",
+     "function": false
+    },
+    {
+     "start": 3,
+     "end": 6,
+     "surface": "met",
+     "function": false
+    },
+    {
+     "start": 7,
+     "end": 9,
+     "surface": "on",
+     "function": false
+    },
+    {
+     "start": 10,
+     "end": 13,
+     "surface": "the",
+     "function": true
+    },
+    {
+     "start": 14,
+     "end": 17,
+     "surface": "2nd",
+     "function": false
+    },
+    {
+     "start": 18,
+     "end": 20,
+     "surface": "of",
+     "function": false
+    },
+    {
+     "start": 21,
+     "end": 24,
+     "surface": "May",
+     "function": false
+    },
+    {
+     "start": 24,
+     "end": 25,
+     "surface": ".",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 2,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 1,
+     "start": 0,
+     "end": 2,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": 3,
+     "end": 6,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": 3,
+     "end": 6,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 7,
+     "start": 7,
+     "end": 9,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 8,
+     "start": 7,
+     "end": 9,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 10,
+     "start": 10,
+     "end": 13,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 12,
+     "start": 10,
+     "end": 13,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 14,
+     "start": 14,
+     "end": 17,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 16,
+     "start": 14,
+     "end": 17,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 18,
+     "start": 18,
+     "end": 20,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 19,
+     "start": 18,
+     "end": 20,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 21,
+     "start": 21,
+     "end": 24,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 23,
+     "start": 21,
+     "end": 24,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 24,
+     "start": 24,
+     "end": 25,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": null,
+     "end": null,
+     "function": null
+    }
+   ]
+  },
+  {
+   "id": "en-07",
+   "language": "en",
+   "tags": [
+    "thousands separator"
+   ],
+   "text": "It costs 1,000 yen.",
+   "utf16Length": 19,
+   "units": [
+    {
+     "start": 0,
+     "end": 2,
+     "surface": "It",
+     "function": false
+    },
+    {
+     "start": 3,
+     "end": 8,
+     "surface": "costs",
+     "function": false
+    },
+    {
+     "start": 9,
+     "end": 14,
+     "surface": "1,000",
+     "function": false
+    },
+    {
+     "start": 15,
+     "end": 18,
+     "surface": "yen",
+     "function": false
+    },
+    {
+     "start": 18,
+     "end": 19,
+     "surface": ".",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 2,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 1,
+     "start": 0,
+     "end": 2,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": 3,
+     "end": 8,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": 3,
+     "end": 8,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 7,
+     "start": 3,
+     "end": 8,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 9,
+     "start": 9,
+     "end": 14,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 11,
+     "start": 9,
+     "end": 14,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 13,
+     "start": 9,
+     "end": 14,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 15,
+     "start": 15,
+     "end": 18,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 17,
+     "start": 15,
+     "end": 18,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 18,
+     "start": 18,
+     "end": 19,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": null,
+     "end": null,
+     "function": null
+    }
+   ]
+  },
+  {
+   "id": "en-08",
+   "language": "en",
+   "tags": [
+    "hyphen with letters and digits"
+   ],
+   "text": "She sent an e-mail about COVID-19.",
+   "utf16Length": 34,
+   "units": [
+    {
+     "start": 0,
+     "end": 3,
+     "surface": "She",
+     "function": false
+    },
+    {
+     "start": 4,
+     "end": 8,
+     "surface": "sent",
+     "function": false
+    },
+    {
+     "start": 9,
+     "end": 11,
+     "surface": "an",
+     "function": true
+    },
+    {
+     "start": 12,
+     "end": 18,
+     "surface": "e-mail",
+     "function": false
+    },
+    {
+     "start": 19,
+     "end": 24,
+     "surface": "about",
+     "function": false
+    },
+    {
+     "start": 25,
+     "end": 33,
+     "surface": "COVID-19",
+     "function": false
+    },
+    {
+     "start": 33,
+     "end": 34,
+     "surface": ".",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 3,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 0,
+     "end": 3,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": 4,
+     "end": 8,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 6,
+     "start": 4,
+     "end": 8,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 7,
+     "start": 4,
+     "end": 8,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 9,
+     "start": 9,
+     "end": 11,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 10,
+     "start": 9,
+     "end": 11,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 12,
+     "start": 12,
+     "end": 18,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 15,
+     "start": 12,
+     "end": 18,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 17,
+     "start": 12,
+     "end": 18,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 19,
+     "start": 19,
+     "end": 24,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 21,
+     "start": 19,
+     "end": 24,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 23,
+     "start": 19,
+     "end": 24,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 25,
+     "start": 25,
+     "end": 33,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 29,
+     "start": 25,
+     "end": 33,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 32,
+     "start": 25,
+     "end": 33,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 33,
+     "start": 33,
+     "end": 34,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": null,
+     "end": null,
+     "function": null
+    }
+   ]
+  },
+  {
+   "id": "en-09",
+   "language": "en",
+   "tags": [
+    "emoji (UTF-16 surrogates)",
+    "exclamation"
+   ],
+   "text": "Good job 👍 everyone!",
+   "utf16Length": 21,
+   "units": [
+    {
+     "start": 0,
+     "end": 4,
+     "surface": "Good",
+     "function": false
+    },
+    {
+     "start": 5,
+     "end": 8,
+     "surface": "job",
+     "function": false
+    },
+    {
+     "start": 9,
+     "end": 11,
+     "surface": "👍",
+     "function": true,
+     "uncertain": true,
+     "note": "D8: a symbol or emoji is a function word, like punctuation."
+    },
+    {
+     "start": 12,
+     "end": 20,
+     "surface": "everyone",
+     "function": false
+    },
+    {
+     "start": 20,
+     "end": 21,
+     "surface": "!",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 4,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 0,
+     "end": 4,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": 0,
+     "end": 4,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": 5,
+     "end": 8,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 7,
+     "start": 5,
+     "end": 8,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 9,
+     "start": 9,
+     "end": 11,
+     "function": true,
+     "uncertain": true
+    },
+    {
+     "on": "text",
+     "at": 12,
+     "start": 12,
+     "end": 20,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 16,
+     "start": 12,
+     "end": 20,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 19,
+     "start": 12,
+     "end": 20,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 20,
+     "start": 20,
+     "end": 21,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": null,
+     "end": null,
+     "function": null
+    }
+   ]
+  },
+  {
+   "id": "en-10",
+   "language": "en",
+   "tags": [
+    "abbreviation with period",
+    "possessive"
+   ],
+   "text": "Mr. Smith's dog barks.",
+   "utf16Length": 22,
+   "units": [
+    {
+     "start": 0,
+     "end": 3,
+     "surface": "Mr.",
+     "function": false,
+     "uncertain": true,
+     "note": "D9: an abbreviation keeps its period inside the unit."
+    },
+    {
+     "start": 4,
+     "end": 11,
+     "surface": "Smith's",
+     "function": false
+    },
+    {
+     "start": 12,
+     "end": 15,
+     "surface": "dog",
+     "function": false
+    },
+    {
+     "start": 16,
+     "end": 21,
+     "surface": "barks",
+     "function": false
+    },
+    {
+     "start": 21,
+     "end": 22,
+     "surface": ".",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 3,
+     "function": false,
+     "uncertain": true
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 0,
+     "end": 3,
+     "function": false,
+     "uncertain": true
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": 4,
+     "end": 11,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 7,
+     "start": 4,
+     "end": 11,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 10,
+     "start": 4,
+     "end": 11,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 12,
+     "start": 12,
+     "end": 15,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 14,
+     "start": 12,
+     "end": 15,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 16,
+     "start": 16,
+     "end": 21,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 18,
+     "start": 16,
+     "end": 21,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 20,
+     "start": 16,
+     "end": 21,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 21,
+     "start": 21,
+     "end": 22,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": null,
+     "end": null,
+     "function": null
+    }
+   ]
+  },
+  {
+   "id": "zh-01",
+   "language": "zh",
+   "tags": [
+    "dictionary compound 北京大学"
+   ],
+   "text": "我们明天去北京大学。",
+   "utf16Length": 10,
+   "units": [
+    {
+     "start": 0,
+     "end": 2,
+     "surface": "我们",
+     "function": false
+    },
+    {
+     "start": 2,
+     "end": 4,
+     "surface": "明天",
+     "function": false
+    },
+    {
+     "start": 4,
+     "end": 5,
+     "surface": "去",
+     "function": false
+    },
+    {
+     "start": 5,
+     "end": 9,
+     "surface": "北京大学",
+     "function": false,
+     "uncertain": true,
+     "note": "D10: Chinese units follow the longest dictionary match; assumes 北京大学 is a headword."
+    },
+    {
+     "start": 9,
+     "end": 10,
+     "surface": "。",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 2,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 1,
+     "start": 0,
+     "end": 2,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 2,
+     "end": 4,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": 2,
+     "end": 4,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": 4,
+     "end": 5,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": 5,
+     "end": 9,
+     "function": false,
+     "uncertain": true
+    },
+    {
+     "on": "text",
+     "at": 7,
+     "start": 5,
+     "end": 9,
+     "function": false,
+     "uncertain": true
+    },
+    {
+     "on": "text",
+     "at": 8,
+     "start": 5,
+     "end": 9,
+     "function": false,
+     "uncertain": true
+    },
+    {
+     "on": "text",
+     "at": 9,
+     "start": 9,
+     "end": 10,
+     "function": true
+    }
+   ]
+  },
+  {
+   "id": "zh-02",
+   "language": "zh",
+   "tags": [
+    "plain words"
+   ],
+   "text": "他喜欢看电影。",
+   "utf16Length": 7,
+   "units": [
+    {
+     "start": 0,
+     "end": 1,
+     "surface": "他",
+     "function": false
+    },
+    {
+     "start": 1,
+     "end": 3,
+     "surface": "喜欢",
+     "function": false
+    },
+    {
+     "start": 3,
+     "end": 4,
+     "surface": "看",
+     "function": false
+    },
+    {
+     "start": 4,
+     "end": 6,
+     "surface": "电影",
+     "function": false
+    },
+    {
+     "start": 6,
+     "end": 7,
+     "surface": "。",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 1,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 1,
+     "start": 1,
+     "end": 3,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 1,
+     "end": 3,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": 3,
+     "end": 4,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": 4,
+     "end": 6,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": 4,
+     "end": 6,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 6,
+     "start": 6,
+     "end": 7,
+     "function": true
+    }
+   ]
+  },
+  {
+   "id": "zh-03",
+   "language": "zh",
+   "tags": [
+    "dictionary words",
+    "很多"
+   ],
+   "text": "图书馆里有很多书。",
+   "utf16Length": 9,
+   "units": [
+    {
+     "start": 0,
+     "end": 3,
+     "surface": "图书馆",
+     "function": false
+    },
+    {
+     "start": 3,
+     "end": 4,
+     "surface": "里",
+     "function": false
+    },
+    {
+     "start": 4,
+     "end": 5,
+     "surface": "有",
+     "function": false
+    },
+    {
+     "start": 5,
+     "end": 7,
+     "surface": "很多",
+     "function": false,
+     "uncertain": true,
+     "note": "D10: assumes 很多 is a dictionary word (otherwise 很 | 多)."
+    },
+    {
+     "start": 7,
+     "end": 8,
+     "surface": "书",
+     "function": false
+    },
+    {
+     "start": 8,
+     "end": 9,
+     "surface": "。",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 3,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 0,
+     "end": 3,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": 3,
+     "end": 4,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": 4,
+     "end": 5,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": 5,
+     "end": 7,
+     "function": false,
+     "uncertain": true
+    },
+    {
+     "on": "text",
+     "at": 6,
+     "start": 5,
+     "end": 7,
+     "function": false,
+     "uncertain": true
+    },
+    {
+     "on": "text",
+     "at": 7,
+     "start": 7,
+     "end": 8,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 8,
+     "start": 8,
+     "end": 9,
+     "function": true
+    }
+   ]
+  },
+  {
+   "id": "zh-04",
+   "language": "zh",
+   "tags": [
+    "conjunction pair",
+    "negation"
+   ],
+   "text": "因为下雨，所以我没去。",
+   "utf16Length": 11,
+   "units": [
+    {
+     "start": 0,
+     "end": 2,
+     "surface": "因为",
+     "function": false
+    },
+    {
+     "start": 2,
+     "end": 4,
+     "surface": "下雨",
+     "function": false,
+     "uncertain": true,
+     "note": "D10: assumes 下雨 is a dictionary word (otherwise 下 | 雨)."
+    },
+    {
+     "start": 4,
+     "end": 5,
+     "surface": "，",
+     "function": true
+    },
+    {
+     "start": 5,
+     "end": 7,
+     "surface": "所以",
+     "function": false
+    },
+    {
+     "start": 7,
+     "end": 8,
+     "surface": "我",
+     "function": false
+    },
+    {
+     "start": 8,
+     "end": 9,
+     "surface": "没",
+     "function": false
+    },
+    {
+     "start": 9,
+     "end": 10,
+     "surface": "去",
+     "function": false
+    },
+    {
+     "start": 10,
+     "end": 11,
+     "surface": "。",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 2,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 1,
+     "start": 0,
+     "end": 2,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 2,
+     "end": 4,
+     "function": false,
+     "uncertain": true
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": 2,
+     "end": 4,
+     "function": false,
+     "uncertain": true
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": 4,
+     "end": 5,
+     "function": true
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": 5,
+     "end": 7,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 6,
+     "start": 5,
+     "end": 7,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 7,
+     "start": 7,
+     "end": 8,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 8,
+     "start": 8,
+     "end": 9,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 9,
+     "start": 9,
+     "end": 10,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 10,
+     "start": 10,
+     "end": 11,
+     "function": true
+    }
+   ]
+  },
+  {
+   "id": "zh-05",
+   "language": "zh",
+   "tags": [
+    "structural 的"
+   ],
+   "text": "这是我的朋友。",
+   "utf16Length": 7,
+   "units": [
+    {
+     "start": 0,
+     "end": 1,
+     "surface": "这",
+     "function": false
+    },
+    {
+     "start": 1,
+     "end": 2,
+     "surface": "是",
+     "function": false
+    },
+    {
+     "start": 2,
+     "end": 3,
+     "surface": "我",
+     "function": false
+    },
+    {
+     "start": 3,
+     "end": 4,
+     "surface": "的",
+     "function": true,
+     "uncertain": true,
+     "note": "D11: Chinese structural particles 的 地 得 了 吗 呢 吧 are function words (SPEC 4 names none for Chinese)."
+    },
+    {
+     "start": 4,
+     "end": 6,
+     "surface": "朋友",
+     "function": false
+    },
+    {
+     "start": 6,
+     "end": 7,
+     "surface": "。",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 1,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 1,
+     "start": 1,
+     "end": 2,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 2,
+     "end": 3,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": 3,
+     "end": 4,
+     "function": true,
+     "uncertain": true
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": 4,
+     "end": 6,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": 4,
+     "end": 6,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 6,
+     "start": 6,
+     "end": 7,
+     "function": true
+    }
+   ]
+  },
+  {
+   "id": "zh-06",
+   "language": "zh",
+   "tags": [
+    "verb-object word",
+    "particles 了 吗"
+   ],
+   "text": "你吃饭了吗？",
+   "utf16Length": 6,
+   "units": [
+    {
+     "start": 0,
+     "end": 1,
+     "surface": "你",
+     "function": false
+    },
+    {
+     "start": 1,
+     "end": 3,
+     "surface": "吃饭",
+     "function": false,
+     "uncertain": true,
+     "note": "D10: assumes 吃饭 is a dictionary word."
+    },
+    {
+     "start": 3,
+     "end": 4,
+     "surface": "了",
+     "function": true,
+     "uncertain": true,
+     "note": "D11: Chinese structural particles are function words."
+    },
+    {
+     "start": 4,
+     "end": 5,
+     "surface": "吗",
+     "function": true,
+     "uncertain": true,
+     "note": "D11: Chinese structural particles are function words."
+    },
+    {
+     "start": 5,
+     "end": 6,
+     "surface": "？",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 1,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 1,
+     "start": 1,
+     "end": 3,
+     "function": false,
+     "uncertain": true
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 1,
+     "end": 3,
+     "function": false,
+     "uncertain": true
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": 3,
+     "end": 4,
+     "function": true,
+     "uncertain": true
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": 4,
+     "end": 5,
+     "function": true,
+     "uncertain": true
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": 5,
+     "end": 6,
+     "function": true
+    }
+   ]
+  },
+  {
+   "id": "zh-07",
+   "language": "zh",
+   "tags": [
+    "long dictionary word",
+    "structural 得"
+   ],
+   "text": "人工智能发展得很快。",
+   "utf16Length": 10,
+   "units": [
+    {
+     "start": 0,
+     "end": 4,
+     "surface": "人工智能",
+     "function": false,
+     "uncertain": true,
+     "note": "D10: assumes 人工智能 is a dictionary word."
+    },
+    {
+     "start": 4,
+     "end": 6,
+     "surface": "发展",
+     "function": false
+    },
+    {
+     "start": 6,
+     "end": 7,
+     "surface": "得",
+     "function": true,
+     "uncertain": true,
+     "note": "D11: Chinese structural particles are function words."
+    },
+    {
+     "start": 7,
+     "end": 8,
+     "surface": "很",
+     "function": false
+    },
+    {
+     "start": 8,
+     "end": 9,
+     "surface": "快",
+     "function": false
+    },
+    {
+     "start": 9,
+     "end": 10,
+     "surface": "。",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 4,
+     "function": false,
+     "uncertain": true
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 0,
+     "end": 4,
+     "function": false,
+     "uncertain": true
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": 0,
+     "end": 4,
+     "function": false,
+     "uncertain": true
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": 4,
+     "end": 6,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": 4,
+     "end": 6,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 6,
+     "start": 6,
+     "end": 7,
+     "function": true,
+     "uncertain": true
+    },
+    {
+     "on": "text",
+     "at": 7,
+     "start": 7,
+     "end": 8,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 8,
+     "start": 8,
+     "end": 9,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 9,
+     "start": 9,
+     "end": 10,
+     "function": true
+    }
+   ]
+  },
+  {
+   "id": "zh-08",
+   "language": "zh",
+   "tags": [
+    "把 construction"
+   ],
+   "text": "请把窗户打开。",
+   "utf16Length": 7,
+   "units": [
+    {
+     "start": 0,
+     "end": 1,
+     "surface": "请",
+     "function": false
+    },
+    {
+     "start": 1,
+     "end": 2,
+     "surface": "把",
+     "function": false
+    },
+    {
+     "start": 2,
+     "end": 4,
+     "surface": "窗户",
+     "function": false
+    },
+    {
+     "start": 4,
+     "end": 6,
+     "surface": "打开",
+     "function": false,
+     "uncertain": true,
+     "note": "D10: assumes 打开 is a dictionary word."
+    },
+    {
+     "start": 6,
+     "end": 7,
+     "surface": "。",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 1,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 1,
+     "start": 1,
+     "end": 2,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 2,
+     "end": 4,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": 2,
+     "end": 4,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": 4,
+     "end": 6,
+     "function": false,
+     "uncertain": true
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": 4,
+     "end": 6,
+     "function": false,
+     "uncertain": true
+    },
+    {
+     "on": "text",
+     "at": 6,
+     "start": 6,
+     "end": 7,
+     "function": true
+    }
+   ]
+  },
+  {
+   "id": "zh-09",
+   "language": "zh",
+   "tags": [
+    "locative",
+    "plain words"
+   ],
+   "text": "我在手机上看新闻。",
+   "utf16Length": 9,
+   "units": [
+    {
+     "start": 0,
+     "end": 1,
+     "surface": "我",
+     "function": false
+    },
+    {
+     "start": 1,
+     "end": 2,
+     "surface": "在",
+     "function": false
+    },
+    {
+     "start": 2,
+     "end": 4,
+     "surface": "手机",
+     "function": false
+    },
+    {
+     "start": 4,
+     "end": 5,
+     "surface": "上",
+     "function": false
+    },
+    {
+     "start": 5,
+     "end": 6,
+     "surface": "看",
+     "function": false
+    },
+    {
+     "start": 6,
+     "end": 8,
+     "surface": "新闻",
+     "function": false
+    },
+    {
+     "start": 8,
+     "end": 9,
+     "surface": "。",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 1,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 1,
+     "start": 1,
+     "end": 2,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 2,
+     "end": 4,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": 2,
+     "end": 4,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": 4,
+     "end": 5,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": 5,
+     "end": 6,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 6,
+     "start": 6,
+     "end": 8,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 7,
+     "start": 6,
+     "end": 8,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 8,
+     "start": 8,
+     "end": 9,
+     "function": true
+    }
+   ]
+  },
+  {
+   "id": "zh-10",
+   "language": "zh",
+   "tags": [
+    "demonstrative + measure"
+   ],
+   "text": "这个周末天气很好。",
+   "utf16Length": 9,
+   "units": [
+    {
+     "start": 0,
+     "end": 2,
+     "surface": "这个",
+     "function": false,
+     "uncertain": true,
+     "note": "D10: assumes 这个 is a dictionary word (otherwise 这 | 个)."
+    },
+    {
+     "start": 2,
+     "end": 4,
+     "surface": "周末",
+     "function": false
+    },
+    {
+     "start": 4,
+     "end": 6,
+     "surface": "天气",
+     "function": false
+    },
+    {
+     "start": 6,
+     "end": 7,
+     "surface": "很",
+     "function": false
+    },
+    {
+     "start": 7,
+     "end": 8,
+     "surface": "好",
+     "function": false
+    },
+    {
+     "start": 8,
+     "end": 9,
+     "surface": "。",
+     "function": true
+    }
+   ],
+   "taps": [
+    {
+     "on": "text",
+     "at": 0,
+     "start": 0,
+     "end": 2,
+     "function": false,
+     "uncertain": true
+    },
+    {
+     "on": "text",
+     "at": 1,
+     "start": 0,
+     "end": 2,
+     "function": false,
+     "uncertain": true
+    },
+    {
+     "on": "text",
+     "at": 2,
+     "start": 2,
+     "end": 4,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 3,
+     "start": 2,
+     "end": 4,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 4,
+     "start": 4,
+     "end": 6,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 5,
+     "start": 4,
+     "end": 6,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 6,
+     "start": 6,
+     "end": 7,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 7,
+     "start": 7,
+     "end": 8,
+     "function": false
+    },
+    {
+     "on": "text",
+     "at": 8,
+     "start": 8,
+     "end": 9,
+     "function": true
+    }
+   ]
+  }
+ ]
+}

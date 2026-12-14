@@ -45,6 +45,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import com.jerreader.shared.ui.ExactSystemLineHeight
+import com.jerreader.shared.ui.FormCardRadius
 import com.jerreader.shared.ui.withSystemLineHeights
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -76,7 +77,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
@@ -117,6 +117,8 @@ import com.jerreader.shared.ui.JerreaderRowSeparator
 import com.jerreader.shared.ui.JerreaderUpDownChevron
 import com.jerreader.shared.ui.JerreaderNavigationBar
 import com.jerreader.shared.ui.jerreaderCanvasBackground
+import com.jerreader.shared.ui.GlassRole
+import com.jerreader.shared.ui.glassSurface
 import com.jerreader.shared.ui.jerreaderPalette
 import com.jerreader.shared.ui.settingsHeaderStyle
 import java.util.Locale
@@ -146,9 +148,12 @@ internal fun aiWarning(): Color = if (aiIsDark()) Color(0xFFFF9F0A) else Color(0
 @Composable
 internal fun aiRed(): Color = if (aiIsDark()) Color(0xFFFF453A) else Color(0xFFFF3B30)
 
-/** The inset-grouped margin: 20 on wide phones, 16 on narrow ones. */
+/**
+ * The inset-grouped margin: iOS keeps 20 on every phone (2.10.0 A2 F4: the 16 this gave on a window under 400
+ * dp left the cards 8 wider than iOS on the settings home, 大模型, a provider and 添加供应商).
+ */
 @Composable
-internal fun aiPageMargin(): Dp = if (LocalConfiguration.current.screenWidthDp >= 400) 20.dp else 16.dp
+internal fun aiPageMargin(): Dp = 20.dp
 
 /**
  * Tile colours of the settings rows, iOS `SettingsTint`: as in the system
@@ -182,11 +187,18 @@ internal object SettingsTint {
 }
 
 /** The least height of a row; lists whose rows carry a provider mark are taller. */
-internal val LocalAIRowHeight = compositionLocalOf { 52.dp }
+internal val LocalAIRowHeight = compositionLocalOf { 52.3.dp }
 
 internal object AIListMetrics {
-    val rowHeight = 52.dp
-    val iconRowHeight = 60.dp
+    val rowHeight = 52.3.dp
+    /** A provider row (34-point mark, two lines): 66 on iOS. */
+    val iconRowHeight = 66.dp
+    /** A two-line text row (title and a caption: the usage rows): 67.8 on iOS 26. */
+    val twoLineRowHeight = 67.8.dp
+    /** A model row (id and its description, in the 换模型 sheet and a provider's model list): 72 on iOS 26. */
+    val modelRowHeight = 72.dp
+    /** 添加供应商 on iOS 26: 67.8 from row to row (A2 measurement); the main list keeps [iconRowHeight]. */
+    val addProviderRowHeight = 67.8.dp
     /** Where the line under a row with a 34-point mark starts. */
     val iconDivider = 67.dp
     /** Above the first group under the navigation bar. */
@@ -367,7 +379,8 @@ internal fun AISection(
             )
         }
         if (rows.isNotEmpty()) {
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(aiGroupedColor())) {
+            // The system inset-grouped card of iOS 26, the same corner as SettingsGroup (FormCardRadius), not the old 10.
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(FormCardRadius)).background(aiGroupedColor())) {
                 rows.forEachIndexed { index, slot ->
                     key(slot.key ?: index) {
                         slot.content()
@@ -404,13 +417,15 @@ internal fun AIRow(
     enabled: Boolean = true,
     padding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 4.75.dp),
     spacing: Dp = 8.dp,
+    /** The row's least height; the list's own when null. */
+    minHeight: Dp? = null,
     content: @Composable RowScope.() -> Unit
 ) {
     Row(
         modifier = modifier
             .fillMaxWidth()
             .then(if (onClick != null) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick) else Modifier)
-            .heightIn(min = LocalAIRowHeight.current)
+            .heightIn(min = minHeight ?: LocalAIRowHeight.current)
             .padding(padding),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(spacing),
@@ -658,7 +673,7 @@ internal fun AICheckRow(id: String, detail: String?, checked: Boolean, enabled: 
         Modifier
             .fillMaxWidth()
             .toggleable(value = checked, enabled = enabled, role = Role.Checkbox, onValueChange = { onToggle() })
-            .heightIn(min = LocalAIRowHeight.current)
+            .heightIn(min = if (detail.isNullOrEmpty()) LocalAIRowHeight.current else AIListMetrics.modelRowHeight)
             .padding(horizontal = 20.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -958,23 +973,27 @@ internal fun AISheetBar(
         )
         Box(Modifier.align(Alignment.CenterStart)) {
             when {
-                back != null -> Row(
+                // iOS 26: a 44 round glass button with the chevron alone (the parent's name is not drawn).
+                back != null -> Box(
                     Modifier
-                        .clickable(role = Role.Button, onClick = back.onClick)
-                        .heightIn(min = 44.dp)
-                        .padding(end = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        .size(44.dp)
+                        .glassSurface(CircleShape, GlassRole.Pill, jerreaderPalette.paper)
+                        .clip(CircleShape)
+                        .semantics { contentDescription = "返回" }
+                        .clickable(role = Role.Button, onClick = back.onClick),
+                    contentAlignment = Alignment.Center
                 ) {
-                    JerreaderGlyph(JerreaderIcon.CHEVRON_LEFT, MaterialTheme.colorScheme.primary, Modifier.size(22.dp))
-                    Text(back.title, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary, maxLines = 1)
+                    JerreaderGlyph(JerreaderIcon.CHEVRON_LEFT, MaterialTheme.colorScheme.onBackground, Modifier.size(22.dp))
                 }
                 leading != null -> AIBarButton(leading)
             }
         }
         Box(Modifier.align(Alignment.CenterEnd)) {
             when {
-                trailingContent != null -> trailingContent()
+                // iOS 26 sheet bars: the ？ is a round glass button, a text action a glass capsule.
+                trailingContent != null -> Box(
+                    Modifier.glassSurface(CircleShape, GlassRole.Pill, jerreaderPalette.paper).clip(CircleShape)
+                ) { trailingContent() }
                 trailing != null -> AIBarButton(trailing)
             }
         }
@@ -985,9 +1004,11 @@ internal fun AISheetBar(
 private fun AIBarButton(action: AIBarAction) {
     Box(
         Modifier
+            .glassSurface(CircleShape, GlassRole.Pill, jerreaderPalette.paper)
+            .clip(CircleShape)
             .clickable(enabled = action.enabled, role = Role.Button, onClick = action.onClick)
             .heightIn(min = 44.dp)
-            .padding(horizontal = 8.dp),
+            .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -1188,7 +1209,7 @@ internal fun AIFetchedModelPicker(
             }
             if (shown.isEmpty()) {
                 item(key = "empty") {
-                    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(grouped)) {
+                    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(FormCardRadius)).background(grouped)) {
                         Text(
                             if (all.isEmpty()) "服务没有返回可用模型，可以手动填写模型 ID。" else "没有匹配的模型。",
                             modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
@@ -1202,10 +1223,10 @@ internal fun AIFetchedModelPicker(
                 val first = index == 0
                 val last = index == shown.lastIndex
                 val shape = RoundedCornerShape(
-                    topStart = if (first) 10.dp else 0.dp,
-                    topEnd = if (first) 10.dp else 0.dp,
-                    bottomStart = if (last) 10.dp else 0.dp,
-                    bottomEnd = if (last) 10.dp else 0.dp
+                    topStart = if (first) FormCardRadius else 0.dp,
+                    topEnd = if (first) FormCardRadius else 0.dp,
+                    bottomStart = if (last) FormCardRadius else 0.dp,
+                    bottomEnd = if (last) FormCardRadius else 0.dp
                 )
                 val isKept = id in kept
                 Column(Modifier.fillMaxWidth().clip(shape).background(grouped)) {

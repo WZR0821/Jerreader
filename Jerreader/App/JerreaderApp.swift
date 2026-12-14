@@ -10,22 +10,50 @@ struct JerreaderApp: App {
         do {
 #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("--jerreader-learning-ui-fixture") {
-                let schema = Schema(versionedSchema: JerreaderSchemaV3.self)
+                // 2.10.0 (R3): every fixture launch starts without the demo flag, so 看演示 is offered again.
+                UserDefaults.standard.removeObject(forKey: DemoLearningData.flagKey)
+                let schema = Schema(versionedSchema: JerreaderSchemaV5.self)
                 let container = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
                 if !ProcessInfo.processInfo.arguments.contains("--jerreader-learning-ui-empty") {
                     try LearningUIFixture.seed(container.mainContext)
                 }
+                if ProcessInfo.processInfo.arguments.contains("--jerreader-cache-practice") {
+                    for (key, text, result, version) in [("t", "雨がやんだ。", "雨停了。", "1"), ("e", "空", "讲解", "1|explain|test")] {
+                        container.mainContext.insert(TranslationCacheRecord(cacheKey: key, sourceText: text, translatedText: result,
+                            sourceLanguage: .japanese, targetLanguage: .simplifiedChinese, providerIdentifier: "offline", providerVersion: version))
+                    }
+                    if ProcessInfo.processInfo.arguments.contains("--jerreader-cache-paging") {
+                        for i in 1...5 {
+                            let row = TranslationCacheRecord(cacheKey: "page\(i)", sourceText: "雨がやんだ。\(i)", translatedText: "雨停了。\(i)",
+                                sourceLanguage: .japanese, targetLanguage: .simplifiedChinese, providerIdentifier: "offline", providerVersion: "1")
+                            row.lastAccessedAt = Date().addingTimeInterval(-Double(i)*60)
+                            container.mainContext.insert(row)
+                        }
+                    }
+                    try container.mainContext.save()
+                }
                 modelContainer = container
                 storeErrorDescription = nil
+                // 2.9.0: the usage page of a UI test reads what a scripted request counted.
+                if AIUsageUIFixture.isRequested {
+                    AIUsageRecorder.shared.install(container)
+                    AIUsageUIFixture.run()
+                }
                 return
             }
 #endif
             let container = try ModelContainer(
-                for: Schema(versionedSchema: JerreaderSchemaV3.self),
+                for: Schema(versionedSchema: JerreaderSchemaV5.self),
                 migrationPlan: JerreaderMigrationPlan.self
             )
             modelContainer = container
             storeErrorDescription = nil
+            // 2.9.0: the AI requests are counted into this store.
+            AIUsageRecorder.shared.install(container)
+            // 2.10.0 (R3 batch 2): the learning tasks' queue, the caps, the FSRS states and the reminders.
+            Task { @MainActor in
+                LearningServices.shared.install(container)
+            }
             // 2.7.0: the one-time fill of encounters from old words' sentences,
             // after launch and in slices.
             Task { @MainActor in
@@ -47,19 +75,32 @@ struct JerreaderApp: App {
 
     var body: some Scene {
         WindowGroup {
-            if let modelContainer {
-                ContentView()
-                    .modelContainer(modelContainer)
-                    .dynamicTypeSize(...DynamicTypeSize.xLarge)
 #if DEBUG
-                    .modifier(LearningFixtureColorScheme(scheme: learningFixtureColorScheme))
-#endif
+            if let page = IconGalleryList.requestedPage {
+                IconGalleryView(page: page)
             } else {
-                DataStoreRecoveryView(
-                    detail: storeErrorDescription ?? "未知错误"
-                )
-                .dynamicTypeSize(...DynamicTypeSize.xLarge)
+                mainContent
             }
+#else
+            mainContent
+#endif
+        }
+    }
+
+    @ViewBuilder
+    private var mainContent: some View {
+        if let modelContainer {
+            ContentView()
+                .modelContainer(modelContainer)
+                .dynamicTypeSize(...DynamicTypeSize.xLarge)
+#if DEBUG
+                .modifier(LearningFixtureColorScheme(scheme: learningFixtureColorScheme))
+#endif
+        } else {
+            DataStoreRecoveryView(
+                detail: storeErrorDescription ?? "未知错误"
+            )
+            .dynamicTypeSize(...DynamicTypeSize.xLarge)
         }
     }
 }

@@ -687,21 +687,6 @@ extension View {
         }
     }
 
-    /// From iOS 26 the tab bar shrinks while a page scrolls down, as in the
-    /// system apps. Pages that fit one screen never scroll, so they keep it whole.
-    @ViewBuilder
-    func jerreaderTabBarMinimizesOnScroll() -> some View {
-        #if compiler(>=6.2)
-        if #available(iOS 26.0, *), JerreaderGlass.isActive {
-            tabBarMinimizeBehavior(.onScrollDown)
-        } else {
-            self
-        }
-        #else
-        self
-        #endif
-    }
-
     /// The background of a sheet that opens at half height: the canvas before
     /// iOS 26. From iOS 26 a half-height sheet is glass, which turns opaque by
     /// itself as the sheet is pulled to full height; a canvas would cover it.
@@ -741,6 +726,28 @@ extension View {
         jerreaderGlass(in: shape, interactive: interactive) { $0 }
     }
 
+    /// A reader bar capsule (2.10.0), from iOS 26: interactive glass (it
+    /// answers a press), a very light wash of the page colour and a 0.5pt
+    /// hairline, so the bar can be seen on white and sepia paper, where plain
+    /// glass over the page is nearly invisible. Nothing before iOS 26.
+    @ViewBuilder
+    func jerreaderReaderBarGlass<S: InsettableShape>(in shape: S, page: Color) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *), JerreaderGlass.isActive {
+            glassEffect(.regular.tint(page.opacity(0.10)).interactive(), in: shape)
+                .overlay {
+                    shape
+                        .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.5)
+                        .allowsHitTesting(false)
+                }
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
+
     /// Draws the glass shapes inside as one group from iOS 26, as Apple asks
     /// for neighbouring glass: they render together and blend where they come
     /// within `spacing` of each other.
@@ -770,5 +777,247 @@ extension View {
         #else
         background(fallback, in: Capsule())
         #endif
+    }
+}
+
+// MARK: - Liquid Glass everywhere (2.9.0, docs/SPEC_2.9.0.md section 6.1)
+
+// The user asked for glass throughout ("都做玻璃效果，跟随系统强度"). The
+// system's own glass (the `.regular` variant only, never `.clear`) follows the
+// Liquid Glass slider and the "Reduce Transparency" and "Increase Contrast"
+// settings by itself. What the app draws around it (the page-colour fade
+// behind the reader's bars, the paper that stands in for glass, the tint that
+// keeps text readable on a card, the outline) reads those two settings and
+// turns opaque, with a clear edge, when they are on.
+
+extension JerreaderGlass {
+    /// How much of the card's paper colour lies under its text on glass, so
+    /// the page behind it does not run through the words. At most 35%.
+    /// DEBUG builds read `--jerreader-glass-card-tint=<0...0.35>` so the two
+    /// can be compared on screenshots.
+    static var cardReadability: Double {
+#if DEBUG
+        let prefix = "--jerreader-glass-card-tint="
+        if let argument = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix(prefix) }),
+           let value = Double(argument.dropFirst(prefix.count)) {
+            return min(max(value, 0), 0.35)
+        }
+#endif
+        return 0.25
+    }
+}
+
+/// The page colour fading out under a reader bar that floats over the text
+/// (both layouts since 2.10.0), so the book's title and the page's first line
+/// do not run into each other behind the glass. It covers the bar and the safe
+/// area behind it, then fades over `tail` more points onto the page. With
+/// Reduce Transparency or Increase Contrast it is opaque under the bar and
+/// ends in a clear hairline.
+struct JerreaderEdgeFade: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    let color: Color
+    /// The screen edge the bar is on.
+    let edge: VerticalEdge
+    /// How far the fade goes on past the bar.
+    var tail: CGFloat = 16
+
+    private var solid: Bool { reduceTransparency || contrast == .increased }
+
+    var body: some View {
+        // 2.10.0: 42% / 22% (was 97% / 88%, which turned the glass of the
+        // bars into a solid strip of the page colour).
+        let strong = solid ? 1.0 : 0.42
+        let weak = solid ? 1.0 : 0.22
+        let top = edge == .top
+        // Under the bar, into the safe area behind it.
+        LinearGradient(
+            colors: [color.opacity(top ? strong : weak), color.opacity(top ? weak : strong)],
+            startPoint: .top, endPoint: .bottom
+        )
+        .ignoresSafeArea(.container, edges: top ? .top : .bottom)
+        .overlay(alignment: top ? .bottom : .top) {
+            if solid {
+                Rectangle().fill(JerreaderTheme.line).frame(height: contrast == .increased ? 1 : 0.5)
+            }
+        }
+        // Then the tail, onto the page.
+        .overlay(alignment: top ? .bottom : .top) {
+            LinearGradient(
+                colors: [color.opacity(weak), color.opacity(0)],
+                startPoint: top ? .top : .bottom, endPoint: top ? .bottom : .top
+            )
+            .frame(height: tail)
+            .offset(y: top ? tail : -tail)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// The surface of the translation and lookup card (2.9.0): from iOS 26 a
+/// `.regular` glass card in the card's corner radius, with a light wash of its
+/// paper colour under the text so the page behind does not run through the
+/// words; no paper outline and no shadow. Before iOS 26, or with Reduce
+/// Transparency on, the paper card it was: paper, a hairline, the e3 shadow.
+/// Buttons inside stay filled and tinted and take no glass of their own.
+struct JerreaderGlassCardSurface<S: InsettableShape>: ViewModifier {
+    @AppStorage("reader.window.blur") private var blurLevel = 2
+    private var material: Material {
+        switch blurLevel {
+        case 1: return .ultraThin
+        case 3: return .thick
+        default: return .regular
+        }
+    }
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    let shape: S
+    /// Paper in light mode, the raised paper of floating things in dark mode.
+    let paper: Color
+    let dark: Bool
+    let hasShadow: Bool
+    /// 窗口不透明度 (2.10.0): the share of `paper` laid over the glass, or
+    /// over nothing without it. Nil keeps what 2.9.0 drew (25% on glass, the
+    /// whole paper without).
+    var paperOpacity: Double?
+
+    /// Whether the glass is drawn rather than the paper card.
+    static func drawsGlass(reduceTransparency: Bool) -> Bool {
+        JerreaderGlass.isActive && !reduceTransparency
+    }
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if let paperOpacity {
+            let solid = reduceTransparency || contrast == .increased
+            content
+                .background(paper.opacity(solid ? 1 : paperOpacity), in: shape)
+                .background {
+                    if blurLevel > 0 && !solid { shape.fill(material) }
+                }
+                .clipShape(shape)
+                .overlay { shape.strokeBorder(Color.primary.opacity(solid ? 0.5 : 0.12), lineWidth: 1).allowsHitTesting(false) }
+        } else { defaultCard(content) }
+    }
+
+    @ViewBuilder
+    private func defaultCard(_ content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *), Self.drawsGlass(reduceTransparency: reduceTransparency) {
+            content
+                .background(paper.opacity(paperOpacity ?? JerreaderGlass.cardReadability), in: shape)
+                .clipShape(shape)
+                .glassEffect(.regular, in: shape)
+                .overlay {
+                    // Increase Contrast: an edge you can see.
+                    if contrast == .increased {
+                        shape
+                            .strokeBorder(Color.primary.opacity(0.5), lineWidth: 1)
+                            .allowsHitTesting(false)
+                    }
+                }
+        } else {
+            paperCard(content)
+        }
+        #else
+        paperCard(content)
+        #endif
+    }
+
+    private func paperCard(_ content: Content) -> some View {
+        content
+            .background(paper.opacity(paperOpacity ?? 1), in: shape)
+            .clipShape(shape)
+            .overlay {
+                // Dark: a white 8% edge instead of the shadow (DESIGN_2.0 §4).
+                shape
+                    .strokeBorder(
+                        dark ? Color.white.opacity(0.08) : JerreaderTheme.line,
+                        lineWidth: dark ? 1 : 0.75
+                    )
+                    .allowsHitTesting(false)
+            }
+            // e3 on light paper; none on dark paper or while the card moves.
+            .shadow(
+                color: hasShadow
+                    ? JerreaderTheme.shadowTint.opacity(JerreaderElevation.floating.opacity)
+                    : .clear,
+                radius: hasShadow ? JerreaderElevation.floating.radius : 0,
+                y: hasShadow ? JerreaderElevation.floating.y : 0
+            )
+    }
+}
+
+/// A list row's background in glass: for the top card of a settings page. A
+/// row of a grouped list is clipped to the group's corners by the list.
+private struct JerreaderGlassListRow: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *), JerreaderGlass.isActive, !reduceTransparency {
+            content.listRowBackground(Color.clear.glassEffect(.regular, in: Rectangle()))
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
+    }
+}
+
+extension View {
+    /// Page-colour glass for the translation and lookup card; see
+    /// `JerreaderGlassCardSurface`.
+    func jerreaderGlassCardSurface<S: InsettableShape>(
+        in shape: S,
+        paper: Color,
+        dark: Bool,
+        hasShadow: Bool,
+        paperOpacity: Double? = nil
+    ) -> some View {
+        modifier(JerreaderGlassCardSurface(
+            shape: shape, paper: paper, dark: dark, hasShadow: hasShadow, paperOpacity: paperOpacity
+        ))
+    }
+
+    /// The rows it is put on draw glass from iOS 26 (unless Reduce
+    /// Transparency is on) instead of the list's own row colour.
+    func jerreaderGlassListRow() -> some View {
+        modifier(JerreaderGlassListRow())
+    }
+
+    /// Glass in `shape` washed with `tint`, from iOS 26: the glass version of
+    /// a filled main button. Before iOS 26, whatever `otherwise` draws.
+    @ViewBuilder
+    func jerreaderGlassProminent<S: Shape, Fallback: View>(
+        in shape: S,
+        tint: Color,
+        isEnabled: Bool = true,
+        @ViewBuilder otherwise: (Self) -> Fallback
+    ) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *), JerreaderGlass.isActive, isEnabled {
+            glassEffect(.regular.tint(tint).interactive(), in: shape)
+        } else {
+            otherwise(self)
+        }
+        #else
+        otherwise(self)
+        #endif
+    }
+
+    /// A half-height sheet whose body is a list: the list's own background
+    /// would cover the sheet's glass, so from iOS 26 it is let go.
+    @ViewBuilder
+    func jerreaderSheetListBackground() -> some View {
+        if JerreaderGlass.isActive {
+            scrollContentBackground(.hidden)
+        } else {
+            self
+        }
     }
 }

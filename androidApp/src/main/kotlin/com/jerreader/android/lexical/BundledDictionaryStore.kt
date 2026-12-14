@@ -151,13 +151,14 @@ class BundledDictionaryStore private constructor(context: Context) {
             }
 
         override fun entry(id: Long): BundledEnglishRow? =
-            database.rawQuery("SELECT id, word, phonetic, senses FROM entries WHERE id = $id", null).use { cursor ->
+            database.rawQuery("SELECT id, word, phonetic, senses, tags FROM entries WHERE id = $id", null).use { cursor ->
                 if (!cursor.moveToFirst()) null
                 else BundledEnglishRow(
                     id = cursor.getLong(0),
                     word = cursor.getString(1),
                     phonetic = if (cursor.isNull(2)) null else cursor.getString(2),
-                    senses = cursor.getString(3)
+                    senses = cursor.getString(3),
+                    tags = if (cursor.isNull(4)) null else cursor.getString(4)
                 )
             }
     }

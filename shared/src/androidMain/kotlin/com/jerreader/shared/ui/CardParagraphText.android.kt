@@ -39,13 +39,21 @@ internal actual fun CardParagraphText(
     language: LanguageCode?,
     accessibilityText: String,
     modifier: Modifier,
-    inkDotAlpha: (() -> Float)?
+    inkDotAlpha: (() -> Float)?,
+    highlights: List<IntRange>,
+    onTapOffset: ((Int) -> Unit)?,
+    onCompareSelection: ((Int, Int) -> Unit)?
 ) {
+    val callbacks = remember { CardTextCallbacks() }
+    callbacks.onTapOffset = onTapOffset
+    callbacks.onCompareSelection = onCompareSelection
     val density = LocalDensity.current
-    val textSize = with(density) { 17.sp.toPx() }
-    val lineHeight = with(density) { 25.5.sp.toPx() }
+    val textSize = with(density) { CardBodyText.SIZE_SP.sp.toPx() }
+    val lineHeight = with(density) { CardBodyText.LINE_HEIGHT_SP.sp.toPx() }
     val color = MaterialTheme.colorScheme.onSurface.toArgb()
     val accent = jerreaderPalette.accent.toArgb()
+    // The same wash on 原文 and 译文: the accent at about 28%.
+    val washColor = (accent and 0x00FFFFFF) or (72 shl 24)
     val dotWidth = with(density) { 9.sp.toPx() }
     val dotDiameter = with(density) { 6.sp.toPx() }
     val dot = remember(accent, dotWidth, dotDiameter) { InkDotSpan(accent, dotWidth, dotDiameter) }
@@ -60,6 +68,7 @@ internal actual fun CardParagraphText(
                 setBackgroundColor(AndroidColor.TRANSPARENT)
                 // A long press selects any part; only the header drags the card.
                 setTextIsSelectable(true)
+                installCardTextCallbacks(callbacks)
             }
         },
         update = { view ->
@@ -68,10 +77,12 @@ internal actual fun CardParagraphText(
                 view.applySettings(settings)
             }
             val showsDot = inkDotAlpha != null
-            if (applied == null || applied.text != text || applied.showsDot != showsDot || applied.dot !== dot) {
-                view.setText(paragraph(text, showsDot, dot), TextView.BufferType.SPANNABLE)
+            if (applied == null || applied.text != text || applied.showsDot != showsDot || applied.dot !== dot ||
+                applied.highlights != highlights || applied.washColor != washColor
+            ) {
+                view.setText(paragraph(text, showsDot, dot, highlights, washColor), TextView.BufferType.SPANNABLE)
             }
-            view.tag = AppliedParagraph(settings, text, showsDot, dot)
+            view.tag = AppliedParagraph(settings, text, showsDot, dot, highlights, washColor)
             if (inkDotAlpha != null) {
                 dot.alpha = inkDotAlpha().coerceIn(0f, 1f)
                 view.invalidate()
@@ -94,8 +105,58 @@ private class AppliedParagraph(
     val settings: ParagraphSettings,
     val text: String,
     val showsDot: Boolean,
-    val dot: InkDotSpan
+    val dot: InkDotSpan,
+    val highlights: List<IntRange>,
+    val washColor: Int
 )
+
+/** The two callbacks the view calls, read at the time of the tap (the composable updates them each time). */
+private class CardTextCallbacks {
+    var onTapOffset: ((Int) -> Unit)? = null
+    var onCompareSelection: ((Int, Int) -> Unit)? = null
+}
+
+private const val COMPARE_MENU_ID = 0x4a5001
+
+/** A single tap reports its character offset (the touch itself is left to the selection); the menu gets 对照 last. */
+private fun TextView.installCardTextCallbacks(callbacks: CardTextCallbacks) {
+    val detector = android.view.GestureDetector(
+        context,
+        object : android.view.GestureDetector.SimpleOnGestureListener() {
+            override fun onSingleTapUp(event: android.view.MotionEvent): Boolean {
+                val handler = callbacks.onTapOffset ?: return false
+                if (layout == null || text.isNullOrEmpty()) return false
+                handler(getOffsetForPosition(event.x, event.y).coerceIn(0, text.length))
+                return false
+            }
+        }
+    )
+    setOnTouchListener { _, event ->
+        detector.onTouchEvent(event)
+        false
+    }
+    customSelectionActionModeCallback = object : android.view.ActionMode.Callback {
+        override fun onCreateActionMode(mode: android.view.ActionMode, menu: android.view.Menu): Boolean {
+            if (callbacks.onCompareSelection != null && menu.findItem(COMPARE_MENU_ID) == null) {
+                menu.add(android.view.Menu.NONE, COMPARE_MENU_ID, 1000, "对照")
+            }
+            return true
+        }
+
+        override fun onPrepareActionMode(mode: android.view.ActionMode, menu: android.view.Menu): Boolean = true
+
+        override fun onActionItemClicked(mode: android.view.ActionMode, item: android.view.MenuItem): Boolean {
+            if (item.itemId != COMPARE_MENU_ID) return false
+            val start = minOf(selectionStart, selectionEnd)
+            val end = maxOf(selectionStart, selectionEnd)
+            if (start >= 0 && end > start) callbacks.onCompareSelection?.invoke(start, end)
+            mode.finish()
+            return true
+        }
+
+        override fun onDestroyActionMode(mode: android.view.ActionMode) = Unit
+    }
+}
 
 private fun languageTag(language: LanguageCode?): String? = when (language) {
     LanguageCode.JAPANESE -> "ja"
@@ -129,11 +190,24 @@ private fun TextView.applySettings(settings: ParagraphSettings) {
 }
 
 /** [text], and the ink dot's one placeholder character after it while it is shown. */
-private fun paragraph(text: String, showsDot: Boolean, dot: InkDotSpan): CharSequence {
-    if (!showsDot) return text
+private fun paragraph(
+    text: String,
+    showsDot: Boolean,
+    dot: InkDotSpan,
+    highlights: List<IntRange>,
+    washColor: Int
+): CharSequence {
+    if (!showsDot && highlights.isEmpty()) return text
     return SpannableStringBuilder(text).apply {
-        append('​')
-        setSpan(dot, length - 1, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        for (range in highlights) {
+            val start = range.first.coerceIn(0, length)
+            val end = (range.last + 1).coerceIn(start, length)
+            if (end > start) setSpan(android.text.style.BackgroundColorSpan(washColor), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        if (showsDot) {
+            append('​')
+            setSpan(dot, length - 1, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
     }
 }
 

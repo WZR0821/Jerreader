@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -51,7 +52,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -60,7 +66,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -68,18 +77,21 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
 import com.jerreader.shared.library.LibraryBook
+import com.jerreader.shared.library.LibraryImportChoice
 import com.jerreader.shared.library.LibraryImportRequest
 import com.jerreader.shared.library.LibraryShelfKind
 import com.jerreader.shared.library.LibraryShelfPolicy
 import kotlinx.coroutines.delay
 import kotlin.time.Clock
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.text.style.TextAlign
 import com.jerreader.shared.library.LibraryNaturalOrder
@@ -92,7 +104,19 @@ data class LibraryUiState(
     /** 书籍 or 漫画, the section on show (2.5.0). */
     val shelfKind: LibraryShelfKind = LibraryShelfKind.BOOKS,
     /** The last time an import moved the shelf to a book's section (2.5.0). */
-    val shelfLanding: LibraryShelfLanding? = null
+    val shelfLanding: LibraryShelfLanding? = null,
+    /**
+     * 2.10.0 R2 (R1-导入-1): why the file the system picker returned cannot be imported
+     * ("这不是 EPUB 文件，请重新选择。"). Shown on the import page, which stays open so
+     * another can be chosen; null when there is nothing to say.
+     */
+    val importProblem: String? = null,
+    /**
+     * How many times the host has asked the import page to close (a pick that went through, or a
+     * picker cancelled). The page opened by "+" stays open under the system picker so a wrong pick
+     * can be answered on it; a change here closes it.
+     */
+    val importPageClosings: Int = 0
 )
 
 /**
@@ -152,11 +176,12 @@ fun JerreaderLibraryApp(
         series: String,
         tags: List<String>
     ) -> Unit = { _, _, _, _, _, _, _ -> },
+    /** A null folder, series or language leaves it as it is; a blank one clears it, as iOS's 修改文件夹 / 系列 / 语言 switches do. */
     onBatchUpdateBooks: (
         selectedIds: Set<String>,
-        category: String,
-        series: String,
-        language: String,
+        category: String?,
+        series: String?,
+        language: String?,
         tags: List<String>
     ) -> Unit = { selectedIds, category, series, language, tags ->
         state.books.filter { it.id in selectedIds }.forEach { book ->
@@ -164,9 +189,9 @@ fun JerreaderLibraryApp(
                 book.id,
                 book.title,
                 book.author,
-                language.ifBlank { book.language },
-                category.ifBlank { book.category },
-                series.ifBlank { book.series },
+                language?.ifBlank { null } ?: book.language.takeIf { language == null },
+                category?.trim() ?: book.category,
+                series?.trim() ?: book.series,
                 (book.tags + tags).map(String::trim).filter(String::isNotBlank)
                     .distinctBy(String::lowercase)
             )
@@ -186,6 +211,8 @@ fun JerreaderLibraryApp(
     utcOffsetMillisAt: ((epochMillis: Long) -> Int)? = null,
     modifier: Modifier = Modifier,
     coverContent: (@Composable (LibraryBook) -> Unit)? = null,
+    /** The grid chip's text where it is not the file format (截图 / 拍照 for a comic made on the device); null keeps the format. */
+    formatLabel: ((LibraryBook) -> String?)? = null,
     bottomBar: @Composable () -> Unit = {},
     /** 本章还剩约 N 分钟 on the 继续阅读 card (2.1.0 §9); null for no line. */
     chapterEstimate: ((LibraryBook) -> String?)? = null,
@@ -199,7 +226,13 @@ fun JerreaderLibraryApp(
      * 截图／图片 (2.6.0): the system photo picker for several pictures, with
      * the section and format; null leaves only Files.
      */
-    onImportPhotos: ((LibraryImportRequest) -> Unit)? = null
+    onImportPhotos: ((LibraryImportRequest) -> Unit)? = null,
+    /** 从文件夹里找 (2.10.0 §2.5); null hides the card. */
+    onImportFromFolder: ((LibraryImportRequest) -> Unit)? = null,
+    /** 拍照扫描 (2.10.0 R5): the button beside 截图／图片 on 漫画, with the camera and the album; null hides it. */
+    photoScan: PhotoScanImportActions? = null,
+    /** The format on the import page was changed: the reason for the last pick no longer applies. */
+    onClearImportProblem: () -> Unit = {}
 ) {
     var pendingDeletion by remember { mutableStateOf<LibraryBook?>(null) }
     var editingBook by remember { mutableStateOf<LibraryBook?>(null) }
@@ -231,6 +264,14 @@ fun JerreaderLibraryApp(
     val sortOrder = if (shelfKind == LibraryShelfKind.BOOKS) booksSortOrder else comicsSortOrder
     var isBatchEditing by remember { mutableStateOf(false) }
     var isShowingImportOptions by rememberSaveable { mutableStateOf(false) }
+    // The host closes the import page when a pick went through or the picker was cancelled.
+    var seenImportPageClosings by rememberSaveable { mutableStateOf(state.importPageClosings) }
+    LaunchedEffect(state.importPageClosings) {
+        if (state.importPageClosings != seenImportPageClosings) {
+            seenImportPageClosings = state.importPageClosings
+            isShowingImportOptions = false
+        }
+    }
     var isLibraryMenuExpanded by remember { mutableStateOf(false) }
     // The books of the section on show.
     val sectionBooks = remember(state.books, shelfKind) {
@@ -347,6 +388,17 @@ fun JerreaderLibraryApp(
         if (pendingDeletion != null) haptics.performHapticFeedback(HapticFeedbackType.Reject)
     }
 
+    // 2.9.0: the shelf scrolls under the title area and the tab bar, which are
+    // glass over it; the scope gives them the shelf to show through.
+    // How far the large title has folded into the bar: 0 at the top, 1 once 36dp is scrolled.
+    val foldPx = with(LocalDensity.current) { 36.dp.toPx() }
+    val titleFold by remember(gridState, foldPx) {
+        derivedStateOf {
+            if (gridState.firstVisibleItemIndex > 0) 1f
+            else (gridState.firstVisibleItemScrollOffset / foldPx).coerceIn(0f, 1f)
+        }
+    }
+    JerreaderGlassScope {
     Scaffold(
         modifier = modifier.fillMaxSize().jerreaderCanvasBackground(),
         containerColor = Color.Transparent,
@@ -357,25 +409,42 @@ fun JerreaderLibraryApp(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    // 2.9.0: the title area is glass over the shelf scrolling under it.
+                    // Its touches stop here, so a cover under it is not pressed through it.
+                    .pointerInput(Unit) { detectTapGestures { } }
+                    .glassSurface(RectangleShape, GlassRole.Bar, jerreaderPalette.canvas, edge = GlassEdge.Bottom)
                     .statusBarsPadding()
                     .padding(horizontal = 20.dp)
             ) {
+                Box(Modifier.fillMaxWidth()) {
+                if (titleFold > 0.02f) {
+                    Text(
+                        "书架",
+                        modifier = Modifier.align(Alignment.Center).padding(top = 6.dp).graphicsLayer { alpha = titleFold }
+                            .clearAndSetSemantics { },
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+                    )
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    // 2.10.0: iOS 26 merges the trailing ＋ and ··· into one glass capsule.
+                    LibraryToolbarCapsule {
                     LibraryToolbarButton(
                         icon = JerreaderIcon.PLUS,
                         enabled = !state.isImporting,
                         onClick = { isShowingImportOptions = true },
-                        modifier = Modifier.semantics { contentDescription = "导入电子书" }
+                        modifier = Modifier.semantics { contentDescription = "导入电子书" },
+                        glass = false
                     )
                     Box {
                         LibraryToolbarButton(
                             icon = JerreaderIcon.MORE_CIRCLE,
                             onClick = { isLibraryMenuExpanded = true },
-                            modifier = Modifier.semantics { contentDescription = "书架更多操作" }
+                            modifier = Modifier.semantics { contentDescription = "书架更多操作" },
+                            glass = false
                         )
                         // iOS's ⋯ menu: the section's folders and formats, then
                         // its sort order and 批量整理 (2.5.0).
@@ -429,10 +498,19 @@ fun JerreaderLibraryApp(
                             })
                         }
                     }
+                    }
                 }
+                }
+                // 2.10.0: the large title folds into the bar as the shelf scrolls (iOS's
+                // large-title navigation bar). The bar keeps its height, so the shelf's
+                // top padding does not move under the finger; the title fades and rises
+                // while a small centred one (17 semibold) fades in on the toolbar row.
                 Text(
                     "书架",
-                    modifier = Modifier.padding(bottom = 8.dp),
+                    modifier = Modifier.padding(bottom = 8.dp).graphicsLayer {
+                        alpha = 1f - titleFold
+                        translationY = -titleFold * 12.dp.toPx()
+                    },
                     style = MaterialTheme.typography.displaySmall
                 )
                 // iOS pins the search field directly under the large title.
@@ -454,7 +532,7 @@ fun JerreaderLibraryApp(
     ) { contentPadding ->
         Box(modifier = Modifier.fillMaxSize().padding(contentPadding)) {
             when {
-                state.isLoading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                state.isLoading -> LibraryShelfSkeleton()
                 state.books.isEmpty() -> LibraryEmptyShelfView(
                     kind = shelfKind,
                     dateText = dateText,
@@ -463,7 +541,7 @@ fun JerreaderLibraryApp(
                     onImport = { isShowingImportOptions = true },
                     onRestore = onRestoreBackup
                 ) {
-                    LibraryShelfKindPicker(selected = shelfKind, onSelect = selectShelf)
+                    LibraryShelfKindPicker(selected = shelfKind, onSelect = selectShelf, glass = true)
                 }
                 else -> BoxWithConstraints(Modifier.fillMaxSize()) {
                     // iOS: at most 1120 wide and centred, never closer than 20 to the edges.
@@ -477,16 +555,21 @@ fun JerreaderLibraryApp(
                     // ones out and the new ones in.
                     val section = shelfKind.storageValue
                     val sectionEnter = Modifier.librarySectionEnter(shelfKind, isSwitchingShelf)
+                    // 2.9.0: the shelf reaches under the title area and the tab bar and
+                    // pads itself by their heights, so at rest it sits where it did and
+                    // scrolled it shows through their glass.
+                    val barTop = contentPadding.calculateTopPadding()
+                    val barBottom = contentPadding.calculateBottomPadding()
                     LazyVerticalGrid(
                         columns = columns,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.scrollUnderBars(barTop, barBottom).glassSource().fillMaxSize(),
                         state = gridState,
                         contentPadding = PaddingValues(
                             start = sidePadding,
                             end = sidePadding,
-                            top = JerreaderSpacing.xxs,
+                            top = JerreaderSpacing.xxs + barTop,
                             // 36 under the content; the last row of tiles brings 24 of it.
-                            bottom = if (displayedBooks.isEmpty()) 36.dp else 12.dp
+                            bottom = (if (displayedBooks.isEmpty()) 36.dp else 12.dp) + barBottom
                         ),
                         horizontalArrangement = Arrangement.spacedBy(JerreaderSpacing.md)
                     ) {
@@ -656,6 +739,7 @@ fun JerreaderLibraryApp(
                                             .padding(bottom = JerreaderSpacing.xl)
                                             .libraryShelfReveal(order = index + 4, isEnabled = isShelfRevealOpen),
                                         coverContent = coverContent,
+                                        formatLabel = formatLabel?.invoke(book),
                                         onRegenerateComic = onRegenerateComic
                                             ?.takeIf { canRegenerateComic(book) }
                                             ?.let { regenerate -> { regenerate(book.id) } }
@@ -729,9 +813,10 @@ fun JerreaderLibraryApp(
             }
         }
     }
+    }
 
         pendingDeletion?.let { book ->
-            AlertDialog(
+            JerreaderAlertDialog(
                 onDismissRequest = { pendingDeletion = null },
                 title = { Text("删除《${book.title}》？") },
                 text = { Text("将删除应用内的出版物副本和阅读位置，不会修改原始导入文件。") },
@@ -771,10 +856,14 @@ fun JerreaderLibraryApp(
             shelf = shelfKind,
             isImporting = state.isImporting,
             onDismiss = { isShowingImportOptions = false },
+            importProblem = state.importProblem,
+            onClearImportProblem = onClearImportProblem,
             onChooseFile = { mimeTypes, request ->
-                // The system picker covers the app anyway; iOS also closes this
-                // sheet once its picker returns, picked or cancelled.
-                isShowingImportOptions = false
+                // 2.10.0 R2: a file pick keeps this page open under the system picker. A pick that goes
+                // through, or a cancelled picker, closes it (the host says so: importPageClosings); a
+                // wrong file is answered here (importProblem) and the page stays for another try.
+                // Pictures (截图) have no such check and close it as before.
+                if (request.choice == LibraryImportChoice.SCREENSHOTS) isShowingImportOptions = false
                 onImport(mimeTypes, request)
             },
             onChoosePhotos = onImportPhotos?.let { choose ->
@@ -782,6 +871,19 @@ fun JerreaderLibraryApp(
                     isShowingImportOptions = false
                     choose(request)
                 }
+            },
+            onChooseFolder = onImportFromFolder?.let { choose ->
+                { request: LibraryImportRequest ->
+                    isShowingImportOptions = false
+                    choose(request)
+                }
+            },
+            photoScan = photoScan?.let { actions ->
+                PhotoScanImportActions(
+                    canTakePhoto = actions.canTakePhoto,
+                    onTakePhoto = { isShowingImportOptions = false; actions.onTakePhoto() },
+                    onChooseFromAlbum = { isShowingImportOptions = false; actions.onChooseFromAlbum() }
+                )
             }
         )
     }
@@ -803,11 +905,12 @@ private fun LibrarySearchField(value: String, onValueChange: (String) -> Unit) {
     // iOS uses a filled, rounded search field rather than an outlined one.
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
+        // 2.10.0 (A2): iOS 26's search field is 44 high with a capsule outline.
+        shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp),
+            modifier = Modifier.heightIn(min = 44.dp).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -899,33 +1002,23 @@ private fun BookEditDialog(
     var series by remember(book.id) { mutableStateOf(book.series) }
     var tags by remember(book.id) { mutableStateOf(book.tags.joinToString("，")) }
     var readsAsComic by remember(book.id) { mutableStateOf(book.sourceFormat.equals("comic", ignoreCase = true)) }
-    val sheetTop = pageSheetTop()
-    androidx.compose.material3.ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        shape = PageSheetShape, dragHandle = null, containerColor = MaterialTheme.colorScheme.background
+    JerreaderSheetDialog(
+        title = "管理书籍",
+        onDismiss = onDismiss,
+        allowMedium = false,
+        actionLabel = "保存",
+        actionEnabled = title.isNotBlank(),
+        leadingLabel = "取消",
+        onAction = {
+            pendingCover?.let(onSaveCover)
+            val targetFormat = if (isPdfFile) (if (readsAsComic) "comic" else "pdf") else null
+            onSave(title.trim(), author.ifBlank { null }, language.ifBlank { null }, category, series,
+                // The same separators as iOS: both commas, 、 and a new line.
+                com.jerreader.shared.library.splitLibraryTags(tags),
+                targetFormat)
+        }
     ) {
-        Column(Modifier.pageSheetHeight(sheetTop)) {
-            // The inline navigation bar of an iOS sheet is 56 points tall.
-            Box(Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
-                PageSheetGrabber()
-                // Bar buttons in body size, their text 20 points from the edges.
-                TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp)) {
-                    Text("取消", style = MaterialTheme.typography.bodyLarge)
-                }
-                Text("管理书籍", modifier = Modifier.align(Alignment.Center), style = MaterialTheme.typography.titleMedium)
-                TextButton(onClick = {
-                    pendingCover?.let(onSaveCover)
-                    val targetFormat = if (isPdfFile) (if (readsAsComic) "comic" else "pdf") else null
-                    onSave(title.trim(), author.ifBlank { null }, language.ifBlank { null }, category, series,
-                        // The same separators as iOS: both commas, 、 and a new line.
-                        tags.split(',', '，', '、', '\n').map(String::trim).filter(String::isNotBlank),
-                        targetFormat)
-                }, enabled = title.isNotBlank(),
-                    modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp)) {
-                    Text("保存", style = MaterialTheme.typography.bodyLarge)
-                }
-            }
+        run {
             // Spaced like the iOS `Form` this sheet holds.
             Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())
                 .padding(start = 20.dp, end = 20.dp, top = 14.6.dp, bottom = 20.dp),
@@ -993,53 +1086,213 @@ private fun BatchBookEditDialog(
     kind: LibraryShelfKind,
     books: List<LibraryBook>,
     onDismiss: () -> Unit,
-    onApply: (Set<String>, String, String, String, List<String>) -> Unit
+    onApply: (Set<String>, String?, String?, String?, List<String>) -> Unit
 ) {
     var selected by remember { mutableStateOf(emptySet<String>()) }
+    // iOS `LibraryBatchEditView`: each change has its own switch; a switched-on field left blank clears it.
+    var changesFolder by remember { mutableStateOf(false) }
+    var changesSeries by remember { mutableStateOf(false) }
+    var changesLanguage by remember { mutableStateOf(false) }
+    var addsTags by remember { mutableStateOf(false) }
     var category by remember { mutableStateOf("") }
-    var language by remember { mutableStateOf("") }
+    var language by remember { mutableStateOf("ja") }
     var series by remember { mutableStateOf("") }
     var tags by remember { mutableStateOf("") }
-    AlertDialog(
+    val existingFolders = remember(books) { books.map(LibraryBook::category).filter(String::isNotBlank).distinct().sorted() }
+    // 2.10.0 (R2 A5): a large sheet with 取消 and 应用 in its header, as iOS's
+    // 批量整理 sheet, in place of a small alert holding a list and four fields.
+    JerreaderDialog(
         onDismissRequest = onDismiss,
-        title = { Text("批量整理") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(kind.batchSelectionTitle, style = MaterialTheme.typography.titleSmall)
-                Text("已选择 ${selected.size} 本")
-                LazyColumn(modifier = Modifier.heightIn(max = 260.dp)) {
-                    lazyItems(books, key = LibraryBook::id) { book ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(
-                                checked = book.id in selected,
-                                onCheckedChange = { checked ->
-                                    selected = if (checked) selected + book.id else selected - book.id
-                                }
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        DialogDimAmount(IOS_DIALOG_DIM)
+        JerreaderSheet(
+            title = "批量整理",
+            onDismiss = onDismiss,
+            allowMedium = false,
+            actionLabel = "应用",
+            actionEnabled = selected.isNotEmpty() && (changesFolder || changesSeries || changesLanguage || addsTags),
+            leadingLabel = "取消",
+            followsBackGesture = true,
+            onAction = {
+                onApply(
+                    selected,
+                    category.takeIf { changesFolder },
+                    series.takeIf { changesSeries },
+                    language.takeIf { changesLanguage },
+                    if (addsTags) com.jerreader.shared.library.splitLibraryTags(tags) else emptyList()
+                )
+            }
+        ) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize().imePadding(),
+                // iOS `Form` on iOS 26: cards 20 from each edge (A2 measurement, was 16).
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(0.dp)
+            ) {
+                // 2.10.0 (A2): iOS's 选择书籍 section: a plain card whose first row reads
+                // 已选择 N 本 with 全选／取消全选 at the far end, then one row per book with a
+                // round check, the title over its author, and the folder at the far end.
+                item {
+                    BatchSectionTitle(kind.batchSelectionTitle, Modifier.padding(top = 4.dp))
+                }
+                item {
+                    val allSelected = books.isNotEmpty() && selected.size == books.size
+                    Column(
+                        Modifier.fillMaxWidth().background(
+                            batchSelectionCardColor(),
+                            RoundedCornerShape(topStart = FormCardRadius, topEnd = FormCardRadius, bottomStart = if (books.isEmpty()) FormCardRadius else 0.dp, bottomEnd = if (books.isEmpty()) FormCardRadius else 0.dp)
+                        )
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 20.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("已选择 ${selected.size} 本", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                            Text(
+                                if (allSelected) "取消全选" else "全选",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .clickable(enabled = books.isNotEmpty()) {
+                                        selected = if (allSelected) emptySet() else books.map(LibraryBook::id).toSet()
+                                    }
+                                    .padding(start = 12.dp, top = 8.dp, bottom = 8.dp)
+                                    .semantics { contentDescription = if (allSelected) "取消全选" else "全选" }
                             )
-                            Text(book.title, maxLines = 1)
+                        }
+                        if (books.isNotEmpty()) JerreaderRowSeparator(start = 20.dp)
+                    }
+                }
+                lazyItems(books, key = LibraryBook::id) { book ->
+                    val isChosen = book.id in selected
+                    val isLast = book.id == books.last().id
+                    Column(
+                        Modifier.fillMaxWidth().background(
+                            batchSelectionCardColor(),
+                            if (isLast) RoundedCornerShape(bottomStart = FormCardRadius, bottomEnd = FormCardRadius) else RoundedCornerShape(0.dp)
+                        )
+                    ) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    selected = if (isChosen) selected - book.id else selected + book.id
+                                }
+                                // iOS 26: a two-line book row is 67 from separator to separator (A2), a row of one line 52.
+                                .heightIn(min = FormRowMinHeight)
+                                .padding(horizontal = 20.dp, vertical = 14.dp)
+                                .semantics { stateDescription = if (isChosen) "已选择" else "未选择" },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            // checkmark.circle.fill in the accent / circle in grey.
+                            if (isChosen) {
+                                JerreaderGlyph(JerreaderIcon.CHECK_CIRCLE_FILLED, MaterialTheme.colorScheme.primary, Modifier.size(22.dp))
+                            } else {
+                                Box(
+                                    Modifier.size(22.dp).border(
+                                        1.5.dp,
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                        androidx.compose.foundation.shape.CircleShape
+                                    )
+                                )
+                            }
+                            Column(Modifier.weight(1f)) {
+                                Text(book.title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                val author = book.author.orEmpty()
+                                if (author.isNotBlank()) {
+                                    Text(
+                                        author,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            if (book.category.isNotEmpty()) {
+                                Text(
+                                    book.category,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 110.dp)
+                                )
+                            }
+                        }
+                        if (!isLast) JerreaderRowSeparator(start = 54.dp)
+                    }
+                }
+                item {
+                    // iOS: 38 from the card above to this title (was 27), the title 20 above its card (was 14).
+                    Column(Modifier.padding(top = 27.dp)) {
+                        BatchSectionTitle("批量修改")
+                        SettingsGroup(title = "", compact = false) {
+                            SettingsToggleRow("修改文件夹", changesFolder, { changesFolder = it })
+                            if (changesFolder) {
+                                BatchField(category, { category = it }, "新文件夹；留空可移出文件夹")
+                                if (existingFolders.isNotEmpty()) SettingsMenuRow(
+                                    title = "使用已有文件夹",
+                                    options = listOf("" to "无") + existingFolders.map { it to it },
+                                    selected = category,
+                                    onSelect = { category = it }
+                                )
+                            }
+                            SettingsToggleRow("修改系列", changesSeries, { changesSeries = it })
+                            if (changesSeries) BatchField(series, { series = it }, "系列；留空可清除")
+                            SettingsToggleRow("修改语言", changesLanguage, { changesLanguage = it })
+                            if (changesLanguage) SettingsMenuRow(
+                                title = "语言",
+                                options = listOf("ja" to "日语", "en" to "英语", "zh-Hans" to "简体中文", "" to "未指定"),
+                                selected = language,
+                                onSelect = { language = it }
+                            )
+                            SettingsToggleRow("追加标签", addsTags, { addsTags = it }, showDivider = addsTags)
+                            if (addsTags) BatchField(tags, { tags = it }, "标签，用逗号分隔", showDivider = false)
                         }
                     }
                 }
-                OutlinedTextField(category, { category = it }, label = { Text("统一文件夹（留空不改）") })
-                OutlinedTextField(series, { series = it }, label = { Text("统一系列（留空不改）") })
-                OutlinedTextField(language, { language = it }, label = { Text("统一语言代码（留空不改）") })
-                OutlinedTextField(tags, { tags = it }, label = { Text("追加标签（逗号或顿号分隔）") })
             }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = selected.isNotEmpty(),
-                onClick = {
-                    onApply(
-                        selected,
-                        category,
-                        series,
-                        language,
-                        tags.split(',', '，').map(String::trim).filter(String::isNotBlank)
-                    )
-                }
-            ) { Text("应用") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
+        }
+    }
+}
+
+/** A group title of the batch sheet: 20 above its card on iOS 26 (SettingsGroup's own title sits 14 above). */
+@Composable
+private fun BatchSectionTitle(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = modifier.padding(start = 20.dp, bottom = 11.5.dp).semantics { heading() }
     )
+}
+
+/** The card colour `SettingsGroup` gives a plain (not compact) group, for the batch sheet's lazy rows. */
+@Composable
+private fun batchSelectionCardColor(): Color =
+    if (MaterialTheme.colorScheme.onSurface == Color.Black) Color.White else Color(0xFF1C1C1E)
+
+/** A text field in a batch-edit row, plain as iOS's `TextField` in a `Form`. */
+@Composable
+private fun BatchField(value: String, onValueChange: (String) -> Unit, placeholder: String, showDivider: Boolean = true) {
+    androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth()) {
+        androidx.compose.foundation.text.BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            singleLine = true,
+            textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+            cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 20.dp, vertical = 12.dp),
+            decorationBox = { inner ->
+                Box(contentAlignment = Alignment.CenterStart) {
+                    if (value.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
+                    inner()
+                }
+            }
+        )
+        if (showDivider) JerreaderRowSeparator(start = 20.dp)
+    }
 }

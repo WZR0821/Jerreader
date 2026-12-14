@@ -10,6 +10,9 @@ import android.graphics.RectF
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.os.SystemClock
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
@@ -27,6 +30,7 @@ import com.jerreader.shared.library.ReaderThemeOption
 import com.jerreader.shared.translation.MockTranslationService
 import com.jerreader.shared.translation.QuickTranslationUnit
 import com.jerreader.shared.ui.TranslationCardState
+import com.jerreader.shared.ui.WordLookupCardState
 import java.io.File
 import java.util.UUID
 import kotlin.math.abs
@@ -161,6 +165,68 @@ class ReaderPdfTapTranslationTest {
             graph.translationService = originalService
             graph.translationSettings.updateQuickTranslationEnabled(originalTranslation.quickTranslationEnabled)
             graph.translationSettings.updateQuickTranslationUnit(originalTranslation.quickTranslationUnit)
+            graph.bookService.delete(book.id)
+            source.delete()
+        }
+    }
+
+    /**
+     * 2.10.0 R6 key-page picture (reader-pdf default / s01), lined up with the iOS one: one A4 page of invented
+     * Japanese (no book's text), 26 pt, set in a 475 pt column from y 260, as the iOS test draws it. The page is
+     * opened and photographed; nothing is tapped, so no assertion of the test above depends on this page.
+     */
+    @Test
+    fun japaneseTextPdfOpensForTheKeyPagePicture() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val graph = (context.applicationContext as JerreaderApplication).graph
+        val originalLayout = graph.appSettings.preferences.value.layoutMode
+        val originalService = graph.translationService
+        val originalQuick = graph.translationSettings.preferences.value.quickTranslationEnabled
+        val source = File(context.cacheDir, "jerreader-pdf-parity-${UUID.randomUUID()}.pdf")
+        createJapanesePdf(source)
+        val book = graph.importService.importPublication(Uri.fromFile(source)).book
+        try {
+            graph.appSettings.updateLayoutMode(ReaderLayoutMode.STANDARD)
+            graph.translationService = MockTranslationService()
+            graph.translationSettings.updateQuickTranslationEnabled(false)
+            val intent = Intent(context, ReaderActivity::class.java)
+                .putExtra(ReaderActivity.EXTRA_BOOK_ID, book.id)
+            ActivityScenario.launch<ReaderActivity>(intent).use { scenario ->
+                val activity = waitForPdf(scenario, pages = 1)
+                SystemClock.sleep(SETTLE_MILLIS)
+                capture("reader-pdf__default__android")
+                capture("reader-pdf__s01__android")
+                // R6 T3: tap a word (quick translation off = a word tap) so the word window opens over the page.
+                val (x, y) = withContext(Dispatchers.Main) {
+                    val rect = pageRect(activity, 0)
+                    // 静か of the first line: x (60 + 26 * 3.5) of 595, y about 280 of 842.
+                    (rect.left + 0.254f * rect.width()) to (rect.top + 0.333f * rect.height())
+                }
+                val screen = withContext(Dispatchers.Main) {
+                    val view = checkNotNull(navigator(activity)).publicationView
+                    val at = IntArray(2).also(view::getLocationOnScreen)
+                    PointF(at[0] + x, at[1] + y)
+                }
+                tapAt(screen.x, screen.y)
+                // The page is read by OCR first, which takes its time the first run: wait for the window
+                // (12 s at most), then a moment for it to settle, and photograph whatever is there.
+                var windowShown = false
+                val waitUntil = SystemClock.uptimeMillis() + 12_000
+                while (SystemClock.uptimeMillis() < waitUntil && !windowShown) {
+                    windowShown = withContext(Dispatchers.Main) {
+                        activity.currentWordLookupState is WordLookupCardState.Success
+                    }
+                    if (!windowShown) SystemClock.sleep(250)
+                }
+                android.util.Log.i("JR-PDF", "word window shown=$windowShown")
+                notes.append("pdf word window shown: $windowShown\n")
+                SystemClock.sleep(900)
+                capture("reader-pdf__s02-window__android")
+            }
+        } finally {
+            graph.translationSettings.updateQuickTranslationEnabled(originalQuick)
+            graph.translationService = originalService
+            graph.appSettings.updateLayoutMode(originalLayout)
             graph.bookService.delete(book.id)
             source.delete()
         }
@@ -386,6 +452,19 @@ class ReaderPdfTapTranslationTest {
         notes.append("closed the reader 40 ms into OCR of page 4: no crash\n")
     }
 
+    /** One real touch, down and up at a screen point. */
+    private fun tapAt(x: Float, y: Float) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val down = SystemClock.uptimeMillis()
+        for ((i, action) in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP).withIndex()) {
+            val event = MotionEvent.obtain(down, down + i * 60L, action, x, y, 0)
+            event.source = InputDevice.SOURCE_TOUCHSCREEN
+            try { check(instrumentation.uiAutomation.injectInputEvent(event, true)) } finally { event.recycle() }
+            SystemClock.sleep(60)
+        }
+        instrumentation.waitForIdleSync()
+    }
+
     /** A slow drag, so the page does not fling on after the finger lifts. */
     private suspend fun drag(activity: ReaderActivity, distance: Float) {
         val (x, y) = withContext(Dispatchers.Main) { screenPoint(activity, 0.5f, 0.75f) }
@@ -545,12 +624,15 @@ class ReaderPdfTapTranslationTest {
         return null
     }
 
-    private fun waitForPdf(scenario: ActivityScenario<ReaderActivity>): ReaderActivity {
+    private fun waitForPdf(
+        scenario: ActivityScenario<ReaderActivity>,
+        pages: Int = PAGE_WORDS.size
+    ): ReaderActivity {
         var ready: ReaderActivity? = null
         repeat(200) {
             scenario.onActivity { activity ->
                 val view = pdfView(activity)
-                if (view != null && view.pageCount == PAGE_WORDS.size && view.zoom > 0f &&
+                if (view != null && view.pageCount == pages && view.zoom > 0f &&
                     view.getPageSize(0).width > 0f && view.height > 0 &&
                     activity.pdfTranslationControllerForTesting != null
                 ) {
@@ -578,6 +660,31 @@ class ReaderPdfTapTranslationTest {
                 page.canvas.drawText("Page $word ends here.", 60f, 790f, paint)
                 document.finishPage(page)
             }
+            file.outputStream().use(document::writeTo)
+        } finally {
+            document.close()
+        }
+    }
+
+    private fun createJapanesePdf(file: File) {
+        val document = PdfDocument()
+        try {
+            val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.BLACK
+                textSize = 26f
+            }
+            val text = "朝から静かな雨が降っていました。私は小さな図書館で、新しい本をゆっくり読みました。" +
+                "帰りに温かいお茶を買って、家へ歩きました。"
+            val layout = StaticLayout.Builder.obtain(text, 0, text.length, paint, 475)
+                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                .setLineSpacing(14f, 1f)
+                .build()
+            val page = document.startPage(PdfDocument.PageInfo.Builder(595, 842, 1).create())
+            page.canvas.save()
+            page.canvas.translate(60f, 260f)
+            layout.draw(page.canvas)
+            page.canvas.restore()
+            document.finishPage(page)
             file.outputStream().use(document::writeTo)
         } finally {
             document.close()

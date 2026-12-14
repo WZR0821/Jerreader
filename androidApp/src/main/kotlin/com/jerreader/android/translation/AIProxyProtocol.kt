@@ -40,7 +40,7 @@ internal object AIProxyProtocol {
         model(configuration)?.let { body.put("model", it) }
         val headers = headers(configuration.credential) +
             (IDEMPOTENCY_HEADER to idempotencyKey(configuration, text, source, target, sentContext))
-        return PreparedRequest(configuration.endpoint, headers, body.toString())
+        return PreparedRequest(configuration.endpoint, headers, body.toString(), inputText(body))
     }
 
     /**
@@ -63,7 +63,29 @@ internal object AIProxyProtocol {
             .put("responseLanguage", LanguageCode.CHINESE_SIMPLIFIED.tag)
             .put("prompt", prompt)
         model(configuration)?.let { body.put("model", it) }
-        return PreparedRequest(configuration.endpoint, headers(configuration.credential), body.toString())
+        return PreparedRequest(configuration.endpoint, headers(configuration.credential), body.toString(), inputText(body))
+    }
+
+    /**
+     * A structured task (2.10.0 地基): the same single-turn `explain` request, with `analysisMode` `structured`,
+     * the system text in `prompt` and the user text in `text`. The proxy answers with the model's JSON text in
+     * `explanation` (or the fields [explanationText] reads). `feature` names the AI function it is for.
+     */
+    fun structured(
+        configuration: TranslationServiceConfiguration,
+        featureId: String,
+        system: String,
+        user: String
+    ): PreparedRequest {
+        val body = JSONObject()
+            .put("task", "explain")
+            .put("analysisMode", "structured")
+            .put("feature", featureId)
+            .put("text", user)
+            .put("responseLanguage", LanguageCode.CHINESE_SIMPLIFIED.tag)
+            .put("prompt", system)
+        model(configuration)?.let { body.put("model", it) }
+        return PreparedRequest(configuration.endpoint, headers(configuration.credential), body.toString(), inputText(body))
     }
 
     /**
@@ -87,8 +109,12 @@ internal object AIProxyProtocol {
             .put("prompt", prompt)
         explanationContext(request, focused)?.let { body.put("context", it) }
         model(configuration)?.let { body.put("model", it) }
-        return PreparedRequest(configuration.endpoint, headers(configuration.credential), body.toString())
+        return PreparedRequest(configuration.endpoint, headers(configuration.credential), body.toString(), inputText(body))
     }
+
+    /** What the request sends as text, for the usage estimate (2.9.0): the prompt, the text and the context. */
+    private fun inputText(body: JSONObject): String =
+        listOf("prompt", "text", "context").joinToString("") { body.optString(it) }
 
     /** The translation, from the fields iOS reads it from. */
     fun translatedText(body: String): String =

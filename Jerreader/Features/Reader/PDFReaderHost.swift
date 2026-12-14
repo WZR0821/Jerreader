@@ -8,7 +8,7 @@ import ReadiumAdapterGCDWebServer
 @MainActor
 final class PDFReaderViewController: UIViewController, PDFNavigatorDelegate,
     PublicationReaderController, @preconcurrency UIEditMenuInteractionDelegate,
-    UIGestureRecognizerDelegate
+    UIGestureRecognizerDelegate, ReaderWindowTapGated
 {
     let navigator: PDFNavigatorViewController
 
@@ -16,6 +16,15 @@ final class PDFReaderViewController: UIViewController, PDFNavigatorDelegate,
     var onSelectedText: ((ReaderSelectionPayload) -> Void)?
     var onSelectionFrameChange: ((CGRect?) -> Void)?
     var onContentTap: (() -> Void)?
+    /// 2.10.0 SPEC 2.4: whether a window (the translation or word card) is on
+    /// screen. A tap that reaches this view is outside it, since the window is
+    /// a SwiftUI layer over the page.
+    var isWindowOpen: (() -> Bool)?
+    /// 窗口打开时点别处; nil reads as 只关闭.
+    var windowOutsideTapSetting: (() -> ReaderTapArbitration.OutsideTapSetting)?
+    /// Milliseconds since the window closed, nil when it never has.
+    var millisecondsSinceWindowClosed: (() -> Double?)?
+    var onOutsideTapClose: (() -> Void)?
     var onReaderError: ((String) -> Void)?
     var onReaderActivityChange: ((String?) -> Void)?
     var onPaginationModeChange: ((Bool) -> Void)?
@@ -253,6 +262,22 @@ final class PDFReaderViewController: UIViewController, PDFNavigatorDelegate,
             return
         }
 
+        // 2.10.0: a window is open (or just closed): the tap goes through the
+        // shared arbitration. Away from the window it only closes it, and the
+        // same touch neither turns the page, looks up, translates, opens a
+        // highlight nor toggles the bars.
+        if isWindowOpen?() == true || millisecondsSinceWindowClosed?() != nil {
+            switch windowTapAction(at: point) {
+            case .closeWindow:
+                onOutsideTapClose?()
+                return
+            case .none:
+                return
+            default:
+                break
+            }
+        }
+
         // A tap on one of the reader's own highlights opens it, as it does in
         // an EPUB, whether or not tap translation is on and wherever on the
         // page the highlight sits.
@@ -261,26 +286,50 @@ final class PDFReaderViewController: UIViewController, PDFNavigatorDelegate,
         }
 
         let width = max(view.bounds.width, 1)
-        let edge = max(72, width * 0.22)
-        let isLeftEdge = point.x <= edge
-        let isRightEdge = point.x >= width - edge
-        let suppressesTapPageTurns = ReaderTapInteractionPolicy.suppressesPageTurn(
-            quickSentenceTranslationEnabled: isQuickSentenceTranslationEnabled,
-            disablesTapPageTurnsDuringQuickTranslation:
-                disablesTapPageTurnsDuringQuickTranslation
-        )
-
-        if isQuickSentenceTranslationEnabled, suppressesTapPageTurns {
-            translateSentence(at: point)
-        } else if isLeftEdge {
-            navigateBackward()
-        } else if isRightEdge {
-            navigateForward()
+        let mode = ReaderEdgeMode.read()
+        var turn = mode.includes(x: point.x, width: width)
+        if turn && mode == .blank {
+            turn = false
+            if let pdfView {
+                let local = pdfView.convert(point, from: navigator.view)
+                if let page = pdfView.page(for: local, nearest: false) {
+                    let position = pdfView.convert(local, to: page)
+                    let pad = CGRect(x: position.x - 7, y: position.y - 7, width: 14, height: 14)
+                    turn = hasUsableTextLayer(page) && page.annotation(at: position) == nil
+                        && (page.selection(for: pad)?.string?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                }
+            }
+        }
+        if turn {
+            if point.x < width / 2 { navigateBackward() } else { navigateForward() }
         } else if isQuickSentenceTranslationEnabled {
             translateSentence(at: point)
         } else {
             lookupWordOrToggleControls(at: point)
         }
+    }
+
+    /// What `ReaderTapArbitration` says of a tap while a window is open or
+    /// just closed. Only `closeWindow` and `none` are acted on here; the
+    /// ordinary taps keep to the code in `didTapAt`, whose edge now comes from
+    /// the arbitration too.
+    private func windowTapAction(at point: CGPoint) -> ReaderTapArbitration.Action {
+        var input = ReaderTapArbitration.Input()
+        input.windowOpen = isWindowOpen?() == true
+        input.inWindow = false
+        input.outsideTapSetting = windowOutsideTapSetting?() ?? .closeOnly
+        input.readingMode = .paged
+        // The page turns below are left = back, right = forward.
+        input.pageDirection = .leftToRight
+        input.surface = .pdf
+        input.x = Double(point.x)
+        input.startX = Double(point.x)
+        input.viewWidth = Double(max(view.bounds.width, 1))
+        input.hit = .word
+        input.msSinceWindowClosed = millisecondsSinceWindowClosed?()
+        input.tapTranslate = isQuickSentenceTranslationEnabled
+        input.edgeTapNoPageTurn = disablesTapPageTurnsDuringQuickTranslation
+        return ReaderTapArbitration.decide(input)
     }
 
     func navigator(

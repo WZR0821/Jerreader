@@ -16,7 +16,7 @@ import safe_ios_validation as guard
 
 ROOT = Path(__file__).resolve().parent.parent
 # The 2.7.0 data-layer classes. Scope "data" runs only these (JERREADER_ANDROID_VALIDATION_SCOPE=data).
-DATA_CLASSES = ["learning.LearningMigrationTest", "backup.LearningBackupRoundTripTest"]
+DATA_CLASSES = ["learning.LearningMigrationTest", "backup.LearningBackupRoundTripTest", "learning.AIUsageMigrationTest"]
 # 2.7.0 SPEC 3.2 (2026-12-07): vertical scanned PDF pages by columns (ML Kit's pass rebuilt from its
 # characters) with the real ML Kit model, on four synthetic pages (4 tests; a fifth, recording, is
 # @Ignore'd and run by hand). Logs CER and tap numbers to logcat, tag PdfVerticalEval.
@@ -61,12 +61,25 @@ REGRESSION_CLASSES = [
     # planned), and pictures added after the page read keep position,
     # bookmarks, 原文修订 and 这不是字 on their pages; picked files unchanged.
     "library.ScreenshotComicImportTest",
+    # 2026-12-09, 2.10.0 §2.5 安卓导入筛选: a test provider offers one sample of every
+    # format under plain-binary and ZIP types (4 tests): all import through the pick's
+    # entrance, files made of another format than their name say are refused with the
+    # reason and nothing is imported, the same for a file handed over by another app, and
+    # the folder list on a provider tree (formats, subfolders, newest first, import).
+    "library.ImportFileSelectionTest",
     *PDF_CLASSES,
     # 2026-11-21: 2.0.1's PDF fixes on a generated text PDF (last: it closes
     # the reader mid-OCR, and a crash there would end the run).
     "reader.ReaderPdfTapTranslationTest",
 ]
 UI_CLASSES = [
+    # (First in the list so a failure shows at once.) 2026-12-10, 2.10.0 SPEC 2.3 and 2.4: the reading window on the synthetic book (8 tests, real
+    # touches): a tap on a word opens the word window and only 详细 opens the panel; a tap away
+    # only closes (the page stays); the back gesture closes the window first; a long press opens
+    # the window at once with no system menu, 划线 and 拷贝; text in the window still selects a
+    # part of itself; 更多 › 窗口不透明度… writes the shared setting; a flick of the header throws
+    # the window away; the edge strips turn pages by the reading direction (vertical reversed).
+    "reader.ReaderWindowTest",
     # 2026-12-07, 2.7.0 学习页 (SPEC §5): the four tabs on the learning seed, one task per
     # test as the other UI tasks; the same data and numbers as iOS JerreaderLearningUITests.
     # japaneseLearningWorkflow was split into these.
@@ -83,6 +96,8 @@ UI_CLASSES = [
     "learning.LearningUiParityTest#practicePageListsTheTwoReviewsClozeAndTheReport",
     "learning.LearningUiParityTest#grammarNotebookEditsAndDeletes",
     "learning.LearningUiParityTest#libraryListsTheFixtureBooksAndEditsOne",
+    # 2.10.0 R2 (R1-导入-1/2): the import page stays open and says why on a wrong pick; the new footnote.
+    "learning.LearningUiParityTest#importPageStaysOpenAndSaysWhyOnAWrongPick",
     "learning.LearningUiParityTest#emptyLearningPages",
     "learning.LearningUiParityTest#darkLearningPages",
     "learning.LearningUiParityTest#largeDarkLearningPages",
@@ -104,6 +119,19 @@ UI_CLASSES = [
     # typed, 重新翻译 translates the typed text with 原文 still open and no
     # 划线与笔记 on it, and closing the card puts 原文 away.
     "reader.ReaderAIActionBarTest#aBookCardsSourceOpensIsRevisedAndTranslatedAgain",
+    # 2026-12-08, 2.9.0 SPEC 1: the top bar's title (book over chapter, with a small
+    # arrow) is the one control that opens 目录与阅读导航; the 目录 button is gone.
+    "reader.ReaderTitleNavigationTest#theTitleOpensTheReadingNavigationAndIsTheOnlyWayToIt",
+    # 2026-12-08, 2.9.0 SPEC 6.2 liquid glass on Android: screenshots only, light and dark
+    # (the reader's bars and the translation card over text, flat and blurred; the shelf's
+    # title area and tab bar over scrolling covers; the learning hub's section bar). They
+    # show whether the glass reads; the main session looks at them.
+    "ui.GlassSurfacesScreenshotTest#readerBarsAndCardsOverTheText",
+    "ui.GlassSurfacesScreenshotTest#shelfLearningAndTabBar",
+    # 2.9.0 SPEC 3: the 语言 row in a book card's 原文; changing 目标语言, then 源语言,
+    # translates this card again between the new pair (mock service), 自动 shows what it
+    # found, the settings stay and the next card starts from them.
+    "reader.ReaderCardLanguagesTest#changingEitherLanguageTranslatesThisCardAgainBetweenTheNewPair",
     # 2026-12-04, 2.5.0 整页翻译: 整页翻译 asks first, 只翻这一页 draws the
     # mock translation over a real balloon, 原图／译文 switches both ways, a tap
     # opens the card from the page's translation; the book files unchanged;
@@ -112,9 +140,54 @@ UI_CLASSES = [
     # 本次阅读一直开着, 停止 on the progress pill, and the button again turning
     # 一直开着 off without asking.
     "comic.ComicPageTranslationTest#stopEndsThePageAndThePressAgainTurnsKeepingItOnOff",
+    # 2.9.0: the usage page shows what Mock requests recorded (today, the
+    # provider and model, the feature, the latest entry).
+    "translation.AIUsagePageTest#theUsagePageShowsWhatMockRequestsRecorded",
+    # 2.10.0 R5 拍照导入 (last: it leaves nothing on the shelf, but opens pages over it): 拍照扫描 beside 截图／图片 on
+    # the import page of 漫画 (拍照 only with a camera, 从相册选择), and four pictures drawn by the test through the
+    # debug hook to 校对照片, 调整边框 (a corner with the magnifier, an edge, 整张, 自动, 完成), 转 90 度, 删除, 继续 to
+    # 确认照片 and 取消 back. The real photos and the system photo picker run by scope classes (see PHOTO_DIR_*).
+    "library.PhotoScanFlowTest#importSheetOffersPhotoScanOnComics",
+    "library.PhotoScanFlowTest#syntheticPhotosThroughReviewFrameRotateDeleteAndConfirm",
 ]
 # The UI tasks that run at the large system font; every other one runs at 1.0.
 LARGE_FONT_UI_CLASSES = ("#largeDarkLearningPages", "#contextualLargeFont")
+
+# 2026-12-10, 2.10.0 R2 SPEC 3.2/3.7: two scopes that run on the parity display (1080 x 2340 at
+# 440 dpi, the same 430 dp logical width as the iOS parity simulator), not the 1206 x 2622 / 480 of
+# the other scopes (which stay as they were).
+#  "screens"  only the UI tasks that write screenshots of whole screens (library, learning pages,
+#             settings, theme, AI models, the glass surfaces, the reader window and card), one task
+#             per process as in "ui"; the pictures are pulled back like the other scopes'.
+#  "startup"  cold-start and tab-switch measurements on the Release APK (no instrumentation, no books).
+PARITY_SIZE = "1080x2340"
+PARITY_DENSITY = "440"
+SCREEN_CLASSES = [
+    "learning.LearningUiParityTest#fourTabsOpenOnTodayWithItsNumbers",
+    "learning.LearningUiParityTest#todayFitsOneScreen",
+    "learning.LearningUiParityTest#notebookSegmentsStatusBarAndFilters",
+    "learning.LearningUiParityTest#wordDetailMarksStatusListsSourcesAndOpensThem",
+    "learning.LearningUiParityTest#practicePageListsTheTwoReviewsClozeAndTheReport",
+    "learning.LearningUiParityTest#libraryListsTheFixtureBooksAndEditsOne",
+    "learning.LearningUiParityTest#emptyLearningPages",
+    "learning.LearningUiParityTest#darkLearningPages",
+    "learning.LearningUiParityTest#primaryTabsAndLocalModels",
+    "learning.LearningUiParityTest#aiModelsProvidersAndModels",
+    "learning.LearningUiParityTest#contextualLookupActionsAndAI",
+    "ui.GlassSurfacesScreenshotTest#readerBarsAndCardsOverTheText",
+    "ui.GlassSurfacesScreenshotTest#shelfLearningAndTabBar",
+    "reader.ReaderWindowTest",
+    "reader.ReaderAIActionBarTest#aiReadingOpensTheLensSheetFromAShortMenu",
+    "reader.ReaderAIActionBarTest#aBookCardsSourceOpensIsRevisedAndTranslatedAgain",
+    # 2.10.0 R5: library-import-sheet / library-photo-review / library-photo-frame / library-screenshot-confirm.
+    "library.PhotoScanFlowTest#importSheetOffersPhotoScanOnComics",
+    "library.PhotoScanFlowTest#syntheticPhotosThroughReviewFrameRotateDeleteAndConfirm",
+]
+# The instrumentation runner of the test package (androidApp/src/androidTest/.../test/JerreaderTestRunner.kt).
+TEST_RUNNER = "com.jerreader.android.test/com.jerreader.android.test.JerreaderTestRunner"
+STARTUP_RUNS = 11          # the first of every group is dropped
+TAB_ROUNDS = 20            # one round: 学习, 设置, 书架
+STARTUP_ACTIVITY = "com.jerreader.android/.MainActivity"
 
 # ReaderRealRubyBookTest checks furigana selections in a real Japanese book.
 # It runs only when JERREADER_ANDROID_REAL_RUBY_EPUB names the developer's own
@@ -123,6 +196,22 @@ LARGE_FONT_UI_CLASSES = ("#largeDarkLearningPages", "#contextualLargeFont")
 # right after it.
 REAL_RUBY_CLASS = "reader.ReaderRealRubyBookTest"
 REAL_RUBY_DEVICE_PATH = "/data/local/tmp/JerreaderRealRubyBook.epub"
+# 2.10.0: the writing-direction checks on the same book (cold starts, chapter
+# jumps, page turns and 排版方向 switches, paginated and scrolling). It reads
+# the book from the same staged path, so it runs between the push and the removal.
+REAL_WRITING_MODE_CLASS = "reader.ReaderRealBookWritingModeTest"
+# 2.10.0 the reading window on the same book, for the user's two pictures (2 tests):
+# a tapped sentence's window in vertical text keeps clear of the tapped column, stays on the
+# screen and shows whole rows, and a sentence that begins with a one-kanji ruby at the end of
+# a line (horizontal) is painted as one outline. The page names the sentences by geometry;
+# nothing of the book's text is written down. Runs between the push and the removal as well.
+REAL_WINDOW_CLASS = "reader.ReaderRealBookWindowTest"
+# 2.10.0 R5: the developer's own photos for PhotoScanFlowTest's real-photo test (31 of them), a folder of pictures given
+# by JERREADER_ANDROID_PHOTO_DIR (scope classes only; safe_ios_validation.py checks it is outside the repository). The
+# files are pushed into the disposable guest's /data/local/tmp for the classes named, handed to the test as
+# `-e jerreaderPhotoDir <that folder>`, and removed right after. Name the class with
+# JERREADER_ANDROID_TEST_CLASSES=library.PhotoScanFlowTest#realPhotosThroughReviewFrameRotateDeleteAndConfirm.
+PHOTO_DIR_DEVICE_PATH = "/data/local/tmp/jerreader-photos"
 
 
 def preserve_screenshots(command, output, label):
@@ -133,9 +222,29 @@ def preserve_screenshots(command, output, label):
     command(["pull", "/sdcard/Android/data/com.jerreader.android/files/learning-ui", str(snapshot)])
     destination = output / "screenshots"
     destination.mkdir(exist_ok=True)
-    for path in snapshot.iterdir():
-        if path.is_file():
-            shutil.copyfile(path, destination / path.name)
+    # Android returns every file from previous tasks at every pull. Reuse
+    # identical bytes within this completed run and publish new versions by
+    # rename, never by truncating an earlier snapshot. A partial pull above
+    # leaves the published directory alone.
+    import tempfile
+    with tempfile.TemporaryDirectory(dir=output) as scratch:
+        for path in snapshot.iterdir():
+            if path.is_symlink() or not path.is_file():
+                continue
+            current = destination / path.name
+            temp = Path(scratch) / path.name
+            if (current.is_file() and not current.is_symlink()
+                    and current.stat().st_size == path.stat().st_size
+                    and current.read_bytes() == path.read_bytes()):
+                try:
+                    os.link(current, temp)
+                except OSError:
+                    continue  # A volume without hard links still has both copies.
+                os.replace(temp, path)
+                continue
+            # The pulled snapshot itself remains a separate copy.
+            shutil.copyfile(path, temp)
+            os.replace(temp, current)
 
 def verify_report(text, minimum_tests=None):
     matches = re.findall(r"OK \((\d+) tests?\)", text)
@@ -147,6 +256,17 @@ def verify_report(text, minimum_tests=None):
         len(re.findall(r"^INSTRUMENTATION_STATUS_CODE: 0\s*$", text, re.MULTILINE)) != count):
         raise RuntimeError("The reviewed Android test set was not fully executed without skips")
     return count
+
+def verify_build_stamp(text, expected):
+    """2.10.0 R2: every instrumentation process prints JERREADER_TEST_STAMP=<test package> APP=<app package>
+    (JerreaderTestRunner); both must be the stamp the build left, else the run went to an old package."""
+    found = re.findall(r"JERREADER_TEST_STAMP=(\S+) APP=(\S+)", text)
+    if not found:
+        raise RuntimeError("STALE_TEST_BINARY: the instrumentation output has no JERREADER_TEST_STAMP line")
+    for test_stamp, app_stamp in found:
+        if test_stamp != expected or app_stamp != expected:
+            raise RuntimeError("STALE_TEST_BINARY: test package %s, app %s, but this build is %s" % (test_stamp, app_stamp, expected))
+    return found
 
 def verify_guest_startup(windows, events):
     if "WINDOW MANAGER WINDOWS" not in windows or "DUMP TIMEOUT" in windows or not events.strip():
@@ -254,6 +374,66 @@ def node_center(hierarchy, label):
                     return (left + right) // 2, (top + bottom) // 2
     raise RuntimeError("Release UI did not show " + label)
 
+def node_centers(hierarchy, label):
+    """Centres of every on-screen node whose text or description is exactly `label`, as (x, y, bounds)."""
+    found = []
+    for node in ElementTree.fromstring(hierarchy).iter("node"):
+        if label in (node.get("text"), node.get("content-desc")):
+            bounds = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds", ""))
+            if bounds:
+                left, top, right, bottom = map(int, bounds.groups())
+                if right > left and bottom > top:
+                    found.append(((left + right) // 2, (top + bottom) // 2, node.get("bounds")))
+    return found
+
+def tab_center(hierarchy, label):
+    """The tab bar's node for `label`: of several nodes with the same words (a page title, say) the lowest one."""
+    found = node_centers(hierarchy, label)
+    if not found: raise RuntimeError("Release UI did not show " + label)
+    return max(found, key=lambda item: item[1])
+
+def parse_start_report(text):
+    """am start -W: TotalTime, WaitTime (ms) and LaunchState; refuses a start that was not ok."""
+    if "Status: ok" not in text: raise RuntimeError("am start -W did not report Status: ok")
+    values = {}
+    for key in ("TotalTime", "WaitTime"):
+        match = re.search(r"^" + key + r": (\d+)\s*$", text, re.MULTILINE)
+        if not match: raise RuntimeError("am start -W did not report " + key)
+        values[key] = int(match[1])
+    state = re.search(r"^LaunchState: (\w+)", text, re.MULTILINE)
+    values["LaunchState"] = state[1] if state else None
+    return values
+
+def parse_displayed(logcat):
+    """The last 'Displayed com.jerreader.android/...: +1s234ms' line of a logcat dump, in ms (None if absent)."""
+    last = None
+    for line in logcat.splitlines():
+        match = re.search(r"Displayed " + re.escape(PACKAGE) + r"/\S+: \+(?:(\d+)s)?(?:(\d+)ms)?", line)
+        if match and (match[1] or match[2]):
+            last = int(match[1] or 0) * 1000 + int(match[2] or 0)
+    return last
+
+def parse_gfxinfo(text):
+    """Frame statistics of `dumpsys gfxinfo <package>` (total, janky count and percent, percentiles in ms)."""
+    def number(pattern, kind=int):
+        match = re.search(pattern, text)
+        return kind(match[1]) if match else None
+    return dict(
+        total_frames=number(r"Total frames rendered: (\d+)"),
+        janky_frames=number(r"Janky frames: (\d+)"),
+        janky_percent=number(r"Janky frames: \d+ \(([\d.]+)%\)", float),
+        p50_ms=number(r"50th percentile: (\d+)ms"), p90_ms=number(r"90th percentile: (\d+)ms"),
+        p95_ms=number(r"95th percentile: (\d+)ms"), p99_ms=number(r"99th percentile: (\d+)ms"),
+        missed_vsync=number(r"Number Missed Vsync: (\d+)"), slow_ui_thread=number(r"Number Slow UI thread: (\d+)"),
+        slow_draw=number(r"Number Slow issue draw commands: (\d+)"),
+        frame_deadline_missed=number(r"Number Frame deadline missed: (\d+)"),
+    )
+
+def median(values):
+    ordered = sorted(values)
+    middle = len(ordered) // 2
+    return ordered[middle] if len(ordered) % 2 else (ordered[middle - 1] + ordered[middle]) / 2
+
 def verify_no_release_crash(crashes, pid_before, pid_after):
     if "Process: " + PACKAGE in crashes or ("FATAL EXCEPTION" in crashes and PACKAGE in crashes):
         raise RuntimeError("Release APK crashed during the smoke test")
@@ -280,9 +460,120 @@ def verify_release_components(logcat):
         raise RuntimeError("Release APK could not create an ML Kit component registrar")
 
 
+def dexopt_state(command):
+    """The package's compiler filter lines from `dumpsys package` (recorded with each measured group)."""
+    lines = command(["shell", "dumpsys", "package", PACKAGE], timeout=60).splitlines()
+    for index, line in enumerate(lines):
+        if "Dexopt state" in line:
+            return [item.strip() for item in lines[index:index + 8]]
+    return []
+
+def measure_startup(command, output, release_app):
+    """2.10.0 SPEC 3.7: cold starts of the Release APK (default dexopt state, then after
+    `cmd package compile -m speed-profile -f`) and tab-switch frame times. Numbers are for before/after
+    comparison on this emulator (software renderer, CPU count in android-device.json); they are not a phone's. The Release shelf
+    is empty, so shelf scrolling is not measured here."""
+    scales = {name: command(["shell", "settings", "get", "global", name]).strip()
+              for name in ("window_animation_scale", "transition_animation_scale", "animator_duration_scale")}
+    result = dict(scope="startup", package=PACKAGE, activity=STARTUP_ACTIVITY, apk=release_app.name,
+                  apk_bytes=release_app.stat().st_size,
+                  screen=command(["shell", "wm", "size"]).strip(), density=command(["shell", "wm", "density"]).strip(),
+                  animation_scales=scales, runs_per_group=STARTUP_RUNS, runs_dropped=1, tab_rounds=TAB_ROUNDS,
+                  shelf_scrolling="not measured: the Release package's shelf is empty", groups={}, tabs={})
+    sha = hashlib.sha256()
+    with release_app.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""): sha.update(block)
+    result["apk_sha256"] = sha.hexdigest()
+    command(["logcat", "-b", "crash", "-c"])
+    installed = command(["install", "-r", str(release_app)], timeout=180)
+    if "Success" not in installed: raise RuntimeError("Release APK installation was not confirmed")
+    # The first start builds the database and installs the baseline profile; it is not counted.
+    command(["shell", "am", "start", "-W", "-S", "-n", STARTUP_ACTIVITY], timeout=90)
+    time.sleep(15)
+    def dump():
+        command(["shell", "rm", "-f", "/data/local/tmp/jerreader-startup-ui.xml"])
+        command(["shell", "uiautomator", "dump", "/data/local/tmp/jerreader-startup-ui.xml"], timeout=60)
+        return command(["shell", "cat", "/data/local/tmp/jerreader-startup-ui.xml"])
+    def cold_starts(group):
+        runs = []
+        for index in range(STARTUP_RUNS):
+            command(["logcat", "-c"])
+            command(["shell", "am", "force-stop", PACKAGE])
+            time.sleep(2)
+            start = parse_start_report(command(["shell", "am", "start", "-W", "-S", "-n", STARTUP_ACTIVITY], timeout=90))
+            displayed = None
+            for _ in range(6):
+                time.sleep(1)
+                displayed = parse_displayed(command(["logcat", "-d"], timeout=60))
+                if displayed is not None: break
+            runs.append(dict(index=index + 1, counted=index > 0, displayed_ms=displayed, **start))
+            time.sleep(3)
+        kept = [run for run in runs if run["counted"]]
+        summary = dict(runs=runs, dexopt=dexopt_state(command))
+        for key in ("TotalTime", "WaitTime", "displayed_ms"):
+            values = [run[key] for run in kept if run[key] is not None]
+            summary[key + "_values"] = values
+            summary[key + "_median"] = median(values) if values else None
+            summary[key + "_min_max"] = [min(values), max(values)] if values else None
+        summary["not_cold"] = [run["index"] for run in kept if run["LaunchState"] != "COLD"]
+        result["groups"][group] = summary
+        print("STARTUP_MEDIAN group=%s TotalTime=%s WaitTime=%s Displayed=%s n=%d" % (
+            group, summary["TotalTime_median"], summary["WaitTime_median"], summary["displayed_ms_median"], len(kept)), flush=True)
+    def tab_switching(label):
+        command(["shell", "am", "start", "-W", "-n", STARTUP_ACTIVITY], timeout=90)
+        time.sleep(3)
+        hierarchy = dump()
+        spots = {tab: tab_center(hierarchy, tab) for tab in ("书架", "学习", "设置")}
+        command(["shell", "dumpsys", "gfxinfo", PACKAGE, "reset"])
+        for _ in range(TAB_ROUNDS):
+            for tab in ("学习", "设置", "书架"):
+                command(["shell", "input", "tap", str(spots[tab][0]), str(spots[tab][1])])
+                time.sleep(0.6)
+        time.sleep(1)
+        text = command(["shell", "dumpsys", "gfxinfo", PACKAGE], timeout=60)
+        (output / ("startup-gfxinfo-" + label + ".txt")).write_text(text)
+        if "导入电子书" not in dump(): raise RuntimeError("Tab switching did not end on the shelf")
+        verify_no_release_crash(command(["logcat", "-b", "crash", "-d"]), "1", "1")
+        stats = parse_gfxinfo(text)
+        stats["tab_positions"] = {tab: spot[2] for tab, spot in spots.items()}
+        result["tabs"][label] = stats
+        print("STARTUP_TABS label=%s %s" % (label, json.dumps({k: v for k, v in stats.items() if k != "tab_positions"})), flush=True)
+    cold_starts("default")
+    tab_switching("default")
+    compiled = command(["shell", "cmd", "package", "compile", "-m", "speed-profile", "-f", PACKAGE], timeout=300)
+    result["compile_speed_profile"] = compiled.strip()
+    cold_starts("speed-profile")
+    tab_switching("speed-profile")
+    # Extra, outside the brief: the same tab switches with animations on (the guest runs with them off).
+    for name in scales: command(["shell", "settings", "put", "global", name, "1"])
+    tab_switching("speed-profile-animations-1")
+    for name in scales: command(["shell", "settings", "put", "global", name, "0"])
+    (output / "startup-result.json").write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n")
+    lines = ["Cold start of the Release APK (%s, %s, %s), %d runs per group, first dropped; animation scales %s" % (
+        release_app.name, result["screen"], result["density"], STARTUP_RUNS, scales)]
+    for group, summary in result["groups"].items():
+        lines.append("%s: TotalTime median %s ms %s; WaitTime median %s ms %s; Displayed median %s ms %s" % (
+            group, summary["TotalTime_median"], summary["TotalTime_values"], summary["WaitTime_median"],
+            summary["WaitTime_values"], summary["displayed_ms_median"], summary["displayed_ms_values"]))
+    for label, stats in result["tabs"].items():
+        lines.append("tabs %s (%d switches): janky %s (%s%%), p50 %s p90 %s p95 %s p99 %s ms, total frames %s" % (
+            label, TAB_ROUNDS * 3, stats["janky_frames"], stats["janky_percent"], stats["p50_ms"], stats["p90_ms"],
+            stats["p95_ms"], stats["p99_ms"], stats["total_frames"]))
+    lines.append("shelf scrolling: not measured (the Release shelf is empty)")
+    (output / "startup-summary.txt").write_text("\n".join(lines) + "\n")
+    print("\n".join(lines), flush=True)
+
+def guest_cores(env):
+    """Pick the CPU count for one read-only emulator, without editing the AVD."""
+    value = env.get("JERREADER_ANDROID_GUEST_CORES", "2")
+    if value not in ("2", "4"):
+        raise RuntimeError("JERREADER_ANDROID_GUEST_CORES must be 2 or 4")
+    return int(value)
+
+
 def main():
     destination, output_arg, scope = sys.argv[1:]
-    if scope not in ("full", "ui", "ruby", "data", "pdf", "regression"): raise RuntimeError("Unexpected Android validation scope")
+    if scope not in ("full", "ui", "ruby", "data", "pdf", "regression", "startup", "screens", "classes"): raise RuntimeError("Unexpected Android validation scope")
     match = re.fullmatch(r"platform=Android,serial=(emulator-5580),avd=([A-Za-z0-9_-]+)", destination)
     if not match or os.environ.get("JERREADER_ALLOW_SIMULATOR") != "1":
         raise RuntimeError("Missing approved single emulator destination")
@@ -291,9 +582,10 @@ def main():
     if "safe_ios_validation.py" not in parent:
         raise RuntimeError("Use scripts/safe_android_build.sh test; never run this helper directly")
     output = Path(output_arg).resolve()
-    if output.parent != (ROOT / ".build/SafeValidationLogs").resolve():
+    if output.parent != (guard.inputs.data_root(ROOT) / "SafeValidationLogs").resolve():
         raise RuntimeError("Unexpected report directory")
     serial, avd = match.groups()
+    cores = guest_cores(os.environ)
     sdk = Path(os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT") or "")
     adb = sdk / "platform-tools/adb"
     emulator = sdk / "emulator/emulator"
@@ -301,12 +593,21 @@ def main():
     test = ROOT / "androidApp/build/outputs/apk/androidTest/debug/androidApp-debug-androidTest.apk"
     release_smoke = os.environ.get("JERREADER_ANDROID_RELEASE_SMOKE") == "1"
     release_app = ROOT / RELEASE_APK
-    for path in (adb, emulator, app, test, *([release_app] if release_smoke else [])):
+    startup = scope == "startup"
+    expected_stamp = os.environ.get("JERREADER_EXPECTED_BUILD_STAMP", "")
+    if not startup and not expected_stamp: raise RuntimeError("STALE_TEST_BINARY: no expected build stamp from the entry")
+    if expected_stamp: (output / "build-stamp.txt").write_text(expected_stamp + "\n")
+    # "startup" measures the Release package alone, so it needs neither the Debug package nor the test package.
+    for path in (adb, emulator, *([] if startup else [app, test]), *([release_app] if release_smoke or startup else [])):
         if not path.is_file(): raise RuntimeError("Required prebuilt artifact or SDK tool missing: " + str(path))
     real_ruby = os.environ.get("JERREADER_ANDROID_REAL_RUBY_EPUB", "")
     real_ruby_book = Path(real_ruby) if real_ruby else None
-    if real_ruby_book and (scope not in ("full", "ruby") or not real_ruby_book.is_file()):
+    if real_ruby_book and (scope not in ("full", "ruby", "classes") or not real_ruby_book.is_file()):
         raise RuntimeError("The real ruby EPUB needs scope full or ruby and an existing file")
+    photo_dir = os.environ.get("JERREADER_ANDROID_PHOTO_DIR", "")
+    photo_folder = Path(photo_dir) if photo_dir else None
+    if photo_folder and (scope != "classes" or not photo_folder.is_dir()):
+        raise RuntimeError("The real photos need scope classes and an existing folder")
     def command(args, timeout=60):
         result = subprocess.run([str(adb), "-s", serial, *args], text=True, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, timeout=timeout)
@@ -341,7 +642,7 @@ def main():
     with (output / "emulator.log").open("w") as stream:
         process = subprocess.Popen([str(emulator), "-avd", avd, "-port", "5580", "-read-only",
             "-no-snapshot", "-no-window", "-no-audio", "-no-boot-anim", "-gpu", "swiftshader",
-            "-feature", "-Vulkan", "-cores", "2", "-memory", "2048"], stdout=stream, stderr=subprocess.STDOUT)
+            "-feature", "-Vulkan", "-cores", str(cores), "-memory", "2048"], stdout=stream, stderr=subprocess.STDOUT)
         try:
             command(["wait-for-device"], timeout=180)
             deadline = time.monotonic() + 180
@@ -357,25 +658,29 @@ def main():
             prepare_offline_guest(command)
             # Match iPhone 16 Pro's 402 x 874 logical viewport in this disposable guest.
             # Keeping equal logical width avoids mistaking different line wrapping for a UI bug.
-            command(["shell", "wm", "size", "1206x2622"])
-            command(["shell", "wm", "density", "480"])
+            # The "screens" and "startup" scopes use the parity display instead: 1080 x 2340 at 440 dpi (430 dp wide).
+            # Scope "classes" (2.10.0 R2) uses it only when JERREADER_ANDROID_PARITY_DISPLAY=1.
+            parity = scope in ("screens", "startup") or (scope == "classes" and os.environ.get("JERREADER_ANDROID_PARITY_DISPLAY") == "1")
+            command(["shell", "wm", "size", PARITY_SIZE if parity else "1206x2622"])
+            command(["shell", "wm", "density", PARITY_DENSITY if parity else "480"])
             for setting in ("window_animation_scale", "transition_animation_scale", "animator_duration_scale"):
                 command(["shell", "settings", "put", "global", setting, "0"])
             command(["shell", "input", "keyevent", "82"])
             clean_temporary_test_apps(command)
-            command(["install", "-r", "-t", str(app)], timeout=120)
-            command(["install", "-r", "-t", str(test)], timeout=120)
-            # Only this owned read-only guest's temporary overlay is reset. The
-            # original AVD data stays intact; UI comparison starts with an empty shelf.
-            if command(["shell", "pm", "clear", "com.jerreader.android"]).strip() != "Success":
-                raise RuntimeError("Could not prepare a clean temporary test app")
+            if not startup:
+                command(["install", "-r", "-t", str(app)], timeout=120)
+                command(["install", "-r", "-t", str(test)], timeout=120)
+                # Only this owned read-only guest's temporary overlay is reset. The
+                # original AVD data stays intact; UI comparison starts with an empty shelf.
+                if command(["shell", "pm", "clear", "com.jerreader.android"]).strip() != "Success":
+                    raise RuntimeError("Could not prepare a clean temporary test app")
             wait_for_stable_resources("Android ready before tests")
             verify_offline_guest(command)
             print("Offline guest confirmed: airplane mode enabled, Wi-Fi disabled", flush=True)
             check_guest_startup("startup")
             print("Guest startup verified: no boot/service ANR or blocking ANR window", flush=True)
             (output / "android-device.json").write_text(json.dumps(dict(
-                avd=avd, scope=scope, cores=2, memory_mib_requested=2048, renderer="swiftshader", guest_vulkan=False,
+                avd=avd, scope=scope, cores=cores, memory_mib_requested=2048, renderer="swiftshader", guest_vulkan=False,
                 memory_total=command(["shell", "cat", "/proc/meminfo"]).splitlines()[0],
                 android_release=command(["shell", "getprop", "ro.build.version.release"]).strip(),
                 sdk=command(["shell", "getprop", "ro.build.version.sdk"]).strip(),
@@ -383,21 +688,85 @@ def main():
                 density=command(["shell", "wm", "density"]).strip(),
             ), indent=2) + "\n")
             reports = []
+            if startup:
+                measure_startup(command, output, release_app)
+                return
             def instrument(names, label, minimum, managed_font=False, extra=()):
                 classes = ",".join("com.jerreader.android." + name for name in names)
                 args = ["shell", "am", "instrument", "-w", "-r", "-e", "class", classes]
                 if managed_font: args += ["-e", "jerreaderFontScaleManaged", "true"]
                 args += list(extra)
-                report = command(args + ["com.jerreader.android.test/androidx.test.runner.AndroidJUnitRunner"], timeout=1200)
+                report = command(args + [TEST_RUNNER], timeout=1200)
                 (output / ("instrumentation-" + label + ".txt")).write_text(report)
                 reports.append(report)
                 (output / "instrumentation.txt").write_text("\n".join(reports))
                 print(report, flush=True)
                 verify_report(report, minimum_tests=minimum)
+                stamps = verify_build_stamp(report, expected_stamp)
+                print("Build stamp confirmed for %s: JERREADER_TEST_STAMP=%s APP=%s" % (label, stamps[-1][0], stamps[-1][1]), flush=True)
+            # JERREADER_ANDROID_CONTINUE_ON_FAILURE=1 (2.10.0 R6 T3): the package is installed once (above); then each class
+            # gets its own `am instrument -e class <class>`, and a class that fails, crashes or runs past its limit
+            # (JERREADER_ANDROID_CLASS_TIMEOUT_SECONDS, default 900) is noted while the next one still runs. At the
+            # end class-results.tsv is written, a coverage line is printed, and the run fails if any class was not ok.
+            # Unset: nothing below is used and the first failure stops the run as before.
+            continue_on_failure = os.environ.get("JERREADER_ANDROID_CONTINUE_ON_FAILURE") == "1"
+            class_limit = int(os.environ.get("JERREADER_ANDROID_CLASS_TIMEOUT_SECONDS", "900"))
+            class_results = []
+            def run_class(names, label, managed_font=False, extra=()):
+                classes = ",".join("com.jerreader.android." + name for name in names)
+                args = ["shell", "am", "instrument", "-w", "-r", "-e", "class", classes]
+                if managed_font: args += ["-e", "jerreaderFontScaleManaged", "true"]
+                args += list(extra)
+                started = time.monotonic()
+                timed_out = False
+                try:
+                    report = command(args + [TEST_RUNNER], timeout=class_limit)
+                except subprocess.TimeoutExpired as error:
+                    timed_out = True
+                    partial = error.stdout or ""
+                    report = partial.decode("utf-8", "replace") if isinstance(partial, bytes) else partial
+                    for package in ("com.jerreader.android.test", "com.jerreader.android"):
+                        try: command(["shell", "am", "force-stop", package], timeout=30)
+                        except (RuntimeError, subprocess.TimeoutExpired): pass
+                except RuntimeError as error:
+                    report = str(error)
+                seconds = time.monotonic() - started
+                (output / ("instrumentation-" + label + ".txt")).write_text(report)
+                reports.append(report)
+                print(report, flush=True)
+                def codes(value): return len(re.findall(r"^INSTRUMENTATION_STATUS_CODE: %s\s*$" % value, report, re.MULTILINE))
+                passed, failed, skipped = codes("0"), codes("-1") + codes("-2"), codes("-3") + codes("-4")
+                crashed = (not timed_out) and ("Process crashed" in report or "INSTRUMENTATION_FAILED" in report)
+                finished = bool(re.search(r"OK \(\d+ tests?\)", report)) or "FAILURES!!!" in report
+                if not timed_out and not crashed and not finished: crashed = True  # ended without a result line
+                found = re.findall(r"JERREADER_TEST_STAMP=(\S+) APP=(\S+)", report)
+                if found: verify_build_stamp(report, expected_stamp)  # an old package stops the whole run
+                ok = not (timed_out or crashed or failed or skipped) and passed > 0
+                status = "ok" if ok else "timeout" if timed_out else "crash" if crashed else "skip" if skipped and not failed else "fail"
+                class_results.append((",".join(names), passed, failed, int(crashed), int(timed_out), skipped, round(seconds), status))
+                print("CLASS RESULT %s: %s (passed %s, failed %s, crash %s, timeout %s, skipped %s, %ss)" % (
+                    ",".join(names), status, passed, failed, int(crashed), int(timed_out), skipped, round(seconds)), flush=True)
+            def conclude():
+                if not continue_on_failure or not class_results: return
+                lines = ["class\tpassed\tfailed\tcrash\ttimeout\tskipped\tseconds\tstatus"]
+                lines += ["\t".join(str(item) for item in row) for row in class_results]
+                (output / "class-results.tsv").write_text("\n".join(lines) + "\n")
+                bad = [row for row in class_results if row[7] != "ok"]
+                total = sum(row[1] + row[2] + row[5] for row in class_results)
+                print("COVERAGE: %s classes run, %s tests run, %s passed, %s classes not ok (failed %s, crash %s, timeout %s, skipped %s)" % (
+                    len(class_results), total, sum(row[1] for row in class_results), len(bad),
+                    sum(row[2] for row in class_results), sum(row[3] for row in class_results),
+                    sum(row[4] for row in class_results), sum(row[5] for row in class_results)), flush=True)
+                class_results.clear()
+                if bad:
+                    raise RuntimeError("%s of the classes were not ok: %s" % (len(bad), ", ".join(row[0] + "=" + row[7] for row in bad)))
             # "regression" is the regression set alone. Since 2.7.0 (80 tests, 29 UI tasks) "full" with the
             # Release smoke needs about 31 minutes, past the 30-minute device stage; the stage limit stays and
             # the set runs as "regression" + "ui" (with the Release smoke) + "ruby" (with the real book).
-            if scope in ("full", "regression"): instrument(REGRESSION_CLASSES, "regression", 17 + len(DATA_CLASSES))
+            if scope in ("full", "regression"):
+                if continue_on_failure:
+                    for index, name in enumerate(REGRESSION_CLASSES): run_class([name], "regression-" + str(index + 1))
+                else: instrument(REGRESSION_CLASSES, "regression", 17 + len(DATA_CLASSES))
             if scope == "data": instrument(DATA_CLASSES, "data", len(DATA_CLASSES))
             if scope == "pdf": instrument(PDF_CLASSES, "pdf", 4)
             if scope == "ruby":
@@ -408,24 +777,60 @@ def main():
             # Global font changes can restart System UI while UiAutomation is
             # attached. Prepare each size outside instrumentation, then run
             # each reviewed UI task once in its own fresh process, serially.
-            for index, test_class in enumerate(UI_CLASSES if scope not in ("ruby", "data", "pdf", "regression") else []):
-                font = "1.5" if test_class.endswith(LARGE_FONT_UI_CLASSES) else "1.0"
-                command(["shell", "settings", "put", "system", "font_scale", font])
-                time.sleep(2)
-                print("Prepared UI task %s with system font scale %s" % (index + 1, font), flush=True)
-                instrument([test_class], "ui-" + str(index + 1), 1, managed_font=True)
-                preserve_screenshots(command, output, "ui-" + str(index + 1))
-            if scope not in ("ruby", "data", "pdf", "regression"):
-                verify_report("\n".join(reports), minimum_tests=len(UI_CLASSES) + (17 + len(DATA_CLASSES) if scope == "full" else 0))
-            if real_ruby_book:
+            # Scope "classes": the classes (or Class#method) named in JERREADER_ANDROID_TEST_CLASSES, in that order,
+            # one process each as in "ui" (the entry already checked the names); a real book, when given, is pushed
+            # once for all of them and removed at the end.
+            named = os.environ.get("JERREADER_ANDROID_TEST_CLASSES", "").split(",") if scope == "classes" else []
+            ui_classes = SCREEN_CLASSES if scope == "screens" else UI_CLASSES if scope in ("full", "ui") else named
+            if scope == "classes" and not all(named): raise RuntimeError("Scope classes needs JERREADER_ANDROID_TEST_CLASSES")
+            named_book = scope == "classes" and real_ruby_book
+            if named_book:
+                command(["push", str(real_ruby_book), REAL_RUBY_DEVICE_PATH], timeout=180)
+            book_extra = ["-e", "jerreaderRealRubyBytes", str(real_ruby_book.stat().st_size)] if named_book else []
+            named_photos = scope == "classes" and photo_folder
+            if named_photos:
+                command(["shell", "rm", "-rf", PHOTO_DIR_DEVICE_PATH], timeout=60)
+                command(["push", str(photo_folder), PHOTO_DIR_DEVICE_PATH], timeout=900)
+                book_extra += ["-e", "jerreaderPhotoDir", PHOTO_DIR_DEVICE_PATH]
+            try:
+                for index, test_class in enumerate(ui_classes):
+                    font = "1.5" if test_class.endswith(LARGE_FONT_UI_CLASSES) else "1.0"
+                    command(["shell", "settings", "put", "system", "font_scale", font])
+                    time.sleep(2)
+                    print("Prepared UI task %s with system font scale %s" % (index + 1, font), flush=True)
+                    if continue_on_failure:
+                        run_class([test_class], "ui-" + str(index + 1), managed_font=True, extra=book_extra)
+                    else:
+                        instrument([test_class], "ui-" + str(index + 1), 1, managed_font=True, extra=book_extra)
+                    try: preserve_screenshots(command, output, "ui-" + str(index + 1))
+                    except RuntimeError as error:
+                        # A named class need not write pictures: nothing to pull is not a failure there.
+                        if continue_on_failure: print("No pictures pulled for ui-%s: %s" % (index + 1, str(error)[:200]), flush=True)
+                        elif scope != "classes" or ("does not exist" not in str(error) and "No such file" not in str(error)): raise
+            finally:
+                if named_book:
+                    try: command(["shell", "rm", "-f", REAL_RUBY_DEVICE_PATH], timeout=30)
+                    except (RuntimeError, subprocess.TimeoutExpired): pass
+                if named_photos:
+                    try: command(["shell", "rm", "-rf", PHOTO_DIR_DEVICE_PATH], timeout=60)
+                    except (RuntimeError, subprocess.TimeoutExpired): pass
+            conclude()
+            if ui_classes and not continue_on_failure:
+                verify_report("\n".join(reports), minimum_tests=len(ui_classes) + (17 + len(DATA_CLASSES) if scope == "full" else 0))
+            if real_ruby_book and scope != "classes":
                 command(["push", str(real_ruby_book), REAL_RUBY_DEVICE_PATH], timeout=180)
                 try:
                     instrument([REAL_RUBY_CLASS], "real-ruby", 1,
                                extra=["-e", "jerreaderRealRubyBytes", str(real_ruby_book.stat().st_size)])
+                    preserve_screenshots(command, output, "real-ruby")
+                    instrument([REAL_WRITING_MODE_CLASS], "real-writing-mode", 1,
+                               extra=["-e", "jerreaderRealRubyBytes", str(real_ruby_book.stat().st_size)])
+                    instrument([REAL_WINDOW_CLASS], "real-window", 2,
+                               extra=["-e", "jerreaderRealRubyBytes", str(real_ruby_book.stat().st_size)])
                 finally:
                     try: command(["shell", "rm", "-f", REAL_RUBY_DEVICE_PATH], timeout=30)
                     except (RuntimeError, subprocess.TimeoutExpired): pass
-                preserve_screenshots(command, output, "real-ruby")
+                preserve_screenshots(command, output, "real-writing-mode")
             if release_smoke:
                 # Same owned disposable guest; use the actual deliverable after the
                 # instrumented Debug suite. An in-place upgrade also verifies that

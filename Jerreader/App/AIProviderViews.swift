@@ -368,6 +368,7 @@ struct ProviderDetailView: View {
             } header: { Text("密钥与地址").sectionTitle() } footer: {
                 Text(kind.isCustom ? "点一下修改名称、密钥或地址。" : kind.setupNote)
             }
+            ProviderUsageSection(store: store, entryID: entryID)
             Section {
                 ForEach(entry.models) { model in
                     NavigationLink {
@@ -393,6 +394,12 @@ struct ProviderDetailView: View {
         .settingsList()
         .navigationTitle(entry.displayName).navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .top, spacing: 0) { SettingsFeedback(error: error, notice: notice) }
+        // 2.10.0: deleting a model left "已添加 …" on top of the page, about
+        // a model that is gone (both ends, since before 2.9.0). A shorter
+        // list drops the notice.
+        .onChange(of: entry.models.map(\.id)) { previous, current in
+            if current.count < previous.count { notice = nil }
+        }
         .sheet(isPresented: $showCredentials) {
             ProviderCredentialsEditor(store: store, entryID: entryID) { notice = $0; error = nil }
         }

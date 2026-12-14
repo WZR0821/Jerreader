@@ -428,7 +428,8 @@ enum JerreaderSchemaV2: VersionedSchema {
     }
 }
 
-// The live model types, as of 2.7.0.
+// The model types as of 2.7.0 (2.9.0 changed none of these, so V3 and V4 name
+// the same live types; V4 is V3 and the two usage tables).
 enum JerreaderSchemaV3: VersionedSchema {
     static let versionIdentifier = Schema.Version(3, 0, 0)
     static let models: [any PersistentModel.Type] = [
@@ -443,12 +444,52 @@ enum JerreaderSchemaV3: VersionedSchema {
     ]
 }
 
+// The live model types, as of 2.9.0: V3 and the AI usage tables (day totals
+// and the last 30 days of requests). Not in the backup.
+enum JerreaderSchemaV4: VersionedSchema {
+    static let versionIdentifier = Schema.Version(4, 0, 0)
+    static let models: [any PersistentModel.Type] = [
+        BookRecord.self,
+        WordLookupRecord.self,
+        TranslationCacheRecord.self,
+        TranslationFavoriteRecord.self,
+        ReadingBookmarkRecord.self,
+        ReadingAnnotationRecord.self,
+        GrammarNoteRecord.self,
+        WordEncounterRecord.self,
+        AIUsageDayRecord.self,
+        AIUsageDetailRecord.self,
+    ]
+}
+
+// 2.10.0 (R3): V4 and the nine tables of the learning features (read
+// sentences, organized items and their sources, grammar levels, quizzes,
+// FSRS states, the task queue). Only tables were added, so V4 still names the
+// same live types and needed no frozen copy. Spec: notes R3-schema.md.
+enum JerreaderSchemaV5: VersionedSchema {
+    static let versionIdentifier = Schema.Version(5, 0, 0)
+    static let models: [any PersistentModel.Type] = JerreaderSchemaV4.models + [
+        ReadSentenceRecord.self,
+        LearningItemRecord.self,
+        LearningItemSourceRecord.self,
+        GrammarLevelCacheRecord.self,
+        QuizSetRecord.self,
+        QuizQuestionRecord.self,
+        QuizAnswerRecord.self,
+        FSRSStateRecord.self,
+        LearningTaskRecord.self,
+    ]
+}
+
 enum JerreaderMigrationPlan: SchemaMigrationPlan {
     static let schemas: [any VersionedSchema.Type] = [
-        JerreaderSchemaV1.self, JerreaderSchemaV2.self, JerreaderSchemaV3.self,
+        JerreaderSchemaV1.self, JerreaderSchemaV2.self, JerreaderSchemaV3.self, JerreaderSchemaV4.self,
+        JerreaderSchemaV5.self,
     ]
     static let stages: [MigrationStage] = [
         .lightweight(fromVersion: JerreaderSchemaV1.self, toVersion: JerreaderSchemaV2.self),
         .lightweight(fromVersion: JerreaderSchemaV2.self, toVersion: JerreaderSchemaV3.self),
+        .lightweight(fromVersion: JerreaderSchemaV3.self, toVersion: JerreaderSchemaV4.self),
+        .lightweight(fromVersion: JerreaderSchemaV4.self, toVersion: JerreaderSchemaV5.self),
     ]
 }

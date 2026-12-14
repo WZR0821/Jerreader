@@ -35,6 +35,8 @@ actor ScriptedRecognizer: MangaTextRecognizer {
     nonisolated let readsVerticalText = true
     private var answers: [String?]
     private(set) var calls = 0
+    /// 2.9.0: how many crops it was asked to read as Chinese.
+    private(set) var chineseCalls = 0
 
     init(_ answers: [String?]) {
         self.answers = answers
@@ -42,6 +44,7 @@ actor ScriptedRecognizer: MangaTextRecognizer {
 
     func transcript(of image: CGImage, language: MangaTextLanguage) async -> String? {
         calls += 1
+        if language == .chinese { chineseCalls += 1 }
         return answers.isEmpty ? nil : answers.removeFirst()
     }
 }
@@ -149,6 +152,24 @@ private func verticalMarksPage() -> CGImage {
     canvas.letter(266, 100, width: 24, height: 24)
     canvas.letter(266, 134, width: 24, height: 24)
     canvas.letter(266, 168, width: 24, height: 24)
+    return MangaPageTextReader.cgImage(from: canvas.image)!
+}
+
+/// One vertical column of `letters` letters in a balloon, optionally
+/// followed by a vertical ellipsis (2.9.0: a block's own language, and a
+/// short balloon's one letter and marks).
+private func columnPage(letters: Int, ellipsis: Bool = false) -> CGImage {
+    var canvas = Canvas(width: 600, height: 420)
+    canvas.ring(cx: 300, cy: 200, rx: 60, ry: 150)
+    for index in 0 ..< letters {
+        canvas.letter(288, 90 + index * 32, width: 24, height: 24)
+    }
+    if ellipsis {
+        let top = 90 + letters * 32
+        for y in [top, top + 8, top + 16] {
+            canvas.block(298, y, width: 4, height: 4)
+        }
+    }
     return MangaPageTextReader.cgImage(from: canvas.image)!
 }
 
@@ -336,6 +357,90 @@ enum MangaReaderHarness {
                 MangaPageTextReader.cleaned("WAIT: 1 SEC", language: .english, vertical: true, shapes: [.bar, .dots]) == "WAIT: 1 SEC",
                 "marks: English untouched"
             )
+        }
+
+        // 2.9.0: a balloon the Japanese model reads as kanji and few kana, in
+        // a Japanese or untagged book, is read again in Chinese and judged
+        // Chinese when that reading is clearly Chinese (past the Shift_JIS
+        // check); a Japanese block with one simplified form in it (单 for 単)
+        // is not; kana in a Chinese book are read again in Japanese; a
+        // Japanese reading is read once and stays as it was.
+        do {
+            let column = columnPage(letters: 4)
+            let inside = CGPoint(x: 300.0 / 600, y: 140.0 / 420)
+            for (book, answers, text, language, judged, calls) in [
+                ("ja", ["清向", "说什么呢"], "说什么呢", MangaTextLanguage.chinese, MangaLanguageJudgement.script, 2),
+                ("", ["说什么呢", "说什么呢"], "说什么呢", .chinese, .script, 2),
+                ("ja", ["血小板単位", "血小板单位"], "血小板単位", .japanese, .book, 2),
+                ("zh", ["あのねえ", "あのねえ"], "あのねえ", .japanese, .script, 2),
+                ("ja", ["すごいね"], "すごいね", .japanese, .book, 1),
+            ] as [(String, [String?], String, MangaTextLanguage, MangaLanguageJudgement, Int)] {
+                let recognizer = ScriptedRecognizer(answers)
+                let reader = MangaPageTextReader(bookLanguage: book, recognizer: recognizer)
+                await reader.prepare(page: 0, image: column)
+                let outcome = await reader.read(page: 0, at: inside)
+                let label = "language (\(book.isEmpty ? "untagged" : book), \(answers))"
+                if case let .found(block) = outcome {
+                    expect(block.text == text, "\(label): text \(block.text), expected \(text)")
+                    expect(block.language == language, "\(label): language \(block.language), expected \(language)")
+                    expect(block.resolvedLanguage == language, "\(label): resolved language \(block.resolvedLanguage)")
+                    expect(block.languageJudgement == judged, "\(label): judged \(block.languageJudgement), expected \(judged)")
+                } else {
+                    expect(false, "\(label): \(outcome)")
+                }
+                let made = await recognizer.calls
+                expect(made == calls, "\(label): \(made) readings, expected \(calls)")
+            }
+            // Read off a face: 台吧 in Chinese is not clearly Chinese, so
+            // the block is not judged Chinese (whatever the Japanese reading
+            // makes of it), and it is read again in Chinese once only.
+            let recognizer = ScriptedRecognizer(["台", "台吧"])
+            let reader = MangaPageTextReader(bookLanguage: "ja", recognizer: recognizer)
+            await reader.prepare(page: 0, image: column)
+            let outcome = await reader.read(page: 0, at: inside)
+            if case let .found(block) = outcome {
+                expect(block.text != "台吧" && block.language == .japanese && block.languageJudgement == .book,
+                       "face: found \(block.text) (\(block.language), \(block.languageJudgement))")
+            }
+            let chinese = await recognizer.chineseCalls
+            expect(chinese == 1, "face: read in Chinese \(chinese) times, expected 1")
+
+            // A reader made for a language chosen on the card reads every
+            // block in it: 清向 is not read again in Chinese, nor judged so.
+            let chosenRecognizer = ScriptedRecognizer(["清向", "说什么呢"])
+            let chosen = MangaPageTextReader(bookLanguage: "ja", judgesEachBlock: false, recognizer: chosenRecognizer)
+            await chosen.prepare(page: 0, image: column)
+            if case let .found(block) = await chosen.read(page: 0, at: inside) {
+                expect(block.language == .japanese && block.languageJudgement == .book,
+                       "chosen ja: found \(block.text) (\(block.language), \(block.languageJudgement))")
+            }
+            let chosenChinese = await chosenRecognizer.chineseCalls
+            expect(chosenChinese == 0, "chosen ja: read in Chinese \(chosenChinese) times, expected 0")
+        }
+
+        // 2.9.0: in a short balloon (one letter and an ellipsis) the page
+        // scan believes あ…; the same reading over three lines it does not.
+        do {
+            let short = columnPage(letters: 1, ellipsis: true)
+            let reader = MangaPageTextReader(bookLanguage: "ja", recognizer: ScriptedRecognizer(["あ…"]))
+            await reader.prepare(page: 0, image: short)
+            let scan = await reader.scanForPageTranslation(page: 0)
+            let items = scan?.items ?? []
+            expect(items.count == 1, "short balloon: \(items.count) blocks, expected 1")
+            if let item = items.first {
+                expect(item.block.text == "あ…", "short balloon: text \(item.block.text)")
+                expect(item.block.isShortBalloon, "short balloon: is short")
+                expect(item.block.isPlausiblePageText, "short balloon: あ… believed")
+            }
+            let long = MangaPageTextReader(bookLanguage: "ja", recognizer: ScriptedRecognizer(["あ…", nil, nil, nil, nil, nil]))
+            await long.prepare(page: 0, image: page)
+            let longScan = await long.scanForPageTranslation(page: 0)
+            if let item = longScan?.items.first {
+                expect(!item.block.isShortBalloon, "three lines: not short")
+                expect(!item.block.isPlausiblePageText, "three lines: あ… not believed")
+            } else {
+                expect(false, "three lines: no block")
+            }
         }
 
         if failures > 0 {

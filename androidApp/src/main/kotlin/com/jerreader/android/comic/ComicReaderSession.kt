@@ -32,6 +32,7 @@ import com.jerreader.shared.learning.ReadingCompanionMode
 import com.jerreader.shared.learning.VocabularyCandidatePolicy
 import com.jerreader.shared.lexical.WordExplanation
 import com.jerreader.shared.library.ReaderAppearance
+import com.jerreader.shared.library.ReaderTapArbitration
 import com.jerreader.shared.manga.MangaTextLanguage
 import com.jerreader.shared.manga.MangaTextPolicy
 import com.jerreader.shared.translation.AIAnswerSource
@@ -41,7 +42,9 @@ import com.jerreader.shared.translation.TranslationProviderMode
 import com.jerreader.shared.translation.TranslationRequest
 import com.jerreader.shared.translation.TranslationResult
 import com.jerreader.shared.ui.ReaderToast
+import com.jerreader.shared.ui.TranslationCardLanguagePolicy
 import com.jerreader.shared.ui.TranslationCardState
+import com.jerreader.shared.ui.TranslationLanguagePair
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -158,8 +161,35 @@ data class ComicCardState(
      * The block as it was read off the page, before any 原文修订 (2.6.0):
      * what 撤销 brings back. Null for a 手输 where nothing was read.
      */
-    val recognizedBlock: MangaReadBlock? = null
-)
+    val recognizedBlock: MangaReadBlock? = null,
+    /**
+     * What the card was asked to read in (2.9.0): the language fixed in the
+     * translation settings, or one the reader picked in the card's 语言 row;
+     * null is 自动, where [sourceLanguage] is what was judged from the block.
+     */
+    val sourceChoice: LanguageCode? = null,
+    /** The language this card translates into, when the reader changed it in 语言; null: the settings'. */
+    val targetLanguage: LanguageCode? = null,
+    /**
+     * The reader changed this card's languages: its translation is no longer
+     * what 整页翻译 made for the settings' pair, so it neither shows nor
+     * replaces that one.
+     */
+    val languagesChanged: Boolean = false
+) {
+    /**
+     * The language the text reader judged this block to be in, which the card
+     * receives with the block (2.9.0): the book's, or the other CJK language
+     * the block's own script pointed to ([MangaReadBlock.languageJudgement]);
+     * where 「已是中文」 comes from ([sourceLanguage] follows it on 自动).
+     */
+    val recognisedLanguage: LanguageCode?
+        get() = when (block.language) {
+            MangaTextLanguage.JAPANESE -> LanguageCode.JAPANESE
+            MangaTextLanguage.CHINESE -> LanguageCode.CHINESE_SIMPLIFIED
+            MangaTextLanguage.ENGLISH -> LanguageCode.ENGLISH
+        }
+}
 
 /** The comic reader's state and actions; the activity renders the paper shell and floating card. */
 @OptIn(org.readium.r2.shared.ExperimentalReadiumApi::class)
@@ -305,6 +335,13 @@ class ComicReaderSession(
     /** Viewport pixel bounds of the currently highlighted comic block, reported by the page composable. */
     var selectionViewportBounds by mutableStateOf<RectF?>(null)
 
+    /**
+     * DEBUG builds only (read by the window placement test): where the card was last placed and the block it was
+     * placed against, both in pixels of the card's layer, which covers the screen. Null in a release build.
+     */
+    @Volatile var cardFrameForTesting: RectF? = null
+    @Volatile var cardAnchorForTesting: RectF? = null
+
     /** Auxiliary reader modals matching `ReaderActivity`. */
     var contextualLookupInput by mutableStateOf<ContextualLookupInput?>(null)
     var grammarDraft by mutableStateOf<GrammarNoteEntity?>(null)
@@ -402,6 +439,23 @@ class ComicReaderSession(
     private var openedSnapshot: PublicationSnapshot? = null
     private var language: String? = null
     private var textReader: MangaPageTextReader? = null
+    /**
+     * The language this book reads in, as its language tag says (2.9.0): what
+     * the card's 本书都用这个源语言 compares with and writes; null while the
+     * book has none (or one the app does not translate from).
+     */
+    var bookSourceLanguage by mutableStateOf<LanguageCode?>(null)
+        private set
+    /**
+     * Text readers of the other languages, made when a card's 语言 asks for a
+     * block to be read again in one (2.9.0): a reader's recognizer and rules
+     * are fixed by its language, so each language has its own. Closed with the
+     * session; the book's own reader is [textReader].
+     */
+    private val languageReaders = mutableMapOf<MangaPageTextReader.Language, MangaPageTextReader>()
+    private val retiredReaders = mutableListOf<MangaPageTextReader>()
+    /** The tag [textReader] was made with (blank is none): it fixes the language the reader reads in. */
+    private var textReaderTag: String? = null
     // About three display pages' worth (2.6.0: by size, as a long strip of a
     // vertical comic weighs as much as several pages), and at least two pages.
     private val bitmaps = object : LruCache<Int, Bitmap>(BITMAP_CACHE_BYTES) {
@@ -416,7 +470,8 @@ class ComicReaderSession(
     /** Looking up what a long press can select. */
     private var pressJob: Job? = null
     /** The finger lifted before the lookup came back: read the selection once it does. */
-    private var pressReleased = false
+    private data class Lift(val point: Offset, val box: ComicUnitRect?)
+    private var pendingLift: Lift? = null
     /** The request of the long press or handle drag under way, whose hold on 预扫 it releases. */
     private var selectionRequest: ComicReadRequests.Request? = null
     /** 预扫 (2.2.2 §6.4): geometry always, OCR and markers only while it is on. */
@@ -456,7 +511,15 @@ class ComicReaderSession(
                     isNotText = { bounds -> state.isNotText(page, bounds) },
                     wantsErase = { bounds, block, isFurniture ->
                         val corrected = block?.let { state.correction(page, bounds, recognized = it.text) }
-                        ComicPageTranslationPolicy.isCandidate(block, isFurniture, corrected)
+                        // 2.9.0: a block already in the target language (已是中文) is left as it is: no masks, so it is never wiped.
+                        ComicPageTranslationPolicy.wantsErase(
+                            block = block,
+                            isFurniture = isFurniture,
+                            corrected = corrected,
+                            language = block?.let { blockSourceLanguage(it, corrected ?: it.text) }
+                                ?: LanguageCode.JAPANESE,
+                            target = graph.translationSettings.preferences.value.targetLanguage
+                        )
                     }
                 ) { done, total ->
                     pageTranslation.scanProgress(page, done, total)
@@ -506,7 +569,7 @@ class ComicReaderSession(
             override fun targetLanguage(): LanguageCode = graph.translationSettings.preferences.value.targetLanguage
             override fun fixedSourceLanguage(): LanguageCode? = this@ComicReaderSession.fixedSourceLanguage()
             override fun languageOf(block: MangaReadBlock, text: String): LanguageCode =
-                detectSourceLanguage(text, if (text == block.text) block.language else textReader?.languageOf(text))
+                blockSourceLanguage(block, text)
             override fun isNotText(page: Int, bounds: ComicUnitRect): Boolean =
                 graph.comicStates.state(this@ComicReaderSession.bookId).isNotText(page, bounds)
             override fun correction(page: Int, bounds: ComicUnitRect, recognized: String): String? =
@@ -522,6 +585,34 @@ class ComicReaderSession(
             override fun releaseText(page: Int): Unit = prescan.releaseText(page)
             override fun showNotice(message: String, forMillis: Long): Unit =
                 this@ComicReaderSession.showNotice(message, forMillis)
+            override fun blocksTranslated(
+                page: Int,
+                blocks: List<Pair<ComicPageTranslationItem, String>>,
+                providerIdentifier: String
+            ) {
+                val recorder = graph.readSentences
+                val target = targetLanguage()
+                blocks.forEach { (item, translated) ->
+                    recorder.record(
+                        com.jerreader.android.learning.ReadSentenceInput(
+                            origin = com.jerreader.shared.translation.ReadingOrigin(
+                                bookId = this@ComicReaderSession.bookId,
+                                bookTitle = bookTitle,
+                                sourceKind = com.jerreader.shared.translation.ReadingOrigin.SOURCE_KIND_COMIC,
+                                origin = com.jerreader.shared.translation.ReadingOrigin.ORIGIN_PAGE,
+                                pageIndex = page,
+                                locatorJson = pageLocatorJson(page, (loadState as? ComicLoadState.Ready)?.pageCount ?: (page + 1)),
+                                regionJson = ComicCrop.regionJson(item.bounds)
+                            ),
+                            sourceText = item.text,
+                            translatedText = translated,
+                            sourceLanguage = item.language,
+                            targetLanguage = target,
+                            providerIdentifier = providerIdentifier
+                        )
+                    )
+                }
+            }
         }
     )
 
@@ -532,6 +623,10 @@ class ComicReaderSession(
     /** The source language fixed in the translation settings; null: judged from what was read (2.5.0, as iOS). */
     private fun fixedSourceLanguage(): LanguageCode? =
         graph.translationSettings.preferences.value.sourceChoice.language
+
+    /** The language [block]'s [text] (the reading, or the reader's 改字 of it) is in (2.9.0: a script judgement of the block counts). */
+    private fun blockSourceLanguage(block: MangaReadBlock, text: String): LanguageCode =
+        detectSourceLanguage(text, if (text == block.text) block.language else textReader?.typedLanguageOf(text))
 
     /** The language a card translates [text] from: the one fixed in the settings, otherwise what the text is in. */
     private fun cardSourceLanguage(text: String, readLanguage: MangaTextLanguage?): LanguageCode =
@@ -571,6 +666,7 @@ class ComicReaderSession(
         }
         title = book.title
         language = book.language
+        bookSourceLanguage = ComicCardLanguages.languageOfTag(book.language)
         val decodedPrefs = decodeStoredReaderPreferences(
             book.preferencesJson,
             graph.appSettings.preferences.value.defaultReaderAppearance
@@ -605,6 +701,7 @@ class ComicReaderSession(
         }
         source = opened
         textReader = MangaPageTextReader(book.language)
+        textReaderTag = book.language?.trim()?.takeIf(String::isNotEmpty)
         // The direction the file declares (a CBZ's ComicInfo.xml), by the same
         // rule as at import; it also corrects one recorded before that rule.
         val declared = withContext(Dispatchers.IO) { runCatching { opened.declaredRightToLeft }.getOrNull() }
@@ -759,6 +856,7 @@ class ComicReaderSession(
             dismissCard()
             boxSelectionMode = false
             currentPage = page
+            pageEndedAtUptime = SystemClock.uptimeMillis()
         }
         pageShown = true
         saveProgress()
@@ -842,8 +940,8 @@ class ComicReaderSession(
         // An edge tap turns at once unless it lands on text this page already
         // knows (a pre-scanned balloon or a block read before); finding and
         // reading text first made turning slow, and missed taps did nothing.
-        if (zone != ComicTapZone.MIDDLE &&
-            (pageRequest != null || !isOnKnownText(reader, page, unit))
+        if (graph.translationSettings.preferences.value.readerEdgeMode == com.jerreader.shared.translation.ReaderEdgeMode.FULL &&
+            zone != ComicTapZone.MIDDLE && !isOnKnownText(reader, page, unit)
         ) {
             turnOrToggle(zone)
             return
@@ -856,7 +954,7 @@ class ComicReaderSession(
             touchedAtNanos = touchedAt,
             zone = zone,
             locate = { it.locatedBlock(page, x, y) },
-            read = { it.read(page, x, y) },
+            read = { reader, _ -> reader.read(page, x, y) },
             // A page not analysed yet: the window around the finger first (§4.2).
             quick = { r, image, onLocated -> r.quickRead(page, image, x, y, onLocated) }
         )
@@ -874,7 +972,7 @@ class ComicReaderSession(
             touchedAtNanos = touchedAt,
             zone = ComicTapZone.MIDDLE,
             locate = { it.locatedBlock(page, rect) },
-            read = { it.read(page, rect) }
+            read = { reader, image -> reader.read(page, rect, original = image) }
         )
     }
 
@@ -901,7 +999,7 @@ class ComicReaderSession(
         touchedAtNanos: Long,
         zone: ComicTapZone,
         locate: suspend (MangaPageTextReader) -> MangaReadBlock?,
-        read: suspend (MangaPageTextReader) -> MangaReadOutcome,
+        read: suspend (MangaPageTextReader, Bitmap?) -> MangaReadOutcome,
         /**
          * The quick read of a tap (§4.2): it hands the balloon it found to
          * its third argument before reading it, so it is outlined as a
@@ -954,7 +1052,7 @@ class ComicReaderSession(
                         locatedPreview = ComicLocatedPreview(request.serial, page, located)
                     }
                     trace.mark(ComicTapTrace.Stage.OCR_START)
-                    read(reader).also { trace.mark(ComicTapTrace.Stage.OCR_END) }
+                    read(reader, image).also { trace.mark(ComicTapTrace.Stage.OCR_END) }
                 }
                 if (!isLive(request)) {
                     // A late result: no card, no notice, nothing cleared (§4.3).
@@ -1022,6 +1120,8 @@ class ComicReaderSession(
     /** 框选 and 调整范围: the reading stops and the next drag on the page draws a box. */
     fun beginBoxSelection() {
         dismissCard()
+        clearSelection()
+        pageTranslation.showOriginal(currentPage)
         boxSelectionMode = true
     }
 
@@ -1040,13 +1140,14 @@ class ComicReaderSession(
      * not turn and its background reading waits meanwhile.
      */
     fun pressText(page: Int, unit: Offset) {
+        longPressAtUptime = SystemClock.uptimeMillis()
         clearSelection()
         // Text is selected on the page as it is (2.5.0): a translated page shows 原图.
         pageTranslation.showOriginal(page)
         val reader = textReader
         val request = beginInteraction(page, ComicReadRequests.Kind.SELECTION)
         selectionRequest = request
-        pressReleased = false
+        pendingLift = null
         if (reader == null || page != currentPage) {
             pressPhase = PressPhase.MISSING
             return
@@ -1059,12 +1160,12 @@ class ComicReaderSession(
             if (!isLive(request) || selectionRequest?.serial != request.serial) return@launch
             if (target == null || target.segments.isEmpty()) {
                 pressPhase = PressPhase.MISSING
-                if (pressReleased) endPress()
+                pendingLift?.let { endPress(it.point, it.box) }
                 return@launch
             }
             textSelection = ComicTextSelection(page, target, x, y, target.index, target.index)
             pressPhase = PressPhase.FOUND
-            if (pressReleased) endPress()
+            pendingLift?.let { endPress(it.point, it.box) }
         }
     }
 
@@ -1080,26 +1181,23 @@ class ComicReaderSession(
      * The long-pressing finger lifted: a selection is read now (or once the
      * lookup comes back); a press on no text that dragged nothing ends here.
      */
-    fun endPress() {
+    fun endPress(point: Offset, rect: ComicUnitRect?) {
+        pendingLift = null
         when (pressPhase) {
-            PressPhase.PENDING -> pressReleased = true
+            PressPhase.PENDING -> pendingLift = Lift(point, rect)
             PressPhase.FOUND -> {
+                extendPressedSelection(point)
                 pressPhase = PressPhase.NONE
                 readSelection()
             }
-            PressPhase.MISSING, PressPhase.NONE -> {
+            PressPhase.MISSING -> {
                 pressPhase = PressPhase.NONE
-                releaseSelectionHold()
+                val request = selectionRequest
+                if (rect != null && request != null && isLive(request)) box(currentPage, rect)
+                else releaseSelectionHold()
             }
+            PressPhase.NONE -> Unit
         }
-    }
-
-    /** The press on no text became a dragged box, which [box] reads. */
-    fun abandonPress() {
-        pressJob?.cancel()
-        pressJob = null
-        pressPhase = PressPhase.NONE
-        pressReleased = false
     }
 
     /**
@@ -1144,7 +1242,7 @@ class ComicReaderSession(
         pressJob?.cancel()
         pressJob = null
         pressPhase = PressPhase.NONE
-        pressReleased = false
+        pendingLift = null
         if (textSelection != null) textSelection = null
         releaseSelectionHold()
     }
@@ -1172,7 +1270,9 @@ class ComicReaderSession(
             touchedAtNanos = System.nanoTime(),
             zone = ComicTapZone.MIDDLE,
             locate = { null },
-            read = { it.readSelection(selection.page, selection.anchorX, selection.anchorY, selection.from, selection.to) }
+            read = { reader, _ ->
+                reader.readSelection(selection.page, selection.anchorX, selection.anchorY, selection.from, selection.to)
+            }
         )
     }
 
@@ -1264,7 +1364,8 @@ class ComicReaderSession(
             sourceLanguage = cardSourceLanguage("", block.language),
             translationState = TranslationCardState.Loading(""),
             hasLocation = located != null,
-            isManualEntry = true
+            isManualEntry = true,
+            sourceChoice = fixedSourceLanguage()
         )
         card = next
         // 输入原文 is 修订 in the card's 原文 section (2.6.0).
@@ -1343,7 +1444,7 @@ class ComicReaderSession(
                         outcome.block.copy(
                             text = text,
                             isSoundEffect = false,
-                            language = textReader?.languageOf(text) ?: outcome.block.language,
+                            language = textReader?.typedLanguageOf(text) ?: outcome.block.language,
                             isPartial = false
                         )
                     } ?: outcome.block
@@ -1379,7 +1480,7 @@ class ComicReaderSession(
                             bounds = outcome.bounds,
                             textBounds = outcome.bounds,
                             isVertical = outcome.bounds.height > outcome.bounds.width,
-                            language = textReader?.languageOf(typed) ?: MangaTextLanguage.resolved(language, typed)
+                            language = textReader?.typedLanguageOf(typed) ?: MangaTextLanguage.resolved(language, typed)
                         ),
                         page,
                         trace,
@@ -1485,7 +1586,8 @@ class ComicReaderSession(
             soundLookup = null,
             prefersSoundLookup = trySoundLookup,
             isRevised = isRevised,
-            recognizedBlock = recognizedBlock
+            recognizedBlock = recognizedBlock,
+            sourceChoice = fixedSourceLanguage()
         )
         card = next
         cardTrace = trace?.let { timings ->
@@ -1503,9 +1605,19 @@ class ComicReaderSession(
         Log.d(ComicTapTrace.TAG, trace.translationLine(source, trace.millis(ComicTapTrace.Stage.EDITABLE)))
     }
 
-    private fun startCardWork(target: ComicCardState, ignoreCache: Boolean = false) {
+    private fun startCardWork(
+        initial: ComicCardState,
+        ignoreCache: Boolean = false,
+        /** 语言 changed the source language: the block is read again by this reader before it is translated (2.9.0). */
+        readAgainWith: MangaPageTextReader? = null
+    ) {
         translateJob?.cancel()
         translateJob = scope.launch {
+            val target = if (readAgainWith != null) {
+                readAgain(initial, readAgainWith) ?: return@launch
+            } else {
+                initial
+            }
             if (target.prefersSoundLookup && !ignoreCache) {
                 // 2.2.2 §6.5: the device's dictionaries only, as on iOS; the
                 // general lookup chain would go on to Wiktionary and the AI.
@@ -1564,7 +1676,17 @@ class ComicReaderSession(
 
     private suspend fun streamTranslation(target: ComicCardState, ignoreCache: Boolean = false) {
         val preferences = graph.translationSettings.preferences.value
-        if (target.sourceLanguage == preferences.targetLanguage) {
+        // The card's own pair (2.9.0): the target a reader picked in 语言, else the settings'.
+        val targetLanguage = target.targetLanguage ?: preferences.targetLanguage
+        // 2.9.0: a block already in Chinese for a Chinese target shows what was read, marked 已是中文: no request, no usage.
+        if (ComicPageTranslationPolicy.isAlreadyChinese(target.sourceLanguage, targetLanguage)) {
+            if (card?.id == target.id) {
+                logTranslation(target.id, "alreadyChinese")
+                card = card?.copy(soundLookup = null, translationState = alreadyChineseState(target))
+            }
+            return
+        }
+        if (target.sourceLanguage == targetLanguage) {
             if (card?.id == target.id) {
                 logTranslation(target.id, "sameLanguage")
                 card = card?.copy(
@@ -1578,20 +1700,31 @@ class ComicReaderSession(
             return
         }
         // A block 整页翻译 translated (2.5.0): its card shows that, with no new request.
-        if (!ignoreCache && target.hasLocation) {
+        // Not for a card whose languages the reader changed: that page was translated for the settings' pair.
+        if (!ignoreCache && target.hasLocation && !target.languagesChanged) {
             pageTranslation.translationFor(target.page, target.block.bounds, target.block.text)?.let { translated ->
                 showPageTranslation(target, translated, preferences.targetLanguage)
                 return
             }
         }
         // 重新翻译 on a block 整页翻译 translated: the new answer replaces the page's (2.5.0).
-        val replacesPage = ignoreCache && target.hasLocation
+        val replacesPage = ignoreCache && target.hasLocation && !target.languagesChanged
         val request = TranslationRequest(
             text = target.block.text,
             sourceLanguage = target.sourceLanguage,
-            targetLanguage = preferences.targetLanguage,
+            targetLanguage = targetLanguage,
             context = target.context,
-            ignoreCache = ignoreCache
+            ignoreCache = ignoreCache,
+            // 读过的句子 (2.10.0): the comic, the page and, when it is known, the place of the bubble.
+            reading = com.jerreader.shared.translation.ReadingOrigin(
+                bookId = bookId,
+                bookTitle = title.ifEmpty { null },
+                sourceKind = com.jerreader.shared.translation.ReadingOrigin.SOURCE_KIND_COMIC,
+                origin = com.jerreader.shared.translation.ReadingOrigin.ORIGIN_CARD,
+                pageIndex = target.page,
+                locatorJson = pageLocatorJson(target.page, (loadState as? ComicLoadState.Ready)?.pageCount ?: (target.page + 1)),
+                regionJson = if (target.hasLocation) ComicCrop.regionJson(target.block.bounds) else null
+            )
         )
         TranslationCardStreaming.translate(
             request = request,
@@ -1629,6 +1762,18 @@ class ComicReaderSession(
             unavailableMessage = "暂时无法翻译，请检查翻译设置后重试。"
         )
     }
+
+    /**
+     * The card of a block that is already Chinese (2.9.0): the reading itself
+     * is the finished text, from no service (no usage counted, no lookup
+     * kept); the card's caption says 已是中文.
+     */
+    private fun alreadyChineseState(target: ComicCardState): TranslationCardState.Success =
+        TranslationCardState.Success(
+            sourceText = target.block.text,
+            result = ComicCardLanguages.alreadyChineseResult(target.block.text),
+            context = null
+        )
 
     /** The card of a block 整页翻译 translated: the page's translation, as a finished answer. */
     private fun showPageTranslation(
@@ -1674,6 +1819,11 @@ class ComicReaderSession(
         if (bookTag == null) {
             return (readLanguage ?: MangaTextLanguage.resolved(null, text)).languageCode
         }
+        // 2.9.0: a block the reader judged to be in the other CJK language than
+        // the book's (by its own script: 已是中文) keeps that language.
+        if (readLanguage != null && readLanguage != MangaTextLanguage.fromBookLanguage(bookTag)) {
+            return readLanguage.languageCode
+        }
         if (text.any { it in '\u3040'..'\u30FF' }) return LanguageCode.JAPANESE
         val hasLatin = text.any { it in 'A'..'Z' || it in 'a'..'z' }
         val hasCjk = text.any { it in '\u4E00'..'\u9FFF' }
@@ -1715,8 +1865,58 @@ class ComicReaderSession(
         closeCard(keepSelection = false)
     }
 
+    // MARK: 窗口点按仲裁 (2.10.0)
+
+    private var windowClosedAtUptime: Long? = null
+    private var longPressAtUptime: Long? = null
+    private var pageEndedAtUptime: Long? = null
+
+    /**
+     * Whether a card is on screen, or one was closed so lately that its protection window
+     * (250 ms) still holds: only then does a tap need [arbitrateWindowTap].
+     */
+    fun windowTapNeedsArbitration(): Boolean {
+        if (card != null) return true
+        val closedAt = windowClosedAtUptime ?: return false
+        return SystemClock.uptimeMillis() - closedAt < ReaderTapArbitration.WINDOW_CLOSE_PROTECTION_MS
+    }
+
+    /**
+     * A tap at [xDp] on a page [widthDp] wide while the window may be open (2.10.0 SPEC 2.4):
+     * [ReaderTapArbitration] decides it, with the comic's edges (44 dp or 12%) and the protection
+     * windows after a turn, a long press and a closed window. [ReaderTapArbitration.Action.CLOSE_WINDOW]
+     * closes the card here; the caller drops the tap for it and for [ReaderTapArbitration.Action.NONE]
+     * and otherwise goes on as it always did (every other answer is the old behaviour). No rule is added here.
+     */
+    fun arbitrateWindowTap(xDp: Double, widthDp: Double): ReaderTapArbitration.Action {
+        val now = SystemClock.uptimeMillis()
+        fun since(stamp: Long?) = stamp?.let { (now - it).toDouble() }
+        val action = ReaderTapArbitration.decide(
+            ReaderTapArbitration.Input(
+                windowOpen = card != null,
+                inWindow = false,
+                outsideTapSetting = graph.translationSettings.preferences.value.windowOutsideTap,
+                barsVisible = chromeVisible,
+                readingMode = ReaderTapArbitration.ReadingMode.PAGED,
+                pageDirection = if (direction == ComicReadingDirection.RIGHT_TO_LEFT)
+                    ReaderTapArbitration.PageDirection.RIGHT_TO_LEFT else ReaderTapArbitration.PageDirection.LEFT_TO_RIGHT,
+                surface = ReaderTapArbitration.Surface.COMIC,
+                x = xDp,
+                startX = xDp,
+                viewWidth = widthDp,
+                hit = ReaderTapArbitration.Hit.TEXT,
+                msSinceScrollEnd = since(pageEndedAtUptime),
+                msSinceLongPress = since(longPressAtUptime),
+                msSinceWindowClosed = since(windowClosedAtUptime)
+            )
+        )
+        if (action == ReaderTapArbitration.Action.CLOSE_WINDOW) dismissCard()
+        return action
+    }
+
     /** [keepSelection]: a handle is being dragged, so the selection stays while its old card goes. */
     private fun closeCard(keepSelection: Boolean) {
+        if (card != null) windowClosedAtUptime = SystemClock.uptimeMillis()
         graph.speechService.stop()
         // Closing the card also drops a reading still under way (2.2.3 §4.3),
         // and the long-press selection with its handles (§7.2).
@@ -1757,6 +1957,178 @@ class ComicReaderSession(
         }
     }
 
+    /**
+     * 语言 in the card's 原文 (2.9.0): this card alone is translated again
+     * between [pair]. A new source language first reads the block again in
+     * that language (the book's own reader for 自动), unless the text is the
+     * reader's own (原文修订, 手输) or the block has no place on the page; the
+     * answer goes to the translation cache under the new pair as any other.
+     */
+    fun changeCardLanguages(pair: TranslationLanguagePair) {
+        val current = card ?: return
+        val settingsTarget = graph.translationSettings.preferences.value.targetLanguage
+        val before = TranslationLanguagePair(current.sourceChoice, current.targetLanguage ?: settingsTarget)
+        if (!TranslationCardLanguagePolicy.isChange(before, pair)) return
+        val sourceChanged = pair.source != current.sourceChoice
+        aiActions.reset()
+        isCurrentCardFavorited = false
+        val readsAgain = ComicCardLanguages.readsAgain(
+            sourceChanged = sourceChanged,
+            hasLocation = current.hasLocation,
+            isRevised = current.isRevised,
+            isManualEntry = current.isManualEntry,
+            text = current.block.text
+        )
+        val resolved = when {
+            !sourceChanged -> current.sourceLanguage
+            // 自动 is judged again from the new reading; until it is in, from the old one.
+            else -> pair.source ?: detectSourceLanguage(current.block.text, current.block.language)
+        }
+        val next = current.copy(
+            sourceChoice = pair.source,
+            sourceLanguage = resolved,
+            targetLanguage = pair.target,
+            languagesChanged = true,
+            soundLookup = null,
+            prefersSoundLookup = false,
+            translationState = TranslationCardState.Loading(current.block.text)
+        )
+        card = next
+        startCardWork(
+            next,
+            readAgainWith = if (readsAgain) readerForChoice(pair.source) else null
+        )
+    }
+
+    /**
+     * The reader that reads in [choice]: the book's own for 自动, or for a
+     * language its tag already names; else one made for that language (a book
+     * with no tag judges each reading by its text, which is not what a picked
+     * language asks for).
+     */
+    private fun readerForChoice(choice: LanguageCode?): MangaPageTextReader? {
+        val book = textReader ?: return null
+        if (choice == null) return book
+        val wanted = readerLanguage(choice)
+        val tag = textReaderTag
+        if (tag != null && MangaPageTextReader.language(tag) == wanted) return book
+        return languageReaders.getOrPut(wanted) { MangaPageTextReader(choice.tag) }
+    }
+
+    private fun readerLanguage(language: LanguageCode): MangaPageTextReader.Language = when (language) {
+        LanguageCode.JAPANESE -> MangaPageTextReader.Language.JAPANESE
+        LanguageCode.CHINESE_SIMPLIFIED -> MangaPageTextReader.Language.CHINESE
+        LanguageCode.ENGLISH -> MangaPageTextReader.Language.ENGLISH
+    }
+
+    /**
+     * Reads [card]'s block again with [reader] and puts the new reading on the
+     * card, which then goes on to be translated; null when the card went on
+     * meanwhile. A reading that finds nothing believable leaves the old text,
+     * with a notice: the language is still changed for the translation.
+     */
+    private suspend fun readAgain(card: ComicCardState, reader: MangaPageTextReader): ComicCardState? {
+        val fresh = try {
+            val image = bitmap(card.page)
+            if (image == null) {
+                null
+            } else {
+                reader.prepare(card.page, image)
+                val outcome = reader.read(
+                    card.page,
+                    ComicCardLanguages.readAgainRect(card.block),
+                    // 2.9.0: a picked language is read in, not judged again; 自动 is.
+                    judgesLanguage = card.sourceChoice == null,
+                    original = image
+                )
+                (outcome as? MangaReadOutcome.Found)?.block?.takeIf { it.text.isNotBlank() }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+        if (this.card?.id != card.id) return null
+        if (fresh == null) {
+            showNotice("没能按这个语言重新识字，仍用原来的文字翻译。")
+            return card
+        }
+        if (fresh.text == card.block.text) return card
+        val updated = card.copy(
+            block = fresh,
+            // 自动 judges the new reading; a picked language stays what it is.
+            sourceLanguage = card.sourceChoice ?: detectSourceLanguage(fresh.text, fresh.language),
+            recognizedBlock = if (card.recognizedBlock != null) fresh else null,
+            translationState = TranslationCardState.Loading(fresh.text)
+        )
+        this.card = updated
+        // The outline follows the new reading's lines.
+        highlight = highlight?.takeIf { it.page == card.page }?.let { shown ->
+            ComicHighlight(
+                shown.page,
+                fresh.highlightRects,
+                ComicSelectionOutline.avoidBounds(fresh, fresh.highlightRects) ?: fresh.highlightBounds,
+                fresh
+            )
+        } ?: highlight
+        return updated
+    }
+
+    /**
+     * 本书都用这个源语言 (2.9.0): the language tag of this book becomes
+     * [language]'s, as 管理书籍 › 语言 would set it, and the book's reader
+     * reads in it from the next tap. The card in hand keeps its own pair.
+     */
+    fun useSourceLanguageForBook(language: LanguageCode) {
+        scope.launch {
+            // The language also decides the way a book with no direction of its
+            // own turns its pages: write the way it turns now down first, so
+            // changing the language never changes the pages' direction.
+            val pinned = ComicCardLanguages.directionToPin(graph.comicStates.state(bookId), direction)
+            if (pinned != null) {
+                val outcome = stateEditor.setDirectionOverride(pinned)
+                if (!outcome.isSaved) {
+                    showStateNotice(outcome.notice)
+                    showNotice("没能先记住这本书的翻页方向，语言没有改。")
+                    return@launch
+                }
+            }
+            val saved = runCatching {
+                val book = graph.repository.book(bookId) ?: error("book missing")
+                graph.repository.updateOrganization(
+                    id = book.id,
+                    title = book.title,
+                    author = book.author,
+                    language = language.tag,
+                    category = book.category,
+                    series = book.series,
+                    tags = book.tags
+                )
+            }.isSuccess
+            if (!saved) {
+                showNotice("没能记住这本书的语言，请稍后再试。")
+                return@launch
+            }
+            val old = textReader
+            val oldTag = textReaderTag
+            this@ComicReaderSession.language = language.tag
+            bookSourceLanguage = language
+            // What a choice equal to the book's own way no longer needs written down follows the new language.
+            if (defaultDirection != ComicReadingDirection.WEBTOON) {
+                defaultDirection = graph.comicStates.state(bookId).detectedDirection
+                    ?: ComicReadingDirection.fallback(language.tag)
+            }
+            if (old != null && (oldTag == null || MangaPageTextReader.language(oldTag) != readerLanguage(language))) {
+                // The book's reader now reads in the new language; the old one
+                // stays open for any reading still under way, closed with the session.
+                textReader = languageReaders.remove(readerLanguage(language)) ?: MangaPageTextReader(language.tag)
+                retiredReaders += old
+            }
+            textReaderTag = language.tag
+            showNotice("这本书之后都按${TranslationCardLanguagePolicy.name(language)}识字和翻译。")
+        }
+    }
+
     fun changeCurrentSourceLanguage(language: LanguageCode?) {
         val current = card ?: return
         val resolved = language ?: detectSourceLanguage(current.block.text, current.block.language)
@@ -1764,6 +2136,8 @@ class ComicReaderSession(
         isCurrentCardFavorited = false
         val next = current.copy(
             sourceLanguage = resolved,
+            sourceChoice = language,
+            languagesChanged = true,
             soundLookup = null,
             prefersSoundLookup = false,
             translationState = TranslationCardState.Loading(current.block.text)
@@ -1773,6 +2147,13 @@ class ComicReaderSession(
     }
 
     // MARK: Card Learning & AI Actions
+
+    internal fun practiceLine(result: TranslationResult): com.jerreader.android.ui.PracticeLine? {
+        val current = card ?: return null
+        return com.jerreader.android.ui.PracticeLine(current.block.text, result, bookId, title,
+            pageLocatorJson(current.page, (loadState as? ComicLoadState.Ready)?.pageCount ?: current.page + 1),
+            current.page, if (current.hasLocation) ComicCrop.regionJson(current.block.bounds) else null)
+    }
 
     fun favoriteCurrentTranslation(result: TranslationResult) {
         val current = card ?: return
@@ -2223,7 +2604,7 @@ class ComicReaderSession(
     /** The card shows its block corrected and translates it again; [isRevised]: it is a kept 原文修订. */
     private fun showCorrected(current: ComicCardState, corrected: String, isRevised: Boolean = current.hasLocation) {
         val old = current.block
-        val correctedLanguage = textReader?.languageOf(corrected) ?: old.language
+        val correctedLanguage = textReader?.typedLanguageOf(corrected) ?: old.language
         showBlock(
             current,
             old.copy(text = corrected, isSoundEffect = false, language = correctedLanguage, isPartial = false),
@@ -2269,10 +2650,11 @@ class ComicReaderSession(
         val next = current.copy(
             id = ++cardCounter,
             block = block,
-            sourceLanguage = cardSourceLanguage(block.text, block.language),
+            // A language picked in the card's 语言 row holds for its new reading too.
+            sourceLanguage = current.sourceChoice ?: cardSourceLanguage(block.text, block.language),
             translationState = TranslationCardState.Loading(block.text),
             soundLookup = null,
-            prefersSoundLookup = prefersSoundLookup,
+            prefersSoundLookup = prefersSoundLookup && !current.languagesChanged,
             vision = null,
             isRevised = isRevised
         )
@@ -2325,7 +2707,8 @@ class ComicReaderSession(
                     imageJpeg = jpeg,
                     recognized = current.block.text,
                     context = current.context,
-                    targetLanguage = graph.translationSettings.preferences.value.targetLanguage
+                    targetLanguage = current.targetLanguage
+                        ?: graph.translationSettings.preferences.value.targetLanguage
                 )
                 ComicVisionPhase.Answer(answer)
             } catch (cancelled: CancellationException) {
@@ -2657,6 +3040,10 @@ class ComicReaderSession(
         noticeJob?.cancel()
         aiActions.reset()
         textReader?.close()
+        languageReaders.values.forEach { it.close() }
+        languageReaders.clear()
+        retiredReaders.forEach { it.close() }
+        retiredReaders.clear()
         source?.let { runCatching { it.close() } }
         source = null
         bitmaps.evictAll()

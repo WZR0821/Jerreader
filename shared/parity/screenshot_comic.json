@@ -1,5 +1,5 @@
 {
- "description": "Screenshot comics (2.6.0): ScreenshotComic.kt (ScreenshotComicRules) and ScreenshotComicRules.swift. Pictures are drawn in order from ops over a width x height RGB picture (alpha 255): fill [r,g,b]; rect [x0,y0,x1,y1] + color (half-open); ellipse [x0,y0,x1,y1] + color (pixel in when dx*dx*b*b + dy*dy*a*a <= a*a*b*b, a = x1-x0, b = y1-y0, dx = 2x+1-x0-x1, dy = 2y+1-y0-y1); blocks [x0,y0,x1,y1] + cell + seed + colors: cx = (x-x0)/cell, cy = (y-y0)/cell, n = (cx*131 + cy*197 + cx*cy*17 + seed*7919) % 1009, colour colors[n % count]; copy name + from [sx,sy] + rect: pixel (x,y) = name's (sx+x-x0, sy+y-y0); scale name: pixel (x,y) = name's (x*srcW/width, y*srcH/height), nearest; gradient [x0,y0,x1,y1] + from + to: down the rect, from + (to-from)*(y-y0)/max(1, y1-y0-1) a channel, truncating; noise amplitude + seed (+ optional rect): every channel plus n % (2a+1) - a with n = (x*131 + y*197 + x*y*17 + seed*7919) % 1009, clamped to 0...255. Every case has expected values (JSON compared as is) and the harness also checks rules every result keeps. Boxes are [x0,y0,x1,y1]; pieces [picture,x0,y0,x1,y1]; hashes lower-case hex (64-bit hashes 16 digits); signature digests are FNV-1a 32 of the rowMean, rowSpread, columnMean, columnSpread bytes and the thumbnail values. filenameTime values are strings (yyyyMMddHHmmssSSS) because they pass 2^53; null means no time in the name.",
+ "description": "Screenshot comics (2.6.0): ScreenshotComic.kt (ScreenshotComicRules) and ScreenshotComicRules.swift. Pictures are drawn in order from ops over a width x height RGB picture (alpha 255): fill [r,g,b]; rect [x0,y0,x1,y1] + color (half-open); ellipse [x0,y0,x1,y1] + color (pixel in when dx*dx*b*b + dy*dy*a*a <= a*a*b*b, a = x1-x0, b = y1-y0, dx = 2x+1-x0-x1, dy = 2y+1-y0-y1); blocks [x0,y0,x1,y1] + cell + seed + colors: cx = (x-x0)/cell, cy = (y-y0)/cell, n = (cx*131 + cy*197 + cx*cy*17 + seed*7919) % 1009, colour colors[n % count]; copy name + from [sx,sy] + rect: pixel (x,y) = name's (sx+x-x0, sy+y-y0); scale name: pixel (x,y) = name's (x*srcW/width, y*srcH/height), nearest; gradient [x0,y0,x1,y1] + from + to: down the rect, from + (to-from)*(y-y0)/max(1, y1-y0-1) a channel, truncating; noise amplitude + seed (+ optional rect): every channel plus n % (2a+1) - a with n = (x*131 + y*197 + x*y*17 + seed*7919) % 1009, clamped to 0...255. Every case has expected values (JSON compared as is) and the harness also checks rules every result keeps. Boxes are [x0,y0,x1,y1]; pieces [picture,x0,y0,x1,y1]; hashes lower-case hex (64-bit hashes 16 digits); signature digests are FNV-1a 32 of the rowMean, rowSpread, columnMean, columnSpread bytes and the thumbnail values. filenameTime values are strings (yyyyMMddHHmmssSSS) because they pass 2^53; null means no time in the name. photoBatch (2.10.0, 拍照导入): the batch rules for pages the scanner already cut, same case and result shape as batch plus \"mode\": \"photo\": every box and unified box is the whole picture, no bands, no overlap, never a strip; blank and black pages are told apart as before; a page whose fingerprint compares identical or similar to an earlier non-blank page of the batch (duplicateOf, the nearest by hash distance, the earlier on a tie) or to an existing page (duplicateOfExisting, nearest) is only marked similar (never identical), the nearer side kept and the other set to -1 (the batch on a tie); existing fingerprints are over each picture's whole box.",
  "pictures": [
   {
    "name": "page_a",
@@ -2063,6 +2063,548 @@
      }
     ],
     "suggestWebtoon": true
+   }
+  }
+ ],
+ "photoBatch": [
+  {
+   "name": "photo pages: whole pages, nothing cut",
+   "mode": "photo",
+   "pictures": [
+    "page_a",
+    "page_b",
+    "page_c",
+    "page_d"
+   ],
+   "expected": {
+    "bands": [],
+    "items": [
+     {
+      "blank": "none",
+      "box": [
+       0,
+       0,
+       64,
+       160
+      ],
+      "duplicate": "none",
+      "duplicateOf": -1,
+      "duplicateOfExisting": -1,
+      "overlap": 0,
+      "unified": [
+       0,
+       0,
+       64,
+       160
+      ]
+     },
+     {
+      "blank": "none",
+      "box": [
+       0,
+       0,
+       64,
+       160
+      ],
+      "duplicate": "none",
+      "duplicateOf": -1,
+      "duplicateOfExisting": -1,
+      "overlap": 0,
+      "unified": [
+       0,
+       0,
+       64,
+       160
+      ]
+     },
+     {
+      "blank": "none",
+      "box": [
+       0,
+       0,
+       64,
+       160
+      ],
+      "duplicate": "none",
+      "duplicateOf": -1,
+      "duplicateOfExisting": -1,
+      "overlap": 0,
+      "unified": [
+       0,
+       0,
+       64,
+       160
+      ]
+     },
+     {
+      "blank": "none",
+      "box": [
+       0,
+       0,
+       64,
+       160
+      ],
+      "duplicate": "none",
+      "duplicateOf": -1,
+      "duplicateOfExisting": -1,
+      "overlap": 0,
+      "unified": [
+       0,
+       0,
+       64,
+       160
+      ]
+     }
+    ],
+    "suggestWebtoon": false
+   }
+  },
+  {
+   "name": "photo pages: a repeat is marked similar, never identical",
+   "mode": "photo",
+   "pictures": [
+    "page_a",
+    "page_b",
+    "page_a",
+    "page_a_clock"
+   ],
+   "expected": {
+    "bands": [],
+    "items": [
+     {
+      "blank": "none",
+      "box": [
+       0,
+       0,
+       64,
+       160
+      ],
+      "duplicate": "none",
+      "duplicateOf": -1,
+      "duplicateOfExisting": -1,
+      "overlap": 0,
+      "unified": [
+       0,
+       0,
+       64,
+       160
+      ]
+     },
+     {
+      "blank": "none",
+      "box": [
+       0,
+       0,
+       64,
+       160
+      ],
+      "duplicate": "none",
+      "duplicateOf": -1,
+      "duplicateOfExisting": -1,
+      "overlap": 0,
+      "unified": [
+       0,
+       0,
+       64,
+       160
+      ]
+     },
+     {
+      "blank": "none",
+      "box": [
+       0,
+       0,
+       64,
+       160
+      ],
+      "duplicate": "similar",
+      "duplicateOf": 0,
+      "duplicateOfExisting": -1,
+      "overlap": 0,
+      "unified": [
+       0,
+       0,
+       64,
+       160
+      ]
+     },
+     {
+      "blank": "none",
+      "box": [
+       0,
+       0,
+       64,
+       160
+      ],
+      "duplicate": "similar",
+      "duplicateOf": 0,
+      "duplicateOfExisting": -1,
+      "overlap": 0,
+      "unified": [
+       0,
+       0,
+       64,
+       160
+      ]
+     }
+    ],
+    "suggestWebtoon": false
+   }
+  },
+  {
+   "name": "photo pages: black and white pages told apart",
+   "mode": "photo",
+   "pictures": [
+    "page_a",
+    "black_shot",
+    "white_shot",
+    "page_e"
+   ],
+   "expected": {
+    "bands": [],
+    "items": [
+     {
+      "blank": "none",
+      "box": [
+       0,
+       0,
+       64,
+       160
+      ],
+      "duplicate": "none",
+      "duplicateOf": -1,
+      "duplicateOfExisting": -1,
+      "overlap": 0,
+      "unified": [
+       0,
+       0,
+       64,
+       160
+      ]
+     },
+     {
+      "blank": "black",
+      "box": [
+       0,
+       0,
+       64,
+       160
+      ],
+      "duplicate": "none",
+      "duplicateOf": -1,
+      "duplicateOfExisting": -1,
+      "overlap": 0,
+      "unified": [
+       0,
+       0,
+       64,
+       160
+      ]
+     },
+     {
+      "blank": "solid",
+      "box": [
+       0,
+       0,
+       64,
+       160
+      ],
+      "duplicate": "none",
+      "duplicateOf": -1,
+      "duplicateOfExisting": -1,
+      "overlap": 0,
+      "unified": [
+       0,
+       0,
+       64,
+       160
+      ]
+     },
+     {
+      "blank": "none",
+      "box": [
+       0,
+       0,
+       64,
+       160
+      ],
+      "duplicate": "none",
+      "duplicateOf": -1,
+      "duplicateOfExisting": -1,
+      "overlap": 0,
+      "unified": [
+       0,
+       0,
+       64,
+       160
+      ]
+     }
+    ],
+    "suggestWebtoon": false
+   }
+  },
+  {
+   "name": "photo pages: added to a comic, a repeat of one of its pages is marked",
+   "mode": "photo",
+   "pictures": [
+    "page_b",
+    "page_c"
+   ],
+   "existing": [
+    {
+     "picture": "page_c"
+    },
+    {
+     "picture": "page_d"
+    }
+   ],
+   "expected": {
+    "bands": [],
+    "items": [
+     {
+      "blank": "none",
+      "box": [
+       0,
+       0,
+       64,
+       160
+      ],
+      "duplicate": "none",
+      "duplicateOf": -1,
+      "duplicateOfExisting": -1,
+      "overlap": 0,
+      "unified": [
+       0,
+       0,
+       64,
+       160
+      ]
+     },
+     {
+      "blank": "none",
+      "box": [
+       0,
+       0,
+       64,
+       160
+      ],
+      "duplicate": "similar",
+      "duplicateOf": -1,
+      "duplicateOfExisting": 0,
+      "overlap": 0,
+      "unified": [
+       0,
+       0,
+       64,
+       160
+      ]
+     }
+    ],
+    "suggestWebtoon": false
+   }
+  },
+  {
+   "name": "photo pages: scrolling pictures are not overlapped or stitched",
+   "mode": "photo",
+   "pictures": [
+    "scroll_0",
+    "scroll_1",
+    "scroll_2_noise",
+    "scroll_3",
+    "scroll_4"
+   ],
+   "expected": {
+    "bands": [],
+    "items": [
+     {
+      "blank": "none",
+      "box": [
+       0,
+       0,
+       64,
+       160
+      ],
+      "duplicate": "none",
+      "duplicateOf": -1,
+      "duplicateOfExisting": -1,
+      "overlap": 0,
+      "unified": [
+       0,
+       0,
+       64,
+       160
+      ]
+     },
+     {
+      "blank": "none",
+      "box": [
+       0,
+       0,
+       64,
+       160
+      ],
+      "duplicate": "none",
+      "duplicateOf": -1,
+      "duplicateOfExisting": -1,
+      "overlap": 0,
+      "unified": [
+       0,
+       0,
+       64,
+       160
+      ]
+     },
+     {
+      "blank": "none",
+      "box": [
+       0,
+       0,
+       64,
+       160
+      ],
+      "duplicate": "none",
+      "duplicateOf": -1,
+      "duplicateOfExisting": -1,
+      "overlap": 0,
+      "unified": [
+       0,
+       0,
+       64,
+       160
+      ]
+     },
+     {
+      "blank": "none",
+      "box": [
+       0,
+       0,
+       64,
+       160
+      ],
+      "duplicate": "none",
+      "duplicateOf": -1,
+      "duplicateOfExisting": -1,
+      "overlap": 0,
+      "unified": [
+       0,
+       0,
+       64,
+       160
+      ]
+     },
+     {
+      "blank": "none",
+      "box": [
+       0,
+       0,
+       64,
+       160
+      ],
+      "duplicate": "none",
+      "duplicateOf": -1,
+      "duplicateOfExisting": -1,
+      "overlap": 0,
+      "unified": [
+       0,
+       0,
+       64,
+       160
+      ]
+     }
+    ],
+    "suggestWebtoon": false
+   }
+  },
+  {
+   "name": "photo pages: sizes mixed, every box its own picture",
+   "mode": "photo",
+   "pictures": [
+    "page_a",
+    "page_a_scaled",
+    "tiny_text",
+    "strip"
+   ],
+   "expected": {
+    "bands": [],
+    "items": [
+     {
+      "blank": "none",
+      "box": [
+       0,
+       0,
+       64,
+       160
+      ],
+      "duplicate": "none",
+      "duplicateOf": -1,
+      "duplicateOfExisting": -1,
+      "overlap": 0,
+      "unified": [
+       0,
+       0,
+       64,
+       160
+      ]
+     },
+     {
+      "blank": "none",
+      "box": [
+       0,
+       0,
+       48,
+       120
+      ],
+      "duplicate": "none",
+      "duplicateOf": -1,
+      "duplicateOfExisting": -1,
+      "overlap": 0,
+      "unified": [
+       0,
+       0,
+       48,
+       120
+      ]
+     },
+     {
+      "blank": "none",
+      "box": [
+       0,
+       0,
+       64,
+       160
+      ],
+      "duplicate": "none",
+      "duplicateOf": -1,
+      "duplicateOfExisting": -1,
+      "overlap": 0,
+      "unified": [
+       0,
+       0,
+       64,
+       160
+      ]
+     },
+     {
+      "blank": "none",
+      "box": [
+       0,
+       0,
+       64,
+       600
+      ],
+      "duplicate": "none",
+      "duplicateOf": -1,
+      "duplicateOfExisting": -1,
+      "overlap": 0,
+      "unified": [
+       0,
+       0,
+       64,
+       600
+      ]
+     }
+    ],
+    "suggestWebtoon": false
    }
   }
  ],

@@ -234,14 +234,28 @@ class ReaderRealRubyBookTest {
      * pixels, or none) and what it did, never the text.
      */
     private suspend fun pressRuby(activity: ReaderActivity, ruby: Ruby, css: PointF, step: String) {
+        // The aim's page answer can come after its 340 ms deadline on a busy emulator (outcome "late"):
+        // then the press is made without the aim, which is not what this test asks. Press once more,
+        // as ReaderWordLookupTest does; whatever the late press recorded is dropped.
+        val mark = problems.size
+        val summaryMark = summary.length()
+        if (pressRubyOnce(activity, ruby, css, step) != "late") return
+        while (problems.size > mark) problems.removeAt(problems.size - 1)
+        while (summary.length() > summaryMark) summary.remove(summary.length() - 1)
+        Log.i(TAG, "$step: the aim answered late; pressing once more")
+        pressRubyOnce(activity, ruby, css, step)
+    }
+
+    /** One long press; returns what the aim did ("aimed", "kept", "late", ...), or null when none was made. */
+    private suspend fun pressRubyOnce(activity: ReaderActivity, ruby: Ruby, css: PointF, step: String): String? {
         // The menu of an earlier press may still be open; a fresh press must make its own selection.
-        withContext(Dispatchers.Main) { activity.closeSelectionMenuForTesting() }
+        withContext(Dispatchers.Main) { activity.closeSelectionMenuForTesting(); activity.closeReaderWindow() }
         evaluate(activity, "(() => { getSelection().removeAllRanges(); return true; })()")
         delay(300)
         val point = screenPoint(activity, css)
         if (point == null) {
             problems += "$step: the page's WebView is not on screen"
-            return
+            return null
         }
         val asked = aimAnswer(activity, css)
         val traced = traceAim(activity, css)
@@ -263,11 +277,12 @@ class ReaderRealRubyBookTest {
         Log.i(TAG, "$step: aim trace $traced")
         Log.i(TAG, "$step: point $place")
         if (held != "holds") problems += "$step: the long press selected no kanji of the pressed ruby ($held, aim: $aim)"
-        if (geometry == null) return
+        if (geometry == null) return aim
         checkJoined(geometry, step, expectOneTile = false)
         checkSelectedText(activity, geometry, step)
         capture(activity, "android-realruby-$step", geometry)
         clearSelection(activity, step)
+        return aim
     }
 
     /**
@@ -407,7 +422,7 @@ class ReaderRealRubyBookTest {
         val step = "longpress-tail-$label"
         val point = ruby.tail?.let { screenPoint(activity, it) } ?: return
         // The centre press's menu may still be open; a fresh one must open.
-        withContext(Dispatchers.Main) { activity.closeSelectionMenuForTesting() }
+        withContext(Dispatchers.Main) { activity.closeSelectionMenuForTesting(); activity.closeReaderWindow() }
         delay(300)
         val menus = withContext(Dispatchers.Main) { activity.selectionMenusOpenedForTesting() }
         val traced = ruby.tail?.let { traceAim(activity, it) }
@@ -436,7 +451,7 @@ class ReaderRealRubyBookTest {
         Log.i(TAG, "$step: aim trace $traced")
         if (state != "holds") problems += "$step: the long press selected a word without the pressed kanji ($state, aim: $aim)"
         if (!menuOpened) problems += "$step: WebView's selection menu did not open (aim: $aim)"
-        withContext(Dispatchers.Main) { activity.closeSelectionMenuForTesting() }
+        withContext(Dispatchers.Main) { activity.closeSelectionMenuForTesting(); activity.closeReaderWindow() }
         val geometry = evaluate(activity, geometryScript(NATIVE_OVERLAY))?.let(::decodeJsonObject)
         capture(activity, "android-realruby-$step", geometry)
         evaluate(activity, "(() => { getSelection().removeAllRanges(); return true; })()")

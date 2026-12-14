@@ -1,8 +1,11 @@
 package com.jerreader.android.translation
 
+import com.jerreader.shared.translation.ReaderEdgeMode
 import androidx.core.content.edit
 import android.content.Context
 import com.jerreader.shared.domain.LanguageCode
+import com.jerreader.shared.library.ReaderTapArbitration
+import com.jerreader.shared.library.ReaderWindowSettings
 import com.jerreader.shared.translation.QuickTranslationUnit
 import com.jerreader.shared.translation.TranslationPreferences
 import com.jerreader.shared.translation.TranslationProviderMode
@@ -35,7 +38,9 @@ data class DirectAIConfiguration(
     val apiKey: String,
     val style: AIAPIStyle,
     /** `null` is 自动. */
-    val reasoning: AIReasoningEffort?
+    val reasoning: AIReasoningEffort?,
+    /** The provider entry's id, which usage is counted under (2.9.0); empty in tests that name none. */
+    val providerId: String = ""
 )
 
 data class TranslationServiceConfiguration(
@@ -186,9 +191,34 @@ class AndroidTranslationSettingsStore(
         copy(quickTranslationUnit = value)
     }
 
-    fun updateDisablesTapPageTurns(value: Boolean) = update(KEY_DISABLES_TAP_PAGE_TURNS, value) {
-        copy(disablesTapPageTurnsDuringQuickTranslation = value)
+    fun updateDisablesTapPageTurns(value: Boolean) =
+        updateEdgeMode(if (value) ReaderEdgeMode.OFF else ReaderEdgeMode.FULL)
+
+    fun updateEdgeMode(mode: ReaderEdgeMode) {
+        val off = mode != ReaderEdgeMode.FULL
+        storage.edit {
+            putBoolean(KEY_DISABLES_TAP_PAGE_TURNS, off)
+            putString(KEY_EDGE_MODE, mode.name)
+        }
+        mutablePreferences.value = mutablePreferences.value.copy(readerEdgeMode = mode,
+            disablesTapPageTurnsDuringQuickTranslation = off)
     }
+
+    /** 窗口不透明度 (2.10.0), 0–1; the slider writes the number it shows. */
+    fun updateWindowOpacity(value: Double) {
+        val stored = value.coerceIn(0.0, 1.0)
+        update(ReaderWindowSettings.OPACITY_KEY, stored.toFloat()) { copy(windowOpacity = stored) }
+    }
+
+    /** Back to "never moved" (null): the stored number is removed; the tests put it back this way (2.10.0). */
+    fun clearWindowOpacity() {
+        storage.edit { remove(ReaderWindowSettings.OPACITY_KEY) }
+        mutablePreferences.value = mutablePreferences.value.copy(windowOpacity = null)
+    }
+
+    /** 窗口打开时点别处 (2.10.0). */
+    fun updateWindowOutsideTap(value: ReaderTapArbitration.OutsideTapSetting) =
+        update(ReaderWindowSettings.OUTSIDE_TAP_KEY, value.raw) { copy(windowOutsideTap = value) }
 
     fun updateDisplayMode(value: TranslationDisplayMode) = update(KEY_DISPLAY_MODE, value.name) {
         copy(displayMode = value)
@@ -241,7 +271,8 @@ class AndroidTranslationSettingsStore(
                 model = modelID,
                 apiKey = PLAN_KEY_PLACEHOLDER,
                 style = AIAPIStyle.RESPONSES,
-                reasoning = model.reasoning
+                reasoning = model.reasoning,
+                providerId = entry.id
             )
         }
         val apiKey = key.trim()
@@ -255,7 +286,8 @@ class AndroidTranslationSettingsStore(
             model = modelID,
             apiKey = apiKey,
             style = model.style,
-            reasoning = model.reasoning
+            reasoning = model.reasoning,
+            providerId = entry.id
         )
     }
 
@@ -508,12 +540,15 @@ class AndroidTranslationSettingsStore(
             .put("quickTranslationEnabled", current.quickTranslationEnabled)
             .put("quickTranslationUnit", current.quickTranslationUnit.name)
             .put("disablesTapPageTurnsDuringQuickTranslation", current.disablesTapPageTurnsDuringQuickTranslation)
+            .put("readerEdgeMode", current.readerEdgeMode.name)
             .put("displayMode", current.displayMode.name)
             .put("translationHapticsEnabled", current.translationHapticsEnabled)
             .put("automaticRetryEnabled", current.automaticRetryEnabled)
             .put("fallbackMode", current.fallbackMode.name)
             .put("translationPromptTemplate", current.translationPromptTemplate)
             .put("grammarAnalysisPromptTemplate", current.grammarAnalysisPromptTemplate)
+            .put("windowOutsideTap", current.windowOutsideTap.raw)
+            .also { json -> current.windowOpacity?.let { json.put("windowOpacity", it) } }
     }
 
     /**
@@ -560,12 +595,11 @@ class AndroidTranslationSettingsStore(
                 current.quickTranslationUnit
             )
         )
-        updateDisablesTapPageTurns(
-            payload.optBoolean(
-                "disablesTapPageTurnsDuringQuickTranslation",
-                current.disablesTapPageTurnsDuringQuickTranslation
-            )
-        )
+        if (payload.has("readerEdgeMode")) {
+            updateEdgeMode(enumValueOrDefault(payload.optString("readerEdgeMode"), current.readerEdgeMode))
+        } else if (payload.has("disablesTapPageTurnsDuringQuickTranslation")) {
+            updateDisablesTapPageTurns(payload.optBoolean("disablesTapPageTurnsDuringQuickTranslation"))
+        }
         updateDisplayMode(
             enumOrCurrent(
                 payload.optString("displayMode"),
@@ -592,6 +626,13 @@ class AndroidTranslationSettingsStore(
         updateGrammarPrompt(
             payload.optString("grammarAnalysisPromptTemplate", current.grammarAnalysisPromptTemplate)
         )
+        // 2.10.0: absent from an older archive, which leaves both as they are.
+        if (payload.has("windowOpacity") && !payload.isNull("windowOpacity")) {
+            updateWindowOpacity(payload.optDouble("windowOpacity", current.windowOpacity ?: ReaderWindowSettings.SOLID_DEFAULT_OPACITY))
+        }
+        if (payload.has("windowOutsideTap")) {
+            updateWindowOutsideTap(ReaderWindowSettings.resolvedOutsideTap(payload.optString("windowOutsideTap")))
+        }
     }
 
     /**
@@ -798,6 +839,11 @@ class AndroidTranslationSettingsStore(
             storage.getString(KEY_QUICK_UNIT, null),
             QuickTranslationUnit.SENTENCE
         ),
+        readerEdgeMode = enumValueOrDefault(storage.getString(KEY_EDGE_MODE, null), when {
+            !storage.contains(KEY_DISABLES_TAP_PAGE_TURNS) -> ReaderEdgeMode.BLANK
+            storage.getBoolean(KEY_DISABLES_TAP_PAGE_TURNS, true) -> ReaderEdgeMode.OFF
+            else -> ReaderEdgeMode.FULL
+        }),
         disablesTapPageTurnsDuringQuickTranslation = storage.getBoolean(
             KEY_DISABLES_TAP_PAGE_TURNS,
             true
@@ -816,11 +862,20 @@ class AndroidTranslationSettingsStore(
             KEY_PROMPT,
             TranslationPreferences.DEFAULT_TRANSLATION_PROMPT
         ).orEmpty(),
+        // A stored copy of the old default (≤220 字) counts as "not customised" and follows the new default (R6-RM-3), as iOS does.
         grammarAnalysisPromptTemplate = storage.getString(
             KEY_GRAMMAR_PROMPT,
             TranslationPreferences.DEFAULT_GRAMMAR_PROMPT
-        ).orEmpty(),
-        backendAccessTokenPresent = backendAccessToken().isNotEmpty()
+        ).orEmpty().let { if (it == TranslationPreferences.LEGACY_GRAMMAR_PROMPT) TranslationPreferences.DEFAULT_GRAMMAR_PROMPT else it },
+        backendAccessTokenPresent = backendAccessToken().isNotEmpty(),
+        windowOpacity = if (storage.contains(ReaderWindowSettings.OPACITY_KEY)) {
+            storage.getFloat(ReaderWindowSettings.OPACITY_KEY, 0f).toDouble().takeIf { it.isFinite() }
+        } else {
+            null
+        },
+        windowOutsideTap = ReaderWindowSettings.resolvedOutsideTap(
+            storage.getString(ReaderWindowSettings.OUTSIDE_TAP_KEY, null)
+        )
     )
 
     /**
@@ -880,6 +935,7 @@ class AndroidTranslationSettingsStore(
             when (value) {
                 is String -> putString(key, value)
                 is Boolean -> putBoolean(key, value)
+                is Float -> putFloat(key, value)
             }
         }
         mutablePreferences.value = mutablePreferences.value.transform()
@@ -921,6 +977,7 @@ class AndroidTranslationSettingsStore(
         private const val KEY_TARGET = "target.language"
         private const val KEY_QUICK_ENABLED = "quick.enabled"
         private const val KEY_QUICK_UNIT = "quick.unit"
+        private const val KEY_EDGE_MODE = "reader.edgeTapMode"
         private const val KEY_DISABLES_TAP_PAGE_TURNS = "quick.disablesTapPageTurns"
         private const val KEY_DISPLAY_MODE = "display.mode"
         private const val KEY_HAPTICS = "translation.haptics"

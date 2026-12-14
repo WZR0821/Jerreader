@@ -212,7 +212,7 @@ internal fun ComicSourceRevisionDialog(
     onDismiss: () -> Unit
 ) {
     val focus = remember { FocusRequester() }
-    AlertDialog(
+    com.jerreader.shared.ui.JerreaderAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (isManualEntry) "输入原文" else "原文修订") },
         text = {

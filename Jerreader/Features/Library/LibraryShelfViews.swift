@@ -494,6 +494,9 @@ struct LibraryFolderChips: View {
                     }
                 }
             }
+            // 2.9.0: the chips that are not chosen are glass from iOS 26, in
+            // one group; the chosen one stays the filled accent capsule.
+            .jerreaderGlassContainer(spacing: JerreaderSpacing.xs)
             .padding(.horizontal, JerreaderTheme.pagePadding)
             .padding(.vertical, 2)
         }
@@ -538,14 +541,9 @@ struct LibraryFolderChips: View {
                             .fill(JerreaderTheme.primaryAction)
                             .matchedGeometryEffect(id: "selected-folder", in: selectionNamespace)
                     }
-                } else {
-                    Capsule()
-                        .fill(JerreaderTheme.paper)
-                        .overlay {
-                            Capsule().strokeBorder(JerreaderTheme.line, lineWidth: 0.75)
-                        }
                 }
             }
+            .jerreaderChipGlass(isSelected: isSelected)
             .contentShape(Capsule())
         }
         .buttonStyle(JerreaderPressButtonStyle(pressedScale: 0.96))
@@ -685,9 +683,9 @@ struct LibraryBookTile: View {
             .foregroundStyle(.secondary)
     }
 
-    /// 截图漫画 (2.6.0) for a comic made from screenshots.
+    /// 截图 (2.6.0) for a comic made from screenshots, 拍照 (2.10.0) from photos.
     private var formatChip: some View {
-        Text(book.isScreenshotComic ? ScreenshotComicMarker.badgeTitle : book.format.displayName)
+        Text(book.isScreenshotComic ? ScreenshotComicMarker.badgeTitle(for: book.screenshotComicSource) : book.format.displayName)
             .font(.caption2.weight(.semibold))
             .foregroundStyle(JerreaderTheme.accent)
             .padding(.horizontal, 7)
@@ -1021,7 +1019,9 @@ struct LibraryShelfKindPicker: View {
                     identifier: kind.identifier
                 )
             },
-            selection: $selection
+            selection: $selection,
+            // 2.9.0: the switch at the top of the shelf is glass from iOS 26.
+            glassTrack: true
         )
         .frame(maxWidth: 420)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1077,5 +1077,27 @@ struct LibraryShelfToastView: View {
             .onAppear {
                 AccessibilityNotification.Announcement(text).post()
             }
+    }
+}
+
+private extension View {
+    /// A chip that is not chosen: a glass capsule from iOS 26, the paper
+    /// capsule with its hairline before. The chosen one is drawn by the
+    /// caller as a filled capsule and takes no glass.
+    @ViewBuilder
+    func jerreaderChipGlass(isSelected: Bool) -> some View {
+        if isSelected {
+            self
+        } else {
+            jerreaderGlass(in: Capsule(), interactive: true) { chip in
+                chip.background {
+                    Capsule()
+                        .fill(JerreaderTheme.paper)
+                        .overlay {
+                            Capsule().strokeBorder(JerreaderTheme.line, lineWidth: 0.75)
+                        }
+                }
+            }
+        }
     }
 }

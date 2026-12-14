@@ -163,7 +163,16 @@ final class EPUBPublicationService: ReaderPublicationOpening {
         do {
             publication = try await publicationOpener.open(
                 asset: asset,
-                allowUserInteraction: false
+                allowUserInteraction: false,
+                onCreatePublication: { @Sendable manifest, container, _ in
+                    guard manifest.conforms(to: .epub), manifest.metadata.layout != .fixed else { return }
+                    // Match the navigator's media type check, including XHTML with a .xml suffix.
+                    let book = manifest
+                    container = container.map { href, resource in
+                        guard book.linkWithHREF(href)?.mediaType?.isHTML == true else { return resource }
+                        return resource.map { EPUBRootStyleNormalizer.normalize($0) }
+                    }
+                }
             ).get()
         } catch {
             throw Self.invalidReaderError(for: format)

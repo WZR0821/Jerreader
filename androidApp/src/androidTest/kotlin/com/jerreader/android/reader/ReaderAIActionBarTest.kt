@@ -1,5 +1,6 @@
 package com.jerreader.android.reader
 
+import com.jerreader.android.ui.interfaceDensity
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -364,7 +365,7 @@ class ReaderAIActionBarTest {
      * reads it from the direction, 「…译为…」 (and each of [mentions]).
      */
     private suspend fun assertCaptionFitsTheHeader(step: String, mentions: List<String> = emptyList()) {
-        val density = instrumentation.targetContext.resources.displayMetrics.density
+        val density = instrumentation.targetContext.interfaceDensity
         val captionNode = waitForNode("the caption, $step") { it.isCaption() }
         val caption = Rect().also(captionNode::getBoundsInScreen)
         val more = Rect().also { bounds ->
@@ -426,7 +427,7 @@ class ReaderAIActionBarTest {
      */
     private suspend fun assertHeaderFitsTheCard(activity: ReaderActivity, step: String) {
         val (card, _, _) = settledCard(activity, step)
-        val density = instrumentation.targetContext.resources.displayMetrics.density
+        val density = instrumentation.targetContext.interfaceDensity
         val more = Rect().also { bounds ->
             waitForNode("更多翻译操作, $step") { it.says("更多翻译操作") }.getBoundsInScreen(bounds)
         }
@@ -547,6 +548,7 @@ class ReaderAIActionBarTest {
         }
         while (node != null && !node.isClickable) node = node.parent
         check(node?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) { "Could not tap ${labels.toList()}" }
+        com.jerreader.android.test.recordControl(instrumentation, node?.text ?: node?.contentDescription)
         delay(300)
     }
 
@@ -555,6 +557,7 @@ class ReaderAIActionBarTest {
         var node: AccessibilityNodeInfo? = waitForNode(label) { it.says(label) }
         while (node != null && !node.isClickable) node = node.parent
         check(node?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) { "Could not tap $label" }
+        com.jerreader.android.test.recordControl(instrumentation, label)
         delay(300)
     }
 

@@ -3,6 +3,7 @@ package com.jerreader.shared.ui
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -49,6 +50,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -112,17 +114,25 @@ enum class JerreaderElevation(val opacity: Float, val radius: Dp, val y: Dp) {
 
 /** The 2.0 motion table, the Compose half of `JerreaderMotion`. */
 object JerreaderMotion {
+    // 2.10.0 (R2 A1): values are design_tokens.json motion.*.androidTarget, the
+    // SwiftUI durations/bounces converted to spring stiffness and damping ratio.
+    /** SwiftUI's easeOut curve, UIKit's ease-out. */
+    val EaseOutCurve = CubicBezierEasing(0f, 0f, 0.58f, 1f)
+    /** SwiftUI's easeInOut curve. */
+    val EaseInOutCurve = CubicBezierEasing(0.42f, 0f, 0.58f, 1f)
+    /** Small fades and a favourite toggling. */
+    fun <T> quick(): FiniteAnimationSpec<T> = tween(durationMillis = 160, easing = EaseOutCurve)
     /** Pressing down: fast and flat. */
-    fun <T> press(): FiniteAnimationSpec<T> = spring(dampingRatio = 1f, stiffness = 1500f)
+    fun <T> press(): FiniteAnimationSpec<T> = spring(dampingRatio = 1f, stiffness = 1542.1f)
     /** Letting go: a small overshoot. */
-    fun <T> release(): FiniteAnimationSpec<T> = spring(dampingRatio = 0.6f, stiffness = 600f)
-    fun <T> stateChange(): FiniteAnimationSpec<T> = spring(dampingRatio = 0.85f, stiffness = 500f)
-    fun <T> selection(): FiniteAnimationSpec<T> = spring(dampingRatio = 0.8f, stiffness = 700f)
-    fun <T> reveal(): FiniteAnimationSpec<T> = spring(dampingRatio = 0.86f, stiffness = 260f)
-    fun <T> hero(): FiniteAnimationSpec<T> = spring(dampingRatio = 0.8f, stiffness = 380f)
+    fun <T> release(): FiniteAnimationSpec<T> = spring(dampingRatio = 0.75f, stiffness = 438.6f)
+    fun <T> stateChange(): FiniteAnimationSpec<T> = spring(dampingRatio = 0.88f, stiffness = 385.5f)
+    fun <T> selection(): FiniteAnimationSpec<T> = spring(dampingRatio = 0.77f, stiffness = 685.4f)
+    fun <T> reveal(): FiniteAnimationSpec<T> = spring(dampingRatio = 0.86f, stiffness = 157.9f)
+    fun <T> hero(): FiniteAnimationSpec<T> = spring(dampingRatio = 0.84f, stiffness = 223.8f)
     /** Reader bars: frequent, so short and without bounce. */
-    fun <T> chrome(): FiniteAnimationSpec<T> = tween(durationMillis = 200, easing = FastOutSlowInEasing)
-    fun <T> reduced(): FiniteAnimationSpec<T> = tween(durationMillis = 180)
+    fun <T> chrome(): FiniteAnimationSpec<T> = tween(durationMillis = 200, easing = EaseOutCurve)
+    fun <T> reduced(): FiniteAnimationSpec<T> = tween(durationMillis = 180, easing = EaseInOutCurve)
 
     /** The delay of the `order`th item of a staggered first appearance. */
     fun revealDelayMillis(order: Int): Long = min(max(order, 0) * 40L, 300L)
@@ -170,6 +180,59 @@ fun Modifier.jerreaderElevation(
     }
 }
 
+/**
+ * The e1–e3 shadow drawn only outside [shape] (2.10.0 D1). `Modifier.shadow`
+ * also fills the inside of a translucent surface: its umbra, with straight
+ * corners once the elevation is deeper than the radius, showed through a
+ * window or bar as a grey frame round a square inner panel. The values are
+ * iOS's own (opacity, blur radius, y), not the 5x fudge of [jerreaderElevation].
+ * Light paper only; on dark the caller draws none.
+ */
+fun Modifier.jerreaderOutsideShadow(
+    level: JerreaderElevation,
+    shape: Shape,
+    tint: Color = jerreaderHex(0x1B2433)
+): Modifier = this.dropShadow(
+    shape,
+    androidx.compose.ui.graphics.shadow.Shadow(
+        radius = level.radius,
+        color = tint.copy(alpha = level.opacity),
+        offset = androidx.compose.ui.unit.DpOffset(0.dp, level.y)
+    )
+)
+
+/**
+ * The soft shadow of a floating glass surface, measured off the iOS 26 shots
+ * (2.10.0 A2, 12-11): iOS draws these with the system's glass shadow, not with
+ * a token. On white paper the bar's shadow darkens about 7% at its lower edge
+ * and 3% at its upper one and reaches 30 pt out (blur sigma about 15, y 8,
+ * opacity about 0.11); a window's is much fainter, about 1% at the edge.
+ * Compose's `dropShadow` takes a blur radius whose sigma is about 0.58 x the
+ * radius, so 25dp is a sigma of 15; SwiftUI's own radius is twice its sigma.
+ */
+enum class JerreaderGlassShadow(val opacity: Float, val radius: Dp, val y: Dp) {
+    /** The reader's top and bottom bar capsules. */
+    BAR(0.11f, 25.dp, 8.dp),
+    /** The word and translation windows over the page. */
+    WINDOW(0.03f, 24.dp, 4.dp),
+    /** A navigation bar's glass text button (返回, 继续): a small version of the bar's. */
+    PILL(0.07f, 16.dp, 4.dp)
+}
+
+/** [jerreaderOutsideShadow] with the measured glass values of [shadow]. */
+fun Modifier.jerreaderOutsideShadow(
+    shadow: JerreaderGlassShadow,
+    shape: Shape,
+    tint: Color = jerreaderHex(0x1B2433)
+): Modifier = this.dropShadow(
+    shape,
+    androidx.compose.ui.graphics.shadow.Shadow(
+        radius = shadow.radius,
+        color = tint.copy(alpha = shadow.opacity),
+        offset = androidx.compose.ui.unit.DpOffset(0.dp, shadow.y)
+    )
+)
+
 /** Paper with a hairline and an e1 shadow: the 2.0 card. */
 fun Modifier.jerreaderPaperCard(
     shape: Shape = RoundedCornerShape(JerreaderRadius.card),
@@ -201,6 +264,31 @@ fun Modifier.jerreaderPressScale(
         scaleX = scale
         scaleY = scale
     }
+}
+
+/**
+ * A tappable card (2.10.0, R2 A5): shrinks to 0.97 while pressed and dims to
+ * 94% (tokens `button.pressScale`, `button.pressOpacity`), instead of the
+ * darkening of the shared indication. Put it first in the chain so the whole
+ * card, background and border included, scales.
+ */
+fun Modifier.jerreaderCardClickable(
+    enabled: Boolean = true,
+    role: androidx.compose.ui.semantics.Role? = androidx.compose.ui.semantics.Role.Button,
+    onClickLabel: String? = null,
+    onClick: () -> Unit
+): Modifier = this.composed {
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val dim by animateFloatAsState(
+        targetValue = if (pressed && enabled) 0.94f else 1f,
+        animationSpec = if (pressed) JerreaderMotion.press() else JerreaderMotion.release(),
+        label = "cardPressDim"
+    )
+    Modifier
+        .jerreaderPressScale(source, pressedScale = 0.97f)
+        .graphicsLayer { alpha = dim.coerceIn(0f, 1f) }
+        .clickable(interactionSource = source, indication = null, enabled = enabled, role = role, onClickLabel = onClickLabel, onClick = onClick)
 }
 
 /**
@@ -503,7 +591,9 @@ fun <T> JerreaderPillPicker(
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
     stacked: Boolean = false,
-    minHeight: Dp = 36.dp
+    minHeight: Dp = 36.dp,
+    /** 2.9.0: the track is glass ([GlassRole.Track]); the selected capsule stays a solid accent. */
+    glass: Boolean = false
 ) {
     val colors = jerreaderPalette
     val haptics = LocalHapticFeedback.current
@@ -511,7 +601,10 @@ fun <T> JerreaderPillPicker(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .background(colors.mutedSurface, CircleShape)
+            .then(
+                if (glass) Modifier.glassSurface(CircleShape, GlassRole.Track, colors.mutedSurface)
+                else Modifier.background(colors.mutedSurface, CircleShape)
+            )
             .padding(4.dp)
     ) {
         val gap = 4.dp
@@ -586,7 +679,9 @@ fun JerreaderPrimaryButton(
     icon: JerreaderIcon? = null,
     enabled: Boolean = true,
     height: Dp = 50.dp,
-    fullWidth: Boolean = true
+    fullWidth: Boolean = true,
+    /** The accent glow under the button; iOS's borderedProminent bar buttons (校对照片 添加照片) have none. */
+    glow: Boolean = true
 ) {
     val colors = jerreaderPalette
     val source = remember { MutableInteractionSource() }
@@ -596,7 +691,7 @@ fun JerreaderPrimaryButton(
         modifier = base
             .heightIn(min = height)
             .jerreaderPressScale(source)
-            .let { if (enabled && !colors.isDark) it.shadow(6.dp, shape, clip = false,
+            .let { if (glow && enabled && !colors.isDark) it.shadow(6.dp, shape, clip = false,
                 ambientColor = colors.accent, spotColor = colors.accent) else it }
             .background(colors.accent.copy(alpha = if (enabled) 1f else 0.45f), shape)
             .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.10f), Color.White.copy(alpha = 0f))), shape)

@@ -19,6 +19,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -61,6 +62,7 @@ import kotlinx.coroutines.launch
 
 private const val STACK_SEPARATOR = "\u001E"
 private const val FIELD_SEPARATOR = "\u001F"
+private const val USAGE_PAGE = "usage"
 private const val SHEET_SWITCH = "switch"
 private const val SHEET_ADD = "add"
 private const val SHEET_HELP = "help"
@@ -116,8 +118,10 @@ internal fun AIModelsScreen(
                 backTitle = backTitle,
                 onBack = onBack,
                 bottomBar = bottomBar,
-                openProvider = { push("provider:$it") }
+                openProvider = { push("provider:$it") },
+                openUsage = { push(USAGE_PAGE) }
             )
+            page == USAGE_PAGE -> AIUsagePage(backTitle = "AI 大模型", onBack = pop, bottomBar = bottomBar)
             page.startsWith("provider:") -> {
                 val entryID = page.removePrefix("provider:")
                 if (entryID == AndroidTranslationSettingsStore.CHATGPT_PLAN_ID) {
@@ -127,7 +131,8 @@ internal fun AIModelsScreen(
                         entryID = entryID,
                         onBack = pop,
                         bottomBar = bottomBar,
-                        openModel = { model -> push("model:$entryID$FIELD_SEPARATOR$model") }
+                        openModel = { model -> push("model:$entryID$FIELD_SEPARATOR$model") },
+                        openUsage = { push(USAGE_PAGE) }
                     )
                 } else {
                     ProviderDetailPage(
@@ -138,7 +143,8 @@ internal fun AIModelsScreen(
                         entryID = entryID,
                         onBack = pop,
                         bottomBar = bottomBar,
-                        openModel = { model -> push("model:$entryID$FIELD_SEPARATOR$model") }
+                        openModel = { model -> push("model:$entryID$FIELD_SEPARATOR$model") },
+                        openUsage = { push(USAGE_PAGE) }
                     )
                 }
             }
@@ -171,7 +177,8 @@ private fun AIModelsRootPage(
     backTitle: String,
     onBack: () -> Unit,
     bottomBar: @Composable () -> Unit,
-    openProvider: (String) -> Unit
+    openProvider: (String) -> Unit,
+    openUsage: () -> Unit
 ) {
     var sheet by rememberSaveable { mutableStateOf<String?>(null) }
     var notice by rememberSaveable { mutableStateOf<String?>(null) }
@@ -239,6 +246,8 @@ private fun AIModelsRootPage(
                         detail = active.displayName
                     )
                 }
+                // 2.9.0: 今天 and 本月 in tokens, and DeepSeek's balance; opens 用量.
+                row { AIUsageSummaryRow(active.id, active.baseURL, store.apiKey(active.id), openUsage) }
                 row { AIActionRow("换模型") { sheet = SHEET_SWITCH } }
                 if (activeHasKey && mode != TranslationProviderMode.DIRECT_API) {
                     row {
@@ -323,7 +332,8 @@ private fun ModelSwitcherSheet(
                                         store.changeProviders { it.activating(entry.id, model.id) }
                                         onSwitch("已换成 ${entry.displayName} 的 $title。")
                                     },
-                                    enabled = hasKey
+                                    enabled = hasKey,
+                                    minHeight = if (detail.isNullOrEmpty()) null else AIListMetrics.modelRowHeight
                                 ) {
                                     ModelLabel(title, detail, Modifier.weight(1f), dimmed = !hasKey)
                                     if (providers.isInUse(model.id, entry.id)) {
@@ -467,7 +477,7 @@ private fun AddProviderSheet(
                         trailingContent = { AIHelpButton { help = true } }
                     )
                     modePicker()
-                    AIListContent(sheet = true, rowHeight = AIListMetrics.iconRowHeight) {
+                    AIListContent(sheet = true, rowHeight = AIListMetrics.addProviderRowHeight) {
                         AISection(footer = "选一家，填上它的 API Key。想用 ChatGPT 或 Claude 的订阅额度，看“套餐”；没有列出的服务，用“自定义”添加。") {
                             AIProviderKind.presets.forEach { kind ->
                                 row(divider = AIListMetrics.iconDivider, key = kind.raw) {
@@ -713,7 +723,8 @@ private fun ProviderDetailPage(
     entryID: String,
     onBack: () -> Unit,
     bottomBar: @Composable () -> Unit,
-    openModel: (String) -> Unit
+    openModel: (String) -> Unit,
+    openUsage: () -> Unit
 ) {
     val entry = providers.entry(entryID)
     if (entry == null) {
@@ -725,6 +736,17 @@ private fun ProviderDetailPage(
     var notice by rememberSaveable { mutableStateOf<String?>(null) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
+    // 2.10.0: deleting a model left "已添加 …" on top of the page, about a
+    // model that is gone (both ends, since before 2.9.0). A shorter list
+    // drops the notice.
+    val modelIDs = entry.models.map { it.id }
+    // Saved like the notice: the model's own page covers this one while it is deleted, and the
+    // page comes back already shorter, with the count it had before kept.
+    var shownModelCount by rememberSaveable { mutableIntStateOf(modelIDs.size) }
+    LaunchedEffect(modelIDs) {
+        if (modelIDs.size < shownModelCount) notice = null
+        shownModelCount = modelIDs.size
+    }
     val kind = entry.kind
     val isActive = providers.activeID == entryID
     val hasKey = entryID in keyed
@@ -771,10 +793,16 @@ private fun ProviderDetailPage(
                 }
                 row { AIRow(onClick = { sheet = SHEET_CREDENTIALS }) { AIValueRowContent("API 地址", entry.host) } }
             }
+            // 2.9.0: the balance (DeepSeek only) and what the requests cost.
+            AIProviderUsageSection(entryID, entry.baseURL, store.apiKey(entryID), openUsage)
             AISection(title = "模型", footer = "点开模型可改接口格式、思考强度，或设为正在用。") {
                 entry.models.forEach { model ->
                     row(key = model.id) {
-                        AIRow(modifier = Modifier.testTag("model-" + model.id), onClick = { openModel(model.id) }) {
+                        AIRow(
+                            modifier = Modifier.testTag("model-" + model.id),
+                            onClick = { openModel(model.id) },
+                            minHeight = AIListMetrics.modelRowHeight
+                        ) {
                             ModelLabel(
                                 model.id,
                                 modelDetail(kind, model),

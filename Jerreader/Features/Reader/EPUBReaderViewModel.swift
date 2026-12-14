@@ -90,6 +90,17 @@ final class EPUBReaderViewModel {
     private(set) var isComicSourceExpanded = false
     /// 注音 in that section: kana over the reading, for this reading session.
     private(set) var comicSourceShowsFurigana = false
+    /// 源语言 and 目标语言 chosen in the card's 原文 section (2.9.0): for the
+    /// card on screen only, so they never touch 翻译设置. They go with the
+    /// card: another card, or none, drops them (`beginNewTranslationCard`),
+    /// while 原文修订 and a new reading of the same block keep them.
+    private(set) var cardSourceChoiceOverride: TranslationSourceLanguageChoice?
+    private(set) var cardTargetLanguageOverride: LanguageCode?
+    /// Set while a request for the card on screen is made from that same card
+    /// (原文修订, a block read again in another language), so it keeps the two
+    /// choices above.
+    @ObservationIgnored private var keepsCardLanguageChoices = false
+    @ObservationIgnored private var cardRereadTask: Task<Void, Never>?
     /// 修订 in the 原文 section (原文修订, or 输入原文 for 手输, 2.6.0): the
     /// reading is being typed in; nil while it is shown as read.
     private(set) var comicSourceRevision: ReaderComicSourceRevision?
@@ -97,6 +108,10 @@ final class EPUBReaderViewModel {
     /// draft left by tapping another balloon is there again next time.
     @ObservationIgnored fileprivate var comicSourceDrafts: [String: String] = [:]
     @ObservationIgnored private var comicStateNoticeTask: Task<Void, Never>?
+    /// 原文点词对照 (2.10.0): one controller per translation, kept by its text
+    /// while the book is open, and the one port they ask through.
+    @ObservationIgnored fileprivate var alignmentControllers: [String: TapWordAlignmentController] = [:]
+    @ObservationIgnored fileprivate var alignmentAIPort: AlignmentAIPort?
     /// 整页翻译 on a comic (2.5.0): what shows for the page on screen.
     private(set) var comicPageTranslation = ComicPageTranslationStatus()
     /// 整页翻译这一页？: the page it asks about and what it says.
@@ -165,6 +180,11 @@ final class EPUBReaderViewModel {
         case .idle, .loading:
             return false
         }
+    }
+
+    /// The window carries 划线 and 拷贝 (a long press made it).
+    var offersSelectionActionRow: Bool {
+        ReaderWindowActionRowMetrics.isOffered(for: translationState.request?.trigger)
     }
 
     var canAnnotateCurrentSelection: Bool {
@@ -311,6 +331,25 @@ final class EPUBReaderViewModel {
     /// The word a short tap looked up. The lookup sheet opens on it instead
     /// of the translation card's text; nil once that sheet has gone.
     private(set) var shortTapLookup: ReaderShortTapLookup?
+    /// The word window a short tap on a word opens (2.10.0 SPEC 2.3): the
+    /// word card. 详细 opens the lookup sheet from it.
+    private(set) var wordWindow: ReaderWordWindowState?
+    private(set) var isSpeakingWordWindow = false
+    @ObservationIgnored private var wordWindowTask: Task<Void, Never>?
+    /// 本句义 (R3 第一组补齐): the call about a second after the card's answer; the answers by word and sentence.
+    @ObservationIgnored private var senseFollowTask: Task<Void, Never>?
+    @ObservationIgnored private var senseFollowCache: [String: String] = [:]
+    /// Tests stand a `MockLearningText` in and shorten the second.
+    @ObservationIgnored var senseFollowerOverride: WordSenseFollower?
+    @ObservationIgnored var senseFollowDelay: Duration = WordSenseFollower.delay
+    @ObservationIgnored private var wordWindowLedger = ReaderWordWindowLedger()
+    /// What the window on screen counted its word under.
+    @ObservationIgnored private var wordWindowRecord: ReaderWordWindowRecord?
+    @ObservationIgnored private var wordWindowEncounter: ReaderEncounterContext?
+    @ObservationIgnored private var wordSpeechID: UUID?
+    /// The count the window made, handed to the lookup sheet 详细 opens so it
+    /// does not count the word again; gone with that sheet.
+    @ObservationIgnored private var shortTapCountedLookup: CardCountedLookup?
     @ObservationIgnored private var vocabularyLookupTask: Task<Void, Never>?
     @ObservationIgnored private var speechPlaybackID: UUID?
     @ObservationIgnored private var contextExplanationCache: [String: ContextExplanationResult] = [:]
@@ -448,6 +487,12 @@ final class EPUBReaderViewModel {
         // explicit UI-test hook so the physical gesture test waits for the
         // same ready state a user naturally reaches after the opening frame.
         var didNavigate = false
+        // 2.10.0: `--jerreader-selection-test-progression=<0...1>` opens the
+        // chapter that far in, for the real-book checks that cannot afford
+        // to turn the pages before the one they need.
+        let requestedProgression = arguments
+            .first(where: { $0.hasPrefix("--jerreader-selection-test-progression=") })
+            .flatMap { Double($0.dropFirst("--jerreader-selection-test-progression=".count)) }
         for _ in 0 ..< 120 {
             if await controller.navigator.go(to: link, options: .none) {
                 didNavigate = true
@@ -459,6 +504,14 @@ final class EPUBReaderViewModel {
         controlsVisible = arguments.contains(
             "--jerreader-selection-controls-visible"
         )
+        // 2.10.0 R2 (选区矩阵): `--jerreader-test-line-height=<1.0...2.2>` sets 行间距
+        // before the page is settled and measured.
+        if let spacing = arguments
+            .first(where: { $0.hasPrefix("--jerreader-test-line-height=") })
+            .flatMap({ Double($0.dropFirst("--jerreader-test-line-height=".count)) }) {
+            updateLineHeight(spacing)
+            try? await Task.sleep(for: .milliseconds(1500))
+        }
         if arguments.contains("--jerreader-offline-translation-ui-test") {
             translationSettings.provider = .apple
             translationSettings.quickSentenceTranslationEnabled = true
@@ -476,9 +529,23 @@ final class EPUBReaderViewModel {
         await waitForSettledLocationForSelectionUITest()
         await controller.waitForSubmittedWritingModeForSelectionUITest()
         await waitForSettledLocationForSelectionUITest()
+        // A writing-direction change can recreate the spread and reset its
+        // offset. Locate the requested page only after the final layout is
+        // ready, before exposing its glyphs to the UI test.
+        if let requestedProgression {
+            guard let base = await publication.locate(link) else { return }
+            let target = base.copy(locations: { $0.progression = requestedProgression })
+            guard await controller.navigator.go(to: target, options: .none) else { return }
+            await waitForSettledLocationForSelectionUITest()
+        }
         await controller.prepareSelectionUITestTarget()
         await waitForSettledLocationForSelectionUITest()
         prepareTranslationOverlayUITestIfNeeded(using: controller)
+        // 2.10.0 R2: `--jerreader-select-five-lines` selects five lines of a block with furigana.
+        if arguments.contains("--jerreader-select-five-lines") {
+            let counts = await controller.selectFiveLinesForUITest()
+            controller.noteSelectionUITestEvent("five-lines=" + (counts ?? "none"))
+        }
     }
 
     /// Returns once the reader has reported no location for 1.5 seconds
@@ -785,6 +852,7 @@ final class EPUBReaderViewModel {
             controller.onContentTap = { [weak self] in
                 self?.handleContentTap()
             }
+            wireWindowTapGate(on: controller)
             controller.onReaderError = { [weak self] message in
                 self?.readerAlertMessage = message
             }
@@ -1595,6 +1663,8 @@ final class EPUBReaderViewModel {
     }
 
     func requestTranslation(for payload: ReaderSelectionPayload) {
+        // A sentence or a selection takes the window over from a word card.
+        closeWordWindow()
         receiveSelectionFrame(payload.frame)
         let sourceText = TranslationCacheStore.normalizedText(payload.text)
         let normalizedContext = payload.contextText
@@ -1603,8 +1673,13 @@ final class EPUBReaderViewModel {
                 context.isEmpty || context == sourceText ? nil : context
             }
         let provider = providerDescriptor()
-        let targetLanguage = translationSettings.targetLanguage
-        let sourceLanguage = preferredSourceLanguage(for: sourceText)
+        // A request the card on screen makes of itself (原文修订, a block
+        // read again) keeps the languages chosen on it; any other is a new
+        // card and starts from 翻译设置 (2.9.0).
+        let sourceChoice = keepsCardLanguageChoices ? cardSourceChoiceOverride : nil
+        let targetOverride = keepsCardLanguageChoices ? cardTargetLanguageOverride : nil
+        let targetLanguage = targetOverride ?? translationSettings.targetLanguage
+        let sourceLanguage = preferredSourceLanguage(for: sourceText, choice: sourceChoice)
         let interactionIdentity = ReaderTranslationInteractionIdentity(
             bookID: book.id,
             sourceText: sourceText,
@@ -1645,6 +1720,10 @@ final class EPUBReaderViewModel {
             readerActivityMessage = nil
         }
         beginNewTranslationCard()
+        cardRereadTask?.cancel()
+        cardRereadTask = nil
+        cardSourceChoiceOverride = sourceChoice
+        cardTargetLanguageOverride = targetOverride
 
         let request = ReaderTranslationRequest(
             id: UUID(),
@@ -1688,10 +1767,20 @@ final class EPUBReaderViewModel {
             translationState = .failure(request: request, error: .unsupportedLanguage)
             return
         }
+        // 像是中文 (2.9.0): not translated as Vision read it; the card offers
+        // reading it again in Chinese. A language chosen on the card has
+        // been read as chosen and goes ahead.
+        if sourceChoice == nil, comicBlockIsPresented,
+           comicController?.presentedLanguageJudgement == .likelyChinese {
+            translationConfiguration = nil
+            inFlightTranslationRequestID = nil
+            translationState = .failure(request: request, error: .likelyChinese)
+            return
+        }
         guard sourceLanguage != targetLanguage else {
             translationConfiguration = nil
             inFlightTranslationRequestID = nil
-            translationState = .failure(request: request, error: .sameLanguage)
+            translationState = .failure(request: request, error: sameLanguageError(sourceLanguage))
             return
         }
 
@@ -1708,8 +1797,10 @@ final class EPUBReaderViewModel {
         }
     }
 
-    /// Short tap on a word: straight to the contextual lookup, which also
-    /// writes the learning record, with the tapped sentence as context.
+    /// Short tap on a word (2.10.0): the word window, the same floating window
+    /// as the translation, with the word card from the local dictionaries.
+    /// The window counts one lookup of the word when its answer shows; 详细
+    /// opens the contextual lookup sheet, which then does not count it again.
     func requestWordLookup(for payload: ReaderSelectionPayload) {
         let word = TranslationCacheStore.normalizedText(payload.text)
         guard !word.isEmpty else { return }
@@ -1717,31 +1808,362 @@ final class EPUBReaderViewModel {
             .map(TranslationCacheStore.normalizedText)
             .flatMap { $0.isEmpty ? nil : $0 } ?? word
         // Only an open card is dismissed: dismissing also clears the page
-        // highlight, which should stay on the word while the sheet is up.
+        // highlight, which should stay on the word while the window is up.
         if translationState != .idle {
             dismissTranslation()
         }
+        closeWordWindow()
         controlsVisible = false
-        shortTapLookup = ReaderShortTapLookup(
+        let window = ReaderWordWindowState(
+            id: UUID(),
             word: word,
             context: context,
-            language: preferredSourceLanguage(for: context)
+            language: preferredSourceLanguage(for: context),
+            locatorJSON: payload.locatorJSON,
+            selectionFrame: payload.frame,
+            focusFrame: payload.focusFrame
         )
+        wordWindow = window
+        startWordWindowLookup(window)
+    }
+
+    /// The word card's answer: the local dictionaries alone, never the
+    /// network (SPEC 2.3), so a missing entry shows as such at once and
+    /// there is nothing to wait for offline. Online lookup happens only on
+    /// the page 详细 opens. A found word is counted once.
+    private func startWordWindowLookup(_ window: ReaderWordWindowState) {
+        wordWindowTask?.cancel()
+        guard let language = window.language else {
+            wordWindow?.phase = .notFound
+            return
+        }
+        let term = ReaderVocabularyCandidate.term(from: window.word, language: language) ?? window.word
+        let service = lexicalLookupService
+        wordWindowTask = Task { @MainActor [weak self] in
+            let explanation = await service.localLookup(
+                word: term, sentenceContext: nil, language: language
+            )
+            guard let self, !Task.isCancelled, !self.isClosed,
+                  self.wordWindow?.id == window.id
+            else { return }
+            let phase = ReaderWordWindowState.Phase.resolve(localAnswer: explanation)
+            self.wordWindow?.phase = phase
+            // Not found: nothing is counted here; 详细 opens the page, which
+            // counts the lookup itself.
+            if let explanation,
+               self.wordWindowLedger.claimLookup(phase: phase, window: window.id) {
+                self.recordWordWindowLookup(explanation, window: window)
+            }
+            if case .loaded = phase { self.scheduleSenseFollow(window) }
+        }
+    }
+
+    /// 本句义: about a second after the card shows its answer, one plain-text call says what the word means in this
+    /// sentence (`WordSenseFollower` holds the gates: not in 安静, not past the day's cap, AI set up). A failure shows
+    /// nothing. The same word in the same sentence is not asked twice.
+    private func scheduleSenseFollow(_ window: ReaderWordWindowState) {
+        senseFollowTask?.cancel()
+        senseFollowTask = nil
+        guard window.context != window.word else { return }
+        let key = SenseFollowRules.cacheKey(word: window.word, sentence: window.context)
+        if let cached = senseFollowCache[key] {
+            wordWindow?.senseLine = cached
+            return
+        }
+        let follower = senseFollowerOverride
+            ?? WordSenseFollower.make(in: modelContext, translationSettings: translationSettings)
+        let delay = senseFollowDelay
+        senseFollowTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: delay)
+            guard let self, !Task.isCancelled, self.wordWindow?.id == window.id else { return }
+            guard let sense = await follower.follow(word: window.word, sentence: window.context) else { return }
+            guard !Task.isCancelled, self.wordWindow?.id == window.id else { return }
+            self.senseFollowCache[key] = sense
+            self.wordWindow?.senseLine = sense
+        }
+    }
+
+    /// One lookup per window, counted as the card and the lookup page count
+    /// (the sentence goes with the word; looking it up again brings a word
+    /// in 词句本 back into review).
+    private func recordWordWindowLookup(_ explanation: WordExplanation, window: ReaderWordWindowState) {
+        let contextual = explanation.withSentenceContext(window.context)
+        let encounter = ReaderEncounterContext(
+            bookID: book.id,
+            bookTitle: book.title,
+            sourceKind: .book,
+            sentence: window.context,
+            surface: window.word,
+            translation: nil,
+            locatorJSON: window.locatorJSON
+        )
+        // 上次：意思 · 原句, read before this lookup is counted (it moves the word's sentence).
+        let earlier = Self.earlierSighting(for: contextual, sentence: window.context, in: modelContext)
+        do {
+            let previous = WordLookupStore.previousLookup(for: contextual, in: modelContext)
+            let record = try WordLookupStore.record(
+                contextual,
+                sourceBookID: book.id,
+                sourceBookTitle: book.title,
+                in: modelContext
+            )
+            let relooked = LearningStore.applyRelookup(
+                to: record, previousLookupAt: previous?.date, in: modelContext
+            )
+            if let earlier,
+               WordCardRules.isPreviousOffered(
+                   isFavorite: record.isFavorite, statusRaw: LearningStore.status(of: record).rawValue,
+                   hasOtherEncounter: true
+               ) {
+                wordWindow?.previousLine = WordCardRules.previousLine(meaning: earlier.meaning, sentence: earlier.sentence)
+            }
+            wordWindow?.isHomograph = Self.isHomograph(lookupKey: record.lookupKey, in: modelContext)
+            ReaderEncounterWriter.write(
+                encounter, lookupKey: record.lookupKey, wantsCrop: record.isFavorite, in: modelContext
+            )
+            var hint = LookupHintPolicy.hint(
+                lookupCount: record.lookupCount,
+                previousLookupAt: previous?.date
+            )
+            if record.isFavorite, hint != nil {
+                hint? += " · " + LearningStore.status(of: record).title
+            }
+            if relooked, hint != nil { hint? += " · 已排进今天的复习" }
+            wordWindowRecord = ReaderWordWindowRecord(
+                windowID: window.id, key: record.lookupKey, hint: hint
+            )
+            wordWindowEncounter = encounter
+            wordWindow?.isInVocabulary = record.isFavorite
+        } catch {
+            Self.lookupLog.notice("A word window's lookup could not be saved.")
+        }
+    }
+
+    /// The word's meaning on its record and the latest sentence it was met in other than `sentence`, if any.
+    private static func earlierSighting(
+        for explanation: WordExplanation, sentence: String, in context: ModelContext
+    ) -> (meaning: String?, sentence: String)? {
+        let key = WordLookupRecord.makeLookupKey(for: explanation)
+        guard let record = WordLookupStore.find(key: key, in: context) else { return nil }
+        let flat = { (text: String) in text.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ") }
+        let here = flat(sentence)
+        let other = WordEncounterStore.encounters(for: key, in: context)
+            .compactMap { $0.sentence.map(flat) }
+            .first { !$0.isEmpty && $0 != here }
+        guard let other else { return nil }
+        return (record.definitions.first, other)
+    }
+
+    /// 中日同形异义: the word's 整理 item says so.
+    private static func isHomograph(lookupKey: String, in context: ModelContext) -> Bool {
+#if DEBUG
+        // The picture of the mark (R3 UI tests) has no 整理 item to read it from.
+        if ProcessInfo.processInfo.arguments.contains("--jerreader-homograph-ui-test") { return true }
+#endif
+        var descriptor = FetchDescriptor<LearningItemRecord>(predicate: #Predicate { $0.lookupKey == lookupKey })
+        descriptor.fetchLimit = 1
+        return (try? context.fetch(descriptor).first)?.isHomograph ?? false
+    }
+
+    /// 详细: the whole contextual lookup sheet, on the word the window is
+    /// about. A lookup still on its way is dropped (the sheet counts it).
+    func openWordWindowDetail() {
+        guard let window = wordWindow else { return }
+        shortTapCountedLookup = wordWindowRecord?.countedLookup(forWindow: window.id)
+        shortTapLookup = ReaderShortTapLookup(
+            word: window.word,
+            context: window.context,
+            language: window.language
+        )
+        closeWordWindow()
         isShowingContextualLookup = true
     }
 
+    /// 加入生词本 on the word window: stars the record its lookup counted.
+    func addWordWindowToVocabulary() {
+        guard let window = wordWindow, !window.isInVocabulary,
+              let record = wordWindowRecord, record.windowID == window.id
+        else { return }
+        do {
+            if try WordLookupStore.setFavorite(true, forKey: record.key, in: modelContext) {
+                if let encounter = wordWindowEncounter {
+                    ReaderEncounterWriter.write(
+                        encounter, lookupKey: record.key, countsSighting: false, wantsCrop: true,
+                        in: modelContext
+                    )
+                }
+                wordWindow?.isInVocabulary = true
+            }
+        } catch {
+            readerAlertMessage = "暂时无法加入生词本，请稍后重试。"
+        }
+    }
+
+    /// 发音 on the word window: the reading when there is one, else the word.
+    func toggleWordWindowSpeech() {
+        guard let window = wordWindow, let language = window.language else { return }
+        if isSpeakingWordWindow {
+            stopWordWindowSpeech()
+            return
+        }
+        let spoken = window.content.map { $0.reading ?? $0.headword } ?? window.word
+        let playbackID = UUID()
+        wordSpeechID = playbackID
+        let service = speechService
+        let rate = speechRate
+        Task { @MainActor [weak self] in
+            do {
+                try await service.speak(
+                    spoken,
+                    language: language,
+                    rate: rate,
+                    onRangeChange: { _ in },
+                    onFinish: { [weak self] _ in
+                        guard let self, self.wordSpeechID == playbackID else { return }
+                        self.wordSpeechID = nil
+                        self.isSpeakingWordWindow = false
+                    }
+                )
+                guard let self, self.wordSpeechID == playbackID else { return }
+                self.isSpeakingWordWindow = true
+            } catch {
+                guard let self, self.wordSpeechID == playbackID else { return }
+                self.wordSpeechID = nil
+                self.isSpeakingWordWindow = false
+                self.readerAlertMessage = Self.message(for: error)
+            }
+        }
+    }
+
+    private func stopWordWindowSpeech() {
+        guard wordSpeechID != nil || isSpeakingWordWindow else { return }
+        wordSpeechID = nil
+        speechService.stop()
+        isSpeakingWordWindow = false
+    }
+
+    /// The window goes (or gives way to another); the page highlight stays,
+    /// closing the card for good is `dismissTranslation`.
+    private func closeWordWindow() {
+        wordWindowTask?.cancel()
+        wordWindowTask = nil
+        senseFollowTask?.cancel()
+        senseFollowTask = nil
+        stopWordWindowSpeech()
+        wordWindowRecord = nil
+        wordWindowEncounter = nil
+        if wordWindow != nil { wordWindow = nil }
+    }
+
     func contextualLookupDismissed() {
+        shortTapCountedLookup = nil
         guard shortTapLookup != nil else { return }
         shortTapLookup = nil
         controller?.clearSelection()
     }
 
+    /// The target language the card on screen goes to: the one chosen in its
+    /// 原文 section (2.9.0), else the one in 翻译设置.
+    var effectiveTargetLanguage: LanguageCode {
+        cardTargetLanguageOverride ?? translationSettings.targetLanguage
+    }
+
+    /// What the card's source menu shows as chosen: this card's own choice,
+    /// else the one in 翻译设置.
+    var cardSourceChoice: TranslationSourceLanguageChoice {
+        cardSourceChoiceOverride ?? translationSettings.sourceLanguageChoice
+    }
+
+    /// Whether the card's 原文 section has set a language of its own, so the
+    /// page's translation of the block (made in 翻译设置' languages) is not
+    /// the card's answer.
+    private var cardHasOwnLanguages: Bool {
+        cardSourceChoiceOverride != nil || cardTargetLanguageOverride != nil
+    }
+
+    /// The language the page reader read the card's block in, for the card's
+    /// 自动 label and for what knows a block is already in the target
+    /// language (2.9.0: the card takes it in; showing 已是中文 comes with the
+    /// per-block language of the reading patch). Nil on a book's card.
+    var cardRecognizedLanguage: LanguageCode? {
+        guard isComicBook, translationState.request != nil else { return nil }
+        return comicController?.presentedRecognizedLanguage
+    }
+
+    /// 源语言 in the card's 原文 section: this card is translated again from
+    /// `choice`. On a comic the block is first read again in that language
+    /// (自动: as the book reads it), and only then translated; the languages
+    /// of other cards and 翻译设置 stay as they are.
+    func chooseCardSourceLanguage(_ choice: TranslationSourceLanguageChoice) {
+        guard translationState.request != nil, choice != cardSourceChoice else { return }
+        cardSourceChoiceOverride = choice
+        if isComicBook, comicCardHasBlock, comicController != nil {
+            rereadComicCard(as: choice)
+        } else {
+            restartCardTranslation(sourceLanguage: preferredSourceLanguage(
+                for: translationState.request?.sourceText ?? "",
+                choice: choice
+            ))
+        }
+    }
+
+    /// 目标语言 in the card's 原文 section: this card is translated again into
+    /// `language`.
+    func chooseCardTargetLanguage(_ language: LanguageCode) {
+        guard let current = translationState.request, language != effectiveTargetLanguage else { return }
+        cardTargetLanguageOverride = language
+        restartCardTranslation(sourceLanguage: current.sourceLanguage)
+    }
+
+    /// 本书都用这个源语言 (a comic's card, once a language is chosen): the
+    /// choice becomes the book's own 语言, which the page is read in from
+    /// now on, as 书籍信息 › 语言 sets it.
+    func useCardSourceLanguageForWholeBook() {
+        guard isComicBook,
+              let tag = ReaderCardLanguage.bookLanguageTag(for: cardSourceChoice)
+        else { return }
+        // The pages keep turning the way they do: the direction is stored
+        // before the language changes (2.9.0).
+        guard comicController?.keepDirectionBeforeLanguageChange() ?? true else {
+            cardAI.showToast("没能先记住这本书的翻页方向，语言没有改。")
+            return
+        }
+        book.language = tag
+        saveModelChanges()
+        comicController?.setBookLanguage(tag)
+        cardAI.showToast("已设为本书的源语言：\(cardSourceChoice.title)")
+    }
+
+    /// Whether the card offers 本书都用这个源语言.
+    var cardOffersBookWideSourceLanguage: Bool {
+        ReaderCardLanguage.offersBookWideSource(
+            choice: cardSourceChoice,
+            bookLanguageTag: book.language,
+            isComic: isComicBook
+        )
+    }
+
+    /// The failed card's 源语言：… entries in 更多; the choice is the card's own.
     func changeTranslationSource(_ language: LanguageCode?) {
         guard let current = translationState.request else { return }
-        let resolvedLanguage = language ?? ReaderLanguageDetector.detect(
+        let choice: TranslationSourceLanguageChoice
+        switch language {
+        case .japanese?: choice = .japanese
+        case .english?: choice = .english
+        case .simplifiedChinese?: choice = .simplifiedChinese
+        case nil: choice = .automatic
+        }
+        cardSourceChoiceOverride = choice
+        restartCardTranslation(sourceLanguage: language ?? ReaderLanguageDetector.detect(
             text: current.sourceText,
             bookLanguage: nil
-        )
+        ))
+    }
+
+    /// The card on screen asked again for `sourceLanguage`, into the card's
+    /// target: the same text, context and place, a new request.
+    private func restartCardTranslation(sourceLanguage resolvedLanguage: LanguageCode?) {
+        guard let current = translationState.request else { return }
         let provider = providerDescriptor()
         let request = ReaderTranslationRequest(
             id: UUID(),
@@ -1749,7 +2171,7 @@ final class EPUBReaderViewModel {
             sourceText: current.sourceText,
             contextText: current.contextText,
             sourceLanguage: resolvedLanguage,
-            targetLanguage: translationSettings.targetLanguage,
+            targetLanguage: effectiveTargetLanguage,
             provider: provider.choice,
             providerIdentifier: provider.identifier,
             providerVersion: provider.version,
@@ -1780,7 +2202,7 @@ final class EPUBReaderViewModel {
         }
         guard resolvedLanguage != request.targetLanguage else {
             translationConfiguration = nil
-            translationState = .failure(request: request, error: .sameLanguage)
+            translationState = .failure(request: request, error: sameLanguageError(resolvedLanguage))
             return
         }
 
@@ -1788,6 +2210,36 @@ final class EPUBReaderViewModel {
         isCurrentSelectionInVocabulary = false
         translationState = .loading(request)
         startTranslation(for: request)
+    }
+
+    /// A comic card's block read again in the language `choice` names, then
+    /// translated from it (2.9.0). A block the reader corrected, typed text,
+    /// or a reading that finds nothing in that language is translated as it
+    /// stands, from the language chosen, with a word on the card saying so.
+    private func rereadComicCard(as choice: TranslationSourceLanguageChoice) {
+        guard let controller = comicController, let current = translationState.request else { return }
+        let cardID = translationCardID
+        let language = ReaderCardLanguage.mangaLanguage(for: choice)
+        let fallbackLanguage = preferredSourceLanguage(for: current.sourceText, choice: choice)
+        cardRereadTask?.cancel()
+        let activity = "正在按\(choice == .automatic ? "原来的" : choice.title)重新识字…"
+        readerActivityMessage = activity
+        cardRereadTask = Task { [weak self] in
+            let reread = await controller.rereadPresentedBlock(as: language)
+            guard let self, !Task.isCancelled, self.translationCardID == cardID else { return }
+            if self.readerActivityMessage == activity { self.readerActivityMessage = nil }
+            switch reread {
+            case let .read(payload):
+                self.keepsCardLanguageChoices = true
+                self.requestTranslation(for: payload)
+                self.keepsCardLanguageChoices = false
+            case .kept:
+                self.restartCardTranslation(sourceLanguage: fallbackLanguage)
+            case .nothingFound:
+                self.cardAI.showToast("按\(choice.title)没有读出字，仍用原来的读法")
+                self.restartCardTranslation(sourceLanguage: fallbackLanguage)
+            }
+        }
     }
 
     func retryTranslation() {
@@ -1802,7 +2254,7 @@ final class EPUBReaderViewModel {
             sourceText: current.sourceText,
             contextText: current.contextText,
             sourceLanguage: current.sourceLanguage,
-            targetLanguage: translationSettings.targetLanguage,
+            targetLanguage: effectiveTargetLanguage,
             provider: provider.choice,
             providerIdentifier: provider.identifier,
             providerVersion: provider.version,
@@ -1823,7 +2275,7 @@ final class EPUBReaderViewModel {
         guard sourceLanguage != request.targetLanguage else {
             translationConfiguration = nil
             inFlightTranslationRequestID = nil
-            translationState = .failure(request: request, error: .sameLanguage)
+            translationState = .failure(request: request, error: sameLanguageError(sourceLanguage))
             return
         }
 
@@ -1883,6 +2335,7 @@ final class EPUBReaderViewModel {
             refreshFavoriteState(for: result, request: request)
             refreshVocabularyState(for: request)
             recordCardLookupIfNeeded(for: request, translation: result.translatedText)
+            recordReadSentence(for: request, result: result)
             if comicRetranslationRequestID == requestID {
                 // 重新翻译 on a comic card (2.5.0): the page shows and keeps it too.
                 comicRetranslationRequestID = nil
@@ -2180,7 +2633,7 @@ final class EPUBReaderViewModel {
         )
         let cacheKey = contextExplanationCacheKey(for: request)
         isShowingContextExplanation = true
-        if !ignoreCache, let cached = contextExplanationCache[cacheKey] {
+        if !ignoreCache, let cached = cachedContextExplanation(cacheKey) {
             contextExplanationState = .success(request: request, result: cached)
             return
         }
@@ -2190,15 +2643,18 @@ final class EPUBReaderViewModel {
         contextExplanationTask = Task { @MainActor [weak self] in
             guard let self else { return }
             do {
-                let rawResult = try await resolved.service.explain(
-                    ContextExplanationRequest(
-                        focusedText: request.focusedText,
-                        contextText: request.contextText,
-                        sourceLanguage: request.sourceLanguage,
-                        responseLanguage: request.responseLanguage,
-                        lens: request.lens
+                // Counted under 讲解 (2.9.0).
+                let rawResult = try await AIUsageContext.$feature.withValue(.explain) {
+                    try await resolved.service.explain(
+                        ContextExplanationRequest(
+                            focusedText: request.focusedText,
+                            contextText: request.contextText,
+                            sourceLanguage: request.sourceLanguage,
+                            responseLanguage: request.responseLanguage,
+                            lens: request.lens
+                        )
                     )
-                )
+                }
                 guard let result = ContextExplanationOutputPolicy.validated(
                     rawResult
                 ) else {
@@ -2209,7 +2665,7 @@ final class EPUBReaderViewModel {
                       active.id == request.id
                 else { return }
                 cancelContextExplanationWatchdog(matching: request.id)
-                contextExplanationCache[cacheKey] = result
+                keepContextExplanation(result, key: cacheKey, request: request)
                 contextExplanationState = .success(request: request, result: result)
                 contextExplanationTask = nil
             } catch is CancellationError {
@@ -2287,7 +2743,39 @@ final class EPUBReaderViewModel {
         contextExplanationState = .idle
     }
 
+    /// When the window last closed, for the 250 ms after it in which a second
+    /// tap does not count (`ReaderTapArbitration`).
+    @ObservationIgnored private var windowClosedAtUptime: TimeInterval?
+
+    /// A window is on screen: the translation card (the word window joins it).
+    var isWindowOpen: Bool {
+        translationState != .idle || wordWindow != nil
+    }
+
+    /// 窗口打开时点别处 as the shared arbitration reads it.
+    var windowOutsideTapSetting: ReaderTapArbitration.OutsideTapSetting {
+        let raw = UserDefaults.standard.string(forKey: ReaderWindowSettings.outsideTapKey)
+        return ReaderWindowSettings.OutsideTap.resolved(raw) == .lookupNew ? .lookupNew : .closeOnly
+    }
+
+    /// Hands a reader surface what it needs to tell a tap away from an open
+    /// window (2.10.0 SPEC 2.4).
+    func wireWindowTapGate(on controller: AnyObject) {
+        guard let gated = controller as? any ReaderWindowTapGated else { return }
+        gated.isWindowOpen = { [weak self] in self?.isWindowOpen ?? false }
+        gated.windowOutsideTapSetting = { [weak self] in self?.windowOutsideTapSetting ?? .closeOnly }
+        gated.millisecondsSinceWindowClosed = { [weak self] in
+            guard let at = self?.windowClosedAtUptime else { return nil }
+            return (ProcessInfo.processInfo.systemUptime - at) * 1000
+        }
+        gated.onOutsideTapClose = { [weak self] in self?.dismissTranslation() }
+    }
+
     func dismissTranslation() {
+        if translationState != .idle || wordWindow != nil {
+            windowClosedAtUptime = ProcessInfo.processInfo.systemUptime
+        }
+        closeWordWindow()
 #if DEBUG
         // Who closed an open card, for the selection UI tests (2.5.0).
         if translationState.request != nil,
@@ -2323,6 +2811,10 @@ final class EPUBReaderViewModel {
         inFlightTranslationRequestID = nil
         // Pieces of the closed card's answers must not reach the next card.
         beginNewTranslationCard()
+        cardRereadTask?.cancel()
+        cardRereadTask = nil
+        cardSourceChoiceOverride = nil
+        cardTargetLanguageOverride = nil
         translationState = .idle
         translationAnchorFrame = nil
         isCurrentTranslationFavorite = false
@@ -2707,11 +3199,14 @@ final class EPUBReaderViewModel {
         guard translationState.request?.id == request.id,
               let sourceLanguage = request.sourceLanguage
         else { return }
+        // 原文点词对照 (2.10.0): the word tables are built while the card
+        // opens, so a tap on the 原文 finds them ready. Idempotent.
+        TapWordService.shared.prepare()
         translationStopwatch = (request.id, .now, false)
 
         // 整页翻译 (2.5.0): a block the page was translated with shows that
         // translation, with no new request.
-        if !ignoreCache, isComicBook,
+        if !ignoreCache, isComicBook, !cardHasOwnLanguages,
            let page = comicController?.pageTranslationForPresentedBlock(identity: comicPageTranslationIdentity())
         {
             cancelTranslationWatchdog(matching: request.id)
@@ -2729,6 +3224,7 @@ final class EPUBReaderViewModel {
             refreshFavoriteState(for: result, request: request)
             refreshVocabularyState(for: request)
             recordCardLookupIfNeeded(for: request, translation: result.translatedText)
+            recordReadSentence(for: request, result: result)
             return
         }
 
@@ -2790,6 +3286,7 @@ final class EPUBReaderViewModel {
             refreshFavoriteState(for: result, request: request)
             refreshVocabularyState(for: request)
             recordCardLookupIfNeeded(for: request, translation: result.translatedText)
+            recordReadSentence(for: request, result: result)
             return
         }
 
@@ -3032,25 +3529,50 @@ final class EPUBReaderViewModel {
         providerDescriptor(for: translationSettings.provider)
     }
 
+    /// `choice` is what the card on screen was set to (2.9.0); nil goes by
+    /// 翻译设置.
     private func preferredSourceLanguage(
-        for text: String
+        for text: String,
+        choice: TranslationSourceLanguageChoice? = nil
     ) -> LanguageCode? {
-        if let chosen = translationSettings.sourceLanguageChoice.languageCode {
-            return chosen
-        }
-        // A comic without a language tag (2.2.0): the language its reading
-        // was tidied and judged in, not a guess from the text alone.
-        if let comicLanguage = comicController?.presentedResolvedLanguage {
-            switch comicLanguage {
+        func code(_ language: MangaTextLanguage) -> LanguageCode {
+            switch language {
             case .japanese: return .japanese
             case .english: return .english
             case .chinese: return .simplifiedChinese
             }
         }
+        // 2.9.0: a comic block judged another CJK language than the book's
+        // (a Chinese balloon in a Japanese book) goes from its own, over the
+        // source in 翻译设置; one chosen on the card comes first.
+        if choice == nil, comicController?.presentedLanguageJudgement == .script,
+           let judged = comicController?.presentedResolvedLanguage {
+            return code(judged)
+        }
+        if let chosen = (choice ?? translationSettings.sourceLanguageChoice).languageCode {
+            return chosen
+        }
+        // A comic without a language tag (2.2.0): the language its reading
+        // was tidied and judged in, not a guess from the text alone.
+        if let comicLanguage = comicController?.presentedResolvedLanguage {
+            return code(comicLanguage)
+        }
         return ReaderLanguageDetector.detect(
             text: text,
             bookLanguage: book.language
         )
+    }
+
+    /// `ReaderTranslationDisplayError.sourceIsTarget` for the card on screen.
+    private func sameLanguageError(_ language: LanguageCode) -> ReaderTranslationDisplayError {
+        .sourceIsTarget(language, onComicBlock: comicBlockIsPresented)
+    }
+
+    /// A comic's block is what the card being made is about. Unlike
+    /// `comicCardHasBlock` this holds before the card's request is stored,
+    /// while that request is still being checked.
+    private var comicBlockIsPresented: Bool {
+        isComicBook && comicController?.presented != nil
     }
 
     private func resolvedContextExplanationService() -> (
@@ -3109,6 +3631,57 @@ final class EPUBReaderViewModel {
             return direct() ?? backend()
         }
     }
+
+    /// An explanation kept for this request: in memory, else in the table
+    /// (2.10.0: it outlives the reader, as on Android).
+    private func cachedContextExplanation(_ key: String) -> ContextExplanationResult? {
+        if let hit = contextExplanationCache[key] { return hit }
+        guard let stored = ExplanationResultStore.result(forIdentity: key, in: modelContext) else { return nil }
+        contextExplanationCache[key] = stored
+        return stored
+    }
+
+    private func keepContextExplanation(
+        _ result: ContextExplanationResult, key: String, request: ReaderContextExplanationRequest
+    ) {
+        contextExplanationCache[key] = result
+        ExplanationResultStore.store(
+            result, identity: key, focusedText: request.focusedText,
+            sourceLanguage: request.sourceLanguage, responseLanguage: request.responseLanguage, in: modelContext
+        )
+    }
+
+    /// The card's sentence is one the reader has read (2.10.0): kept for the
+    /// learning features, with the book, and for a comic its page and balloon.
+    /// A single word is not a sentence; its lookup is counted elsewhere.
+    var practiceSentence: ReadSentenceInput? {
+        guard case let .success(request, result, _) = translationState, result.providerIdentifier != "local-dictionary",
+              TranslationOutputPolicy.validated(result) != nil else { return nil }
+        let place = encounterContext(for: request, translation: result.translatedText, surface: nil)
+        return ReadSentenceInput(bookID: book.id, bookTitle: book.title, sourceKind: place.sourceKind,
+            sourceText: request.sourceText, translatedText: result.translatedText,
+            sourceLanguage: (request.sourceLanguage ?? result.sourceLanguage).rawValue, targetLanguage: request.targetLanguage.rawValue,
+            providerIdentifier: result.providerIdentifier, locatorJSON: request.locatorJSON, pageIndex: place.pageIndex, regionJSON: place.regionJSON)
+    }
+
+    private func recordReadSentence(for request: ReaderTranslationRequest, result: TranslationResult) {
+        guard result.providerIdentifier != "local-dictionary",
+              let language = request.sourceLanguage
+        else { return }
+        if !isComicBook, ReaderVocabularyCandidate.term(from: request.sourceText, language: language) != nil { return }
+        let place = encounterContext(for: request, translation: result.translatedText, surface: nil)
+        ReadSentenceStore.record(
+            ReadSentenceInput(
+                bookID: book.id, bookTitle: book.title, sourceKind: place.sourceKind, origin: "card",
+                sourceText: request.sourceText, translatedText: result.translatedText,
+                sourceLanguage: language.rawValue, targetLanguage: request.targetLanguage.rawValue,
+                providerIdentifier: result.providerIdentifier, locatorJSON: request.locatorJSON,
+                pageIndex: place.pageIndex, regionJSON: place.regionJSON
+            ),
+            in: modelContext
+        )
+    }
+
 
     private func contextExplanationCacheKey(
         for request: ReaderContextExplanationRequest
@@ -3228,20 +3801,26 @@ final class EPUBReaderViewModel {
                 let rawResult: TranslationResult
                 if let streaming = service as? any StreamingTranslationService {
                     // Each attempt starts its partial text afresh.
-                    rawResult = try await streaming.translate(
-                        text: request.sourceText,
-                        context: request.contextText,
-                        sourceLanguage: request.sourceLanguage,
-                        targetLanguage: request.targetLanguage,
-                        onPartialText: beginTranslationStream(for: request.id)
-                    )
+                    // Counted under 翻译 (2.9.0); every try of a retry is a request.
+                    let onPartialText = beginTranslationStream(for: request.id)
+                    rawResult = try await AIUsageContext.$feature.withValue(.translate) {
+                        try await streaming.translate(
+                            text: request.sourceText,
+                            context: request.contextText,
+                            sourceLanguage: request.sourceLanguage,
+                            targetLanguage: request.targetLanguage,
+                            onPartialText: onPartialText
+                        )
+                    }
                 } else {
-                    rawResult = try await service.translate(
-                        text: request.sourceText,
-                        context: request.contextText,
-                        sourceLanguage: request.sourceLanguage,
-                        targetLanguage: request.targetLanguage
-                    )
+                    rawResult = try await AIUsageContext.$feature.withValue(.translate) {
+                        try await service.translate(
+                            text: request.sourceText,
+                            context: request.contextText,
+                            sourceLanguage: request.sourceLanguage,
+                            targetLanguage: request.targetLanguage
+                        )
+                    }
                 }
                 guard let result = TranslationOutputPolicy.validated(rawResult) else {
                     throw ServiceError.resultNotFound
@@ -3323,8 +3902,9 @@ final class EPUBReaderViewModel {
     /// opens: that page does not count it again (2.1.0 §8). Nil for a short
     /// tap's lookup, which has no card.
     var cardCountedLookup: CardCountedLookup? {
-        guard shortTapLookup == nil,
-              translationState.request != nil,
+        // The word window's 详细 (2.10.0): the window counted the word.
+        if shortTapLookup != nil { return shortTapCountedLookup }
+        guard translationState.request != nil,
               recordedLookupCardID == translationCardID,
               let key = countedCardLookupKey
         else { return nil }
@@ -4275,7 +4855,10 @@ extension EPUBReaderViewModel {
             )
             let service = provider.action
             runCardAIRequest(requestID) { onPartialText in
-                let completion = try await service.respond(to: actionRequest, onPartialText: onPartialText)
+                // Counted under 直译与追问 (2.9.0).
+                let completion = try await AIUsageContext.$feature.withValue(.action) {
+                    try await service.respond(to: actionRequest, onPartialText: onPartialText)
+                }
                 guard let text = TranslationOutputPolicy.displayText(completion.text) else {
                     throw ServiceError.resultNotFound
                 }
@@ -4306,7 +4889,7 @@ extension EPUBReaderViewModel {
             lens: lens
         )
         let cacheKey = contextExplanationCacheKey(for: explanationRequest)
-        if let cached = contextExplanationCache[cacheKey] {
+        if let cached = cachedContextExplanation(cacheKey) {
             cardAI.complete(
                 requestID: requestID,
                 text: cached.explanation,
@@ -4324,16 +4907,21 @@ extension EPUBReaderViewModel {
         let service = provider.explanation
         runCardAIRequest(requestID) { [weak self] onPartialText in
             let raw: ContextExplanationResult
+            // 结构, 读懂, 指代 and the lenses: counted under 讲解 (2.9.0).
             if let streaming = service as? any StreamingContextExplanationService {
-                raw = try await streaming.explain(serviceRequest, onPartialText: onPartialText)
+                raw = try await AIUsageContext.$feature.withValue(.explain) {
+                    try await streaming.explain(serviceRequest, onPartialText: onPartialText)
+                }
             } else {
-                raw = try await service.explain(serviceRequest)
+                raw = try await AIUsageContext.$feature.withValue(.explain) {
+                    try await service.explain(serviceRequest)
+                }
             }
             guard let validated = ContextExplanationOutputPolicy.validated(raw) else {
                 throw ServiceError.resultNotFound
             }
             try Task.checkCancellation()
-            self?.contextExplanationCache[cacheKey] = validated
+            self?.keepContextExplanation(validated, key: cacheKey, request: explanationRequest)
             return (
                 validated.explanation,
                 ReaderCardAIExplanation(request: explanationRequest, result: validated)
@@ -4358,7 +4946,10 @@ extension EPUBReaderViewModel {
         )
         let service = provider.action
         runCardAIRequest(requestID) { onPartialText in
-            let completion = try await service.respond(to: actionRequest, onPartialText: onPartialText)
+            // Counted under 直译与追问 (2.9.0).
+            let completion = try await AIUsageContext.$feature.withValue(.action) {
+                try await service.respond(to: actionRequest, onPartialText: onPartialText)
+            }
             guard let text = TranslationOutputPolicy.displayText(completion.text) else {
                 throw ServiceError.resultNotFound
             }
@@ -4708,6 +5299,67 @@ extension EPUBReaderViewModel {
         translationState.request?.sourceText
     }
 
+    // MARK: 原文点词对照 (2.10.0)
+
+    /// One controller per translation, kept by its text while the book is
+    /// open: closing the card and opening it again shows the words found and
+    /// sends nothing.
+    /// The 原文点词对照 of the card on screen: nil until it has a translation
+    /// and a reading to point at, and for a sound-effect answer.
+    var alignmentController: TapWordAlignmentController? {
+        guard case let .success(request, result, _) = translationState,
+              let sourceLanguage = request.sourceLanguage,
+              !isComicSoundCard
+        else { return nil }
+        let source = TranslationCacheStore.normalizedText(request.sourceText)
+        guard !source.isEmpty, !result.translatedText.isEmpty else { return nil }
+        let isAI = Self.alignmentTranslationIsAI(result)
+        let card = TapWordAlignmentController.Card(
+            source: source,
+            translation: result.translatedText,
+            sourceLanguage: TapWordLanguage(sourceLanguage),
+            translationIsAI: isAI
+        )
+        let key = "\(sourceLanguage.rawValue)|\(source)|\(result.translatedText)|\(isAI ? 1 : 0)"
+        if let existing = alignmentControllers[key] { return existing }
+        if alignmentControllers.count >= 40 { alignmentControllers.removeAll() }
+        let context = modelContext
+        let controller = TapWordAlignmentController(
+            card: card,
+            ai: alignmentAI(),
+            tokensToday: { LearningUsageToday.tokens(in: context) },
+            dailyCap: { LearningSettings(defaults: .standard).dailyTokenCap }
+        )
+        alignmentControllers[key] = controller
+        return controller
+    }
+
+    fileprivate func alignmentAI() -> AlignmentAIPort {
+        if let alignmentAIPort { return alignmentAIPort }
+        let port: AlignmentAIPort
+#if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--jerreader-mock-alignment-ui-test") {
+            port = MockAlignmentAI.forUITest()
+        } else {
+            port = AlignmentAIService()
+        }
+#else
+        port = AlignmentAIService()
+#endif
+        alignmentAIPort = port
+        return port
+    }
+
+    /// Whether a model made the translation: any other (the system's, the
+    /// device's, a cached copy of those) is matched from the dictionary.
+    static func alignmentTranslationIsAI(_ result: TranslationResult) -> Bool {
+#if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--jerreader-mock-alignment-ui-test") { return true }
+#endif
+        return result.providerIdentifier.hasPrefix("direct-ai-")
+            || result.providerIdentifier == BackendTranslationService.providerIdentifier
+    }
+
     /// 让 AI 看图's state for the card that shows now.
     var currentComicVision: ReaderComicVisionState? {
         guard let comicVision, comicVision.requestID == translationState.request?.id else { return nil }
@@ -4964,6 +5616,7 @@ extension EPUBReaderViewModel {
         guard !isComicBook, let request = translationState.request else { return }
         let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !typed.isEmpty else { return }
+        keepsCardLanguageChoices = true
         requestTranslation(for: ReaderSelectionPayload(
             text: typed,
             contextText: request.contextText,
@@ -4973,6 +5626,7 @@ extension EPUBReaderViewModel {
             focusFrame: request.focusFrame,
             trigger: request.trigger
         ))
+        keepsCardLanguageChoices = false
     }
 
     /// The card's reading is a 原文修订 the book keeps (2.6.0: 已修订).
@@ -5044,7 +5698,10 @@ extension EPUBReaderViewModel {
         comicSoundLookupTask = nil
         comicSoundLookup = nil
         comicSoundLookupPendingRequestID = nil
+        // The same card, corrected or typed again: its languages stay.
+        keepsCardLanguageChoices = true
         requestTranslation(for: payload)
+        keepsCardLanguageChoices = false
     }
 
     /// Shows `notice` for a while: longer when it offers 撤销 or 重试.
@@ -5193,6 +5850,18 @@ extension EPUBReaderViewModel {
         }
         comic.pageTranslationIdentity = { [weak self] in
             self?.comicPageTranslationIdentity()
+        }
+        comic.onPageSentenceTranslated = { [weak self] page, source, region, translated, provider, language in
+            guard let self else { return }
+            ReadSentenceStore.record(
+                ReadSentenceInput(
+                    bookID: self.book.id, bookTitle: self.book.title, sourceKind: .comic, origin: "page",
+                    sourceText: source, translatedText: translated, sourceLanguage: language.rawValue,
+                    targetLanguage: self.translationSettings.targetLanguage.rawValue, providerIdentifier: provider,
+                    locatorJSON: nil, pageIndex: page, regionJSON: region
+                ),
+                in: self.modelContext
+            )
         }
     }
 
