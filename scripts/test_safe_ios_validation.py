@@ -387,7 +387,7 @@ class SupervisorTests(unittest.TestCase):
         supervisor = self.make_supervisor()
         args = supervisor.common()
         self.assertEqual(args[args.index("-jobs") + 1], "4")
-        self.assertEqual(args[args.index("-derivedDataPath") + 1], str(guard.ROOT / ".build/SafeDerivedData"))
+        self.assertEqual(args[args.index("-derivedDataPath") + 1], str(supervisor.data / "SafeDerivedData"))
         self.assertIn("CODE_SIGNING_ALLOWED=NO", args)
         self.assertFalse([a for a in args if "BATCH_MODE" in a or "OTHER_SWIFT_FLAGS" in a])
         self.assertIn("-only-testing:JerreaderTests", supervisor.test_arguments())
@@ -508,6 +508,10 @@ class SupervisorTests(unittest.TestCase):
         # A mocked Gradle invocation must never replace the real APK stamp.
         with tempfile.TemporaryDirectory() as temporary:
             stamp = Path(temporary) / "mock-build-stamp.txt"
+            for filename in guard.inputs.ANDROID_APKS + guard.inputs.RELEASE_APKS:
+                apk = stamp.parent / filename
+                apk.parent.mkdir(parents=True, exist_ok=True)
+                apk.write_bytes(b"fixture")
             with patch.object(guard, "ANDROID_STAMP_FILE", str(stamp)), patch.object(supervisor, "run") as run:
                 supervisor.execute()
             self.assertEqual(stamp.read_text().strip(), supervisor.build_stamp)
@@ -525,6 +529,10 @@ class SupervisorTests(unittest.TestCase):
         # A mocked Gradle invocation must never replace the real APK stamp.
         with tempfile.TemporaryDirectory() as temporary:
             stamp = Path(temporary) / "mock-build-stamp.txt"
+            for filename in guard.inputs.ANDROID_APKS + guard.inputs.RELEASE_APKS:
+                apk = stamp.parent / filename
+                apk.parent.mkdir(parents=True, exist_ok=True)
+                apk.write_bytes(b"fixture")
             with patch.object(guard, "ANDROID_STAMP_FILE", str(stamp)), patch.object(supervisor, "run") as run:
                 supervisor.execute()
             self.assertEqual(stamp.read_text().strip(), supervisor.build_stamp)
@@ -545,7 +553,7 @@ class SupervisorTests(unittest.TestCase):
     def isolate_simulated_build(self):
         # The order tests never produce bundles or boot a simulator. Isolate the
         # synthetic run from the machine's last real Xcode products and simctl.
-        for obj, method in ((guard.Supervisor, "check_built_stamps"), (guard.Supervisor, "check_test_stamps"),
+        for obj, method in ((guard.Supervisor, "prepare_ios_project"), (guard.Supervisor, "check_built_stamps"), (guard.Supervisor, "check_test_stamps"),
                             (guard.Supervisor, "latest_xctestrun"), (guard.subprocess, "run")):
             stub = patch.object(obj, method, return_value=None)
             stub.start()
@@ -556,7 +564,7 @@ class SupervisorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.object(guard, "ROOT", Path(tmp)):
             supervisor.build_stamp = "fixture-92"
             supervisor.logdir = Path(tmp)
-            products = Path(tmp) / guard.IOS_PRODUCTS / (supervisor.opts["config"] + "-iphonesimulator")
+            products = supervisor.data / guard.IOS_PRODUCTS / (supervisor.opts["config"] + "-iphonesimulator")
             plist = products / "Jerreader.app" / "Info.plist"
             bundle = products / "JerreaderTests.xctest" / "Info.plist"
             for file in (plist, bundle):
@@ -599,7 +607,7 @@ class SupervisorTests(unittest.TestCase):
 
     def test_compile_failure_never_boots_or_retries(self):
         supervisor = self.make_supervisor()
-        with patch.object(supervisor, "run", side_effect=guard.PhaseFailure("compile failed")) as run, \
+        with patch.object(supervisor, "prepare_ios_project"), patch.object(supervisor, "run", side_effect=guard.PhaseFailure("compile failed")) as run, \
              patch.object(supervisor, "cooldown") as cooldown:
             with self.assertRaises(guard.PhaseFailure):
                 supervisor.execute()

@@ -26,6 +26,9 @@
 - 这台 Mac 已多次在密集构建和模拟器运行期间触发 Intel 显示驱动的 `WindowServer` watchdog，并导致整个用户会话回到登录界面。这是 P0 级开发环境风险。
 - 工程的 Debug 配置自 2.5.0 起用 `SWIFT_OPTIMIZATION_LEVEL = -O`（仍带 `DEBUG` 条件和可测试性）：漫画整页识字、擦字这类逐像素计算在 `-Onone` 下慢约 270 倍（同一页 59 秒对 0.22 秒），模拟器界面测试会超时。不要改回 `-Onone`；要单步调试时临时在本机改，别提交。
 - 任何代理都不得直接调用 `xcodebuild`。iOS 构建和测试必须从仓库根目录通过 `scripts/safe_xcodebuild.sh` 执行。
+- 日常小改先按 [分档验证说明](docs/FAST_VALIDATION.md) 预览影响范围，用主机选组或 Android 定向单测尽早复现问题。功能完成后补对应集成与设备验收，交付候选再核对正式清单。明确要求全量时保持全量。报告说明推迟项、缓存复用和未取证项目，快检不得代替设备或发布结论。
+- 设备回归先按 `docs/FAST_VALIDATION.md` 用 `python3 -B scripts/device_regression.py android --smoke scan` 或 `ios --smoke scan` 预览合成短测。日常按功能合批，独立方法按历史用时分组。真实材料、前次超时和需保序的流程分别核对。选择短测不能取消原定验收。启动设备仍须本次明确同意、预告和唯一目标。使用 `--run` 只会转交既有安全入口。
+- 独立私库只接收经过本地检查的构建快照。推送和试跑分别按本次授权执行。先核实免费计算额度和超额拦截，不能付费。测试通过不自动同步到公开仓库，明确发布前不改公库。
 - 默认使用 `scripts/safe_xcodebuild.sh doctor` 预检、`host-test` 运行纯 Swift 离线逻辑回归；iOS 构建使用 `build` 或 `analyze`，generic iOS device、禁用签名、默认 4 个编译 job，不启动 Simulator。主机回归不能替代 iOS XCTest/UI 或书籍不可变正式验收。
 - 每个验证阶段只允许一次构建尝试。失败后先阅读并定位错误；不得对同一命令自动重试、循环构建或通过更换 DerivedData 连续重跑。
 - 只有用户在当前任务中明确同意模拟器/UI 验收后，才允许运行模拟器。当前改动无法用 generic build 验收时，代理必须先说明原因并征得用户同意。执行前必须告知用户，并显式设置 `JERREADER_ALLOW_SIMULATOR=1` 和唯一的 `JERREADER_SIMULATOR_DESTINATION`。

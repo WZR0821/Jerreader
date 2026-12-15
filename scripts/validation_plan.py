@@ -58,7 +58,8 @@ def parse(argv, env):
     if "--changed" in choices and (names or tests or module != "both"):
         raise ValueError("do not combine --changed with explicit filters")
     flags = {}
-    for opt, var, default in (("config_cache", "JERREADER_GRADLE_CONFIG_CACHE", profile in ("fast", "compile")),
+    for opt, var, default in (("pin", "JERREADER_KEEP_EVIDENCE", False),
+                              ("config_cache", "JERREADER_GRADLE_CONFIG_CACHE", profile in ("fast", "compile")),
                               ("xcode_cache", "JERREADER_XCODE_CACHE", False),
                               ("coalesce", "JERREADER_COALESCE", False)):
         raw = env.get(var, "1" if default else "0")
@@ -145,12 +146,32 @@ def android_selection(changed):
     return "both", "共享输入、配置或未知影响，保留两组单测"
 
 
+def followups(changed, lane):
+    """Hints only. Never grant a device check or a release from a quick result."""
+    paths = [p.lower() for p in changed or ()]
+    notes = []
+    if any(p.startswith(("shared/parity/", "shared/data/", "shared/dictionaries/")) for p in paths):
+        notes.append("核对 Swift parity-fixtures、Android ParityFixturesTest 和两端资源入包")
+    if any("readium" in p or "htmlrootstyle" in p or "epub" in p for p in paths):
+        notes.append("检查 EPUB 章节切换、重开、原件字节和修改时间")
+        if lane == "android":
+            notes.append("先测 HtmlRootStyleNormalizerTest，获授权后再测 reader.ReadiumPublicationIntegrityTest")
+    if any("photoscan" in p or "/scan/" in p for p in paths):
+        notes.append("用合成图检查调框返回，正式验收保留真实照片矩阵")
+    if lane == "android" and any(p.startswith("androidapp/src/androidtest/") for p in paths):
+        notes.append("设备测试源码需要 device 或 full 编译，普通单测不覆盖")
+    if lane == "host" and any(p.startswith(("jerreadertests/", "jerreaderuitests/")) for p in paths):
+        notes.append("XCTest 与界面测试需单独验收")
+    return notes
+
+
 def plan(root, data, lane, tools, opts, catalog=()):
     paths = HOST_INPUTS if lane == "host" else ANDROID_INPUTS
     files = snapshot(root, paths)
     baseline = data / "baselines" / (lane + ".json")
     changes = changed_files(baseline, files, tools)
-    result = dict(lane=lane, changed=changes, inputs=digest(files), toolchain=tools)
+    result = dict(lane=lane, changed=changes, inputs=digest(files), toolchain=tools,
+                  followups=followups(changes, lane))
     if lane == "host":
         names, why = host_selection(catalog, changes if opts["changed"] else None, opts["suites"])
         if not names:
@@ -162,6 +183,8 @@ def plan(root, data, lane, tools, opts, catalog=()):
         if opts["changed"]:
             opts["module"], why = android_selection(changes)
         tasks = android_tasks(opts)
+        if opts["unit_filter"]:
+            why = "手动筛选单测，其余方法未覆盖"
         result.update(profile=opts["profile"], selected=tasks,
                       deferred=[t for t in FULL if t not in tasks], reason=why)
     return result, files, baseline
@@ -171,7 +194,9 @@ def describe(result):
     change = result["changed"]
     return "\n".join(["选择依据  " + result["reason"],
                       "较上次完整验证  " + ("无可信基线" if change is None else "%d 个输入变化" % len(change)),
+                      *(["变化  " + ", ".join(change[:12]) + (" … 详见 plan.json" if len(change) > 12 else "")] if change else []),
                       "执行  " + ", ".join(result["selected"]),
+                      *["后续  " + note for note in result["followups"]],
                       "本轮未覆盖  " + (", ".join(result["deferred"]) or "同档无遗漏") +
                       "。设备和发布验收须单独核对。"])
 

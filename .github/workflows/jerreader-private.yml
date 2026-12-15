@@ -1,0 +1,83 @@
+name: Jerreader private checks
+run-name: "Jerreader · ${{ inputs.platform }} · ${{ github.sha }}"
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Which checks to run
+        type: choice
+        options: [android, ios, both]
+        default: android
+        required: true
+      candidate:
+        description: Paste the exact 40-character main commit SHA
+        type: string
+        required: true
+      free_budget_verified:
+        description: Confirm included compute covers the run and paid usage is blocked
+        type: boolean
+        default: false
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    if: >-
+      github.repository == 'WZR0821/Jerreader-CI' && github.event.repository.private &&
+      github.actor == github.repository_owner && github.ref == 'refs/heads/main' &&
+      github.run_attempt == 1 && inputs.free_budget_verified && inputs.candidate == github.sha &&
+      (inputs.platform == 'android' || inputs.platform == 'both')
+    concurrency:
+      group: jerreader-private-android
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-disabled: true
+          validate-wrappers: true
+      - name: Cache downloaded dependencies only
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/wrapper/dists
+            ~/.gradle/caches/modules-2/files-2.1
+          key: android-jdk17-${{ runner.arch }}-${{ hashFiles('gradle/**', '**/*.gradle.kts', 'gradle.properties') }}
+      - name: Verify SDK and test the clean checkout
+        env:
+          PILOT_RUNNER: ${{ runner.environment }}
+        run: python3 -B scripts/ci_validate.py android
+
+  ios:
+    if: >-
+      github.repository == 'WZR0821/Jerreader-CI' && github.event.repository.private &&
+      github.actor == github.repository_owner && github.ref == 'refs/heads/main' &&
+      github.run_attempt == 1 && inputs.free_budget_verified && inputs.candidate == github.sha &&
+      (inputs.platform == 'ios' || inputs.platform == 'both')
+    concurrency:
+      group: jerreader-private-ios
+      cancel-in-progress: false
+    runs-on: macos-26-intel
+    timeout-minutes: 49
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      JERREADER_BUILD_JOBS: '2'
+      JERREADER_QUEUE_TIMEOUT_SECONDS: '120'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify Xcode, run Swift assertions and build unsigned
+        env:
+          PILOT_RUNNER: ${{ runner.environment }}
+        run: /usr/bin/python3 -B scripts/ci_validate.py ios

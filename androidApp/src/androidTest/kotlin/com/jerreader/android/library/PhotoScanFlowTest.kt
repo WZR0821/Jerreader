@@ -422,11 +422,25 @@ class PhotoScanFlowTest {
     fun verifyReturnPosition() {
         val path = InstrumentationRegistry.getArguments().getString(PHOTO_DIR_ARGUMENT)
         org.junit.Assume.assumeTrue(!path.isNullOrBlank())
-        val folder = File(checkNotNull(path))
+        checkReturnPosition(File(checkNotNull(path)), photoCount = 31, targets = listOf(15, 25), rounds = 3)
+    }
+
+    /** Targeted smoke on generated pages only. The private-photo matrix above remains separate. */
+    @Test
+    fun verifySyntheticReturnPosition() {
+        val folder = writeSyntheticFolder(10)
+        try {
+            checkReturnPosition(folder, photoCount = 10, targets = listOf(9), rounds = 1)
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
+
+    private fun checkReturnPosition(folder: File, photoCount: Int, targets: List<Int>, rounds: Int) {
         val report = File(context.getExternalFilesDir(null),"learning-ui").apply{mkdirs()}.resolve("positions.txt")
         report.writeText("")
         val dm = context.resources.displayMetrics
-        fun visible() = (1..31).filter { i -> node("调整边框，第 $i 页")?.let{ it.isVisibleToUser && boundsOf(it).height()>0 } == true }
+        fun visible() = (1..photoCount).filter { i -> node("调整边框，第 $i 页")?.let{ it.isVisibleToUser && boundsOf(it).height()>0 } == true }
         fun swipe(up:Boolean){
             val down = SystemClock.uptimeMillis()
             val x=dm.widthPixels*0.53f
@@ -448,7 +462,7 @@ class PhotoScanFlowTest {
             scenario.onActivity { main ->
                 model = androidx.lifecycle.ViewModelProvider(main)[com.jerreader.android.library.photoscan.PhotoScanViewModel::class.java]
                 val photos = model.pages.distinctBy { it.photoId }
-                assertEquals(31, photos.size)
+                assertEquals(photoCount, photos.size)
                 photos.forEach { item ->
                     val pic = checkNotNull(model.photoForReview(item.photoId))
                     val g = pic.autoGuess
@@ -465,7 +479,7 @@ class PhotoScanFlowTest {
                 }
                 return checkNotNull(value)
             }
-            for (target in listOf(15, 25)) {
+            for (target in targets) {
                 val label = "调整边框，第 $target 页"
                 for (i in 0..24) {
                     val n = node(label)
@@ -474,8 +488,11 @@ class PhotoScanFlowTest {
                     swipe(v.isEmpty() || v.minOrNull()!! < target)
                 }
                 val before = position()
+                if (rounds == 1) {
+                    assertTrue("The short sample must actually scroll", before.first != model.pages.first().id || before.second > 0)
+                }
                 shot("scroll-$target", "before")
-                for (act in listOf("取消", "返回", "完成")) repeat(3) { round ->
+                for (act in listOf("取消", "返回", "完成")) repeat(rounds) { round ->
                     val previous = model.pages
                     tapNode(waitFor(label, 5))
                     for (h in listOf("左上角", "右上角", "左下角", "右下角", "上边", "下边", "左边", "右边")) {

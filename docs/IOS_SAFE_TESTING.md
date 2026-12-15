@@ -1,5 +1,7 @@
 # iOS 低负载验证
 
+2026-12-14 新增[分档验证、报告与本地缓存](FAST_VALIDATION.md)。构建之间继续串行，模拟器授权和硬件保护保持不变。下文历史记录中的时间戳和目录以新版入口为准。
+
 2026-11-13 更新：按用户要求，**系统负载和温控降频只记录，不再排队、不再中止任何任务**；新增后台运行入口 `scripts/background_build.py`，不用模拟器的构建和 IPA 打包不再随登录会话一起被结束。依据与边界见“2026-11-13 负载与温控不再拦截”。单任务串行、主机锁、外部构建检测、内存与磁盘保护、失败不重试都不变。
 
 此前（2026-10-05）按用户要求取消固定 50 的负载中止规则，改为 150 的排队门槛 + 单任务串行；该门槛已于 2026-11-13 取消。下文带日期的小节是当时的记录，与本段冲突时以本段为准。
@@ -92,14 +94,14 @@ Android 设备验收同样通过共享入口 `scripts/safe_android_build.sh test
 每次测试按以下顺序执行：
 
 1. 验证项目文件、完整 Xcode、内存、磁盘、其他构建和模拟器状态；获取主机独占锁。
-2. 执行一次 `build-for-testing`，复用固定 `.build/SafeDerivedData`。此时没有模拟器在运行，或只有上一轮测试留下的那一台空闲设备（见“2026-12-06 并行编译与模拟器保留”）。
+2. 执行一次 `build-for-testing`，复用固定 `SafeDerivedData`。此时没有模拟器在运行，或只有上一轮测试留下的那一台空闲设备（见“2026-12-06 并行编译与模拟器保留”）。
 3. 等待负载连续 30 秒不超过每逻辑核心 2.5（本机 8 线程即 20；2026-11-12 用户要求由每核 1 上调）；最多等待 5 分钟，等不到也继续下一步（2026-11-13 起不再因此退出）。等待期间内存或磁盘不合格仍然中止。
 4. 仅启动指定设备并等待 bootstatus；再次等待资源稳定。复用上一轮留下的设备时，第 3、4 步换成一次 `simctl bootstatus`（已开机的设备立即返回），不开机也不等待。
 5. `test-without-building` 执行一次，单设备、单 worker、禁用并行测试、关闭覆盖率和额外失败诊断采集。每项测试默认 120 秒、最大 180 秒，整个测试阶段最多 30 分钟。
 
    2.10.0 R2 的补充：
-   - **构建戳**：build/analyze/test/ui-test 开头按 `Jerreader/`、`JerreaderTests/`、`JerreaderUITests/`、`project.pbxproj`、`shared/parity/` 的内容算出 `<UTC 时间>-<摘要前 10 位>`，打印 `JERREADER_BUILD_STAMP=…`，作为构建设置 `JERREADER_BUILD_STAMP` 传给 xcodebuild。App（`Jerreader/Resources/Info.plist`）和两个测试包（`JerreaderTests/Info-stamp.plist`、`JerreaderUITests/Info-stamp.plist`，与生成的 Info.plist 合并）都带键 `JerreaderBuildStamp`。build-for-testing 之后入口读回产物里的三份 Info.plist，戳不是本轮的就以 `STALE_TEST_BINARY` 失败；测试进程在测试包加载时（Info-stamp.plist 的 NSPrincipalClass）打印 `JERREADER_TEST_STAMP=<测试包戳> APP=<App 戳或 -> XCTEST_MTIME=<秒>`，入口在测试日志里核对，缺行或不等同样失败。
-   - **复用开着的模拟器**：界面测试前只卸 UI 测试 runner（`simctl uninstall <udid> com.raydon.JerreaderUITests.xctrunner`），绝不卸 App；`test-without-building` 用本轮 `Build/Products` 里最新的 xctestrun 的绝对路径（`JERREADER_TEST_RUN=scheme` 退回原来按 scheme 的写法）。
+   - **构建戳**由源码、工程、依赖锁、共享资源、工具链、目标平台与配置共同决定。每轮另有独立运行号。入口读取应用和本次测试包的 JerreaderBuildStamp，并核对运行进程输出。未匹配会以 STALE_TEST_BINARY 失败。
+   - **复用开着的模拟器**时只卸载 UI 测试 runner，保留 App 数据。优先使用本次生成的 xctestrun。若修改时间未更新，需核对历史构建戳、应用、测试包及配置文件摘要。无法确认时沿用 scheme，由测试进程再次验真。
    - `JERREADER_TEST_MAX_SECONDS`（60–900，默认 180）改单项测试的上限；整个测试阶段仍最多 30 分钟。
    - `JERREADER_HOST_SUITES=reader-window,parity-fixtures`（逗号分隔套件名）只跑指定的主机套件，用来补跑被别的套件超时挡住的那几个。
    - 筛选名用**类名**，不是文件名：文件 `AIStreamingTests.swift` 里的类是 `AIStreamingDecoderTests`、`AIStreamingServiceTests`、`AIStreamingReaderTests`、`AIReaderCardTests`，写 `JerreaderTests/AIStreamingTests` 会匹配不到。
@@ -138,12 +140,12 @@ Android 设备验收同样通过共享入口 `scripts/safe_android_build.sh test
 
 排队预检已经发现负载超门槛、资源不足或外部构建时，先保留该等待原因，再查询设备清单。主机繁忙使监测暂不可用时，只在尚未启动任务的有界队列内等待；缺失数据不能启动任务。资源回落后必须完成进程、设备及资源检查。运行中的监测错误仍传播至监督器并清理当前任务。2026-10-07 完整离线维护回归 53 项通过。
 
-每次实际运行保存在 `.build/SafeValidationLogs/<时间-随机后缀>/`：阶段 `.log`、资源 `health.jsonl`、最终 `summary.json`；实际 iOS 测试另有 `.xcresult` 与 `test-summary.json`。通过 Xcode 16 的 `xcresulttool` 核验至少一项通过、零失败，且通过数加跳过数必须等于总数；未结算、空测试集合或全部跳过不算通过。状态分为 `passed`、`phase-failed`、`queue-timeout`、`safety-stopped` 和 `interrupted`。安全中止不是断言失败，也不是测试通过。
+新日志位于安全入口打印的 SafeValidationLogs，每轮生成 summary.json、report.json、report.md、阶段日志和健康采样。旧目录保留兼容链接。出现 superseded 说明该快检被新的同目标排队请求替代，未启动。实际 iOS 测试另有 xcresult 和 test-summary.json。入口核对总数、失败、通过与跳过，空集合或全部跳过都会失败。正式清单逐项另核。
 
 保护逻辑离线回归入口：
 
 ```sh
-python3 scripts/test_safe_ios_validation.py
+python3 -B -m unittest discover -s scripts -p 'test_*validation*.py'
 ```
 
 ## 2026-10-17 交付产物检查

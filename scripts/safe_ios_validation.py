@@ -3,11 +3,8 @@
 import contextlib
 import ctypes
 
-import validation_inputs as inputs
-import validation_plan as plans
 import datetime
 import fcntl
-import hashlib
 import json
 import os
 import plistlib
@@ -20,6 +17,9 @@ import subprocess
 import sys
 import tempfile
 import time
+
+import validation_inputs as inputs
+import validation_plan as plans
 
 ROOT = Path(__file__).resolve().parent.parent
 MODES = {"doctor", "host-test", "build", "analyze", "test", "ui-test", "android", "android-test"}
@@ -160,7 +160,7 @@ def read(command, env=None):
         raise MonitorUnavailable("health/configuration command failed: " + shlex.join(command)) from error
 
 
-def parse_health(cpus, loads, memory, pressure, thermal, free_bytes):
+def parse_health(cpus, loads, memory, pressure, thermal, free_bytes, *, vm_thermal=None):
     """Fail closed: absent/malformed telemetry must never silently allow a build."""
     try:
         free = re.search(r"System-wide memory free percentage:\s*(\d+)%", memory)
@@ -177,20 +177,66 @@ def parse_health(cpus, loads, memory, pressure, thermal, free_bytes):
         scheduler = re.search(r"CPU_Scheduler_Limit\s*=\s*(\d+)", thermal)
         warning = re.search(r"(?:Thermal|Performance)\w*\s*=\s*([1-9]\d*)", thermal, re.I)
         if speed is None or scheduler is None:
-            raise ValueError()
+            if type(vm_thermal) is not int or not 0 <= vm_thermal <= 3:
+                raise ValueError()
+            # A VM may expose thermalState but no hardware speed limits.
+            # Do not invent a clock rate or a claim about physical throttling.
+            sample.update(throttled=None, thermal_state=vm_thermal, thermal_source="NSProcessInfo")
+            return sample
         sample["throttled"] = int(speed[1]) < 100 or int(scheduler[1]) < 100 or bool(warning)
         return sample
     except (TypeError, ValueError) as error:
         raise MonitorUnavailable("missing or malformed system telemetry; nothing will be launched") from error
 
 
+def hosted_mac(env):
+    return (env.get("GITHUB_ACTIONS") == "true" and env.get("PILOT_RUNNER") == "github-hosted"
+            and env.get("GITHUB_EVENT_NAME") == "workflow_dispatch" and env.get("RUNNER_OS") == "macOS"
+            and env.get("GITHUB_REPOSITORY") == "WZR0821/Jerreader-CI"
+            and env.get("GITHUB_WORKSPACE") == str(ROOT) and Path.home().name == "runner"
+            and ROOT == Path.home() / "work/Jerreader-CI/Jerreader-CI")
+
+
+def process_thermal_state():
+    """Read Foundation directly, without spawning a compiler or installing a Python bridge."""
+    try:
+        foundation = ctypes.CDLL("/System/Library/Frameworks/Foundation.framework/Foundation")
+        objc = ctypes.CDLL("/usr/lib/libobjc.A.dylib")
+        pointer = ctypes.c_void_p
+        lookup = ctypes.CFUNCTYPE(pointer, ctypes.c_char_p)
+        get_class = lookup(("objc_getClass", objc))
+        selector = lookup(("sel_registerName", objc))
+        send = ctypes.CFUNCTYPE(pointer, pointer, pointer)(("objc_msgSend", objc))
+        integer = ctypes.CFUNCTYPE(ctypes.c_long, pointer, pointer)(("objc_msgSend", objc))
+        push = ctypes.CFUNCTYPE(pointer)(("objc_autoreleasePoolPush", objc))
+        pop = ctypes.CFUNCTYPE(None, pointer)(("objc_autoreleasePoolPop", objc))
+        pool = push()
+        try:
+            info = send(get_class(b"NSProcessInfo"), selector(b"processInfo"))
+            if not foundation or not info:
+                raise ValueError()
+            value = integer(info, selector(b"thermalState"))
+            if not 0 <= value <= 3:
+                raise ValueError()
+            return value
+        finally:
+            pop(pool)
+    except (OSError, AttributeError, TypeError, ValueError) as error:
+        raise MonitorUnavailable("could not read macOS thermal state") from error
+
+
 def health():
+    thermal = read(["/usr/bin/pmset", "-g", "therm"])
+    vm_thermal = None
+    if hosted_mac(os.environ) and not all(re.search(key + r"\s*=\s*\d+", thermal)
+                                          for key in ("CPU_Speed_Limit", "CPU_Scheduler_Limit")):
+        vm_thermal = process_thermal_state()
     return parse_health(
         read(["/usr/sbin/sysctl", "-n", "hw.logicalcpu"]),
         read(["/usr/sbin/sysctl", "-n", "vm.loadavg"]),
         read(["/usr/bin/memory_pressure", "-Q"]),
         read(["/usr/sbin/sysctl", "-n", "kern.memorystatus_vm_pressure_level"]),
-        read(["/usr/bin/pmset", "-g", "therm"]), shutil.disk_usage(ROOT).free)
+        thermal, shutil.disk_usage(ROOT).free, vm_thermal=vm_thermal)
 
 
 def unsafe(sample, starting=False):
@@ -273,7 +319,9 @@ def foreign_work(processes, owned_group=None, owned_cache=None, idle_daemon=None
         if name == "xcodebuild" and XCODEBUILD_QUERY.search(args):
             continue
         if name in ("xcodebuild", "swiftc", "swift-frontend"):
-            return "another compiler/build is running (pid " + pid + ")"
+            project = re.search(r"/([A-Za-z0-9_-]+)\.(?:xcodeproj|xcworkspace)\b", args)
+            suffix = " " + project[1] if project else ""
+            return "another compiler/build is running (pid " + pid + ")" + suffix
         if "org.gradle.launcher.daemon.bootstrap.GradleDaemon" in args:
             if idle_daemon(pid):
                 continue
@@ -351,30 +399,79 @@ def owned_process_groups(group):
     return groups
 
 
+def quick_check(opts):
+    return (opts["mode"] == "android" and opts["profile"] in ("fast", "compile") or
+            opts["mode"] == "host-test" and bool(opts["suites"] or opts["changed"]))
+
+
 @contextlib.contextmanager
-def validation_lock(wait=False, timeout=QUEUE_TIMEOUT, on_wait=None):
+def queue_ticket(lock, quick):
+    """A unique, ephemeral waiter. An interrupted process loses its flock even after SIGKILL."""
+    prefix = lock.name + ".wait-"
+    # Boost short jobs by at most two minutes. A stream of quick checks cannot starve an older build.
+    # macOS Python 3.9 monotonic clocks have a process-local epoch. Use wall time
+    # only to compare arrivals across processes. Queue deadlines remain monotonic.
+    rank = time.time_ns() - (120_000_000_000 if quick else 0)
+    fd, path = tempfile.mkstemp(prefix=prefix + "%020d-" % rank, dir=lock.parent)
+    ticket = Path(path)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield ticket
+    finally:
+        try:
+            ticket.unlink(missing_ok=True)
+        finally:
+            os.close(fd)
+
+
+def waiter_precedes(lock, ticket):
+    if ticket is None:
+        return False
+    for path in lock.parent.glob(lock.name + ".wait-*"):
+        if path.name >= ticket.name:
+            continue
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except OSError:  # Finished while listing, or not one of our regular tickets.
+            continue
+        try:
+            # Only a live waiter's exclusive lock matters. Never delete a path we didn't create.
+            try:
+                fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+        finally:
+            os.close(fd)
+    return False
+
+
+@contextlib.contextmanager
+def validation_lock(wait=False, timeout=QUEUE_TIMEOUT, on_wait=None, quick=False):
     # Never unlink an flock file: doing so lets two processes lock different inodes.
     path = Path(tempfile.gettempdir()) / ("jerreader-validation-%s.lock" % os.getuid())
     fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     try:
-        started = time.monotonic()
-        last_message = None
-        while True:
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError as error:
-                if not wait:
-                    raise SafetyError("another Jerreader validation owns the host lock") from error
-                now = time.monotonic()
-                if on_wait:
-                    on_wait("host-lock", "another Jerreader validation holds the host lock", now - started)
-                if now - started >= timeout:
-                    raise QueueTimeout("host queue wait expired; no command was launched") from error
-                if last_message is None or now - last_message >= 45:
-                    say("queued: another Jerreader job owns the host lock; waiting serially")
-                    last_message = now
-                time.sleep(min(POLL_SECONDS, timeout - (now - started)))
+        with queue_ticket(path, quick) if wait else contextlib.nullcontext() as ticket:
+            started = time.monotonic()
+            last_message = None
+            while True:
+                try:
+                    if waiter_precedes(path, ticket):
+                        raise BlockingIOError("earlier queued job")
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError as error:
+                    if not wait:
+                        raise SafetyError("another Jerreader validation owns the host lock") from error
+                    now = time.monotonic()
+                    if on_wait:
+                        on_wait("host-lock", "another Jerreader validation holds the host lock", now - started)
+                    if now - started >= timeout:
+                        raise QueueTimeout("host queue wait expired; no command was launched") from error
+                    if last_message is None or now - last_message >= 45:
+                        say("queued: another Jerreader job owns the host lock (%.0fs elapsed)" % (now - started))
+                        last_message = now
+                    time.sleep(min(POLL_SECONDS, timeout - (now - started)))
         os.ftruncate(fd, 0)
         os.write(fd, str(os.getpid()).encode())
         yield
@@ -489,6 +586,72 @@ def reap_simulator(udid, expires):
     return 0
 
 
+def named_device_tests(opts, env):
+    if opts["mode"] in ("test", "ui-test"):
+        return [item.split(":", 1)[1] for item in opts["filters"] if "/" in item]
+    if opts["mode"] == "android-test" and opts["android_scope"] == "classes":
+        return env["JERREADER_ANDROID_TEST_CLASSES"].split(",")
+    return []
+
+
+def verify_device_names(root, names):
+    """Reject missing static selectors before waiting hours. Runtime evidence is still required."""
+    if len(names) != len(set(names)) or any(n.startswith((m + "/", m + "#")) for n in names for m in names):
+        raise SafetyError("duplicate or overlapping device test selectors")
+    sources = {}
+    for name in names:
+        if "/" in name:
+            target, cls, *method = name.split("/")
+            folder, pattern = root / target, "*.swift"
+        else:
+            package, test = name.split(".", 1)
+            cls, *method = test.split("#")
+            folder, pattern = root / "androidApp/src/androidTest", "*.kt"
+        if folder not in sources:
+            sources[folder] = [p.read_text() for p in folder.rglob(pattern)]
+        files = [src for src in sources[folder] if re.search(
+            r"\b(?:class|extension|struct|enum|object)\s+" + re.escape(cls) + r"\b", src)]
+        if "/" not in name:
+            files = [src for src in files if re.search(r"(?m)^\s*package\s+com\.jerreader\.android\."
+                                                       + re.escape(package) + r"\s*$", src)]
+        if not files or method and not any(re.search(
+                r"\b(?:func|fun)\s+" + re.escape(method[0]) + r"\s*\(", src) for src in files):
+            raise SafetyError("device test selector not found in current sources: " + name +
+                              " (use the declared class name, not the filename)")
+
+
+def device_requirements(opts, env):
+    names = named_device_tests(opts, env)
+    if opts["mode"] == "android-test":
+        if env.get("JERREADER_ANDROID_CONTINUE_ON_FAILURE", "0") not in ("0", "1"):
+            raise SafetyError("JERREADER_ANDROID_CONTINUE_ON_FAILURE must be 0/1")
+        if env.get("JERREADER_ANDROID_CONTINUE_ON_FAILURE") == "1":
+            for key in ("JERREADER_ANDROID_CLASS_TIMEOUT_SECONDS", "JERREADER_ANDROID_STAGE_TIMEOUT_SECONDS"):
+                value = env.get(key, "900")
+                if not value.isdecimal() or int(value) < 1:
+                    raise SafetyError(key + " must be a positive integer")
+        from device_regression import kind
+        if any(kind(n) == "book" for n in names) and not env.get("JERREADER_ANDROID_REAL_RUBY_EPUB"):
+            raise SafetyError("this named test requires an explicitly supplied local book")
+        photos = env.get("JERREADER_ANDROID_PHOTO_DIR")
+        if not photos and any(kind(n) == "photos" for n in names):
+            raise SafetyError("this named test requires explicitly staged local fixtures")
+        if any(n.split("#")[0] == "reader.ReaderOutlineRecoveryTest" for n in names):
+            for i in (3, 4, 5):
+                path = Path(photos) / "books" / ("%d.epub" % i)
+                if not path.is_file() or not path.stat().st_size or not path.resolve().is_relative_to(Path(photos).resolve()):
+                    raise SafetyError("outline regression needs the three local books under books/ before boot")
+    else:
+        limit = env.get("JERREADER_TEST_MAX_SECONDS", "180")
+        if not limit.isdecimal() or not 60 <= int(limit) <= 900:
+            raise SafetyError("JERREADER_TEST_MAX_SECONDS must be 60 to 900")
+        if any(n.startswith("JerreaderUITests/JerreaderPhotoScanUITests/") and
+               not n.endswith("/testTwoPhotosFromTheSystemLibraryReachTheReviewPage") for n in names):
+            path = env.get("TEST_RUNNER_JERREADER_PHOTO_IMPORT_DIR")
+            if not path or not Path(path).is_absolute() or not Path(path).is_dir():
+                raise SafetyError("this photo test requires an explicit TEST_RUNNER_JERREADER_PHOTO_IMPORT_DIR")
+
+
 def options(argv, env):
     if argv and argv[0] not in MODES:
         raise SafetyError("use exactly one mode: doctor | host-test | build | analyze | test | ui-test | android")
@@ -573,21 +736,22 @@ def options(argv, env):
         raise SafetyError("Release smoke check must be 0/1 and only applies to Android device tests")
     udid = None
     if mode in ("test", "ui-test"):
-        if env.get("JERREADER_ALLOW_SIMULATOR") != "1":
+        if not extra["preview"] and env.get("JERREADER_ALLOW_SIMULATOR") != "1":
             raise SafetyError("simulator use requires explicit user approval and JERREADER_ALLOW_SIMULATOR=1")
         match = re.fullmatch(r"platform=iOS Simulator,id=(" + UDID_PATTERN.pattern + ")", destination)
-        if not match:
+        if not match and (destination or not extra["preview"]):
             raise SafetyError("set exactly one simulator destination: platform=iOS Simulator,id=<UDID>")
-        udid = match[1].upper()
+        udid = match[1].upper() if match else None
         if env.get("JERREADER_TEST_FILTER"):
             selections = env["JERREADER_TEST_FILTER"].split(",")
             if len(selections) > 8 or any(not re.fullmatch(target + r"/[A-Za-z0-9_]+(?:/[A-Za-z0-9_]+)?", s) for s in selections):
                 raise SafetyError("select at most 8 classes/methods in " + target)
             filters = ["-only-testing:" + s for s in selections]
     elif mode == "android-test":
-        if env.get("JERREADER_ALLOW_SIMULATOR") != "1":
+        if not extra["preview"] and env.get("JERREADER_ALLOW_SIMULATOR") != "1":
             raise SafetyError("Android emulator requires explicit user approval and JERREADER_ALLOW_SIMULATOR=1")
-        if not re.fullmatch(r"platform=Android,serial=emulator-5580,avd=[A-Za-z0-9_-]+", destination):
+        if (destination or not extra["preview"]) and not re.fullmatch(
+                r"platform=Android,serial=emulator-5580,avd=[A-Za-z0-9_-]+", destination):
             raise SafetyError("set one Android destination: platform=Android,serial=emulator-5580,avd=<AVD>")
         if env.get("JERREADER_TEST_FILTER"):
             raise SafetyError("Android device tests use the reviewed offline test suite")
@@ -626,6 +790,10 @@ class Supervisor:
         self.pending = None
         self.artifacts = None
         self.host_wait = None
+        self.project_root = ROOT
+        self.ios_inputs = None
+        self.capacity = None
+        self.version = None
 
     @property
     def data(self):
@@ -635,10 +803,11 @@ class Supervisor:
         # Only explicitly coalescible quick requests with identical targets.
         # Never interrupt an already launched child or a delivery candidate.
         opts = self.opts
-        if not opts["coalesce"] or not (opts["mode"] == "host-test" and (opts["suites"] or opts["changed"])
+        if opts["pin"] or not opts["coalesce"] or not (opts["mode"] == "host-test" and (opts["suites"] or opts["changed"])
                 or opts["mode"] == "android" and opts["profile"] in ("compile", "fast")):
             return
-        key = inputs.digest([str(ROOT), opts])
+        lane = "android" if opts["mode"] == "android" else "host"
+        key = inputs.digest([str(ROOT), opts, inputs.toolchain(ROOT, self.env, lane)])
         self.pending = self.data / "pending" / (key + ".json")
         inputs.atomic_json(self.pending, {"id": self.logdir.name})
 
@@ -651,6 +820,7 @@ class Supervisor:
         if not self.logdir:
             return
         event = dict(phase=phase, reason=reason, seconds=round(seconds, 3),
+                     free_gib=round((self.latest or {}).get("disk_gib", shutil.disk_usage(self.data).free / 1024**3), 2),
                      time=datetime.datetime.now().isoformat())
         if self.queue_events and (phase, reason) == (self.queue_events[-1]["phase"], self.queue_events[-1]["reason"]):
             self.queue_events[-1] = event
@@ -672,13 +842,14 @@ class Supervisor:
             inputs.atomic_json(self.logdir / "plan.json", self.selection)
 
     def finish_baseline(self):
-        if not self.selection or self.selection["deferred"] or self.logdir is None:
+        if not self.selection or self.logdir is None:
             return
         lane = self.selection["lane"]
         paths = plans.HOST_INPUTS if lane == "host" else plans.ANDROID_INPUTS
         if inputs.snapshot(ROOT, paths) != self.files:
             raise SafetyError("inputs changed during the run; no new baseline was recorded")
-        plans.save_baseline(self.baseline, self.files, self.selection["toolchain"])
+        if not self.selection["deferred"]:
+            plans.save_baseline(self.baseline, self.files, self.selection["toolchain"])
 
 
     def simctl(self, *args):
@@ -925,7 +1096,8 @@ class Supervisor:
         with logfile.open("w") as stream:
             stream.write(shlex.join(command) + "\n")
             stream.flush()
-            process = subprocess.Popen(["/usr/bin/nice", "-n", "10", *command], cwd=ROOT,
+            cwd = self.project_root if Path(command[0]).name == "xcodebuild" else ROOT
+            process = subprocess.Popen(["/usr/bin/nice", "-n", "10", *command], cwd=cwd,
                                        env=self.env, stdout=stream, stderr=subprocess.STDOUT,
                                        start_new_session=True)
             try:
@@ -984,11 +1156,13 @@ class Supervisor:
             % ("" if sample is None else " (load=%.2f)" % sample["load"]))
 
     def common(self):
-        args = [str(self.developer / "usr/bin/xcodebuild"), "-project", str(ROOT / "Jerreader.xcodeproj"),
+        args = [str(self.developer / "usr/bin/xcodebuild"), "-project", str(self.project_root / "Jerreader.xcodeproj"),
                 "-scheme", "Jerreader", "-configuration", self.opts["config"],
                 "-derivedDataPath", str(self.data / "SafeDerivedData"), "-jobs", self.opts["jobs"],
                 "CODE_SIGNING_ALLOWED=NO", "CODE_SIGNING_REQUIRED=NO", "COMPILER_INDEX_STORE_ENABLE=NO",
                 "ONLY_ACTIVE_ARCH=YES"]
+        if self.env.get("GITHUB_ACTIONS") == "true" and self.env.get("PILOT_RUNNER") == "github-hosted":
+            args.append("-onlyUsePackageVersionsFromResolvedFile")
         if self.opts["no_cache"]:
             args.append("COMPILATION_CACHE_ENABLE_CACHING=NO")
         elif self.opts["xcode_cache"]:
@@ -1025,9 +1199,9 @@ class Supervisor:
         wanted = {"the app": products / "Jerreader.app/Info.plist"}
         name = "JerreaderUITests" if self.opts["mode"] == "ui-test" else "JerreaderTests"
         bundles = [path for path in products.rglob(name + ".xctest") if path.is_dir()]
-        if not bundles:
-            raise SafetyError("STALE_TEST_BINARY: no %s.xctest under %s" % (name, products))
-        wanted[name + ".xctest"] = max(bundles, key=lambda path: path.stat().st_mtime) / "Info.plist"
+        if len(bundles) != 1:
+            raise SafetyError("STALE_TEST_BINARY: expected exactly one %s.xctest under %s" % (name, products))
+        wanted[name + ".xctest"] = bundles[0] / "Info.plist"
         for label, path in wanted.items():
             found = bundle_stamp(path)
             if found != self.build_stamp:
@@ -1036,10 +1210,30 @@ class Supervisor:
             say("%s carries the stamp of this build; mtime %s" % (
                 label, time.strftime("%H:%M:%S", time.localtime(path.stat().st_mtime))))
 
+        self.artifacts = {label: inputs.digest(inputs.snapshot(path.parent, ["."])) for label, path in wanted.items()}
+
     def latest_xctestrun(self, started):
+        # Only use a stale mtime if the file and both actual bundles match a
+        # recorded build-for-testing. Fall back to scheme if ambiguous.
         products = self.data / IOS_PRODUCTS
-        runs = [path for path in products.glob("*.xctestrun") if path.stat().st_mtime >= started - 2]
-        return max(runs, key=lambda path: path.stat().st_mtime) if runs else None
+        meta = self.data / ("xctestrun-" + self.opts["mode"] + ".json")
+        runs = [p for p in products.glob("*.xctestrun") if p.is_file() and not p.is_symlink()]
+        fresh = [p for p in runs if p.stat().st_mtime >= started - 2]
+        if len(fresh) == 1:
+            path = fresh[0]
+            inputs.atomic_json(meta, dict(stamp=self.build_stamp, artifacts=self.artifacts,
+                                         filename=path.name, sha256=inputs.file_sha(path)))
+            return path
+        if not fresh and self.artifacts:
+            try:
+                old = json.loads(meta.read_text())
+                for path in runs:
+                    if (old["filename"] == path.name and old["stamp"] == self.build_stamp and
+                            old["artifacts"] == self.artifacts and old["sha256"] == inputs.file_sha(path)):
+                        return path
+            except (KeyError, TypeError, OSError, ValueError):
+                pass
+        return None
 
     def check_test_stamps(self, fatal):
         """The test run's log must say the test process is of this build."""
@@ -1079,11 +1273,33 @@ class Supervisor:
             say("JERREADER_BUILD_STAMP=" + self.build_stamp)
             stamp_file.unlink(missing_ok=True)
             stamp_file.with_suffix(".json").unlink(missing_ok=True)
-        self.run("android", self.android_command())
+        try:
+            self.run("android", self.android_command())
+        except PhaseFailure:
+            if self.logdir:
+                try:
+                    import validation_report
+                    validation_report.unit_evidence(ROOT, self.logdir, self.selection["selected"])
+                except Exception as error:
+                    say("WARNING: incomplete unit evidence: " + str(error))
+            raise
+        if self.logdir and any(t in self.selection["selected"] for t in plans.UNIT.values()):
+            import validation_report
+            try:
+                evidence = validation_report.unit_evidence(ROOT, self.logdir, self.selection["selected"])
+            except Exception as error:
+                raise SafetyError("cannot read Gradle unit evidence: " + str(error)) from error
+            if (not evidence or evidence["gaps"] or
+                    any(c["status"] in ("failed", "error") for c in evidence["cases"]) or
+                    any(not any(c["task"] == t and c["status"] == "passed" for c in evidence["cases"])
+                        for t in plans.UNIT.values() if t in self.selection["selected"])):
+                raise SafetyError("no usable Gradle unit results: " + str(evidence.get("gaps")))
         if not packaging:
             return
         if inputs.snapshot(ROOT, ANDROID_STAMP_SOURCES) != before:
             raise SafetyError("Android inputs changed during the build; refusing to publish a stamp")
+        if self.logdir and inputs.snapshot(ROOT, plans.ANDROID_INPUTS) != self.files:
+            raise SafetyError("validation scripts changed during Android build")
         self.artifacts = inputs.apk_hashes(stamp_file.parent, variant)
         record = dict(variant=variant, stamp=self.build_stamp, artifacts=self.artifacts,
                       profile=self.opts["profile"], run=self.logdir.name if self.logdir else None)
@@ -1091,14 +1307,30 @@ class Supervisor:
         stamp_file.write_text(self.build_stamp + "\n")
         say("verified APK manifest: " + str(stamp_file.with_suffix(".json")))
 
+    def prepare_ios_project(self):
+        self.ios_inputs = inputs.snapshot(ROOT, IOS_STAMP_SOURCES)
+        self.project_root = inputs.prepare_ios_inputs(ROOT, self.data, self.ios_inputs)
+        if self.project_root != ROOT:
+            say("Xcode input copy verified: " + str(self.project_root))
+            mirror = Path.home() / "Library/Caches/Jerreader/BackgroundBuild/worktree/.build"
+            if inputs.seed_packages(ROOT, self.data, [mirror / "SafeDerivedData/SourcePackages"]):
+                say("seeded the empty local package cache from matching SwiftPM revisions")
+
     def ios_stamp(self):
+        if self.ios_inputs is not None and (inputs.snapshot(ROOT, IOS_STAMP_SOURCES) != self.ios_inputs or
+                self.project_root != ROOT and inputs.snapshot(self.project_root, IOS_STAMP_SOURCES) != self.ios_inputs):
+            raise SafetyError("iOS workspace or build copy changed during validation")
         lane = "simulator" if self.opts["mode"] in ("test", "ui-test") else "device"
         return source_build_stamp(IOS_STAMP_SOURCES, lane=lane, config=self.opts["config"],
                                   tools=inputs.toolchain(ROOT, self.env, "ios"))
 
     def execute(self):
         mode = self.opts["mode"]
+        if mode in ("android-test", "test", "ui-test"):
+            verify_device_names(ROOT, named_device_tests(self.opts, self.env))
+            device_requirements(self.opts, self.env)
         if mode in ("build", "analyze", "test", "ui-test"):
+            self.prepare_ios_project()
             self.build_stamp = self.ios_stamp()
             say("JERREADER_BUILD_STAMP=" + self.build_stamp)
         self.prepare_plan()
@@ -1125,10 +1357,19 @@ class Supervisor:
             self.run("android-device-tests", ["/usr/bin/python3", str(ROOT / "scripts/android_device_validation.py"),
                 self.opts["destination"], str(self.logdir), self.opts["android_scope"]],
                 timeout=self.android_stage_timeout())
+            if (inputs.apk_hashes((ROOT / ANDROID_STAMP_FILE).parent, record["variant"]) != self.artifacts
+                    or source_build_stamp(ANDROID_STAMP_SOURCES, lane="android", config=record["variant"],
+                                          tools=inputs.toolchain(ROOT, self.env, "android")) != self.build_stamp):
+                raise SafetyError("Android APKs or sources changed during the device run")
         elif mode in ("build", "analyze"):
             self.run(mode, self.common() + ["-destination", "generic/platform=iOS", mode])
             if self.ios_stamp() != self.build_stamp:
                 raise SafetyError("iOS inputs changed during the build")
+            if mode == "build":
+                app = self.data / IOS_PRODUCTS / (self.opts["config"] + "-iphoneos") / "Jerreader.app"
+                if bundle_stamp(app / "Info.plist") != self.build_stamp:
+                    raise SafetyError("STALE_TEST_BINARY: generic app stamp does not match its inputs")
+                self.artifacts = {"Jerreader.app": inputs.digest(inputs.snapshot(app, ["."]))}
         else:
             # Compile once, with no simulator running or only the idle one kept
             # from the previous test run; run that build exactly once.
@@ -1186,6 +1427,8 @@ class Supervisor:
                 self.check_test_stamps(fatal=False)
                 raise
             self.check_test_stamps(fatal=True)
+            if self.ios_stamp() != self.build_stamp:
+                raise SafetyError("iOS inputs changed during test execution")
             report = json.loads(read(["/usr/bin/xcrun", "xcresulttool", "get", "test-results", "summary",
                                       "--path", str(self.logdir / (mode + ".xcresult")), "--compact"], self.env))
             (self.logdir / "test-summary.json").write_text(json.dumps(report, indent=2) + "\n")
@@ -1474,12 +1717,30 @@ def main(argv):
         env.pop("SDKROOT", None)
         supervisor = Supervisor(opts, developer, env)
         say("validation root: " + str(supervisor.data))
+        checked = named_device_tests(opts, env)
+        if checked and not opts["dry"]:
+            verify_device_names(ROOT, checked)
+            from device_regression import recommendations
+            platform = "android" if opts["mode"] == "android-test" else "ios"
+            for msg in recommendations(supervisor.data / "SafeValidationLogs", platform, checked, env):
+                say(msg)
         if opts["preview"]:
             supervisor.prepare_plan()
             if opts["mode"] == "android":
+                if opts["profile"] in ("device", "full", "release"):
+                    supervisor.build_stamp = source_build_stamp(ANDROID_STAMP_SOURCES, lane="android",
+                            config=opts["android_variant"], tools=supervisor.selection["toolchain"])
                 say("planned: " + shlex.join(supervisor.android_command()))
             elif opts["mode"] in ("build", "analyze", "test", "ui-test"):
-                say("base: " + shlex.join(supervisor.common()))
+                if supervisor.data != ROOT / ".build":
+                    supervisor.project_root = supervisor.data / "SafeIOSInputs"
+                testing = opts["mode"] in ("test", "ui-test")
+                say("base: " + shlex.join(supervisor.common() + (supervisor.test_arguments() if testing else [])))
+                if testing:
+                    say("other targets and unselected methods are deferred; actual use requires explicit simulator approval")
+            elif opts["mode"] == "android-test":
+                say("device selection: " + opts["android_scope"] + " " + env.get("JERREADER_ANDROID_TEST_CLASSES", ""))
+                say("unselected tasks are deferred; actual use requires explicit simulator approval")
             say("preview only; no build, tests or simulator started")
             return 0
         if opts["mode"] == "doctor" or opts["dry"]:
@@ -1497,9 +1758,27 @@ def main(argv):
                 if opts["dry"] and opts["mode"] in ("build", "analyze", "test", "ui-test"):
                     say("base command: " + shlex.join(supervisor.common()))
                 return 0
+        if opts["mode"] == "android-test":
+            inputs.device_tools(ROOT, env)  # Resolve before entering a potentially long queue.
+        if opts["mode"] in ("android-test", "test", "ui-test"):
+            device_requirements(opts, env)
         supervisor.logdir = inputs.run_directory(ROOT, supervisor.data, datetime.datetime.now().strftime("%Y%m%d-%H%M%S-"))
+        if opts["pin"]:
+            (supervisor.logdir / ".dev-gc-keep").touch()
+        space = shutil.disk_usage(supervisor.data).free / (1024 ** 3)
+        kind = opts["mode"] + "-" + (opts["profile"] if opts["mode"] == "android" else opts["config"])
+        previous = supervisor.data / "capacity" / (kind + ".json")
+        supervisor.capacity = dict(start_gib=round(space, 2), floor_gib=12)
+        try:
+            drop = float(json.loads(previous.read_text())["observed_drop_gib"])
+            supervisor.capacity["last_drop_gib"] = drop
+        except (KeyError, OSError, TypeError, ValueError):
+            drop = None
+        say("free %.1f GiB; safety floor 12 GiB; last observed decrease for %s: %s" %
+            (space, kind, "unknown" if drop is None else "%.2f GiB" % drop))
+        supervisor.version = inputs.project_version(ROOT, opts["mode"].startswith("android"))
         supervisor.register_pending()
-        with validation_lock(wait=True, timeout=opts["queue_timeout"], on_wait=supervisor.queued):
+        with validation_lock(wait=True, timeout=opts["queue_timeout"], on_wait=supervisor.queued, quick=quick_check(opts)):
             supervisor.host_wait = round(time.monotonic() - supervisor.started, 3)
             supervisor.check_pending()
             keep = False
@@ -1508,6 +1787,11 @@ def main(argv):
                 supervisor.wait_for_turn("preflight")
                 supervisor.preflight()
                 supervisor.execute()
+                if checked:
+                    import validation_report
+                    missing = validation_report.missing_selectors(supervisor.logdir, checked)
+                    if missing:
+                        raise PhaseFailure("incomplete named device tests: " + ", ".join(missing))
                 outcome = "passed"
                 keep = True
             except PhaseFailure:
@@ -1548,7 +1832,7 @@ def main(argv):
         return 130
     finally:
         if supervisor and supervisor.logdir:
-            summary = dict(mode=supervisor.opts["mode"], outcome=outcome,
+            summary = dict(mode=supervisor.opts["mode"], outcome=outcome, version=supervisor.version,
                            reason=reason, last_health=supervisor.latest,
                            allow_high_load=supervisor.opts["allow_high_load"],
                            allow_external_activity=supervisor.opts["allow_external_activity"],
@@ -1566,14 +1850,23 @@ def main(argv):
                            filters=opts["filters"] if opts["mode"] in ("test", "ui-test") else [],
                            android_scope=opts["android_scope"] if opts["mode"] == "android-test" else None,
                            android_classes=env.get("JERREADER_ANDROID_TEST_CLASSES", "").split(",") if opts["android_scope"] == "classes" else [],
+                           fixture=env.get("JERREADER_DEVICE_FIXTURE"),
                            private_inputs=any(env.get(k) for k in ("JERREADER_ANDROID_REAL_RUBY_EPUB",
-                               "JERREADER_ANDROID_PHOTO_DIR", "JERREADER_MANGA_REAL_PAGES")),
-                           data_root=str(supervisor.data))
+                               "JERREADER_ANDROID_PHOTO_DIR", "JERREADER_MANGA_REAL_PAGES", "JERREADER_PHOTO_IMPORT_DIR",
+                               "JERREADER_RUN_REAL_RUBY_UI_TESTS", "JERREADER_RUBY_BOOK_HREF",
+                               "TEST_RUNNER_JERREADER_LAYOUT_EPUB_PATH", "TEST_RUNNER_JERREADER_RUN_REAL_RUBY_UI_TESTS"))
+                               or bool(env.get("TEST_RUNNER_JERREADER_PHOTO_IMPORT_DIR") and
+                                       env.get("JERREADER_DEVICE_FIXTURE") != "scan-generated-pair"),
+                           data_root=str(supervisor.data), capacity=supervisor.capacity,
+                           ios_inputs=inputs.digest(supervisor.ios_inputs) if supervisor.ios_inputs else None)
             inputs.atomic_json(supervisor.logdir / "summary.json", summary)
             say("summary: " + str(supervisor.logdir / "summary.json"))
             try:
                 import validation_report
-                validation_report.record(supervisor.logdir)
+                report = validation_report.record(supervisor.logdir)
+                say("report: %s (evidence: %s)" % (supervisor.logdir / "report.md", report["evidence"]))
+                if outcome == "passed" and report["disk_min_gib"] is not None:
+                    inputs.atomic_json(previous, {"observed_drop_gib": round(max(0, space - report["disk_min_gib"]), 2)})
             except Exception as error:
                 say("WARNING: report incomplete; keep raw logs: " + str(error))
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Verify and copy the arm64-v8a Release split whose x86_64 twin passed the emulator smoke."""
 import argparse
+import validation_inputs as inputs
 from datetime import datetime
 import hashlib
 import json
@@ -104,16 +105,31 @@ def certificate(apksigner, path):
         raise ValueError('No verified signing identity')
     return values
 
+def verify_release_pair(build, device, root):
+    if build.get('profile') != 'release' or not build.get('build_stamp') or not build.get('run'):
+        raise ValueError('An actual Release build is required')
+    outputs = root / 'androidApp/build/outputs'
+    proof = inputs.verify_apks(outputs / 'build-stamp.txt', inputs.snapshot(root, inputs.ANDROID),
+                               inputs.toolchain(root, os.environ, 'android'), require_release=True)
+    if (proof.get('profile') != 'release' or build.get('run') != proof['run']
+            or any(r.get('artifacts') != proof['artifacts'] or r.get('build_stamp') != proof['stamp']
+                   for r in (build, device))):
+        raise ValueError('The build, device and selected APKs must refer to the same candidate')
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--build-log', type=Path, required=True)
     parser.add_argument('--device-log', type=Path, required=True)
     parser.add_argument('--previous-apk', type=Path, required=True)
     args = parser.parse_args()
+    reports = []
     for directory, mode in ((args.build_log, 'android'), (args.device_log, 'android-test')):
         report = json.loads((directory / 'summary.json').read_text())
         if report['mode'] != mode or report['outcome'] != 'passed':
             raise ValueError('A successful safety-supervised stage is required')
+        reports.append(report)
+    verify_release_pair(*reports, ROOT)
     launch = (args.device_log / 'release-launch.txt').read_text()
     if 'Success' not in launch or 'Status: ok' not in launch:
         raise ValueError('Release installation and launch were not confirmed')
@@ -131,6 +147,9 @@ def main():
             raise ValueError('Unexpected application version')
     source = apk_root / item['outputFile']
     validated = apk_root / validated_item['outputFile']
+    if (source.name != Path(inputs.RELEASE_APKS[1]).name or validated.name != Path(inputs.RELEASE_APKS[0]).name
+            or source.parent != apk_root or validated.parent != apk_root):
+        raise ValueError('Release split filenames differ from the verified artifact manifest')
     device = json.loads((args.device_log / 'android-device.json').read_text())
     instrumentation = (args.device_log / 'instrumentation.txt').read_text()
     total = sum(map(int, re.findall(r'OK \((\d+) tests?\)', instrumentation)))
@@ -141,7 +160,7 @@ def main():
         raise ValueError('The APK differs from the installed and launched Release candidate')
     verify_release_smoke((args.device_log / 'release-smoke.txt').read_text())
     verify_split_pair(source, validated)
-    sdk = Path(os.environ['ANDROID_HOME']) / 'build-tools'
+    sdk = inputs.android_sdk(ROOT, os.environ) / 'build-tools'
     toolset = next(p for p in sorted(sdk.iterdir(), reverse=True) if (p / 'apksigner').is_file() and (p / 'aapt2').is_file())
     if not (certificate(toolset / 'apksigner', source) == certificate(toolset / 'apksigner', validated)
             == certificate(toolset / 'apksigner', args.previous_apk)):

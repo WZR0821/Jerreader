@@ -20,6 +20,7 @@ loaded for one run and is gone after logout or reboot.
   cancel            stop the running job (its own processes only)
 """
 import datetime
+import validation_inputs as inputs
 import hashlib
 import json
 import os
@@ -125,11 +126,11 @@ def mirror_command():
 
 def job_definition(job):
     # launchd does not inherit the submitting shell. Forward only this job's
-    # explicit external-activity choice, never shell secrets or device flags.
+    # explicit build flags, never shell secrets or device flags.
     environment = dict(LANG="en_US.UTF-8")
-    key = "JERREADER_SESSION_ALLOW_EXTERNAL_ACTIVITY"
-    if os.environ.get(key) == "1":
-        environment[key] = "1"
+    for key in ("JERREADER_SESSION_ALLOW_EXTERNAL_ACTIVITY", "JERREADER_XCODE_CACHE"):
+        if os.environ.get(key) == "1":
+            environment[key] = "1"
     return dict(
         Label=LABEL,
         ProgramArguments=["/usr/bin/python3", str(MIRROR / "scripts/background_build.py"), "run", str(job)],
@@ -163,10 +164,9 @@ def submit(mode):
     say("mirroring sources to " + str(MIRROR))
     subprocess.run(mirror_command(), check=True)
     # Reuse already-downloaded Swift packages (APFS clone: instant, no extra space).
-    packages = ".build/SafeDerivedData/SourcePackages"
-    if (ROOT / packages).is_dir() and not (MIRROR / packages).exists():
-        (MIRROR / packages).parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run(["/bin/cp", "-cR", str(ROOT / packages), str(MIRROR / packages)], check=True)
+    packages = "SafeDerivedData/SourcePackages"
+    inputs.seed_packages(MIRROR, MIRROR / ".build",
+                         [inputs.data_root(ROOT) / packages, ROOT / ".build" / packages])
 
     finished = [p for p in sorted(JOBS.glob("*")) if p.is_dir()]
     for old in finished[:-KEEP_JOBS + 1] if len(finished) >= KEEP_JOBS else []:

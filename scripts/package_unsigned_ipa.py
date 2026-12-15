@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Package a verified unsigned generic-device Release build, preserving Unix modes."""
 import argparse
+import validation_inputs as inputs
 from datetime import datetime
 import hashlib
 import json
@@ -17,6 +18,15 @@ MACH_MAGICS = {bytes.fromhex(value) for value in ('feedface', 'cefaedfe', 'feedf
 # Read-only dictionaries the app opens from its bundle (2.2.3); they must ship byte for byte.
 BUNDLED_DICTIONARIES = ('en-zh-ecdict.sqlite', 'ja-zh-jmdict.sqlite')
 
+def verify_app_inputs(summary, app, info, root, env):
+    files = inputs.snapshot(root, inputs.IOS)
+    expected = inputs.build_id(files, "device", "Release", inputs.toolchain(root, env, "ios"))
+    if (summary.get('configuration') != 'Release' or summary.get('build_stamp') != expected
+            or info.get('JerreaderBuildStamp') != expected
+            or (summary.get('artifacts') or {}).get('Jerreader.app') != inputs.digest(inputs.snapshot(app, ['.']))):
+        raise ValueError('App differs from the inspected generic Release build or the active inputs')
+
+
 def package(logdir: Path, output_directory: Path):
     logdir = logdir.resolve()
     summary = json.loads((logdir / 'summary.json').read_text())
@@ -27,8 +37,11 @@ def package(logdir: Path, output_directory: Path):
     log = logs[0].read_text()
     if not all(value in log for value in ('-configuration Release', 'generic/platform=iOS', 'CODE_SIGNING_ALLOWED=NO', '** BUILD SUCCEEDED **')):
         raise ValueError('The recorded build is not a successful unsigned generic iOS Release build')
-    app = ROOT / '.build/SafeDerivedData/Build/Products/Release-iphoneos/Jerreader.app'
+    app = inputs.data_root(ROOT) / 'SafeDerivedData/Build/Products/Release-iphoneos/Jerreader.app'
     info = plistlib.loads((app / 'Info.plist').read_bytes())
+    developer = os.environ.get('DEVELOPER_DIR') or subprocess.check_output(
+        ['/usr/bin/xcode-select', '-p'], text=True).strip()
+    verify_app_inputs(summary, app, info, ROOT, dict(os.environ, DEVELOPER_DIR=developer))
     if info.get('CFBundleSupportedPlatforms') != ['iPhoneOS'] or info.get('CFBundleName') != 'Jerreader':
         raise ValueError('Unexpected app/platform')
     executable = app / info['CFBundleExecutable']

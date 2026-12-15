@@ -246,6 +246,28 @@ def preserve_screenshots(command, output, label):
             shutil.copyfile(path, temp)
             os.replace(temp, current)
 
+def prepare_font(command, desired):
+    """Query the live guest even if the previous test requested the same scale."""
+    def current():
+        return command(["shell", "settings", "get", "system", "font_scale"]).strip()
+    if current() == desired:
+        return False
+    command(["shell", "settings", "put", "system", "font_scale", desired])
+    time.sleep(2)  # System UI may restart after a real configuration change.
+    if current() != desired:
+        raise RuntimeError("Android font scale did not settle at " + desired)
+    return True
+
+
+def save_class_results(output, rows):
+    # Publish a complete prefix even if a later class times out or the host stops.
+    lines = ["class\tpassed\tfailed\tcrash\ttimeout\tskipped\tseconds\tstatus"]
+    lines += ["\t".join(str(item) for item in row) for row in rows]
+    tmp = output / ".class-results.tmp"
+    tmp.write_text("\n".join(lines) + "\n")
+    tmp.replace(output / "class-results.tsv")
+
+
 def verify_report(text, minimum_tests=None):
     matches = re.findall(r"OK \((\d+) tests?\)", text)
     if not matches or sum(map(int, matches)) < 1 or text.count("INSTRUMENTATION_CODE: -1") != len(matches) or any(
@@ -586,7 +608,7 @@ def main():
         raise RuntimeError("Unexpected report directory")
     serial, avd = match.groups()
     cores = guest_cores(os.environ)
-    sdk = Path(os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT") or "")
+    sdk = guard.inputs.device_tools(ROOT, os.environ)
     adb = sdk / "platform-tools/adb"
     emulator = sdk / "emulator/emulator"
     app = ROOT / DEBUG_APK
@@ -609,11 +631,25 @@ def main():
     if photo_folder and (scope != "classes" or not photo_folder.is_dir()):
         raise RuntimeError("The real photos need scope classes and an existing folder")
     def command(args, timeout=60):
-        result = subprocess.run([str(adb), "-s", serial, *args], text=True, stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT, timeout=timeout)
-        if result.returncode: raise RuntimeError(result.stdout)
-        return result.stdout
+        kind = ("instrument" if args[:3] == ["shell", "am", "instrument"] else
+                "evidence" if args[:1] in (["pull"], ["exec-out"]) else
+                "installation" if args[:1] == ["install"] else
+                "fixture" if args[:1] == ["push"] else None)
+        start = time.monotonic()
+        try:
+            result = subprocess.run([str(adb), "-s", serial, *args], text=True, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, timeout=timeout)
+            if result.returncode:
+                raise RuntimeError(result.stdout)
+            return result.stdout
+        finally:
+            if kind:
+                timing(kind, start)
+    def timing(kind, start, **details):
+        with (output / "device-times.jsonl").open("a") as stream:
+            stream.write(json.dumps(dict(phase=kind, seconds=round(time.monotonic() - start, 3), **details)) + "\n")
     def wait_for_stable_resources(label):
+        started = time.monotonic()
         # Same rule as Supervisor.cooldown: memory/disk stop the run, load only
         # delays it for a bounded time (user decision, 2026-11-13).
         print(label + "; waiting up to 5 minutes for 30 continuous seconds of stable resources", flush=True)
@@ -631,6 +667,7 @@ def main():
                 print(label + "; load did not settle (load=%.2f); continuing" % sample["load"], flush=True)
                 break
             time.sleep(guard.POLL_SECONDS)
+        timing("settle", started, label=label)
     def check_guest_startup(label):
         windows = command(["shell", "dumpsys", "window", "windows"])
         events = command(["logcat", "-b", "events", "-d"])
@@ -696,18 +733,24 @@ def main():
                 args = ["shell", "am", "instrument", "-w", "-r", "-e", "class", classes]
                 if managed_font: args += ["-e", "jerreaderFontScaleManaged", "true"]
                 args += list(extra)
+                started = time.monotonic()
                 report = command(args + [TEST_RUNNER], timeout=1200)
                 (output / ("instrumentation-" + label + ".txt")).write_text(report)
                 reports.append(report)
                 (output / "instrumentation.txt").write_text("\n".join(reports))
                 print(report, flush=True)
-                verify_report(report, minimum_tests=minimum)
+                passed = verify_report(report, minimum_tests=minimum)
                 stamps = verify_build_stamp(report, expected_stamp)
+                if len(names) == 1:
+                    elapsed = round(time.monotonic() - started)
+                    class_results.append((names[0], passed, 0, 0, 0, 0, elapsed, "ok"))
+                    save_class_results(output, class_results)
+                    print("CLASS RESULT %s: ok (passed %s, %ss)" % (names[0], passed, elapsed), flush=True)
                 print("Build stamp confirmed for %s: JERREADER_TEST_STAMP=%s APP=%s" % (label, stamps[-1][0], stamps[-1][1]), flush=True)
             # JERREADER_ANDROID_CONTINUE_ON_FAILURE=1 (2.10.0 R6 T3): the package is installed once (above); then each class
             # gets its own `am instrument -e class <class>`, and a class that fails, crashes or runs past its limit
             # (JERREADER_ANDROID_CLASS_TIMEOUT_SECONDS, default 900) is noted while the next one still runs. At the
-            # end class-results.tsv is written, a coverage line is printed, and the run fails if any class was not ok.
+            # end class-results.tsv has been saved incrementally, a coverage line is printed, and the run fails if any class was not ok.
             # Unset: nothing below is used and the first failure stops the run as before.
             continue_on_failure = os.environ.get("JERREADER_ANDROID_CONTINUE_ON_FAILURE") == "1"
             class_limit = int(os.environ.get("JERREADER_ANDROID_CLASS_TIMEOUT_SECONDS", "900"))
@@ -740,17 +783,22 @@ def main():
                 finished = bool(re.search(r"OK \(\d+ tests?\)", report)) or "FAILURES!!!" in report
                 if not timed_out and not crashed and not finished: crashed = True  # ended without a result line
                 found = re.findall(r"JERREADER_TEST_STAMP=(\S+) APP=(\S+)", report)
-                if found: verify_build_stamp(report, expected_stamp)  # an old package stops the whole run
+                # A passing class without process identity must never count as current.
+                if found or passed and not (timed_out or crashed or failed or skipped):
+                    verify_build_stamp(report, expected_stamp)
                 ok = not (timed_out or crashed or failed or skipped) and passed > 0
+                if ok:
+                    try:
+                        verify_report(report, minimum_tests=1)
+                    except RuntimeError:
+                        ok = False
                 status = "ok" if ok else "timeout" if timed_out else "crash" if crashed else "skip" if skipped and not failed else "fail"
                 class_results.append((",".join(names), passed, failed, int(crashed), int(timed_out), skipped, round(seconds), status))
+                save_class_results(output, class_results)
                 print("CLASS RESULT %s: %s (passed %s, failed %s, crash %s, timeout %s, skipped %s, %ss)" % (
                     ",".join(names), status, passed, failed, int(crashed), int(timed_out), skipped, round(seconds)), flush=True)
             def conclude():
                 if not continue_on_failure or not class_results: return
-                lines = ["class\tpassed\tfailed\tcrash\ttimeout\tskipped\tseconds\tstatus"]
-                lines += ["\t".join(str(item) for item in row) for row in class_results]
-                (output / "class-results.tsv").write_text("\n".join(lines) + "\n")
                 bad = [row for row in class_results if row[7] != "ok"]
                 total = sum(row[1] + row[2] + row[5] for row in class_results)
                 print("COVERAGE: %s classes run, %s tests run, %s passed, %s classes not ok (failed %s, crash %s, timeout %s, skipped %s)" % (
@@ -795,8 +843,9 @@ def main():
             try:
                 for index, test_class in enumerate(ui_classes):
                     font = "1.5" if test_class.endswith(LARGE_FONT_UI_CLASSES) else "1.0"
-                    command(["shell", "settings", "put", "system", "font_scale", font])
-                    time.sleep(2)
+                    started = time.monotonic()
+                    changed = prepare_font(command, font)
+                    timing("font-change" if changed else "font-confirmed", started, font=font)
                     print("Prepared UI task %s with system font scale %s" % (index + 1, font), flush=True)
                     if continue_on_failure:
                         run_class([test_class], "ui-" + str(index + 1), managed_font=True, extra=book_extra)

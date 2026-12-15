@@ -1,0 +1,29 @@
+[
+  {
+    "mode": "ui-test",
+    "fixture": "synthetic-smoke",
+    "private": false,
+    "expected": [
+      "JerreaderUITests/JerreaderLearningUIUITests/testClearDemoFromToday",
+      "JerreaderUITests/JerreaderScreenshotComicUITests/testATapAwayFromTheComicWindowOnlyClosesIt"
+    ]
+  },
+  {
+    "mode": "ui-test",
+    "fixture": "scan-generated-pair",
+    "private": false,
+    "expected": [
+      "JerreaderUITests/JerreaderPhotoScanUITests/testOutlyingFrameAndReturnToPhoto",
+      "JerreaderUITests/JerreaderPhotoScanUITests/testTheMagnifierIsDrawnOverTheFrame"
+    ]
+  },
+  {
+    "mode": "android-test",
+    "fixture": "synthetic-smoke",
+    "private": false,
+    "expected": [
+      "library.PhotoScanFlowTest#verifyEdgeUndo",
+      "library.PhotoScanFlowTest#verifySyntheticReturnPosition"
+    ]
+  }
+]

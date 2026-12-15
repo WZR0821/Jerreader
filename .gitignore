@@ -6,7 +6,6 @@ dist/
 *.xcuserstate
 xcuserdata/
 com.apple.dt.Xcode.plist
-Jerreader.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
 
 # Android / Gradle
 .gradle/
