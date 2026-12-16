@@ -33,6 +33,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -41,10 +44,18 @@ import com.jerreader.android.AppGraph
 import com.jerreader.android.data.QuizAnswerEntity
 import com.jerreader.android.data.QuizQuestionEntity
 import com.jerreader.android.learning.LearningItemActions
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.jerreader.shared.ai.QuizMaterial
+import com.jerreader.android.learning.QuizScopeJson
 import com.jerreader.android.learning.QuizQuestionView
 import com.jerreader.android.learning.QuizRepository
 import com.jerreader.android.learning.QuizSession
 import com.jerreader.android.learning.QuizSetResult
+import com.jerreader.shared.ai.QuizPlanner
+import com.jerreader.android.learning.QuizSources
+import com.jerreader.android.learning.quizDigest
 import com.jerreader.shared.ai.QuizScope
 import com.jerreader.shared.library.LibraryBook
 import com.jerreader.shared.ui.JerreaderGlyph
@@ -66,56 +77,115 @@ import java.time.ZoneId
 /** The stages of 一键出题: pick the range, wait for the set, do the questions, the result. */
 private sealed interface QuizStage {
     data object Setup : QuizStage
-    data class Waiting(val taskId: String, val since: Long) : QuizStage
+    data class Waiting(val taskId: String) : QuizStage
+    data class Restoring(val setId: String) : QuizStage
     data class Playing(val session: QuizSession) : QuizStage
-    data class Done(val result: QuizSetResult, val weak: List<String>) : QuizStage
+    data class Done(val setId: String, val result: QuizSetResult, val weak: List<String>) : QuizStage
 }
 
 /** What a failed 出题 task says, in words (the task keeps only a category). */
 internal fun quizFailureMessage(error: String?): String = when {
-    error == null -> "出题没有成功，请再试一次。"
-    error.startsWith("notEnoughMaterial") -> "范围里的素材不够（至少 3 个已加入的词或语法点）。先在“今天”里确认几个，或放宽范围。"
+    error == null -> "没有收到可用题目，未自动重发。"
+    error.startsWith("notEnough") -> "这个范围没有可用材料，请调整筛选。"
+    error == "materialsChanged" -> "材料已变化，请重新核对范围。"
     error == "notConfigured" -> "还没有配置 AI。先到设置的“AI 大模型”里配置。"
     error == "dailyLimit" -> "今天的 AI 用量到上限了。"
     error == "quota" -> "服务商说额度用完了。"
-    error == "noQuestions" -> "这次没有出成可用的题（格式不对或已被你标过“题有问题”），再试一次。"
-    else -> "出题没有成功（${error.take(40)}），请再试一次。"
+    error == "noQuestions" || error == "degraded:noValidItems" ->
+        "这次没有可用题目，未自动重发。请检查材料或更换范围。"
+    else -> "没有收到可用题目，未自动重发。请检查网络或 AI 配置。"
 }
 
 /**
  * 练习 › 一键出题 (2.10.0 R3, PLAN_3.0.0 §3 D): the range card (来源、类型、级别、状态、题量; nothing picked = today's
- * recommendation), the question pages (选择、排序; 看提示 counts as 模糊; 题有问题 removes it (in the feedback row, as on iOS); 答错或犹豫后 讲一下) and
+ * recommendation), the question pages (选择、排序; 提示仅用于统计; 题有问题 removes it (in the feedback row, as on iOS); 答错或犹豫后 讲一下) and
  * the result. The local side picks the material, the AI only makes the questions; without AI the entry stays and says so.
  */
 @Composable
 fun LearningQuizScreen(
     graph: AppGraph,
     autoStartPrepared: Boolean,
+    initialSet: String? = null,
     onOpenAISettings: () -> Unit,
-    onOpenCloze: () -> Unit,
+    onClose: () -> Unit,
     modifier: Modifier = Modifier,
     /** The bar title while a question is up ("第 1 / 3 题", as the iOS navigation title); null on every other page. */
     onPlayTitle: (String?) -> Unit = {}
 ) {
     val dao = remember(graph) { graph.database.learningAiDao() }
-    val repository = remember(graph) { QuizRepository(dao, graph.learningRecords, LearningItemActions(dao, graph.learningRecords)) }
+    val repository = remember(graph) { QuizRepository(dao, graph.learningRecords, LearningItemActions(dao, graph.learningRecords), database = graph.database) }
     val scope = rememberCoroutineScope()
-    var stage by remember { mutableStateOf<QuizStage>(QuizStage.Setup) }
-    var range by remember { mutableStateOf(QuizScope()) }
-    var count by remember { mutableStateOf(10) }
+    // Settings can replace the whole tab. Restore identifiers only, and observe the existing task without submitting it again.
+    val stageSaver = remember {
+        Saver<QuizStage, String>(
+            save = {
+                when (it) {
+                    QuizStage.Setup -> ""
+                    is QuizStage.Waiting -> "task:" + it.taskId
+                    is QuizStage.Playing -> "set:" + it.session.set.id
+                    is QuizStage.Done -> "set:" + it.setId
+                    is QuizStage.Restoring -> "set:" + it.setId
+                }
+            },
+            restore = {
+                when {
+                    it.startsWith("task:") -> QuizStage.Waiting(it.removePrefix("task:"))
+                    it.startsWith("set:") -> QuizStage.Restoring(it.removePrefix("set:"))
+                    else -> QuizStage.Setup
+                }
+            }
+        )
+    }
+    val scopeSaver = remember {
+        Saver<QuizScope, String>(save = { QuizScopeJson.toJson(it).toString() },
+            restore = { QuizScopeJson.parseScope(org.json.JSONObject(it)) })
+    }
+    var stage by rememberSaveable(stateSaver = stageSaver) {
+        mutableStateOf<QuizStage>(initialSet?.let { QuizStage.Restoring(it) } ?: QuizStage.Setup)
+    }
+    var range by rememberSaveable(stateSaver = scopeSaver) { mutableStateOf(QuizScope()) }
+    var count by rememberSaveable { mutableStateOf(10) }
     var message by remember { mutableStateOf<String?>(null) }
     val configured = remember(graph) { runCatching { graph.translationSettings.isAIFeatureConfigured() }.getOrDefault(false) }
     val books by produceState<List<LibraryBook>>(emptyList(), graph) { graph.repository.observeBooks().collect { value = it } }
     val prepared by produceState<com.jerreader.android.data.QuizSetEntity?>(null, stage) {
-        if (stage == QuizStage.Setup) value = dao.preparedSetSince(startOfTodayMs())
+        if (stage == QuizStage.Setup) value = dao.preparedSetSince(0L)
+    }
+
+    var initial by rememberSaveable { mutableStateOf(true) }
+    val preview by produceState<Pair<List<QuizMaterial>, String>?>(null, range, count, stage, books) {
+        value = null
+        if (stage != QuizStage.Setup) return@produceState
+        val pool = QuizSources(graph.database)
+        val now = System.currentTimeMillis()
+        val rows = QuizPlanner.plan(pool.seeds(range, now), count, range.questionType)
+        if (initial && range.isRecommendation && rows.isEmpty()) {
+            val favorites = range.copy(source = QuizScope.SOURCE_FAVORITES)
+            if (QuizPlanner.plan(pool.seeds(favorites, now), count).isNotEmpty()) {
+                initial = false
+                message = "翻译缓存暂无可用材料，已切换到收藏。"
+                range = favorites
+                return@produceState
+            }
+        }
+        initial = false
+        value = rows to quizDigest(rows)
     }
 
     fun open(setId: String) {
         scope.launch {
             val session = repository.open(setId)
-            if (session != null && session.questions.all { it.id in session.answered }) {
+            session?.let {
+                initial = false
+                val saved = runCatching { org.json.JSONObject(it.set.scopeJson) }.getOrNull()
+                if (saved != null) {
+                    range = QuizScopeJson.parseScope(saved)
+                    count = saved.optInt("count", 10).takeIf { size -> size in listOf(10, 20, 30) } ?: 10
+                }
+            }
+            if (session != null && session.feedback == null && session.questions.all { it.id in session.answered }) {
                 val result = repository.finish(setId)
-                stage = QuizStage.Done(result, repository.weakLabels(result))
+                stage = QuizStage.Done(setId, result, repository.weakLabels(result))
             } else if (session == null) {
                 message = "这一组已经做完了，出新的一组吧。"
                 stage = QuizStage.Setup
@@ -123,32 +193,42 @@ fun LearningQuizScreen(
         }
     }
 
+    var starting by remember { mutableStateOf(false) }
     fun start() {
+        if (starting || stage != QuizStage.Setup) return
+        starting = true
         message = null
         scope.launch {
-            if (range.isRecommendation) {
-                val ready = dao.preparedSetSince(startOfTodayMs())
-                if (ready != null) { open(ready.id); return@launch }
-            }
-            if (!configured) { onOpenAISettings(); return@launch }
-            val since = System.currentTimeMillis()
-            val task = graph.learningAutomation.prepareQuizNow(count, range)
-            stage = QuizStage.Waiting(task.id, since)
+            try {
+                if (!configured) { onOpenAISettings(); return@launch }
+                val digest = preview?.takeIf { it.first.isNotEmpty() }?.second ?: return@launch
+                val task = graph.learningAutomation.prepareQuizNow(count, range, digest)
+                stage = QuizStage.Waiting(task.id)
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { message = "未能保存出题任务，请重试。" }
+            finally { starting = false }
         }
     }
 
-    LaunchedEffect(autoStartPrepared) {
-        if (autoStartPrepared) dao.preparedSetSince(startOfTodayMs())?.let { open(it.id) }
+    LaunchedEffect(autoStartPrepared, initialSet) {
+        val restoring = stage as? QuizStage.Restoring
+        if (restoring != null) open(restoring.setId)
+        else if (autoStartPrepared && initial && stage == QuizStage.Setup) dao.preparedSetSince(0L)?.let { open(it.id) }
     }
     val waiting = stage as? QuizStage.Waiting
     LaunchedEffect(waiting) {
         if (waiting == null) return@LaunchedEffect
         while (true) {
             delay(600)
-            val task = dao.task(waiting.taskId) ?: continue
+            val task = dao.task(waiting.taskId)
+            if (task == null) {
+                message = "找不到原任务，未重新发送。请检查练习记录。"
+                stage = QuizStage.Setup
+                return@LaunchedEffect
+            }
             when (task.state) {
                 "succeeded" -> {
-                    val made = dao.manualSetSince(waiting.since)
+                    val made = graph.database.sessionDao().value("quiz:" + waiting.taskId)?.let { dao.quizSet(it) }
                     if (made != null) open(made.id) else { message = quizFailureMessage("noQuestions"); stage = QuizStage.Setup }
                     return@LaunchedEffect
                 }
@@ -164,10 +244,11 @@ fun LearningQuizScreen(
     LearningTypography {
         when (val current = stage) {
             QuizStage.Setup -> QuizSetup(
-                modifier = modifier, range = range, onRange = { range = it }, count = count, onCount = { count = it },
+                modifier = modifier, range = range, onRange = { message = null; range = it }, count = count, onCount = { count = it },
                 books = books, configured = configured, preparedReady = prepared != null, message = message,
-                onStart = ::start
+                materials = preview?.first, onResume = { prepared?.let { open(it.id) } }, onStart = ::start
             )
+            is QuizStage.Restoring -> Text("正在读取答卷…")
             is QuizStage.Waiting -> QuizWaiting(modifier) {
                 scope.launch { graph.learningTasks.cancel(current.taskId); message = "已取消。"; stage = QuizStage.Setup }
             }
@@ -176,13 +257,13 @@ fun LearningQuizScreen(
                 onOpenAISettings = onOpenAISettings,
                 onPlayTitle = onPlayTitle,
                 onFinished = { result ->
-                    scope.launch { stage = QuizStage.Done(result, repository.weakLabels(result)) }
+                    scope.launch { stage = QuizStage.Done(current.session.set.id, result, repository.weakLabels(result)) }
                 }
             )
             is QuizStage.Done -> QuizResultPage(
                 modifier = modifier, result = current.result, weak = current.weak,
-                onAgain = { stage = QuizStage.Setup; start() },
-                onClose = { stage = QuizStage.Setup }
+                onAgain = { stage = QuizStage.Setup },
+                onClose = onClose, onHistory = { QuizHistory(graph, current.setId, ::open) }
             )
         }
     }
@@ -208,17 +289,21 @@ private fun QuizSetup(
     books: List<LibraryBook>,
     configured: Boolean,
     preparedReady: Boolean,
+    materials: List<QuizMaterial>?,
+    onResume: () -> Unit,
     message: String?,
     onStart: () -> Unit
 ) {
     val secondary = MaterialTheme.colorScheme.plainSecondary
+    val available = materials?.size
+    var showing by remember(range, count) { mutableStateOf(false) }
     LearningPage(modifier) {
         if (preparedReady) {
             item(key = "prepared") {
                 LearningCard(Modifier.testTag("quiz-prepared-card")) {
-                    Text("今天的一组已经备好", style = JerreaderLearningType.headline)
+                    Text("未完成的题组", style = JerreaderLearningType.headline)
                     Text("离线也能做。", style = JerreaderLearningType.subheadline, color = secondary)
-                    LearningButton(onClick = onStart, kind = LearningButtonKind.FILLED, fullWidth = true, enabled = range.isRecommendation, modifier = Modifier.testTag("quiz-start-prepared")) {
+                    LearningButton(onClick = onResume, kind = LearningButtonKind.FILLED, fullWidth = true, modifier = Modifier.testTag("quiz-start-prepared")) {
                         Text("开始这一组")
                     }
                 }
@@ -230,27 +315,35 @@ private fun QuizSetup(
                     QuizRow("来源") {
                         LearningMenuPicker(
                             selected = range.source,
-                            options = listOf(QuizScope.SOURCE_ALL, QuizScope.SOURCE_BOOK, QuizScope.SOURCE_RECENT7, QuizScope.SOURCE_FAVORITES),
+                            options = listOf(QuizScope.SOURCE_ALL, QuizScope.SOURCE_FAVORITES),
                             description = "来源",
                             label = { sourceTitle(it) },
                             onSelect = { picked ->
-                                onRange(range.copy(source = picked, bookId = if (picked == QuizScope.SOURCE_BOOK) books.firstOrNull()?.id else null))
+                                onRange(range.copy(source = picked))
                             },
                             modifier = Modifier.testTag("quiz-source"),
                             minHeight = 22.dp, horizontalPadding = 0.dp, chevronSize = 14.dp
                         )
                     }
-                    if (range.source == QuizScope.SOURCE_BOOK) {
-                        QuizRow("书") {
-                            if (books.isEmpty()) Text("书架是空的", style = JerreaderLearningType.subheadline, color = secondary)
-                            else LearningMenuPicker(
-                                selected = books.firstOrNull { it.id == range.bookId } ?: books.first(),
-                                options = books, description = "哪本书", label = { it.title },
-                                onSelect = { onRange(range.copy(bookId = it.id)) },
-                                modifier = Modifier.testTag("quiz-book"),
-                                minHeight = 22.dp, horizontalPadding = 0.dp, chevronSize = 14.dp
-                            )
-                        }
+                    QuizRow("书籍") {
+                        LearningMenuPicker(selected = range.bookId.orEmpty(), options = listOf("") + books.map { it.id },
+                            description = "哪本书", label = { id -> if (id.isEmpty()) "所有书籍（不限书）" else books.find { it.id == id }?.title ?: "书籍已移除" },
+                            onSelect = { onRange(range.copy(bookId = it.ifBlank { null })) }, modifier = Modifier.testTag("quiz-book"))
+                    }
+                    QuizRow("时间") {
+                        LearningMenuPicker(selected = range.recent, options = listOf(false, true), description = "时间",
+                            label = { if (it) "近七天" else "不限时间" }, onSelect = { onRange(range.copy(recent = it)) })
+                    }
+                    QuizRow("语言") {
+                        LearningMenuPicker(selected = range.language.orEmpty(), options = listOf("", "ja", "en", "zh-Hans"), description = "语言",
+                            label = { when(it) { "ja" -> "日语"; "en" -> "英语"; "zh-Hans" -> "简体中文"; else -> "不限语言" } },
+                            onSelect = { onRange(range.copy(language = it.ifBlank { null })) })
+                    }
+                    QuizRow("题型") {
+                        val types = mapOf("" to "不限题型", "word_meaning" to "词义或句意", "sentence_order" to "排序",
+                            "kanji_reading" to "读音", "cloze" to "填空", "grammar_choice" to "语法", "context_sense" to "语境辨义")
+                        LearningMenuPicker(selected = range.questionType.orEmpty(), options = types.keys.toList(), description = "题型",
+                            label = { types[it].orEmpty() }, onSelect = { onRange(range.copy(questionType = it.ifBlank { null })) })
                     }
                 }
             }
@@ -258,6 +351,7 @@ private fun QuizSetup(
         item(key = "kind") {
             QuizSection("类型") {
                 QuizChips {
+                    QuizChip("句子", "sentence" in range.kinds, "quiz-kind-sentence") { onRange(range.copy(kinds = range.kinds.toggled("sentence"))) }
                     QuizChip("词", "word" in range.kinds, "quiz-kind-word") { onRange(range.copy(kinds = range.kinds.toggled("word"))) }
                     QuizChip("语法", "grammar" in range.kinds, "quiz-kind-grammar") { onRange(range.copy(kinds = range.kinds.toggled("grammar"))) }
                 }
@@ -289,8 +383,29 @@ private fun QuizSetup(
                         modifier = Modifier.testTag("quiz-count")
                     )
                 }
+                LearningButton(onClick = { onRange(QuizScope(source = range.source)) }, kind = LearningButtonKind.PLAIN) { Text("清空筛选") }
+                if (!materials.isNullOrEmpty()) {
+                    LearningButton(onClick = { showing = !showing }, kind = LearningButtonKind.PLAIN) {
+                        Text(if (showing) "收起材料" else "查看将发送的材料")
+                    }
+                    if (showing) materials.forEachIndexed { index, row ->
+                        LearningCard {
+                            Text("${index + 1}. ${row.sentence}")
+                            if (row.fragment != row.sentence) Text(row.fragment)
+                            when (row.type) {
+                                "context_sense" -> row.secondSentence?.let { Text(it) }
+                                "word_meaning", "grammar_choice" -> Text(row.meaning)
+                                "kanji_reading" -> row.reading?.let { Text(it) }
+                            }
+                        }
+                    }
+                }
                 Text(
-                    if (range.isRecommendation) "什么都不选就是今日推荐：从你接受的词和语法点里挑。" else "只从符合所选范围的词和语法点里出题。",
+                    when (available) {
+                        null -> "正在核对材料…"
+                        0 -> "当前范围没有可出题的材料。请调整筛选，或先翻译、收藏。"
+                        else -> "将从${sourceTitle(range.source)}发送 $available 条原文及相关释义给所选 AI，最多 $available 题。联网可能产生费用。"
+                    },
                     modifier = Modifier.padding(horizontal = 20.dp), style = JerreaderLearningType.footnote, color = secondary
                 )
             }
@@ -299,15 +414,15 @@ private fun QuizSetup(
             // iOS: the button is a Form row set 20 in from the page margin, 48 tall, with the footnote 20 below it.
             Column(Modifier.padding(top = 22.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
                 LearningButton(
-                    onClick = onStart, kind = LearningButtonKind.FILLED, fullWidth = true, height = 48.dp,
+                    onClick = onStart, enabled = !configured || (available ?: 0) > 0, kind = LearningButtonKind.FILLED, fullWidth = true, height = 48.dp,
                     modifier = Modifier.padding(horizontal = 20.dp).testTag("quiz-start")
-                ) { Text("出题") }
+                ) { Text(if (configured) "确认发送并出题" else "配置 AI") }
                 if (message != null) {
                     Text(message, style = JerreaderLearningType.footnote, color = jerreaderPalette.vermilion, modifier = Modifier.testTag("quiz-message"))
                 }
                 if (!configured) {
                     Text(
-                        "还没有配置 AI：点“出题”去配置；也可以用词语复习和原句挖空练习。",
+                        "也可以回到练习页，选择免费的本机练习。",
                         style = JerreaderLearningType.footnote, color = secondary, modifier = Modifier.padding(horizontal = 20.dp).testTag("quiz-no-ai")
                     )
                 }
@@ -319,8 +434,8 @@ private fun QuizSetup(
 private fun sourceTitle(source: String) = when (source) {
     QuizScope.SOURCE_BOOK -> "某本书"
     QuizScope.SOURCE_RECENT7 -> "最近 7 天"
-    QuizScope.SOURCE_FAVORITES -> "只看收藏"
-    else -> "全部"
+    QuizScope.SOURCE_FAVORITES -> "收藏"
+    else -> "翻译缓存"
 }
 
 private fun List<String>.toggled(value: String): List<String> = if (value in this) this - value else this + value
@@ -375,6 +490,7 @@ private fun QuizChip(text: String, selected: Boolean, tag: String, onClick: () -
             .heightIn(min = 34.dp)
             .clip(CircleShape)
             .background(if (selected) accent else accent.copy(alpha = 0.10f), CircleShape)
+            .semantics { toggleableState = if (selected) ToggleableState.On else ToggleableState.Off }
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, role = Role.Checkbox, onClick = onClick)
             .padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center
@@ -415,18 +531,51 @@ private fun QuizPlay(
     onPlayTitle: (String?) -> Unit,
     onFinished: (QuizSetResult) -> Unit
 ) {
-    val remaining = remember(session.set.id) { mutableStateListOf<QuizQuestionEntity>().apply { addAll(session.questions.filter { it.id !in session.answered }) } }
+    val remaining = remember(session.set.id) { mutableStateListOf<QuizQuestionEntity>().apply { session.questions.firstOrNull { it.id == session.feedback?.questionId }?.let { add(it) }
+        addAll(session.questions.filter { it.id !in session.answered }) } }
     var total by remember(session.set.id) { mutableStateOf(session.questions.size) }
     val scope = rememberCoroutineScope()
     val current = remaining.firstOrNull()
+    var busy by remember(session.set.id) { mutableStateOf(false) }
+    var failure by remember(session.set.id) { mutableStateOf<String?>(null) }
+    fun perform(message: String, action: suspend () -> Unit) {
+        if (busy) return
+        busy = true
+        failure = null
+        scope.launch {
+            try { action() }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { failure = message }
+            finally { busy = false }
+        }
+    }
+    fun finish() = perform("成绩未保存，请重试。") { onFinished(repository.finish(session.set.id)) }
     if (current == null) {
-        LaunchedEffect(session.set.id) { onFinished(repository.finish(session.set.id)) }
+        LaunchedEffect(session.set.id) { finish() }
+        failure?.let { message ->
+            LearningPage(modifier) {
+                item { Text(message) }
+                item { LearningButton(onClick = { finish() }) { Text("重试") } }
+            }
+        }
         return
+    }
+    fun advance(remove: Boolean) {
+        if (remaining.firstOrNull()?.id != current.id) return
+        perform(if (remove) "未能移除，请重试。" else "进度未保存，请重试。") {
+            if (remove) repository.remove(current) else repository.acknowledge(current.setId)
+            if (remaining.remove(current) && remove) total--
+        }
     }
     val view = remember(current.id) { QuizQuestionView.parse(current.type, current.payloadJson) }
     if (view == null) {
-        // A payload nobody can show is dropped like 题目有问题.
-        LaunchedEffect(current.id) { repository.remove(current); if (remaining.remove(current)) total-- }
+        LaunchedEffect(current.id) { advance(true) }
+        failure?.let { message ->
+            LearningPage(modifier) {
+                item { Text(message) }
+                item { LearningButton(onClick = { advance(true) }) { Text("重试") } }
+            }
+        }
         return
     }
     val done = total - remaining.size
@@ -436,8 +585,10 @@ private fun QuizPlay(
         QuizQuestionPage(
             modifier = modifier, graph = graph, question = current, view = view, position = done + 1, total = total,
             repository = repository, configured = configured, onOpenAISettings = onOpenAISettings,
-            onRemove = { scope.launch { repository.remove(current); if (remaining.remove(current)) total-- } },
-            onNext = { remaining.remove(current) }
+            feedback = session.feedback?.takeIf { it.questionId == current.id },
+            transitionFailure = failure,
+            onRemove = { advance(true) },
+            onNext = { advance(false) }
         )
     }
 }
@@ -453,21 +604,43 @@ private fun QuizQuestionPage(
     repository: QuizRepository,
     configured: Boolean,
     onOpenAISettings: () -> Unit,
+    feedback: QuizAnswerEntity?,
+    transitionFailure: String?,
     onRemove: () -> Unit,
     onNext: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val secondary = MaterialTheme.colorScheme.plainSecondary
+    var confirmRemoval by remember { mutableStateOf(false) }
+    if (confirmRemoval) androidx.compose.material3.AlertDialog(onDismissRequest = { confirmRemoval = false },
+        title = { Text("移除此题？") }, text = { Text("此题将从当前题组和成绩中移除。已保存的笔记会保留。") },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = { confirmRemoval = false; onRemove() }) { Text("确认移除") } },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = { confirmRemoval = false }) { Text("取消") } })
     val startedAt = remember { System.currentTimeMillis() }
-    var answer by remember { mutableStateOf<QuizAnswerEntity?>(null) }
-    var picked by remember { mutableStateOf<Int?>(null) }
-    var hidden by remember { mutableStateOf<Set<Int>>(emptySet()) }
-    var hinted by remember { mutableStateOf(false) }
-    var ordered by remember { mutableStateOf<List<Int>>(emptyList()) }
-    var explanation by remember { mutableStateOf<String?>(null) }
+    var answer by remember { mutableStateOf(feedback) }
+    var picked by remember {
+        mutableStateOf(feedback?.let { (view as? QuizQuestionView.Choice)?.options?.indexOf(QuizRepository.chosenText(it)) })
+    }
+    var hidden by rememberSaveable(question.id, stateSaver = Saver<Set<Int>, IntArray>(
+        save = { it.toIntArray() }, restore = { it.toSet() }
+    )) { mutableStateOf<Set<Int>>(emptySet()) }
+    var hinted by rememberSaveable(question.id) { mutableStateOf(feedback?.usedHint == true) }
+    var ordered by rememberSaveable(question.id) { mutableStateOf<List<Int>>(emptyList()) }
+    var explanation by remember { mutableStateOf(feedback?.explanationText) }
     var explaining by remember { mutableStateOf(false) }
     var explainFailed by remember { mutableStateOf(false) }
-    var noteSaved by remember { mutableStateOf(false) }
+    // Read only this set, including its demo answers. The general notebook excludes demos.
+    val rows by remember(graph, question.setId) {
+        graph.database.sessionDao().answers(com.jerreader.android.learning.DemoLearningSeed.DEMO_SCOPE_JSON, question.setId)
+    }.collectAsStateWithLifecycle(emptyList())
+    val detail = rows.firstOrNull { it.answer.id == answer?.id }
+    val noteSaved = if (detail != null) detail.answer.explanationNote != null else feedback?.explanationNote != null
+    var editing by remember { mutableStateOf(false) }
+    if (editing && detail != null) {
+        androidx.activity.compose.BackHandler { editing = false }
+        QuizNoteEditor(graph, detail, "返回答题") { editing = false }
+        return
+    }
 
     var submitting by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf<String?>(null) }
@@ -477,7 +650,7 @@ private fun QuizQuestionPage(
         failure = null
         scope.launch {
             try {
-                answer = repository.answer(question, correct, hinted, chosen, (System.currentTimeMillis() - startedAt).toInt())
+                answer = repository.answer(question, correct, hinted, chosen, (System.currentTimeMillis() - startedAt).toInt(), waitForFeedback = true)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (_: Exception) { failure = "未能保存答卷，请重新作答。"; picked = null }
             finally { submitting = false }
@@ -533,9 +706,10 @@ private fun QuizQuestionPage(
                 val right = given.correct
                 LearningCard(Modifier.testTag("quiz-feedback")) {
                     Text(
-                        if (right) (if (hinted) "答对了（看过提示，记为模糊）" else "答对了") else "答错了",
+                        if (right) (if (hinted) "答对了（看过提示）" else "答对了") else "答错了",
                         style = JerreaderLearningType.headline, color = if (right) jerreaderPalette.jade else jerreaderPalette.vermilion
                     )
+                    if (feedback != null && view is QuizQuestionView.Order) Text("我的回答：" + QuizRepository.chosenText(given))
                     if (!right) {
                         val correct = when (view) { is QuizQuestionView.Choice -> view.correctText; is QuizQuestionView.Order -> view.correctText }
                         Text("正确答案：$correct", style = JerreaderLearningType.body)
@@ -546,38 +720,49 @@ private fun QuizQuestionPage(
                             Text(shown, style = JerreaderLearningType.body, modifier = Modifier.testTag("quiz-explanation"))
                             LearningButton(
                                 onClick = { scope.launch {
-                                    try { repository.saveNote(given.id, shown); noteSaved = true; failure = null }
+                                    try { repository.saveNote(given.id, shown); failure = null }
                                     catch (e: kotlinx.coroutines.CancellationException) { throw e }
                                     catch (_: Exception) { failure = "笔记未保存，请重试。" }
                                 } },
                                 enabled = !noteSaved, kind = LearningButtonKind.TINTED, compact = true, modifier = Modifier.testTag("quiz-save-note")
                             ) { Text(if (noteSaved) "已存成笔记" else "存成笔记") }
-                        } else if (!configured) {
+                        }
+                        if (!configured && shown == null) {
                             Text("讲一下需要 AI。", style = JerreaderLearningType.subheadline, color = secondary)
                             LearningButton(onClick = onOpenAISettings, kind = LearningButtonKind.TINTED, compact = true) { Text("去配置 AI") }
-                        } else {
+                        } else if (configured) {
+                            Text("发送本题、答案和所选项给 AI，联网可能产生费用。", style = JerreaderLearningType.subheadline, color = secondary)
                             if (explainFailed) Text("没讲成，再试一次。", style = JerreaderLearningType.subheadline, color = jerreaderPalette.vermilion)
                             LearningButton(
                                 onClick = {
+                                    if (explaining) return@LearningButton
                                     explaining = true; explainFailed = false
                                     scope.launch {
                                         val chosen = QuizRepository.chosenText(given)
                                         val text = try { repository.explain(graph.structuredAI, given.id, view, chosen) }
                                         catch (e: kotlinx.coroutines.CancellationException) { throw e }
                                         catch (_: Exception) { null }
-                                        explanation = text; explainFailed = text == null; explaining = false
+                                        if (text != null) explanation = text
+                                        explainFailed = text == null; explaining = false
                                     }
                                 },
                                 enabled = !explaining, kind = LearningButtonKind.TINTED, compact = true, modifier = Modifier.testTag("quiz-explain")
-                            ) { Text(if (explaining) "正在讲…" else "讲一下") }
+                            ) { Text(if (explaining) "正在讲…" else if (shown == null) "讲一下" else "重新讲解") }
                         }
                     }
                 }
             }
+            item(key = "answer-origin") {
+                detail?.let { AnswerOrigin(graph, it) }
+                if (noteSaved) LearningButton(onClick = { editing = true }, kind = LearningButtonKind.PLAIN) {
+                    Text("查看已保存的笔记")
+                }
+            }
+            transitionFailure?.let { message -> item(key = "transition-error") { Text(message, color = jerreaderPalette.vermilion) } }
             item(key = "post-actions") {
                 // iOS: the plain "题有问题" on the left, the filled "下一题" on the right, both in the feedback row.
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    LearningButton(onClick = onRemove, kind = LearningButtonKind.PLAIN, modifier = Modifier.testTag("quiz-remove")) { Text("题有问题") }
+                    LearningButton(onClick = { confirmRemoval = true }, kind = LearningButtonKind.PLAIN, modifier = Modifier.testTag("quiz-remove")) { Text("题有问题") }
                     LearningButton(onClick = onNext, kind = LearningButtonKind.FILLED, modifier = Modifier.testTag("quiz-next")) { Text(if (position >= total) "看结果" else "下一题") }
                 }
             }
@@ -668,7 +853,13 @@ private fun LazyListScope.orderItems(
 // MARK: 结果
 
 @Composable
-private fun QuizResultPage(modifier: Modifier, result: QuizSetResult, weak: List<String>, onAgain: () -> Unit, onClose: () -> Unit) {
+private fun QuizResultPage(modifier: Modifier, result: QuizSetResult, weak: List<String>, onAgain: () -> Unit, onClose: () -> Unit, onHistory: @Composable () -> Unit) {
+    var history by remember { mutableStateOf(false) }
+    if (history) {
+        androidx.activity.compose.BackHandler { history = false }
+        onHistory()
+        return
+    }
     val secondary = MaterialTheme.colorScheme.plainSecondary
     LearningPage(modifier) {
         item(key = "result") {
@@ -679,12 +870,13 @@ private fun QuizResultPage(modifier: Modifier, result: QuizSetResult, weak: List
                 if (weak.isNotEmpty()) {
                     Text("最薄弱的点", style = JerreaderLearningType.subheadline.copy(fontWeight = FontWeight.SemiBold))
                     weak.forEach { Text("· $it", style = JerreaderLearningType.body) }
-                } else Text("没有答错的点。", style = JerreaderLearningType.subheadline, color = secondary)
-                Text("答对记为认识，答错记为不认识，看了提示记为模糊，已记入复习。", style = JerreaderLearningType.footnote, color = secondary)
+                } else if (result.total > 0 && result.total == result.correct) Text("没有答错的点。", style = JerreaderLearningType.subheadline, color = secondary)
+                Text("练习只记录答题结果，复习进度由正式复习中的自评更新。", style = JerreaderLearningType.footnote, color = secondary)
             }
         }
         item(key = "actions") {
             LearningActions {
+                if (result.total > 0) LearningButton(onClick = { history = true }, kind = LearningButtonKind.PLAIN) { Text("查看答卷") }
                 LearningButton(onClick = onAgain, kind = LearningButtonKind.FILLED, modifier = Modifier.testTag("quiz-again")) { Text("再来一组") }
                 LearningButton(onClick = onClose, kind = LearningButtonKind.TINTED, modifier = Modifier.testTag("quiz-done")) { Text("完成") }
             }

@@ -1,6 +1,5 @@
 package com.jerreader.android.ui
 
-import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -38,7 +37,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.jerreader.android.AppGraph
 import com.jerreader.android.data.GrammarNoteEntity
 import com.jerreader.android.learning.LearningRecordRepository
-import com.jerreader.android.reader.ReaderActivity
 import com.jerreader.shared.ui.JerreaderEyebrow
 import com.jerreader.shared.ui.JerreaderGlyph
 import com.jerreader.shared.ui.JerreaderIcon
@@ -75,20 +73,25 @@ fun GrammarNotebookScreen(graph: AppGraph) {
     val stagger = rememberLearningStaggerWindow()
     val books by remember(graph) { graph.database.bookDao().observeAll() }.collectAsStateWithLifecycle(emptyList())
     val bookIDs = remember(books) { books.map { it.id }.toSet() }
+    val points by remember(graph) { graph.database.learningAiDao().observeAcceptedGrammar() }.collectAsStateWithLifecycle(emptyList())
+    val visible = remember(points, search) { points.filter { point ->
+        search.isBlank() || listOfNotNull(point.canonical, point.surface, point.meaning, point.level, point.reading)
+            .any { it.contains(search.trim(), ignoreCase = true) }
+    } }
     val filtered = remember(notes, search) { notes.filter { search.isBlank() || listOf(it.title, it.sentence, it.explanation, it.tags,
         it.language, learningLanguageName(it.language)).any { value -> value.contains(search, ignoreCase = true) } } }
     LearningPage {
         item(key = "hint") { LearningHint("在解析结果中保存已有解释，可在这里编辑标题、语言、解释和标签。") }
-        item(key = "library") { GrammarPointLibrarySection(graph) }
         item(key = "search") {
             LearningTextField("搜索标题、原句、解释或标签", search, icon = JerreaderIcon.SEARCH) { search = it }
         }
+        if (visible.isNotEmpty()) item(key = "library") { GrammarPointLibrarySection(graph, visible) }
         error?.let { message ->
             item(key = "error") { Text(message, style = JerreaderLearningType.subheadline, color = palette.vermilion) }
         }
         itemsIndexed(filtered, key = { _, note -> note.id }) { index, note ->
             // Only a note with a locator in a book still on the shelf can go back to it.
-            val bookId = note.bookId?.takeIf { note.locatorJson != null && it in bookIDs }
+            val bookId = note.bookId?.takeIf { !note.locatorJson.isNullOrBlank() && it in bookIDs }
             LearningCard(Modifier.learningStagger(index, stagger)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     JerreaderGlyph(JerreaderIcon.NOTE, palette.vermilion, Modifier.size(15.dp).alignBy { it.measuredHeight })
@@ -111,28 +114,8 @@ fun GrammarNotebookScreen(graph: AppGraph) {
                     if (bookId != null) {
                         LearningButton(onClick = {
                             scope.launch {
-                                val source = graph.repository.book(bookId)
-                                if (source == null) {
+                                if (!openLearningSource(context, graph, bookId, note.locatorJson)) {
                                     error = "原书已不在书架，已保存的内容仍可阅读。"
-                                } else if (source.sourceFormat.equals(
-                                        com.jerreader.shared.domain.BookFormat.COMIC_SOURCE_FORMAT,
-                                        ignoreCase = true
-                                    )
-                                ) {
-                                    context.startActivity(
-                                        Intent(context, com.jerreader.android.comic.ComicReaderActivity::class.java)
-                                            .putExtra(com.jerreader.android.comic.ComicReaderActivity.EXTRA_BOOK_ID, bookId)
-                                            .putExtra(com.jerreader.android.comic.ComicReaderActivity.EXTRA_INITIAL_LOCATOR, note.locatorJson)
-                                    )
-                                } else {
-                                    // The reader picks its PDF or EPUB fragment factory from the
-                                    // declared format before it has loaded the book. Without it a
-                                    // PDF opened from here was restored as an EPUB after the system
-                                    // reclaimed the process, and crashed.
-                                    context.startActivity(Intent(context, ReaderActivity::class.java)
-                                        .putExtra(ReaderActivity.EXTRA_BOOK_ID, bookId)
-                                        .putExtra(ReaderActivity.EXTRA_SOURCE_FORMAT, source.sourceFormat)
-                                        .putExtra(ReaderActivity.EXTRA_INITIAL_LOCATOR, note.locatorJson))
                                 }
                             }
                         }, kind = LearningButtonKind.TINTED) { Text("回到原书原句") }
@@ -149,12 +132,12 @@ fun GrammarNotebookScreen(graph: AppGraph) {
                 }
             }
         }
-        if (filtered.isEmpty()) {
+        if (filtered.isEmpty() && visible.isEmpty()) {
             item(key = "empty") {
                 LearningCard {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        JerreaderIconTile(if (notes.isEmpty()) JerreaderIcon.NOTE else JerreaderIcon.SEARCH)
-                        Text(if (notes.isEmpty()) "还没有语法收藏。" else "没有找到匹配的语法收藏。", color = secondary)
+                        JerreaderIconTile(if (notes.isEmpty() && points.isEmpty()) JerreaderIcon.NOTE else JerreaderIcon.SEARCH)
+                        Text(if (notes.isEmpty() && points.isEmpty()) "还没有语法点或收藏。" else "没有找到匹配的语法。", color = secondary)
                     }
                 }
             }

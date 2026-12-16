@@ -55,8 +55,19 @@ extension TranslationCacheStore {
     @discardableResult
     func clear() -> Int {
         let count = entryCount()
-        try? modelContext.delete(model: TranslationCacheRecord.self)
-        try? modelContext.save()
-        return count
+        do {
+            try modelContext.transaction {
+                if modelContext.container.schema.entities.contains(where: { $0.name == "LearningLink" }) {
+                    for link in try modelContext.fetch(FetchDescriptor<LearningLink>()) where link.key.hasPrefix("cache:") {
+                        modelContext.delete(link)
+                    }
+                }
+                try modelContext.delete(model: TranslationCacheRecord.self)
+            }
+            return count
+        } catch {
+            modelContext.rollback()
+            return 0
+        }
     }
 }

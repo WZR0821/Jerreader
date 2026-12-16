@@ -93,7 +93,7 @@ fun interface TranslationHttpTransport {
     }
 }
 
-class UrlConnectionTranslationTransport : TranslationHttpTransport {
+class UrlConnectionTranslationTransport(private val singleAttempt: Boolean = false) : TranslationHttpTransport {
     override suspend fun post(
         url: String,
         headers: Map<String, String>,
@@ -102,6 +102,11 @@ class UrlConnectionTranslationTransport : TranslationHttpTransport {
         val connection = URL(url).openConnection() as HttpURLConnection
         try {
             connection.requestMethod = "POST"
+            if (singleAttempt) {
+                // Do not hand a second POST to the system on redirect or an auth challenge.
+                connection.instanceFollowRedirects = false
+                connection.setFixedLengthStreamingMode(body.encodeToByteArray().size)
+            }
             connection.connectTimeout = 20_000
             connection.readTimeout = 45_000
             connection.doOutput = true

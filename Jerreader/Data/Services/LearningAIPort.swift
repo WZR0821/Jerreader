@@ -6,7 +6,7 @@ import SwiftData
 // (the real send, counted per request) or `MockLearningAI` (tests and the
 // device tests that must not reach the network). Both run the one flow,
 // `JerreaderStructuredCall.run`, so a mock exercises the same extract, strict
-// JSON, structure check, local check and single format retry as a real call.
+// JSON, structure check and local validation as a real call.
 
 /// Why nothing was sent.
 enum LearningAIStop: Equatable, Sendable {
@@ -14,6 +14,7 @@ enum LearningAIStop: Equatable, Sendable {
     case dailyLimit
     /// No model is set up or signed in for it.
     case notConfigured
+    case noConsent
 }
 
 /// `result` is nil only when `stopped` is set. `limitNotice` is true when a manual
@@ -73,6 +74,14 @@ final class LearningAIService: LearningAIPort {
     func run<V: JerreaderStructuredValidator & Sendable>(
         feature: AIUsageFeature, system: String, user: String, validator: V, auto: Bool, maxOutputTokens: Int
     ) async -> LearningAIResponse<V.Item> where V.Item: Sendable {
+        let revision = LearningAttempt.revision
+        if auto {
+            let before = settings()
+            guard await LearningNetwork.isOnWiFi(allowMetered: !before.wifiOnly),
+                  before == settings(), revision == LearningAttempt.revision, before.allowsAutomatic(feature) else {
+                return LearningAIResponse(result: nil, stopped: .noConsent)
+            }
+        }
         let learning = settings()
         let verdict = LearningUsageCap.verdict(
             auto: auto, tokensToday: learning.dailyTokenCap > 0 ? tokensToday() : 0, cap: learning.dailyTokenCap
@@ -83,17 +92,20 @@ final class LearningAIService: LearningAIPort {
         let observe: @Sendable (Int, Data) -> Void = { status, body in reply.set(status, body) }
         let result: JerreaderStructuredResult<V.Item>
         if learning.modelProviderId.isEmpty, store.provider == .backendProxy, let backend = store.backendConfiguration {
-            result = await AIStructuredProxyCaller(configuration: backend).run(
+            result = await AIStructuredProxyCaller(configuration: backend, client: URLSessionBackendTranslationHTTPClient.learning).run(
                 feature: feature, system: system, user: user, validator: validator,
                 maxOutputTokens: maxOutputTokens, observe: observe
             )
         } else if let configuration = store.learningConfiguration(settings: learning) {
-            result = await AIStructuredCaller(configuration: configuration).run(
+            result = await AIStructuredCaller(configuration: configuration, client: URLSessionBackendTranslationHTTPClient.learning).run(
                 feature: feature, system: system, user: user, validator: validator,
                 maxOutputTokens: maxOutputTokens, observe: observe
             )
         } else {
             return LearningAIResponse(result: nil, stopped: .notConfigured)
+        }
+        if auto && (revision != LearningAttempt.revision || !settings().allowsAutomatic(feature)) {
+            return LearningAIResponse(result: nil, stopped: .noConsent)
         }
         let last = reply.get()
         return LearningAIResponse(
@@ -149,7 +161,7 @@ final class MockLearningAI: LearningAIPort {
         let log = self.log
         let result = await JerreaderStructuredCall.run(
             format: .chatCompletions, model: "mock", system: system, user: user, validator: validator,
-            maxOutputTokens: maxOutputTokens
+            maxOutputTokens: maxOutputTokens, allowFormatRetry: false
         ) { @Sendable request in
             log.add(request)
             guard let text = answer(request) else { return JerreaderHTTPResult(status: 500, body: Data()) }
@@ -166,5 +178,12 @@ final class MockLearningAI: LearningAIPort {
         private var kept: [JerreaderStructuredRequest] = []
         func add(_ request: JerreaderStructuredRequest) { lock.lock(); kept.append(request); lock.unlock() }
         func all() -> [JerreaderStructuredRequest] { lock.lock(); defer { lock.unlock() }; return kept }
+    }
+}
+
+extension LearningSettings {
+    func allowsAutomatic(_ feature: AIUsageFeature) -> Bool {
+        LearningSessionRules.allowsAutomatic(consent: sentencesConsent, history: savesHistory, paused: queuePaused,
+            quiet: proactivity == .quiet, autoQuiz: autoQuiz, quiz: feature == .quiz)
     }
 }

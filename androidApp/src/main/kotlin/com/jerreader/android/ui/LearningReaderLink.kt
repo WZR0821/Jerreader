@@ -79,7 +79,8 @@ suspend fun openLearningSource(
     graph: AppGraph,
     bookId: String,
     locatorJson: String?,
-    flashRegionJson: String? = null
+    flashRegionJson: String? = null,
+    pageIndex: Int? = null
 ): Boolean {
     learningSourceOpener?.let { return it(context, graph, bookId, locatorJson, flashRegionJson) }
     val source = graph.repository.book(bookId) ?: return false
@@ -87,7 +88,7 @@ suspend fun openLearningSource(
         Intent(context, ComicReaderActivity::class.java)
             .putExtra(ComicReaderActivity.EXTRA_BOOK_ID, bookId)
             .apply {
-                if (locatorJson != null) putExtra(ComicReaderActivity.EXTRA_INITIAL_LOCATOR, locatorJson)
+                learningComicLocator(locatorJson, pageIndex)?.let { putExtra(ComicReaderActivity.EXTRA_INITIAL_LOCATOR, it) }
                 if (flashRegionJson != null) putExtra(ComicReaderActivity.EXTRA_FLASH_REGION, flashRegionJson)
             }
     } else {
@@ -102,6 +103,10 @@ suspend fun openLearningSource(
     context.startActivity(intent)
     return true
 }
+
+// Page indices in the learning tables and the comic reader are both zero-based.
+internal fun learningComicLocator(locator: String?, pageIndex: Int?): String? =
+    if (pageIndex != null && pageIndex >= 0) "{\"page\":$pageIndex}" else locator
 
 // MARK: - Crops and covers
 

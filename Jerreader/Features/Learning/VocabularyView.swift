@@ -11,6 +11,7 @@ struct VocabularyView: View {
         case words = "词语"
         case sentences = "句子与台词"
         case grammar = "语法"
+        case notes = "笔记"
 
         var id: Self { self }
     }
@@ -77,8 +78,9 @@ struct VocabularyView: View {
             switch segment {
             case .words: wordsList
             case .sentences: sentencesList
+            case .notes: QuizNotesView()
             case .grammar:
-                GrammarNotebookView(translationSettings: translationSettings, embedded: true)
+                GrammarNotebookView(embedded: true)
             }
         }
         .tint(JerreaderTheme.accent)
@@ -541,7 +543,7 @@ struct VocabularyView: View {
                 ForEach(items) { item in
                     NotebookSentenceRow(
                         item: item,
-                        canOpen: LearningSourceAccess.canOpen(bookID: item.bookID, locatorJSON: item.locatorJSON, shelfIDs: shelf),
+                        canOpen: LearningSourceAccess.canOpen(bookID: item.bookID, locatorJSON: item.locatorJSON, pageIndex: item.pageIndex, shelfIDs: shelf),
                         onOpen: { open(item) }
                     )
                     .learningListCard(order: LearningStagger.order(of: item, in: items), active: staggerActive)
@@ -629,12 +631,12 @@ struct VocabularyView: View {
         let favorites = ((try? modelContext.fetch(FetchDescriptor<WordLookupRecord>(
             predicate: #Predicate { $0.isFavorite }, sortBy: [SortDescriptor(\.lastLookedUpAt, order: .reverse)]
         ))) ?? [])
-        let words = favorites.map { record in
+        let words = favorites.filter { !$0.lookupKey.hasPrefix("demo|") }.map { record in
             // The context is the best source's sentence (SPEC §1.1).
             let best = WordEncounterStore.best(for: record.lookupKey, in: modelContext)?.sentence
             return LearningExportEntry(
                 kind: .word, front: record.surfaceForm, back: record.definitions.joined(separator: "；"),
-                reading: record.reading, context: best ?? record.sentenceContext,
+                reading: record.surfaceReading, context: best ?? record.sentenceContext,
                 language: record.language.displayName, bookTitle: record.sourceBookTitle,
                 tags: ["生词"], date: record.lastLookedUpAt
             )
@@ -677,6 +679,7 @@ struct NotebookWordRow: View {
                     }
                     Text(item.surface)
                         .font(.system(.title2, design: .serif, weight: .bold))
+                    if item.lookupKey.hasPrefix("demo|") { LearningChip(text: "演示", tint: .secondary) }
                     if showsStatus {
                         LearningChip(text: item.status.title, tint: item.status.tint)
                     }
@@ -722,9 +725,25 @@ struct NotebookWordRow: View {
 
 /// A sentence or line of 句子与台词, with its crop thumbnail and 回到原文.
 private struct NotebookSentenceRow: View {
+    @State private var expanded = false
+    @State private var clipped = false
+
     let item: NotebookSentenceItem
     let canOpen: Bool
     let onOpen: () -> Void
+
+    private func sentenceText(limit: Int?) -> some View {
+        VStack(alignment: .leading, spacing: JerreaderSpacing.xs) {
+            Text(item.sourceText)
+                .font(.system(.body, design: .serif, weight: .semibold))
+                .lineLimit(limit)
+            Text(item.translatedText)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .lineLimit(limit)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -732,13 +751,26 @@ private struct NotebookSentenceRow: View {
                 LearningCropThumbnail(fileName: crop, side: 56)
             }
             VStack(alignment: .leading, spacing: JerreaderSpacing.xs) {
-                Text(item.sourceText)
-                    .font(.system(.body, design: .serif, weight: .semibold))
-                    .lineLimit(3)
-                Text(item.translatedText)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(3)
+                sentenceText(limit: expanded ? nil : 3)
+                    .background {
+                        if !expanded {
+                            GeometryReader { visible in
+                                let visibleHeight = visible.size.height
+                                sentenceText(limit: nil)
+                                    .frame(width: visible.size.width, alignment: .leading)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .hidden()
+                                    .accessibilityHidden(true)
+                                    .onGeometryChange(for: Bool.self) { full in
+                                        full.size.height > visibleHeight + 1
+                                    } action: { clipped = $0 }
+                            }
+                        }
+                    }
+                if clipped || expanded {
+                    Button(expanded ? "收起原文" : "展开原文") { expanded.toggle() }
+                        .font(.footnote).buttonStyle(.borderless)
+                }
                 HStack(spacing: 8) {
                     if let title = item.bookTitle, !title.isEmpty {
                         JerreaderLabel(title: title, icon: "book.closed", size: 13)
@@ -747,6 +779,12 @@ private struct NotebookSentenceRow: View {
                             .lineLimit(1)
                     }
                     Spacer(minLength: 4)
+                    if !item.favoriteKey.isEmpty && !item.favoriteKey.hasPrefix("demo|") {
+                        NavigationLink("笔记") {
+                            CardNoteEditor(seed: PersonalCardNote(word: false, card: item.favoriteKey,
+                                title: item.sourceText, book: item.bookTitle ?? ""))
+                        }.buttonStyle(.borderless)
+                    }
                     if canOpen {
                         Button("回到原文", action: onOpen)
                             .buttonStyle(LearningOutlineButtonStyle(compact: true))
@@ -780,5 +818,214 @@ struct LearningExportDocument: FileDocument {
 
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
         FileWrapper(regularFileWithContents: data)
+    }
+}
+
+/// A saved explanation stays on its original answer. This also includes pre-upgrade notes.
+struct QuizNotesView: View {
+    @Query(filter: #Predicate<LearningLink> { $0.key.starts(with: "memo:") }, sort: \LearningLink.key)
+    private var personal: [LearningLink]
+    @Query private var sets: [QuizSetRecord]
+    @Query private var books: [BookRecord]
+    @Query private var sentences: [ReadSentenceRecord]
+    @Query private var favorites: [TranslationFavoriteRecord]
+    @Query private var places: [WordEncounterRecord]
+
+    private var titles: [String: String] {
+        let current = Dictionary(uniqueKeysWithValues: books.map { ($0.id, $0.title) })
+        var result: [String: String] = [:]
+        for row in sentences { result[row.sentenceKey] = row.bookID.flatMap { current[$0] } ?? row.bookTitle }
+        for row in favorites { result["favorite:" + row.favoriteKey] = row.bookID.flatMap { current[$0] } ?? row.bookTitle }
+        for row in places { result["encounter:" + row.id.uuidString] = row.bookID.flatMap { current[$0] } ?? row.bookTitle }
+        return result
+    }
+    @Query(sort: \QuizAnswerRecord.answeredAt, order: .reverse) private var answers: [QuizAnswerRecord]
+    @Query private var questions: [QuizQuestionRecord]
+    @State private var search = ""
+
+    var body: some View {
+        let byID = Dictionary(uniqueKeysWithValues: questions.map { ($0.id, $0) })
+        let demo = Set(sets.filter { $0.scopeJson == DemoLearningSeed.demoScopeJson }.map(\.id))
+        let names = titles
+        let rows = answers.filter { answer in
+            guard !demo.contains(answer.setId), let note = answer.explanationNote, !note.isEmpty else { return false }
+            let view = byID[answer.questionId].flatMap { QuizPayloadView(json: $0.payloadJson) }
+            let title = byID[answer.questionId]?.sentenceKey.flatMap { names[$0] }
+            let sentence = view.flatMap { payload in
+                payload.isOrder ? payload.order.compactMap { payload.parts.indices.contains($0) ? payload.parts[$0] : nil }.joined() : payload.sentence
+            }
+            return search.isEmpty || [note, title, answer.explanationText, sentence, view?.prompt]
+                .compactMap { $0 }.contains { $0.localizedCaseInsensitiveContains(search) }
+        }
+        let cards = personal.compactMap { PersonalCardNote.read(key: $0.key, value: $0.value) }
+            .filter { search.isEmpty || [$0.title, $0.book, $0.text].joined(separator: "\n").localizedCaseInsensitiveContains(search) }
+        LearningPage {
+            LearningTextField(title: "搜索书名、笔记、标签、原题或讲解", text: $search, systemImage: "magnifyingglass")
+            ForEach(cards) { card in
+                NavigationLink {
+                    CardNoteEditor(seed: card)
+                } label: {
+                    LearningCard {
+                        Text(card.title).font(.headline).lineLimit(2)
+                        if !card.book.isEmpty { Text(card.book).font(.caption).foregroundStyle(.secondary) }
+                        Text(card.text).lineLimit(3)
+                    }
+                }.buttonStyle(.plain)
+            }
+            if rows.isEmpty && cards.isEmpty {
+                Text(search.isEmpty ? "在词条、收藏句或答题讲解中保存笔记后，可在这里查看。" : "没有匹配的笔记。")
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(rows) { answer in
+                NavigationLink {
+                    QuizNoteDetail(answer: answer, question: byID[answer.questionId])
+                } label: {
+                    LearningCard {
+                        if let q = byID[answer.questionId], let payload = QuizPayloadView(json: q.payloadJson) {
+                            Text(payload.prompt).font(.headline).lineLimit(2)
+                        }
+                        if let key = byID[answer.questionId]?.sentenceKey, let title = names[key] {
+                            Text(title).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Text(answer.explanationNote ?? "").lineLimit(3)
+                        Text(answer.answeredAt, style: .date).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+}
+
+struct QuizNoteDetail: View {
+    @Environment(\.modelContext) private var context
+    @Environment(\.dismiss) private var dismiss
+    let answer: QuizAnswerRecord
+    let question: QuizQuestionRecord?
+    @State private var draft = ""
+    @State private var deleting = false
+    @State private var error: String?
+    @State private var reader: LearningReaderRequest?
+
+    var body: some View {
+        Form {
+            if let question, let payload = QuizPayloadView(json: question.payloadJson) {
+                Section("原题") {
+                    Text(payload.prompt)
+                    if let sentence = payload.sentence { Text(sentence).textSelection(.enabled) }
+                    let choices = payload.isOrder ? payload.parts : payload.options
+                    let selected = answer.selectedIndices.compactMap { choices.indices.contains($0) ? choices[$0] : nil }.joined()
+                    if !selected.isEmpty { LabeledContent("我的回答", value: selected) }
+                    if let i = payload.answer, payload.options.indices.contains(i) {
+                        LabeledContent("正确答案", value: payload.options[i])
+                    } else if payload.isOrder {
+                        Text(payload.order.compactMap { payload.parts.indices.contains($0) ? payload.parts[$0] : nil }.joined())
+                    }
+                    if let source = QuizSourceLink.request(question, in: context) {
+                        Button("回到原文") { reader = source }
+                    }
+                }
+            }
+            if let text = answer.explanationText { Section("AI 讲解") { Text(text).textSelection(.enabled) } }
+            Section("我的笔记") {
+                TextEditor(text: $draft).frame(minHeight: 120)
+                Text("可在正文中写 #标签，方便查找。").font(.caption).foregroundStyle(.secondary)
+                if let error { Text(error).foregroundStyle(.red) }
+                Button("保存") { save(draft) }.disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                if answer.explanationNote != nil { Button("删除笔记", role: .destructive) { deleting = true } }
+            }
+        }
+        .navigationTitle("笔记详情")
+        .onAppear { if draft.isEmpty { draft = answer.explanationNote ?? "" } }
+        .learningReaderCover($reader)
+        .alert("只删除这条笔记，保留原题、讲解和评分。", isPresented: $deleting) {
+            Button("删除笔记", role: .destructive) { save(nil) }
+            Button("取消", role: .cancel) {}
+        }
+    }
+
+    private func save(_ value: String?) {
+        answer.explanationNote = value
+        do { try context.save(); dismiss() }
+        catch { context.rollback(); self.error = "笔记未保存，请重试。" }
+    }
+}
+
+@MainActor
+enum QuizSourceLink {
+    static func request(_ q: QuizQuestionRecord, in context: ModelContext) -> LearningReaderRequest? {
+        guard let key = q.sentenceKey else { return nil }
+        if let row = try? context.fetch(FetchDescriptor<ReadSentenceRecord>(predicate: #Predicate { $0.sentenceKey == key })).first,
+           let id = row.bookID, row.locatorJSON != nil || row.pageIndex != nil {
+            return LearningReaderRequest(bookID: id, locatorJSON: row.locatorJSON, pageIndex: row.pageIndex, region: LearningRegion.decode(row.regionJSON))
+        }
+        if key.hasPrefix("encounter:"), let uuid = UUID(uuidString: String(key.dropFirst(10))),
+           let row = try? context.fetch(FetchDescriptor<WordEncounterRecord>(predicate: #Predicate { $0.id == uuid })).first,
+           let id = row.bookID, row.locatorJSON != nil || row.pageIndex != nil {
+            return LearningReaderRequest(bookID: id, locatorJSON: row.locatorJSON, pageIndex: row.pageIndex, region: LearningRegion.decode(row.regionJSON))
+        }
+        if let item = q.itemKey, item.hasPrefix("sentence|") {
+            let favorite = String(item.dropFirst(9))
+            if let row = try? context.fetch(FetchDescriptor<TranslationFavoriteRecord>(predicate: #Predicate { $0.favoriteKey == favorite })).first,
+               let id = row.bookID, row.locatorJSON != nil || row.pageIndex != nil {
+                return LearningReaderRequest(bookID: id, locatorJSON: row.locatorJSON, pageIndex: row.pageIndex, region: LearningRegion.decode(row.regionJSON))
+            }
+        }
+        return nil
+    }
+}
+
+struct CardNoteEditor: View {
+    @Environment(\.modelContext) private var context
+    @Environment(\.dismiss) private var dismiss
+    let seed: PersonalCardNote
+    @State private var draft = ""
+    @State private var loaded = false
+    @State private var hasNote = false
+    @State private var deleting = false
+    @State private var failed = false
+
+    var body: some View {
+        Form {
+            Section(seed.word ? "词" : "句子与台词") {
+                Text(seed.title)
+                if !seed.book.isEmpty { Text(seed.book).foregroundStyle(.secondary) }
+            }
+            Section("个人笔记") {
+                TextEditor(text: $draft).frame(minHeight: 120)
+                Text("用 #标签 方便查找。笔记不会发给 AI。").font(.caption).foregroundStyle(.secondary)
+                if failed { Text("无法读写笔记，请返回后重试。").foregroundStyle(.red) }
+                Button("保存修改") { save(draft) }.disabled(!loaded || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button("取消") { dismiss() }
+                if hasNote { Button("删除笔记", role: .destructive) { deleting = true } }
+            }
+        }
+        .navigationTitle("个人笔记")
+        .onAppear {
+            guard !loaded else { return }
+            do {
+                if let row = try LearningUpgrade.link(seed.id, in: context),
+                   let note = PersonalCardNote.read(key: row.key, value: row.value) {
+                    draft = note.text
+                    hasNote = true
+                }
+                loaded = true
+            } catch { failed = true }
+        }
+        .alert("只删除这条笔记，保留收藏和进度。", isPresented: $deleting) {
+            Button("删除笔记", role: .destructive) { save(nil) }
+            Button("取消", role: .cancel) {}
+        }
+    }
+
+    private func save(_ text: String?) {
+        var note = seed
+        note.text = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        do {
+            let value = try note.valid ? note.encoded() : ""
+            try LearningUpgrade.put(seed.id, value, in: context)
+            try context.save()
+            dismiss()
+        } catch { context.rollback(); failed = true }
     }
 }

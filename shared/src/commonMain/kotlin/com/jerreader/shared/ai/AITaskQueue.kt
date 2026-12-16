@@ -67,14 +67,7 @@ data class AIQueueConditions(
 )
 
 object AITaskQueuePolicy {
-    /** The first try and one more. */
-    const val MAX_ATTEMPTS = 2
-
-    /** The pause before the second try. */
-    const val RETRY_DELAY_MS = 60_000L
-
-    /** When a waiting task may start: at once, or [RETRY_DELAY_MS] after its failed first try (the table has no column for it). */
-    fun readyAtMs(task: AITask): Long = if (task.attempts >= 1) task.updatedAtMs + RETRY_DELAY_MS else 0L
+    fun readyAtMs(task: AITask): Long = if (task.attempts > 0) Long.MAX_VALUE else 0L
 
     /** Why a waiting task may not start now, or null when the next one may. A paused queue holds manual tasks too. */
     fun blocked(tasks: List<AITask>, conditions: AIQueueConditions): AIQueueBlock? {
@@ -106,23 +99,14 @@ object AITaskQueuePolicy {
     fun started(task: AITask, nowMs: Long): AITask =
         task.copy(status = AITaskStatus.Running, attempts = task.attempts + 1, updatedAtMs = nowMs, startedAtMs = nowMs)
 
-    /** After an attempt: done, or put back for the one more try, or failed for good. */
-    fun finished(task: AITask, success: Boolean, error: String?, nowMs: Long): AITask = when {
-        success -> task.copy(status = AITaskStatus.Succeeded, updatedAtMs = nowMs, finishedAtMs = nowMs, lastError = null)
-        task.attempts < MAX_ATTEMPTS -> task.copy(
-            status = AITaskStatus.Queued, updatedAtMs = nowMs, lastError = error
-        )
-        else -> task.copy(status = AITaskStatus.Failed, updatedAtMs = nowMs, finishedAtMs = nowMs, lastError = error)
-    }
+    fun finished(task: AITask, success: Boolean, error: String?, nowMs: Long): AITask =
+        task.copy(status = if (success) AITaskStatus.Succeeded else AITaskStatus.Failed,
+            updatedAtMs = nowMs, finishedAtMs = nowMs, lastError = if (success) null else error)
 
-    /**
-     * A task left Running by a process that was killed goes back to Queued at start-up (R3-schema 第 9 节),
-     * its attempt count kept, so a task that keeps killing the process still stops after two starts.
-     */
     fun recovered(task: AITask, nowMs: Long): AITask =
-        if (task.status != AITaskStatus.Running) task
-        else if (task.attempts >= MAX_ATTEMPTS) task.copy(status = AITaskStatus.Failed, updatedAtMs = nowMs, finishedAtMs = nowMs, lastError = "interrupted")
-        else task.copy(status = AITaskStatus.Queued, updatedAtMs = nowMs - RETRY_DELAY_MS) // ready at once: readyAtMs adds the delay back
+        if (task.status == AITaskStatus.Running || (task.status == AITaskStatus.Queued && task.attempts > 0))
+            finished(task, false, "interrupted", nowMs)
+        else task
 
     /** The reader's 再试 on a failed task: back in the queue with a fresh count. */
     fun retriedByReader(task: AITask, nowMs: Long): AITask =

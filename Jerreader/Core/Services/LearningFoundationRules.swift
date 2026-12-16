@@ -94,9 +94,9 @@ struct LearningSettings: Equatable, Sendable {
         queuePaused = defaults.bool(forKey: Keys.queuePaused)
         modelProviderId = defaults.string(forKey: Keys.modelProviderId) ?? ""
         model = defaults.string(forKey: Keys.model) ?? ""
-        autoQuiz = defaults.bool(forKey: "learning.autoQuiz")
         savesHistory = !defaults.bool(forKey: "learning.disableHistory")
         sentencesConsent = defaults.bool(forKey: Keys.sentencesConsent)
+        autoQuiz = sentencesConsent && savesHistory && defaults.bool(forKey: "learning.autoQuiz")
         reminderEnabled = defaults.bool(forKey: Keys.reminderEnabled)
         if defaults.object(forKey: Keys.reminderHour) != nil {
             reminderHour = min(max(defaults.integer(forKey: Keys.reminderHour), 0), 23)
@@ -106,14 +106,21 @@ struct LearningSettings: Equatable, Sendable {
         }
     }
 
+    static let revisionKey = "learning.permissionRevision"
+
     func write(to defaults: UserDefaults) {
+        let old = LearningSettings(defaults: defaults)
+        if old.sentencesConsent != sentencesConsent || old.proactivity != proactivity || old.wifiOnly != wifiOnly ||
+            old.autoQuiz != autoQuiz || old.savesHistory != savesHistory || old.queuePaused != queuePaused {
+            defaults.set(defaults.integer(forKey: Self.revisionKey) + 1, forKey: Self.revisionKey)
+        }
         defaults.set(proactivity.rawValue, forKey: Keys.proactivity)
         defaults.set(dailyTokenCap, forKey: Keys.dailyTokenCap)
         defaults.set(wifiOnly, forKey: Keys.wifiOnly)
         defaults.set(queuePaused, forKey: Keys.queuePaused)
         defaults.set(modelProviderId, forKey: Keys.modelProviderId)
         defaults.set(model, forKey: Keys.model)
-        defaults.set(autoQuiz && sentencesConsent, forKey: "learning.autoQuiz")
+        defaults.set(autoQuiz && sentencesConsent && savesHistory, forKey: "learning.autoQuiz")
         defaults.set(!savesHistory, forKey: "learning.disableHistory")
         defaults.set(sentencesConsent, forKey: Keys.sentencesConsent)
         defaults.set(reminderEnabled, forKey: Keys.reminderEnabled)
@@ -166,8 +173,8 @@ enum LearningTaskState: String, Sendable {
 }
 
 enum LearningTaskRules {
-    /// A failed task is tried once more; the second failure is final.
-    static let maxAttempts = 2
+    /// One user confirmation authorizes one attempt.
+    static let maxAttempts = 1
 
     enum Gate: Equatable, Sendable {
         case run

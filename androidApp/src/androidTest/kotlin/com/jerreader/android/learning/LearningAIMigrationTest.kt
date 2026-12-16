@@ -33,9 +33,9 @@ class LearningAIMigrationTest {
     @Before fun setUp() { context.deleteDatabase(name) }
     @After fun tearDown() { context.deleteDatabase(name) }
 
-    private fun createVersion9() {
+    private fun createVersion9(version: Int = 9) {
         val schema = InstrumentationRegistry.getInstrumentation().context.assets
-            .open("com.jerreader.android.data.JerreaderDatabase/9.json").bufferedReader().use { JSONObject(it.readText()) }
+            .open("com.jerreader.android.data.JerreaderDatabase/$version.json").bufferedReader().use { JSONObject(it.readText()) }
             .getJSONObject("database")
         val db = context.openOrCreateDatabase(name, Context.MODE_PRIVATE, null)
         try {
@@ -61,16 +61,48 @@ class LearningAIMigrationTest {
                     "providerIdentifier, bookId, createdAtEpochMillis, updatedAtEpochMillis, practiceJson) " +
                     "VALUES ('fav-1', '原文', '译文', 'ja', 'zh-Hans', 'mock', 'book-1', 5, 6, '{\"p\":1}')"
             )
-            db.version = 9
+            db.version = version
         } finally {
             db.close()
         }
     }
 
+    @Test fun version12SnapshotCanBeRestoredAfterMigration() = runBlocking {
+        createVersion9(12)
+        val file = context.getDatabasePath(name)
+        val bytes = file.readBytes()
+        val snapshot = java.io.File(context.cacheDir, "immutable-" + java.util.UUID.randomUUID())
+        snapshot.writeBytes(bytes)
+        check(snapshot.setReadOnly())
+        try {
+            val database = Room.databaseBuilder(context, JerreaderDatabase::class.java, name)
+                .addMigrations(JerreaderDatabase.MIGRATION_12_13).allowMainThreadQueries().build()
+            try {
+                assertEquals(3, database.learningDao().word("ja|食べる")!!.lookupCount)
+                val dao = database.sessionDao()
+                dao.remember(com.jerreader.android.data.LearningReceipt("event", 3))
+                dao.remember(com.jerreader.android.data.LearningReceipt("event", 3))
+                assertEquals(3, dao.receipt("event")!!.applied)
+                assertEquals(13, database.openHelper.readableDatabase.version)
+            } finally { database.close() }
+            context.deleteDatabase(name)
+            snapshot.copyTo(file)
+            android.database.sqlite.SQLiteDatabase.openDatabase(file.path, null,
+                android.database.sqlite.SQLiteDatabase.OPEN_READONLY).use { old ->
+                assertEquals(12, old.version)
+                old.rawQuery("SELECT lookupCount FROM word_lookup_records", null).use { c ->
+                    assertTrue(c.moveToFirst())
+                    assertEquals(3, c.getInt(0))
+                }
+            }
+            org.junit.Assert.assertArrayEquals(bytes, snapshot.readBytes())
+        } finally { snapshot.delete() }
+    }
+
     @Test fun version9RowsSurviveAndTheNineNewTablesWork() = runBlocking {
         createVersion9()
         val database = Room.databaseBuilder(context, JerreaderDatabase::class.java, name)
-            .addMigrations(JerreaderDatabase.MIGRATION_9_10, JerreaderDatabase.MIGRATION_10_11, JerreaderDatabase.MIGRATION_11_12)
+            .addMigrations(JerreaderDatabase.MIGRATION_9_10, JerreaderDatabase.MIGRATION_10_11, JerreaderDatabase.MIGRATION_11_12, JerreaderDatabase.MIGRATION_12_13)
             .allowMainThreadQueries().build()
         try {
             // What was there before is still there.

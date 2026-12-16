@@ -458,7 +458,7 @@ private suspend fun restoreArchive(
             onRestored(result)
             onResult(
                 if (result.isEmpty && result.skippedExisting > 0) {
-                    "备份中的数据已存在，没有产生重复记录。" + result.comicStates.summary.orEmpty() + result.attachmentWarning
+                    "已合并备份，未新增书籍或学习条目。" + result.comicStates.summary.orEmpty() + result.attachmentWarning
                 } else {
                     buildString {
                         append("恢复完成：")
@@ -471,6 +471,8 @@ private suspend fun restoreArchive(
                                 result.words.takeIf { it > 0 }?.let { "$it 条生词/历史" },
                                 result.translationFavorites.takeIf { it > 0 }
                                     ?.let { "$it 条翻译收藏" },
+                                result.encounters.takeIf { it > 0 }?.let { "$it 条查词出处" },
+                                result.learningRows.takeIf { it > 0 }?.let { "$it 条学习记录" },
                                 "阅读与翻译偏好".takeIf { result.restoredSettings }
                             ).ifEmpty { listOf("没有新增内容") }.joinToString("、")
                         )

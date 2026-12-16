@@ -7,10 +7,11 @@ struct LearningHubView: View {
     @ObservedObject var translationSettings: TranslationSettingsStore
     @State private var section: LearningSection = .today
     @State private var translationDraft: TranslationToolDraft
-    /// 2.10.0 (R3): a tap on the review reminder lands on 今天 and pushes the review.
-    @State private var reminderReview = false
+    /// Open the current queue without pushing through a child navigation destination (e.g. settings).
+    @Binding private var reminderReview: Bool
 
-    init(translationSettings: TranslationSettingsStore) {
+    init(translationSettings: TranslationSettingsStore, reminderReview: Binding<Bool>) {
+        _reminderReview = reminderReview
         self.translationSettings = translationSettings
         _translationDraft = State(initialValue: TranslationToolDraft(settings: translationSettings))
 #if DEBUG
@@ -28,17 +29,24 @@ struct LearningHubView: View {
                 .background(JerreaderCanvasBackground())
                 .navigationTitle("学习")
                 .navigationBarTitleDisplayMode(.inline)
-                .navigationDestination(isPresented: $reminderReview) {
-                    ReviewSessionView(mode: .mixed, bookID: nil, bookTitle: nil, showsIntro: false)
-                }
+        }
+        .fullScreenCover(isPresented: $reminderReview) {
+            NavigationStack {
+                ReviewSessionView(mode: .mixed, bookID: nil, bookTitle: nil, showsIntro: false)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("返回") { reminderReview = false }
+                                .accessibilityIdentifier("reminder-review-back")
+                        }
+                    }
+            }
         }
         .tint(JerreaderTheme.accent)
         .environment(\.learningTranslationSettings, translationSettings)
         // Each time the page appears; the automation keeps to one run a day itself.
         .task { LearningServices.shared.automation?.onLearningPageOpened() }
-        .onReceive(NotificationCenter.default.publisher(for: .reviewReminderOpened)) { _ in
-            section = .today
-            reminderReview = true
+        .onChange(of: reminderReview, initial: true) { _, requested in
+            if requested { section = .today }
         }
     }
 
@@ -131,7 +139,7 @@ struct LearningHubView: View {
     private var sectionContent: some View {
         switch section {
         case .today:
-            LearningTodayView(openNotebook: { section = .notebook })
+            LearningTodayView(openNotebook: { section = .notebook }, openPractice: { section = .practice })
         case .notebook:
             VocabularyView(translationSettings: translationSettings)
         case .practice:
@@ -180,15 +188,17 @@ private struct LearningPracticeView: View {
 
     var body: some View {
         LearningPage {
-            Text("单独练一种；今天要复习的内容在“今天”里。")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            RecentPracticePanel()
             VStack(spacing: 0) {
                 NavigationLink { QuizSetupView() } label: {
-                    tool("一键出题", detail: "按来源、类型、级别和状态选范围，出一组题", icon: "questionmark.bubble", tint: JerreaderTheme.accent)
+                    tool("AI 出题", detail: "选择翻译缓存或收藏，联网可能产生费用", icon: "questionmark.bubble", tint: JerreaderTheme.accent)
                 }
                 .accessibilityIdentifier("practice-quiz")
+                toolDivider
+                NavigationLink { QuizHistoryView() } label: {
+                    tool("练习记录", detail: "继续答题、查看答卷和讲解", icon: "clock.arrow.circlepath", tint: JerreaderTheme.accent)
+                }
+                .accessibilityIdentifier("practice-history")
                 toolDivider
                 NavigationLink { ReviewSessionView(mode: .words, showsIntro: true) } label: {
                     tool("词语复习", detail: "到期 \(counts.dueWords) · 新 \(counts.newWords)，范围可选全部或某本书",

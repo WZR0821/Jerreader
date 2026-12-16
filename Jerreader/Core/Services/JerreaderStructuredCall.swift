@@ -278,11 +278,13 @@ public enum JerreaderStructuredCall {
     public static func run<V: JerreaderStructuredValidator>(
         format: JerreaderAPIFormat, model: String, system: String, user: String, validator: V,
         maxOutputTokens: Int? = nil, temperature: Double? = nil, extraFields: [String: JerreaderJSONValue] = [:],
+        allowFormatRetry: Bool = true,
         send: (JerreaderStructuredRequest) async throws -> JerreaderHTTPResult
     ) async -> JerreaderStructuredResult<V.Item> {
         var firstReason: JerreaderStructuredFailure?
         var lastFailure: JerreaderStructuredFailure = .notJSON
-        for attempt in 0..<2 {
+        let attempts = allowFormatRetry ? 2 : 1
+        for attempt in 0..<attempts {
             let u = attempt == 0 ? user : retryUserMessage(user: user, reason: firstReason!, hint: validator.badStructureHint)
             let req = JerreaderStructuredRequestBuilder.request(format: format, model: model, system: system, user: u,
                                                                  maxOutputTokens: maxOutputTokens, temperature: temperature,
@@ -302,9 +304,9 @@ public enum JerreaderStructuredCall {
                                                  retryReason: firstReason, degradedReason: nil)
             }
             lastFailure = failure!
-            if attempt == 0 { firstReason = failure }
+            if attempt == 0 && allowFormatRetry { firstReason = failure }
         }
-        return JerreaderStructuredResult(outcome: .degraded, requestCount: 2, items: nil, dropped: [],
+        return JerreaderStructuredResult(outcome: .degraded, requestCount: attempts, items: nil, dropped: [],
                                          retryReason: firstReason, degradedReason: lastFailure)
     }
 

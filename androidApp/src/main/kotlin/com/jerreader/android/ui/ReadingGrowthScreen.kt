@@ -80,12 +80,24 @@ fun ReadingGrowthScreen(graph: AppGraph) {
     val zone = ZoneId.systemDefault()
     val start = LocalDate.now(zone).with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).minusWeeks(weeksAgo.toLong())
     val activities = remember(books, selected) { books.filter { selected == null || it.id == selected }.map { it.activityJson } }
-    val reviews = remember(words) { words.map { it.reviewJson } }
+    val favorites by remember(graph) { graph.learningRecords.observeTranslationFavorites() }.collectAsStateWithLifecycle(emptyList())
+    val answers by remember(graph, preferences.growthEnabled) {
+        if (preferences.growthEnabled) graph.database.sessionDao().answers(com.jerreader.android.learning.DemoLearningSeed.DEMO_SCOPE_JSON)
+        else kotlinx.coroutines.flow.flowOf(emptyList())
+    }.collectAsStateWithLifecycle(emptyList())
+    val retired by remember(graph) { graph.database.sessionDao().suspendedReviews() }.collectAsStateWithLifecycle(emptyList())
+    val reviews = remember(words, favorites, retired) {
+        words.filterNot { it.lookupKey.startsWith("demo|") }.map { it.reviewJson } +
+            favorites.filterNot { it.favoriteKey.startsWith("demo|") }.map { it.reviewJson } + retired.map { it.value }
+    }
     val request = GrowthRequest(activities, reviews, start, selected, zone, preferences.growthEnabled)
-    val prepared by produceState<Pair<GrowthRequest, ReadingGrowthSnapshot>?>(null, request) {
+    val prepared by produceState<Pair<GrowthRequest, ReadingGrowthSnapshot>?>(null, request, answers) {
         if (request.enabled) value = request to withContext(Dispatchers.Default) {
             ReadingGrowthSnapshot.create(request.activities, request.reviews, request.start, request.book, request.zone,
-                checkpoint = { ensureActive() })
+                attempts = answers.filter { it.status == "answered" }.distinctBy { it.answer.questionId }.map {
+                    ReadingGrowthSnapshot.Attempt(it.answer.answeredAtEpochMillis,
+                        it.answer.correct.takeUnless { _ -> it.type == "recall" }, it.bookId)
+                }, checkpoint = { ensureActive() })
         }
     }
     val report = prepared?.takeIf { it.first == request }?.second
@@ -207,9 +219,9 @@ private fun GrowthReport(report: ReadingGrowthSnapshot, modifier: Modifier = Mod
         )
     )
     val accuracy = GrowthFigure(
-        "复习正确率",
+        "自评认识率",
         if (report.answerCount == 0) "本周未评分" else
-            "${report.knownAnswers * factor * 100 / report.answerCount}%（${report.answerCount} 次）",
+            "${report.knownAnswers * factor * 100 / report.answerCount}%（${report.knownAnswers}/${report.answerCount}）",
         JerreaderIcon.CHECK_CIRCLE,
         palette.jade
     )
@@ -223,8 +235,13 @@ private fun GrowthReport(report: ReadingGrowthSnapshot, modifier: Modifier = Mod
             }
         }
         GrowthTile(accuracy, Modifier.fillMaxWidth())
+        GrowthTile(GrowthFigure("客观题正确率",
+            if (report.objectiveCount == 0) "本周未答题"
+            else "${report.correctCount * factor * 100 / report.objectiveCount}%（${report.correctCount}/${report.objectiveCount}）",
+            JerreaderIcon.CHECK_CIRCLE, palette.accent), Modifier.fillMaxWidth())
+        Text("本周重学 ${report.repetitions} 次 · 连续学习 ${report.learningStreak} 天", style = JerreaderLearningType.body)
         Text(
-            "查询包含书内发起的翻译、查词及重试；复习正确率＝选择‘认识’的次数／全部评分。没有评分时不显示 0%。",
+            "自评按每张卡当天首次正式评级计算。客观题只统计已作答的有效题目。",
             style = JerreaderLearningType.caption,
             color = MaterialTheme.colorScheme.plainSecondary
         )

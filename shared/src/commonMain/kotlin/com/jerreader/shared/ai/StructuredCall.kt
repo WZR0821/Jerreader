@@ -167,6 +167,7 @@ object StructuredCall {
         transport: StructuredTransport,
         request: StructuredRequest,
         validator: StructuredValidator<T>,
+        allowFormatRetry: Boolean = true,
     ): StructuredResult<T> {
         var current = request
         var firstReason: RetryReason? = null
@@ -183,7 +184,7 @@ object StructuredCall {
                 return StructuredResult(StructuredOutcome.Parsed, count, outcome.items, outcome.dropped, firstReason, null, retryMessage)
             }
             val reason = (outcome as ValidationResult.Invalid).reason
-            if (attempt == 1) return degraded(count, firstReason, reason.toDegraded(), retryMessage)
+            if (!allowFormatRetry || attempt == 1) return degraded(count, firstReason, reason.toDegraded(), retryMessage)
             firstReason = reason
             retryMessage = retryUserMessage(request.user, reason, validator.badStructureHint)
             current = request.copy(user = retryMessage)

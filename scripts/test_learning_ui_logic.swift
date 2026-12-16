@@ -71,10 +71,10 @@ struct LearningUIHostTests {
 
         // 今天 cards.
         expect(LearningTodayCards.quizCard(hasReadySet: true, aiConfigured: false, acceptedCount: 0, pageHasContent: true) == .start, "card: ready set")
-        expect(LearningTodayCards.quizCard(hasReadySet: false, aiConfigured: false, acceptedCount: 9, pageHasContent: true) == .configure, "card: configure")
+        expect(LearningTodayCards.quizCard(hasReadySet: false, aiConfigured: false, acceptedCount: 9, pageHasContent: true) == .make, "card: configure after preview")
         expect(LearningTodayCards.quizCard(hasReadySet: false, aiConfigured: true, acceptedCount: 3, pageHasContent: true) == .make, "card: make")
-        expect(LearningTodayCards.quizCard(hasReadySet: false, aiConfigured: true, acceptedCount: 2, pageHasContent: true) == .none, "card: too little")
-        expect(LearningTodayCards.quizCard(hasReadySet: false, aiConfigured: false, acceptedCount: 0, pageHasContent: false) == .none, "card: empty page shows none")
+        expect(LearningTodayCards.quizCard(hasReadySet: false, aiConfigured: true, acceptedCount: 2, pageHasContent: true) == .make, "card: no accepted minimum")
+        expect(LearningTodayCards.quizCard(hasReadySet: false, aiConfigured: false, acceptedCount: 0, pageHasContent: false) == .make, "card: cache remains accessible")
         expect(!LearningTodayCards.showsSuggestions(suggestedCount: 0) && LearningTodayCards.showsSuggestions(suggestedCount: 1), "card: suggestions")
         expect(LearningTodayCards.suggestionSummary(words: 5, grammar: 2) == "找到 5 个词、2 个语法点", "summary: both")
         expect(LearningTodayCards.suggestionSummary(words: 0, grammar: 2) == "找到 2 个语法点", "summary: grammar")

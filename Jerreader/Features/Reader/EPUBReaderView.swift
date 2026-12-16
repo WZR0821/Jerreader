@@ -54,6 +54,7 @@ struct EPUBReaderScreen: View {
         modelContext: ModelContext,
         translationSettings: TranslationSettingsStore,
         initialLocatorJSON: String? = nil,
+        initialComicPage: Int? = nil,
         flashRegion: LearningRegion? = nil
     ) {
         _model = State(
@@ -62,6 +63,7 @@ struct EPUBReaderScreen: View {
                 modelContext: modelContext,
                 translationSettings: translationSettings,
                 initialLocatorJSON: initialLocatorJSON,
+                initialComicPage: initialComicPage,
                 flashRegion: flashRegion
             )
         )
@@ -2829,9 +2831,6 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
             .padding(.horizontal, 16)
             .padding(.top, 2)
             .padding(.bottom, 8)
-        if !isStreaming, !isAlreadyChinese, let input = model.practiceSentence {
-            PracticeButton(input: input, fromReader: true).padding(.horizontal, 16)
-        }
     }
 
     private func translatedText(_ text: String, isStreaming: Bool) -> some View {

@@ -1,5 +1,11 @@
 package com.jerreader.shared.parity
 
+import com.jerreader.shared.ai.JsonValue
+import com.jerreader.shared.ai.QuizMaterial
+import com.jerreader.shared.ai.QuizTypes
+import com.jerreader.shared.ai.QuizValidator
+import com.jerreader.shared.ai.StrictJson
+import com.jerreader.shared.ai.ValidationResult
 import com.jerreader.shared.domain.LanguageCode
 import com.jerreader.shared.learning.AdaptiveReadingAssistPolicy
 import com.jerreader.shared.learning.ChapterClosurePolicy
@@ -54,6 +60,69 @@ import org.json.JSONObject
  * does not make fails one of the two.
  */
 class ParityFixturesTest {
+    @Test fun learningSession() {
+        val rules = com.jerreader.shared.learning.LearningSessionRules
+        val root = fixture("learning_session.json")
+        root.getJSONArray("automatic").objects().forEach { row ->
+            for (quiz in listOf(false, true)) {
+                assertEquals(row.getBoolean(if (quiz) "quiz" else "explain"), rules.allowsAutomatic(
+                    row.getBoolean("consent"), row.getBoolean("history"), row.getBoolean("paused"),
+                    row.getBoolean("quiet"), row.getBoolean("autoQuiz"), quiz))
+            }
+        }
+        root.getJSONArray("reimport").objects().forEach { row ->
+            assertEquals(row.getBoolean("reconnect"), rules.reconnect(row.getString("old"), row.getString("target"),
+                row.getBoolean("live"), row.getBoolean("fingerprintMatch")))
+        }
+        root.getJSONArray("sentenceChoices").objects().forEach { row ->
+            val m = QuizMaterial(0, QuizTypes.WORD_MEANING, "s", "k", "行く。", null, null, "行く。", null, row.getString("correct"))
+            val options = row.getJSONArray("others")
+            val json = StrictJson.parse("""{"x":[{"i":0,"d":$options}]}""") as JsonValue.Obj
+            val result = QuizValidator(listOf(m)).validate(json)
+            assertEquals(row.getBoolean("valid"), result is ValidationResult.Valid)
+        }
+        root.getJSONArray("wordFace").objects().forEach { c ->
+            assertEquals(c.getBoolean("showReading"), rules.faceReading(c.getString("surface"), c.nullableString("lemma"),
+                c.nullableString("reading")) != null)
+            assertEquals(c.getBoolean("showTranslation"), rules.sentenceTranslation(c.nullableString("translation"),
+                c.getJSONArray("meanings").strings()) != null)
+        }
+        root.getJSONArray("reset").objects().forEach { c ->
+            var state = com.jerreader.shared.learning.WordReviewState(paused = c.getBoolean("paused"),
+                mark = c.getString("mark").ifEmpty { null })
+            repeat(c.getInt("answers")) { state = state.grade(com.jerreader.shared.learning.ReviewGrade.KNOWN, 1) }
+            val fresh = state.resetSchedule().resetSchedule()
+            assertEquals(true, fresh.answers.isEmpty() && fresh.lastScheduledAt == null)
+            assertEquals(state.paused, fresh.paused)
+            assertEquals(state.mark, fresh.mark)
+            assertEquals(c.getInt("answers"), fresh.history.size)
+        }
+        root.getJSONArray("ratings").objects().forEach { c ->
+            val days = c.getJSONArray("days")
+            val ids = rules.firstRatings((0 until days.length()).map { days.getString(it) })
+            val expected = c.getJSONArray("first")
+            assertEquals((0 until expected.length()).map { expected.getInt(it) }, ids)
+            assertEquals(c.getInt("repeat"), days.length() - ids.size)
+        }
+        root.getJSONArray("scope").objects().forEach { c ->
+            fun book(key: String) = if (c.isNull(key)) null else c.getString(key)
+            assertEquals(c.getBoolean("allow"), rules.admits(book("book"), book("origin"), c.getBoolean("batch")))
+        }
+        root.getJSONArray("restore").objects().forEach { c ->
+            assertEquals(c.getInt("expected"), rules.restored(c.getInt("local"), c.getInt("incoming"),
+                c.getInt("already"), c.getBoolean("independent")))
+        }
+        root.getJSONArray("today").objects().forEach { c ->
+            assertEquals(c.getInt("total"), rules.total(c.getInt("reviewed"), c.getInt("due"), c.getInt("new"), c.getInt("relearning")))
+        }
+        root.getJSONArray("events").objects().forEach { c ->
+            fun values(key: String) = c.getJSONArray(key).let { a -> (0 until a.length()).map { a.getString(it) } }
+            val expected = c.getJSONArray("accepted")
+            assertEquals((0 until expected.length()).map { expected.getInt(it) },
+                com.jerreader.shared.learning.ReaderPracticeRules.acceptedIndices(values("valid").toSet(), values("seen")))
+        }
+    }
+
     @Test fun readerPractice() {
         val rules = com.jerreader.shared.learning.ReaderPracticeRules
         val root = fixture("reader_practice.json")
@@ -67,6 +136,11 @@ class ParityFixturesTest {
                 (0 until a.length()).map { a.getString(it) })
             assertEquals(c.getJSONArray("expected").getInt(0), indices.count { c.getJSONArray("correct").getBoolean(it) })
             assertEquals(c.getJSONArray("expected").getInt(1), ids.length())
+        }
+        root.getJSONArray("orders").objects().forEach { c ->
+            val text = c.getString("text")
+            assertEquals(c.getBoolean("eligible"), rules.canOrder(text))
+            assertEquals(c.getBoolean("valid"), rules.order(text, c.getString("result")) != null)
         }
         root.getJSONArray("parts").objects().forEach { c ->
             val a = c.getJSONArray("pieces")

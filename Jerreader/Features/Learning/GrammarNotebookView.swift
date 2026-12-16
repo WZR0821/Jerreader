@@ -3,14 +3,15 @@ import SwiftUI
 
 struct GrammarNotebookView: View {
     @Environment(\.modelContext) private var context
-    @ObservedObject var translationSettings: TranslationSettingsStore
     /// Inside 词句本's 语法 page (2.7.0): the hub keeps its own title.
     var embedded = false
     @Query(sort: \GrammarNoteRecord.updatedAt, order: .reverse) private var notes: [GrammarNoteRecord]
     @Query private var books: [BookRecord]
+    @Query(filter: #Predicate<LearningItemRecord> { $0.kind == "grammar" && $0.status == "accepted" },
+           sort: \LearningItemRecord.canonical) private var points: [LearningItemRecord]
     @State private var search = ""
     @State private var editor: GrammarNoteDraft?
-    @State private var reading: GrammarNoteDraft?
+    @State private var reading: LearningReaderRequest?
     @State private var error: String?
     @State private var pendingDeletion: GrammarNoteRecord?
     /// Open only just after the page appears; see `LearningStagger`.
@@ -23,15 +24,20 @@ struct GrammarNotebookView: View {
 
     var body: some View {
         let visibleNotes = filteredNotes
+        let visiblePoints = points.filter { item in
+            search.isEmpty || [item.canonical, item.meaning, item.level ?? "", item.language]
+                .contains { $0.localizedCaseInsensitiveContains(search) }
+                || LearningItemActions(context: context).sentences(of: item).contains { $0.sourceText.localizedCaseInsensitiveContains(search) }
+        }
         let bookIDs = Set(books.map(\.id))
         LearningPage {
             LearningHint(text: "在解析结果中保存已有解释，可在这里编辑标题、语言、解释和标签。")
-            GrammarPointLibrarySection()
             LearningTextField(title: "搜索标题、原句、解释或标签", text: $search, systemImage: "magnifyingglass")
                 .accessibilityIdentifier("grammar-search")
+            GrammarPointLibrarySection(points: visiblePoints)
             if let error { Text(error).font(.subheadline).foregroundStyle(JerreaderTheme.vermilion) }
             ForEach(visibleNotes) { note in
-                let canOpenBook = note.locatorJSON != nil && note.bookID.map { bookIDs.contains($0) } == true
+                let canOpenBook = LearningSourceAccess.canOpen(bookID: note.bookID, locatorJSON: note.locatorJSON, shelfIDs: bookIDs)
                 LearningCard {
                     HStack(alignment: .firstTextBaseline, spacing: JerreaderSpacing.xs) {
                         JerreaderSymbol(name: "note.text", size: 15)
@@ -58,8 +64,10 @@ struct GrammarNotebookView: View {
                     }
                     LearningActions {
                         Button("编辑") { editor = note.draft }
-                        if canOpenBook {
-                            Button("回到原书原句") { reading = note.draft }
+                        if canOpenBook, let bookID = note.bookID {
+                            Button("回到原书原句") {
+                                reading = LearningReaderRequest(bookID: bookID, locatorJSON: note.locatorJSON)
+                            }
                         }
                         Button("删除", role: .destructive) { pendingDeletion = note }
                     }
@@ -67,11 +75,11 @@ struct GrammarNotebookView: View {
                 }
                 .learningStagger(order: LearningStagger.order(of: note, in: visibleNotes), active: staggerActive)
             }
-            if visibleNotes.isEmpty {
+            if visibleNotes.isEmpty && visiblePoints.isEmpty {
                 LearningCard {
                     HStack(spacing: JerreaderSpacing.sm) {
                         JerreaderIconTile(systemImage: notes.isEmpty ? "note.text" : "magnifyingglass")
-                        Text(notes.isEmpty ? "还没有语法收藏。" : "没有找到匹配的语法收藏。")
+                        Text(search.isEmpty ? "还没有语法点或收藏。" : "没有找到匹配的语法。")
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -98,12 +106,7 @@ struct GrammarNotebookView: View {
             !old && new ? SensoryFeedback.warning : nil
         }
         .sheet(item: $editor) { draft in GrammarNoteEditor(draft: draft) }
-        .fullScreenCover(item: $reading) { draft in
-            if let book = books.first(where: { $0.id == draft.bookID }) {
-                EPUBReaderScreen(book: book, modelContext: context, translationSettings: translationSettings,
-                    initialLocatorJSON: draft.locatorJSON)
-            }
-        }
+        .learningReaderCover($reading)
     }
 }
 

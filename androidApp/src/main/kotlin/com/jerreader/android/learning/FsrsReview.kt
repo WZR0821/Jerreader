@@ -57,7 +57,7 @@ class FsrsReviewService(
     suspend fun grade(itemKind: String, itemKey: String, legacy: WordReviewState, grade: ReviewGrade, now: Long, bookId: String?): WordReviewState {
         val ladder = legacy.grade(grade, now, bookId)
         // A record that was reset (no answers) starts again; otherwise the stored FSRS state, else the old record converted, else a new card.
-        val stored = if (legacy.answers.isEmpty()) null else dao.fsrsState(FsrsRows.key(itemKind, itemKey))
+        val stored = if (legacy.answers.isEmpty() && legacy.lastScheduledAt == null) null else dao.fsrsState(FsrsRows.key(itemKind, itemKey))
         val converted = if (stored == null) FsrsRows.legacyCard(legacy) else null
         val card = stored?.let(FsrsRows::card) ?: converted ?: Fsrs.newCard(now)
         val next = scheduler.review(
@@ -69,7 +69,7 @@ class FsrsReviewService(
         val lapses = (stored?.lapses ?: FsrsRows.unknownCount(legacy)) + if (grade == ReviewGrade.UNKNOWN) 1 else 0
         val migrated = stored?.migratedFromLegacy ?: (converted != null)
         dao.upsertFsrsState(FsrsRows.row(itemKind, itemKey, next, reps, lapses, migrated, clock()))
-        return ladder.copy(dueAt = next.dueMs, answers = ladder.answers.dropLast(1) + ladder.answers.last().copy(reviewGrade = grade.name))
+        return ladder.copy(dueAt = next.dueMs, answers = ladder.answers.dropLast(1) + ladder.answers.last().copy(reviewGrade = grade.name, eventId = java.util.UUID.randomUUID().toString()))
     }
 }
 

@@ -19,7 +19,7 @@ struct LearningSuggestionsView: View {
             } else {
                 Section {
                     HStack(spacing: JerreaderSpacing.sm) {
-                        Button("全部加入") { actions.acceptAll(items) }
+                        Button(items.allSatisfy { $0.kind == "word" } ? "收藏全部词" : items.allSatisfy { $0.kind == "grammar" } ? "全部存入语法库" : "收藏词并存入语法库") { actions.acceptAll(items) }
                             .buttonStyle(LearningActionStyle(kind: .filled))
                             .accessibilityIdentifier("suggestions-accept-all")
                         Button("全部忽略") { actions.dismissAll(items) }
@@ -28,7 +28,7 @@ struct LearningSuggestionsView: View {
                     }
                     .listRowBackground(Color.clear)
                 } footer: {
-                    Text("右滑加入，左滑忽略。忽略的不会再提。")
+                    Text("右滑收藏词或存入语法库，左滑忽略。")
                 }
                 Section {
                     ForEach(items) { item in row(item) }
@@ -69,7 +69,7 @@ struct LearningSuggestionsView: View {
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("suggestion-\(item.canonical)")
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
-            Button("加入") { if !actions.accept(item) { failed = "没能加入「\(item.canonical)」，稍后再试。" } }.tint(JerreaderTheme.jade)
+            Button(item.kind == "word" ? "收藏这个词" : "存入语法库") { if !actions.accept(item) { failed = "没能加入「\(item.canonical)」，稍后再试。" } }.tint(JerreaderTheme.jade)
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
             Button("忽略") { actions.dismiss(item) }.tint(.gray)
@@ -81,9 +81,10 @@ struct LearningSuggestionsView: View {
 /// meaning and an example sentence; shown above the hand-written notes of 语法. 这些我都认识 sets them aside.
 struct GrammarPointLibrarySection: View {
     @Environment(\.modelContext) private var modelContext
-    @Query(filter: #Predicate<LearningItemRecord> { $0.kind == "grammar" && $0.status == "accepted" }, sort: \LearningItemRecord.canonical)
-    private var points: [LearningItemRecord]
+    let points: [LearningItemRecord]
     @State private var confirmKnown = false
+    @State private var saveFailed = false
+    @Query private var favorites: [TranslationFavoriteRecord]
 
     var body: some View {
         if !points.isEmpty {
@@ -94,6 +95,7 @@ struct GrammarPointLibrarySection: View {
                     Button("这些我都认识") { confirmKnown = true }
                         .font(.footnote).accessibilityIdentifier("grammar-all-known")
                 }
+                if saveFailed { Text("未能保存收藏，请重试。").foregroundStyle(.secondary) }
                 ForEach(points) { point in
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 6) {
@@ -105,15 +107,37 @@ struct GrammarPointLibrarySection: View {
                         if !point.meaning.isEmpty { Text(point.meaning).font(.footnote).foregroundStyle(.secondary) }
                         if let sentence = LearningItemActions(context: modelContext).sentences(of: point).first {
                             Text(sentence.sourceText).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                            if sentence.providerIdentifier != "demo", !point.itemKey.hasPrefix("demo|"), !sentence.translatedText.isEmpty,
+                               let source = LanguageCode(rawValue: sentence.sourceLanguage),
+                               let target = LanguageCode(rawValue: sentence.targetLanguage) {
+                                let saved = favorites.contains {
+                                    $0.bookID == (sentence.bookID ?? TranslateToolView.standaloneBookID) &&
+                                    $0.sourceText == sentence.sourceText && $0.sourceLanguageRawValue == sentence.sourceLanguage &&
+                                    (sentence.sourceText.trimmingCharacters(in: .whitespacesAndNewlines).count > 8 || $0.pageIndex == sentence.pageIndex)
+                                }
+                                Button(saved ? "例句已收藏" : "收藏例句并复习") {
+                                    let result = TranslationResult(sourceText: sentence.sourceText, translatedText: sentence.translatedText,
+                                        sourceLanguage: source, targetLanguage: target, providerIdentifier: sentence.providerIdentifier,
+                                        providerVersion: "", isFromCache: true)
+                                    do {
+                                        _ = try TranslationFavoriteStore(modelContext: modelContext).setFavorite(true,
+                                            bookID: sentence.bookID ?? TranslateToolView.standaloneBookID,
+                                            bookTitle: sentence.bookTitle ?? "翻译工具", locatorJSON: sentence.locatorJSON, result: result,
+                                            comic: sentence.pageIndex.map { .init(pageIndex: $0, regionJSON: sentence.regionJSON) })
+                                        saveFailed = false
+                                        LearningChange.post()
+                                    } catch { saveFailed = true }
+                                }.disabled(saved).buttonStyle(LearningActionStyle(kind: .tinted))
+                            }
                         }
                     }
-                    .accessibilityElement(children: .combine)
+                    .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("grammar-point-\(point.canonical)")
                 }
             }
             .confirmationDialog("把这些语法点都标为已认识？", isPresented: $confirmKnown, titleVisibility: .visible) {
                 Button("都认识，移出语法点库") { LearningItemActions(context: modelContext).markKnown(points) }
-            } message: { Text("它们不会再出现在语法点库和出题里。") }
+            } message: { Text("这些语法点将移出语法点库，已收藏的例句和复习进度会保留。") }
         }
     }
 }

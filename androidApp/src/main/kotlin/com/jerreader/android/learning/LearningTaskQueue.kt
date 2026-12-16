@@ -17,7 +17,7 @@ import kotlinx.coroutines.sync.withLock
 import java.util.UUID
 
 /** What a task's handler says when it ends. [error] is a category and a status code, never content. */
-data class LearningTaskOutcome(val success: Boolean, val error: String? = null, val retry: Boolean = true) {
+data class LearningTaskOutcome(val success: Boolean, val error: String? = null, val retry: Boolean = false) {
     companion object {
         val Success = LearningTaskOutcome(true)
         fun failed(error: String) = LearningTaskOutcome(false, error)
@@ -112,27 +112,31 @@ class LearningTaskQueue(
      */
     suspend fun enqueue(kindId: String, dedupeKey: String, payload: String = "{}", trigger: AITrigger = AITrigger.Manual): AITask {
         val now = clock()
+        val permissions = settings as? LearningAISettingsStore
+        val content = if (trigger == AITrigger.Automatic && permissions != null)
+            org.json.JSONObject(payload).put("permissionRevision", permissions.permissionRevision).toString() else payload
         store.findByDedupeKey(dedupeKey)?.let { existing ->
+            if (trigger == AITrigger.Automatic && existing.trigger == trigger && kindId != com.jerreader.shared.ai.AITaskKind.Grading.id) return existing
             if (existing.status == AITaskStatus.Queued || existing.status == AITaskStatus.Running) return existing
             val again = existing.copy(
-                kindId = kindId, trigger = trigger, payload = payload, status = AITaskStatus.Queued, attempts = 0,
+                kindId = kindId, trigger = trigger, payload = content, status = AITaskStatus.Queued, attempts = 0,
                 updatedAtMs = now, startedAtMs = null, finishedAtMs = null, lastError = null
             )
             store.save(again)
             return again
         }
         val task = AITask(
-            id = newId(), kindId = kindId, dedupeKey = dedupeKey, trigger = trigger, payload = payload,
+            id = newId(), kindId = kindId, dedupeKey = dedupeKey, trigger = trigger, payload = content,
             status = AITaskStatus.Queued, attempts = 0, createdAtMs = now, updatedAtMs = now, lastError = null
         )
         store.insert(task)
         return task
     }
 
-    /** At start-up: a task a killed process left running goes back to the queue. */
+    /** At start-up: an interrupted request has an unknown result and cannot be replayed. */
     suspend fun recoverInterrupted() {
         val now = clock()
-        store.all().filter { it.status == AITaskStatus.Running }.forEach { store.save(AITaskQueuePolicy.recovered(it, now)) }
+        store.all().filter { it.status == AITaskStatus.Running || (it.status == AITaskStatus.Queued && it.attempts > 0) }.forEach { store.save(AITaskQueuePolicy.recovered(it, now)) }
     }
 
     suspend fun cancel(id: String) {
@@ -156,12 +160,26 @@ class LearningTaskQueue(
         val tasks = store.all()
         val conditions = conditions()
         val next = AITaskQueuePolicy.next(tasks.filter { handlers.containsKey(it.kindId) }, conditions) ?: return@withLock false
+        if (next.trigger == AITrigger.Automatic && settings is LearningAISettingsStore &&
+            (org.json.JSONObject(next.payload).optLong("permissionRevision", -1L) != settings.permissionRevision ||
+                !settings.allowsAutomatic(next.kindId == "quiz_prepare"))) {
+            store.save(AITaskQueuePolicy.cancelled(next, clock()))
+            return@withLock true
+        }
         val started = AITaskQueuePolicy.started(next, clock())
         store.save(started)
         val outcome = try {
-            handlers.getValue(next.kindId)(started)
+            if (next.trigger == AITrigger.Automatic && settings is LearningAISettingsStore) {
+                val rev = org.json.JSONObject(next.payload).getLong("permissionRevision")
+                val permission = LearningPermission(rev)
+                kotlinx.coroutines.withContext(permission) {
+                    handlers.getValue(next.kindId)(started).also { result ->
+                        if (result.success) permission.committed.forEach { release -> release() }
+                    }
+                }
+            } else handlers.getValue(next.kindId)(started)
         } catch (error: CancellationException) {
-            // Interrupted from outside: back to the queue with the attempt counted, as a killed process would leave it.
+            // A request may already have reached the provider.
             store.save(AITaskQueuePolicy.recovered(started, clock()))
             throw error
         } catch (error: Exception) {
@@ -170,15 +188,14 @@ class LearningTaskQueue(
         // A task the reader cancelled while it ran stays cancelled.
         val current = store.find(started.id) ?: return@withLock true
         if (current.status == AITaskStatus.Running) {
-            val spent = if (outcome.success || outcome.retry) current else current.copy(attempts = maxOf(current.attempts, AITaskQueuePolicy.MAX_ATTEMPTS))
-            store.save(AITaskQueuePolicy.finished(spent, outcome.success, outcome.error, clock()))
+            store.save(AITaskQueuePolicy.finished(current, outcome.success, outcome.error, clock()))
         }
         true
     }
 
     /** Runs until nothing may start. */
     suspend fun drain() {
-        while (runNext()) Unit
+        while (runNext()) { /* one task at a time */ }
     }
 
     private suspend fun conditions(): AIQueueConditions {
@@ -193,4 +210,9 @@ class LearningTaskQueue(
             dailyDecisionForAutomatic = AIDailyLimitPolicy.decide(limit, used, AITrigger.Automatic)
         )
     }
+}
+
+internal class LearningPermission(val revision: Long) : kotlin.coroutines.AbstractCoroutineContextElement(Key) {
+    val committed = mutableListOf<suspend () -> Unit>()
+    companion object Key : kotlin.coroutines.CoroutineContext.Key<LearningPermission>
 }

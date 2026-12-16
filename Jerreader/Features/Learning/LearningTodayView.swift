@@ -6,6 +6,7 @@ import SwiftUI
 struct LearningTodayView: View {
     /// 词句本 › (the hub switches its page).
     var openNotebook: () -> Void
+    var openPractice: () -> Void
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.learningOpenLibrary) private var openLibrary
@@ -17,12 +18,19 @@ struct LearningTodayView: View {
     // 2.10.0 (R3): the two cards that only appear with something in them, and the demo.
     @State private var suggestedWords = 0
     @State private var suggestedGrammar = 0
-    @State private var acceptedCount = 0
-    @State private var hasReadySet = false
+    @State private var showOrganize = false
+    @State private var cutoff = Date()
+    @State private var batchCount = 0
+    @State private var organizeTask: LearningTaskRecord?
+    @State private var currentSet: QuizSetRecord?
+    @State private var quizProgress = ""
+    @State private var sourceDetail = "用翻译缓存或收藏出题"
+    @State private var hasMaterial = false
     @State private var aiConfigured = false
     @State private var demoOffered = false
     @State private var demoPresent = false
     @State private var demoWriteFailed = false
+    @State private var confirmDemoClear = false
     @State private var showAISetup = false
 
     var body: some View {
@@ -30,25 +38,27 @@ struct LearningTodayView: View {
         // elements stay on one screen of a 932 pt phone.
         ScrollView {
             VStack(alignment: .leading, spacing: 7) {
-                RecentPracticePanel()
-                if loaded, overview.isEmpty {
-                    guideCard
-                    demoCard
-                    suggestionsCard
-                    quizCard
-                } else {
-                    reviewCard
-                    suggestionsCard
-                    quizCard
-                    demoCard
+                if let set = currentSet, set.status == "doing" { resumeCard(set) }
+                if loaded && !overview.isEmpty { reviewCard }
+                if let set = currentSet, set.status == "ready" { resumeCard(set) }
+                if loaded && overview.isEmpty && !hasMaterial && currentSet == nil { guideCard }
+                if hasMaterial || !overview.isEmpty || currentSet != nil {
+                    quizRow("AI 出题", detail: sourceDetail, action: "出题", id: "today-quiz-make") { QuizSetupView() }
+                }
+                if overview.isEmpty { demoCard }
+                suggestionsCard
+                if !overview.isEmpty {
+                    if demoPresent { demoCard }
                     readingSection
                     recentSection
                     notebookRow
                 }
+                if batchCount > 0 || organizeTask != nil { organizeRow }
+                shortcuts
             }
             .padding(.horizontal, JerreaderTheme.pagePadding)
             .padding(.top, 8)
-            .padding(.bottom, 12)
+            .padding(.bottom, 8)
             .frame(maxWidth: 720)
             .frame(maxWidth: .infinity)
         }
@@ -59,6 +69,14 @@ struct LearningTodayView: View {
 #endif
         .accessibilityIdentifier("learning-today")
         .learningReaderCover($reader)
+        .alert("清除演示数据？", isPresented: $confirmDemoClear) {
+            Button("确认清除", role: .destructive) {
+                do { try DemoLearningSeed(context: modelContext).clear() }
+                catch { demoWriteFailed = true }
+                refresh()
+            }
+            Button("取消", role: .cancel) {}
+        } message: { Text("演示题组、建议、收藏和复习进度将移除。真实收藏与笔记保留。") }
         .alert("演示数据未能保存", isPresented: $demoWriteFailed) {
             Button("好", role: .cancel) {}
         } message: {
@@ -67,7 +85,13 @@ struct LearningTodayView: View {
         .sheet(isPresented: $showAISetup) {
             NavigationStack { if let translationSettings { AIModelsView(store: translationSettings) } }
         }
-        .task { refresh() }
+        .task {
+            while !Task.isCancelled {
+                refresh()
+                do { try await Task.sleep(for: .seconds(30)) } catch { return }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in refresh() }
         .onAppear { refresh() }
         .onReceive(NotificationCenter.default.publisher(for: .learningDataChanged)) { _ in refresh() }
         .onChange(of: reader == nil) { _, closed in if closed { refresh() } }
@@ -90,7 +114,35 @@ struct LearningTodayView: View {
         refreshLearningCards()
     }
 
+    private var organizeRow: some View {
+        HStack {
+            Text(organizeTask?.state == "failed" ? "整理失败，已保留原句。" :
+                 organizeTask?.state == "succeeded" ? "整理完成" : "从已译句中提取词和语法点")
+                .font(.subheadline).foregroundStyle(.secondary)
+            Spacer()
+            Button("AI 整理") {
+                if aiConfigured { showOrganize = true } else { showAISetup = true }
+            }
+            .disabled(batchCount == 0 || organizeTask?.state == "queued" || organizeTask?.state == "running")
+            .sheet(isPresented: $showOrganize) {
+                OrganizeSelection(before: cutoff) { book, keys, batches in
+                    organizeTask = LearningServices.shared.automation?.organizeNow(bookID: book, before: cutoff, batches: batches, confirmed: keys)
+                }
+            }
+        }
+        .jerreaderPaperCard(padding: 12, radius: JerreaderRadius.card)
+    }
+
     private func refreshLearningCards() {
+        if !showOrganize {
+            let before = Date()
+            let count = (try? modelContext.fetchCount(FetchDescriptor<ReadSentenceRecord>(predicate: #Predicate {
+                $0.organizedAt == nil && $0.origin != "page" && $0.providerIdentifier != "demo" && $0.firstReadAt < before
+            }))) ?? 0
+            cutoff = before
+            let per = OrganizePrompt.sentencesPerRequest
+            batchCount = min(OrganizeTaskHandler.defaultMaxBatches, (count + per - 1) / per)
+        }
         func count(_ status: String, _ kind: String) -> Int {
             (try? modelContext.fetchCount(FetchDescriptor<LearningItemRecord>(
                 predicate: #Predicate { $0.status == status && $0.kind == kind }
@@ -98,8 +150,25 @@ struct LearningTodayView: View {
         }
         suggestedWords = count("suggested", "word")
         suggestedGrammar = count("suggested", "grammar")
-        acceptedCount = count("accepted", "word") + count("accepted", "grammar")
-        hasReadySet = QuizAnswering.openSet(in: modelContext) != nil
+        currentSet = QuizAnswering.openSet(in: modelContext)
+        if let set = currentSet {
+            let total = set.questionCount
+            let answered = max(0, total - QuizAnswering.pending(set: set, in: modelContext).count)
+            let feedback = (try? QuizAnswering(context: modelContext).feedback(for: set)) != nil
+            let position = min(total, answered + (feedback ? 0 : 1))
+            quizProgress = set.status == "doing" ? "第 \(position)/\(total) 题 · 已答 \(answered) 题" : "共 \(total) 题 · 离线可做"
+        }
+        do {
+            let cache = try QuizSources.seeds(QuizScope(), in: modelContext)
+            let saved = try QuizSources.seeds(QuizScope(source: .favorites), in: modelContext)
+            let cacheCount = QuizPlanner.plan(cache, count: cache.count).count
+            let savedCount = QuizPlanner.plan(saved, count: saved.count).count
+            hasMaterial = cacheCount + savedCount > 0
+            sourceDetail = "可用 · 翻译缓存 \(cacheCount) · 收藏 \(savedCount)"
+        } catch {
+            hasMaterial = true
+            sourceDetail = "材料未能读取，进入出题重新核对"
+        }
         aiConfigured = translationSettings.map { LearningAIAvailability.isConfigured($0) } ?? false
         demoOffered = DemoLearningSeed.isOffered(in: modelContext, aiConfigured: aiConfigured)
         demoPresent = DemoLearningSeed.hasDemo(in: modelContext)
@@ -111,11 +180,11 @@ struct LearningTodayView: View {
     private var suggestionsCard: some View {
         if LearningTodayCards.showsSuggestions(suggestedCount: suggestedWords + suggestedGrammar) {
             VStack(alignment: .leading, spacing: 8) {
-                Text("昨天读到的").font(.headline)
+                Text("整理建议").font(.headline)
                 Text(LearningTodayCards.suggestionSummary(words: suggestedWords, grammar: suggestedGrammar))
                     .font(.subheadline).foregroundStyle(.secondary).accessibilityIdentifier("today-suggestions-summary")
                 HStack(spacing: 8) {
-                    Button("全部加入") {
+                    Button(suggestedGrammar == 0 ? "收藏全部词" : suggestedWords == 0 ? "全部存入语法库" : "收藏词并存入语法库") {
                         let rows = (try? modelContext.fetch(FetchDescriptor<LearningItemRecord>(predicate: #Predicate { $0.status == "suggested" }))) ?? []
                         LearningItemActions(context: modelContext).acceptAll(rows)
                     }
@@ -132,30 +201,25 @@ struct LearningTodayView: View {
         }
     }
 
-    @ViewBuilder
-    private var quizCard: some View {
-        switch LearningTodayCards.quizCard(
-            hasReadySet: hasReadySet, aiConfigured: aiConfigured, acceptedCount: acceptedCount,
-            pageHasContent: !(loaded && overview.isEmpty) || demoPresent
-        ) {
-        case .start:
-            quizRow("AI 今日一组", detail: "有一组题备好了", action: "开始", id: "today-quiz-start") { QuizSessionView(set: QuizAnswering.openSet(in: modelContext)!) }
-        case .make:
-            quizRow("AI 今日一组", detail: "用你接受的词出一组题", action: "出一组", id: "today-quiz-make") { QuizSetupView() }
-        case .configure:
-            Button { showAISetup = true } label: {
-                HStack {
-                    Text("配置 AI 后可一键出题").font(.subheadline).foregroundStyle(.secondary)
-                    Spacer(minLength: 8)
-                    JerreaderSymbol(name: "chevron.forward", size: 12).foregroundStyle(.tertiary)
-                }
-                .padding(.horizontal, 12).frame(minHeight: 40)
+    private func resumeCard(_ set: QuizSetRecord) -> some View {
+        let title = set.scopeJson == DemoLearningSeed.demoScopeJson ? "演示题组" :
+            (TaskPayload.object(set.scopeJson)["source"] as? String == "favorites" ? "收藏题组" : "翻译缓存题组")
+        return quizRow(title, detail: quizProgress, action: set.status == "doing" ? "继续答题" : "开始已备题",
+                       id: "today-quiz-start") { QuizSessionView(set: set) }
+    }
+
+    private var shortcuts: some View {
+        LearningFlowLayout(spacing: 8) {
+            Button("本机练习", action: openPractice).accessibilityIdentifier("today-local")
+            NavigationLink("成长报告") { ReadingGrowthView() }.accessibilityIdentifier("today-growth")
+            if let translationSettings {
+                NavigationLink("学习设置") { LearningAISettingsView(translationSettings: translationSettings) }
+                    .accessibilityIdentifier("today-settings")
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("today-quiz-configure")
-        case .none:
-            EmptyView()
+            if demoOffered && !demoPresent && !overview.isEmpty { demoButton }
         }
+        .font(.subheadline)
+        .buttonStyle(LearningOutlineButtonStyle(compact: true))
     }
 
     private func quizRow<Destination: View>(
@@ -175,22 +239,27 @@ struct LearningTodayView: View {
         .jerreaderPaperCard(padding: 0, radius: JerreaderRadius.card)
     }
 
+    private var demoButton: some View {
+        Button(demoPresent ? "清除演示" : "看演示") {
+            if demoPresent { confirmDemoClear = true; return }
+            let seed = DemoLearningSeed(context: modelContext)
+            do {
+                try seed.seed()
+            } catch {
+                demoWriteFailed = true
+            }
+            refresh()
+        }
+        .buttonStyle(LearningOutlineButtonStyle(compact: true)).accessibilityIdentifier("today-demo")
+    }
+
     @ViewBuilder
     private var demoCard: some View {
         if demoOffered || demoPresent {
             HStack(spacing: 10) {
                 Text(demoPresent ? "演示数据（自写样句）" : "没有配置 AI？先看看整理出来是什么样")
                     .font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
-                Button(demoPresent ? "清除演示" : "看演示") {
-                    let seed = DemoLearningSeed(context: modelContext)
-                    do {
-                        if demoPresent { try seed.clear() } else { try seed.seed() }
-                    } catch {
-                        demoWriteFailed = true
-                    }
-                    refresh()
-                }
-                .buttonStyle(LearningOutlineButtonStyle(compact: true)).accessibilityIdentifier("today-demo")
+                demoButton
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
             .jerreaderPaperCard(padding: 0, radius: JerreaderRadius.card)
@@ -218,14 +287,17 @@ struct LearningTodayView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            NavigationLink {
-                ReviewSessionView(mode: .mixed, bookID: nil, bookTitle: nil, showsIntro: false)
-            } label: {
-                Text(summary.buttonTitle).frame(maxWidth: .infinity)
+            if summary.hasWork {
+                NavigationLink {
+                    ReviewSessionView(mode: .mixed, bookID: nil, bookTitle: nil, showsIntro: false)
+                } label: {
+                    Text(summary.buttonTitle).frame(maxWidth: .infinity)
+                }
+                .buttonStyle(LearningActionStyle(kind: .filled, glass: true))
+                .accessibilityIdentifier("today-start-review")
+            } else if summary.reviewed > 0 {
+                Text("今天的做完了").font(.subheadline).foregroundStyle(.secondary).accessibilityIdentifier("today-finished")
             }
-            .buttonStyle(LearningActionStyle(kind: .filled, glass: true))
-            .disabled(!summary.hasWork)
-            .accessibilityIdentifier("today-start-review")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .jerreaderPaperCard(padding: 12, radius: JerreaderRadius.card)
@@ -327,17 +399,16 @@ struct LearningTodayView: View {
 
     private var recentSection: some View {
         VStack(alignment: .leading, spacing: 4) {
-            smallHeading("最近收下")
             VStack(alignment: .leading, spacing: 8) {
-                Text("新收 \(overview.newlyCollectedCount)")
-                    .font(.subheadline.weight(.semibold))
-                    .accessibilityIdentifier("today-new-count")
-                if overview.newTags.isEmpty {
-                    Text("上次复习之后收下的词会出现在这里。")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                } else {
-                    LearningFlowLayout(spacing: 6) {
+                LearningFlowLayout(spacing: 6) {
+                    Text("新收 \(overview.newlyCollectedCount)")
+                        .font(.subheadline.weight(.semibold))
+                        .accessibilityIdentifier("today-new-count")
+                    if overview.newTags.isEmpty {
+                        Text("上次复习之后收下的词会出现在这里。")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    } else {
                         ForEach(overview.newTags) { tag in
                             NavigationLink {
                                 LearningWordDetailLoader(lookupKey: tag.lookupKey)
@@ -405,7 +476,7 @@ struct LearningTodayView: View {
 
     private var guideCard: some View {
         VStack(alignment: .leading, spacing: JerreaderSpacing.sm) {
-            Text("在书或漫画里点一句话，在卡片上加入生词本或收藏，这里就会有今天要复习的内容。")
+            Text("在书或漫画里点译，收藏词或句子就能开始复习。只想练习，也可以用翻译缓存。")
                 .font(.body)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("today-empty-guide")
@@ -494,20 +565,7 @@ struct PracticeLaunch: Identifiable {
     let id = UUID()
     var sentences: [ReadSentenceInput]
     var reviewing = false
-    var fromReader = false
     var locations: [String: [ReadSentenceInput]] = [:]
-}
-
-struct PracticeButton: View {
-    let input: ReadSentenceInput
-    var fromReader = false
-    @State private var launch: PracticeLaunch?
-    var body: some View {
-        Button("用这句练习") { launch = PracticeLaunch(sentences: [input], fromReader: fromReader) }
-            .font(.subheadline.weight(.medium)).buttonStyle(.borderless).frame(minHeight: 36)
-            .accessibilityIdentifier("practice-this-sentence")
-            .sheet(item: $launch) { PracticeSession(launch: $0) }
-    }
 }
 
 struct RecentPracticePanel: View {
@@ -571,7 +629,7 @@ struct RecentPracticePanel: View {
             }
         }
         .buttonStyle(.borderless).padding(.horizontal, 12).padding(.vertical, 4)
-        .task { refresh() }
+        .task(id: book) { refresh() }
         .sheet(isPresented: $help, onDismiss: {
             if demoRequested {
                 demoRequested = false
@@ -581,7 +639,7 @@ struct RecentPracticePanel: View {
         }) {
             NavigationStack {
                 List {
-                    Text("每次点译都会更新缓存顺序。缓存出题每组最多五句，按译文补全原句，留在本机。清空已译句后，仍可手动从独立的翻译缓存出题。翻译后也可点「用这句练习」。先想意思，再看译文并自评。普通练习不改复习间隔。收藏方便查找，加入复习后才会出现在今天复习。")
+                    Text("每次点译都会更新缓存顺序。缓存出题每组最多五句，按译文补全原句，留在本机。清空已译句后，仍可手动从独立的翻译缓存出题。收藏后自动安排复习。普通练习不改复习间隔。")
                     Text("AI 换一道会发送本句和译文，可能计费。没有可用模型时仍可在本机练习。")
                     Button("试一题 · 雨がやんだ。") {
                         demoRequested = true
@@ -612,8 +670,9 @@ struct RecentPracticePanel: View {
         let rows = (try? context.fetch(request)) ?? []
         let states = (try? context.fetch(FetchDescriptor<FSRSStateRecord>(predicate: #Predicate { $0.itemKind == "direct" }))) ?? []
         let keys = Set(states.filter { $0.dueAt <= Date() }.map(\.itemKey))
+        let pages = Set(rows.filter { $0.origin == "page" }.map(\.sourceText))
         let history = rows.filter {
-            !$0.sourceText.isEmpty && !$0.translatedText.isEmpty && $0.providerIdentifier != "local-dictionary"
+            $0.origin != "page" && $0.providerIdentifier != "demo" && !$0.sourceText.isEmpty && !$0.translatedText.isEmpty && $0.providerIdentifier != "local-dictionary"
         }.map(ReadSentenceInput.init(snapshot:))
         var query = FetchDescriptor<TranslationCacheRecord>(sortBy: [SortDescriptor(\.lastAccessedAt, order: .reverse)])
         query.fetchLimit = 500
@@ -623,12 +682,14 @@ struct RecentPracticePanel: View {
         let lastFirst = cacheLines.first
         cacheLines = ((try? context.fetch(query)) ?? []).compactMap { row -> ReadSentenceInput? in
             let text = TranslationCacheStore.normalizedText(row.sourceText)
-            guard !row.providerVersion.contains("|explain|"), row.providerIdentifier != "local-dictionary",
+            guard row.providerIdentifier != "demo", !row.providerVersion.contains("|explain|"), row.providerIdentifier != "local-dictionary",
                   !text.isEmpty, !row.translatedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   row.translatedText != text, LanguageCode(rawValue: row.sourceLanguageRawValue) != nil,
                   LanguageCode(rawValue: row.targetLanguageRawValue) != nil else { return nil }
             let matches = places[text, default: []].filter { $0.translatedText == row.translatedText &&
-                $0.sourceLanguage == row.sourceLanguageRawValue && $0.targetLanguage == row.targetLanguageRawValue }
+                $0.sourceLanguage == row.sourceLanguageRawValue && $0.targetLanguage == row.targetLanguageRawValue &&
+                $0.providerIdentifier == row.providerIdentifier && (book == nil || $0.bookID == book) }
+            if matches.isEmpty && (book != nil || pages.contains(text)) { return nil }
             var input = matches.count == 1 ? matches[0] : ReadSentenceInput(origin: "backfill", sourceText: text,
                 translatedText: row.translatedText, sourceLanguage: row.sourceLanguageRawValue,
                 targetLanguage: row.targetLanguageRawValue, providerIdentifier: row.providerIdentifier)
@@ -648,8 +709,8 @@ struct RecentPracticePanel: View {
             let extra = (try? context.fetch(FetchDescriptor<ReadSentenceRecord>())) ?? []
             pending.append(contentsOf: extra.filter { missing.contains($0.sentenceKey) })
         }
-        due = pending.map(ReadSentenceInput.init(snapshot:))
-        if filtered.isEmpty { book = nil }
+        due = pending.filter { (book == nil || $0.bookID == book) && $0.providerIdentifier != "demo" }
+            .map(ReadSentenceInput.init(snapshot:))
     }
 }
 
@@ -663,7 +724,8 @@ struct PracticeSession: View {
     @State private var graded = false
     @State private var outcomes: [String] = []
     @State private var showingResult = false
-    @State private var enrolled = false
+    @State private var saved = false
+    @State private var confirmChange = false
     @State private var reader: LearningReaderRequest?
     @State private var notice: String?
     @State private var version = UUID()
@@ -678,7 +740,6 @@ struct PracticeSession: View {
         return term.count >= 2 && term != input.sourceText.trimmingCharacters(in: .whitespacesAndNewlines) ? term : ""
     }
     private var canSave: Bool { input.providerIdentifier != "demo" && LearningSettings(defaults: .standard).savesHistory }
-    private var target: FSRSStateRecord? { FSRSRows.row(kind: "direct", key: input.practiceKey, in: context) }
 
     var body: some View {
         NavigationStack {
@@ -721,8 +782,15 @@ struct PracticeSession: View {
                             Button(term.isEmpty && pieces.isEmpty ? "看译文" : "看答案") { revealed = true; version = UUID(); preparing = false }
                                 .accessibilityIdentifier("practice-reveal")
                         }
-                        if !launch.reviewing && pieces.isEmpty {
-                            Button(preparing ? "正在换题…" : "AI 换一道") { replace() }.disabled(preparing || hint > 0 || !entry.isEmpty)
+                        if !launch.reviewing && input.providerIdentifier != "demo" && ReaderPracticeRules.canOrder(input.sourceText) {
+                            Button(preparing ? "正在换题…" : "AI 换一道") {
+                                if entry.isEmpty && picks.isEmpty { replace() } else { confirmChange = true }
+                            }
+                            .disabled(preparing)
+                            .confirmationDialog("换题成功后放弃当前输入？", isPresented: $confirmChange, titleVisibility: .visible) {
+                                Button("确认换题") { replace() }
+                                Button("取消", role: .cancel) {}
+                            } message: { Text("将发送本句和译文，可能产生费用。换题失败会保留你的答案。") }
                             Text("只发送原句与译文，可能计费。").font(.footnote)
                         }
                     } else {
@@ -737,13 +805,11 @@ struct PracticeSession: View {
                                 Button("认识") { rate(.known) }
                             }.accessibilityIdentifier("practice-rating")
                         }
-                        if !launch.reviewing && canSave {
-                            Button(enrolled ? "已加入复习" : "加入复习") { enroll() }.disabled(enrolled)
-                                .accessibilityIdentifier("practice-enroll")
-                            Button("收藏译文") { favorite() }
+                        if !launch.reviewing && input.providerIdentifier != "demo" {
+                            Button(saved ? "取消收藏" : "收藏译文") { favorite() }
+                                .accessibilityIdentifier("practice-favorite")
                         }
-                        if launch.fromReader { Button("回到原文") { dismiss() } }
-                        else if let id = input.bookID, input.locatorJSON != nil || input.pageIndex != nil {
+                        if let id = input.bookID, input.locatorJSON != nil || input.pageIndex != nil {
                             Button("回到原文") {
                                 reader = LearningReaderRequest(bookID: id, locatorJSON: input.locatorJSON, pageIndex: input.pageIndex,
                                                                region: LearningRegion.decode(input.regionJSON))
@@ -785,7 +851,7 @@ struct PracticeSession: View {
             }
         }
         .onAppear {
-            enrolled = target != nil
+            saved = isFavorite()
             if !launch.reviewing, !revealed, entry.isEmpty, pieces.isEmpty, hint == 0 {
                 pieces = PreparedSentenceOrders.lookup(input)
             }
@@ -794,41 +860,34 @@ struct PracticeSession: View {
     }
 
     private func reset() {
-        version = UUID(); hint = 0; revealed = false; graded = false; enrolled = target != nil
+        version = UUID(); hint = 0; revealed = false; graded = false; saved = isFavorite()
         entry = ""; notice = nil; pieces = launch.reviewing ? [] : PreparedSentenceOrders.lookup(input); picks = []; right = nil; preparing = false
     }
 
     private func replace() {
-        let token = UUID(), sentence = input
+        guard !preparing else { return }
+        let token = UUID(), sentence = input, previousEntry = entry, previousPicks = picks
         version = token; preparing = true
         Task {
             let text = await LearningTextPorts.make(in: context).run(feature: .quiz,
-                system: "只返回由原句按原顺序切成的 3 至 8 个意义片段组成的 JSON 字符串数组。保留空格，标点不单列，不改字。",
+                system: ReaderPracticeRules.orderPrompt,
                 user: sentence.sourceText + "\n译文 " + sentence.translatedText, maxOutputTokens: 450, auto: false)
             guard version == token, !revealed else { return }
-            guard entry.isEmpty else { preparing = false; return }
+            guard entry == previousEntry, picks == previousPicks else { preparing = false; return }
             preparing = false
-            guard let text, let parts = try? JSONDecoder().decode([String].self, from: Data(text.utf8)),
-                  ReaderPracticeRules.validOrder(sentence.sourceText, pieces: parts) else {
+            guard let text, let parts = ReaderPracticeRules.order(sentence.sourceText, response: text) else {
                 notice = "没有可用的新题，继续本机练习。"; return
             }
+            entry = ""; picks = []; hint = 0
             pieces = Array(parts.dropFirst()) + [parts[0]]
             notice = nil
         }
     }
 
-    private func enroll() {
-        guard canSave, !enrolled else { return }
-        do {
-            let key = input.practiceKey
-            if try context.fetchCount(FetchDescriptor<ReadSentenceRecord>(predicate: #Predicate { $0.sentenceKey == key })) == 0 {
-                guard ReadSentenceStore.record(input, in: context) != nil else { notice = "句子没有保存，请重试。"; return }
-            }
-            if target == nil { context.insert(FSRSStateRecord(itemKind: "direct", itemKey: key)) }
-            try context.save()
-            enrolled = true; notice = "已加入今天复习。"
-            Task { await LearningServices.shared.refreshReminder() }
-        } catch { context.rollback(); notice = "未能加入复习，请重试。" }
+    private func isFavorite() -> Bool {
+        guard let source = LanguageCode(rawValue: input.sourceLanguage), let target = LanguageCode(rawValue: input.targetLanguage) else { return false }
+        return TranslationFavoriteStore(modelContext: context).isFavorite(bookID: input.bookID ?? TranslateToolView.standaloneBookID,
+            sourceText: input.sourceText, sourceLanguage: source, targetLanguage: target, pageIndex: input.pageIndex)
     }
 
     private func rate(_ grade: ReviewGrade) {
@@ -839,13 +898,10 @@ struct PracticeSession: View {
         }
         let stamp = Date()
         do {
-            if launch.reviewing {
-                guard let row = target, row.dueAt <= stamp else { notice = "本句已评过。"; return }
-                let minutes = JerreaderFSRSScheduler.minutes(from: stamp)
-                let start = row.reps == 0 ? JerreaderFSRSCard.new(atMinutes: minutes) : FSRSRows.card(row)
-                FSRSRows.apply(JerreaderFSRSScheduler.app.review(start, grade: FSRSRows.grade(grade), atMinutes: minutes), to: row)
-                row.reps += 1; row.updatedAt = stamp
-                if grade == .unknown { row.lapses += 1 }
+            if launch.reviewing, try !LearningStore.advanceDirectIfDue(input.practiceKey, grade: grade, at: stamp, in: context) {
+                graded = true
+                notice = "本句已评过或已移出复习，已跳过。"
+                return
             }
             let set = QuizSetRecord(at: stamp)
             set.scopeJson = launch.reviewing ? "{\"direct\":\"review\"}" : "{\"direct\":\"practice\"}"
@@ -870,9 +926,78 @@ struct PracticeSession: View {
         do {
             let result = TranslationResult(sourceText: input.sourceText, translatedText: input.translatedText, sourceLanguage: source,
                 targetLanguage: target, providerIdentifier: input.providerIdentifier, providerVersion: "", isFromCache: true)
-            _ = try TranslationFavoriteStore(modelContext: context).setFavorite(true, bookID: input.bookID ?? TranslateToolView.standaloneBookID,
-                bookTitle: input.bookTitle ?? "翻译工具", locatorJSON: input.locatorJSON, result: result)
-            notice = "已收藏译文。"
+            _ = try TranslationFavoriteStore(modelContext: context).setFavorite(!saved, bookID: input.bookID ?? TranslateToolView.standaloneBookID,
+                bookTitle: input.bookTitle ?? "翻译工具", locatorJSON: input.locatorJSON, result: result,
+                comic: input.pageIndex.map { .init(pageIndex: $0, regionJSON: input.regionJSON) })
+            saved = isFavorite()
+            notice = saved ? "已收藏，可在今天复习。" : "已取消收藏。"
+            LearningChange.post()
+            Task { await LearningServices.shared.refreshReminder() }
         } catch { notice = "未能收藏，请重试。" }
+    }
+}
+
+
+private struct OrganizeSelection: View {
+    let before: Date
+    let submit: (UUID?, [String], Int) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @Query(sort: \BookRecord.title) private var books: [BookRecord]
+    @Query private var rows: [ReadSentenceRecord]
+
+    init(before: Date, submit: @escaping (UUID?, [String], Int) -> Void) {
+        self.before = before
+        self.submit = submit
+        let predicate = #Predicate<ReadSentenceRecord> {
+            $0.organizedAt == nil && $0.origin != "page" && $0.providerIdentifier != "demo" && $0.firstReadAt < before
+        }
+        let order: [SortDescriptor<ReadSentenceRecord>] = [SortDescriptor(\.firstReadAt), SortDescriptor(\.sentenceKey)]
+        _rows = Query(filter: predicate, sort: order)
+    }
+
+    @State private var book: UUID?
+    @State private var recent = false
+
+    private var keys: [String] {
+        let calendar = Calendar.current
+        let start = calendar.date(byAdding: .day, value: -6, to: calendar.startOfDay(for: before)) ?? before
+        if let book, !books.contains(where: { $0.id == book }) { return [] }
+        let limit = OrganizePrompt.sentencesPerRequest * OrganizeTaskHandler.defaultMaxBatches
+        var result: [String] = []
+        for row in rows {
+            if let book, row.bookID != book { continue }
+            if recent && row.firstReadAt < start { continue }
+            guard row.sourceText.contains(where: { $0.isLetter }),
+                  LearningText.length(row.sourceText) <= OrganizePrompt.maxSentenceChars else { continue }
+            result.append(row.sentenceKey)
+            if result.count == limit { break }
+        }
+        return result
+    }
+
+    var body: some View {
+        let chosen = keys
+        let per = OrganizePrompt.sentencesPerRequest
+        let count = (chosen.count + per - 1) / per
+        NavigationStack {
+            Form {
+                Picker("书籍", selection: $book) {
+                    Text("所有书籍（不限书）").tag(UUID?.none)
+                    ForEach(books) { Text($0.title).tag(UUID?.some($0.id)) }
+                }
+                Picker("时间", selection: $recent) {
+                    Text("不限时间").tag(false)
+                    Text("近七天").tag(true)
+                }
+                Text(chosen.isEmpty ? "此范围内没有待整理的译句。" :
+                    "本次发送 \(chosen.count) 句原文，最多 \(count) 批。提取词和语法点，可能产生费用。仅同意本次整理。")
+                Button("确认发送") {
+                    submit(book, chosen, count)
+                    dismiss()
+                }.disabled(chosen.isEmpty)
+            }
+            .navigationTitle("AI 整理")
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
+        }
     }
 }

@@ -41,6 +41,23 @@ class LearningAIBackupTest {
         dao.fsrs["word|ja|走る"] = FsrsStateEntity("word|ja|走る", "word", "ja|走る", "review", null, 3.5, 5.25, 99_000, 50_000, 4, 1, true, 13)
     }
 
+    @Test fun ratingIdsRemainUniqueAfterResetAndThreeRestores() {
+        val codec = com.jerreader.android.learning.WordReviewCodec
+        fun answer(t: Long) = com.jerreader.shared.learning.ReviewAnswer(t, true, "old", eventId = "e$t")
+        val old = com.jerreader.shared.learning.WordReviewState(answers = listOf(answer(1)), mark = "known", paused = true)
+        val archive = codec.encode(old.copy(answers = listOf(answer(1), answer(2)), dueAt = 4321))
+        var data = codec.encode(old.resetSchedule())
+        repeat(3) {
+            data = requireNotNull(codec.restored(data, archive) { "mapped" }.first)
+            val state = codec.decode(data)
+            org.junit.Assert.assertEquals(listOf("e1", "e2"), state.history.map { it.eventId })
+            org.junit.Assert.assertEquals("mapped", state.answers.single().bookId)
+            org.junit.Assert.assertEquals(4321L, state.dueAt)
+            org.junit.Assert.assertEquals("known", state.mark)
+            org.junit.Assert.assertTrue(state.paused)
+        }
+    }
+
     @Test fun everyTableSurvivesAWriteAndARead() = runBlocking<Unit> {
         val source = FakeLearningAIDao().also(::filled)
         val json = LearningAIBackup.putInto(JSONObject(), source)
@@ -138,11 +155,11 @@ class LearningAIBackupTest {
         assertEquals(false, json.getBoolean("learning.queuePaused"))
         assertEquals("", json.getString("learning.modelProviderId"))
         assertEquals("", json.getString("learning.model"))
-        assertEquals(false, json.getBoolean("learning.sentencesConsent"))
+        assertEquals(false, json.has("learning.sentencesConsent"))
         assertEquals(false, json.getBoolean("review.reminder.enabled"))
         assertEquals(20, json.getInt("review.reminder.hour"))
         assertEquals(0, json.getInt("review.reminder.minute"))
-        assertEquals(10, json.length())
+        assertEquals(9, json.length())
     }
 
     @Test fun settingsRoundTripAndAnOlderBackupLeavesTheCurrentValues() {
@@ -150,7 +167,8 @@ class LearningAIBackupTest {
             LearningProactivity.Active, 0L, wifiOnly = false, queuePaused = true, modelProviderId = "deepSeek", model = "deepseek-flash",
             sentencesConsent = true, reminderEnabled = true, reminderHour = 7, reminderMinute = 30
         )
-        assertEquals(chosen, LearningAISettingsStore.fromBackup(LearningAISettingsStore.putInto(JSONObject(), chosen)))
+        assertEquals(chosen.copy(sentencesConsent = false),
+            LearningAISettingsStore.fromBackup(LearningAISettingsStore.putInto(JSONObject(), chosen).put("learning.sentencesConsent", true)))
         // A backup from before 2.10.0 has none of the keys: nothing changes.
         assertEquals(chosen, LearningAISettingsStore.fromBackup(JSONObject("""{"theme":"DARK"}"""), chosen))
         // Out-of-range values are brought back into range.

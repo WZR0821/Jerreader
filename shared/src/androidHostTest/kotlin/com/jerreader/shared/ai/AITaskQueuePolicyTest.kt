@@ -59,32 +59,19 @@ class AITaskQueuePolicyTest {
         assertNull(AITaskQueuePolicy.blocked(emptyList(), conditions(paused = true)))
     }
 
-    @Test fun aFailedFirstTryWaitsAndTheSecondFailureIsFinal() {
+    @Test fun noImplicitRetryOnFailureOrInterruption() {
         val first = AITaskQueuePolicy.started(task("a"), nowMs = 100)
-        assertEquals(1, first.attempts)
-        assertEquals(AITaskStatus.Running, first.status)
-        val failed = AITaskQueuePolicy.finished(first, success = false, error = "http 500", nowMs = 200)
-        assertEquals(AITaskStatus.Queued, failed.status)
+        val failed = AITaskQueuePolicy.finished(first, false, "http 500", 200)
+        val interrupted = AITaskQueuePolicy.recovered(first, 500)
         assertEquals("http 500", failed.lastError)
-        // Not before the delay.
-        assertNull(AITaskQueuePolicy.next(listOf(failed), conditions(now = 200 + AITaskQueuePolicy.RETRY_DELAY_MS - 1)))
-        assertEquals("a", AITaskQueuePolicy.next(listOf(failed), conditions(now = 200 + AITaskQueuePolicy.RETRY_DELAY_MS))?.id)
-        val second = AITaskQueuePolicy.started(failed, nowMs = 70_000)
-        assertEquals(2, second.attempts)
-        val final = AITaskQueuePolicy.finished(second, success = false, error = "http 500", nowMs = 70_100)
-        assertEquals(AITaskStatus.Failed, final.status)
-        assertEquals(70_100L, final.finishedAtMs)
-        assertEquals(AITaskStatus.Succeeded, AITaskQueuePolicy.finished(second, true, null, 70_100).status)
-    }
-
-    @Test fun startUpPutsInterruptedTasksBackAndEndsOnesThatKeepKillingTheProcess() {
-        val running = task("a", status = AITaskStatus.Running, attempts = 1)
-        val back = AITaskQueuePolicy.recovered(running, nowMs = 500)
-        assertEquals(AITaskStatus.Queued, back.status)
-        assertEquals(1, back.attempts)
-        assertEquals("a", AITaskQueuePolicy.next(listOf(back), conditions(now = 500))?.id)
-        assertEquals(AITaskStatus.Failed, AITaskQueuePolicy.recovered(task("b", status = AITaskStatus.Running, attempts = 2), 500).status)
+        assertEquals("interrupted", interrupted.lastError)
+        for (end in listOf(failed, interrupted)) {
+            assertEquals(AITaskStatus.Failed, end.status)
+            assertEquals(1, end.attempts)
+            assertNull(AITaskQueuePolicy.next(listOf(end), conditions(now = 900_000)))
+        }
         assertEquals(AITaskStatus.Queued, AITaskQueuePolicy.recovered(task("c"), 500).status)
+        assertEquals(AITaskStatus.Succeeded, AITaskQueuePolicy.finished(first, true, null, 700).status)
     }
 
     @Test fun cancelAndRetryByTheReader() {

@@ -17,7 +17,7 @@ object VocabularyStatusRules {
     fun of(state: WordReviewState): VocabularyStatus = when {
         state.mark == MARK_IGNORED -> VocabularyStatus.IGNORED
         state.mark == MARK_KNOWN -> VocabularyStatus.KNOWN
-        state.answers.isEmpty() -> VocabularyStatus.NEW
+        state.answers.isEmpty() && state.lastScheduledAt == null -> VocabularyStatus.NEW
         state.step.coerceIn(0, 5) >= 4 -> VocabularyStatus.KNOWN
         state.step.coerceIn(0, 5) >= 2 -> VocabularyStatus.FAMILIAR
         else -> VocabularyStatus.LEARNING
@@ -25,9 +25,9 @@ object VocabularyStatusRules {
 
     /** A never-answered item is NEW and never due; it enters review only through the daily allowance. */
     fun isDue(state: WordReviewState, nowMs: Long): Boolean =
-        state.answers.isNotEmpty() && !state.paused && !marked(state) && state.dueAt <= nowMs
+        (state.answers.isNotEmpty() || state.lastScheduledAt != null) && !state.paused && !marked(state) && state.dueAt <= nowMs
 
-    fun isNew(state: WordReviewState): Boolean = state.answers.isEmpty() && !state.paused && !marked(state)
+    fun isNew(state: WordReviewState): Boolean = state.answers.isEmpty() && state.lastScheduledAt == null && !state.paused && !marked(state)
 
     private fun marked(state: WordReviewState) = state.mark == MARK_KNOWN || state.mark == MARK_IGNORED
 

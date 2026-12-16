@@ -177,7 +177,7 @@ data class QuizDraft(
 
 object QuizPrompt {
     const val MAX_OUTPUT_TOKENS = 1800
-    const val SYSTEM = "为每行出题，只输出JSON：{\"x\":[{\"i\":行号,...}]}。类型w/g/c/k：给3个看似合理但错误的干扰项\"d\":[..]，与正确答案同类、同长度；干扰项不得与正确答案相同或同义，也不得互相重复。类型o：把原句切成3到6小段\"p\":[..]，连起来必须等于原句。类型s：给该词在两句中各自的意思\"m\":[甲,乙]，两者不同。"
+    const val SYSTEM = "为每行出题，只输出JSON：{\"x\":[{\"i\":行号,...}]}。类型w/g/c/k：给3个看似合理但错误的干扰项\"d\":[..]，与正确答案同类、同长度；干扰项不得与正确答案相同或同义，也不得互相重复。整句须用与正确译文相同的语言写完整译句，改动具体含义，禁止复制原文、追加编号或只改语气标点。类型o：把原句切成3到6小段\"p\":[..]，连起来必须等于原句。类型s：给该词在两句中各自的意思\"m\":[甲,乙]，两者不同。"
 
     private fun letter(type: String) = when (type) {
         QuizTypes.WORD_MEANING -> "w"; QuizTypes.GRAMMAR_CHOICE -> "g"; QuizTypes.CLOZE -> "c"
@@ -223,7 +223,7 @@ class QuizValidator(private val materials: List<QuizMaterial>, private val rando
     private fun draft(m: QuizMaterial, o: JsonValue.Obj): QuizDraft? = when (m.type) {
         QuizTypes.WORD_MEANING, QuizTypes.GRAMMAR_CHOICE ->
             choice(m, m.meaning, strings(o, "d"),
-                if (m.type == QuizTypes.WORD_MEANING) "「${m.fragment}」在这句里是什么意思？" else "这句里的「${m.fragment}」表示什么？", m.sentence, null)
+                if (m.fragment == m.sentence) "请选择正确的意思" else if (m.type == QuizTypes.WORD_MEANING) "「${m.fragment}」在这句里是什么意思？" else "这句里的「${m.fragment}」表示什么？", m.sentence, null)
         QuizTypes.KANJI_READING ->
             choice(m, m.reading.orEmpty(), strings(o, "d"), "「${m.fragment}」在这句里怎么读？", m.sentence, null)
         QuizTypes.CLOZE -> {
@@ -238,6 +238,21 @@ class QuizValidator(private val materials: List<QuizMaterial>, private val rando
     private fun choice(m: QuizMaterial, correct: String, distractors: List<String>?, prompt: String, shown: String, blank: String?): QuizDraft? {
         if (correct.isBlank() || distractors == null || distractors.size != 3) return null
         if (distractors.any { it.isBlank() || it.length > 80 } || distractors.toSet().size != 3 || correct in distractors) return null
+        // Full translations only. Preserve the particles in cloze and reading questions.
+        if (m.type == QuizTypes.WORD_MEANING && m.fragment == m.sentence) {
+            val keys = (distractors + correct).map { value ->
+                val text = value.filterNot { it.isWhitespace() }.trimEnd { it in "。！？.!?…" }
+                if (text.isNotEmpty() && text.last() in "呀啦啊") text.dropLast(1) else text
+            }
+            val answer = keys.last()
+            if (keys.toSet().size != 4 || answer.isEmpty()) return null
+            val choices = keys.dropLast(1)
+            val numbers = "0123456789０１２３４５６７８９一二三四五六七八九十"
+            if (choices.map { it.trimEnd { c -> c in numbers } }.toSet().size == 1) return null
+            if (answer.length >= 9 && choices.any { it.length * 3 < answer.length }) return null
+            fun hasKana(value: String) = value.any { it.code in 0x3041..0x30ff }
+            if (!hasKana(answer) && choices.all { hasKana(it) }) return null
+        }
         val options = (distractors + correct).shuffled(random)
         val fields = linkedMapOf<String, JsonValue>(
             "type" to JsonValue.Str(m.type), "prompt" to JsonValue.Str(prompt), "sentence" to JsonValue.Str(shown),
@@ -304,9 +319,9 @@ object QuizPlanner {
         val first = seed.sentences.firstOrNull()?.second ?: return false
         if (!first.contains(seed.fragment)) return false
         return when (type) {
-            QuizTypes.WORD_MEANING -> seed.kind == "word" && seed.meaning.isNotBlank()
+            QuizTypes.WORD_MEANING -> seed.kind in listOf("word", "sentence") && seed.meaning.isNotBlank()
             QuizTypes.GRAMMAR_CHOICE -> seed.kind == "grammar" && seed.meaning.isNotBlank()
-            QuizTypes.CLOZE -> true
+            QuizTypes.CLOZE -> seed.fragment != first
             QuizTypes.CONTEXT_SENSE -> seed.kind == "word" && seed.sentences.size >= 2 && seed.sentences[1].second.contains(seed.fragment)
             QuizTypes.KANJI_READING -> seed.kind == "word" && seed.language == "ja" && !seed.reading.isNullOrBlank() && hasKanji(seed.fragment)
             QuizTypes.SENTENCE_ORDER -> first.filterNot { it.isWhitespace() }.length in 8..60
@@ -315,13 +330,14 @@ object QuizPlanner {
     }
 
     /** [seeds] in the order to ask them; at most [count] materials, the question type rotating through what fits. */
-    fun plan(seeds: List<QuizSeed>, count: Int): List<QuizMaterial> {
+    fun plan(seeds: List<QuizSeed>, count: Int, requested: String? = null): List<QuizMaterial> {
         val out = ArrayList<QuizMaterial>()
         for ((position, seed) in seeds.withIndex()) {
             if (out.size >= count) break
-            val candidates = if (seed.kind == "grammar") listOf(QuizTypes.GRAMMAR_CHOICE, QuizTypes.CLOZE, QuizTypes.SENTENCE_ORDER)
+            val candidates = if (seed.kind == "sentence") listOf(QuizTypes.WORD_MEANING, QuizTypes.SENTENCE_ORDER)
+            else if (seed.kind == "grammar") listOf(QuizTypes.GRAMMAR_CHOICE, QuizTypes.CLOZE, QuizTypes.SENTENCE_ORDER)
             else rotation.drop(position % rotation.size) + rotation.take(position % rotation.size)
-            val type = candidates.firstOrNull { fits(it, seed) } ?: continue
+            val type = candidates.firstOrNull { (requested == null || it == requested) && fits(it, seed) } ?: continue
             val (key, text) = seed.sentences.first()
             val second = if (type == QuizTypes.CONTEXT_SENSE) seed.sentences[1] else null
             out.add(QuizMaterial(out.size, type, seed.itemKey, key, text, second?.first, second?.second, seed.fragment, seed.reading, seed.meaning))

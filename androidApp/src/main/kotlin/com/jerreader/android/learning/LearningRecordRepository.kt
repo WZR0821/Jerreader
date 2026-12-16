@@ -1,5 +1,8 @@
 package com.jerreader.android.learning
 
+import androidx.room.withTransaction
+import com.jerreader.android.data.JerreaderDatabase
+import com.jerreader.android.data.LearningLink
 import com.jerreader.android.data.LearningDao
 import com.jerreader.android.data.SOURCE_BOOK
 import com.jerreader.android.data.TranslationFavoriteEntity
@@ -18,6 +21,7 @@ import com.jerreader.shared.learning.WordReviewState
 import com.jerreader.shared.lexical.WordExplanation
 import com.jerreader.shared.translation.TranslationResult
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import java.security.MessageDigest
 
 /**
@@ -85,6 +89,7 @@ class LearningRecordRepository(
     /** 2.10.0: when set, the next due time of an answer comes from FSRS ([FsrsReviewService]); null keeps the old ladder (tests). */
     private val fsrs: FsrsReviewService? = null,
     /** The time zone days are counted in for 再查反馈 and 今天已新学 (tests pin it). */
+    private val database: JerreaderDatabase? = null,
     private val zone: () -> java.time.ZoneId = { java.time.ZoneId.systemDefault() }
 ) {
     fun observeGrammarNotes() = dao.observeGrammarNotes()
@@ -140,15 +145,19 @@ class LearningRecordRepository(
     /** What [recordLookup] wrote, and whether the lookup also put a notebook word back into review (spec 7.1.4). */
     private data class LookupWrite(val record: WordLookupEntity, val relookupApplied: Boolean)
 
+    internal suspend fun demoFavorite(explanation: WordExplanation, itemId: String): String =
+        writeLookup(explanation.copy(providerIdentifier = "demo"), null, DemoLearningData.BOOK_TITLE,
+            favorite = true, counted = false, encounter = null, demoId = itemId).record.lookupKey
+
     private suspend fun writeLookup(
         explanation: WordExplanation,
         sourceBookId: String?,
         sourceBookTitle: String?,
         favorite: Boolean,
         counted: Boolean,
-        encounter: EncounterInput?
+        encounter: EncounterInput?, demoId: String? = null
     ): LookupWrite {
-        val key = wordKey(explanation)
+        val key = demoId?.let { "demo|$it" } ?: wordKey(explanation)
         val timestamp = now()
         val existing = dao.word(key)
         val kept = existing?.takeIf { !counted }
@@ -186,6 +195,7 @@ class LearningRecordRepository(
             isFavorite = favorite || existing?.isFavorite == true,
             isInHistory = true,
             reviewJson = relookup?.takeIf { it.second }?.first?.let(WordReviewCodec::encode) ?: existing?.reviewJson
+                ?: database?.sessionDao()?.value("pausedWord:$key")
         )
         dao.upsertWord(record)
         if (encounter != null) recordEncounter(key, encounter)
@@ -276,7 +286,7 @@ class LearningRecordRepository(
 
     /** Notebook words that are due now (answered before, `dueAt` passed), optionally only those belonging to [bookId]. */
     suspend fun dueWordCount(bookId: String? = null, nowMillis: Long = now()): Int {
-        val words = if (bookId == null) dao.allWords().filter { it.isFavorite } else wordsBelongingToBook(bookId)
+        val words = if (bookId == null) dao.allWords().filter { it.isFavorite && !it.lookupKey.startsWith("demo|") } else wordsBelongingToBook(bookId)
         return words.count { WordReviewCodec.decode(it.reviewJson).isDue(nowMillis) }
     }
 
@@ -290,14 +300,20 @@ class LearningRecordRepository(
      * Words and sentences that got their first answer today (local date): what the daily new allowance
      * is spent on, worked out from the review records and stored nowhere else (spec 7.1.3).
      */
+    internal suspend fun suspendedReviews(): List<LearningLink> =
+        database?.sessionDao()?.suspendedReviews()?.first().orEmpty()
+
     suspend fun introducedToday(nowMillis: Long = now()): IntroducedToday {
         val zoneId = zone()
         val today = java.time.Instant.ofEpochMilli(nowMillis).atZone(zoneId).toLocalDate()
-        fun introduced(json: String?) = WordReviewCodec.decode(json).answers.firstOrNull()?.at
+        fun introduced(json: String?) = WordReviewCodec.decode(json).history.firstOrNull()?.at
             ?.let { java.time.Instant.ofEpochMilli(it).atZone(zoneId).toLocalDate() == today } == true
+        val retired = suspendedReviews().filter { introduced(it.value) }
         return IntroducedToday(
-            words = dao.allWords().count { it.isFavorite && introduced(it.reviewJson) },
-            sentences = dao.allTranslationFavorites().count { introduced(it.reviewJson) }
+            words = dao.allWords().count { !it.lookupKey.startsWith("demo|") && introduced(it.reviewJson) } +
+                retired.count { it.key.startsWith("pausedWord:") },
+            sentences = dao.allTranslationFavorites().count { introduced(it.reviewJson) } +
+                retired.count { it.key.startsWith("paused:") }
         )
     }
 
@@ -308,7 +324,7 @@ class LearningRecordRepository(
      */
     suspend fun reviewCandidates(bookId: String? = null): List<ReviewCandidate> {
         val encountersByWord = dao.allEncounters().groupBy { it.lookupKey }
-        val words = dao.allWords().filter { it.isFavorite }.mapNotNull { word ->
+        val words = dao.allWords().filter { it.isFavorite && !it.lookupKey.startsWith("demo|") }.mapNotNull { word ->
             val encounters = encountersByWord[word.lookupKey].orEmpty()
             if (bookId != null && !WordEncounterRules.belongs(bookId, word.sourceBookId, encounters.map { it.bookId })) return@mapNotNull null
             val state = WordReviewCodec.decode(word.reviewJson)
@@ -318,7 +334,9 @@ class LearningRecordRepository(
         }
         val sentences = dao.allTranslationFavorites().filter { bookId == null || it.bookId == bookId }.map { favorite ->
             val state = WordReviewCodec.decode(favorite.reviewJson)
-            ReviewCandidate(favorite.favoriteKey, ReviewItemKind.SENTENCE, favorite.bookId, state.answers.size,
+            // The planner tests zero vs nonzero. An old independent schedule has no invented rating.
+            val reviewed = state.answers.isNotEmpty() || state.lastScheduledAt != null
+            ReviewCandidate(favorite.favoriteKey, ReviewItemKind.SENTENCE, favorite.bookId, if (reviewed) maxOf(1, state.answers.size) else 0,
                 state.dueAt, favorite.createdAtEpochMillis, state.mark, state.paused)
         }
         return words + sentences
@@ -442,21 +460,25 @@ class LearningRecordRepository(
         wordsBelongingToBook(bookId).size + dao.allTranslationFavorites().count { it.bookId == bookId }
 
     /** Grades a saved translation (FSRS when [fsrs] is set, else the 1/3/7/14/30/60 day ladder); null if it no longer exists. */
-    suspend fun gradeFavorite(key: String, grade: ReviewGrade, nowMillis: Long = now()): WordReviewState? {
-        val favorite = dao.translationFavorite(key) ?: return null
+    suspend fun gradeFavorite(key: String, grade: ReviewGrade, nowMillis: Long = now(),
+                              expected: TranslationFavoriteEntity? = null): WordReviewState? = atomic {
+        val favorite = dao.translationFavorite(key) ?: return@atomic null
+        if (expected != null && favorite.reviewJson != expected.reviewJson) return@atomic null
         val state = WordReviewCodec.decode(favorite.reviewJson)
         val next = fsrs?.grade(FsrsRows.SENTENCE, key, state, grade, nowMillis, favorite.bookId) ?: state.grade(grade, nowMillis, favorite.bookId)
         dao.updateFavoriteReview(key, WordReviewCodec.encode(next))
-        return next
+        next
     }
 
     /** Grades a notebook word the same way; null if it no longer exists. */
-    suspend fun gradeWord(key: String, grade: ReviewGrade, nowMillis: Long = now(), bookId: String? = null): WordReviewState? {
-        val word = dao.word(key) ?: return null
+    suspend fun gradeWord(key: String, grade: ReviewGrade, nowMillis: Long = now(), bookId: String? = null,
+                          expected: WordLookupEntity? = null): WordReviewState? = atomic {
+        val word = dao.word(key)?.takeIf { it.isFavorite } ?: return@atomic null
+        if (expected != null && word.reviewJson != expected.reviewJson) return@atomic null
         val state = WordReviewCodec.decode(word.reviewJson)
         val next = fsrs?.grade(FsrsRows.WORD, key, state, grade, nowMillis, bookId) ?: state.grade(grade, nowMillis, bookId)
         saveReview(key, next)
-        return next
+        next
     }
 
     suspend fun saveFavoriteReview(key: String, state: WordReviewState) {
@@ -492,9 +514,7 @@ class LearningRecordRepository(
     }
 
     suspend fun setWordFavorite(key: String, favorite: Boolean) {
-        dao.setWordFavorite(key, favorite)
-        dao.removeOrphanedWords()
-        purgeOrphanEncounters()
+        setContextualFavorite(key, favorite)
     }
 
     /**
@@ -561,11 +581,22 @@ class LearningRecordRepository(
         else "$hint · ${VocabularyStatusRules.of(WordReviewCodec.decode(word.reviewJson)).title}"
 
 
-    suspend fun setContextualFavorite(key: String, favorite: Boolean): Boolean {
+    suspend fun setContextualFavorite(key: String, favorite: Boolean): Boolean = atomic {
+        val old = dao.word(key)
+        if (!favorite && old?.reviewJson != null) {
+            database?.sessionDao()?.save(LearningLink("pausedWord:$key", old.reviewJson))
+        }
         val changed = dao.setWordFavorite(key, favorite) == 1
         dao.removeOrphanedWords()
         purgeOrphanEncounters()
-        return changed
+        changed
+    }
+
+    suspend fun resetSchedule(key: String) = atomic {
+        val word = checkNotNull(lookupRecord(key))
+        val db = checkNotNull(database)
+        db.learningAiDao().forgetReviewState(FsrsRows.key(FsrsRows.WORD, key))
+        saveReview(key, WordReviewCodec.decode(word.reviewJson).resetSchedule())
     }
 
     suspend fun saveReview(key: String, state: com.jerreader.shared.learning.WordReviewState) {
@@ -593,6 +624,17 @@ class LearningRecordRepository(
         purgeOrphanEncounters()
     }
 
+    private suspend fun <T> atomic(block: suspend () -> T): T =
+        if (database == null) block() else database.withTransaction { block() }
+
+    private suspend fun findSaved(text: String, language: String, book: String?, page: Int?): TranslationFavoriteEntity? {
+        val key = cardKey(text, language, book, page)
+        return dao.translationFavorite(key) ?: dao.allTranslationFavorites().firstOrNull {
+            it.bookId == book && it.sourceLanguage == language && it.sourceText.trim() == text.trim() &&
+                (text.trim().length > 8 || it.pageIndex == page)
+        }
+    }
+
     suspend fun saveTranslationFavorite(
         sourceText: String,
         result: TranslationResult,
@@ -603,9 +645,12 @@ class LearningRecordRepository(
         pageIndex: Int? = null,
         regionJson: String? = null,
         cropFileName: String? = null
-    ): String {
-        val key = translationKey(sourceText, result.translatedText, result.targetLanguage.tag)
-        val existing = dao.translationFavorite(key)
+    ): String = atomic {
+        val existing = findSaved(sourceText, result.sourceLanguage.tag, bookId, pageIndex)
+        val canonical = cardKey(sourceText, result.sourceLanguage.tag, bookId, pageIndex)
+        val resume = resumeKey(sourceText, result.sourceLanguage.tag, bookId, pageIndex)
+        val key = existing?.favoriteKey ?: database?.sessionDao()?.value(resume) ?: canonical
+        val saved = database?.sessionDao()?.value("paused:$key")
         val timestamp = now()
         dao.upsertTranslationFavorite(
             TranslationFavoriteEntity(
@@ -617,11 +662,11 @@ class LearningRecordRepository(
                 providerIdentifier = result.providerIdentifier,
                 bookId = bookId,
                 bookTitle = bookTitle,
-                locatorJson = locatorJson,
+                locatorJson = existing?.locatorJson ?: locatorJson,
                 createdAtEpochMillis = existing?.createdAtEpochMillis ?: timestamp,
                 updatedAtEpochMillis = timestamp,
                 practiceJson = existing?.practiceJson,
-                reviewJson = existing?.reviewJson,
+                reviewJson = existing?.reviewJson ?: saved,
                 sourceKind = existing?.sourceKind ?: sourceKind,
                 pageIndex = existing?.pageIndex ?: pageIndex,
                 regionJson = existing?.regionJson ?: regionJson,
@@ -632,21 +677,33 @@ class LearningRecordRepository(
         if (cropFileName != null && existing?.cropFileName != null && existing.cropFileName != cropFileName) {
             releaseCrops(listOf(cropFileName))
         }
-        return key
+        if (database != null && existing == null) reconcileIndependent(database, key)
+        if (saved != null) database?.sessionDao()?.remove("paused:$key")
+        key
     }
 
     suspend fun savePractice(key: String, json: String) { dao.updatePractice(key, json) }
 
-    suspend fun isTranslationFavorited(sourceText: String, result: TranslationResult): Boolean =
-        dao.translationFavorite(translationKey(sourceText, result.translatedText, result.targetLanguage.tag)) != null
+    suspend fun isTranslationFavorited(sourceText: String, result: TranslationResult, bookId: String? = null, page: Int? = null) =
+        findSaved(sourceText, result.sourceLanguage.tag, bookId, page) != null
 
-    suspend fun deleteTranslationFavorite(sourceText: String, result: TranslationResult) {
-        deleteTranslationFavorite(translationKey(sourceText, result.translatedText, result.targetLanguage.tag))
+    suspend fun deleteTranslationFavorite(sourceText: String, result: TranslationResult, bookId: String? = null, page: Int? = null) {
+        val key = findSaved(sourceText, result.sourceLanguage.tag, bookId, page)?.favoriteKey ?: return
+        deleteTranslationFavorite(key)
     }
 
     suspend fun deleteTranslationFavorite(key: String) {
-        val crop = dao.translationFavorite(key)?.cropFileName
-        dao.deleteTranslationFavorite(key)
+        val crop = atomic {
+            val old = dao.translationFavorite(key)
+            old?.reviewJson?.let { database?.sessionDao()?.save(LearningLink("paused:$key", it)) }
+            if (old != null && database != null) {
+                returnIndependent(database, key)
+                val resume = resumeKey(old.sourceText, old.sourceLanguage, old.bookId, old.pageIndex)
+                database.sessionDao().save(LearningLink(resume, key))
+            }
+            dao.deleteTranslationFavorite(key)
+            old?.cropFileName
+        }
         releaseCrops(listOf(crop))
     }
 
@@ -685,6 +742,16 @@ class LearningRecordRepository(
                 month = calendar.get(java.util.Calendar.MONTH) + 1,
                 day = calendar.get(java.util.Calendar.DAY_OF_MONTH)
             )
+        }
+
+        // Keep the book id separate from the hash. Cancelled source text is not needed on restore.
+        fun resumeKey(source: String, language: String, book: String?, page: Int?): String =
+            "resume:" + book.orEmpty() + ":" + cardKey(source, language, null, page)
+
+        fun cardKey(source: String, language: String, book: String?, page: Int?): String {
+            val text = java.text.Normalizer.normalize(source.trim(), java.text.Normalizer.Form.NFC)
+            val place = if (text.length <= 8) page else null
+            return translationKey(text, language, "sentence:$book:$place")
         }
 
         fun translationKey(source: String, translated: String, target: String): String {

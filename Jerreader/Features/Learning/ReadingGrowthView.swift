@@ -5,6 +5,36 @@ struct ReadingGrowthView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Query private var books: [BookRecord]
     @Query private var words: [WordLookupRecord]
+    @Query private var favorites: [TranslationFavoriteRecord]
+    @Query(filter: #Predicate<LearningLink> { $0.key.starts(with: "paused") }) private var suspended: [LearningLink]
+    private var reviewHistory: [Data?] {
+        let retired = LearningStore.retiredReviews(suspended, words: words, favorites: favorites)
+        return words.filter { !$0.lookupKey.hasPrefix("demo|") }.map(\.reviewData) +
+            favorites.filter { !$0.favoriteKey.hasPrefix("demo|") }.map(\.reviewData) +
+            (retired.words + retired.sentences).map { Optional($0) }
+    }
+    @Query private var questions: [QuizQuestionRecord]
+    @Query private var answers: [QuizAnswerRecord]
+    @Query private var sets: [QuizSetRecord]
+    @Query private var sources: [ReadSentenceRecord]
+    @Query private var encounters: [WordEncounterRecord]
+
+    private var attempts: [ReadingGrowthSnapshot.Attempt] {
+        let groups = Set(sets.filter { $0.scopeJson != DemoLearningSeed.demoScopeJson }.map(\.id))
+        let valid = Dictionary(uniqueKeysWithValues: questions.filter {
+            groups.contains($0.setId) && $0.status == "answered"
+        }.map { ($0.id, $0) })
+        var books: [String: UUID] = [:]
+        for row in sources { books[row.sentenceKey] = row.bookID }
+        for row in encounters { books["encounter:" + row.id.uuidString] = row.bookID }
+        for row in favorites { books["favorite:" + row.favoriteKey] = row.bookID }
+        var seen = Set<UUID>()
+        return answers.sorted { $0.answeredAt < $1.answeredAt }.compactMap { a in
+            guard let q = valid[a.questionId], q.setId == a.setId, seen.insert(q.id).inserted else { return nil }
+            return .init(at: a.answeredAt, correct: q.type == "recall" ? nil : a.correct,
+                         bookID: q.sentenceKey.flatMap { books[$0] })
+        }
+    }
     @AppStorage(ReadingActivity.enabledKey) private var enabled = true
     @State private var selectedBook: UUID?
     @State private var weeksAgo = 0
@@ -23,7 +53,9 @@ struct ReadingGrowthView: View {
     var body: some View {
         let request = ReadingGrowthSnapshot.Request(
             activities: books.filter { selectedBook == nil || $0.id == selectedBook }.map(\.activityData),
-            reviews: words.map(\.reviewData), start: start, bookID: selectedBook, calendar: calendar, enabled: enabled)
+            reviews: reviewHistory,
+            start: start, bookID: selectedBook, calendar: calendar, enabled: enabled,
+            attempts: enabled ? attempts : [], today: calendar.startOfDay(for: Date()))
         let report = prepared?.request == request ? prepared?.value : nil
         LearningPage {
             LearningCard {
@@ -137,10 +169,14 @@ private struct ReadingGrowthReport: View {
                     value: seconds > 0 ? String(format: "%.1f 次", Double(queries) * 600 / seconds) : "暂无阅读时长",
                     icon: "chart.line.uptrend.xyaxis", tint: JerreaderTheme.vermilion)
             }
-            statTile("复习正确率", value: report.answerCount == 0 ? "本周未评分" :
-                "\(report.knownAnswers * factor * 100 / report.answerCount)%（\(report.answerCount) 次）",
+            statTile("自评认识率", value: report.answerCount == 0 ? "本周未评分" :
+                "\(report.knownAnswers * factor * 100 / report.answerCount)%（\(report.knownAnswers)/\(report.answerCount)）",
                 icon: "checkmark.circle", tint: JerreaderTheme.jade)
-            Text("查询包含书内发起的翻译、查词及重试；复习正确率＝选择‘认识’的次数／全部评分。没有评分时不显示 0%。")
+            statTile("客观题正确率", value: report.objectiveCount == 0 ? "本周未答题" :
+                "\(report.correctCount * 100 / report.objectiveCount)%（\(report.correctCount)/\(report.objectiveCount)）",
+                icon: "questionmark.circle", tint: JerreaderTheme.accent)
+            Text("本周重学 \(report.repetitions) 次 · 连续学习 \(report.learningStreak) 天")
+            Text("自评按每张卡当天首次正式评级计算。客观题只统计已作答的有效题目。")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Rectangle()

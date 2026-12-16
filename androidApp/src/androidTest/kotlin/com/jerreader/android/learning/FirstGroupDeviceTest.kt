@@ -47,12 +47,37 @@ class FirstGroupDeviceTest {
         assertEquals(8, dao.itemsByStatus("suggested").size)
         val set = dao.preparedSetSince(0L)!!
         assertEquals(3, dao.quizQuestionsOfSet(set.id).size)
+        val session = db.sessionDao()
+        val demo = DemoLearningSeed.DEMO_SCOPE_JSON
+        val answers = dao.quizQuestionsOfSet(set.id).mapIndexed { i, question ->
+            QuizAnswerEntity("demo-$i", question.id, set.id, i.toLong(), i > 0, false, "known", null, 1, null, null)
+        }
+        dao.insertQuizAnswersIgnoringExisting(answers)
+        assertTrue(session.history(demo).first().isEmpty())
+        assertTrue(session.answers(demo).first().isEmpty())
+        assertTrue(session.answers(demo, "other").first().isEmpty())
+        assertEquals(answers, session.answers(demo, set.id).first().map { it.answer })
+        val first = answers.first()
+        dao.updateQuizQuestionStatus(first.questionId, "answered")
+        assertEquals(1, dao.updateAnswerExplanation(first.id, "原讲解", "原讲解"))
+        fun current() = session.answers(demo, set.id)
+        assertEquals("原讲解", current().first().first().answer.explanationNote)
+        assertEquals(1, session.editNote(first.id, "自写笔记"))
+        assertEquals(1, dao.updateAnswerExplanation(first.id, "新讲解", "新讲解"))
+        assertEquals("自写笔记", current().first().first().answer.explanationNote)
+        assertTrue(session.answers(demo).first().isEmpty())
+        assertEquals(1, session.editNote(first.id, null))
+        val after = current().first().first().answer
+        assertNull(after.explanationNote)
+        assertEquals("新讲解", after.explanationText)
+        assertTrue(session.answers(demo).first().isEmpty())
         assertFalse(seed.isOffered(aiConfigured = false))
         seed.clear()
+        assertTrue(session.answers(demo, set.id).first().isEmpty())
         assertEquals(0, dao.demoSentenceCount())
         assertEquals(0, dao.itemCount())
         assertNull(dao.preparedSetSince(0L))
-        assertTrue(dao.sourcesOf("word|ja|散歩").isEmpty())
+        assertTrue(dao.sourcesOf("demo|word|ja|散歩").isEmpty())
         assertFalse(seed.hasDemo())
         assertFalse(seed.isOffered(aiConfigured = false))
     }
@@ -60,7 +85,7 @@ class FirstGroupDeviceTest {
     @Test fun clearOnlyRemovesTheDemoSideOfSharedItems() = runBlocking<Unit> {
         val dao = db.learningAiDao()
         seed.seed()
-        val key = "word|ja|散歩"
+        val key = "demo|word|ja|散歩"
         val sentence = dao.allSentences().first().copy(id = "real", sentenceKey = "real", bookId = "book",
             bookTitle = "书", sourceText = "今朝散歩した。", unknownOrigin = false)
         dao.insertSentenceIgnoringExisting(sentence)
@@ -96,7 +121,7 @@ class FirstGroupDeviceTest {
         seed.clear()
         assertEquals(setOf("散歩", "約束", "手紙", "〜そうに見える", "〜にもかかわらず", "試合"), dao.allItems().map { it.canonical }.toSet())
         assertTrue(dao.allItems().all { it.sourceCount == 0 })
-        assertEquals("我的释义", dao.itemByKey("word|ja|散歩")!!.meaning)
+        assertEquals("我的释义", dao.itemByKey("demo|word|ja|散歩")!!.meaning)
         assertEquals(1, dao.allFsrsStates().size)
         assertEquals(listOf(question), dao.allQuizQuestions())
         assertEquals(listOf(answer), dao.allQuizAnswers())
@@ -134,8 +159,8 @@ class FirstGroupDeviceTest {
         val library = dao.observeAcceptedGrammar().first()
         assertEquals(listOf("〜そうに見える", "〜にもかかわらず"), library.map { it.canonical }.sorted())
         assertEquals("N2 · AI 估", LearningItemActions.levelText(library.single { it.canonical == "〜にもかかわらず" }))
-        assertEquals(true, dao.isHomographByLookupKey("ja|手紙"))
-        assertEquals(false, dao.isHomographByLookupKey("ja|散歩"))
+        assertEquals(true, dao.isHomographByLookupKey(dao.allItems().single { it.canonical == "手紙" }.lookupKey!!))
+        assertEquals(false, dao.isHomographByLookupKey(dao.allItems().single { it.canonical == "散歩" }.lookupKey!!))
         assertNull(dao.isHomographByLookupKey("ja|犬"))
         actions.dismissAll(library)
         assertTrue(dao.observeAcceptedGrammar().first().isEmpty())

@@ -78,7 +78,7 @@ enum LearningStore {
                 predicate: #Predicate { $0.isFavorite }
             ))) ?? []
         }
-        let inputs = words.map { WordReviewSnapshot.Input(id: $0.id, data: $0.reviewData) }
+        let inputs = words.filter { !$0.lookupKey.hasPrefix("demo|") }.map { WordReviewSnapshot.Input(id: $0.id, data: $0.reviewData) }
         guard let snapshot = try? WordReviewSnapshot(inputs: inputs) else { return [] }
         let byID = Dictionary(uniqueKeysWithValues: words.map { ($0.id, $0) })
         return snapshot.dueIDs(at: now).compactMap { byID[$0] }
@@ -152,6 +152,19 @@ enum LearningStore {
         try save(modelContext)
     }
 
+    /// Save together with the answer. A stale card produces neither a schedule update nor an answer.
+    static func advanceDirectIfDue(_ key: String, grade: ReviewGrade, at stamp: Date, in context: ModelContext) throws -> Bool {
+        let stateKey = "direct|" + key
+        let request = FetchDescriptor<FSRSStateRecord>(predicate: #Predicate { $0.stateKey == stateKey })
+        guard let row = try context.fetch(request).first, row.dueAt <= stamp else { return false }
+        let minutes = JerreaderFSRSScheduler.minutes(from: stamp)
+        let start = row.reps == 0 ? JerreaderFSRSCard.new(atMinutes: minutes) : FSRSRows.card(row)
+        FSRSRows.apply(JerreaderFSRSScheduler.app.review(start, grade: FSRSRows.grade(grade), atMinutes: minutes), to: row)
+        row.reps += 1; row.updatedAt = stamp
+        if grade == .unknown { row.lapses += 1 }
+        return true
+    }
+
     // MARK: Review sessions
 
     /// What a review group holds.
@@ -171,6 +184,7 @@ enum LearningStore {
         var introducedSentences = 0
         /// Items first or again answered today, for the ring.
         var reviewedToday = 0
+        var relearningToday = 0
     }
 
     private struct SessionMaterial {
@@ -182,15 +196,39 @@ enum LearningStore {
         var bookOrder: [String]
     }
 
+    /// Deleting a favorite removes its queue slot, not the ratings already made.
+    /// Never add a second copy of a rating that is still attached to a live record.
+    static func retiredReviews(_ links: [LearningLink], words: [WordLookupRecord],
+                               favorites: [TranslationFavoriteRecord]) -> (words: [Data], sentences: [Data]) {
+        let activeWords = Set(words.map(\.lookupKey))
+        let activeCards = Set(favorites.map(\.favoriteKey))
+        var oldWords: [Data] = [], oldSentences: [Data] = []
+        for link in links {
+            if link.key.hasPrefix("pausedWord:"), !link.key.hasPrefix("pausedWord:demo|"),
+               !activeWords.contains(String(link.key.dropFirst(11))), let data = Data(base64Encoded: link.value) {
+                oldWords.append(data)
+            } else if link.key.hasPrefix("paused:"), !link.key.hasPrefix("paused:demo|"),
+                      !activeCards.contains(String(link.key.dropFirst(7))), let data = Data(base64Encoded: link.value) {
+                oldSentences.append(data)
+            }
+        }
+        return (oldWords, oldSentences)
+    }
+
     private static func sessionMaterial(
         bookID: UUID?,
         in modelContext: ModelContext
     ) -> SessionMaterial {
         let books = ((try? modelContext.fetch(FetchDescriptor<BookRecord>())) ?? [])
             .sorted { ($0.lastOpenedAt ?? .distantPast) > ($1.lastOpenedAt ?? .distantPast) }
-        let allWords = (try? modelContext.fetch(FetchDescriptor<WordLookupRecord>(
-            predicate: #Predicate { $0.isFavorite }
-        ))) ?? []
+        let allWords = (try? modelContext.fetch(FetchDescriptor<WordLookupRecord>())) ?? []
+        let favorites = (try? modelContext.fetch(FetchDescriptor<TranslationFavoriteRecord>())) ?? []
+        var links: [LearningLink] = []
+        if modelContext.container.schema.entities.contains(where: { $0.name == "LearningLink" }) {
+            links = (try? modelContext.fetch(FetchDescriptor<LearningLink>(
+                predicate: #Predicate { $0.key.starts(with: "paused") }))) ?? []
+        }
+        let retired = retiredReviews(links, words: allWords, favorites: favorites)
         let encounters = (try? modelContext.fetch(FetchDescriptor<WordEncounterRecord>())) ?? []
         // A word belongs to the book of its latest encounter, else its old source book.
         var latest: [String: WordEncounterRecord] = [:]
@@ -204,14 +242,17 @@ enum LearningStore {
         let belongingKeys: Set<String>? = bookID.map { id in
             Set(WordEncounterStore.words(belongingTo: id, in: modelContext).map(\.lookupKey))
         }
-        for word in allWords {
+        for word in allWords where !word.lookupKey.hasPrefix("demo|") {
             let review = state(of: word)
             wordStates.append(review)
+            guard word.isFavorite else { continue }
             if let belongingKeys, !belongingKeys.contains(word.lookupKey) { continue }
             let owner = (latest[word.lookupKey]?.bookID ?? word.sourceBookID)?.uuidString
             items.append(.init(id: word.id.uuidString, kind: .word, bookID: owner, state: review, createdAt: word.createdAt))
         }
-        for favorite in (try? modelContext.fetch(FetchDescriptor<TranslationFavoriteRecord>())) ?? [] {
+        wordStates += retired.words.map { WordReviewState.decode($0) }
+        sentenceStates += retired.sentences.map { WordReviewState.decode($0) }
+        for favorite in favorites where !favorite.favoriteKey.hasPrefix("demo|") {
             let review = state(of: favorite)
             sentenceStates.append(review)
             if let bookID, favorite.bookID != bookID { continue }
@@ -278,9 +319,11 @@ enum LearningStore {
             sentences.filter { $0.state.isNew && $0.state.isInQueue }.count,
             ReviewSessionRules.newAllowance(limit: limits.newSentences, introducedToday: introducedSentences))
         let start = calendar.startOfDay(for: now)
-        counts.reviewedToday = material.items.filter {
-            ($0.state.answers.last?.at ?? .distantPast) >= start
+        counts.relearningToday = material.items.filter {
+            $0.state.isDue(at: now) && ($0.state.history.last?.at ?? .distantPast) >= start
         }.count
+        let reviewed = bookID == nil ? material.wordStates + material.sentenceStates : material.items.map(\.state)
+        counts.reviewedToday = reviewed.filter { ($0.history.last?.at ?? .distantPast) >= start }.count
         return counts
     }
 

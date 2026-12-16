@@ -65,7 +65,7 @@ class AIUsageMigrationTest {
     @Test fun version10RowsSurviveAndTheUsageTablesWork() = runBlocking {
         createVersion10()
         val database = Room.databaseBuilder(context, JerreaderDatabase::class.java, name)
-            .addMigrations(JerreaderDatabase.MIGRATION_10_11, JerreaderDatabase.MIGRATION_11_12).allowMainThreadQueries().build()
+            .addMigrations(JerreaderDatabase.MIGRATION_10_11, JerreaderDatabase.MIGRATION_11_12, JerreaderDatabase.MIGRATION_12_13).allowMainThreadQueries().build()
         try {
             assertEquals(3, database.learningDao().word("ja|食べる")!!.lookupCount)
             val utc = ZoneId.of("UTC")

@@ -1,12 +1,12 @@
+import Combine
 import Foundation
 import SwiftData
 import UserNotifications
 
 // 2.10.0 (R3 batch 2): 每日复习提醒, the Swift side of Android's
 // ReviewReminderScheduler: a local notification at the reader's time, which
-// only says how many words are due ("今天有 N 个词要复习"), nothing of their
-// content. A tap opens the review page (`Notification.Name.reviewReminderOpened`,
-// which the interface batch turns into the page). The permission is asked only
+// only gives due counts. A tap opens mixed review from any tab.
+// Permission is requested only
 // when the reader turns the reminder on: the settings screen calls
 // `requestPermission()` then, and nothing here asks by itself.
 //
@@ -17,9 +17,23 @@ import UserNotifications
 // made again whenever the app starts, comes forward, the setting changes or a
 // review ends (`apply`). `sendTestNotification()` is for the 发一条测试通知 button.
 
-extension Notification.Name {
-    /// Posted (main thread) when the reader taps the review reminder; the interface opens the review page.
-    static let reviewReminderOpened = Notification.Name("JerreaderReviewReminderOpened")
+/// A cold launch may receive the tap before the tab view exists. Retain
+/// just the navigation intent, never the notification or its content.
+@MainActor
+final class ReviewReminderRoute: ObservableObject {
+    static let shared = ReviewReminderRoute()
+    @Published private(set) var pending = false
+
+    func open(identifier: String) {
+        guard identifier.hasPrefix(ReviewReminderScheduler.identifierPrefix + ".") else { return }
+        pending = true
+    }
+
+    func consume() -> Bool {
+        guard pending else { return false }
+        pending = false
+        return true
+    }
 }
 
 /// The notification centre's delegate: shows a banner while the app is open (the test notification) and reports a tap.
@@ -33,8 +47,8 @@ final class ReviewReminderDelegate: NSObject, UNUserNotificationCenterDelegate, 
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        guard response.notification.request.identifier.hasPrefix(ReviewReminderScheduler.identifierPrefix) else { return }
-        await MainActor.run { NotificationCenter.default.post(name: .reviewReminderOpened, object: nil) }
+        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
+        await ReviewReminderRoute.shared.open(identifier: response.notification.request.identifier)
     }
 }
 

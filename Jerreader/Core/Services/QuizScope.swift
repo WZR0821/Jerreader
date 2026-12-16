@@ -14,22 +14,32 @@ struct QuizScope: Equatable, Sendable {
     var kinds: [String] = []
     var levels: [String] = []
     var states: [String] = []
+    var recent = false
+    var language: String?
+    var questionType: String?
 
     /// Nothing narrowed: today's recommendation.
-    var isRecommendation: Bool { source == .all && kinds.isEmpty && levels.isEmpty && states.isEmpty }
+    var isRecommendation: Bool { source == .all && bookId == nil && !recent && language == nil && questionType == nil && kinds.isEmpty && levels.isEmpty && states.isEmpty }
 
-    init(source: Source = .all, bookId: String? = nil, kinds: [String] = [], levels: [String] = [], states: [String] = []) {
+    init(source: Source = .all, bookId: String? = nil, kinds: [String] = [], levels: [String] = [], states: [String] = [],
+         recent: Bool = false, language: String? = nil, questionType: String? = nil) {
         self.source = source
         self.bookId = bookId
         self.kinds = kinds
         self.levels = levels
         self.states = states
+        self.recent = recent
+        self.language = language
+        self.questionType = questionType
     }
 
     /// From the payload's `scope` object; nil when there is none.
     init?(payload: [String: Any]) {
         guard let object = payload["scope"] as? [String: Any] else { return nil }
         source = (object["source"] as? String).flatMap(Source.init(rawValue:)) ?? .all
+        recent = object["recent"] as? Bool ?? false
+        language = object["language"] as? String
+        questionType = object["type"] as? String
         bookId = object["bookId"] as? String
         kinds = (object["kinds"] as? [String]) ?? []
         levels = (object["levels"] as? [String]) ?? []
@@ -38,6 +48,9 @@ struct QuizScope: Equatable, Sendable {
 
     var json: JerreaderJSONValue {
         var fields: [String: JerreaderJSONValue] = ["source": .string(source.rawValue)]
+        if recent { fields["recent"] = .bool(true) }
+        if let language { fields["language"] = .string(language) }
+        if let questionType { fields["type"] = .string(questionType) }
         if let bookId { fields["bookId"] = .string(bookId) }
         fields["kinds"] = .array(kinds.map { .string($0) })
         fields["levels"] = .array(levels.map { .string($0) })
@@ -58,11 +71,12 @@ struct QuizScope: Equatable, Sendable {
     }
 
     func admits(_ facts: Facts, now: Date) -> Bool {
+        if let bookId, bookId.isEmpty || !facts.bookIds.contains(bookId) { return false }
         if !kinds.isEmpty, !kinds.contains(facts.kind) { return false }
         if !levels.isEmpty, !(facts.level.map { levels.contains($0) } ?? false) { return false }
         switch source {
         case .all: break
-        case .book: if let bookId, !facts.bookIds.contains(bookId) { return false }
+        case .book: if bookId == nil { return false }
         case .recent7: if facts.lastSeen < now.addingTimeInterval(-7 * 86_400) { return false }
         case .favorites: if !facts.isFavorite { return false }
         }

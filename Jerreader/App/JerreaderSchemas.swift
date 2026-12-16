@@ -481,15 +481,46 @@ enum JerreaderSchemaV5: VersionedSchema {
     ]
 }
 
+// Keep V1...V5 and all their @Model types frozen. These tables carry only new state.
+@Model
+final class LearningReceipt {
+    @Attribute(.unique) var key: String
+    var applied: Int
+    var pending: Int
+    init(key: String, applied: Int = 0, pending: Int = 0) {
+        self.key = key
+        self.applied = applied
+        self.pending = pending
+    }
+}
+
+@Model
+final class LearningLink {
+    @Attribute(.unique) var key: String
+    var value: String
+    init(_ key: String, _ value: String) {
+        self.key = key
+        self.value = value
+    }
+}
+
+enum JerreaderSchemaV6: VersionedSchema {
+    static let versionIdentifier = Schema.Version(6, 0, 0)
+    static let models: [any PersistentModel.Type] = JerreaderSchemaV5.models + [
+        LearningReceipt.self, LearningLink.self
+    ]
+}
+
 enum JerreaderMigrationPlan: SchemaMigrationPlan {
     static let schemas: [any VersionedSchema.Type] = [
         JerreaderSchemaV1.self, JerreaderSchemaV2.self, JerreaderSchemaV3.self, JerreaderSchemaV4.self,
-        JerreaderSchemaV5.self,
+        JerreaderSchemaV5.self, JerreaderSchemaV6.self,
     ]
     static let stages: [MigrationStage] = [
         .lightweight(fromVersion: JerreaderSchemaV1.self, toVersion: JerreaderSchemaV2.self),
         .lightweight(fromVersion: JerreaderSchemaV2.self, toVersion: JerreaderSchemaV3.self),
         .lightweight(fromVersion: JerreaderSchemaV3.self, toVersion: JerreaderSchemaV4.self),
         .lightweight(fromVersion: JerreaderSchemaV4.self, toVersion: JerreaderSchemaV5.self),
+        .lightweight(fromVersion: JerreaderSchemaV5.self, toVersion: JerreaderSchemaV6.self),
     ]
 }

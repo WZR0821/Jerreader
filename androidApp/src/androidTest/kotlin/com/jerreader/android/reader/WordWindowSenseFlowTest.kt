@@ -139,7 +139,7 @@ class WordWindowSenseFlowTest {
         val settingsBefore = graph.learningAISettings.current()
         var proactivity = LearningProactivity.Normal
         var cap: Long? = null
-        graph.wordSenseFollower = WordSenseFollower(ai, { proactivity }, { cap }, { true }, { 0L })
+        graph.wordSenseFollower = WordSenseFollower(ai, { proactivity }, { cap }, { true }, { 0L }, { 0L })
         try {
             val intent = Intent(context, ReaderActivity::class.java).putExtra(ReaderActivity.EXTRA_BOOK_ID, book.id)
             ActivityScenario.launch<ReaderActivity>(intent).use { scenario ->
@@ -182,7 +182,7 @@ class WordWindowSenseFlowTest {
                 // The day's cap reached: the follower asks nothing either (checked against the tokens the usage table holds).
                 proactivity = LearningProactivity.Normal
                 cap = 1L
-                graph.wordSenseFollower = WordSenseFollower(ai, { proactivity }, { cap }, { true }, { 5L })
+                graph.wordSenseFollower = WordSenseFollower(ai, { proactivity }, { cap }, { true }, { 5L }, { 0L })
                 val third = "手紙を書くのは久しぶりだ。"
                 withContext(Dispatchers.Main) {
                     activity.showWordLookupForTesting(WordLookupCardState.Loading(analysis()))
@@ -207,7 +207,7 @@ class WordWindowSenseFlowTest {
         val book = graph.importService.importPublication(Uri.fromFile(epub)).book
         val originalFollower = graph.wordSenseFollower
         // The model stays out of this one.
-        graph.wordSenseFollower = WordSenseFollower(RecordingAI(null), { LearningProactivity.Quiet }, { null }, { false }, { 0L })
+        graph.wordSenseFollower = WordSenseFollower(RecordingAI(null), { LearningProactivity.Quiet }, { null }, { false }, { 0L }, { 0L })
         try {
             // A word the reader collected, met before in another sentence, and its 整理 item marked 同形异义.
             val earlier = "昨日も公園で散歩した。"

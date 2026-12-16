@@ -80,6 +80,11 @@ struct ReadingActivity: Codable, Equatable, Sendable {
 }
 
 struct ReadingGrowthSnapshot: Sendable {
+    struct Attempt: Equatable, Sendable {
+        let at: Date
+        let correct: Bool?
+        let bookID: UUID?
+    }
     struct Request: Equatable, Sendable {
         let activities: [Data?]
         let reviews: [Data?]
@@ -87,6 +92,8 @@ struct ReadingGrowthSnapshot: Sendable {
         let bookID: UUID?
         let calendar: Calendar
         let enabled: Bool
+        var attempts: [Attempt] = []
+        var today = Date()
     }
     struct Row: Identifiable, Sendable {
         let id: String
@@ -97,6 +104,10 @@ struct ReadingGrowthSnapshot: Sendable {
     let queries: Int
     let answerCount: Int
     let knownAnswers: Int
+    let repetitions: Int
+    let correctCount: Int
+    let objectiveCount: Int
+    let learningStreak: Int
     let maxSeconds: Double
     var readingDays: Int { rows.filter { $0.value.seconds > 0 }.count }
 
@@ -116,17 +127,33 @@ struct ReadingGrowthSnapshot: Sendable {
             }
         }
         let end = request.calendar.date(byAdding: .day, value: 7, to: request.start)!
-        var count = 0
-        var known = 0
+        var count = 0, known = 0, repeats = 0
+        var active = Set<Date>()
         for data in request.reviews {
             try checkpoint()
-            for answer in WordReviewState.decode(data).answers {
-                if answer.at >= request.start && answer.at < end && (request.bookID == nil || answer.bookID == request.bookID) {
-                    count += 1
-                    if answer.known { known += 1 }
-                }
-            }
+            let answers = WordReviewState.decode(data).history.filter {
+                $0.quizAnswerID == nil && (request.bookID == nil || $0.bookID == request.bookID)
+            }.sorted { $0.at < $1.at }
+            active.formUnion(answers.map { request.calendar.startOfDay(for: $0.at) })
+            let week = answers.filter { $0.at >= request.start && $0.at < end }
+            let first = LearningSessionRules.firstRatings(week.map { ReadingActivity.key($0.at, calendar: request.calendar) })
+            count += first.count
+            repeats += week.count - first.count
+            known += first.filter { week[$0].known }.count
         }
+        let attempts = request.attempts.filter { request.bookID == nil || $0.bookID == request.bookID }
+        active.formUnion(attempts.map { request.calendar.startOfDay(for: $0.at) })
+        let graded = attempts.filter { $0.at >= request.start && $0.at < end }.compactMap(\.correct)
+        objectiveCount = graded.count
+        correctCount = graded.filter { $0 }.count
+        repetitions = repeats
+        var day = request.calendar.startOfDay(for: request.today)
+        var streak = 0
+        while active.contains(day), let previous = request.calendar.date(byAdding: .day, value: -1, to: day) {
+            streak += 1
+            day = previous
+        }
+        learningStreak = streak
         rows = dates.map { Row(id: $0, value: days[$0]!) }
         seconds = rows.reduce(0) { $0 + $1.value.seconds }
         queries = rows.reduce(0) { $0 + $1.value.queries }

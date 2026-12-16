@@ -43,15 +43,14 @@ class LearningAutomation(
         val before = startOfToday()
         val waiting = dao.unorganizedSentenceCount(null, before)
         val queued = ArrayList<AITask>()
-        if (LearningProactivityRules.shouldAutoOrganize(current.proactivity, current.sentencesConsent, lastAutoDay(), day, waiting)) {
+        if (current.savesHistory && !current.queuePaused && LearningProactivityRules.shouldAutoOrganize(current.proactivity, current.sentencesConsent, lastAutoDay(), day, waiting)) {
             queued += queue.enqueue(
                 AITaskKind.Organize.id, "organize|$day", JSONObject().put("beforeMs", before).toString(), AITrigger.Automatic
             )
             setLastAutoDay(day)
         }
         if (current.autoQuiz && current.savesHistory && !current.queuePaused && LearningProactivityRules.shouldAutoPrepareQuiz(current.proactivity, current.sentencesConsent) &&
-            dao.itemsByStatus("accepted").size >= QuizPrepareTaskHandler.MIN_QUESTIONS &&
-            dao.openPreparedSetCount(before) == 0
+            dao.openPreparedSetCount(0L) == 0 && dao.taskByDedupeKey("quiz_prepare|$day") == null
         ) {
             queued += queue.enqueue(
                 AITaskKind.PrepareQuiz.id, "quiz_prepare|$day",
@@ -63,8 +62,12 @@ class LearningAutomation(
     }
 
     /** 整理 by tap (any mode): the sentences waiting, all the way to now; sent at once, not held by 仅 Wi-Fi or the limit. */
-    suspend fun organizeNow(bookId: String? = null): AITask {
-        val payload = JSONObject().apply { bookId?.let { put("bookId", it) } }.toString()
+    suspend fun organizeNow(bookId: String? = null, batches: Int = OrganizeTaskHandler.DEFAULT_MAX_BATCHES, before: Long = Long.MAX_VALUE,
+                            confirmed: List<String>? = null): AITask {
+        val payload = JSONObject().put("maxBatches", batches).put("beforeMs", before).apply {
+            bookId?.let { put("bookId", it) }
+            confirmed?.let { put("confirmed", org.json.JSONArray(it)) }
+        }.toString()
         return queue.enqueue(AITaskKind.Organize.id, "organize|manual", payload, AITrigger.Manual).also { onQueued() }
     }
 
@@ -76,8 +79,8 @@ class LearningAutomation(
         ).also { onQueued() }
 
     /** 出题 by tap with a range (一键出题): payload keys `scope.source`, `bookId`, `kinds`, `levels`, `states`; no scope = today's recommendation. */
-    suspend fun prepareQuizNow(count: Int, scope: com.jerreader.shared.ai.QuizScope?): AITask =
-        queue.enqueue(AITaskKind.PrepareQuiz.id, "quiz_prepare|manual", QuizScopeJson.payload(count, scope), AITrigger.Manual).also { onQueued() }
+    suspend fun prepareQuizNow(count: Int, scope: com.jerreader.shared.ai.QuizScope?, digest: String? = null): AITask =
+        queue.enqueue(AITaskKind.PrepareQuiz.id, "quiz_prepare|manual", QuizScopeJson.payload(count, scope, digest), AITrigger.Manual).also { onQueued() }
 
     /** Queues 分级 for the grammar points still without a level; the task itself finds them. */
     suspend fun gradeWaiting(trigger: AITrigger) {

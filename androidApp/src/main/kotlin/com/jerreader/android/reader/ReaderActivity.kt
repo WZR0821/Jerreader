@@ -3206,10 +3206,6 @@ class ReaderActivity : AppCompatActivity() {
                         onDismiss = ::dismissTranslation,
                         onRetry = ::retryTranslation,
                         onCopy = ::copyTranslation,
-                        practice = { result ->
-                            com.jerreader.android.ui.PracticeButton(graph, com.jerreader.android.ui.PracticeLine(
-                                translation.sourceText, result, book?.id, book?.title, currentTranslationLocatorJson ?: latestLocatorJson), true)
-                        },
                         onFavorite = { result -> favoriteTranslation(translation, result) },
                         isFavorited = isCurrentTranslationFavorited,
                         isSpeaking = com.jerreader.android.speech.SpeechFeatureAvailability.IS_ENABLED &&
@@ -3732,7 +3728,7 @@ class ReaderActivity : AppCompatActivity() {
             try {
                 lookupTally = recordLookupTally(
                     explanation, explanation.surfaceForm,
-                    encounter = bookEncounter(explanation.sentenceContext, explanation.definitions.firstOrNull(), explanation.surfaceForm)
+                    encounter = bookEncounter(explanation.sentenceContext, null, explanation.surfaceForm)
                 )
                 recordedReaderLookupKey = key
                 loadWordWindowExtras(key, explanation, serial)
@@ -3780,11 +3776,13 @@ class ReaderActivity : AppCompatActivity() {
         val cacheKey = SenseFollowRules.cacheKey(word, sentence)
         senseFollowCache[cacheKey]?.let { wordWindowSense = it; return }
         val serial = wordWindowSerial
+        val follower = graph.wordSenseFollower
+        val permission = follower.permission() ?: return
         senseFollowJob = lifecycleScope.launch {
             delay(SenseFollowRules.DELAY_MS)
             if (serial != wordWindowSerial) return@launch
             val sense = try {
-                graph.wordSenseFollower.follow(word, sentence)
+                follower.follow(word, sentence, permission)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -3822,7 +3820,7 @@ class ReaderActivity : AppCompatActivity() {
         )
         return graph.learningRecords.recordLookupWithFeedback(
             value, book?.id, book?.title, counted = counted,
-            encounter = if (counted) bookEncounter(value.sentenceContext, value.definitions.firstOrNull(), value.surfaceForm) else null
+            encounter = if (counted) bookEncounter(value.sentenceContext, null, value.surfaceForm) else null
         ).also { lookupSheetFromTranslationCard = false }
     }
 
@@ -3916,11 +3914,12 @@ class ReaderActivity : AppCompatActivity() {
         val language = translationSourceLanguage(state) ?: LanguageCode.ENGLISH
         // The card's sentence goes with the word (2.7.0): the dictionary reads it, and the encounter keeps it.
         val sentence = LearningRecordRepository.sentenceAround(word, state.context, language)
-        val encounter = bookEncounter(sentence, state.result.translatedText.takeIf { it.isNotBlank() }, word)
+        // A single-word translation is not a translation of the surrounding sentence.
+        val encounter = bookEncounter(sentence, null, word)
         lifecycleScope.launch {
             try {
                 val explanation = withContext(Dispatchers.IO) {
-                    graph.lexicalLookupService.lookup(
+                    graph.localLexicalLookupService.lookup(
                         word = word,
                         sentenceContext = sentence,
                         language = language,
@@ -4001,7 +4000,7 @@ class ReaderActivity : AppCompatActivity() {
         val result = state.result
         lifecycleScope.launch {
             val saved = runCatching {
-                graph.learningRecords.isTranslationFavorited(sourceText, result)
+                graph.learningRecords.isTranslationFavorited(sourceText, result, book?.id)
             }.getOrDefault(false)
             if (currentTranslationState?.sourceText == sourceText) {
                 isCurrentTranslationFavorited = saved
@@ -4351,7 +4350,7 @@ class ReaderActivity : AppCompatActivity() {
                 val sentence = LearningRecordRepository.sentenceAround(
                     word, (state as? TranslationCardState.Success)?.context, language)
                 val explanation = runCatching {
-                    withContext(Dispatchers.IO) { graph.lexicalLookupService.lookup(
+                    withContext(Dispatchers.IO) { graph.localLexicalLookupService.lookup(
                         word = word,
                         sentenceContext = sentence,
                         language = language,
@@ -4382,7 +4381,7 @@ class ReaderActivity : AppCompatActivity() {
                 }
                 val counted = recordLookupTally(
                     explanation, word, favorite = true,
-                    encounter = bookEncounter(sentence, finishedTranslation(word)?.translatedText, word)
+                    encounter = bookEncounter(sentence, null, word)
                 )
                 ownDeferred?.complete(counted)
                 // The card's word is counted now: its 第 N 次查 shows, and its 查词
@@ -4428,7 +4427,7 @@ class ReaderActivity : AppCompatActivity() {
                 } else {
                     graph.learningRecords.deleteTranslationFavorite(
                         sourceText = state.sourceText,
-                        result = result
+                        result = result, bookId = book?.id
                     )
                 }
             } catch (cancelled: CancellationException) {
@@ -4950,7 +4949,7 @@ class ReaderActivity : AppCompatActivity() {
                         sourceBookId = book?.id,
                         sourceBookTitle = book?.title,
                         favorite = true,
-                        encounter = bookEncounter(explanation.sentenceContext, explanation.definitions.firstOrNull(), explanation.surfaceForm)
+                        encounter = bookEncounter(explanation.sentenceContext, null, explanation.surfaceForm)
                     )
                     recordedReaderLookupKey = key
                 }

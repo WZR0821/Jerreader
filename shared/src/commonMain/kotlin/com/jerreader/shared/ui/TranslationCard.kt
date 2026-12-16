@@ -292,7 +292,6 @@ fun TranslationCard(
      * with no limit, from the body's scroll state (see [TranslationCardScrollProbe]).
      */
     scrollProbe: TranslationCardScrollProbe? = null,
-    practice: (@Composable (TranslationResult) -> Unit)? = null
 ) {
     val success = state as? TranslationCardState.Success
     // A translation still being written cannot be starred, copied or asked
@@ -439,7 +438,6 @@ fun TranslationCard(
                 scrollProbe = scrollProbe,
                 modifier = if (boundedHeight) Modifier.weight(1f, fill = false) else Modifier
             )
-            if (finished != null && onFavorite != null) practice?.invoke(finished.result)
             footer?.invoke()
         }
     }

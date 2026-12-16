@@ -77,9 +77,10 @@ final class FSRSReviewService {
         var ladder = legacy
         ladder.grade(grade, at: answeredAt, bookID: bookID)
         ladder.answers[ladder.answers.count - 1].reviewGrade = grade.rawValue
+        ladder.answers[ladder.answers.count - 1].eventID = UUID()
         // A record that was reset (no answers) starts again; otherwise the stored FSRS state, else the old record
         // converted, else a new card.
-        let stored: FSRSStateRecord? = legacy.answers.isEmpty ? nil : FSRSRows.row(kind: itemKind, key: itemKey, in: context)
+        let stored: FSRSStateRecord? = legacy.isNew ? nil : FSRSRows.row(kind: itemKind, key: itemKey, in: context)
         let converted = stored == nil ? FSRSRows.legacyCard(legacy) : nil
         let atMinutes = JerreaderFSRSScheduler.minutes(from: answeredAt)
         let card = stored.map(FSRSRows.card) ?? converted ?? JerreaderFSRSCard.new(atMinutes: atMinutes)

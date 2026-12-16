@@ -33,13 +33,14 @@ class ChatGPTPlanCompletion(
         input: String,
         quick: Boolean,
         /** Told what the answer cost and said (2.9.0), for the usage count. */
-        attempt: AIUsageAttempt? = null
+        attempt: AIUsageAttempt? = null,
+        allowAuthReplay: Boolean = true
     ): String {
         val timeout = if (quick) QUICK_TIMEOUT_MILLIS else EXPLANATION_TIMEOUT_MILLIS
         val extra = AIRequestTuning.extraFields(direct.kind, AIAPIStyle.RESPONSES, direct.model, direct.reasoning, quick)
         var token = accessToken(rejected = null)
         var response = send(ChatGPTPlanRequests.responses(token, direct.model, instructions, input, extra, timeout))
-        if (response.status == 401) {
+        if (allowAuthReplay && response.status == 401) {
             // The refused request was sent: it is a record of its own (2.9.0).
             attempt?.recordRefusedRequest()
             token = accessToken(rejected = token)

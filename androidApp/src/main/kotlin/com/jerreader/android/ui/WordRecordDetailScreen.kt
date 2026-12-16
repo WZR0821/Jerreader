@@ -1,5 +1,6 @@
 package com.jerreader.android.ui
 
+import com.jerreader.android.data.PersonalCardNote
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.expandVertically
@@ -145,7 +146,7 @@ fun WordRecordDetailScreen(
                     WordEntryHairline()
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         WordEntryActionTile("复制", JerreaderIcon.COPY, modifier = Modifier.weight(1f), onClick = {
-                            clipboard.setText(AnnotatedString(listOfNotNull(record.surfaceForm, record.reading,
+                            clipboard.setText(AnnotatedString(listOfNotNull(record.surfaceForm, record.surfaceReading,
                                 record.definitionsText.replace(LearningRecordRepository.DEFINITION_SEPARATOR, "；"),
                                 record.usageNote, record.inflectionNote, record.sentenceContext, record.aiAnalysis).joinToString("\n")))
                             notice = "已复制" to "词条内容已复制到剪贴板。"
@@ -167,6 +168,9 @@ fun WordRecordDetailScreen(
                             }
                         )
                     }
+                }
+                if (appGraph != null && !record.lookupKey.startsWith("demo|")) {
+                    CardNoteButton(appGraph, PersonalCardNote(true, record.lookupKey, record.surfaceForm, record.sourceBookTitle.orEmpty()))
                 }
                 // Dates: two items with a hairline between, on a muted panel.
                 Row(
@@ -231,10 +235,10 @@ internal fun WordEntryCard(
             if (!lemma.isNullOrBlank() && lemma != surfaceForm) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     JerreaderGlyph(JerreaderIcon.SWAP, MaterialTheme.colorScheme.onSurface, Modifier.size(18.dp))
-                    SelectionContainer { Text("基本形：$lemma", style = JerreaderLearningType.headline) }
+                    SelectionContainer { Text("基本形：$lemma" + (reading?.takeIf(String::isNotBlank)?.let { "（$it）" } ?: ""), style = JerreaderLearningType.headline) }
                 }
             }
-            val shownReading = reading?.takeIf(String::isNotBlank)
+            val shownReading = com.jerreader.shared.learning.LearningSessionRules.faceReading(surfaceForm, lemma, reading)
             val shownPartOfSpeech = partOfSpeech?.takeIf(String::isNotBlank)
             if (shownReading != null || shownPartOfSpeech != null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -510,12 +514,12 @@ private fun WordSourcesSection(
                         isFirst = source.id == first?.id,
                         graph = graph,
                         canOpen = showOpenSource && graph != null && source.bookId != null &&
-                            notebookCanOpen(source.bookId, source.locatorJson, shelfIds),
+                            notebookCanOpen(source.bookId, source.locatorJson, shelfIds, source.pageIndex),
                         onOpen = {
                             val id = source.bookId
                             if (graph != null && id != null) {
                                 scope.launch {
-                                    if (!openLearningSource(context, graph, id, source.locatorJson, source.regionJson)) {
+                                    if (!openLearningSource(context, graph, id, source.locatorJson, source.regionJson, source.pageIndex)) {
                                         onNotice("无法打开", "这本书已不在书架上。")
                                     }
                                 }

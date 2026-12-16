@@ -6,6 +6,8 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var selectedTab: AppTab
+    @ObservedObject private var reminderRoute = ReviewReminderRoute.shared
+    @State private var reminderReview = false
     /// Changes some moments after the reader has left 设置, which rebuilds
     /// that tab's navigation stack. Tabs keep their stacks by default, so
     /// after an hour in a book 设置 still showed whichever sub-page had been
@@ -61,7 +63,7 @@ struct ContentView: View {
                 }
                 .tag(AppTab.library)
 
-            LearningHubView(translationSettings: translationSettings)
+            LearningHubView(translationSettings: translationSettings, reminderReview: $reminderReview)
                 .environment(\.learningOpenLibrary, { selectedTab = .library })
                 .jerreaderTabSurface(themeColor)
                 .tabItem {
@@ -83,6 +85,11 @@ struct ContentView: View {
         .tint(JerreaderTheme.accent(for: themeColor))
         .background(JerreaderCanvasBackground())
         .sensoryFeedback(.selection, trigger: selectedTab)
+        .onChange(of: reminderRoute.pending, initial: true) { _, pending in
+            guard pending, reminderRoute.consume() else { return }
+            selectedTab = .learning
+            reminderReview = true
+        }
         .onChange(of: selectedTab) { previous, current in
             scheduleSettingsReset(previous: previous, current: current)
         }

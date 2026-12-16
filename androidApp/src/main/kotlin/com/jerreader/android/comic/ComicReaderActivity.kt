@@ -2213,7 +2213,6 @@ private fun ComicFloatingTranslationLayer(
                 } else {
                     null
                 },
-                practice = { result -> session.practiceLine(result)?.let { com.jerreader.android.ui.PracticeButton(graph, it, true) } },
                 isFavorited = session.isCurrentCardFavorited,
                 isSpeaking = com.jerreader.android.speech.SpeechFeatureAvailability.IS_ENABLED &&
                     graph.speechService.isSpeaking.collectAsState().value &&

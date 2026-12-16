@@ -18,13 +18,17 @@ class WordSenseFollower(
     private val proactivity: () -> LearningProactivity,
     private val dailyLimit: () -> Long?,
     private val aiConfigured: () -> Boolean,
-    private val tokensToday: suspend () -> Long
+    private val tokensToday: suspend () -> Long,
+    val permission: () -> Long?
 ) {
     /** The cleaned one-line meaning in this sentence, or null when nothing was sent or nothing usable came back. */
-    suspend fun follow(word: String, sentence: String): String? {
+    suspend fun follow(word: String, sentence: String, expected: Long? = null): String? {
+        val revision = permission() ?: return null
+        if (expected != null && revision != expected) return null
         val cap = dailyLimit() ?: 0L
         val used = if (cap > 0) tokensToday() else 0L
         if (!SenseFollowRules.shouldFollow(proactivity(), aiConfigured(), used, cap)) return null
+        if (permission() != revision) return null
         val raw = port.runText(
             feature = AIFeature.EXPLAIN,
             system = SenseFollowRules.SYSTEM,
@@ -34,6 +38,6 @@ class WordSenseFollower(
             model = StructuredModelChoice.Learning,
             temperature = 0.2 // as iOS (LearningItemActions)
         ) ?: return null
-        return SenseFollowRules.clean(raw)
+        return if (permission() == revision) SenseFollowRules.clean(raw) else null
     }
 }

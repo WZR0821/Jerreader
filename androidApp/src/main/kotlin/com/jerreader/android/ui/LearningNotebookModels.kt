@@ -275,7 +275,7 @@ fun buildNotebookData(
         wordItems += NotebookWordItem(
             lookupKey = word.lookupKey,
             surface = word.surfaceForm,
-            reading = word.reading,
+            reading = word.surfaceReading,
             definition = definitions.joinToString("；"),
             status = VocabularyStatusRules.of(state),
             isFavorite = word.isFavorite,
@@ -319,8 +319,8 @@ fun buildNotebookData(
  * 回到原文 shows only when the book is still on the shelf and the place is known (SPEC 1.3): the book is in
  * [shelfIds] and the locator is not empty.
  */
-fun notebookCanOpen(bookId: String?, locatorJson: String?, shelfIds: Set<String>): Boolean =
-    bookId != null && bookId in shelfIds && !locatorJson.isNullOrEmpty()
+fun notebookCanOpen(bookId: String?, locatorJson: String?, shelfIds: Set<String>, page: Int? = null): Boolean =
+    bookId != null && bookId in shelfIds && (!locatorJson.isNullOrEmpty() || (page ?: -1) >= 0)
 
 // region 最近查过
 
@@ -421,7 +421,7 @@ object NotebookExport {
                             "word",
                             record.lemma ?: record.surfaceForm,
                             definitionsOf(record),
-                            record.reading.orEmpty(),
+                            record.surfaceReading.orEmpty(),
                             contextOf(record).orEmpty(),
                             record.sourceBookTitle.orEmpty()
                         ).joinToString(",", transform = ::csvField)
@@ -440,7 +440,7 @@ object NotebookExport {
                         kind = WORD_KIND,
                         front = record.surfaceForm,
                         back = definitionsOf(record),
-                        reading = record.reading?.takeIf(String::isNotBlank),
+                        reading = record.surfaceReading?.takeIf(String::isNotBlank),
                         context = contextOf(record),
                         tags = listOf("生词")
                     )
@@ -493,3 +493,11 @@ object NotebookExport {
 }
 
 // endregion
+
+internal val WordLookupEntity.surfaceReading: String?
+    get() = com.jerreader.shared.learning.LearningSessionRules.faceReading(surfaceForm, lemma, reading)
+
+internal val WordLookupEntity.reviewReading: String?
+    get() = surfaceReading ?: reading?.takeIf { it.isNotBlank() && !lemma.isNullOrBlank() }?.let {
+        "基本形 $lemma（$it）"
+    }

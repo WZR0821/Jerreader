@@ -203,7 +203,7 @@ internal object LearningUiFixtureSeed {
             GrammarNoteEntity(
                 title = "〜ながら：同时进行的动作", sentence = "音楽を聞きながら、本を読む。",
                 explanation = "动词ます形去掉ます后接「ながら」，表示同一个人同时进行两个动作，重点通常在后面的动作。",
-                language = "ja", tags = "同时进行，接续", bookId = BOOK_ID, bookTitle = BOOK_TITLE
+                language = "ja", tags = "同时进行，接续", bookId = BOOK_ID, bookTitle = BOOK_TITLE, locatorJson = BOOK_LOCATOR
             )
         )
 

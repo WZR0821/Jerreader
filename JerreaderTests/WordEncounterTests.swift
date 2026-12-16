@@ -45,7 +45,7 @@ final class WordEncounterTests: XCTestCase {
             container.mainContext.insert(note)
             try container.mainContext.save()
         }
-        let schema = Schema(versionedSchema: JerreaderSchemaV5.self)
+        let schema = Schema(versionedSchema: JerreaderSchemaV6.self)
         let upgraded = try ModelContainer(for: schema, migrationPlan: JerreaderMigrationPlan.self,
             configurations: [ModelConfiguration(schema: schema, url: url)])
         let context = upgraded.mainContext
@@ -277,6 +277,27 @@ final class WordEncounterTests: XCTestCase {
         XCTAssertTrue(name.hasSuffix(".jpg"))
     }
 
+    func testMissingPageDoesNotGuessWhichShortBalloonToRemoveOrIllustrate() throws {
+        let context = try makeContainer().mainContext
+        let store = TranslationFavoriteStore(modelContext: context, media: media)
+        let book = UUID()
+        let result = TranslationResult(sourceText: "ドキドキ", translatedText: "怦怦", sourceLanguage: .japanese,
+            targetLanguage: .simplifiedChinese, providerIdentifier: "mock", providerVersion: "1", isFromCache: false)
+        for page in [4, 5] {
+            try store.setFavorite(true, bookID: book, bookTitle: "漫", locatorJSON: nil, result: result,
+                                  comic: .init(pageIndex: page, regionJSON: nil))
+        }
+        store.attachCrop(Data("ambiguous".utf8), bookID: book, result: result)
+        try store.setFavorite(false, bookID: book, bookTitle: "漫", locatorJSON: nil, result: result)
+        let records = try context.fetch(FetchDescriptor<TranslationFavoriteRecord>())
+        XCTAssertEqual(records.count, 2)
+        XCTAssertTrue(records.allSatisfy { $0.cropFileName == nil })
+        store.attachCrop(Data("page-5".utf8), bookID: book, result: result, pageIndex: 4)
+        let name = try XCTUnwrap(records.first { $0.pageIndex == 4 }?.cropFileName)
+        XCTAssertEqual(media.data(for: name), Data("page-5".utf8))
+        XCTAssertNil(records.first { $0.pageIndex == 5 }?.cropFileName)
+    }
+
     func testComicFavoriteKeepsPlaceAndCropAndDeletingItRemovesTheCrop() throws {
         let context = try makeContainer().mainContext
         let store = TranslationFavoriteStore(modelContext: context, media: media)
@@ -386,7 +407,7 @@ final class WordEncounterTests: XCTestCase {
     private var heldContainers: [ModelContainer] = []
 
     private func makeContainer() throws -> ModelContainer {
-        let schema = Schema(versionedSchema: JerreaderSchemaV5.self)
+        let schema = Schema(versionedSchema: JerreaderSchemaV6.self)
         let container = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
         heldContainers.append(container)
         return container

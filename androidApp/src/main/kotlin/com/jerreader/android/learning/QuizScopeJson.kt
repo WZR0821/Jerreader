@@ -13,20 +13,27 @@ object QuizScopeJson {
         bookId = json.optString("bookId").takeIf { it.isNotEmpty() },
         kinds = strings(json.optJSONArray("kinds")),
         levels = strings(json.optJSONArray("levels")),
-        states = strings(json.optJSONArray("states"))
+        states = strings(json.optJSONArray("states")),
+        recent = json.optBoolean("recent"),
+        language = json.optString("language").takeIf { it.isNotBlank() },
+        questionType = json.optString("type").takeIf { it.isNotBlank() }
     )
 
     fun toJson(scope: QuizScope): JSONObject = JSONObject().apply {
         put("source", scope.source)
+        if (scope.recent) put("recent", true)
+        scope.language?.let { put("language", it) }
+        scope.questionType?.let { put("type", it) }
         scope.bookId?.let { put("bookId", it) }
         put("kinds", JSONArray(scope.kinds))
         put("levels", JSONArray(scope.levels))
         put("states", JSONArray(scope.states))
     }
 
-    fun payload(count: Int, scope: QuizScope?): String = JSONObject().apply {
+    fun payload(count: Int, scope: QuizScope?, digest: String? = null): String = JSONObject().apply {
         put("count", count)
         put("prepared", false)
+        digest?.let { put("digest", it) }
         if (scope != null && !scope.isRecommendation) put("scope", toJson(scope))
     }.toString()
 

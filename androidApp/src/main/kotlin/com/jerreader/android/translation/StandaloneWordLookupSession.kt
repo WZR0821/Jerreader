@@ -10,7 +10,8 @@ internal class StandaloneWordLookupSession(
     parent: CoroutineScope,
     private val service: LexicalLookupService,
     private val record: suspend (WordExplanation) -> Unit,
-    private val timeoutMillis: Long = 15_000
+    private val timeoutMillis: Long = 15_000,
+    private val onlineDictionary: LexicalLookupService = service
 ) {
     private val session = TranslationToolSession(parent)
 
@@ -21,7 +22,8 @@ internal class StandaloneWordLookupSession(
         available: WordExplanation?,
         onFound: (WordExplanation) -> Unit,
         onIssue: (String) -> Unit,
-        onFinished: () -> Unit
+        onFinished: () -> Unit,
+        online: Boolean = false
     ) {
         invalidate()
         session.launch(
@@ -33,7 +35,7 @@ internal class StandaloneWordLookupSession(
                 available?.takeIf {
                     it.surfaceForm == input.text && it.language == input.sourceLanguage &&
                         it.definitions.any(String::isNotBlank)
-                } ?: service.lookup(input.text, null, input.sourceLanguage)
+                } ?: (if (online) onlineDictionary else service).lookup(input.text, null, input.sourceLanguage)
             }.onSuccess { found ->
                 onFound(found)
                 runCatchingActive { record(found) }

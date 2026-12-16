@@ -74,7 +74,7 @@ class LearningReviewSessionLogicTest {
         fun card(encounter: WordEncounterEntity?) =
             ReviewCard("ja|a", ReviewSubject.Word(word()), encounter, VocabularyStatus.NEW, encounter?.bookId)
         assertEquals(
-            ReviewOpenTarget("b1", "{}", "{\"x\":0.1}"),
+            ReviewOpenTarget("b1", "{}", "{\"x\":0.1}", 2),
             reviewOpenTarget(card(encounter("b1", "{}", 2, "{\"x\":0.1}")), shelf)
         )
         assertNull("a word with no encounter has nowhere to go", reviewOpenTarget(card(null), shelf))
@@ -92,7 +92,11 @@ class LearningReviewSessionLogicTest {
         )
         val card = ReviewCard("f", ReviewSubject.Sentence(favorite), null, VocabularyStatus.NEW, "c1")
         val target = reviewOpenTarget(card, setOf("c1"))
-        assertEquals(ReviewOpenTarget("c1", "{\"page\":2}", "{\"x\":0.1,\"y\":0.2,\"w\":0.3,\"h\":0.4}"), target)
+        assertEquals(ReviewOpenTarget("c1", "{\"page\":2}", "{\"x\":0.1,\"y\":0.2,\"w\":0.3,\"h\":0.4}", 2), target)
+        val stale = card.copy(subject = ReviewSubject.Sentence(favorite.copy(locatorJson = "{\"page\":27}")))
+        val source = requireNotNull(reviewOpenTarget(stale, setOf("c1")))
+        assertEquals("{\"page\":2}", learningComicLocator(source.locatorJson, source.page))
+        assertEquals(target?.regionJson, source.regionJson)
         assertNull(reviewOpenTarget(card, emptySet()))
     }
 }

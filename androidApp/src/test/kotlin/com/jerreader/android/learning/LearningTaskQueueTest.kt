@@ -54,27 +54,21 @@ class LearningTaskQueueTest {
         assertEquals(0, LearningTaskStore(dao).find(first.id)!!.attempts)
     }
 
-    @Test fun aFailedTaskIsTriedOnceMoreAfterAPauseThenStopsFailed() = runBlocking<Unit> {
+    @Test fun aFailedTaskWaitsForExplicitRetry() = runBlocking<Unit> {
         var calls = 0
         queue.register("organize") { calls++; LearningTaskOutcome.failed("http 500") }
         val task = queue.enqueue("organize", "organize|d1", trigger = AITrigger.Automatic)
         assertTrue(queue.runNext())
-        assertEquals(AITaskStatus.Queued, status(task.id))
-        assertEquals("http 500", LearningTaskStore(dao).find(task.id)!!.lastError)
-        // The second try waits for the retry delay.
-        assertFalse(queue.runNext())
-        now += 60_000L
-        assertTrue(queue.runNext())
-        assertEquals(2, calls)
         assertEquals(AITaskStatus.Failed, status(task.id))
+        assertEquals("http 500", LearningTaskStore(dao).find(task.id)!!.lastError)
         now += 3_600_000L
         assertFalse(queue.runNext())
-        assertEquals(2, calls)
+        assertEquals(1, calls)
         // The reader's 再试 starts it over.
         queue.retry(task.id)
         assertEquals(AITaskStatus.Queued, status(task.id))
         assertTrue(queue.runNext())
-        assertEquals(3, calls)
+        assertEquals(2, calls)
     }
 
     @Test fun aHandlerThatThrowsFailsTheAttemptWithoutContent() = runBlocking<Unit> {
@@ -144,7 +138,7 @@ class LearningTaskQueueTest {
         assertEquals(AITaskStatus.Queued, status(unknown.id))
     }
 
-    @Test fun aTaskLeftRunningByAKilledProcessGoesBackToTheQueue() = runBlocking<Unit> {
+    @Test fun unknownResultDoesNotSendAgain() = runBlocking<Unit> {
         var calls = 0
         queue.register("organize") { calls++; LearningTaskOutcome.Success }
         val task = queue.enqueue("organize", "organize|d1")
@@ -152,11 +146,10 @@ class LearningTaskQueueTest {
         store.save(store.find(task.id)!!.copy(status = AITaskStatus.Running, attempts = 1))
         assertFalse(queue.runNext())
         queue.recoverInterrupted()
-        assertEquals(AITaskStatus.Queued, status(task.id))
+        assertEquals(AITaskStatus.Failed, status(task.id))
         assertEquals(1, store.find(task.id)!!.attempts)
-        assertTrue(queue.runNext())
-        assertEquals(1, calls)
-        assertEquals(2, store.find(task.id)!!.attempts)
+        assertFalse(queue.runNext())
+        assertEquals(0, calls)
     }
 
     @Test fun aCancelledTaskIsNotRun() = runBlocking<Unit> {

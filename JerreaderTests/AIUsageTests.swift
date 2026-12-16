@@ -501,7 +501,7 @@ final class AIUsageStoreTests: XCTestCase {
     private var held: [ModelContainer] = []
 
     private func makeContainer() throws -> ModelContainer {
-        let schema = Schema(versionedSchema: JerreaderSchemaV5.self)
+        let schema = Schema(versionedSchema: JerreaderSchemaV6.self)
         let container = try ModelContainer(
             for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)]
         )
@@ -620,7 +620,7 @@ final class AIUsageStoreTests: XCTestCase {
             container.mainContext.insert(word)
             try container.mainContext.save()
         }
-        let schema = Schema(versionedSchema: JerreaderSchemaV5.self)
+        let schema = Schema(versionedSchema: JerreaderSchemaV6.self)
         let upgraded = try ModelContainer(
             for: schema, migrationPlan: JerreaderMigrationPlan.self,
             configurations: [ModelConfiguration(schema: schema, url: url)]

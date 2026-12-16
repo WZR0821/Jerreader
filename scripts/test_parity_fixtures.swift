@@ -808,6 +808,69 @@ private func checkWordEncounter() throws {
 @main
 struct ParityFixtureTests {
     static func main() throws {
+        struct Session: Decodable {
+            struct Reimport: Decodable { let old, target: String; let live, fingerprintMatch, reconnect: Bool }
+            let reimport: [Reimport]
+            struct Scope: Decodable { let book, origin: String?; let batch, allow: Bool }
+            struct Restore: Decodable { let local, incoming, already, expected: Int; let independent: Bool }
+            struct Today: Decodable { let reviewed, due, new, relearning, total: Int }
+            struct Ratings: Decodable { let days: [String]; let known: [Bool]; let first: [Int]; let `repeat`: Int }
+            struct Reset: Decodable { let paused: Bool; let mark: String; let answers: Int }
+            struct WordFace: Decodable {
+                let surface: String, lemma, reading, translation: String?
+                let meanings: [String]
+                let showReading, showTranslation: Bool
+            }
+            let wordFace: [WordFace]
+            let reset: [Reset]
+            let ratings: [Ratings]
+            struct Automatic: Decodable { let consent, history, paused, quiet, autoQuiz, explain, quiz: Bool }
+            let automatic: [Automatic]
+            struct Events: Decodable { let valid, seen: [String]; let accepted: [Int] }
+            let scope: [Scope], restore: [Restore], today: [Today], events: [Events]
+        }
+        let session = try load("learning_session.json", as: Session.self)
+        for c in session.automatic {
+            for quiz in [false, true] {
+                expect(LearningSessionRules.allowsAutomatic(consent: c.consent, history: c.history, paused: c.paused,
+                    quiet: c.quiet, autoQuiz: c.autoQuiz, quiz: quiz), quiz ? c.quiz : c.explain, "automatic permission")
+            }
+        }
+        for c in session.reimport {
+            expect(LearningSessionRules.reconnect(c.old, c.target, c.live, c.fingerprintMatch), c.reconnect, "deleted book reimport")
+        }
+        for c in session.wordFace {
+            expect(LearningSessionRules.faceReading(c.surface, c.lemma, c.reading) != nil, c.showReading, "surface reading")
+            expect(LearningSessionRules.sentenceTranslation(c.translation, c.meanings) != nil, c.showTranslation, "distinct translation")
+        }
+        for c in session.reset {
+            var state = WordReviewState()
+            state.paused = c.paused
+            state.mark = c.mark.isEmpty ? nil : c.mark
+            for _ in 0..<c.answers { state.grade(.known, at: Date(timeIntervalSince1970: 1)) }
+            let fresh = state.resetSchedule().resetSchedule()
+            expect(fresh.isNew, true, "restart schedule")
+            expect(fresh.paused, c.paused, "preserve pause")
+            expect(fresh.mark ?? "", c.mark, "preserve manual status")
+            expect(fresh.history.count, c.answers, "retain reset history once")
+        }
+        for c in session.scope {
+            expect(LearningSessionRules.admits(c.book, c.origin, c.batch), c.allow, "source restriction")
+        }
+        for c in session.restore {
+            expect(LearningSessionRules.restored(c.local, c.incoming, c.already, c.independent), c.expected, "restore once")
+        }
+        for c in session.today {
+            expect(LearningSessionRules.total(c.reviewed, c.due, c.new, c.relearning), c.total, "distinct today")
+        }
+        for c in session.ratings {
+            let ids = LearningSessionRules.firstRatings(c.days)
+            expect(ids, c.first, "first formal self-rating per local day")
+            expect(c.known.count - ids.count, c.repeat, "repeat reviews")
+        }
+        for c in session.events {
+            expect(ReaderPracticeRules.acceptedIndices(valid: Set(c.valid), answers: c.seen), c.accepted, "event ID")
+        }
         let review = try load("word_review.json", as: WordReviewFixture.self)
         let now = date(review.nowMs)
         for testCase in review.cases {
@@ -839,6 +902,8 @@ struct ParityFixtureTests {
             struct Score: Decodable { let ids, answers: [String]; let correct: [Bool]; let expected: [Int] }
             struct Cloze: Decodable { let text, answer: String }
             let cloze: [Cloze]
+            struct Order: Decodable { let text, result: String; let eligible, valid: Bool }
+            let orders: [Order]
             struct Parts: Decodable { let text: String; let pieces: [String]; let valid: Bool }
             struct Turn: Decodable { let progress: Double; let cancelled, commit: Bool }
             struct Seam: Decodable { let widths: [Int]; let overlap, expected: Int }
@@ -849,6 +914,10 @@ struct ParityFixtureTests {
         for c in cases.score {
             let indices = ReaderPracticeRules.acceptedIndices(valid: Set(c.ids), answers: c.answers)
             expect([indices.filter { c.correct[$0] }.count, c.ids.count], c.expected, "score")
+        }
+        for c in cases.orders {
+            expect(ReaderPracticeRules.canOrder(c.text), c.eligible, "order eligibility")
+            expect(ReaderPracticeRules.order(c.text, response: c.result) != nil, c.valid, "order response")
         }
         for c in cases.parts { expect(ReaderPracticeRules.validOrder(c.text, pieces: c.pieces), c.valid, "parts") }
         for c in cases.turn { expect(ReaderPracticeRules.commits(progress: c.progress, cancelled: c.cancelled), c.commit, "turn") }

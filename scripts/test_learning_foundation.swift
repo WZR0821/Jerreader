@@ -92,7 +92,7 @@ struct LearningFoundationHostTests {
 
         // Retry: the second failure is final.
         expect(LearningTaskRules.stateAfter(succeeded: true, cancelled: false, attempts: 1) == .succeeded, "retry: success")
-        expect(LearningTaskRules.stateAfter(succeeded: false, cancelled: false, attempts: 1) == .queued, "retry: first failure is queued again")
+        expect(LearningTaskRules.stateAfter(succeeded: false, cancelled: false, attempts: 1) == .failed, "no retry without another confirmation")
         expect(LearningTaskRules.stateAfter(succeeded: false, cancelled: false, attempts: 2) == .failed, "retry: second failure is final")
         expect(LearningTaskRules.stateAfter(succeeded: false, cancelled: true, attempts: 1) == .cancelled, "retry: cancelled")
         expect(LearningTaskRules.errorCategory(statusCode: 429, timedOut: false, offline: false) == "http-429", "error category: status")

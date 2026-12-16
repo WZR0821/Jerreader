@@ -27,6 +27,19 @@ enum ReaderPracticeRules {
         return answers.indices.filter { valid.contains(answers[$0]) && seen.insert(answers[$0]).inserted }
     }
 
+    static let orderPrompt = "只给第一行的原句插入 2 到 7 个半角竖线 |，分成 3 到 8 个不同的意义片段。所有字符、标点和空格必须原样保留，标点跟随词语。下一行译文仅供参考。直接输出加竖线的原句，不要引号、代码块或说明。例如 今日、|雨が|やんだ。"
+
+    static func canOrder(_ text: String) -> Bool {
+        (6...500).contains(text.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count) &&
+            !text.contains("|") && text.filter { $0.isLetter || $0.isNumber }.count >= 3
+    }
+
+    static func order(_ text: String, response: String) -> [String]? {
+        guard canOrder(text), response.utf16.count <= text.utf16.count + 7 else { return nil }
+        let parts = response.components(separatedBy: "|")
+        return validOrder(text, pieces: parts) ? parts : nil
+    }
+
     static func validOrder(_ text: String, pieces: [String]) -> Bool {
         let tokens = pieces.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
         return (3...8).contains(pieces.count) && pieces.joined() == text &&
@@ -36,5 +49,54 @@ enum ReaderPracticeRules {
     static func commits(progress: Double, cancelled: Bool) -> Bool { !cancelled && progress >= 0.5 }
     static func joinedWidth(_ left: Int, _ right: Int, overlap: Int) -> Int {
         left + right - min(overlap, min(left, right) - 1)
+    }
+}
+
+enum LearningSessionRules {
+    static func allowsAutomatic(consent: Bool, history: Bool, paused: Bool, quiet: Bool, autoQuiz: Bool, quiz: Bool) -> Bool {
+        consent && history && !paused && !quiet && (!quiz || autoQuiz)
+    }
+
+    static func reconnect(_ old: String, _ target: String, _ live: Bool, _ fingerprintMatch: Bool) -> Bool {
+        !old.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+            !target.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && old != target && !live && fingerprintMatch
+    }
+
+    // Older dictionary lookups can carry a lemma's reading alongside an inflected form.
+    static func faceReading(_ surface: String, _ lemma: String?, _ reading: String?) -> String? {
+        let base = lemma?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard base.isEmpty || base == surface, let value = reading?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !value.isEmpty else { return nil }
+        return value
+    }
+
+    static func sentenceTranslation(_ raw: String?, _ meanings: [String]) -> String? {
+        guard let value = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty,
+              !meanings.contains(where: {
+                  let gloss = $0.trimmingCharacters(in: .whitespacesAndNewlines)
+                  let term = String(gloss.prefix(while: { $0 != "(" && $0 != "（" }))
+                  return gloss == value || term.trimmingCharacters(in: .whitespacesAndNewlines) == value
+              }) else { return nil }
+        return value
+    }
+
+    static func firstRatings(_ days: [String]) -> [Int] {
+        var used = Set<String>()
+        return days.indices.filter { used.insert(days[$0]).inserted }
+    }
+
+    // nil means explicitly unrestricted. An unselected book uses "" and fails closed.
+    static func admits(_ book: String?, _ origin: String?, _ batch: Bool) -> Bool {
+        !batch && (book == nil || (book != "" && book == origin))
+    }
+
+    static func restored(_ local: Int, _ incoming: Int, _ already: Int, _ independent: Bool) -> Int {
+        guard independent, incoming > already, already >= 0 else { return local }
+        let sum = local.addingReportingOverflow(incoming - already)
+        return sum.overflow ? local : sum.partialValue
+    }
+
+    static func total(_ reviewed: Int, _ due: Int, _ fresh: Int, _ relearning: Int) -> Int {
+        reviewed + due + fresh - min(reviewed, due, relearning)
     }
 }

@@ -59,6 +59,7 @@ object LearningPracticeTool {
     const val REVIEW_SENTENCES = "review-sentences"
     const val CLOZE = "cloze"
     const val GROWTH = "growth"
+    const val HISTORY = "history"
     const val QUIZ = "quiz"
 }
 
@@ -69,6 +70,7 @@ object LearningPracticeTool {
  */
 @Composable
 fun LearningPracticeScreen(
+    graph: com.jerreader.android.AppGraph,
     counts: LearningRecordRepository.ReviewCounts?,
     modifier: Modifier = Modifier,
     confusion: ReadingConfusionMap? = null,
@@ -76,14 +78,19 @@ fun LearningPracticeScreen(
 ) {
     val palette = jerreaderPalette
     LearningPage(modifier) {
-        item(key = "hint") { LearningHint("单独练一种；今天要复习的内容在“今天”里。") }
+        item(key = "local") { RecentPracticePanel(graph) }
         item(key = "tools") {
             val shape = RoundedCornerShape(JerreaderRadius.card)
             Column(Modifier.fillMaxWidth().jerreaderPaperCard(shape).clip(shape)) {
                 PracticeToolRow(
-                    "一键出题", "按来源、类型、级别和状态选范围，出一组题", JerreaderIcon.SPARKLES, palette.accent,
+                    "AI 出题", "选择翻译缓存或收藏，联网可能产生费用", JerreaderIcon.SPARKLES, palette.accent,
                     { onOpen(LearningPracticeTool.QUIZ) }, Modifier.testTag("practice-quiz"),
                     customIcon = { QuestionBubbleGlyph(it, Modifier.size(20.dp)) }
+                )
+                PracticeToolDivider()
+                PracticeToolRow(
+                    "练习记录", "继续未完成的题组，查看答卷和讲解", JerreaderIcon.NOTE, palette.jade,
+                    { onOpen(LearningPracticeTool.HISTORY) }, Modifier.testTag("practice-history")
                 )
                 PracticeToolDivider()
                 PracticeToolRow(

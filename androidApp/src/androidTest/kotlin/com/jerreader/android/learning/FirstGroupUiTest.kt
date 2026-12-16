@@ -17,7 +17,7 @@ import org.junit.Test
 /**
  * 2.10.0 R3 第一组补齐 on the learning fixture (an empty database, no AI set up): 看演示 writes the demo, the Today card
  * says 演示数据, 昨天读到的 offers its 8 items, 全部加入 puts them in the notebook, 语法 lists the grammar points in 语法点库,
- * 词语 shows 中日同形异义 on 手紙, 清除演示 removes the demo quiz and preserves the accepted entries.
+ * 词语 shows 中日同形异义 on 手紙, 清除演示 removes the demo quiz and removes only the demo-owned entries.
  */
 class FirstGroupUiTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -103,9 +103,56 @@ class FirstGroupUiTest {
         bitmap.recycle()
     }
 
+    @Test fun repeatedStandaloneLookupShowsTheExistingFavorite() {
+        val intent = Intent(instrumentation.targetContext, LearningUiFixtureActivity::class.java)
+            .putExtra("empty", true).putExtra("section", "translate")
+        ActivityScenario.launch<LearningUiFixtureActivity>(intent).use {
+            tap("词语")
+            if (find("翻译服务：本机翻译") == null && find("本机翻译") == null) {
+                tap(if (find("翻译服务：AI 大模型") != null) "翻译服务：AI 大模型" else "AI 大模型")
+                tap("本机翻译")
+            }
+            check(find("翻译服务：本机翻译") != null || find("本机翻译") != null)
+            fun nodes(node: AccessibilityNodeInfo?): List<AccessibilityNodeInfo> {
+                if (node == null) return emptyList()
+                return listOf(node) + (0 until node.childCount).flatMap { nodes(node.getChild(it)) }
+            }
+            fun visibleNodes() = nodes(instrumentation.uiAutomation.rootInActiveWindow)
+            fun lookup() {
+                if (android.os.Build.VERSION.SDK_INT >= 33) instrumentation.uiAutomation.clearCache()
+                // The section tab also says 翻译. The action sits below the input.
+                var button: AccessibilityNodeInfo? = visibleNodes().filter { it.text?.toString() == "翻译" }
+                    .maxBy { android.graphics.Rect().apply { it.getBoundsInScreen(this) }.top }
+                while (button != null && !button.isClickable) button = button.parent
+                check(button?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true)
+                com.jerreader.android.test.recordControl(instrumentation, "翻译")
+                instrumentation.waitForIdleSync()
+            }
+            fun enter(text: String) {
+                val args = android.os.Bundle().apply {
+                    putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+                }
+                check(visibleNodes().single { it.isEditable }.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args))
+                waitFor(text)
+            }
+            enter("camera")
+            lookup()
+            tap("收藏")
+            waitFor("已收藏")
+            capture("standalone-saved")
+            tap("清空")
+            waitGone("已收藏")
+            enter("camera")
+            lookup()
+            waitFor("已收藏")
+            capture("standalone-saved-again")
+        }
+    }
+
     @Test fun cacheGroupsAndLocalDemo() {
         ActivityScenario.launch<LearningUiFixtureActivity>(Intent(instrumentation.targetContext, LearningUiFixtureActivity::class.java)
             .putExtra("empty", true).putExtra("cachePractice", true).putExtra("cachePaging", true)).use {
+            tap("练习")
             tap("从翻译缓存出题 · 本机练习")
             waitFor("雨停了。")
             tap("看答案")
@@ -149,6 +196,7 @@ class FirstGroupUiTest {
     @Test fun fromCacheToDueReview() {
         ActivityScenario.launch<LearningUiFixtureActivity>(Intent(instrumentation.targetContext, LearningUiFixtureActivity::class.java)
             .putExtra("empty", true).putExtra("cachePractice", true)).use {
+            tap("练习")
             tap("从翻译缓存出题 · 本机练习")
             waitFor("雨停了。")
             check(find("讲解") == null)
@@ -156,17 +204,19 @@ class FirstGroupUiTest {
             tap("提示")
             tap("提示")
             tap("看答案")
-            tap("加入复习")
-            waitFor("已加入复习")
+            check(find("加入复习") == null)
+            tap("收藏译文")
+            waitFor("取消收藏")
             tap("认识")
-            capture("cache-enrolled")
+            capture("cache-favorited")
             tap("完成")
-            tap("今天复习 · 已译句 1")
+            check(find("今天复习 · 已译句 1") == null)
+            tap("从翻译缓存出题 · 本机练习")
             tap("看答案")
-            tap("认识")
-            waitFor("已安排下次复习。")
+            waitFor("取消收藏")
+            tap("取消收藏")
+            waitFor("收藏译文")
             tap("完成")
-            waitGone("今天复习 · 已译句 1")
         }
     }
 
@@ -179,13 +229,15 @@ class FirstGroupUiTest {
             capture("learning-today__s02-demo-offered__android")
             tap("看演示")
             waitFor("演示数据（自写样句）")
-            waitFor("昨天读到的")
+            waitFor("整理建议")
             waitFor("找到 6 个词、2 个语法点")
             capture("learning-today-digest__s01__android")
             // The questions of the demo set are ready for the quiz.
-            waitFor("有一组题备好了")
-            tap("全部加入")
-            waitGone("昨天读到的")
+            waitFor("演示题组")
+            waitFor("共 3 题 · 离线可做")
+            waitFor("开始已备题")
+            tap("收藏词并存入语法库")
+            waitGone("整理建议")
             tap("词句本")
             waitFor("词语")
             verifyAcceptedWord()
@@ -199,8 +251,16 @@ class FirstGroupUiTest {
             tap("今天")
             waitFor("清除演示")
             tap("清除演示")
+            waitFor("确认清除")
+            tap("取消")
+            waitGone("确认清除")
+            tap("清除演示")
+            waitFor("确认清除")
+            tap("确认清除")
             waitGone("清除演示")
-            waitGone("有一组题备好了")
+            waitGone("演示题组")
+            waitGone("开始已备题")
+            assertNull(find("继续答题"))
             assertNull(find("清除演示"))
             assertNull(find("看演示"))
             assertNull(find("演示数据（自写样句）"))
@@ -208,24 +268,52 @@ class FirstGroupUiTest {
             capture("learning-today__after-demo-clear__android")
             tap("词句本")
             tap("语法")
-            waitFor("〜にもかかわらず")
-            waitFor("〜そうに見える")
+            waitFor("还没有语法点或收藏。")
+            assertNull(find("〜にもかかわらず"))
+            assertNull(find("〜そうに見える"))
             capture("learning-notebook-grammar__after-demo-clear__android")
             tap("词语")
-            verifyAcceptedWord()
+            waitFor("词语还是空的")
+            assertNull(find("手紙"))
             capture("learning-notebook-words__after-demo-clear__android")
         }
     }
 
-    /** R6 key page 作答: the demo's prepared set opened from the Today card shows its first question (shot only). */
+    /** R6 key page 作答: the demo's prepared set opened from the Today card shows its first question and keeps all three answers. */
     @Test fun theDemoSetOpensOnItsFirstQuestion() {
         launchEmpty().use {
             waitFor("没有配置 AI？先看看整理出来是什么样")
             tap("看演示")
-            waitFor("有一组题备好了")
-            tap("开始")
+            waitFor("演示题组")
+            waitFor("共 3 题 · 离线可做")
+            waitFor("开始已备题")
+            tap("开始已备题")
             waitFor("看提示")
             capture("learning-quiz-session__s01__android")
+
+            // A demo is hidden in normal history but must have a readable result.
+            tap("跑步")
+            waitFor("答错了")
+            tap("下一题")
+            tap("看提示")
+            tap("約束")
+            waitFor("答对了（看过提示）")
+            tap("下一题")
+            tap("雨が降っているにも")
+            tap("かかわらず、")
+            tap("試合は続いた")
+            tap("确定")
+            waitFor("答对了")
+            tap("看结果")
+            waitFor("对了 2 / 3 道")
+            tap("查看答卷")
+            waitFor("朝早く起きて、公園を散歩した。")
+            waitFor("彼は＿＿を守る人だと思う。")
+            waitFor("把这些小段排回原句")
+            waitFor("答错")
+            waitFor("答对")
+            assertNull(find("没有有效答题记录。"))
+            capture("learning-demo-answers__three__android")
         }
     }
 }

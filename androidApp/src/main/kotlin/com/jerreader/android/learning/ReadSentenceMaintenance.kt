@@ -18,14 +18,19 @@ class ReadSentenceMaintenance(
     private val cache: TranslationCacheDao,
     private val learning: LearningDao,
     private val clock: () -> Long = System::currentTimeMillis,
-    private val newId: () -> String = { UUID.randomUUID().toString().lowercase() }
+    private val newId: () -> String = { UUID.randomUUID().toString().lowercase() },
+    private val links: com.jerreader.android.data.LearningSessionDao? = null
 ) {
     /**
-     * Every translation the cache holds becomes a sentence with origin `backfill`. A text that matches a saved translation
+     * Only cache translations missing from read history need a backfill row. A text that matches a saved translation
      * or a word's encounter takes that book (and place); the others are `unknownOrigin` and have no book. A sentence that
      * is there already (same key) is left alone, so running it again adds nothing. Returns how many were added.
      */
     suspend fun backfillFromTranslationCache(pageSize: Int = 500): Int {
+        // Preserve every matched book and do not promote page-only text into a new unknown card.
+        val existingTranslations = sentences.allSentences().mapTo(hashSetOf()) {
+            listOf(it.sourceText, it.translatedText, it.sourceLanguage, it.targetLanguage, it.providerIdentifier)
+        }
         val known = HashMap<String, Source>()
         val ambiguous = mutableSetOf<String>()
         fun remember(text: String, source: Source) {
@@ -52,6 +57,8 @@ class ReadSentenceMaintenance(
                 val target = row.targetLanguage.toLanguage() ?: return@mapNotNull null
                 val text = ReadSentenceRules.storedText(row.normalizedSourceText)
                 if (text.isEmpty() || row.translatedText.isBlank()) return@mapNotNull null
+                if (listOf(text, row.translatedText, source.tag, target.tag, row.providerIdentifier) in existingTranslations)
+                    return@mapNotNull null
                 val place = known[text]?.takeUnless { text in ambiguous }
                 // Not a book's own translation when the cache row is a page, a word card or a context-keyed explanation.
                 val bookId = place?.bookId
@@ -72,7 +79,7 @@ class ReadSentenceMaintenance(
 
     private data class Source(val bookId: String?, val bookTitle: String?, val sourceKind: String, val locatorJson: String?, val pageIndex: Int?)
 
-    private fun String.toLanguage(): LanguageCode? = LanguageCode.entries.firstOrNull { it.name == this }
+    private fun String.toLanguage(): LanguageCode? = LanguageCode.entries.firstOrNull { it.name == this || it.tag == this }
 
     /** Keeps at most [maxPerBook] sentences per book (and in the group without a book). Returns how many were removed. */
     suspend fun trimToLimit(maxPerBook: Int = MAX_PER_BOOK): Int {
@@ -88,12 +95,14 @@ class ReadSentenceMaintenance(
 
     /** 清空 this book's sentences. */
     suspend fun clearBook(bookId: String): Int {
+        links?.clearHistoryLinks(bookId)
         sentences.deleteDirectSchedules(bookId)
         return sentences.deleteSentencesOfBook(bookId)
     }
 
     /** 清空 all. */
     suspend fun clearAll(): Int {
+        links?.clearHistoryLinks(null)
         sentences.deleteDirectSchedules(null)
         return sentences.deleteAllSentences()
     }

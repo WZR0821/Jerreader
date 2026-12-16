@@ -6,6 +6,19 @@
     {"ids":["b","c"],"answers":["a","b","c"],"correct":[true,true,true],"expected":[2,2]},
     {"ids":[],"answers":["a"],"correct":[true],"expected":[0,0]}
   ],
+  "orders": [
+    {"text":"今日、雨がやんだ。","result":"今日、|雨が|やんだ。","eligible":true,"valid":true},
+    {"text":"The rain stopped.","result":"The |rain |stopped.","eligible":true,"valid":true},
+    {"text":"The rain stopped.","result":"The|rain|stopped.","eligible":true,"valid":false},
+    {"text":"トラック","result":"ト|ラッ|ク","eligible":false,"valid":false},
+    {"text":"構","result":"構","eligible":false,"valid":false},
+    {"text":"１。？、、。","result":"１|。？|、、。","eligible":false,"valid":false},
+    {"text":"one|two|three","result":"one|two|three","eligible":false,"valid":false},
+    {"text":"今日は雨です。","result":"今日は|雨|です|。","eligible":true,"valid":false},
+    {"text":"今日は雨です。","result":"今日は|雨|でした。","eligible":true,"valid":false},
+    {"text":"今日は雨です。","result":"結果：今日は|雨|です。","eligible":true,"valid":false},
+    {"text":"今日は雨です。","result":"今日は|雨|です。","eligible":true,"valid":true}
+  ],
   "parts": [
     {"text":"雨がやんだ。","pieces":[],"valid":false},
     {"text":"今日、雨がやんだ。","pieces":["今日、","雨が","やんだ。"],"valid":true},

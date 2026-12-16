@@ -25,7 +25,7 @@ final class LibraryBackupServiceTests: XCTestCase {
             container.mainContext.insert(old)
             try container.mainContext.save()
         }
-        let schema = Schema(versionedSchema: JerreaderSchemaV5.self)
+        let schema = Schema(versionedSchema: JerreaderSchemaV6.self)
         let upgraded = try ModelContainer(for: schema, migrationPlan: JerreaderMigrationPlan.self,
             configurations: [ModelConfiguration(schema: schema, url: url)])
         let word = try XCTUnwrap(upgraded.mainContext.fetch(FetchDescriptor<WordLookupRecord>()).first)
@@ -227,6 +227,123 @@ final class LibraryBackupServiceTests: XCTestCase {
             false
         )
         XCTAssertNil(targetDefaults.object(forKey: "test.secret.apiKey"))
+    }
+
+    func testDisjointLookupCountsAndOverlappingSnapshotsDoNotReplay() throws {
+        let source = try makeContainer(), target = try makeContainer()
+        let word = WordExplanation(surfaceForm: "猫", lemma: "猫", reading: "ねこ", language: .japanese,
+            partOfSpeech: "名词", definitions: ["猫"], usageNote: nil, sentenceContext: nil)
+        func row(_ count: Int, _ start: TimeInterval) -> WordLookupRecord {
+            WordLookupRecord(explanation: word, sourceBookID: nil, sourceBookTitle: nil,
+                lookupCount: count, createdAt: Date(timeIntervalSince1970: start),
+                lastLookedUpAt: Date(timeIntervalSince1970: start + 3), isFavorite: true, isInHistory: true)
+        }
+        let local = row(2, 100)
+        target.mainContext.insert(local)
+        source.mainContext.insert(row(3, 10))
+        try source.mainContext.save()
+        try target.mainContext.save()
+        for _ in 0..<3 {
+            let incoming = try LibraryBackupService.snapshot(context: source.mainContext, options: LibraryBackupOptions(scopes: [.learning]))
+            _ = try LibraryBackupService.merge(records: incoming.records, scopes: [.learning], into: target.mainContext)
+            try target.mainContext.save()
+            XCTAssertEqual(local.lookupCount, 5)
+        }
+        local.lookupCount += 1
+        let reverse = try LibraryBackupService.snapshot(context: target.mainContext, options: LibraryBackupOptions(scopes: [.learning]))
+        _ = try LibraryBackupService.merge(records: reverse.records, scopes: [.learning], into: source.mainContext)
+        try source.mainContext.save()
+        XCTAssertEqual(try source.mainContext.fetch(FetchDescriptor<WordLookupRecord>()).first?.lookupCount, 3)
+        XCTAssertEqual(try source.mainContext.fetch(FetchDescriptor<LearningReceipt>()).first?.pending, 6)
+    }
+
+    func testRestoreFailureRollsBackLearningBeforeExplicitRetry() async throws {
+        let workspace = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: workspace) }
+        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+        let schema = Schema(versionedSchema: JerreaderSchemaV6.self)
+        let source = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
+        let dest = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
+        let context = dest.mainContext
+        func insert(_ key: String, in db: ModelContext) throws {
+            db.insert(TranslationFavoriteRecord(favoriteKey: key, sourceText: key, translatedText: "例句",
+                sourceLanguage: .japanese, targetLanguage: .simplifiedChinese, providerIdentifier: "mock",
+                bookID: nil, bookTitle: nil, locatorJSON: nil))
+            db.insert(FSRSStateRecord(itemKind: "sentence", itemKey: key))
+            let note = PersonalCardNote(word: false, card: key, title: key, book: "", text: key + " 笔记")
+            db.insert(LearningLink(note.id, try note.encoded()))
+            try db.save()
+        }
+        try insert("雨が降る。", in: source.mainContext)
+        try insert("雪が降る。", in: context)
+        let file = workspace.appendingPathComponent("rollback." + LibraryBackupService.fileExtension)
+        let service = LibraryBackupService(rootDirectoryURL: workspace.appendingPathComponent("library"))
+        _ = try await service.exportArchive(context: source.mainContext, to: file, options: LibraryBackupOptions(scopes: [.learning]))
+        let original = try Data(contentsOf: file)
+        var reachedCommit = false
+        do {
+            _ = try await service.importArchive(from: file, context: context) { pending in
+                reachedCommit = true
+                XCTAssertEqual(try pending.fetchCount(FetchDescriptor<TranslationFavoriteRecord>()), 2)
+                throw CocoaError(.fileWriteOutOfSpace)
+            }
+            XCTFail("A failed commit must not finish the restore")
+        } catch LibraryBackupError.storageUnavailable {}
+        XCTAssertTrue(reachedCommit)
+        XCTAssertFalse(context.hasChanges)
+        XCTAssertEqual(try context.fetch(FetchDescriptor<TranslationFavoriteRecord>()).map(\.sourceText), ["雪が降る。"])
+        XCTAssertEqual(try context.fetch(FetchDescriptor<FSRSStateRecord>()).map(\.itemKey), ["雪が降る。"])
+        XCTAssertEqual(try LibraryBackupLearningFoundation.export(from: context).cardNotes?.map(\.text), ["雪が降る。 笔记"])
+        _ = try await service.importArchive(from: file, context: context)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<TranslationFavoriteRecord>()), 2)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<FSRSStateRecord>()), 2)
+        XCTAssertEqual(try LibraryBackupLearningFoundation.export(from: context).cardNotes?.count, 2)
+        XCTAssertEqual(try Data(contentsOf: file), original)
+    }
+
+    func testReimportRetainsOneFavoriteNoteAndScheduleAcrossThreeRestores() throws {
+        let schema = Schema(versionedSchema: JerreaderSchemaV6.self)
+        let db = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
+        let context = db.mainContext
+        let old = UUID(), new = UUID(), key = "original-key"
+        let book = BookRecord(id: old, title: "小说", author: "", localFileName: "one.epub", fileFingerprint: "exact-match")
+        context.insert(book)
+        let text = "今日は雨です。"
+        let favorite = TranslationFavoriteRecord(favoriteKey: key, sourceText: text, translatedText: "今天下雨。",
+            sourceLanguage: .japanese, targetLanguage: .simplifiedChinese, providerIdentifier: "mock",
+            bookID: old, bookTitle: "小说", locatorJSON: nil)
+        context.insert(favorite)
+        context.insert(FSRSStateRecord(itemKind: "sentence", itemKey: key))
+        let note = PersonalCardNote(word: false, card: key, title: text, book: "小说", text: "用户修改")
+        context.insert(LearningLink(note.id, try note.encoded()))
+        let lineKey = ReadSentenceRules.key(bookID: old.uuidString, pageIndex: nil, text: text)
+        context.insert(ReadSentenceRecord(sentenceKey: lineKey, bookID: old, bookTitle: "小说", sourceText: text,
+            translatedText: "今天下雨。", sourceLanguage: "ja", targetLanguage: "zh-Hans", providerIdentifier: "mock"))
+        try context.save()
+        let snapshot = try LibraryBackupService.snapshot(context: context, options: LibraryBackupOptions(scopes: [.learning]))
+        context.delete(book)
+        try context.save()
+        context.insert(BookRecord(id: new, title: "小说", author: "", localFileName: "two.epub", fileFingerprint: "exact-match"))
+        try context.save()
+        for _ in 0..<3 {
+            _ = try LibraryBackupService.merge(records: snapshot.records, scopes: [.learning], into: context)
+            try context.save()
+            let favorites = try context.fetch(FetchDescriptor<TranslationFavoriteRecord>())
+            XCTAssertEqual(favorites.map(\.favoriteKey), [key])
+            XCTAssertEqual(favorites.compactMap(\.bookID), [new])
+            XCTAssertEqual(try context.fetch(FetchDescriptor<ReadSentenceRecord>()).compactMap(\.bookID), [new])
+            XCTAssertEqual(try context.fetchCount(FetchDescriptor<FSRSStateRecord>()), 1)
+            XCTAssertEqual(try LibraryBackupLearningFoundation.export(from: context).cardNotes, [note])
+        }
+        for row in try context.fetch(FetchDescriptor<ReadSentenceRecord>()) { context.delete(row) }
+        try context.save()
+        let rebuilt = try LibraryBackupService.merge(records: snapshot.records, scopes: [.learning], into: context)
+        try context.save()
+        XCTAssertFalse(rebuilt.isEmpty)
+        XCTAssertEqual(rebuilt.learningRows, 1)
+        XCTAssertTrue(rebuilt.description.contains("1 条学习记录"))
+        let repeated = try LibraryBackupService.merge(records: snapshot.records, scopes: [.learning], into: context)
+        XCTAssertTrue(repeated.isEmpty)
     }
 
     func testMergeRemapsEveryRelationshipToMatchingExistingBook() throws {
@@ -1009,7 +1126,7 @@ final class LibraryBackupServiceTests: XCTestCase {
             TranslationFavoriteRecord.self,
             WordLookupRecord.self,
             WordEncounterRecord.self,
-            GrammarNoteRecord.self,
+            GrammarNoteRecord.self, LearningReceipt.self, LearningLink.self,
             configurations: ModelConfiguration(isStoredInMemoryOnly: true)
         )
     }

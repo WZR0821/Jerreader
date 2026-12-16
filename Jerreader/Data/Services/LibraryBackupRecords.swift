@@ -90,6 +90,8 @@ struct BackupRecords: Codable, Sendable {
     var quizQuestions: [BackupQuizQuestion]? = nil
     var quizAnswers: [BackupQuizAnswer]? = nil
     var fsrsStates: [BackupFSRSState]? = nil
+    var scheduleLinks: [BackupScheduleLink]? = nil
+    var cardNotes: [PersonalCardNote]? = nil
 
     var learningFoundation: BackupLearningFoundation {
         get {
@@ -97,7 +99,7 @@ struct BackupRecords: Codable, Sendable {
                 readSentences: readSentences, learningItems: learningItems,
                 learningItemSources: learningItemSources, grammarLevels: grammarLevels,
                 quizSets: quizSets, quizQuestions: quizQuestions, quizAnswers: quizAnswers,
-                fsrsStates: fsrsStates
+                fsrsStates: fsrsStates, scheduleLinks: scheduleLinks, cardNotes: cardNotes
             )
         }
         set {
@@ -109,6 +111,8 @@ struct BackupRecords: Codable, Sendable {
             quizQuestions = newValue.quizQuestions
             quizAnswers = newValue.quizAnswers
             fsrsStates = newValue.fsrsStates
+            scheduleLinks = newValue.scheduleLinks
+            cardNotes = newValue.cardNotes
         }
     }
 
@@ -332,7 +336,7 @@ extension LibraryBackupService {
             JerreaderThemePreferences.storageKey,
             JerreaderThemePreferences.appearanceModeKey,
             JerreaderThemePreferences.backdropGlowKey,
-        ] + LearningSettings.Keys.all
+        ] + LearningSettings.Keys.all.filter { $0 != LearningSettings.Keys.sentencesConsent && $0 != "learning.autoQuiz" }
             + TranslationSettingsStore.backupDefaultKeys
             + LibraryBackupPolicyStore.backupDefaultKeys
     }
@@ -533,7 +537,7 @@ extension LibraryBackupService {
             }
             records.words = try context.fetch(
                 FetchDescriptor<WordLookupRecord>()
-            ).map {
+            ).filter { !$0.lookupKey.hasPrefix("demo|") }.map {
                 BackupWord(
                     id: $0.id,
                     lookupKey: $0.lookupKey,
@@ -713,13 +717,42 @@ extension LibraryBackupService {
             restored.annotations += 1
         }
 
+        if scopes.contains(.learning) {
+            let live = Set(existingBooks.map(\.id))
+            var moved: [UUID: UUID] = [:]
+            for book in records.books {
+                guard let target = bookIDMap[book.id],
+                      LearningSessionRules.reconnect(book.id.uuidString, target.uuidString, live.contains(book.id),
+                        !book.fileFingerprint.isEmpty && booksByFingerprint[book.fileFingerprint]?.id == target) else { continue }
+                moved[book.id] = target
+            }
+            if !moved.isEmpty { try reconnectBooks(moved, in: context) }
+        }
         var usedFavoriteIDs = Set(
             try context.fetch(FetchDescriptor<TranslationFavoriteRecord>()).map(\.id)
         )
-        var favoriteKeys = Set(
-            try context.fetch(FetchDescriptor<TranslationFavoriteRecord>())
-                .map(\.favoriteKey)
-        )
+        let currentFavorites = try context.fetch(FetchDescriptor<TranslationFavoriteRecord>())
+        var favoriteKeys = Dictionary(uniqueKeysWithValues: currentFavorites.map { ($0.favoriteKey, $0) })
+        var identityMap: [String: String] = [:]
+        for row in currentFavorites {
+            guard let id = row.bookID, let language = row.sourceLanguage else { continue }
+            let identity = TranslationFavoriteStore.identity(id, row.sourceText, language, row.pageIndex)
+            identityMap[identity] = row.favoriteKey
+        }
+        // A reset or a local choice of schedule must also win against an old FSRS snapshot.
+        var protectedSchedules = Set<String>()
+        func restoredReview(_ key: String, _ local: Data?, _ incoming: Data?) throws -> Data? {
+            let merged = try mergedReview(local, incoming, bookIDMap)
+            if let local {
+                let before = WordReviewState.decode(local)
+                let after = WordReviewState.decode(merged)
+                if after.dueAt == before.dueAt && after.step == before.step && after.lastScheduledAt == before.lastScheduledAt {
+                    protectedSchedules.insert(key)
+                }
+            }
+            return merged
+        }
+        var favoriteRemap: [String: String] = [:]
         for item in records.favorites {
             guard let source = LanguageCode(rawValue: item.sourceLanguageRawValue),
                   let target = LanguageCode(rawValue: item.targetLanguageRawValue)
@@ -728,16 +761,20 @@ extension LibraryBackupService {
             let mappedBookID = item.bookID.flatMap { bookIDMap[$0] }
             let key: String
             if let mappedBookID {
-                key = TranslationFavoriteStore.favoriteKey(
-                    bookID: mappedBookID,
-                    sourceText: item.sourceText,
-                    sourceLanguage: source,
-                    targetLanguage: target
-                )
+                let identity = TranslationFavoriteStore.identity(mappedBookID, item.sourceText, source, item.pageIndex)
+                let scoped = item.sourceText.count <= 8 && item.pageIndex != nil
+                let old = TranslationFavoriteStore.favoriteKey(bookID: mappedBookID, sourceText: item.sourceText,
+                                                               sourceLanguage: source, targetLanguage: target)
+                key = identityMap[identity] ?? (scoped ? identity : old)
+                identityMap[identity] = key
             } else {
                 key = item.favoriteKey
             }
-            guard favoriteKeys.insert(key).inserted else { continue }
+            favoriteRemap[item.favoriteKey] = key
+            if let current = favoriteKeys[key] {
+                current.reviewData = try restoredReview("sentence|" + key, current.reviewData, item.reviewData)
+                continue
+            }
             let favoriteRecord = TranslationFavoriteRecord(
                     id: availableID(item.id, used: &usedFavoriteIDs),
                     favoriteKey: key,
@@ -766,17 +803,43 @@ extension LibraryBackupService {
                 favoriteRecord.cropFileName = crop
                 cropFiles.insert(crop)
             }
+            favoriteKeys[key] = favoriteRecord
             context.insert(favoriteRecord)
             restored.favorites += 1
         }
 
+        var receipts: [String: LearningReceipt] = [:]
+        if context.container.schema.entities.contains(where: { $0.name == "LearningReceipt" }) {
+            for row in try context.fetch(FetchDescriptor<LearningReceipt>()) { receipts[row.key] = row }
+        }
         var usedWordIDs = Set(
             try context.fetch(FetchDescriptor<WordLookupRecord>()).map(\.id)
         )
-        var wordKeys = Set(
-            try context.fetch(FetchDescriptor<WordLookupRecord>()).map(\.lookupKey)
-        )
+        let wordsByKey = Dictionary(uniqueKeysWithValues: try context.fetch(FetchDescriptor<WordLookupRecord>()).map { ($0.lookupKey, $0) })
+        var wordKeys = Set(wordsByKey.keys)
         for item in records.words {
+            if let current = wordsByKey[item.lookupKey] {
+                current.reviewData = try restoredReview("word|" + current.lookupKey, current.reviewData, item.reviewData)
+                if current.id != item.id, item.lookupCount > 0, current.isInHistory, item.isInHistory,
+                   context.container.schema.entities.contains(where: { $0.name == "LearningReceipt" }) {
+                    let key = "lookup:" + item.id.uuidString
+                    let receipt = receipts[key] ?? LearningReceipt(key: key)
+                    if receipts[key] == nil { receipts[key] = receipt; context.insert(receipt) }
+                    if item.lookupCount > receipt.applied {
+                        let independent = current.createdAt <= current.lastLookedUpAt && item.createdAt <= item.lastLookedUpAt &&
+                            (item.lastLookedUpAt < current.createdAt || item.createdAt > current.lastLookedUpAt)
+                        let count = LearningSessionRules.restored(current.lookupCount, item.lookupCount, receipt.applied, independent)
+                        if count > current.lookupCount {
+                            current.lookupCount = count
+                            current.createdAt = min(current.createdAt, item.createdAt)
+                            current.lastLookedUpAt = max(current.lastLookedUpAt, item.lastLookedUpAt)
+                            receipt.applied = item.lookupCount
+                            receipt.pending = 0
+                        } else { receipt.pending = max(receipt.pending, item.lookupCount) }
+                    }
+                }
+                continue
+            }
             guard wordKeys.insert(item.lookupKey).inserted,
                   let language = LanguageCode(rawValue: item.languageRawValue)
             else { continue }
@@ -820,7 +883,7 @@ extension LibraryBackupService {
         // restored book ids, up to the cap per word.
         var existingEncounters = try context.fetch(FetchDescriptor<WordEncounterRecord>())
         var usedEncounterIDs = Set(existingEncounters.map(\.id))
-        let existingEncounterIDs = usedEncounterIDs
+        var existingEncounterIDs = usedEncounterIDs
         var encountersByKey: [String: WordEncounterRecord] = [:]
         var perWord: [String: Int] = [:]
         for existing in existingEncounters {
@@ -841,8 +904,25 @@ extension LibraryBackupService {
             )
             if let same = encountersByKey[key] {
                 // The same backup restored again changes nothing.
-                guard !existingEncounterIDs.contains(item.id) else { continue }
-                same.seenCount += max(item.seenCount, 1)
+                guard existingEncounterIDs.insert(item.id).inserted else { continue }
+                let receiptKey = "encounter:" + item.id.uuidString
+                let receipt = receipts[receiptKey] ?? LearningReceipt(key: receiptKey)
+                let count = max(1, item.seenCount)
+                guard count > receipt.applied else { continue }
+                let independent = item.firstSeenAt <= item.lastSeenAt && same.firstSeenAt <= same.lastSeenAt &&
+                    (item.lastSeenAt < same.firstSeenAt || item.firstSeenAt > same.lastSeenAt)
+                let total = LearningSessionRules.restored(same.seenCount, count, receipt.applied, independent)
+                if receipts[receiptKey] == nil {
+                    receipts[receiptKey] = receipt
+                    context.insert(receipt)
+                }
+                guard total != same.seenCount else {
+                    receipt.pending = max(receipt.pending, count)
+                    continue
+                }
+                receipt.applied = count
+                receipt.pending = 0
+                same.seenCount = total
                 same.firstSeenAt = min(same.firstSeenAt, item.firstSeenAt)
                 same.lastSeenAt = max(same.lastSeenAt, item.lastSeenAt)
                 if same.translation == nil { same.translation = item.translation }
@@ -855,7 +935,8 @@ extension LibraryBackupService {
                 }
                 continue
             }
-            guard perWord[item.lookupKey, default: 0] < WordEncounterRules.cap else { continue }
+            guard perWord[item.lookupKey, default: 0] < WordEncounterRules.cap,
+                  existingEncounterIDs.insert(item.id).inserted else { continue }
             let record = WordEncounterRecord(
                 id: availableID(item.id, used: &usedEncounterIDs),
                 encounterKey: key,
@@ -893,14 +974,146 @@ extension LibraryBackupService {
         }
         // 2.10.0: the learning features' tables, when the archive has them.
         if scopes.contains(.learning), !records.learningFoundation.isEmpty {
-            try LibraryBackupLearningFoundation.merge(records.learningFoundation, bookIDMap: bookIDMap, into: context)
+            let added = try LibraryBackupLearningFoundation.merge(records.learningFoundation, bookIDMap: bookIDMap, favoriteRemap: favoriteRemap, protectedSchedules: protectedSchedules, into: context)
+            if added > 0 { restored.learningRows = added }
+            if context.container.schema.entities.contains(where: { $0.name == "LearningLink" }) {
+                try LearningUpgrade.reconcileIndependent(in: context)
+            }
         }
         return restored
+    }
+
+    // Only identified events can extend a populated history. Old overlapping
+    // aggregates have no event identity and never inflate the local record.
+    @MainActor
+    private static func reconnectBooks(_ moved: [UUID: UUID], in context: ModelContext) throws {
+        // Only local, orphaned book references move. Keep all other book IDs and card identities.
+        func move(_ data: Data?) throws -> Data? {
+            guard let data, var state = try? JSONDecoder().decode(WordReviewState.self, from: data),
+                  state.history.contains(where: { $0.bookID.flatMap { moved[$0] } != nil }) else { return data }
+            state.answers = state.answers.map { answer in
+                var next = answer
+                if let id = answer.bookID, let target = moved[id] { next.bookID = target }
+                return next
+            }
+            state.priorAnswers = state.priorAnswers?.map { answer in
+                var next = answer
+                if let id = answer.bookID, let target = moved[id] { next.bookID = target }
+                return next
+            }
+            return try JSONEncoder().encode(state)
+        }
+        for word in try context.fetch(FetchDescriptor<WordLookupRecord>()) {
+            if let id = word.sourceBookID, let target = moved[id] { word.sourceBookID = target }
+            if let data = try move(word.reviewData), data != word.reviewData { word.reviewData = data }
+        }
+        for row in try context.fetch(FetchDescriptor<TranslationFavoriteRecord>()) {
+            if let id = row.bookID, let target = moved[id] { row.bookID = target }
+            if let data = try move(row.reviewData), data != row.reviewData { row.reviewData = data }
+        }
+        let places = try context.fetch(FetchDescriptor<WordEncounterRecord>())
+        var occupied = Set(places.map(\.encounterKey))
+        for place in places {
+            guard let id = place.bookID, let target = moved[id] else { continue }
+            let key = WordEncounterRules.key(lookupKey: place.lookupKey, bookID: target.uuidString,
+                                             pageIndex: place.pageIndex, sentence: place.sentence)
+            guard occupied.insert(key).inserted else { continue }
+            place.bookID = target
+            place.encounterKey = key
+        }
+        for note in try context.fetch(FetchDescriptor<GrammarNoteRecord>()) {
+            if let id = note.bookID, let target = moved[id] { note.bookID = target }
+        }
+        let models = Set(context.container.schema.entities.map(\.name))
+        guard models.contains("ReadSentenceRecord") else { return }
+        let lines = try context.fetch(FetchDescriptor<ReadSentenceRecord>())
+        var keys = Set(lines.map(\.sentenceKey))
+        var changed: [String: String] = [:]
+        for line in lines {
+            guard let id = line.bookID, let target = moved[id] else { continue }
+            let old = line.sentenceKey
+            let legacy = ReadSentenceRules.key(bookID: id.uuidString, pageIndex: line.pageIndex, text: line.sourceText)
+            let key = old == legacy
+                ? ReadSentenceRules.key(bookID: target.uuidString, pageIndex: line.pageIndex, text: line.sourceText)
+                : ReadSentenceInput(bookID: target, sourceText: line.sourceText, translatedText: line.translatedText,
+                    sourceLanguage: line.sourceLanguage, targetLanguage: line.targetLanguage, providerIdentifier: line.providerIdentifier,
+                    locatorJSON: line.locatorJSON, pageIndex: line.pageIndex, regionJSON: line.regionJSON).practiceKey
+            guard keys.insert(key).inserted else { continue }
+            changed[old] = key
+            line.sentenceKey = key
+            line.bookID = target
+        }
+        if !changed.isEmpty {
+            for row in try context.fetch(FetchDescriptor<LearningItemSourceRecord>()) {
+                guard let key = changed[row.sentenceKey] else { continue }
+                row.sentenceKey = key
+                row.pairKey = row.itemKey + "|" + key
+            }
+            for row in try context.fetch(FetchDescriptor<QuizQuestionRecord>()) {
+                if let old = row.sentenceKey, let key = changed[old] { row.sentenceKey = key }
+            }
+            for row in try context.fetch(FetchDescriptor<FSRSStateRecord>()) {
+                guard ["direct", "archivedDirect"].contains(row.itemKind), let key = changed[row.itemKey] else { continue }
+                row.itemKey = key
+                row.stateKey = row.itemKind + "|" + key
+            }
+        }
+        guard models.contains("LearningLink") else { return }
+        let links = try context.fetch(FetchDescriptor<LearningLink>())
+        var taken = Set(links.map(\.key))
+        for link in links {
+            if link.key.hasPrefix("legacy:"), let key = changed[String(link.key.dropFirst(7))] {
+                if taken.insert("legacy:" + key).inserted { link.key = "legacy:" + key }
+            } else if link.key.hasPrefix("returning:") || link.key.hasPrefix("cache:") {
+                if let key = changed[link.value] { link.value = key }
+            } else if link.key.hasPrefix("paused:") || link.key.hasPrefix("pausedWord:") {
+                if let old = Data(base64Encoded: link.value), let next = try move(old), next != old {
+                    link.value = next.base64EncodedString()
+                }
+            } else if link.key.hasPrefix("resume:") {
+                let parts = link.key.split(separator: ":")
+                guard parts.count == 3, let id = UUID(uuidString: String(parts[1])), let target = moved[id] else { continue }
+                let next = "resume:" + target.uuidString + ":" + String(parts[2])
+                if taken.insert(next).inserted { link.key = next }
+            }
+        }
+    }
+
+    static func mergedReview(_ local: Data?, _ incoming: Data?, _ map: [UUID: UUID]) throws -> Data? {
+        guard let incoming, let decoded = try? JSONDecoder().decode(WordReviewState.self, from: incoming) else { return local }
+        let other = remapped(decoded, map)
+        guard let local else { return try JSONEncoder().encode(other) }
+        guard var state = try? JSONDecoder().decode(WordReviewState.self, from: local) else { return local }
+        var ids = Set(state.history.compactMap { $0.eventID ?? $0.quizAnswerID })
+        let archived = (other.priorAnswers ?? []).filter {
+            guard let id = $0.eventID ?? $0.quizAnswerID else { return false }
+            return ids.insert(id).inserted
+        }
+        if !archived.isEmpty {
+            state.priorAnswers = Array(((state.priorAnswers ?? []) + archived).sorted { $0.at < $1.at }.suffix(1000))
+        }
+        let additions = other.answers.filter {
+            guard let id = $0.eventID ?? $0.quizAnswerID else { return false }
+            return ids.insert(id).inserted
+        }
+        guard !additions.isEmpty || !archived.isEmpty else { return local }
+        if let latest = additions.last?.at, latest > (state.history.last?.at ?? .distantPast) {
+            state.dueAt = other.dueAt
+            state.step = other.step
+            state.lastScheduledAt = other.lastScheduledAt
+        }
+        state.answers = Array((state.answers + additions).sorted { $0.at < $1.at }.suffix(1000))
+        return try JSONEncoder().encode(state)
     }
 
     /// A review state whose answers point at the restored books.
     private static func remapped(_ state: WordReviewState, _ bookIDMap: [UUID: UUID]) -> WordReviewState {
         var review = state
+        review.priorAnswers = review.priorAnswers?.map { answer in
+            var mapped = answer
+            mapped.bookID = answer.bookID.flatMap { bookIDMap[$0] }
+            return mapped
+        }
         review.answers = review.answers.map { answer in
             var mapped = answer
             mapped.bookID = answer.bookID.flatMap { bookIDMap[$0] }

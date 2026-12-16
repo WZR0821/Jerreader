@@ -14,14 +14,13 @@ interface LearningAIDao {
     fun practiceCache(): Flow<List<TranslationCacheEntity>>
 
     @androidx.room.Transaction
-    suspend fun submitQuiz(row: QuizAnswerEntity, grade: suspend () -> Unit): QuizAnswerEntity {
+    suspend fun submitQuiz(row: QuizAnswerEntity): QuizAnswerEntity {
         val questions = quizQuestionsOfSet(row.setId).filter { it.status != "removed" }
         require(questions.any { it.id == row.questionId } && quizSet(row.setId) != null)
         val existing = quizAnswersOfSet(row.setId)
         existing.firstOrNull { it.questionId == row.questionId }?.let { return it }
         check(insertQuizAnswersIgnoringExisting(listOf(row)).single() >= 0)
         updateQuizQuestionStatus(row.questionId, "answered")
-        grade()
         if (questions.all { q -> q.id == row.questionId || existing.any { it.questionId == q.id } }) {
             updateQuizSetStatus(row.setId, "done", row.answeredAtEpochMillis)
         }
@@ -33,6 +32,7 @@ interface LearningAIDao {
         val questions = quizQuestionsOfSet(group).filter { it.status != "removed" }
         if (questions.none { it.id == id }) return
         updateQuizQuestionStatus(id, "removed")
+        updateQuestionCount(group, questions.size - 1)
         undo()
         val answered = quizAnswersOfSet(group).map { it.questionId }.toSet()
         if (questions.all { it.id == id || it.id in answered }) updateQuizSetStatus(group, "done", now)
@@ -79,13 +79,13 @@ interface LearningAIDao {
     // 读过的句子: 整理取材、上限清理（2.10.0 第二批）
 
     @Query(
-        "SELECT * FROM read_sentences WHERE organizedAtEpochMillis IS NULL AND (:bookId IS NULL OR bookId = :bookId) " +
+        "SELECT * FROM read_sentences WHERE organizedAtEpochMillis IS NULL AND origin != 'page' AND providerIdentifier != 'demo' AND (:bookId IS NULL OR bookId = :bookId) " +
             "AND firstReadAtEpochMillis < :before ORDER BY firstReadAtEpochMillis, id LIMIT :limit"
     )
     suspend fun unorganizedSentences(bookId: String?, before: Long, limit: Int): List<ReadSentenceEntity>
 
     @Query(
-        "SELECT COUNT(*) FROM read_sentences WHERE organizedAtEpochMillis IS NULL AND (:bookId IS NULL OR bookId = :bookId) " +
+        "SELECT COUNT(*) FROM read_sentences WHERE organizedAtEpochMillis IS NULL AND origin != 'page' AND providerIdentifier != 'demo' AND (:bookId IS NULL OR bookId = :bookId) " +
             "AND firstReadAtEpochMillis < :before"
     )
     suspend fun unorganizedSentenceCount(bookId: String?, before: Long): Int
@@ -118,7 +118,7 @@ interface LearningAIDao {
     @Query("DELETE FROM read_sentences WHERE (bookId = :bookId OR (:bookId IS NULL AND bookId IS NULL))")
     suspend fun deleteSentencesOfBook(bookId: String?): Int
 
-    @Query("DELETE FROM fsrs_states WHERE itemKind = 'direct' AND (:book IS NULL OR itemKey IN (SELECT sentenceKey FROM read_sentences WHERE bookId = :book))")
+    @Query("DELETE FROM fsrs_states WHERE itemKind IN ('direct','archivedDirect') AND (:book IS NULL OR itemKey IN (SELECT sentenceKey FROM read_sentences WHERE bookId = :book))")
     suspend fun deleteDirectSchedules(book: String?)
 
     @Query("DELETE FROM read_sentences")
@@ -159,7 +159,7 @@ interface LearningAIDao {
     @Query("SELECT questionHash FROM quiz_questions WHERE status = 'removed'")
     suspend fun removedQuestionHashes(): List<String>
 
-    @Query("SELECT COUNT(*) FROM quiz_sets WHERE prepared = 1 AND status IN ('preparing', 'ready') AND createdAtEpochMillis >= :since")
+    @Query("SELECT COUNT(*) FROM quiz_sets WHERE status IN ('preparing', 'doing', 'ready') AND createdAtEpochMillis >= :since")
     suspend fun openPreparedSetCount(since: Long): Int
 
     @Query("SELECT * FROM learning_item_sources")
@@ -249,16 +249,19 @@ interface LearningAIDao {
     suspend fun quizAnswersOfSet(setId: String): List<QuizAnswerEntity>
 
     /** The set prepared ahead for today's recommendation that nobody finished, newest first. */
-    @Query("SELECT * FROM quiz_sets WHERE prepared = 1 AND status IN ('ready', 'doing') AND createdAtEpochMillis >= :since ORDER BY createdAtEpochMillis DESC LIMIT 1")
+    @Query("SELECT * FROM quiz_sets WHERE status IN ('ready', 'doing') AND createdAtEpochMillis >= :since ORDER BY (status='doing') DESC, createdAtEpochMillis DESC LIMIT 1")
     suspend fun preparedSetSince(since: Long): QuizSetEntity?
 
     // Clearing a demo can remove the prepared set without changing the suggested-item count.
-    @Query("SELECT EXISTS(SELECT 1 FROM quiz_sets WHERE prepared = 1 AND status IN ('ready', 'doing') AND createdAtEpochMillis >= :since)")
+    @Query("SELECT EXISTS(SELECT 1 FROM quiz_sets WHERE status IN ('ready', 'doing') AND createdAtEpochMillis >= :since)")
     fun observePreparedSetAvailable(since: Long): Flow<Boolean>
 
     /** The set a tap on 出题 made (not prepared ahead) since [since]. */
     @Query("SELECT * FROM quiz_sets WHERE prepared = 0 AND status IN ('ready', 'doing') AND createdAtEpochMillis >= :since ORDER BY createdAtEpochMillis DESC LIMIT 1")
     suspend fun manualSetSince(since: Long): QuizSetEntity?
+
+    @Query("UPDATE quiz_sets SET questionCount = :count WHERE id = :id")
+    suspend fun updateQuestionCount(id: String, count: Int)
 
     @Query("UPDATE quiz_sets SET status = :status, finishedAtEpochMillis = :finishedAt WHERE id = :id")
     suspend fun updateQuizSetStatus(id: String, status: String, finishedAt: Long?)
@@ -266,7 +269,7 @@ interface LearningAIDao {
     @Query("UPDATE quiz_questions SET status = :status WHERE id = :id")
     suspend fun updateQuizQuestionStatus(id: String, status: String)
 
-    @Query("UPDATE quiz_answers SET explanationText = :text, explanationNote = :note WHERE id = :id AND questionId IN (SELECT id FROM quiz_questions WHERE status = 'answered') AND (explanationNote IS NULL OR :note IS NOT NULL)")
+    @Query("UPDATE quiz_answers SET explanationText = :text, explanationNote = COALESCE(explanationNote, :note) WHERE id = :id AND questionId IN (SELECT id FROM quiz_questions WHERE status = 'answered')")
     suspend fun updateAnswerExplanation(id: String, text: String?, note: String?): Int
 
     // 第一组补齐 (2.10.0 R3): the word window's 中日同形异义 mark, the demo and the 语法点库. Queries only; no table changes.

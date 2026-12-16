@@ -29,6 +29,24 @@ class StandaloneWordLookupSessionTest {
                                     candidates: List<String>): WordExplanation = block(word)
     }
 
+    @Test fun automaticLookupStopsOnMissAndOnlyExplicitRetryGoesOnline() = runBlocking {
+        val parent = CoroutineScope(coroutineContext + Job())
+        try {
+            var sent = 0
+            val session = StandaloneWordLookupSession(parent, service { error("offline miss") }, {},
+                onlineDictionary = service { sent++; entry })
+            for (manual in listOf(false, true)) {
+                val finished = CompletableDeferred<Unit>()
+                var shown: WordExplanation? = null
+                session.start(input, null, { shown = it }, { assertFalse(manual) },
+                    { finished.complete(Unit) }, online = manual)
+                withTimeout(2_000) { finished.await() }
+                assertEquals(if (manual) 1 else 0, sent)
+                assertEquals(if (manual) entry else null, shown)
+            }
+        } finally { parent.cancel() }
+    }
+
     @Test fun localTranslationReusesItsEntryWithoutAnotherLookup() = runBlocking {
         val parent = CoroutineScope(coroutineContext + Job())
         try {

@@ -34,12 +34,18 @@ final class ReadSentenceMaintenance {
         _ = trimToLimit()
     }
 
-    /// Every translation the cache holds becomes a sentence with origin `backfill`. A text that matches a saved
+    /// Only cache translations missing from read history need a backfill row. A text that matches a saved
     /// translation or a word's encounter takes that book (and place); the others are `unknownOrigin` and have no
     /// book. A sentence that is there already (same key) is left alone, so running it again adds nothing.
     /// Returns how many were added.
     @discardableResult
     func backfillFromTranslationCache(pageSize: Int = 200) async -> Int {
+        // Use the complete translation identity. The read row may have a legacy key,
+        // more than one book, or a page-only origin that must not become a practice card.
+        guard let history = try? context.fetch(FetchDescriptor<ReadSentenceRecord>()) else { return 0 }
+        let existingTranslations = Set(history.map {
+            [$0.sourceText, $0.translatedText, $0.sourceLanguage, $0.targetLanguage, $0.providerIdentifier]
+        })
         var known: [String: Place] = [:]
         var ambiguous = Set<String>()
         func remember(_ text: String, _ place: Place) {
@@ -79,6 +85,8 @@ final class ReadSentenceMaintenance {
                 else { continue }
                 let text = TranslationCacheStore.normalizedText(row.sourceText)
                 guard !text.isEmpty, !row.translatedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+                if existingTranslations.contains([text, row.translatedText, row.sourceLanguageRawValue,
+                                                  row.targetLanguageRawValue, row.providerIdentifier]) { continue }
                 let place = ambiguous.contains(text) ? nil : known[text]
                 let pageIndex = place?.sourceKind == LearningSourceKind.comic.rawValue ? place?.pageIndex : nil
                 let key = ReadSentenceInput(bookID: place?.bookID, sourceText: text, translatedText: row.translatedText,

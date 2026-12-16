@@ -36,13 +36,25 @@ class QuizScopeHandlerTest {
         }
     }
 
+    private fun fixture(favorites: Set<String>? = null): suspend (com.jerreader.shared.ai.QuizScope, Long, Boolean) -> List<com.jerreader.shared.ai.QuizSeed> =
+        { scope, now, _ ->
+            dao.items.values.mapNotNull { item ->
+                val src = dao.sourcesOf(item.itemKey).first()
+                val row = dao.sentencesByKeys(listOf(src.sentenceKey)).first()
+                val facts = com.jerreader.shared.ai.QuizScope.Facts(item.kind, item.level, setOfNotNull(row.bookId),
+                    row.lastReadAtEpochMillis, favorites == null || item.lookupKey in favorites, "new", null)
+                if (!scope.admits(facts, now)) null else com.jerreader.shared.ai.QuizSeed(item.itemKey, item.kind, item.language,
+                    src.fragment, item.reading, item.meaning, listOf(src.sentenceKey to row.sourceText))
+            }
+        }
+
     private val answer = """{"x":[{"i":0,"d":["a","b","c"]},{"i":1,"d":["a","b","c"]},{"i":2,"d":["a","b","c"]},{"i":3,"d":["x","y","z"]}]}"""
 
     @Test fun aLevelScopeLeavesOutTheOtherLevelsAndIsStoredOnTheSet() = runBlocking<Unit> {
         material()
         val ai = MockStructuredAI { answer }
         val payload = """{"count":10,"prepared":false,"scope":{"source":"all","kinds":["word"],"levels":["N5"],"states":[]}}"""
-        val outcome = QuizPrepareTaskHandler(dao, ai, clock = { 9L }).handle(task(payload))
+        val outcome = QuizPrepareTaskHandler(dao, ai, sourceRows = fixture(), clock = { 9L }).handle(task(payload))
         assertTrue(outcome.success)
         val questions = dao.quizQuestions.values
         assertEquals(3, questions.size)
@@ -52,18 +64,19 @@ class QuizScopeHandlerTest {
         assertTrue(set.scopeJson.contains("\"levels\":[\"N5\"]"))
     }
 
-    @Test fun aBookScopeKeepsOnlyThatBooksItemsAndTooFewStopsBeforeAnyRequest() = runBlocking<Unit> {
+    @Test fun oneMatchingItemMakesOneQuestionWithoutExpandingTheBook() = runBlocking<Unit> {
         material()
         val ai = MockStructuredAI { answer }
-        val outcome = QuizPrepareTaskHandler(dao, ai).handle(task("""{"count":10,"scope":{"source":"book","bookId":"b"}}"""))
-        assertEquals("notEnoughMaterial", outcome.error)
-        assertEquals(0, ai.requests.size)
+        val outcome = QuizPrepareTaskHandler(dao, ai, sourceRows = fixture()).handle(task("""{"count":10,"scope":{"source":"book","bookId":"b"}}"""))
+        assertTrue(outcome.success)
+        assertEquals(1, ai.requests.size)
+        assertEquals("key3", dao.quizQuestions.values.single().sentenceKey)
     }
 
     @Test fun theFavoritesScopeAsksTheHostWhichWordsAreFavorites() = runBlocking<Unit> {
         material()
         val ai = MockStructuredAI { answer }
-        val handler = QuizPrepareTaskHandler(dao, ai, favoriteLookupKeys = { setOf("ja|走る", "ja|静か", "ja|学生") })
+        val handler = QuizPrepareTaskHandler(dao, ai, sourceRows = fixture(setOf("ja|走る", "ja|静か", "ja|学生")))
         val outcome = handler.handle(task("""{"count":10,"scope":{"source":"favorites"}}"""))
         assertTrue(outcome.success)
         assertEquals(3, dao.quizQuestions.size)

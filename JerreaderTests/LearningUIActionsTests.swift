@@ -11,7 +11,7 @@ final class LearningUIActionsTests: XCTestCase {
     private var held: [ModelContainer] = []
 
     private func makeContext() throws -> ModelContext {
-        let schema = Schema(versionedSchema: JerreaderSchemaV5.self)
+        let schema = Schema(versionedSchema: JerreaderSchemaV6.self)
         let container = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
         held.append(container)
         return container.mainContext
@@ -32,6 +32,36 @@ final class LearningUIActionsTests: XCTestCase {
         context.insert(LearningItemSourceRecord(itemKey: key, sentenceKey: sentenceKey, fragment: canonical))
         try? context.save()
         return item
+    }
+
+    func testStaleFormalAndDirectCardsCannotAdvanceTwice() throws {
+        let context = try makeContext()
+        let item = suggested("猫", in: context)
+        XCTAssertTrue(LearningItemActions(context: context).accept(item))
+        let key = try XCTUnwrap(item.lookupKey)
+        let word = try XCTUnwrap(WordLookupStore.find(key: key, in: context))
+        let entry = LearningStore.SessionEntry(kind: .word, id: word.id)
+        let card = try XCTUnwrap(ReviewCardContext.load(entry, scopeBookID: nil, in: context))
+        let stale = try XCTUnwrap(ReviewCardContext.load(entry, scopeBookID: nil, in: context))
+        XCTAssertTrue(try card.applyIfCurrent(.known, in: context))
+        let first = word.reviewData
+        XCTAssertFalse(try stale.applyIfCurrent(.unknown, in: context))
+        XCTAssertEqual(first, word.reviewData)
+        XCTAssertEqual(LearningStore.state(of: word).answers.count, 1)
+        let stamp = Date()
+        let row = FSRSStateRecord(itemKind: "direct", itemKey: "old", at: stamp)
+        row.dueAt = stamp
+        context.insert(row)
+        try context.save()
+        XCTAssertTrue(try LearningStore.advanceDirectIfDue("old", grade: .known, at: stamp, in: context))
+        try context.save()
+        let due = row.dueAt
+        XCTAssertFalse(try LearningStore.advanceDirectIfDue("old", grade: .unknown, at: stamp, in: context))
+        XCTAssertEqual(row.reps, 1)
+        XCTAssertEqual(row.dueAt, due)
+        context.delete(row)
+        try context.save()
+        XCTAssertFalse(try LearningStore.advanceDirectIfDue("old", grade: .unknown, at: stamp, in: context))
     }
 
     func testAcceptingAWordMakesItsRecordAndFillsBackTheKey() throws {
@@ -60,7 +90,7 @@ final class LearningUIActionsTests: XCTestCase {
         XCTAssertTrue(left.isEmpty)
     }
 
-    func testAnsweringWritesTheAnswerAndTheReviewGrade() throws {
+    func testAnsweringRecordsTheHintWithoutChangingTheSchedule() throws {
         let context = try makeContext()
         let item = suggested("猫", in: context)
         LearningItemActions(context: context).accept(item)
@@ -75,19 +105,144 @@ final class LearningUIActionsTests: XCTestCase {
         let answers = try context.fetch(FetchDescriptor<QuizAnswerRecord>())
         XCTAssertEqual(answers.count, 1)
         XCTAssertTrue(answers[0].usedHint)
-        XCTAssertNotNil(FSRSRows.row(kind: FSRSRows.word, key: try XCTUnwrap(item.lookupKey), in: context), "a word answer goes through FSRS")
+        XCTAssertNil(FSRSRows.row(kind: FSRSRows.word, key: try XCTUnwrap(item.lookupKey), in: context))
     }
 
-    func testAGrammarAnswerWritesItsOwnFSRSRow() throws {
+    func testFeedbackPersistsUntilNextAndManualNotesWin() throws {
+        let context = try makeContext()
+        let group = QuizSetRecord()
+        group.status = "doing"
+        context.insert(group)
+        let q = QuizQuestionRecord(setId: group.id)
+        context.insert(q)
+        context.insert(QuizQuestionRecord(setId: group.id))
+        let quiz = QuizAnswering(context: context)
+        quiz.record(question: q, correct: false, usedHint: true, chosen: [2])
+        quiz.record(question: q, correct: true, usedHint: false, chosen: [0])
+        let answer = try XCTUnwrap(quiz.feedback(for: group))
+        XCTAssertFalse(answer.correct)
+        XCTAssertEqual(answer.selectedIndices, [2])
+        XCTAssertEqual(try quiz.snapshot(group).pending.count, 1)
+        XCTAssertTrue(quiz.storeExplanation(for: q, text: "讲解", note: true))
+        answer.explanationNote = "我的 #标签"
+        try context.save()
+        XCTAssertTrue(quiz.storeExplanation(for: q, text: "新讲解", note: true))
+        XCTAssertEqual(answer.explanationNote, "我的 #标签")
+        XCTAssertEqual(answer.explanationText, "新讲解")
+        try quiz.acknowledge(group)
+        XCTAssertNil(try quiz.feedback(for: group))
+        XCTAssertEqual(try quiz.snapshot(group).results.count, 1)
+    }
+
+    func testRepeatedRemovalAndFailedCommitPreserveFeedbackAndNotes() throws {
+        let context = try makeContext()
+        let group = QuizSetRecord()
+        group.status = "doing"
+        group.questionCount = 2
+        context.insert(group)
+        let question = QuizQuestionRecord(setId: group.id)
+        let other = QuizQuestionRecord(setId: group.id)
+        other.position = 1
+        context.insert(question)
+        context.insert(other)
+        let service = QuizAnswering(context: context)
+        for choice in [1, 0] {
+            service.record(question: question, correct: choice == 0, usedHint: false, chosen: [choice], waitForFeedback: true)
+        }
+        XCTAssertTrue(service.storeExplanation(for: question, text: "原笔记", note: true))
+        let answer = try XCTUnwrap(service.feedback(for: group))
+        XCTAssertEqual(answer.selectedIndices, [1])
+        XCTAssertEqual(try service.snapshot(group).results.count, 1)
+        let groupID = group.id
+        func storedCount() throws -> Int {
+            let check = ModelContext(context.container)
+            let rows = try check.fetch(FetchDescriptor<QuizSetRecord>(predicate: #Predicate { $0.id == groupID }))
+            return try XCTUnwrap(rows.first).questionCount
+        }
+        XCTAssertEqual(group.questionCount, 2)
+        XCTAssertEqual(try storedCount(), 2)
+        var failing = service
+        failing.commitRemoval = { _ in throw CocoaError(.fileWriteOutOfSpace) }
+        XCTAssertFalse(failing.removeQuestion(question))
+        XCTAssertFalse(context.hasChanges)
+        XCTAssertEqual(try storedCount(), 2)
+        XCTAssertEqual(group.questionCount, 2)
+        XCTAssertEqual(group.status, "doing")
+        XCTAssertEqual(question.status, "answered")
+        XCTAssertEqual(try service.feedback(for: group)?.id, answer.id)
+        XCTAssertEqual(try service.snapshot(group).results.count, 1)
+        XCTAssertTrue(service.removeQuestion(question))
+        XCTAssertNil(try service.feedback(for: group))
+        XCTAssertTrue(try service.snapshot(group).results.isEmpty)
+        service.record(question: other, correct: true, usedHint: false, chosen: [0], waitForFeedback: true)
+        XCTAssertTrue(service.removeQuestion(question))
+        XCTAssertEqual(group.questionCount, 1)
+        XCTAssertEqual(try service.feedback(for: group)?.questionId, other.id)
+        XCTAssertEqual(answer.explanationNote, "原笔记")
+        XCTAssertFalse(failing.removeQuestion(other))
+        XCTAssertFalse(context.hasChanges)
+        XCTAssertEqual(try storedCount(), 1)
+        XCTAssertEqual(group.questionCount, 1)
+        XCTAssertEqual(group.status, "doing")
+        XCTAssertNil(group.finishedAt)
+        XCTAssertEqual(other.status, "answered")
+        XCTAssertEqual(try service.feedback(for: group)?.questionId, other.id)
+        XCTAssertTrue(service.removeQuestion(other))
+        XCTAssertEqual(group.status, "done")
+        XCTAssertEqual(try storedCount(), 0)
+        XCTAssertEqual(group.questionCount, 0)
+        XCTAssertNil(try service.feedback(for: group))
+    }
+
+    func testLastAnswerCanStillResumeBeforeViewingResults() throws {
+        let context = try makeContext()
+        let set = QuizSetRecord()
+        set.status = "doing"
+        context.insert(set)
+        set.questionCount = 1
+        let final = QuizQuestionRecord(setId: set.id)
+        context.insert(final)
+        let service = QuizAnswering(context: context)
+        service.record(question: final, correct: false, usedHint: false, chosen: [1], waitForFeedback: true)
+        XCTAssertEqual(QuizAnswering.openSet(in: context)?.id, set.id)
+        XCTAssertTrue(QuizSetupView.isOpen(set))
+        XCTAssertEqual(try service.feedback(for: set)?.selectedIndices, [1])
+        try service.acknowledge(set)
+        XCTAssertEqual(set.status, "done")
+        XCTAssertFalse(QuizSetupView.isOpen(set))
+        XCTAssertEqual(try service.snapshot(set).results.count, 1)
+        XCTAssertNil(QuizAnswering.openSet(in: context))
+    }
+
+    func testRatingIDsSurviveThreeRestoresWithInterleavedLocalActivity() throws {
+        let day = Date(timeIntervalSince1970: 1_800_000_000)
+        let first = ReviewAnswer(at: day, known: true, eventID: UUID())
+        let second = ReviewAnswer(at: day, known: false, eventID: UUID())
+        let third = ReviewAnswer(at: day.addingTimeInterval(600), known: true, eventID: UUID())
+        let backup = try JSONEncoder().encode(WordReviewState(answers: [first, second]))
+        var local = try JSONEncoder().encode(WordReviewState(answers: [first], mark: "known"))
+        for i in 0..<3 {
+            local = try XCTUnwrap(LibraryBackupService.mergedReview(local, backup, [:]))
+            if i == 0 {
+                var state = WordReviewState.decode(local)
+                state.answers.append(third)
+                local = try JSONEncoder().encode(state)
+            }
+        }
+        let state = WordReviewState.decode(local)
+        XCTAssertEqual(state.answers, [first, second, third])
+        XCTAssertEqual(state.mark, "known")
+    }
+
+    func testGrammarPracticeDoesNotScheduleASuggestion() throws {
         let context = try makeContext()
         let point = suggested("〜ながら", kind: "grammar", in: context)
         let question = QuizQuestionRecord(setId: UUID())
         question.itemKey = point.itemKey
         context.insert(question)
         QuizAnswering(context: context).record(question: question, correct: false, usedHint: false, chosen: [0])
-        let row = try XCTUnwrap(FSRSRows.row(kind: "grammar", key: point.itemKey, in: context))
-        XCTAssertEqual(row.lapses, 1)
-        XCTAssertEqual(row.reps, 1)
+        XCTAssertNil(FSRSRows.row(kind: "grammar", key: point.itemKey, in: context))
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<QuizAnswerRecord>()), 1)
     }
 
     func testAScopedQuizSetOnlyTakesItemsInTheScope() async throws {
@@ -104,9 +259,14 @@ final class LearningUIActionsTests: XCTestCase {
         let scope = QuizScope(source: .all, kinds: ["word"], levels: ["N5"])
         let payload = QuizSetupOptions.payload(count: 3, scope: scope)
         let task = LearningTaskRecord(kind: "quiz_prepare", dedupeKey: "t", payloadJson: payload, auto: false)
-        do { try await handler.handle(task); XCTFail("one N5 word is too little material") } catch {}
-        XCTAssertTrue(ai.requests.isEmpty, "nothing is asked when the scope leaves too few items")
-        XCTAssertEqual(QuizPrepareTaskHandler.scopeJson(count: 3, scope: scope), scope.json.serialized())
+        do { try await handler.handle(task); XCTFail("accepted suggestions are not cache entries") } catch {}
+        XCTAssertTrue(ai.requests.isEmpty, "never substitute accepted items for cache")
+        let stored = QuizPrepareTaskHandler.scopeJson(count: 3, scope: scope)
+        var fields = TaskPayload.object(stored)
+        XCTAssertEqual(fields.removeValue(forKey: "count") as? Int, 3)
+        XCTAssertEqual(fields as NSDictionary, TaskPayload.object(scope.json.serialized()) as NSDictionary)
+        let restored = try XCTUnwrap(QuizScope(payload: ["scope": TaskPayload.object(stored)]))
+        XCTAssertEqual(restored.json.serialized(), scope.json.serialized())
     }
 
     func testDemoSeedsOnceAndClears() throws {
@@ -124,11 +284,115 @@ final class LearningUIActionsTests: XCTestCase {
         XCTAssertFalse(DemoLearningSeed.isOffered(in: context, aiConfigured: false, defaults: defaults), "does not come back after clearing")
     }
 
+    func testDemoAfterDueAndReopeningHasNoExportOrRealQueueImpact() throws {
+        for sameName in [false, true] {
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let suite = "demo-reopen-" + UUID().uuidString
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            defer {
+                defaults.removePersistentDomain(forName: suite)
+                try? FileManager.default.removeItem(at: folder)
+            }
+            let schema = Schema(versionedSchema: JerreaderSchemaV6.self)
+            let file = folder.appendingPathComponent("test.store")
+            func open() throws -> ModelContainer {
+                try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, url: file)])
+            }
+            let start = Date().addingTimeInterval(-1200)
+            let expected = sameName ? 1 : 0
+            let options = LibraryBackupOptions(scopes: [.learning])
+            var key: String?
+            try autoreleasepool {
+                let container = try open()
+                let context = container.mainContext
+                if sameName {
+                    let word = WordLookupRecord(explanation: WordExplanation(surfaceForm: "散歩", lemma: "散歩",
+                        reading: "さんぽ", language: .japanese, partOfSpeech: nil, definitions: ["真实同名收藏"],
+                        usageNote: nil, sentenceContext: nil), isFavorite: true)
+                    context.insert(word)
+                    key = word.lookupKey
+                    try context.save()
+                }
+                let demo = DemoLearningSeed(context: context, defaults: defaults, now: { start })
+                try demo.seed()
+                let item = try XCTUnwrap(context.fetch(FetchDescriptor<LearningItemRecord>()).first { $0.canonical == "散歩" })
+                XCTAssertTrue(LearningItemActions(context: context).accept(item))
+                let sample = try XCTUnwrap(WordLookupStore.find(key: try XCTUnwrap(item.lookupKey), in: context))
+                let group = try XCTUnwrap(QuizAnswering.openSet(in: context))
+                let quiz = QuizAnswering(context: context, now: { start })
+                let question = try XCTUnwrap(quiz.snapshot(group).pending.first)
+                quiz.record(question: question, correct: false, usedHint: false, chosen: [1], waitForFeedback: true)
+                XCTAssertEqual(try quiz.snapshot(group).results.first?.correct, false)
+                // History created by older versions can have a rating on a demo word.
+                try LearningStore.gradeWord(sample, .unknown, at: start, in: context)
+                let schedule = try XCTUnwrap(FSRSRows.row(kind: FSRSRows.word, key: sample.lookupKey, in: context))
+                XCTAssertGreaterThan(schedule.dueAt, start)
+                XCTAssertLessThan(schedule.dueAt, Date())
+                XCTAssertEqual(LearningStore.reviewSession(in: context).count, expected)
+                XCTAssertEqual(LearningStore.todayCounts(in: context).reviewedToday, 0)
+                let snapshot = try LibraryBackupService.snapshot(context: context, options: options).records
+                XCTAssertEqual(snapshot.words.map(\.lookupKey), [key].compactMap { $0 })
+                XCTAssertFalse(String(decoding: try JSONEncoder().encode(snapshot), as: UTF8.self).contains("demo|"))
+                let raw = try LibraryBackupLearningFoundation.export(from: context)
+                XCTAssertTrue(raw.quizSets?.isEmpty == true)
+                XCTAssertTrue(raw.quizQuestions?.isEmpty == true)
+                XCTAssertTrue(raw.quizAnswers?.isEmpty == true)
+                XCTAssertTrue(raw.fsrsStates?.isEmpty == true)
+                XCTAssertTrue(raw.isEmpty)
+                // The archive omits an entirely empty learning foundation for older readers.
+                XCTAssertNil(snapshot.quizSets)
+                XCTAssertNil(snapshot.quizQuestions)
+                XCTAssertNil(snapshot.quizAnswers)
+                XCTAssertNil(snapshot.fsrsStates)
+                try demo.clear()
+                try demo.clear()
+            }
+            let reopened = try open()
+            let context = reopened.mainContext
+            XCTAssertFalse(DemoLearningSeed.hasDemo(in: context))
+            XCTAssertFalse(DemoLearningSeed.isOffered(in: context, aiConfigured: false, defaults: defaults))
+            XCTAssertEqual(try context.fetchCount(FetchDescriptor<LearningItemRecord>()), 0)
+            XCTAssertEqual(try context.fetchCount(FetchDescriptor<LearningItemSourceRecord>()), 0)
+            XCTAssertEqual(try context.fetchCount(FetchDescriptor<ReadSentenceRecord>()), 0)
+            XCTAssertEqual(try context.fetchCount(FetchDescriptor<QuizSetRecord>()), 0)
+            XCTAssertEqual(try context.fetchCount(FetchDescriptor<QuizQuestionRecord>()), 0)
+            XCTAssertEqual(try context.fetchCount(FetchDescriptor<QuizAnswerRecord>()), 0)
+            XCTAssertEqual(try context.fetchCount(FetchDescriptor<FSRSStateRecord>()), 0)
+            XCTAssertEqual(try context.fetchCount(FetchDescriptor<WordLookupRecord>()), expected)
+            XCTAssertEqual(LearningStore.reviewSession(in: context).count, expected)
+            let records = try LibraryBackupService.snapshot(context: context, options: options).records
+            XCTAssertEqual(records.words.map(\.lookupKey), [key].compactMap { $0 })
+            XCTAssertFalse(String(decoding: try JSONEncoder().encode(records), as: UTF8.self).contains("demo|"))
+        }
+    }
+
+    func testDemoFavoriteAndProgressAreSeparateFromSameRealWord() throws {
+        let context = try makeContext()
+        let seed = DemoLearningSeed(context: context, defaults: UserDefaults(suiteName: "demo-\(UUID())")!)
+        try seed.seed()
+        let sample = try XCTUnwrap(context.fetch(FetchDescriptor<LearningItemRecord>()).first { $0.canonical == "散歩" })
+        let actions = LearningItemActions(context: context)
+        XCTAssertTrue(actions.accept(sample))
+        let demo = try XCTUnwrap(WordLookupStore.find(key: try XCTUnwrap(sample.lookupKey), in: context))
+        let real = WordLookupRecord(explanation: demo.wordExplanation, isFavorite: true)
+        context.insert(real)
+        try context.save()
+        XCTAssertNotEqual(real.lookupKey, demo.lookupKey)
+        try LearningStore.gradeWord(demo, .unknown, in: context)
+        try LearningStore.gradeWord(real, .known, in: context)
+        let saved = real.reviewData
+        try seed.clear()
+        XCTAssertEqual(try context.fetch(FetchDescriptor<WordLookupRecord>()).map(\.lookupKey), [real.lookupKey])
+        XCTAssertEqual(real.reviewData, saved)
+        XCTAssertEqual(try context.fetch(FetchDescriptor<FSRSStateRecord>()).map(\.itemKey), [real.lookupKey])
+    }
+
     func testDemoClearPreservesRealSourcesAndRecountsAfterRepeatedClear() throws {
         let context = try makeContext()
         let seed = DemoLearningSeed(context: context, defaults: UserDefaults(suiteName: "demo-\(UUID())")!)
         try seed.seed()
-        let key = "word|ja|散歩"
+        let key = "demo|word|ja|散歩"
         let item = try XCTUnwrap(context.fetch(FetchDescriptor<LearningItemRecord>()).first { $0.itemKey == key })
         item.status = "accepted"
         item.sourceCount = 99
@@ -191,7 +455,7 @@ final class LearningUIActionsTests: XCTestCase {
         sentence.sentenceKey = ReadSentenceRules.key(bookID: nil, pageIndex: 0, text: sentence.sourceText)
         link.sentenceKey = sentence.sentenceKey
         link.pairKey = link.itemKey + "|" + link.sentenceKey
-        let edited = try XCTUnwrap(links.first { $0.itemKey == "word|ja|手紙" })
+        let edited = try XCTUnwrap(links.first { $0.itemKey == "demo|word|ja|手紙" })
         edited.senseNote = "个人笔记"
         try context.save()
         try seed.clear()
@@ -257,8 +521,40 @@ final class LearningUIActionsTests: XCTestCase {
     ) -> WordSenseFollower {
         var settings = LearningSettings()
         settings.proactivity = proactivity
+        settings.sentencesConsent = true
         settings.dailyTokenCap = cap
         return WordSenseFollower(port: port, settings: { settings }, aiConfigured: { configured }, tokensToday: { used })
+    }
+
+    func testRevocationDoesNotReviveDelayedSenseOrAutoQuiz() async throws {
+        let suite = "Permission-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: "learning.autoQuiz")
+        let port = MockLearningText()
+        let follower = WordSenseFollower(port: port, settings: { LearningSettings(defaults: defaults) },
+            aiConfigured: { true }, tokensToday: { 0 }, revision: { defaults.integer(forKey: LearningSettings.revisionKey) })
+        var settings = LearningSettings(defaults: defaults)
+        XCTAssertFalse(settings.autoQuiz)
+        let denied = await follower.follow(word: "猫", sentence: "猫がいる。")
+        XCTAssertNil(denied)
+        settings.sentencesConsent = true
+        settings.autoQuiz = true
+        settings.write(to: defaults)
+        let token = try XCTUnwrap(follower.permission)
+        settings.sentencesConsent = false
+        settings.write(to: defaults)
+        XCTAssertNil(follower.permission)
+        var restored = LearningSettings(defaults: defaults)
+        restored.sentencesConsent = true
+        restored.write(to: defaults)
+        XCTAssertFalse(LearningSettings(defaults: defaults).autoQuiz)
+        let stale = await follower.follow(word: "猫", sentence: "猫がいる。", expected: token)
+        XCTAssertNil(stale)
+        XCTAssertTrue(port.requests.isEmpty)
+        let fresh = await follower.follow(word: "猫", sentence: "猫がいる。")
+        XCTAssertNotNil(fresh)
+        XCTAssertEqual(port.requests.count, 1)
     }
 
     func testTheSenseFollowerAsksOnceAsAnExplainCallAndCleansTheAnswer() async {

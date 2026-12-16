@@ -351,6 +351,24 @@ class ReaderWordLookupTest {
                     )
                     withContext(Dispatchers.Main) { activity.dismissTranslationForTesting() }
                 }
+                // A local dictionary miss must save the translation already on screen once.
+                val missing = "jrxqzunlisted"
+                val missingKey = "en|$missing"
+                keys += missingKey
+                withContext(Dispatchers.Main) {
+                    activity.showTranslationForTesting(TranslationCardState.Success(
+                        sourceText = missing,
+                        result = TranslationResult("仅用现有译文", LanguageCode.ENGLISH,
+                            LanguageCode.CHINESE_SIMPLIFIED, "vocabulary-mock"),
+                        isStreaming = false
+                    ))
+                    activity.addTranslatedWordToVocabularyForTesting()
+                }
+                assertTrue(waitFor { graph.learningRecords.lookupRecord(missingKey)?.isFavorite == true })
+                val saved = checkNotNull(graph.learningRecords.lookupRecord(missingKey))
+                assertEquals(1, saved.lookupCount)
+                assertTrue(saved.definitionsText.contains("仅用现有译文"))
+                assertEquals("从阅读正文加入；释义来自本次译文。", saved.usageNote)
             }
         } finally {
             for (key in keys) {

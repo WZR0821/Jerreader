@@ -21,10 +21,22 @@ private struct StubLexicon: LearningLexicon {
 
 @MainActor
 final class LearningTasksTests: XCTestCase {
+    func testReminderWaitsForTheTabHostAndIsConsumedOnce() {
+        let route = ReviewReminderRoute()
+        route.open(identifier: "unrelated")
+        XCTAssertFalse(route.consume())
+        route.open(identifier: ReviewReminderScheduler.testIdentifier)
+        XCTAssertTrue(route.pending)
+        XCTAssertTrue(route.consume())
+        XCTAssertFalse(route.consume())
+        route.open(identifier: ReviewReminderScheduler.identifierPrefix + ".2")
+        XCTAssertTrue(route.consume())
+    }
+
     private var held: [ModelContainer] = []
 
     private func makeContext() throws -> ModelContext {
-        let schema = Schema(versionedSchema: JerreaderSchemaV5.self)
+        let schema = Schema(versionedSchema: JerreaderSchemaV6.self)
         let container = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
         held.append(container)
         return container.mainContext
@@ -87,7 +99,7 @@ final class LearningTasksTests: XCTestCase {
         XCTAssertEqual(count(LearningItemSourceRecord.self, in: context), 2)
         let sentences = try context.fetch(FetchDescriptor<ReadSentenceRecord>())
         XCTAssertTrue(sentences.allSatisfy { $0.organizedAt != nil })
-        XCTAssertEqual(graded, 1, "a Japanese grammar point without a level asks for 分级")
+        XCTAssertEqual(graded, 0, "manual organization does not authorize extra grading calls")
     }
 
     func testOrganizeNeedsConsentAndStopsAtTheCapWithoutRetry() async throws {
@@ -96,7 +108,7 @@ final class LearningTasksTests: XCTestCase {
         let ai = MockLearningAI { _ in #"{"x":[]}"# }
         let noConsent = OrganizeTaskHandler(context: context, ai: ai, settings: { self.settings(consent: false) }, lexicon: StubLexicon())
         let q = queue(context)
-        let task = try XCTUnwrap(q.enqueue(kind: .organize, dedupeKey: "a", auto: false))
+        let task = try XCTUnwrap(q.enqueue(kind: .organize, dedupeKey: "a", auto: true))
         _ = await q.runNext { try await noConsent.handle($0) }
         XCTAssertEqual(task.state, "failed")
         XCTAssertEqual(task.attempts, 1, "no consent is not tried again")
@@ -113,7 +125,30 @@ final class LearningTasksTests: XCTestCase {
         XCTAssertTrue(ai.requests.isEmpty, "nothing is sent at the cap")
     }
 
-    func testOrganizeTriesAFailedRequestOnceMoreAndLeavesTheSentencesWhenItFails() async throws {
+    func testOrganizeNeverSubstitutesUnconfirmedRows() async throws {
+        let context = try makeContext()
+        read("雨がやんだ。", in: context)
+        read("送らない行。", in: context)
+        let rows = try context.fetch(FetchDescriptor<ReadSentenceRecord>())
+        let selected = try XCTUnwrap(rows.first { $0.sourceText == "雨がやんだ。" })
+        let ai = MockLearningAI { _ in nil }
+        let handler = OrganizeTaskHandler(context: context, ai: ai, settings: { self.settings(consent: false) }, lexicon: StubLexicon())
+        let q = queue(context)
+        let payload = JerreaderJSONValue.object(["confirmed": .array([.string(selected.sentenceKey)])]).serialized()
+        _ = q.enqueue(kind: .organize, dedupeKey: "selected", payloadJson: payload, auto: false)
+        _ = await q.runNext { try await handler.handle($0) }
+        XCTAssertEqual(ai.requests.count, 1)
+        XCTAssertTrue(ai.requests.first?.user.contains("雨がやんだ。") == true)
+        XCTAssertFalse(ai.requests.first?.user.contains("送らない行") == true)
+        context.delete(selected)
+        try context.save()
+        let stale = try XCTUnwrap(q.enqueue(kind: .organize, dedupeKey: "stale", payloadJson: payload, auto: false))
+        _ = await q.runNext { try await handler.handle($0) }
+        XCTAssertEqual(stale.lastError, "materialsChanged")
+        XCTAssertEqual(ai.requests.count, 1)
+    }
+
+    func testOrganizeStopsAfterFailureAndKeepsTheSentences() async throws {
         let context = try makeContext()
         read("彼は走っている。", in: context)
         let ai = MockLearningAI { _ in nil }
@@ -121,12 +156,29 @@ final class LearningTasksTests: XCTestCase {
         let q = queue(context)
         let task = try XCTUnwrap(q.enqueue(kind: .organize, dedupeKey: "a", auto: false))
         _ = await q.runNext { try await handler.handle($0) }
-        XCTAssertEqual(task.state, "queued")
-        _ = await q.runNext { try await handler.handle($0) }
+        XCTAssertEqual(task.state, "failed")
+        let idle = await q.runNext { try await handler.handle($0) }
+        XCTAssertEqual(idle, .nothingQueued)
+        XCTAssertEqual(ai.requests.count, 1)
         XCTAssertEqual(task.state, "failed")
         XCTAssertEqual(task.lastError, "degraded:requestFailed")
         let sentence = try XCTUnwrap(context.fetch(FetchDescriptor<ReadSentenceRecord>()).first)
         XCTAssertNil(sentence.organizedAt, "a failed run leaves the sentence for the next one")
+    }
+
+    func testUnknownBatchIsNotReplayedByANewAutomaticTask() async throws {
+        let context = try makeContext()
+        read("彼は走っている。", in: context)
+        let ai = MockLearningAI { _ in nil }
+        let handler = OrganizeTaskHandler(context: context, ai: ai, settings: { self.settings() }, lexicon: StubLexicon())
+        let q = queue(context)
+        for day in ["a", "b"] {
+            let task = try XCTUnwrap(q.enqueue(kind: .organize, dedupeKey: day, auto: true))
+            _ = await q.runNext { try await handler.handle($0) }
+            XCTAssertEqual(task.state, "failed")
+            if day == "b" { XCTAssertEqual(task.lastError, "alreadyAttempted") }
+        }
+        XCTAssertEqual(ai.requests.count, 1)
     }
 
     func testOrganizeSkipsLongAndLetterlessSentencesWithoutSendingThem() async throws {
@@ -185,7 +237,7 @@ final class LearningTasksTests: XCTestCase {
         try? context.save()
     }
 
-    func testQuizPrepareBuildsASetFromAcceptedItemsAndNeedsEnoughMaterial() async throws {
+    func testQuizPrepareUsesExactCacheRowsWithoutAcceptedItems() async throws {
         let context = try makeContext()
         let q = queue(context)
         let ai = MockLearningAI { _ in
@@ -199,11 +251,16 @@ final class LearningTasksTests: XCTestCase {
         XCTAssertEqual(early.attempts, 1)
         XCTAssertTrue(ai.requests.isEmpty, "nothing is sent for too little material")
 
-        acceptedItem("走る", fragment: "走って", sentence: "彼は走っている。", meaning: "跑", in: context)
-        acceptedItem("歩く", fragment: "歩いて", sentence: "公園を歩いている。", meaning: "走路", in: context)
-        acceptedItem("読む", fragment: "読んだ", sentence: "静かな部屋で本を読んだ。", meaning: "读", in: context)
+        for text in ["彼は走っている。", "公園を歩いている。", "静かな部屋で本を読んだ。"] {
+            read(text, book: UUID(), in: context)
+            context.insert(TranslationCacheRecord(cacheKey: text, sourceText: text, translatedText: "译文",
+                sourceLanguage: .japanese, targetLanguage: .simplifiedChinese, providerIdentifier: "mock", providerVersion: "1"))
+        }
+        try context.save()
         let task = try XCTUnwrap(q.enqueue(kind: .quizPrepare, dedupeKey: "quiz", payloadJson: #"{"count":10,"prepared":true}"#, auto: true))
+        let refreshed = expectation(forNotification: .learningDataChanged, object: nil)
         _ = await q.runNext { try await handler.handle($0) }
+        await fulfillment(of: [refreshed], timeout: 2)
         XCTAssertEqual(task.state, "succeeded")
         XCTAssertEqual(ai.requests.count, 1)
         XCTAssertEqual(ai.requests[0].system, QuizPrompt.system)
@@ -227,6 +284,23 @@ final class LearningTasksTests: XCTestCase {
         XCTAssertEqual(again.state, "succeeded")
         let allQuestions = try context.fetch(FetchDescriptor<QuizQuestionRecord>())
         XCTAssertEqual(allQuestions.filter { $0.questionHash == removedHash && $0.status != "removed" }.count, 0)
+    }
+
+    func testOneUnattributedCacheSentenceAndNoImplicitRepair() async throws {
+        let context = try makeContext()
+        context.insert(TranslationCacheRecord(cacheKey: "one", sourceText: "猫だ。", translatedText: "是猫。",
+            sourceLanguage: .japanese, targetLanguage: .simplifiedChinese, providerIdentifier: "mock", providerVersion: "1"))
+        try context.save()
+        XCTAssertEqual(try QuizSources.seeds(QuizScope(), in: context).count, 1)
+        XCTAssertTrue(try QuizSources.seeds(QuizScope(bookId: UUID().uuidString), in: context).isEmpty)
+        XCTAssertTrue(try QuizSources.seeds(QuizScope(source: .favorites), in: context).isEmpty)
+        XCTAssertTrue(try QuizSources.seeds(QuizScope(), in: context, automatic: true).isEmpty)
+        let ai = MockLearningAI { _ in "bad json" }
+        let handler = QuizPrepareTaskHandler(context: context, ai: ai)
+        let task = LearningTaskRecord(kind: "quiz_prepare", dedupeKey: "manual", payloadJson: "{}", auto: false)
+        do { try await handler.handle(task); XCTFail("invalid reply") } catch {}
+        XCTAssertEqual(ai.requests.count, 1)
+        XCTAssertEqual(count(QuizSetRecord.self, in: context), 0)
     }
 
     // MARK: FSRS
@@ -293,6 +367,53 @@ final class LearningTasksTests: XCTestCase {
     }
 
     // MARK: 读过的句子
+
+    func testClearingEachSourceOnlyRemovesItsOwnLinks() throws {
+        let context = try makeContext()
+        let book = UUID()
+        read("猫が好き。", book: book, in: context)
+        let key = try XCTUnwrap(context.fetch(FetchDescriptor<ReadSentenceRecord>()).first?.sentenceKey)
+        context.insert(TranslationCacheRecord(cacheKey: "k", sourceText: "猫が好き。", translatedText: "译",
+            sourceLanguage: .japanese, targetLanguage: .simplifiedChinese, providerIdentifier: "mock", providerVersion: "v1"))
+        context.insert(LearningLink("cache:k:" + key, key))
+        context.insert(LearningLink("legacy:" + key, "saved"))
+        context.insert(LearningLink("returning:saved", key))
+        context.insert(LearningLink("paused:saved", "progress"))
+        try context.save()
+        XCTAssertEqual(TranslationCacheStore(modelContext: context).clear(), 1)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<TranslationCacheRecord>()), 0)
+        XCTAssertNil(try LearningUpgrade.link("cache:k:" + key, in: context))
+        try ReadSentenceStore.clear(bookID: UUID(), in: context)
+        XCTAssertEqual(try LearningUpgrade.link("legacy:" + key, in: context)?.value, "saved")
+        try ReadSentenceStore.clear(bookID: book, in: context)
+        XCTAssertNil(try LearningUpgrade.link("legacy:" + key, in: context))
+        XCTAssertNil(try LearningUpgrade.link("returning:saved", in: context))
+        XCTAssertEqual(try LearningUpgrade.link("paused:saved", in: context)?.value, "progress")
+    }
+
+    func testBackfillSkipsExactReadOriginsAcrossBooksAndPages() async throws {
+        let context = try makeContext()
+        let a = UUID(), b = UUID()
+        for (index, book) in [a, b, a].enumerated() {
+            let text = index == 2 ? "漫画。" : "同じ文。"
+            context.insert(ReadSentenceRecord(sentenceKey: "legacy-\(index)", bookID: book, bookTitle: "A",
+                origin: index == 2 ? "page" : "card", sourceText: text, translatedText: "译：" + text,
+                sourceLanguage: "ja", targetLanguage: "zh-Hans", providerIdentifier: "p"))
+        }
+        for text in ["同じ文。", "漫画。", "別の文。"] {
+            context.insert(TranslationCacheRecord(cacheKey: text, sourceText: text, translatedText: "译：" + text,
+                sourceLanguage: .japanese, targetLanguage: .simplifiedChinese, providerIdentifier: "p", providerVersion: "v1"))
+        }
+        try context.save()
+        let maintenance = ReadSentenceMaintenance(context: context)
+        let added = await maintenance.backfillFromTranslationCache(pageSize: 1)
+        XCTAssertEqual(added, 1)
+        let rows = try context.fetch(FetchDescriptor<ReadSentenceRecord>())
+        XCTAssertEqual(rows.count, 4)
+        XCTAssertEqual(rows.filter { $0.unknownOrigin }.map(\.sourceText), ["別の文。"])
+        XCTAssertEqual(Set(rows.filter { $0.sourceText == "同じ文。" }.compactMap(\.bookID)), [a, b])
+        XCTAssertEqual(rows.first { $0.sourceText == "漫画。" }?.origin, "page")
+    }
 
     func testBackfillTakesTheOldCacheOnceAndKeepsTheCapPerBook() async throws {
         let context = try makeContext()

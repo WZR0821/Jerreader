@@ -2,6 +2,7 @@ package com.jerreader.android
 
 import android.content.Intent
 import android.os.Bundle
+import kotlinx.coroutines.flow.first
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.BackHandler
@@ -311,7 +312,7 @@ class MainActivity : ComponentActivity() {
         // or leaving the library cannot cancel an archive halfway through, and
         // it stays silent: a due backup must never interrupt reading.
         graph.applicationScope.launch {
-            runCatching { graph.backupService.backupIfDue() }
+            if (graph.learningReady.first { it != null } == true) runCatching { graph.backupService.backupIfDue() }
         }
 
         lifecycleScope.launch {
@@ -333,6 +334,14 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
+            val migrated by graph.learningReady.collectAsStateWithLifecycle()
+            if (migrated != true) {
+                androidx.compose.material3.Surface {
+                    androidx.compose.material3.Text(if (migrated == false)
+                        "学习资料暂时无法打开。请重新启动应用，原有记录已保留。" else "正在检查学习资料…")
+                }
+                return@setContent
+            }
             val state by viewModel.uiState.collectAsStateWithLifecycle()
             val libraryPrompt by viewModel.prompt.collectAsStateWithLifecycle()
             val translationPreferences by graph.translationSettings.preferences.collectAsStateWithLifecycle()

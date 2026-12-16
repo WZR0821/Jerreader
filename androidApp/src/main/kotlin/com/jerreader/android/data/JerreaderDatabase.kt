@@ -27,12 +27,14 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         QuizQuestionEntity::class,
         QuizAnswerEntity::class,
         FsrsStateEntity::class,
+        LearningReceipt::class, LearningLink::class,
         LearningTaskEntity::class
     ],
-    version = 12,
+    version = 13,
     exportSchema = true
 )
 abstract class JerreaderDatabase : RoomDatabase() {
+    abstract fun sessionDao(): LearningSessionDao
     abstract fun bookDao(): BookDao
     abstract fun learningDao(): LearningDao
     abstract fun readerRecordDao(): ReaderRecordDao
@@ -56,8 +58,15 @@ abstract class JerreaderDatabase : RoomDatabase() {
             MIGRATION_8_9,
             MIGRATION_9_10,
             MIGRATION_10_11,
-            MIGRATION_11_12
+            MIGRATION_11_12, MIGRATION_12_13
         ).build()
+
+        internal val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS learning_receipts (`key` TEXT NOT NULL PRIMARY KEY, applied INTEGER NOT NULL, pending INTEGER NOT NULL)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS learning_links (`key` TEXT NOT NULL PRIMARY KEY, value TEXT NOT NULL)")
+            }
+        }
 
         private val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {

@@ -16,6 +16,7 @@ import com.jerreader.android.data.ReadingAnnotationEntity
 import com.jerreader.android.data.ReadingBookmarkEntity
 import com.jerreader.android.data.TranslationFavoriteEntity
 import com.jerreader.android.data.WordEncounterEntity
+import com.jerreader.android.learning.WordReviewCodec
 import com.jerreader.android.learning.LearningMediaStore
 import com.jerreader.android.library.ScreenshotComicRecord
 import com.jerreader.android.library.ScreenshotComicStore
@@ -83,12 +84,13 @@ data class RestoreResult(
     val comicStates: ComicStateRestoreReport = ComicStateRestoreReport(),
     /** Where words were met (2.7.0); 0 for a backup without them. */
     val screenshotFailures: Int = 0,
-    val encounters: Int = 0
+    val encounters: Int = 0,
+    val learningRows: Int = 0
 ) {
     val attachmentWarning: String get() = if (screenshotFailures == 0) "" else " $screenshotFailures 份成册记录未恢复，请检查存储空间或备份后重新恢复。"
     val isEmpty: Boolean
         get() = grammarNotes == 0 && books == 0 && bookmarks == 0 && annotations == 0 &&
-            words == 0 && translationFavorites == 0 && encounters == 0 && !restoredSettings && comicStates.restoredBooks == 0
+            words == 0 && translationFavorites == 0 && encounters == 0 && learningRows == 0 && !restoredSettings && comicStates.restoredBooks == 0
 }
 
 /**
@@ -313,10 +315,10 @@ class LibraryBackupService(
                 LearningAIBackup.putInto(
                     JSONObject()
                         .put("bookRefs", bookRefs).put("grammarNotes", JSONArray(dao.allGrammarNotes().map(GrammarNoteCodec::encode)))
-                        .put("words", JSONArray(dao.allWords().map(::wordJson)))
+                        .put("words", JSONArray(dao.allWords().filterNot { it.lookupKey.startsWith("demo|") }.map(::wordJson)))
                         .put("favorites", JSONArray(favoriteRows.map(::favoriteJson)))
                         .put("encounters", JSONArray(encounterRows.map(::encounterJson))),
-                    database.learningAiDao()
+                    database.learningAiDao(), database
                 )
             )
             // Only the crops a record names; a name that is not a plain file name never reaches the archive.
@@ -442,6 +444,7 @@ class LibraryBackupService(
         var grammarNotes = 0
         var favorites = 0
         var encounterCount = 0
+        var learningRows = 0
         var restoredSettings = false
         var skipped = 0
         var inheritedProfile: LibraryBackupProfile? = null
@@ -588,16 +591,70 @@ class LibraryBackupService(
                 }
                 pendingLearning?.let { payload ->
                     val dao = database.learningDao()
+                    // A deleted book leaves its learning rows behind. If the same file was
+                    // imported again, reconnect those rows before matching the archive.
+                    val live = local.mapTo(hashSetOf()) { it.id }
+                    val matches = byFingerprint.filterKeys { it.isNotBlank() }.values.mapTo(hashSetOf()) { it.id }
+                    val moved = bookIdMap.filter { (old, target) ->
+                        com.jerreader.shared.learning.LearningSessionRules.reconnect(old, target, old in live, target in matches)
+                    }
+                    if (moved.isNotEmpty()) LearningAIBackup.reconnectBooks(database, moved)
                     grammarNotes = dao.insertGrammarNotesIgnoringExisting(payload.optJSONArray("grammarNotes")
                         .toObjectList().map(GrammarNoteCodec::decode).map { it.copy(bookId = mapped(it.bookId)) }).count { it >= 0 }
+                    val preferredStates = mutableSetOf<String>()
+                    val protectedStates = mutableSetOf<String>()
+                    fun review(key: String, local: String?, incoming: String?): String? {
+                        val (data, newer) = WordReviewCodec.restored(local, incoming, ::mapped)
+                        if (newer) preferredStates.add(key) else if (local != null) protectedStates.add(key)
+                        return data
+                    }
+                    val ledger = database.sessionDao()
                     val wordRows = payload.optJSONArray("words")
                         .toObjectList()
                         .map(::wordEntity)
-                        .map { it.copy(sourceBookId = mapped(it.sourceBookId)) }
-                    val favoriteRows = payload.optJSONArray("favorites")
-                        .toObjectList()
-                        .map(::favoriteEntity)
-                        .map { it.copy(bookId = mapped(it.bookId)) }
+                        .map { row ->
+                            val existing = dao.word(row.lookupKey)
+                            val data = review("word|" + row.lookupKey, existing?.reviewJson, row.reviewJson)
+                            if (existing != null) {
+                                var merged = existing.copy(reviewJson = data ?: existing.reviewJson)
+                                // Old Android rows have no UUID. A matching start time is not evidence of a separate history.
+                                if (existing.isInHistory && row.isInHistory && row.lookupCount > 0) {
+                                    val key = "lookup:" + row.lookupKey + ":" + row.createdAtEpochMillis
+                                    val prior = ledger.receipt(key)
+                                    val applied = prior?.applied ?: 0
+                                    val independent = row.createdAtEpochMillis > 0 && existing.createdAtEpochMillis > 0 &&
+                                        row.createdAtEpochMillis <= row.lastLookedUpAtEpochMillis &&
+                                        existing.createdAtEpochMillis <= existing.lastLookedUpAtEpochMillis &&
+                                        (row.lastLookedUpAtEpochMillis < existing.createdAtEpochMillis ||
+                                            row.createdAtEpochMillis > existing.lastLookedUpAtEpochMillis)
+                                    val count = com.jerreader.shared.learning.LearningSessionRules.restored(
+                                        existing.lookupCount, row.lookupCount, applied, independent)
+                                    if (count > existing.lookupCount) {
+                                        merged = merged.copy(lookupCount = count,
+                                            createdAtEpochMillis = minOf(existing.createdAtEpochMillis, row.createdAtEpochMillis),
+                                            lastLookedUpAtEpochMillis = maxOf(existing.lastLookedUpAtEpochMillis, row.lastLookedUpAtEpochMillis))
+                                        ledger.remember(com.jerreader.android.data.LearningReceipt(key, row.lookupCount))
+                                    } else if (row.lookupCount > maxOf(applied, prior?.pending ?: 0)) {
+                                        ledger.remember(com.jerreader.android.data.LearningReceipt(key, applied, row.lookupCount))
+                                    }
+                                }
+                                if (merged != existing) dao.upsertWord(merged)
+                            }
+                            row.copy(sourceBookId = mapped(row.sourceBookId), reviewJson = data)
+                        }
+                    val remapFavorites = mutableMapOf<String, String>()
+                    val here = dao.allTranslationFavorites().associateBy { it.favoriteKey }.toMutableMap()
+                    val favoriteRows = payload.optJSONArray("favorites").toObjectList().map(::favoriteEntity).map { old ->
+                        val book = mapped(old.bookId)
+                        val existing = here.values.firstOrNull { it.bookId == book && it.sourceLanguage == old.sourceLanguage &&
+                            it.sourceText == old.sourceText && (it.sourceText.trim().length > 8 || it.pageIndex == old.pageIndex) }
+                        val key = existing?.favoriteKey ?: if (old.favoriteKey !in here) old.favoriteKey else
+                            com.jerreader.android.learning.LearningRecordRepository.cardKey(old.sourceText, old.sourceLanguage, book, old.pageIndex)
+                        remapFavorites[old.favoriteKey] = key
+                        val data = review("sentence|$key", existing?.reviewJson, old.reviewJson)
+                        if (existing != null && data != existing.reviewJson && data != null) dao.updateFavoriteReview(key, data)
+                        old.copy(bookId = book, favoriteKey = key, reviewJson = data).also { here[key] = it }
+                    }
                     val encounterRows = payload.optJSONArray("encounters")
                         .toObjectList()
                         .map(::encounterEntity)
@@ -622,26 +679,40 @@ class LibraryBackupService(
                     // one already in the database takes the archive's in the same way (spec 7.1.5).
                     var insertedEncounters = 0
                     val encounterCrops = mutableListOf<String>()
-                    checkedEncounters.groupBy { it.encounterKey }.values.forEach { group ->
-                        val ordered = group.sortedWith(compareBy({ it.firstSeenAtEpochMillis }, { it.id }))
-                        val merged = ordered.reduce(::mergeEncounters)
-                        val existing = dao.encounterByKey(merged.encounterKey)
-                        when {
-                            existing == null -> if (dao.insertEncountersIgnoringExisting(listOf(merged)).first() >= 0) {
+                    checkedEncounters.distinctBy { it.id }.sortedBy { it.firstSeenAtEpochMillis }.forEach { incoming ->
+                        val existing = dao.encounterByKey(incoming.encounterKey)
+                        val key = "encounter:" + incoming.id
+                        val prior = ledger.receipt(key)
+                        val count = incoming.seenCount.coerceAtLeast(1)
+                        if (existing == null) {
+                            if (dao.insertEncountersIgnoringExisting(listOf(incoming)).first() >= 0) {
                                 insertedEncounters++
-                                merged.cropFileName?.let(encounterCrops::add)
+                                incoming.cropFileName?.let(encounterCrops::add)
+                                ledger.remember(com.jerreader.android.data.LearningReceipt(key, count))
                             }
-                            ordered.any { it.id == existing.id } -> Unit
-                            else -> {
-                                val combined = mergeEncounters(existing, merged).copy(id = existing.id)
-                                dao.upsertEncounter(combined)
+                        } else if (existing.id != incoming.id && count > (prior?.applied ?: 0)) {
+                            // Old aggregates lack event IDs. Only count provably separate intervals.
+                            val independent = incoming.firstSeenAtEpochMillis in 1..incoming.lastSeenAtEpochMillis &&
+                                existing.firstSeenAtEpochMillis in 1..existing.lastSeenAtEpochMillis &&
+                                (incoming.lastSeenAtEpochMillis < existing.firstSeenAtEpochMillis ||
+                                    incoming.firstSeenAtEpochMillis > existing.lastSeenAtEpochMillis)
+                            val applied = prior?.applied ?: 0
+                            val total = com.jerreader.shared.learning.LearningSessionRules.restored(
+                                existing.seenCount, count, applied, independent)
+                            if (total != existing.seenCount) {
+                                dao.upsertEncounter(mergeEncounters(existing, incoming).copy(seenCount = total))
+                                ledger.remember(com.jerreader.android.data.LearningReceipt(key, count))
                                 insertedEncounters++
-                                if (existing.cropFileName == null) combined.cropFileName?.let(encounterCrops::add)
+                                if (existing.cropFileName == null) incoming.cropFileName?.let(encounterCrops::add)
+                            } else if (prior == null || prior.pending < count) {
+                                ledger.remember(com.jerreader.android.data.LearningReceipt(key, applied, count))
                             }
                         }
                     }
                     // 2.10.0: the learning-AI arrays, when the archive has them (an older one has none).
-                    LearningAIBackup.restore(payload, database.learningAiDao(), ::mapped)
+                    val added = LearningAIBackup.restore(payload, database.learningAiDao(), remapFavorites, preferredStates, protectedStates, database, ::mapped)
+                    learningRows = added.sentences + added.items + added.others
+                    com.jerreader.android.learning.reconcileIndependent(database)
                     words = insertedWords
                     favorites = insertedFavorites
                     encounterCount = insertedEncounters
@@ -766,7 +837,8 @@ class LibraryBackupService(
             suggestedFolderName = suggestedFolderName,
             comicStates = comicReport,
             screenshotFailures = screenshotFailures,
-            encounters = encounterCount
+            encounters = encounterCount,
+            learningRows = learningRows
         )
     }
 
@@ -1141,7 +1213,7 @@ private fun mergeEncounters(a: WordEncounterEntity, b: WordEncounterEntity) = a.
     cropFileName = a.cropFileName ?: b.cropFileName,
     firstSeenAtEpochMillis = minOf(a.firstSeenAtEpochMillis, b.firstSeenAtEpochMillis),
     lastSeenAtEpochMillis = maxOf(a.lastSeenAtEpochMillis, b.lastSeenAtEpochMillis),
-    seenCount = a.seenCount + b.seenCount
+    seenCount = a.seenCount
 )
 
 private fun encounterEntity(json: JSONObject) = WordEncounterEntity(

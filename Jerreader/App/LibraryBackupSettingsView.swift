@@ -41,19 +41,16 @@ struct LibraryBackupSettingsView: View {
     @StateObject private var operationCoordinator =
         LibraryBackupOperationCoordinator.shared
 
-    private enum FolderAction: Equatable { case configure, backup, restore }
-    @State private var folderAction: FolderAction = .configure
-    @State private var deferredFolderResult: Result<URL, Error>?
+    private enum PickerAction: Equatable { case configure, backup, restore, singleArchive }
+    @State private var pickerAction: PickerAction = .configure
     @State private var pendingRestoreFolder: URL?
-    @State private var restoreFolderAccess: LibraryBackupDirectoryAccess?
+    @State private var restoreAccess: LibraryBackupDirectoryAccess?
     @State private var showsAdvancedOptions = false
     @State private var manualScopes = LibraryBackupOptions.full.scopes
     @State private var backups: [LibraryBackupArchiveInfo] = []
     @State private var state: BackupUIState = .idle
-    @State private var restoreImportRequest: BackupImportRequest?
-    @State private var deferredBackupImportResult: Result<URL, Error>?
-    @State private var isShowingFolderPicker = false
-    @State private var folderPickerStart: URL?
+    @State private var isShowingPicker = false
+    @State private var pickerStart: URL?
     @State private var suggestedFolder: BackupFolderSuggestion?
     @State private var backupLocationName = LibraryBackupDirectoryStore().displayName
     @State private var hasCustomBackupLocation = LibraryBackupDirectoryStore()
@@ -150,26 +147,16 @@ struct LibraryBackupSettingsView: View {
         .onChange(of: policy.maximumTotalBytes) { _, _ in
             Task { await pruneAndRefresh() }
         }
-        .sheet(
-            item: $restoreImportRequest,
-            onDismiss: finishBackupImportPresentation
-        ) { request in
-            BackupImportPicker { result in
-                deferredBackupImportResult = result
-                restoreImportRequest = nil
-            }
-            // Force a fresh UIDocumentPicker and coordinator for every tap.
-            // Reusing a provider session can retain an obsolete allowed-type
-            // snapshot and grey out a backup which was selectable initially.
-            .id(request.id)
-            .ignoresSafeArea()
+        // Use one presentation for files and folders. A document picker's
+        // delegate may return after its wrapping sheet has already dismissed.
+        .fileImporter(
+            isPresented: $isShowingPicker,
+            allowedContentTypes: pickerAction == .singleArchive
+                ? LibraryBackupImportPolicy.allowedContentTypes : [.folder]
+        ) { result in
+            handleSelection(result, action: pickerAction)
         }
-        .sheet(isPresented: $isShowingFolderPicker, onDismiss: finishFolderPickerPresentation) {
-            BackupFolderPicker(startDirectory: folderPickerStart) { result in
-                deferredFolderResult = result
-                isShowingFolderPicker = false
-            }.ignoresSafeArea()
-        }
+        .fileDialogDefaultDirectory(pickerStart)
         .sheet(item: $sharedFile, onDismiss: discardSharedTemporaryFile) {
             BackupShareSheet(fileURL: $0.url)
         }
@@ -198,7 +185,7 @@ struct LibraryBackupSettingsView: View {
             Button("取消", role: .cancel) {
                 pendingRestoreURL = nil
                 pendingRestoreFolder = nil
-                restoreFolderAccess = nil
+                restoreAccess = nil
             }
         } message: {
             Text((pendingRestoreFolder == nil ? "将恢复所选备份文件。" : "将恢复所选文件夹中最新的有效备份，并继续备份到同一目录。") + "恢复会校验文件并补齐缺少的数据；较新的本机阅读进度不会被较旧备份覆盖。")
@@ -253,9 +240,9 @@ struct LibraryBackupSettingsView: View {
                     .foregroundStyle(.secondary)
 
                     Button {
-                        folderPickerStart = suggestedFolder.url
-                        folderAction = .configure
-                        isShowingFolderPicker = true
+                        pickerStart = suggestedFolder.url
+                        pickerAction = .configure
+                        isShowingPicker = true
                     } label: {
                         JerreaderLabel(title: "继续备份到这个文件夹", icon: "folder", size: 20)
                     }
@@ -264,9 +251,9 @@ struct LibraryBackupSettingsView: View {
             }
 
             Button {
-                folderAction = .configure
-                folderPickerStart = try? LibraryBackupDirectoryStore().selectedDirectoryAccess()?.url
-                isShowingFolderPicker = true
+                pickerAction = .configure
+                pickerStart = try? LibraryBackupDirectoryStore().selectedDirectoryAccess()?.url
+                isShowingPicker = true
             } label: {
                 JerreaderLabel(title: "选择备份文件夹", icon: "folder", size: 20)
             }
@@ -418,14 +405,15 @@ struct LibraryBackupSettingsView: View {
     private var restoreSection: some View {
         Section {
             Button("从备份文件夹恢复") {
-                folderAction = .restore
-                folderPickerStart = try? LibraryBackupDirectoryStore().selectedDirectoryAccess()?.url
-                isShowingFolderPicker = true
+                pickerAction = .restore
+                pickerStart = try? LibraryBackupDirectoryStore().selectedDirectoryAccess()?.url
+                isShowingPicker = true
             }.disabled(isBusy)
             if showsAdvancedOptions {
                 Button("选择单个备份文件") {
-                    deferredBackupImportResult = nil
-                    restoreImportRequest = BackupImportRequest()
+                    pickerAction = .singleArchive
+                    pickerStart = try? LibraryBackupDirectoryStore().selectedDirectoryAccess()?.url
+                    isShowingPicker = true
                 }.disabled(isBusy)
             }
         } header: {
@@ -442,8 +430,8 @@ struct LibraryBackupSettingsView: View {
             } else {
                 ForEach(backups) { backup in
                     ManagedBackupRow(backup: backup) {
-                        restoreFolderAccess = try? LibraryBackupDirectoryStore().selectedDirectoryAccess()
-                        pendingRestoreFolder = restoreFolderAccess?.url
+                        restoreAccess = try? LibraryBackupDirectoryStore().selectedDirectoryAccess()
+                        pendingRestoreFolder = restoreAccess?.url
                         pendingRestoreURL = backup.url
                     } onShare: {
                         shareBackup(backup)
@@ -525,9 +513,9 @@ struct LibraryBackupSettingsView: View {
     @MainActor
     private func saveManualBackupToCurrentFolder() async {
         guard LibraryBackupDirectoryStore().hasCustomDirectory else {
-            folderAction = .backup
-            folderPickerStart = nil
-            isShowingFolderPicker = true
+            pickerAction = .backup
+            pickerStart = nil
+            isShowingPicker = true
             return
         }
         state = .creatingManual
@@ -562,9 +550,9 @@ struct LibraryBackupSettingsView: View {
     private func restoreBackup(from url: URL, folder: URL? = nil) async {
         state = .importing
         LibraryBackupActivity.begin()
-        defer { state = .idle; restoreFolderAccess = nil; LibraryBackupActivity.end() }
+        defer { state = .idle; restoreAccess = nil; LibraryBackupActivity.end() }
         do {
-            let directoryAccess = folder != nil ? restoreFolderAccess : try LibraryBackupDirectoryStore()
+            let directoryAccess = try restoreAccess ?? LibraryBackupDirectoryStore()
                 .accessIfNeeded(for: url)
             let result = try await operationCoordinator.perform(.restoring) { [directoryAccess] in
                 defer { withExtendedLifetime(directoryAccess) {} }
@@ -592,7 +580,7 @@ struct LibraryBackupSettingsView: View {
             }
             await refreshBackups()
             let restoredText = result.restored.isEmpty
-                ? "备份中的数据已存在，没有产生重复记录。"
+                ? "已合并备份，未新增书籍或学习条目。"
                 : "已恢复 \(result.restored.description)。"
             let settingsText = result.didRestoreSettings
                 ? " 阅读与翻译偏好也已恢复；API Key 未包含在备份中。"
@@ -624,10 +612,10 @@ struct LibraryBackupSettingsView: View {
         guard automaticallyPresentsImport, !didPresentInitialImport else { return }
         didPresentInitialImport = true
         try? await Task.sleep(for: .milliseconds(400))
-        guard restoreImportRequest == nil, !isBusy else { return }
-        folderAction = .restore
-        folderPickerStart = nil
-        isShowingFolderPicker = true
+        guard !isShowingPicker, !isBusy else { return }
+        pickerAction = .restore
+        pickerStart = nil
+        isShowingPicker = true
     }
 
     /// Tries to continue backing up where the archive came from, and returns
@@ -659,26 +647,32 @@ struct LibraryBackupSettingsView: View {
         return " 这份备份原本存放在「\(name)」，可在上方“备份位置”里一键继续用它。"
     }
 
-    private func finishFolderPickerPresentation() {
-        guard let result = deferredFolderResult else { return }
-        deferredFolderResult = nil
+    @MainActor
+    private func handleSelection(_ result: Result<URL, Error>, action: PickerAction) {
         switch result {
         case let .success(url):
-            let action = folderAction
+            if action == .singleArchive {
+                pendingRestoreFolder = nil
+                // Keep the File Provider grant until the user cancels or the
+                // last read of the archive finishes, including async reads.
+                restoreAccess = LibraryBackupDirectoryAccess(url: url, startsSecurityScopedAccess: true)
+                pendingRestoreURL = url
+                return
+            }
             Task {
                 if action == .restore {
                     do {
-                        restoreFolderAccess = LibraryBackupDirectoryAccess(url: url, startsSecurityScopedAccess: true)
+                        restoreAccess = LibraryBackupDirectoryAccess(url: url, startsSecurityScopedAccess: true)
                         let candidates = try await LibraryBackupVault(backupDirectoryURL: url).listBackups()
                         guard let newest = candidates.first else {
-                            restoreFolderAccess = nil
+                            restoreAccess = nil
                             message = BackupMessage(title: "没有找到备份", body: "请选择实际保存 Jerreader 备份的文件夹。")
                             return
                         }
                         pendingRestoreFolder = url
                         pendingRestoreURL = newest.url
                     } catch {
-                        restoreFolderAccess = nil
+                        restoreAccess = nil
                         message = BackupMessage(title: "无法读取备份文件夹", body: backupErrorMessage(error))
                     }
                 } else {
@@ -691,26 +685,8 @@ struct LibraryBackupSettingsView: View {
             }
         case .failure(let error) where error is CancellationError: break
         case .failure(let error):
-            message = BackupMessage(title: "没有选择文件夹", body: error.localizedDescription)
-        }
-    }
-
-    private func finishBackupImportPresentation() {
-        guard let result = deferredBackupImportResult else { return }
-        deferredBackupImportResult = nil
-        switch result {
-        case let .success(url):
-            pendingRestoreFolder = nil
-            restoreFolderAccess = nil
-            // A confirmation dialog cannot be presented while the document
-            // picker sheet is still dismissing. Promote the selection only
-            // from `onDismiss`, after UIKit has released that presentation.
-            pendingRestoreURL = url
-        case let .failure(error) where error is CancellationError:
-            break
-        case let .failure(error):
             message = BackupMessage(
-                title: "没有选择备份",
+                title: action == .singleArchive ? "没有选择备份" : "没有选择文件夹",
                 body: error.localizedDescription
             )
         }
@@ -766,7 +742,7 @@ struct LibraryBackupSettingsView: View {
 
     @MainActor
     private func selectBackupFolder(_ url: URL, notify: Bool = true) async {
-        folderPickerStart = nil
+        pickerStart = nil
         do {
             guard LibraryBackupDirectoryStore().adoptDirectory(url) else {
                 throw LibraryBackupError.backupFolderUnavailable
@@ -920,10 +896,6 @@ private struct BackupSharedFile: Identifiable {
     let url: URL
 }
 
-private struct BackupImportRequest: Identifiable {
-    let id = UUID()
-}
-
 private struct BackupShareSheet: UIViewControllerRepresentable {
     let fileURL: URL
 
@@ -938,117 +910,6 @@ private struct BackupShareSheet: UIViewControllerRepresentable {
         _ uiViewController: UIActivityViewController,
         context: Context
     ) {}
-}
-
-private struct BackupImportPicker: UIViewControllerRepresentable {
-    let onResult: (Result<URL, Error>) -> Void
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(onResult: onResult)
-    }
-
-    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
-        let picker = UIDocumentPickerViewController(
-            forOpeningContentTypes: LibraryBackupImportPolicy.allowedContentTypes,
-            asCopy: true
-        )
-        picker.allowsMultipleSelection = false
-        picker.shouldShowFileExtensions = true
-        picker.delegate = context.coordinator
-
-        // Reopen the folder the user already selected for automatic/manual
-        // backups. Retaining its access object for the picker's lifetime also
-        // gives iCloud/File Provider enough time to materialize a placeholder
-        // before `asCopy` returns the local restoration copy.
-        if let access = try? LibraryBackupDirectoryStore()
-            .selectedDirectoryAccess()
-        {
-            context.coordinator.directoryAccess = access
-            picker.directoryURL = access.url
-        }
-        return picker
-    }
-
-    func updateUIViewController(
-        _ uiViewController: UIDocumentPickerViewController,
-        context: Context
-    ) {}
-
-    final class Coordinator: NSObject, UIDocumentPickerDelegate {
-        let onResult: (Result<URL, Error>) -> Void
-        var directoryAccess: LibraryBackupDirectoryAccess?
-
-        init(onResult: @escaping (Result<URL, Error>) -> Void) {
-            self.onResult = onResult
-        }
-
-        func documentPicker(
-            _ controller: UIDocumentPickerViewController,
-            didPickDocumentsAt urls: [URL]
-        ) {
-            guard let url = urls.first else { return }
-            directoryAccess = nil
-            onResult(.success(url))
-        }
-
-        func documentPickerWasCancelled(
-            _ controller: UIDocumentPickerViewController
-        ) {
-            directoryAccess = nil
-            onResult(.failure(CancellationError()))
-        }
-    }
-}
-
-private struct BackupFolderPicker: UIViewControllerRepresentable {
-    var startDirectory: URL?
-    let onResult: (Result<URL, Error>) -> Void
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(onResult: onResult)
-    }
-
-    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
-        let picker = UIDocumentPickerViewController(
-            forOpeningContentTypes: [.folder]
-        )
-        picker.allowsMultipleSelection = false
-        picker.delegate = context.coordinator
-        // Opening on the folder an imported archive names turns "find that
-        // folder again" into a single confirmation. The picker runs out of
-        // process, so it can start there without this app holding a grant.
-        if let startDirectory {
-            picker.directoryURL = startDirectory
-        }
-        return picker
-    }
-
-    func updateUIViewController(
-        _ uiViewController: UIDocumentPickerViewController,
-        context: Context
-    ) {}
-
-    final class Coordinator: NSObject, UIDocumentPickerDelegate {
-        let onResult: (Result<URL, Error>) -> Void
-
-        init(onResult: @escaping (Result<URL, Error>) -> Void) {
-            self.onResult = onResult
-        }
-
-        func documentPicker(
-            _ controller: UIDocumentPickerViewController,
-            didPickDocumentsAt urls: [URL]
-        ) {
-            guard let url = urls.first else { return }
-            onResult(.success(url))
-        }
-
-        func documentPickerWasCancelled(
-            _ controller: UIDocumentPickerViewController
-        ) {
-            onResult(.failure(CancellationError()))
-        }
-    }
 }
 
 private func backupFileStamp(for date: Date) -> String {

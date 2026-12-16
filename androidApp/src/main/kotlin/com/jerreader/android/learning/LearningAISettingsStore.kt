@@ -22,13 +22,29 @@ class LearningAISettingsStore(
 ) : LearningAISettingsSource {
     private val storage = context.getSharedPreferences(preferencesName, Context.MODE_PRIVATE)
     private val mutable = MutableStateFlow(load())
+    @Volatile var permissionRevision = storage.getLong("learning.permissionRevision", 0)
+        private set
+    private val network = context.getSystemService(android.net.ConnectivityManager::class.java)
+
+    @Synchronized
+    fun sensePermission(): Long? = permissionRevision.takeIf { allowsAutomatic(quiz = false) }
+
+    fun allowsAutomatic(quiz: Boolean): Boolean = current().let { s ->
+        com.jerreader.shared.learning.LearningSessionRules.allowsAutomatic(s.sentencesConsent, s.savesHistory,
+            s.queuePaused, s.proactivity == LearningProactivity.Quiet, s.autoQuiz, quiz) && (!s.wifiOnly || runCatching {
+                network?.activeNetwork != null && network?.isActiveNetworkMetered == false
+            }.getOrDefault(false))
+    }
     val settings: StateFlow<LearningAISettings> = mutable.asStateFlow()
 
     override fun current(): LearningAISettings = mutable.value
 
     @Synchronized
     fun update(change: (LearningAISettings) -> LearningAISettings) {
-        val next = clamped(change(mutable.value))
+        val next = clamped(change(mutable.value)).let { if (it.sentencesConsent) it else it.copy(autoQuiz = false) }
+        val old = mutable.value
+        if (old.sentencesConsent != next.sentencesConsent || old.savesHistory != next.savesHistory ||
+            old.proactivity != next.proactivity || old.wifiOnly != next.wifiOnly || old.autoQuiz != next.autoQuiz || old.queuePaused != next.queuePaused) permissionRevision++
         save(next)
         mutable.value = next
     }
@@ -63,6 +79,7 @@ class LearningAISettingsStore(
 
     private fun save(value: LearningAISettings) {
         storage.edit()
+            .putLong("learning.permissionRevision", permissionRevision)
             .putBoolean("learning.autoQuiz", value.autoQuiz && value.sentencesConsent)
             .putBoolean("learning.savesHistory", value.savesHistory)
             .putString(Keys.PROACTIVITY, value.proactivity.id)
@@ -88,6 +105,7 @@ class LearningAISettingsStore(
 
         /** A negative cap is no limit; the reminder time is a time of day. */
         fun clamped(value: LearningAISettings): LearningAISettings = value.copy(
+            autoQuiz = value.autoQuiz && value.sentencesConsent && value.savesHistory,
             dailyTokenCap = value.dailyTokenCap.coerceAtLeast(0L),
             reminderHour = value.reminderHour.coerceIn(0, 23),
             reminderMinute = value.reminderMinute.coerceIn(0, 59)
@@ -101,13 +119,12 @@ class LearningAISettingsStore(
             .put(Keys.QUEUE_PAUSED, value.queuePaused)
             .put(Keys.MODEL_PROVIDER_ID, value.modelProviderId)
             .put(Keys.MODEL, value.model)
-            .put(Keys.SENTENCES_CONSENT, value.sentencesConsent)
             .put(Keys.REMINDER_ENABLED, value.reminderEnabled)
             .put(Keys.REMINDER_HOUR, value.reminderHour)
             .put(Keys.REMINDER_MINUTE, value.reminderMinute)
 
         /** [base] with every key [json] has; the keys it lacks (an older backup) stay as they are in [base]. */
-        fun fromBackup(json: JSONObject, base: LearningAISettings = LearningAISettings()): LearningAISettings = clamped(
+        fun fromBackup(json: JSONObject, base: LearningAISettings = LearningAISettings()): LearningAISettings = if (LEARNING_KEYS.none(json::has)) base else clamped(
             base.copy(
                 proactivity = if (json.has(Keys.PROACTIVITY)) LearningProactivity.fromId(json.optString(Keys.PROACTIVITY)) else base.proactivity,
                 dailyTokenCap = if (json.has(Keys.DAILY_TOKEN_CAP)) json.optLong(Keys.DAILY_TOKEN_CAP, base.dailyTokenCap) else base.dailyTokenCap,
@@ -115,7 +132,8 @@ class LearningAISettingsStore(
                 queuePaused = json.optBoolean(Keys.QUEUE_PAUSED, base.queuePaused),
                 modelProviderId = if (json.has(Keys.MODEL_PROVIDER_ID)) json.optString(Keys.MODEL_PROVIDER_ID) else base.modelProviderId,
                 model = if (json.has(Keys.MODEL)) json.optString(Keys.MODEL) else base.model,
-                sentencesConsent = json.optBoolean(Keys.SENTENCES_CONSENT, base.sentencesConsent),
+                sentencesConsent = false,
+                autoQuiz = false,
                 reminderEnabled = json.optBoolean(Keys.REMINDER_ENABLED, base.reminderEnabled),
                 reminderHour = json.optInt(Keys.REMINDER_HOUR, base.reminderHour),
                 reminderMinute = json.optInt(Keys.REMINDER_MINUTE, base.reminderMinute)

@@ -9,6 +9,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.jerreader.shared.domain.LanguageCode
+import com.jerreader.shared.translation.TranslationResult
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -36,14 +39,21 @@ import kotlinx.coroutines.launch
  * 语法. 这些我都认识 sets them aside (they leave the library and the quizzes). Nothing is drawn while there are none.
  */
 @Composable
-fun GrammarPointLibrarySection(graph: AppGraph) {
+fun GrammarPointLibrarySection(graph: AppGraph, points: List<com.jerreader.android.data.LearningItemEntity>) {
     val dao = remember(graph) { graph.database.learningAiDao() }
     val actions = remember(graph) { LearningItemActions(dao, graph.learningRecords) }
-    val points by remember(dao) { dao.observeAcceptedGrammar() }.collectAsStateWithLifecycle(emptyList())
     val suggestions by produceState(emptyList<com.jerreader.android.learning.LearningSuggestion>(), points) { value = actions.suggestions(points) }
     val scope = rememberCoroutineScope()
     var confirmKnown by remember { mutableStateOf(false) }
     val secondary = MaterialTheme.colorScheme.plainSecondary
+    val favorites by remember(graph) { graph.learningRecords.observeTranslationFavorites() }.collectAsStateWithLifecycle(emptyList())
+    val examples by produceState<Map<String, com.jerreader.android.data.ReadSentenceEntity>>(emptyMap(), points) {
+        val ids = points.associate { it.itemKey to dao.sourcesOf(it.itemKey).firstOrNull()?.sentenceKey }
+        val sentences = dao.sentencesByKeys(ids.values.filterNotNull()).associateBy { it.sentenceKey }
+        value = ids.mapNotNull { (key, id) -> sentences[id]?.let { key to it } }.toMap()
+    }
+    var failure by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
     if (points.isEmpty()) return
     LearningCard(Modifier.testTag("grammar-library")) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -53,6 +63,7 @@ fun GrammarPointLibrarySection(graph: AppGraph) {
                 modifier = Modifier.testTag("grammar-all-known")
             ) { Text("这些我都认识") }
         }
+        if (failure) Text("未能保存收藏，请重试。")
         suggestions.forEach { suggestion ->
             val point = suggestion.item
             Column(Modifier.fillMaxWidth().testTag("grammar-point-${point.canonical}"), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -64,6 +75,25 @@ fun GrammarPointLibrarySection(graph: AppGraph) {
                 suggestion.sentence?.let {
                     Text(it, style = JerreaderLearningType.caption, color = secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
+                val line = examples[point.itemKey]
+                if (line != null && line.providerIdentifier != "demo" && !point.itemKey.startsWith("demo|") && line.translatedText.isNotBlank()) {
+                    val saved = favorites.any { it.sourceText == line.sourceText && it.sourceLanguage == line.sourceLanguage &&
+                        it.bookId == line.bookId && (line.sourceText.trim().length > 8 || it.pageIndex == line.pageIndex) }
+                    LearningButton(enabled = !saved && !busy, onClick = {
+                        busy = true
+                        scope.launch {
+                            try {
+                                val result = TranslationResult(line.translatedText, requireNotNull(LanguageCode.fromTag(line.sourceLanguage)),
+                                    requireNotNull(LanguageCode.fromTag(line.targetLanguage)), line.providerIdentifier, isFromCache = true)
+                                graph.learningRecords.saveTranslationFavorite(line.sourceText, result, line.bookId, line.bookTitle,
+                                    line.locatorJson, line.sourceKind, line.pageIndex, line.regionJson)
+                                failure = false
+                            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                            catch (_: Exception) { failure = true }
+                            finally { busy = false }
+                        }
+                    }, compact = true, kind = LearningButtonKind.TINTED) { Text(if (saved) "例句已收藏" else "收藏例句并复习") }
+                }
             }
         }
     }
@@ -71,7 +101,7 @@ fun GrammarPointLibrarySection(graph: AppGraph) {
         AlertDialog(
             onDismissRequest = { confirmKnown = false },
             title = { Text("把这些语法点都标为已认识？") },
-            text = { Text("它们不会再出现在语法点库和出题里。") },
+            text = { Text("这些语法点将移出语法点库，已收藏的例句和复习进度会保留。") },
             confirmButton = {
                 TextButton(onClick = { confirmKnown = false; scope.launch { actions.dismissAll(points) } }) { Text("都认识，移出语法点库") }
             },

@@ -172,10 +172,10 @@ private fun SentencePracticeEditor(record: TranslationFavoriteEntity, repository
             SelectionContainer { Text(record.sourceText) }
             Text("挖空词或短语（全部相同文字）", style = label)
             LearningTextField("输入原句中的词或短语", answer) {
-                answer = it; prompt = SentencePractice.make(record.sourceText, it)?.prompt ?: ""
+                error = null; answer = it; prompt = SentencePractice.make(record.sourceText, it)?.prompt ?: ""
             }
             Text("题面，可编辑", style = label)
-            LearningTextEditor("题面，可编辑", prompt) { prompt = it }
+            LearningTextEditor("题面，可编辑", prompt) { error = null; prompt = it }
             LearningButton(kind = LearningButtonKind.FILLED, fullWidth = true, enabled = !saving, onClick = {
                 val generated = SentencePractice.make(record.sourceText, answer)
                 if (generated == null || prompt.isBlank()) { error = "请指定原句中存在的内容，并填写题面。" }

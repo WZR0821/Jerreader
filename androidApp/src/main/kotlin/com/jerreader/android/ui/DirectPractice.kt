@@ -40,21 +40,14 @@ internal data class PracticeLine(
         graph.readSentences.write(ReadSentenceInput(ReadingOrigin(bookId, title, kind, locatorJson = locator, pageIndex = page, regionJson = region),
             source, result.translatedText, result.sourceLanguage, result.targetLanguage, result.providerIdentifier))
     }
-    suspend fun enroll(graph: AppGraph) = graph.database.withTransaction {
-        val dao = graph.database.learningAiDao()
-        if (dao.sentenceByKey(key) == null) record(graph)
-        check(dao.sentenceByKey(key) != null)
-        val now = System.currentTimeMillis()
-        dao.insertFsrsStatesIgnoringExisting(listOf(FsrsRows.row("direct", key, Fsrs.newCard(now), 0, 0, false, now)))
-    }
-    suspend fun grade(graph: AppGraph, rating: ReviewGrade, reviewing: Boolean, hinted: Boolean, objective: Boolean?, attempt: String) {
-        graph.database.withTransaction {
-            val dao = graph.database.learningAiDao()
+    suspend fun grade(database: JerreaderDatabase, rating: ReviewGrade, reviewing: Boolean, hinted: Boolean, objective: Boolean?, attempt: String): Boolean =
+        database.withTransaction {
+            val dao = database.learningAiDao()
             val now = System.currentTimeMillis()
-            if (dao.quizSet(attempt) != null) return@withTransaction
+            if (dao.quizSet(attempt) != null) return@withTransaction false
             if (reviewing) {
-                val row = checkNotNull(dao.fsrsState("direct|$key"))
-                check(row.dueAtEpochMillis <= now)
+                val row = dao.fsrsState("direct|$key") ?: return@withTransaction false
+                if (row.dueAtEpochMillis > now) return@withTransaction false
                 val next = FsrsScheduler().review(if (row.reps == 0) Fsrs.newCard(now) else FsrsRows.card(row), rating, now)
                 dao.upsertFsrsState(FsrsRows.row("direct", key, next, row.reps + 1, row.lapses + (if (rating == ReviewGrade.Unknown) 1 else 0), false, now))
             }
@@ -69,8 +62,8 @@ internal data class PracticeLine(
             check(dao.insertQuizSetsIgnoringExisting(listOf(set)).single() >= 0)
             check(dao.insertQuizQuestionsIgnoringExisting(listOf(question)).single() >= 0)
             check(dao.insertQuizAnswersIgnoringExisting(listOf(answer)).single() >= 0)
+            true
         }
-    }
 }
 
 private fun ReadSentenceEntity.practiceLine(): PracticeLine? {
@@ -78,14 +71,6 @@ private fun ReadSentenceEntity.practiceLine(): PracticeLine? {
     val dst = LanguageCode.fromTag(targetLanguage) ?: return null
     return PracticeLine(sourceText, TranslationResult(translatedText, src, dst, providerIdentifier), bookId, bookTitle,
         locatorJson, pageIndex, regionJson, sentenceKey, lastReadAtEpochMillis)
-}
-
-@Composable
-internal fun PracticeButton(graph: AppGraph, line: PracticeLine, inReader: Boolean = false) {
-    if (line.result.providerIdentifier == "local-dictionary" || line.source.isBlank() || line.result.translatedText.isBlank()) return
-    var playing by remember(line.key, line.result.translatedText) { mutableStateOf(false) }
-    TextButton({ playing = true }, modifier = Modifier.testTag("practice-this-sentence")) { Text("用这句练习") }
-    if (playing) PracticeDialog(graph, listOf(line), false, inReader) { playing = false }
 }
 
 @Composable
@@ -101,10 +86,11 @@ internal fun RecentPracticePanel(graph: AppGraph) {
     var help by remember { mutableStateOf(false) }
     var listing by remember { mutableStateOf(false) }
     val history = remember(rows) {
-        rows.filter { it.providerIdentifier != "local-dictionary" && it.sourceText.isNotBlank() && it.translatedText.isNotBlank() }
+        rows.filter { it.origin != "page" && it.providerIdentifier !in setOf("local-dictionary", "demo") && it.sourceText.isNotBlank() && it.translatedText.isNotBlank() }
             .mapNotNull { it.practiceLine() }
     }
-    val cacheLines = remember(cached, history) {
+    val cacheLines = remember(cached, history, filter, rows) {
+        val pages = rows.filter { it.origin == "page" }.map { it.sourceText }.toSet()
         val places = history.filter { it.bookId != null }.groupBy { it.source }
         cached.mapNotNull { row ->
             val src = LanguageCode.entries.firstOrNull { it.name == row.sourceLanguage || it.tag == row.sourceLanguage } ?: return@mapNotNull null
@@ -112,23 +98,24 @@ internal fun RecentPracticePanel(graph: AppGraph) {
             val text = row.normalizedSourceText.trim()
             if (text.isBlank() || row.translatedText.isBlank() || text == row.translatedText.trim()) return@mapNotNull null
             val matches = places[text].orEmpty().filter { it.result.sourceLanguage == src && it.result.targetLanguage == dst &&
-                it.result.translatedText == row.translatedText && it.bookId != null }
+                it.result.translatedText == row.translatedText && it.result.providerIdentifier == row.providerIdentifier &&
+                it.bookId != null && (filter == null || it.bookId == filter) }
+            if (matches.isEmpty() && (filter != null || text in pages)) return@mapNotNull null
             matches.singleOrNull()?.copy(at = row.lastAccessedAtEpochMillis) ?: PracticeLine(text,
                 TranslationResult(row.translatedText, src, dst, row.providerIdentifier, isFromCache = true), at = row.lastAccessedAtEpochMillis)
         }.distinctBy { it.key }
     }
     // Only a deliberate tap on the cache button reads the separate cache as a question set.
     val lines = history
-    LaunchedEffect(filter, lines) {
-        if (filter != null && lines.none { it.bookId == filter }) filter = null
-    }
-    val locations = remember(history) {
-        history.filter { it.bookId != null && !it.locator.isNullOrBlank() }.groupBy { it.source }
+    val locations = remember(history, filter) {
+        history.filter { it.bookId != null && (filter == null || it.bookId == filter) &&
+            (!it.locator.isNullOrBlank() || it.page != null) }.groupBy { it.source }
     }
     var cacheOffset by remember(cacheLines.firstOrNull()?.key, cacheLines.firstOrNull()?.at) { mutableIntStateOf(0) }
     val filtered = remember(lines, filter) { lines.filter { filter == null || it.bookId == filter } }
-    val dueKeys = states.filter { it.dueAtEpochMillis <= System.currentTimeMillis() }.map { it.itemKey }.toSet()
-    val due = history.filter { it.key in dueKeys }
+    val now = learningClock()
+    val dueKeys = states.filter { it.dueAtEpochMillis <= now }.map { it.itemKey }.toSet()
+    val due = filtered.filter { it.key in dueKeys }
     fun start(selection: List<PracticeLine>, review: Boolean = false) { playing = selection; reviewing = review }
     Column {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -176,16 +163,16 @@ internal fun RecentPracticePanel(graph: AppGraph) {
         }
     }
     if (help) AlertDialog(onDismissRequest = { help = false }, title = { Text("使用说明") },
-        text = { Text("每次点译都会更新缓存顺序。缓存出题每组最多五句，按译文补全原句，留在本机。清空已译句后，仍可手动从独立的翻译缓存出题。翻译后也可点「用这句练习」。先想意思，再看译文自评。收藏方便查找，加入复习后才安排到期。普通练习不改复习间隔。AI 换一道只发送这句和译文，可能计费。") },
+        text = { Text("每次点译都会更新缓存顺序。缓存出题每组最多五句，按译文补全原句，留在本机。清空已译句后，仍可手动从独立的翻译缓存出题。收藏后自动安排复习。普通练习不改复习间隔。AI 换一道只发送这句和译文，可能计费。") },
         confirmButton = { TextButton({
             help = false
             start(listOf(PracticeLine("雨がやんだ。", TranslationResult("雨停了。", LanguageCode.JAPANESE, LanguageCode.CHINESE_SIMPLIFIED, "demo"))))
         }) { Text("试一题") } }, dismissButton = { TextButton({ help = false }) { Text("完成") } })
-    if (playing.isNotEmpty()) PracticeDialog(graph, playing, reviewing, false, locations) { playing = emptyList() }
+    if (playing.isNotEmpty()) PracticeDialog(graph, playing, reviewing, locations) { playing = emptyList() }
 }
 
 @Composable
-private fun PracticeDialog(graph: AppGraph, lines: List<PracticeLine>, review: Boolean, fromReader: Boolean,
+private fun PracticeDialog(graph: AppGraph, lines: List<PracticeLine>, review: Boolean,
                            locations: Map<String, List<PracticeLine>> = emptyMap(), close: () -> Unit) {
     val outcomes = remember { mutableStateListOf<String>() }
     var showingResult by remember { mutableStateOf(false) }
@@ -203,7 +190,8 @@ private fun PracticeDialog(graph: AppGraph, lines: List<PracticeLine>, review: B
             val alternatives = remember(line, locations) {
                 if (line.bookId != null) emptyList() else locations[line.source].orEmpty().filter {
                     it.result.translatedText == line.result.translatedText && it.result.sourceLanguage == line.result.sourceLanguage &&
-                        it.result.targetLanguage == line.result.targetLanguage
+                        it.result.targetLanguage == line.result.targetLanguage &&
+                        it.result.providerIdentifier == line.result.providerIdentifier
                 }
             }
             var choose by remember { mutableStateOf(false) }
@@ -217,12 +205,15 @@ private fun PracticeDialog(graph: AppGraph, lines: List<PracticeLine>, review: B
             var graded by remember { mutableStateOf(false) }
             var busy by remember { mutableStateOf(false) }
             var preparing by remember { mutableStateOf(false) }
-            var enrolled by remember { mutableStateOf(false) }
+            var favorite by remember { mutableStateOf<Boolean?>(null) }
+            var confirmChange by remember { mutableStateOf(false) }
             var pieces by remember { mutableStateOf(if (review) emptyList() else graph.preparedOrders.lookup(line.key, line.result.translatedText)) }
             var ordered by remember { mutableStateOf<List<Int>>(emptyList()) }
             var right by remember { mutableStateOf<Boolean?>(null) }
             var note by remember { mutableStateOf("") }
-            LaunchedEffect(line.key) { enrolled = graph.database.learningAiDao().fsrsState("direct|" + line.key) != null }
+            LaunchedEffect(line.key) {
+                favorite = graph.learningRecords.isTranslationFavorited(line.source, line.result, line.bookId, line.page)
+            }
             fun save(action: suspend () -> Unit) {
                 if (busy) return
                 busy = true
@@ -243,16 +234,16 @@ private fun PracticeDialog(graph: AppGraph, lines: List<PracticeLine>, review: B
                         if (pieces.isEmpty() && term.isNotEmpty()) {
                             Text(line.result.translatedText, style = MaterialTheme.typography.titleMedium)
                             Text(line.source.replace(term, "［____］"))
-                            OutlinedTextField(entry, { entry = it }, label = { Text("按译文补全原句") }, modifier = Modifier.testTag("practice-entry"))
+                            OutlinedTextField(entry, { entry = it }, enabled = !preparing, label = { Text("按译文补全原句") }, modifier = Modifier.testTag("practice-entry"))
                             Button({ right = entry.trim() == term; revealed = true }, enabled = entry.isNotBlank()) { Text("确认答案") }
                         } else if (pieces.isEmpty()) Text("先想一想这句话的意思。")
                         else {
                             Text("排回书里的原句")
                             Text(ordered.joinToString("") { pieces[it] })
                             pieces.forEachIndexed { i, part ->
-                                OutlinedButton({ ordered = ordered + i }, enabled = i !in ordered) { Text(part) }
+                                OutlinedButton({ ordered = ordered + i }, enabled = !preparing && i !in ordered) { Text(part) }
                             }
-                            TextButton({ ordered = ordered.dropLast(1) }, enabled = ordered.isNotEmpty()) { Text("撤回") }
+                            TextButton({ ordered = ordered.dropLast(1) }, enabled = !preparing && ordered.isNotEmpty()) { Text("撤回") }
                             Button({ right = ordered.joinToString("") { pieces[it] } == line.source; revealed = true },
                                 enabled = ordered.size == pieces.size) { Text("确认答案") }
                         }
@@ -262,24 +253,40 @@ private fun PracticeDialog(graph: AppGraph, lines: List<PracticeLine>, review: B
                             TextButton({ hint++ }, enabled = hint < 2) { Text("提示") }
                             Button({ revealed = true }, modifier = Modifier.testTag("practice-reveal")) { Text(if (term.isEmpty() && pieces.isEmpty()) "看译文" else "看答案") }
                         }
-                        if (!review && pieces.isEmpty()) {
-                            TextButton({
+                        if (!review && line.result.providerIdentifier != "demo" && ReaderPracticeRules.canOrder(line.source)) {
+                            fun replaceQuestion() {
+                                if (preparing) return
+                                val previousOrder = ordered
+                                val previousEntry = entry
                                 preparing = true
                                 scope.launch {
                                     val parts = runCatching {
                                         val response = graph.structuredAI.runText(AIFeature.QUIZ,
-                                            "只返回由原句按原顺序切成的 3 至 8 个意义片段组成的 JSON 字符串数组。保留空格，标点不单列，不改字。",
+                                            ReaderPracticeRules.ORDER_PROMPT,
                                             line.source + "\n译文 " + line.result.translatedText, 450, model = StructuredModelChoice.Learning)
-                                        val array = JSONArray(requireNotNull(response))
-                                        List(array.length()) { array.getString(it) }
+                                        response?.let { ReaderPracticeRules.order(line.source, it) }
                                     }.getOrNull()
                                     preparing = false
-                                    if (!revealed && hint == 0 && entry.isEmpty()) {
-                                        if (parts != null && ReaderPracticeRules.validOrder(line.source, parts)) pieces = parts.drop(1) + parts.first()
+                                    if (!revealed && ordered == previousOrder && entry == previousEntry) {
+                                        if (parts != null) {
+                                            pieces = parts.drop(1) + parts.first()
+                                            entry = ""
+                                            ordered = emptyList()
+                                            hint = 0
+                                            note = ""
+                                        }
                                         else note = "没有可用的新题，继续本机练习。"
                                     }
                                 }
-                            }, enabled = !preparing && hint == 0 && entry.isEmpty()) { Text(if (preparing) "正在换题…" else "AI 换一道") }
+                            }
+                            if (confirmChange) AlertDialog(onDismissRequest = { confirmChange = false },
+                                title = { Text("换题成功后放弃当前输入？") },
+                                text = { Text("将发送本句和译文，可能产生费用。换题失败会保留你的答案。") },
+                                confirmButton = { TextButton({ confirmChange = false; replaceQuestion() }) { Text("确认换题") } },
+                                dismissButton = { TextButton({ confirmChange = false }) { Text("取消") } })
+                            TextButton({
+                                if (entry.isNotEmpty() || ordered.isNotEmpty()) confirmChange = true else replaceQuestion()
+                            }, enabled = !preparing) { Text(if (preparing) "正在换题…" else "AI 换一道") }
                             Text("只发送原句与译文，可能计费。", style = MaterialTheme.typography.bodySmall)
                         }
                     } else {
@@ -291,7 +298,11 @@ private fun PracticeDialog(graph: AppGraph, lines: List<PracticeLine>, review: B
                                 listOf("不认识" to ReviewGrade.Unknown, "模糊" to ReviewGrade.Fuzzy, "认识" to ReviewGrade.Known).forEach { (label, value) ->
                                     TextButton({
                                         save {
-                                            if (canSave || review) line.grade(graph, value, review, hint > 0, right, attempt)
+                                            if ((canSave || review) && !line.grade(graph.database, value, review, hint > 0, right, attempt)) {
+                                                graded = true
+                                                note = "本句已评过或已移出复习，已跳过。"
+                                                return@save
+                                            }
                                             outcomes.add(right?.let { if (!it) "与原句不同" else if (hint > 0) "提示后还原" else "与原句一致" }
                                                 ?: "只看答案后自评")
                                             graded = true
@@ -301,18 +312,23 @@ private fun PracticeDialog(graph: AppGraph, lines: List<PracticeLine>, review: B
                                 }
                             }
                         }
-                        if (canSave && !review) {
-                            Button({ save { line.enroll(graph); enrolled = true } }, enabled = !enrolled && !busy, modifier = Modifier.testTag("practice-enroll")) {
-                                Text(if (enrolled) "已加入复习" else "加入复习")
-                            }
+                        if (!review && line.result.providerIdentifier != "demo") {
                             TextButton({ save {
-                                graph.learningRecords.saveTranslationFavorite(line.source, line.result, line.bookId, line.title, line.locator, line.kind, line.page, line.region)
-                                note = "已收藏译文。"
-                            } }) { Text("收藏译文") }
+                                if (favorite == true) {
+                                    graph.learningRecords.deleteTranslationFavorite(line.source, line.result, line.bookId, line.page)
+                                    favorite = false
+                                    note = "已取消收藏。"
+                                } else {
+                                    graph.learningRecords.saveTranslationFavorite(line.source, line.result, line.bookId, line.title, line.locator, line.kind, line.page, line.region)
+                                    favorite = true
+                                    note = "已收藏，可在今天复习。"
+                                }
+                            } }, enabled = favorite != null && !busy, modifier = Modifier.testTag("practice-favorite")) {
+                                Text(if (favorite == true) "取消收藏" else "收藏译文")
+                            }
                         }
-                        if (fromReader) TextButton(close) { Text("回到原文") }
-                        else if (line.bookId != null && line.locator != null) TextButton({ save {
-                            if (!openLearningSource(context, graph, line.bookId, line.locator, line.region)) note = "原书已移除。"
+                        if (line.bookId != null && (line.locator != null || line.page != null)) TextButton({ save {
+                            if (!openLearningSource(context, graph, line.bookId, line.locator, line.region, line.page)) note = "原书已移除。"
                         } }) { Text("回到原文") }
                         else if (alternatives.isNotEmpty()) Box {
                             TextButton({ choose = true }) { Text("选择出处") }
@@ -322,7 +338,7 @@ private fun PracticeDialog(graph: AppGraph, lines: List<PracticeLine>, review: B
                                         (place.page?.let { " · 第 " + (it + 1) + " 页" } ?: "")) }, {
                                         choose = false
                                         save {
-                                            if (!openLearningSource(context, graph, requireNotNull(place.bookId), place.locator, place.region))
+                                            if (!openLearningSource(context, graph, requireNotNull(place.bookId), place.locator, place.region, place.page))
                                                 note = "原书已移除。"
                                         }
                                     })

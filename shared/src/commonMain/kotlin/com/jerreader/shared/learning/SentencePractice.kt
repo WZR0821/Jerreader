@@ -21,6 +21,16 @@ object ReaderPracticeRules {
         val seen = mutableSetOf<String>()
         return answers.indices.filter { answers[it] in valid && seen.add(answers[it]) }
     }
+    const val ORDER_PROMPT = "只给第一行的原句插入 2 到 7 个半角竖线 |，分成 3 到 8 个不同的意义片段。所有字符、标点和空格必须原样保留，标点跟随词语。下一行译文仅供参考。直接输出加竖线的原句，不要引号、代码块或说明。例如 今日、|雨が|やんだ。"
+
+    fun canOrder(text: String): Boolean = text.trim().length in 6..500 &&
+        '|' !in text && text.count { it.isLetterOrDigit() } >= 3
+
+    fun order(text: String, response: String): List<String>? {
+        if (!canOrder(text) || response.length > text.length + 7) return null
+        return response.split('|').takeIf { validOrder(text, it) }
+    }
+
     fun validOrder(text: String, pieces: List<String>): Boolean {
         val tokens = pieces.map { it.trim().lowercase() }
         return pieces.size in 3..8 && pieces.joinToString("") == text && tokens.distinct().size == pieces.size &&
@@ -28,4 +38,41 @@ object ReaderPracticeRules {
     }
     fun commits(progress: Double, cancelled: Boolean) = !cancelled && progress >= 0.5
     fun joinedWidth(left: Int, right: Int, overlap: Int) = left + right - minOf(overlap, minOf(left, right) - 1)
+}
+
+object LearningSessionRules {
+    fun allowsAutomatic(consent: Boolean, history: Boolean, paused: Boolean, quiet: Boolean, autoQuiz: Boolean, quiz: Boolean) =
+        consent && history && !paused && !quiet && (!quiz || autoQuiz)
+
+    fun reconnect(old: String, target: String, live: Boolean, fingerprintMatch: Boolean): Boolean =
+        old.isNotBlank() && target.isNotBlank() && old != target && !live && fingerprintMatch
+
+    fun faceReading(surface: String, lemma: String?, reading: String?): String? =
+        reading?.trim()?.takeIf { it.isNotEmpty() && (lemma.isNullOrBlank() || lemma.trim() == surface) }
+
+    fun sentenceTranslation(raw: String?, meanings: List<String>): String? =
+        raw?.trim()?.takeIf { value ->
+            value.isNotEmpty() && meanings.none {
+                val gloss = it.trim()
+                gloss == value || gloss.substringBefore('（').substringBefore('(').trim() == value
+            }
+        }
+
+    fun firstRatings(days: List<String>): List<Int> {
+        val used = mutableSetOf<String>()
+        return days.indices.filter { used.add(days[it]) }
+    }
+
+    // null means explicitly unrestricted. An unselected book uses "" and fails closed.
+    fun admits(book: String?, origin: String?, batch: Boolean) =
+        !batch && (book == null || (book.isNotEmpty() && book == origin))
+
+    fun restored(local: Int, incoming: Int, already: Int, independent: Boolean): Int {
+        if (!independent || incoming <= already || already < 0) return local
+        val sum = local.toLong() + incoming - already
+        return if (sum > Int.MAX_VALUE) local else sum.toInt()
+    }
+
+    fun total(reviewed: Int, due: Int, fresh: Int, relearning: Int) =
+        reviewed + due + fresh - minOf(reviewed, due, relearning)
 }

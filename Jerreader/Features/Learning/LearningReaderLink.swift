@@ -55,9 +55,9 @@ struct LearningReaderRequest: Identifiable, Equatable {
 enum LearningSourceAccess {
     /// 回到原文 shows only when the book is still on the shelf and the place
     /// is known (SPEC §1.3).
-    static func canOpen(bookID: UUID?, locatorJSON: String?, shelfIDs: Set<UUID>) -> Bool {
+    static func canOpen(bookID: UUID?, locatorJSON: String?, pageIndex: Int? = nil, shelfIDs: Set<UUID>) -> Bool {
         guard let bookID, shelfIDs.contains(bookID) else { return false }
-        return locatorJSON?.isEmpty == false
+        return locatorJSON?.isEmpty == false || (pageIndex ?? -1) >= 0
     }
 }
 
@@ -86,14 +86,14 @@ private struct LearningReaderCoverModifier: ViewModifier {
                 EPUBReaderScreen(
                     book: book, modelContext: modelContext,
                     translationSettings: settings ?? TranslationSettingsStore(),
-                    initialLocatorJSON: request.locatorJSON, flashRegion: request.region
+                    initialLocatorJSON: request.locatorJSON, initialComicPage: request.pageIndex, flashRegion: request.region
                 )
             }
 #else
             EPUBReaderScreen(
                 book: book, modelContext: modelContext,
                 translationSettings: settings ?? TranslationSettingsStore(),
-                initialLocatorJSON: request.locatorJSON, flashRegion: request.region
+                initialLocatorJSON: request.locatorJSON, initialComicPage: request.pageIndex, flashRegion: request.region
             )
 #endif
         } else {

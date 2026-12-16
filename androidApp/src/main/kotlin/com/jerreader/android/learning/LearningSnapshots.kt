@@ -26,14 +26,16 @@ data class ReadingGrowthSnapshot(
     val seconds: Double,
     val queries: Int,
     val answerCount: Int,
-    val knownAnswers: Int
+    val knownAnswers: Int,
+    val repetitions: Int = 0, val correctCount: Int = 0, val objectiveCount: Int = 0, val learningStreak: Int = 0
 ) {
+    data class Attempt(val at: Long, val correct: Boolean?, val bookId: String?)
     val readingDays = rows.count { it.second.seconds > 0 }
     val maxSeconds = rows.maxOfOrNull { it.second.seconds }?.coerceAtLeast(1.0) ?: 1.0
 
     companion object {
         fun create(activities: List<String?>, reviews: List<String?>, start: LocalDate,
-            selectedBook: String?, zone: ZoneId, checkpoint: () -> Unit = {}): ReadingGrowthSnapshot {
+            selectedBook: String?, zone: ZoneId, attempts: List<Attempt> = emptyList(), today: LocalDate = LocalDate.now(zone), checkpoint: () -> Unit = {}): ReadingGrowthSnapshot {
             val dates = (0L..6L).map { start.plusDays(it).toString() }
             val days = dates.associateWith { ReadingDay() }.toMutableMap()
             activities.forEach { raw ->
@@ -50,17 +52,28 @@ data class ReadingGrowthSnapshot(
             val until = start.plusDays(7).atStartOfDay(zone).toInstant().toEpochMilli()
             var count = 0
             var known = 0
+            var repeats = 0
+            val active = mutableSetOf<LocalDate>()
+            fun date(ms: Long) = java.time.Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()
             reviews.forEach { raw ->
                 checkpoint()
-                WordReviewCodec.decode(raw).answers.forEach { answer ->
-                    if (answer.at >= from && answer.at < until && (selectedBook == null || answer.bookId == selectedBook)) {
-                        count++
-                        if (answer.known) known++
-                    }
-                }
+                val answers = WordReviewCodec.decode(raw).history.filter {
+                    it.quizAnswerId == null && (selectedBook == null || it.bookId == selectedBook)
+                }.sortedBy { it.at }
+                answers.forEach { active.add(date(it.at)) }
+                val week = answers.filter { it.at in from until until }
+                val first = com.jerreader.shared.learning.LearningSessionRules.firstRatings(week.map { date(it.at).toString() })
+                count += first.size
+                repeats += week.size - first.size
+                known += first.count { week[it].known }
             }
+            val eligible = attempts.filter { selectedBook == null || it.bookId == selectedBook }
+            eligible.forEach { active.add(date(it.at)) }
+            val graded = eligible.filter { it.at in from until until }.mapNotNull { it.correct }
+            var streak = 0
+            while (today.minusDays(streak.toLong()) in active) streak++
             val rows = dates.map { it to days.getValue(it) }
-            return ReadingGrowthSnapshot(rows, rows.sumOf { it.second.seconds }, rows.sumOf { it.second.queries }, count, known)
+            return ReadingGrowthSnapshot(rows, rows.sumOf { it.second.seconds }, rows.sumOf { it.second.queries }, count, known, repeats, graded.count { it }, graded.size, streak)
         }
     }
 }

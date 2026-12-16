@@ -1360,6 +1360,7 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         publication: Publication,
         bookFileURL: URL,
         initialLocation: Locator?,
+        initialPageIndex: Int? = nil,
         bookID: UUID,
         bookLanguage: String?,
         detectedDirection: ComicReadingDirection?,
@@ -1412,7 +1413,12 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         )
         currentIndex = 0
         super.init(nibName: nil, bundle: nil)
-        currentIndex = initialLocation.flatMap(index(for:)) ?? 0
+        if let initialPageIndex {
+            guard (0 ..< pageCount).contains(initialPageIndex) else { throw CocoaError(.fileReadCorruptFile) }
+            currentIndex = initialPageIndex
+        } else {
+            currentIndex = initialLocation.flatMap(index(for:)) ?? 0
+        }
     }
 
     @available(*, unavailable)

@@ -20,6 +20,19 @@ struct WordReviewState: Codable, Equatable, Sendable {
     /// "known" or "ignored" (2.7.0): set by hand, leaves the review queue.
     /// Absent in older data, which means no mark.
     var mark: String? = nil
+    // Imported FSRS snapshots can have a due date but no per-answer grade.
+    var lastScheduledAt: Date? = nil
+
+    var priorAnswers: [ReviewAnswer]? = nil
+    var history: [ReviewAnswer] { (priorAnswers ?? []) + answers }
+
+    func resetSchedule() -> Self {
+        var fresh = Self()
+        fresh.mark = mark
+        fresh.paused = paused
+        fresh.priorAnswers = Array(history.suffix(1000))
+        return fresh
+    }
 
     static let markKnown = "known"
     static let markIgnored = "ignored"
@@ -31,11 +44,11 @@ struct WordReviewState: Codable, Equatable, Sendable {
 
     /// Never answered: NEW, not due. It enters review only through the daily new
     /// allowance (2.7.0 §7.1).
-    var isNew: Bool { answers.isEmpty }
+    var isNew: Bool { answers.isEmpty && lastScheduledAt == nil }
 
     /// Answered at least once, in the queue, and due by `now` (fixture `due`).
     func isDue(at now: Date) -> Bool {
-        !answers.isEmpty && isInQueue && dueAt <= now
+        !isNew && isInQueue && dueAt <= now
     }
 
     /// A word in 词句本 looked up again in a reader (fixture `relookup`): applies only
@@ -101,7 +114,7 @@ enum VocabularyStatus: String, CaseIterable, Sendable {
         case WordReviewState.markKnown: return .known
         default: break
         }
-        if state.answers.isEmpty { return .new }
+        if state.isNew { return .new }
         let step = min(max(state.step, 0), 5)
         if step >= 4 { return .known }
         if step >= 2 { return .familiar }
@@ -115,6 +128,7 @@ struct ReviewAnswer: Codable, Equatable, Sendable {
     var bookID: UUID? = nil
     var reviewGrade: String? = nil
     var quizAnswerID: UUID? = nil
+    var eventID: UUID? = nil
 }
 
 /// Immutable values can be prepared away from SwiftData and the main actor.
@@ -197,7 +211,7 @@ enum ReviewSessionRules {
         let start = calendar.startOfDay(for: now)
         let end = calendar.date(byAdding: .day, value: 1, to: start) ?? start.addingTimeInterval(86_400)
         return states.filter { state in
-            guard let first = state.answers.first?.at else { return false }
+            guard let first = state.history.first?.at else { return false }
             return first >= start && first < end
         }.count
     }

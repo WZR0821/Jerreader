@@ -102,7 +102,7 @@ class StructuredAIResponse<T>(
 
 /**
  * The general structured-call port (2.10.0 地基), split out of the multi-turn text port: the flow is
- * [StructuredCall] (one format retry, then degrade); this class is the host side that sends each request in the
+ * [StructuredCall] (learning requests stop after one attempt); this class is the host side that sends each request in the
  * format of the chosen model (four API formats), through the signed-in ChatGPT plan, or through the AI 代理, and
  * counts every request as one usage record under the function's feature id. Tests pass a fake [TranslationHttpTransport].
  */
@@ -112,15 +112,18 @@ class StructuredAIService internal constructor(
     private val dailyUsage: AIDailyUsageSource,
     private val transport: TranslationHttpTransport,
     private val usageMeter: AIUsageMeter,
-    private val planCompletion: ChatGPTPlanCompletion
+    private val planCompletion: ChatGPTPlanCompletion,
+    private val session: com.jerreader.android.data.LearningSessionDao? = null
 ) : StructuredAIPort {
     constructor(
         settings: AndroidTranslationSettingsStore,
         learningSettings: LearningAISettingsSource,
         dailyUsage: AIDailyUsageSource,
-        transport: TranslationHttpTransport = UrlConnectionTranslationTransport(),
-        usageMeter: AIUsageMeter = AIUsageMeter()
+        transport: TranslationHttpTransport = UrlConnectionTranslationTransport(singleAttempt = true),
+        usageMeter: AIUsageMeter = AIUsageMeter(),
+        session: com.jerreader.android.data.LearningSessionDao? = null
     ) : this(
+        session = session,
         models = SettingsModelResolver(settings, learningSettings),
         learningSettings = learningSettings,
         dailyUsage = dailyUsage,
@@ -135,6 +138,7 @@ class StructuredAIService internal constructor(
         declaringAIFeature(request.feature) { running(request) }
 
     private suspend fun <T> running(request: StructuredAIRequest<T>): StructuredAIResponse<T> {
+        val permission = permissionFor(request.trigger, request.model)
         val limit = learningSettings.current().dailyLimitOrNull
         val decision = AIDailyLimitPolicy.decide(limit, if (limit == null) 0L else dailyUsage.tokensToday(), request.trigger)
         if (decision == AIDailyLimitDecision.StopAutomatic) {
@@ -145,7 +149,10 @@ class StructuredAIService internal constructor(
         } catch (error: TranslationFailure) {
             return StructuredAIResponse(null, StructuredStop.NotConfigured, limitNotice = false, failure = error)
         }
-        val port = Port(configuration, request.feature)
+        if (request.trigger == AITrigger.Automatic && request.model == StructuredModelChoice.Learning &&
+            (learningSettings as? com.jerreader.android.learning.LearningAISettingsStore)?.allowsAutomatic(request.feature == AIFeature.QUIZ) == false)
+            return StructuredAIResponse(null, StructuredStop.NotConfigured, limitNotice = false, failure = null)
+        val port = Port(configuration, request.feature, permission, request.model == StructuredModelChoice.Learning)
         val result = StructuredCall.run(
             transport = port,
             request = StructuredRequest(
@@ -156,8 +163,14 @@ class StructuredAIService internal constructor(
                 jsonMode = request.jsonMode,
                 maxOutputTokens = request.maxOutputTokens
             ),
-            validator = request.validator
+            validator = request.validator,
+            allowFormatRetry = request.model != StructuredModelChoice.Learning
         )
+        if (result.items?.isNotEmpty() == true) port.pending?.let { key ->
+            kotlin.coroutines.coroutineContext[com.jerreader.android.learning.LearningPermission]?.committed?.add {
+                session?.remove(key)
+            }
+        }
         return StructuredAIResponse(
             result = result,
             stopped = null,
@@ -175,6 +188,7 @@ class StructuredAIService internal constructor(
         model: StructuredModelChoice,
         temperature: Double?
     ): String? = declaringAIFeature(feature) {
+        val permission = permissionFor(trigger, model)
         val limit = learningSettings.current().dailyLimitOrNull
         val decision = AIDailyLimitPolicy.decide(limit, if (limit == null) 0L else dailyUsage.tokensToday(), trigger)
         if (decision == AIDailyLimitDecision.StopAutomatic) return@declaringAIFeature null
@@ -183,7 +197,10 @@ class StructuredAIService internal constructor(
         } catch (error: TranslationFailure) {
             return@declaringAIFeature null
         }
-        val port = Port(configuration, feature)
+        if (trigger == AITrigger.Automatic && model == StructuredModelChoice.Learning &&
+            (learningSettings as? com.jerreader.android.learning.LearningAISettingsStore)?.allowsAutomatic(feature == AIFeature.QUIZ) == false)
+            return@declaringAIFeature null
+        val port = Port(configuration, feature, permission, model == StructuredModelChoice.Learning)
         val answer = port.send(
             StructuredRequest(
                 format = port.format,
@@ -199,11 +216,25 @@ class StructuredAIService internal constructor(
         StructuredText.extract(port.format, StrictJson.parse(answer.body)).trim().takeIf { it.isNotEmpty() }
     }
 
+    private suspend fun permissionFor(trigger: AITrigger, model: StructuredModelChoice): Long? {
+        if (trigger != AITrigger.Automatic || model != StructuredModelChoice.Learning) return null
+        return kotlin.coroutines.coroutineContext[com.jerreader.android.learning.LearningPermission]?.revision
+            ?: (learningSettings as? com.jerreader.android.learning.LearningAISettingsStore)?.permissionRevision
+    }
+
     /** The host's send: one HTTP request per call, in the format of the model. */
     private inner class Port(
         private val configuration: TranslationServiceConfiguration,
-        private val feature: AIFeature
+        private val feature: AIFeature,
+        private val permission: Long?,
+        private val learning: Boolean
     ) : StructuredTransport {
+        private fun permitted(): Boolean {
+            if (permission == null) return true
+            val store = learningSettings as? com.jerreader.android.learning.LearningAISettingsStore ?: return false
+            return store.permissionRevision == permission && store.allowsAutomatic(feature == AIFeature.QUIZ)
+        }
+
         var lastFailure: Throwable? = null
             private set
 
@@ -220,6 +251,28 @@ class StructuredAIService internal constructor(
 
         override suspend fun send(request: StructuredRequest): StructuredTransportResult {
             lastFailure = null
+            if (!permitted()) return StructuredTransportResult.Failure("revoked")
+            val claim = if (permission != null && session != null &&
+                feature in setOf(AIFeature.QUIZ, AIFeature.ORGANIZE, AIFeature.GRADING)) {
+                val digest = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(request.user.toByteArray()).joinToString("") { "%02x".format(it) }
+                val key = "attempt:" + feature.id + ":" + digest
+                if (session.reserve(com.jerreader.android.data.LearningLink(key, "pending")) < 0)
+                    return StructuredTransportResult.Failure("alreadyAttempted")
+                key
+            } else null
+            if (!permitted()) return StructuredTransportResult.Failure("revoked")
+            val response = transmit(request)
+            if (!permitted()) return StructuredTransportResult.Failure("revoked")
+            // Only a successful, validated result may release an automatic batch for a future session.
+            pending = claim
+            return response
+        }
+
+        var pending: String? = null
+            private set
+
+        private suspend fun transmit(request: StructuredRequest): StructuredTransportResult {
             plan?.let { return sendThroughPlan(it, request) }
             val prepared = if (configuration.isProxy) {
                 AIProxyProtocol.structured(configuration, feature.id, request.system, request.user)
@@ -264,7 +317,8 @@ class StructuredAIService internal constructor(
         private suspend fun sendThroughPlan(direct: DirectAIConfiguration, request: StructuredRequest): StructuredTransportResult =
             try {
                 val text = usageMeter.track(usageTarget(direct), request.system + request.user) { counted ->
-                    val answer = planCompletion.complete(direct, request.system, request.user, quick = true, attempt = counted)
+                    val answer = planCompletion.complete(direct, request.system, request.user, quick = true, attempt = counted,
+                        allowAuthReplay = !learning)
                     counted.succeeded = true
                     answer
                 }

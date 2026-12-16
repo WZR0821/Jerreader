@@ -1,0 +1,72 @@
+{
+  "reimport": [
+    {"old":"a","target":"b","live":false,"fingerprintMatch":true,"reconnect":true},
+    {"old":"a","target":"a","live":false,"fingerprintMatch":true,"reconnect":false},
+    {"old":"a","target":"b","live":true,"fingerprintMatch":true,"reconnect":false},
+    {"old":"a","target":"b","live":false,"fingerprintMatch":false,"reconnect":false},
+    {"old":"","target":"b","live":false,"fingerprintMatch":true,"reconnect":false}
+  ],
+  "sentenceChoices": [
+    {"correct":"假期会回来，请保重。","others":["休みには帰る二","休みには帰る三","休みには帰る四"],"valid":false},
+    {"correct":"放假我会回来。","others":["假期回来二","假期回来三","假期回来四"],"valid":false},
+    {"correct":"他举起了相机，凝视着一个女孩的脸。","others":["扫视","俯视","斜视"],"valid":false},
+    {"correct":"放假我会回来。","others":["假期我要离开。","假期已经结束了。","我昨天就回来了。"],"valid":true},
+    {"correct":"他说买了三本。","others":["他说买了五本。","他卖了两本。","他没买过书。"],"valid":true},
+    {"correct":"我会来啦！","others":["我会来呀！","我不会来。","我已经来了。"],"valid":false},
+    {"correct":"我会去。","others":["我会去！","我不会去。","我去了。"],"valid":false},
+    {"correct":"他说走了。","others":["他说走啦","他说走呀","他说没走"],"valid":false},
+    {"correct":"他会去。","others":["他不会去。","他去过。","他没去。"],"valid":true},
+    {"correct":"来吗？","others":["来！","不来。","去了。"],"valid":true}
+  ],
+  "reset": [
+    {"paused":true, "mark":"known", "answers":2},
+    {"paused":false, "mark":"ignored", "answers":1},
+    {"paused":false, "mark":"", "answers":0}
+  ],
+  "scope": [
+    {"book":null, "origin":null, "batch":false, "allow":true},
+    {"book":"a", "origin":"a", "batch":false, "allow":true},
+    {"book":"a", "origin":"b", "batch":false, "allow":false},
+    {"book":"a", "origin":null, "batch":false, "allow":false},
+    {"book":"", "origin":null, "batch":false, "allow":false},
+    {"book":null, "origin":"a", "batch":true, "allow":false}
+  ],
+  "wordFace": [
+    {"surface":"荷車","lemma":"荷車","reading":"にぐるま","showReading":true,"translation":"手推车","meanings":["手推车（handcart）"],"showTranslation":false},
+    {"surface":"荷車","lemma":"荷車","reading":"にぐるま","showReading":true,"translation":"手推车","meanings":["手推车 (handcart)"],"showTranslation":false},
+    {"surface":"食べた","lemma":"食べる","reading":"たべる","showReading":false,"translation":" 吃 ","meanings":["吃","用餐"],"showTranslation":false},
+    {"surface":"食べる","lemma":"食べる","reading":"たべる","showReading":true,"translation":"我每天吃早饭。","meanings":["吃"],"showTranslation":true},
+    {"surface":"猫","lemma":null,"reading":"ねこ","showReading":true,"translation":"猫","meanings":["猫"],"showTranslation":false},
+    {"surface":"猫","lemma":"猫","reading":" ","showReading":false,"translation":null,"meanings":["猫"],"showTranslation":false}
+  ],
+  "restore": [
+    {"local":2, "incoming":3, "already":0, "independent":true, "expected":5},
+    {"local":5, "incoming":3, "already":3, "independent":false, "expected":5},
+    {"local":6, "incoming":3, "already":3, "independent":false, "expected":6},
+    {"local":2, "incoming":3, "already":0, "independent":false, "expected":2},
+    {"local":5, "incoming":4, "already":3, "independent":true, "expected":6}
+  ],
+  "today": [
+    {"reviewed":5,"due":2,"new":0,"relearning":2,"total":5},
+    {"reviewed":0,"due":0,"new":5,"relearning":0,"total":5},
+    {"reviewed":2,"due":3,"new":1,"relearning":1,"total":5}
+  ],
+  "ratings": [
+    {"days":["Mon","Mon","Tue","Tue","Tue","Wed"],"known":[false,true,true,false,true,false],"first":[0,2,5],"repeat":3},
+    {"days":[],"known":[],"first":[],"repeat":0}
+  ],
+  "automatic":[
+    {"consent":false,"history":true,"paused":false,"quiet":false,"autoQuiz":true,"explain":false,"quiz":false},
+    {"consent":true,"history":false,"paused":false,"quiet":false,"autoQuiz":true,"explain":false,"quiz":false},
+    {"consent":true,"history":true,"paused":true,"quiet":false,"autoQuiz":true,"explain":false,"quiz":false},
+    {"consent":true,"history":true,"paused":false,"quiet":true,"autoQuiz":true,"explain":false,"quiz":false},
+    {"consent":true,"history":true,"paused":false,"quiet":false,"autoQuiz":false,"explain":true,"quiz":false},
+    {"consent":true,"history":true,"paused":false,"quiet":false,"autoQuiz":true,"explain":true,"quiz":true}
+  ],
+  "events":[
+    {"valid":["due"],"seen":["already-graded","due","due","removed"],"accepted":[1]},
+    {"valid":["keep"],"seen":["removed","removed","keep","keep"],"accepted":[2]},
+    {"valid":[],"seen":["removed","removed"],"accepted":[]},
+    {"valid":["1","2","3"],"seen":["1","1","2","old","3","2"],"accepted":[0,2,4]}
+  ]
+}

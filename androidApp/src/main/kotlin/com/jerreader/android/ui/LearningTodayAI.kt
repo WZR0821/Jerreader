@@ -6,6 +6,9 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.jerreader.shared.ai.OrganizePrompt
+import com.jerreader.android.learning.OrganizeTaskHandler
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -73,14 +76,13 @@ internal fun organizeFailureMessage(error: String?): String = when {
 fun TodayAIBlock(
     graph: AppGraph,
     suggested: List<LearningItemEntity>,
-    preparedReady: Boolean,
     configured: Boolean,
     proactivity: LearningProactivity,
     consented: Boolean,
-    onOpenQuiz: (preparedFirst: Boolean) -> Unit,
     onOpenAISettings: () -> Unit,
     /** The page is the empty guide page: iOS puts 演示 right under the guide there, and after 一组 otherwise. */
-    pageEmpty: Boolean = false
+    pageEmpty: Boolean = false,
+    shortcuts: @Composable () -> Unit = {}
 ) {
     val dao = remember(graph) { graph.database.learningAiDao() }
     val actions = remember(graph) { LearningItemActions(dao, graph.learningRecords) }
@@ -90,6 +92,9 @@ fun TodayAIBlock(
     var organizeNote by remember { mutableStateOf<String?>(null) }
     var organizing by remember { mutableStateOf(false) }
     var askConsent by remember { mutableStateOf(false) }
+    var book by remember { mutableStateOf("") }
+    var recent by remember { mutableStateOf(false) }
+    var cutoff by remember { mutableStateOf(0L) }
 
     LaunchedEffect(suggested, expanded) {
         rows = if (expanded) actions.suggestions(suggested) else emptyList()
@@ -108,9 +113,10 @@ fun TodayAIBlock(
 
     fun organize() {
         if (!configured) { organizeNote = "整理需要 AI，先去配置。"; return }
-        if (!consented) { askConsent = true; return }
-        organizeNote = null
-        scope.launch { graph.learningAutomation.organizeNow(); organizing = true }
+        cutoff = System.currentTimeMillis() + 1L
+        book = ""
+        recent = false
+        askConsent = true
     }
 
     val words = suggested.count { it.kind == "word" }
@@ -123,7 +129,7 @@ fun TodayAIBlock(
                 Modifier.fillMaxWidth().testTag("today-suggestions").jerreaderPaperCard(RoundedCornerShape(JerreaderRadius.card)).padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("昨天读到的", style = JerreaderLearningType.headline)
+                Text("整理建议", style = JerreaderLearningType.headline)
                 Text(
                     suggestionSummary(words, grammar),
                     modifier = Modifier.testTag("today-suggestions-count"),
@@ -134,7 +140,7 @@ fun TodayAIBlock(
                     LearningButton(
                         onClick = { graph.applicationScope.launch { actions.acceptAll(suggested) } },
                         kind = LearningButtonKind.OUTLINE, compact = true, modifier = Modifier.testTag("today-suggestions-accept-all")
-                    ) { Text("全部加入") }
+                    ) { Text(if (grammar == 0) "收藏全部词" else if (words == 0) "全部存入语法库" else "收藏词并存入语法库") }
                     LearningButton(
                         onClick = { expanded = !expanded },
                         kind = LearningButtonKind.OUTLINE, compact = true, modifier = Modifier.testTag("today-suggestions-toggle")
@@ -150,7 +156,7 @@ fun TodayAIBlock(
     }
 
     val organizeCard: @Composable () -> Unit = {
-        if (proactivity == LearningProactivity.Quiet || organizeNote != null || organizing) {
+        if (!pageEmpty || organizeNote != null || organizing) {
             Column(Modifier.fillMaxWidth().testTag("today-organize")) {
                 Row(
                     Modifier.fillMaxWidth().jerreaderPaperCard(RoundedCornerShape(JerreaderRadius.card)).padding(horizontal = 12.dp, vertical = 8.dp),
@@ -173,8 +179,6 @@ fun TodayAIBlock(
         }
     }
 
-    // AI 今日一组 (iOS `quizCard`: nothing on an empty page, a ready set first, no AI = one line of guidance, 3+ accepted = make)
-    val acceptedCount by produceState(0, suggested.size) { value = dao.observeItemsByStatus("accepted").first().size }
     // 新用户演示 (2.10.0 R3 第一组补齐, iOS `DemoLearningSeed`): offered while nothing was organised and no AI is set up.
     val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val demo = remember(graph) { DemoLearningSeed(graph.database, PreferencesDemoFlag(appContext)) }
@@ -184,6 +188,31 @@ fun TodayAIBlock(
     val demoPresent by produceState(false, suggested.size, demoRevision) { value = demo.hasDemo() }
     val demoOffered by produceState(false, suggested.size, demoRevision, configured) { value = demo.isOffered(configured) }
 
+    var confirmClear by remember { mutableStateOf(false) }
+    fun writeDemo(clearing: Boolean) {
+        if (!demoBusy) {
+            demoBusy = true
+            scope.launch {
+                try {
+                    if (clearing) demo.clear() else demo.seed()
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    demoWriteFailed = true
+                } finally {
+                    demoRevision += 1
+                    demoBusy = false
+                }
+            }
+        }
+    }
+    if (confirmClear) AlertDialog(
+        onDismissRequest = { confirmClear = false },
+        title = { Text("清除演示数据？") },
+        text = { Text("将移除演示题组、演示收藏和演示进度，保留真实学习记录。") },
+        confirmButton = { TextButton(onClick = { confirmClear = false; writeDemo(true) }) { Text("确认清除") } },
+        dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("取消") } }
+    )
     if (demoWriteFailed) {
         AlertDialog(
             onDismissRequest = { demoWriteFailed = false },
@@ -206,64 +235,70 @@ fun TodayAIBlock(
                 LearningButton(
                     enabled = !demoBusy,
                     onClick = {
-                        val clearing = demoPresent
-                        if (!demoBusy) {
-                            demoBusy = true
-                            scope.launch {
-                                try {
-                                    if (clearing) demo.clear() else demo.seed()
-                                } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                                    throw cancelled
-                                } catch (_: Exception) {
-                                    demoWriteFailed = true
-                                } finally {
-                                    demoRevision += 1
-                                    demoBusy = false
-                                }
-                            }
-                        }
+                        if (demoPresent) confirmClear = true else writeDemo(false)
                     },
                     kind = LearningButtonKind.OUTLINE, compact = true, modifier = Modifier.testTag("today-demo")
                 ) { Text(if (demoPresent) "清除演示" else "看演示") }
             }
         }
     }
-    val quizCardShown = !pageEmpty || demoPresent
-    val quizCard: @Composable () -> Unit = {
-        when {
-            !quizCardShown -> Unit
-            preparedReady -> TodayQuizRow("有一组题备好了", "开始", "today-ai-quiz-start") { onOpenQuiz(true) }
-            !configured -> Row(
-                Modifier.fillMaxWidth().testTag("today-ai-quiz-guide").heightIn(min = 40.dp)
-                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, role = Role.Button, onClick = onOpenAISettings)
-                    .padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text("配置 AI 后可一键出题", Modifier.weight(1f), style = JerreaderLearningType.subheadline, color = secondary)
-                JerreaderGlyph(JerreaderIcon.CHEVRON_FORWARD, MaterialTheme.colorScheme.plainTertiary, Modifier.size(12.dp))
-            }
-            acceptedCount >= 3 -> TodayQuizRow("用你接受的词出一组题", "出一组", "today-ai-quiz-make") { onOpenQuiz(false) }
-            else -> Unit
+    if (pageEmpty) demoCard()
+    suggestionsCard()
+    organizeCard()
+    if (!pageEmpty && demoPresent) demoCard()
+    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        shortcuts()
+        if (!pageEmpty && demoOffered && !demoPresent) {
+            LearningButton(onClick = { writeDemo(false) }, enabled = !demoBusy, kind = LearningButtonKind.OUTLINE,
+                compact = true, modifier = Modifier.testTag("today-demo")) { Text("看演示") }
         }
     }
 
-    // iOS order: empty page = 演示, 昨天读到的, 一组; otherwise 昨天读到的, 一组, 演示.
-    if (pageEmpty) { demoCard(); suggestionsCard(); organizeCard(); quizCard() } else { suggestionsCard(); organizeCard(); quizCard(); demoCard() }
-
     if (askConsent) {
+        val books by remember(graph) { graph.repository.observeBooks() }.collectAsStateWithLifecycle(emptyList())
+        val per = OrganizePrompt.SENTENCES_PER_REQUEST
+        val candidates by produceState<List<com.jerreader.android.data.ReadSentenceEntity>?>(null, cutoff) {
+            value = dao.unorganizedSentences(null, cutoff, Int.MAX_VALUE).filter {
+                it.sourceText.length <= OrganizePrompt.MAX_SENTENCE_CHARS && it.sourceText.any(Char::isLetter)
+            }
+        }
+        val start = java.time.Instant.ofEpochMilli(cutoff - 1).atZone(java.time.ZoneId.systemDefault())
+            .toLocalDate().minusDays(6).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val selected = candidates.orEmpty().asSequence().filter {
+            (book.isEmpty() || (it.bookId == book && books.any { b -> b.id == book })) && (!recent || it.firstReadAtEpochMillis >= start)
+        }.take(per * OrganizeTaskHandler.DEFAULT_MAX_BATCHES).map { it.sentenceKey }.toList()
+        val batches = (selected.size + per - 1) / per
         AlertDialog(
             onDismissRequest = { askConsent = false },
             title = { Text("把读过的句子发给模型？") },
-            text = { Text("整理会把你读过的句子（不是整章，不含书的文件）发给你配置的模型，让它挑出值得学的词和语法点。可以随时在设置的“学习与 AI”里关掉。") },
+            text = {
+                Column {
+                    LearningMenuPicker(selected = book, options = listOf("") + books.map { it.id }, description = "书籍",
+                        label = { id -> if (id.isEmpty()) "所有书籍（不限书）" else books.find { it.id == id }?.title ?: "书籍已移除" },
+                        onSelect = { book = it })
+                    LearningMenuPicker(selected = recent, options = listOf(false, true), description = "时间",
+                        label = { if (it) "近七天" else "不限时间" }, onSelect = { recent = it })
+                    Text(when {
+                        candidates == null -> "正在核对原句…"
+                        selected.isEmpty() -> "此范围内没有待整理的译句。"
+                        else -> "本次发送 " + selected.size + " 句原文，最多 $batches 批。提取词和语法点，可能产生费用。仅同意本次整理。"
+                    })
+                }
+            },
             confirmButton = {
                 TextButton(
                     onClick = {
                         askConsent = false
-                        graph.learningAISettings.update { it.copy(sentencesConsent = true) }
                         organizeNote = null
-                        scope.launch { graph.learningAutomation.organizeNow(); organizing = true }
+                        scope.launch {
+                            try {
+                                graph.learningAutomation.organizeNow(book.ifBlank { null }, batches, cutoff, selected)
+                                organizing = true
+                            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                            catch (_: Exception) { organizeNote = "未能保存整理任务，请重试。" }
+                        }
                     },
-                    modifier = Modifier.testTag("today-consent-agree")
+                    enabled = batches > 0, modifier = Modifier.testTag("today-consent-agree")
                 ) { Text("同意并整理") }
             },
             dismissButton = { TextButton(onClick = { askConsent = false }) { Text("不了") } }
@@ -272,7 +307,7 @@ fun TodayAIBlock(
 }
 
 @Composable
-private fun TodayQuizRow(detail: String, action: String, tag: String, onClick: () -> Unit) {
+internal fun TodayQuizRow(title: String, detail: String, action: String, tag: String, onClick: () -> Unit) {
     val secondary = MaterialTheme.colorScheme.plainSecondary
     Row(
         Modifier.fillMaxWidth().testTag("today-ai-quiz").jerreaderPaperCard(RoundedCornerShape(JerreaderRadius.card))
@@ -280,7 +315,7 @@ private fun TodayQuizRow(detail: String, action: String, tag: String, onClick: (
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text("AI 今日一组", style = JerreaderLearningType.headline)
+            Text(title, style = JerreaderLearningType.headline)
             Text(detail, style = JerreaderLearningType.footnote, color = secondary)
         }
         LearningButton(onClick = onClick, kind = LearningButtonKind.OUTLINE, compact = true, modifier = Modifier.testTag(tag)) { Text(action) }
@@ -325,7 +360,7 @@ private fun SuggestionRow(row: LearningSuggestion, actions: LearningItemActions)
             LearningButton(
                 onClick = { scope.launch { actions.accept(item) } }, kind = LearningButtonKind.TINTED, compact = true,
                 modifier = Modifier.testTag("suggestion-accept-${item.itemKey}")
-            ) { Text("加入") }
+            ) { Text(if (item.kind == "word") "收藏这个词" else "存入语法库") }
             LearningButton(
                 onClick = { scope.launch { actions.dismiss(item) } }, kind = LearningButtonKind.TINTED, compact = true, destructive = true,
                 modifier = Modifier.testTag("suggestion-dismiss-${item.itemKey}")

@@ -68,7 +68,8 @@ class LearningItemActions(
             surfaceForm = item.surface, lemma = item.canonical, reading = item.reading, language = language, partOfSpeech = null,
             definitions = listOf(item.meaning), sentenceContext = sentence?.sourceText, providerIdentifier = "learning-ai"
         )
-        val key = LearningRecordRepository.wordKey(explanation)
+        val demo = item.itemKey.startsWith("demo|")
+        val key = if (demo) records.demoFavorite(explanation, item.id) else LearningRecordRepository.wordKey(explanation)
         if (records.lookupRecord(key) != null) {
             records.setWordFavorite(key, true)
         } else {

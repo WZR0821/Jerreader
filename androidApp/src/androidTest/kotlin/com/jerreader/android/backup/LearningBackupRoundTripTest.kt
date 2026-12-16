@@ -6,6 +6,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.jerreader.android.data.BookEntity
 import com.jerreader.android.data.JerreaderDatabase
+import com.jerreader.android.data.PersonalCardNote
 import com.jerreader.android.data.SOURCE_COMIC
 import com.jerreader.android.data.WordEncounterEntity
 import com.jerreader.android.learning.EncounterInput
@@ -89,6 +90,120 @@ class LearningBackupRoundTripTest {
     private fun word(surface: String, sentence: String?) = WordExplanation(surface, surface, "よみ", LanguageCode.JAPANESE,
         "名词", listOf("意思"), sentenceContext = sentence, providerIdentifier = "mock-offline")
 
+    @Test fun cardNotesRemapAndKeepLocalEditsAndRemovalsAcrossThreeRestores() = runBlocking<Unit> {
+        val source = side("notes").database
+        val target = side("target").database
+        val word = PersonalCardNote(true, "word", "词", "本", "旧")
+        val sentence = PersonalCardNote(false, "old", "文", "本", "旧 #标签")
+        for (note in listOf(word, sentence, word.copy(card = "demo|word"))) {
+            source.sessionDao().save(com.jerreader.android.data.LearningLink(note.key, note.json().toString()))
+        }
+        val archive = LearningAIBackup.putInto(JSONObject(), source.learningAiDao(), source)
+        assertEquals(2, archive.getJSONArray("cardNotes").length())
+        suspend fun restore() {
+            LearningAIBackup.restore(archive, target.learningAiDao(), mapOf("old" to "new"), database = target) { it }
+        }
+        restore()
+        val links = target.sessionDao()
+        assertEquals(null, links.value(sentence.key))
+        val saved = links.cardNotes().single { it.key == "memo:sentence:new" }
+        assertEquals(sentence.copy(card = "new"), PersonalCardNote.read(saved))
+        val local = word.copy(text = "本机修改")
+        links.save(com.jerreader.android.data.LearningLink(local.key, local.json().toString()))
+        links.save(saved.copy(value = ""))
+        restore()
+        restore()
+        assertEquals(listOf(local), links.cardNotes().mapNotNull { PersonalCardNote.read(it) })
+        assertTrue(target.learningAiDao().allFsrsStates().isEmpty())
+    }
+
+    @Test fun detachedWordRestoresOnceWithoutRevivingHistory() = runBlocking<Unit> {
+        val source = side("paused-word").database
+        val target = side("resumed-word").database
+        val from = LearningRecordRepository(source.learningDao(), database = source,
+            fsrs = com.jerreader.android.learning.FsrsReviewService(source.learningAiDao()))
+        val to = LearningRecordRepository(target.learningDao(), database = target)
+        val explanation = word("食べる", "パンを食べる。")
+        val key = from.recordLookup(explanation, "old", favorite = true).lookupKey
+        val before = from.gradeWord(key, ReviewGrade.KNOWN, 1000, "old")!!
+        from.removeFromHistory(key)
+        from.setWordFavorite(key, false)
+        assertEquals(null, from.lookupRecord(key))
+        val archive = LearningAIBackup.putInto(JSONObject(), source.learningAiDao(), source)
+        assertEquals(1, archive.getJSONArray("scheduleLinks").length())
+        repeat(3) {
+            LearningAIBackup.restore(archive, target.learningAiDao(), database = target) { if (it == "old") "new" else it }
+        }
+        assertEquals(null, to.lookupRecord(key))
+        val row = to.recordLookup(explanation, "new")
+        assertTrue(!row.isFavorite)
+        to.setWordFavorite(key, true)
+        val state = com.jerreader.android.learning.WordReviewCodec.decode(to.lookupRecord(key)?.reviewJson)
+        assertEquals(before.answers.map { it.eventId }, state.answers.map { it.eventId })
+        assertEquals("new", state.answers.single().bookId)
+        assertEquals(before.dueAt, state.dueAt)
+        assertEquals(1, target.learningAiDao().allFsrsStates().size)
+        assertTrue(!LearningAIBackup.putInto(JSONObject(), target.learningAiDao(), target).has("scheduleLinks"))
+    }
+
+    @Test fun pauseSurvivesThreeRestoresIntoAnotherBookIdWithoutRevivingConsent() = runBlocking<Unit> {
+        val source = side("paused").database
+        val target = side("resumed").database
+        val from = LearningRecordRepository(source.learningDao(), database = source,
+            fsrs = com.jerreader.android.learning.FsrsReviewService(source.learningAiDao()))
+        val to = LearningRecordRepository(target.learningDao(), database = target)
+        val result = TranslationResult("对吗？", LanguageCode.JAPANESE, LanguageCode.CHINESE_SIMPLIFIED, "mock")
+        val text = "そう？"
+        val old = from.saveTranslationFavorite(text, result, "old", pageIndex = 4)
+        val before = from.gradeFavorite(old, ReviewGrade.KNOWN, 1000)!!
+        assertEquals(1, from.introducedToday(1000).sentences)
+        from.deleteTranslationFavorite(old)
+        assertEquals(1, from.introducedToday(1000).sentences)
+        assertEquals(0, from.reviewCounts(nowMillis = 1000).newSentences)
+        source.sessionDao().save(com.jerreader.android.data.LearningLink("attempt:test", "NOT_PORTABLE"))
+        val archive = LearningAIBackup.putInto(JSONObject(), source.learningAiDao(), source)
+        assertTrue(!archive.toString().contains("NOT_PORTABLE"))
+        assertEquals(1, archive.getJSONArray("scheduleLinks").length())
+        repeat(3) {
+            LearningAIBackup.restore(archive, target.learningAiDao(), database = target) { if (it == "old") "new" else it }
+        }
+        assertTrue(target.learningDao().allTranslationFavorites().isEmpty())
+        assertEquals(1, to.introducedToday(1000).sentences)
+        val key = to.saveTranslationFavorite(text, result, "new", pageIndex = 4)
+        assertEquals(1, to.introducedToday(1000).sentences)
+        val after = com.jerreader.android.learning.WordReviewCodec.decode(target.learningDao().translationFavorite(key)?.reviewJson)
+        assertEquals(1, target.learningAiDao().allFsrsStates().size)
+        assertTrue(!before.answers.single().eventId.isNullOrEmpty())
+        assertEquals(before.dueAt, after.dueAt)
+        assertEquals(before.answers.map { it.eventId }, after.answers.map { it.eventId })
+        assertEquals("new", after.answers.single().bookId)
+        assertEquals(null, target.sessionDao().value("attempt:test"))
+    }
+
+    @Test fun favoriteUsesOneScheduleAcrossTranslationsButNotAcrossBooks() = runBlocking {
+        val target = side("favorites")
+        val db = target.database
+        val records = LearningRecordRepository(db.learningDao(), database = db)
+        val result = TranslationResult("你好", LanguageCode.JAPANESE, LanguageCode.CHINESE_SIMPLIFIED, "mock")
+        val text = "こんにちは"
+        val key = records.saveTranslationFavorite(text, result, "a")
+        val changed = result.copy(translatedText = "您好", providerIdentifier = "mock-two")
+        assertEquals(key, records.saveTranslationFavorite(text, changed, "a"))
+        assertTrue(key != records.saveTranslationFavorite(text, changed, "b"))
+        val state = WordReviewState(step = 2, dueAt = 1200L)
+        records.saveFavoriteReview(key, state)
+        records.deleteTranslationFavorite(key)
+        assertTrue(!records.isTranslationFavorited(text, result, "a"))
+        assertEquals(key, records.saveTranslationFavorite(text, result, "a"))
+        assertEquals(state, com.jerreader.android.learning.WordReviewCodec.decode(db.learningDao().translationFavorite(key)?.reviewJson))
+        assertEquals(2, db.learningDao().allTranslationFavorites().size)
+        assertTrue(!records.isTranslationFavorited(text, changed))
+        val standalone = records.saveTranslationFavorite(text, result)
+        assertTrue(records.isTranslationFavorited(text, changed))
+        assertEquals(standalone, records.saveTranslationFavorite(text, changed))
+        assertEquals(3, db.learningDao().allTranslationFavorites().size)
+    }
+
     @Test fun placesCropsAndSentenceReviewsSurviveABackupAndARestore() = runBlocking {
         val source = side("source")
         val key = LearningRecordRepository.wordKey(word("食べる", null))
@@ -136,6 +251,77 @@ class LearningBackupRoundTripTest {
         assertEquals(MARK_KNOWN, WordReviewCodec.decode(target.database.learningDao().word(key)!!.reviewJson).mark)
     }
 
+    @Test fun restoreFailureRollsBackLearningBeforeExplicitRetry() = runBlocking<Unit> {
+        val source = side("from")
+        val target = side("to")
+        val translation = TranslationResult("例句", LanguageCode.JAPANESE, LanguageCode.CHINESE_SIMPLIFIED, "mock")
+        source.repository.saveTranslationFavorite("雨が降る。", translation, null)
+        val original = target.repository.saveTranslationFavorite("雪が降る。", translation, null)
+        val line = com.jerreader.android.data.ReadSentenceEntity("id", "rain", null, null, "book", "card",
+            "雨が降る。", "例句", "ja", "zh-Hans", "mock", null, null, null, null, 100, 100, 1, false, null)
+        source.database.learningAiDao().insertSentenceIgnoringExisting(line)
+        val archive = File(root, "rollback.jerbackup.zip").also { archives.add(it) }
+        archive.outputStream().use { source.service.writeArchiveTo(it, setOf(LibraryBackupScope.LEARNING), 5000) }
+        val hash = digest(archive.readBytes())
+        val sql = target.database.openHelper.writableDatabase
+        sql.execSQL("CREATE TRIGGER fail_restore BEFORE INSERT ON read_sentences BEGIN SELECT RAISE(ABORT, 'restore full'); END")
+        try {
+            val error = runCatching { target.service.restore(Uri.fromFile(archive)) }.exceptionOrNull()
+            assertTrue(generateSequence(error) { it.cause }.any { it.message.orEmpty().contains("restore full") })
+        } finally { sql.execSQL("DROP TRIGGER fail_restore") }
+        val db = target.database
+        assertEquals(original, db.learningDao().allTranslationFavorites().single().favoriteKey)
+        assertTrue(db.learningAiDao().allSentences().isEmpty())
+        target.service.restore(Uri.fromFile(archive))
+        assertEquals(2, db.learningDao().allTranslationFavorites().size)
+        assertEquals("雨が降る。", db.learningAiDao().allSentences().single().sourceText)
+        assertEquals(hash, digest(archive.readBytes()))
+    }
+
+    @Test fun reimportRetainsOneFavoriteNoteAndScheduleAcrossThreeRestores() = runBlocking<Unit> {
+        val target = side("target")
+        val bytes = "the same comic".toByteArray()
+        val fingerprint = digest(bytes)
+        val local = publicationStore.resolvePublication("local.cbz").apply { parentFile!!.mkdirs(); writeBytes(bytes); setReadOnly() }
+        val localBook = BookEntity(id = "local-id", title = "漫画", author = null, language = "ja", publicationFileName = "local.cbz",
+            coverFileName = null, fingerprint = fingerprint, fileSize = local.length(), publicationLastModified = local.lastModified(),
+            importedAtEpochMillis = 1, lastOpenedAtEpochMillis = null, locatorJson = null, preferencesJson = null, sourceFormat = "comic")
+        val db = target.database
+        val old = "removed-id"
+        db.bookDao().insertIgnoringExisting(listOf(localBook.copy(id = old)))
+        val records = LearningRecordRepository(db.learningDao(), database = db,
+            fsrs = com.jerreader.android.learning.FsrsReviewService(db.learningAiDao()))
+        val text = "今日は雨です。"
+        val translation = TranslationResult("今天下雨。", LanguageCode.JAPANESE, LanguageCode.CHINESE_SIMPLIFIED, "mock")
+        val key = records.saveTranslationFavorite(text, translation, old)
+        records.gradeFavorite(key, ReviewGrade.KNOWN, 1000L)
+        val note = PersonalCardNote(false, key, text, "漫画", "用户修改")
+        db.sessionDao().save(com.jerreader.android.data.LearningLink(note.key, note.json().toString()))
+        val line = com.jerreader.android.data.ReadSentenceEntity("line",
+            com.jerreader.shared.learning.ReadSentenceRules.key(old, null, text), old, "漫画", "book", "card",
+            text, "今天下雨。", "ja", "zh-Hans", "mock", null, null, null, null, 100, 100, 1, false, null)
+        db.learningAiDao().insertSentenceIgnoringExisting(line)
+        val archive = File(root, "orphan.jerbackup.zip").also { archives.add(it) }
+        archive.outputStream().use { target.service.writeArchiveTo(it, setOf(LibraryBackupScope.LEARNING), 5000) }
+        db.bookDao().deleteById(old)
+        db.bookDao().insertIgnoringExisting(listOf(localBook))
+        repeat(3) {
+            target.service.restore(Uri.fromFile(archive))
+            val kept = db.learningDao().allTranslationFavorites().single()
+            assertEquals(key, kept.favoriteKey)
+            assertEquals(localBook.id, kept.bookId)
+            assertEquals(localBook.id, db.learningAiDao().allSentences().single().bookId)
+            assertEquals(note, PersonalCardNote.read(db.sessionDao().cardNotes().single()))
+            assertEquals(1, com.jerreader.android.learning.WordReviewCodec.decode(kept.reviewJson).answers.size)
+            assertEquals(1, db.learningAiDao().allFsrsStates().size)
+        }
+        db.learningAiDao().deleteAllSentences()
+        val rebuilt = target.service.restore(Uri.fromFile(archive))
+        assertEquals(1, rebuilt.learningRows)
+        assertTrue(!rebuilt.isEmpty)
+        assertEquals(0, target.service.restore(Uri.fromFile(archive)).learningRows)
+    }
+
     @Test fun placesFollowTheirBookToTheIdItHasHereAndMergeWithWhatIsThere() = runBlocking {
         val target = side("target")
         val bytes = "the same comic".toByteArray()
@@ -149,10 +335,13 @@ class LearningBackupRoundTripTest {
         target.repository.recordLookup(word("食べる", "x"), "local-id", "漫画", favorite = true)
         target.repository.recordEncounter(key, EncounterInput("local-id", "漫画", "食べる？", null, pageIndex = 1, sourceKind = SOURCE_COMIC))
         target.repository.recordEncounter(key, EncounterInput("local-id", "漫画", "食べる？", null, pageIndex = 1, sourceKind = SOURCE_COMIC))
+        val original = target.database.learningDao().word(key)!!
+        target.database.learningDao().upsertWord(original.copy(lookupCount = 2, createdAtEpochMillis = 100, lastLookedUpAtEpochMillis = 150))
         val archivedKey = WordEncounterRules.key(key, "archived-id", 1, "食べる？")
         val cropName = "12345678-1234-1234-1234-123456789012.jpg"
         val learning = JSONObject()
             .put("words", JSONArray().put(JSONObject().put("lookupKey", key).put("surfaceForm", "食べる").put("language", "ja")
+                .put("lookupCount", 3).put("createdAtEpochMillis", 10).put("lastLookedUpAtEpochMillis", 50)
                 .put("definitionsText", "吃").put("providerIdentifier", "p").put("sourceBookId", "archived-id").put("isFavorite", true)))
             .put("encounters", JSONArray()
                 .put(encounterJson("e-merge", archivedKey, key, "archived-id", 1, "食べる？", 3, 10, 50, cropName))
@@ -169,7 +358,13 @@ class LearningBackupRoundTripTest {
             "learning/media/$cropName" to crop
         ))
 
-        target.service.restore(Uri.fromFile(archive))
+        repeat(3) {
+            target.service.restore(Uri.fromFile(archive))
+            assertEquals(5, target.repository.encounters(key).single { it.pageIndex == 1 }.seenCount)
+            assertEquals(3, target.database.sessionDao().receipt("encounter:e-merge")?.applied)
+            assertEquals(5, target.database.learningDao().word(key)!!.lookupCount)
+            assertEquals(3, target.database.sessionDao().receipt("lookup:$key:10")?.applied)
+        }
 
         val all = target.repository.encounters(key)
         assertEquals(2, all.size)

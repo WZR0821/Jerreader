@@ -1,5 +1,6 @@
 package com.jerreader.android.translation
 
+import androidx.room.withTransaction
 import com.jerreader.android.data.TranslationCacheDao
 import com.jerreader.android.data.TranslationCacheEntity
 import com.jerreader.shared.domain.LanguageCode
@@ -16,6 +17,7 @@ class TranslationCacheRepository(
     private val dao: TranslationCacheDao,
     /** 翻译缓存上限 (2.10.0): the most rows kept, 0 = no limit; read at each trim. */
     private val maxEntries: () -> Int = { 0 },
+    private val database: com.jerreader.android.data.JerreaderDatabase? = null,
     private val now: () -> Long = System::currentTimeMillis
 ) {
     private var writes = 0
@@ -42,7 +44,10 @@ class TranslationCacheRepository(
     }
 
     /** 清空翻译缓存 (the 讲解 rows too: they live in the same table). */
-    suspend fun clear(): Int = dao.clear()
+    suspend fun clear(): Int = database?.withTransaction {
+        database.sessionDao().clearCacheLinks()
+        dao.clear()
+    } ?: dao.clear()
 
     suspend fun find(request: TranslationRequest, serviceNamespace: String): TranslationResult? {
         val key = key(request, serviceNamespace)

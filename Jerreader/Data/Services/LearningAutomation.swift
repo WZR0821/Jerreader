@@ -57,26 +57,26 @@ final class LearningAutomation {
         let day = Self.dayString(now(), calendar: calendar)
         let before = calendar.startOfDay(for: now())
         let waiting = (try? context.fetchCount(FetchDescriptor<ReadSentenceRecord>(
-            predicate: #Predicate { $0.organizedAt == nil && $0.firstReadAt < before }
+            predicate: #Predicate { $0.organizedAt == nil && $0.origin != "page" && $0.providerIdentifier != "demo" && $0.firstReadAt < before }
         ))) ?? 0
         var queued: [LearningTaskRecord] = []
-        if LearningProactivityRules.shouldAutoOrganize(
+        if current.savesHistory, !current.queuePaused, LearningProactivityRules.shouldAutoOrganize(
             proactivity: current.proactivity, consented: current.sentencesConsent,
             lastAutoDay: defaults.string(forKey: Self.lastAutoDayKey), today: day, waitingSentences: waiting
         ) {
             let payload = JerreaderJSONValue.object(["beforeMs": .int(Int(before.timeIntervalSince1970 * 1000))]).serialized()
             if let task = queue.enqueue(
-                kind: .organize, dedupeKey: "organize|\(day)", payloadJson: payload, auto: true, requeueFinished: true
+                kind: .organize, dedupeKey: "organize|\(day)", payloadJson: payload, auto: true, requeueFinished: false
             ) { queued.append(task) }
             defaults.set(day, forKey: Self.lastAutoDayKey)
         }
         if current.autoQuiz, current.savesHistory, !current.queuePaused, LearningProactivityRules.shouldAutoPrepareQuiz(proactivity: current.proactivity, consented: current.sentencesConsent),
-           acceptedCount() >= QuizPrepareTaskHandler.minQuestions, openPreparedSetCount(since: before) == 0 {
+           openPreparedSetCount(since: .distantPast) == 0 {
             let payload = JerreaderJSONValue.object([
                 "count": .int(QuizPrepareTaskHandler.defaultCount), "prepared": .bool(true),
             ]).serialized()
             if let task = queue.enqueue(
-                kind: .quizPrepare, dedupeKey: "quiz_prepare|\(day)", payloadJson: payload, auto: true, requeueFinished: true
+                kind: .quizPrepare, dedupeKey: "quiz_prepare|\(day)", payloadJson: payload, auto: true, requeueFinished: false
             ) { queued.append(task) }
         }
         if !queued.isEmpty { onQueued() }
@@ -85,8 +85,11 @@ final class LearningAutomation {
 
     /// 整理 by tap (any mode): the sentences waiting, all the way to now; not held by 仅 Wi-Fi or the day's cap.
     @discardableResult
-    func organizeNow(bookID: UUID? = nil) -> LearningTaskRecord? {
-        var fields: [String: JerreaderJSONValue] = [:]
+    func organizeNow(bookID: UUID? = nil, before: Date = Date(), batches: Int = OrganizeTaskHandler.defaultMaxBatches, confirmed: [String]? = nil) -> LearningTaskRecord? {
+        var fields: [String: JerreaderJSONValue] = [
+            "beforeMs": .int(Int(before.timeIntervalSince1970 * 1000)), "maxBatches": .int(batches)
+        ]
+        if let confirmed { fields["confirmed"] = .array(confirmed.map(JerreaderJSONValue.string)) }
         if let bookID { fields["bookId"] = .string(bookID.uuidString) }
         let task = queue.enqueue(
             kind: .organize, dedupeKey: "organize|manual", payloadJson: JerreaderJSONValue.object(fields).serialized(),
@@ -98,8 +101,8 @@ final class LearningAutomation {
 
     /// 出题 by tap: a set of `count` questions from the accepted items.
     @discardableResult
-    func prepareQuizNow(count: Int = QuizPrepareTaskHandler.defaultCount, scope: QuizScope? = nil) -> LearningTaskRecord? {
-        let payload = QuizSetupOptions.payload(count: count, scope: scope ?? QuizScope())
+    func prepareQuizNow(count: Int = QuizPrepareTaskHandler.defaultCount, scope: QuizScope? = nil, digest: String? = nil) -> LearningTaskRecord? {
+        let payload = QuizSetupOptions.payload(count: count, scope: scope ?? QuizScope(), digest: digest)
         let task = queue.enqueue(
             kind: .quizPrepare, dedupeKey: "quiz_prepare|manual", payloadJson: payload, auto: false, requeueFinished: true
         )
@@ -119,7 +122,7 @@ final class LearningAutomation {
 
     private func openPreparedSetCount(since: Date) -> Int {
         (try? context.fetchCount(FetchDescriptor<QuizSetRecord>(
-            predicate: #Predicate { $0.prepared && ($0.status == "preparing" || $0.status == "ready") && $0.createdAt >= since }
+            predicate: #Predicate { ($0.status == "preparing" || $0.status == "ready" || $0.status == "doing") && $0.createdAt >= since }
         ))) ?? 0
     }
 }

@@ -45,17 +45,19 @@ struct LearningTodaySummary: Equatable, Sendable {
     var due = 0
     var new = 0
     var sessionCount = 0
+    var relearning = 0
 
     init() {}
 
     init(counts: LearningStore.TodayCounts, sessionCount: Int) {
         reviewed = counts.reviewedToday
+        relearning = counts.relearningToday
         due = counts.dueWords + counts.dueSentences
         new = counts.newWords + counts.newSentences
         self.sessionCount = sessionCount
     }
 
-    var total: Int { reviewed + due + new }
+    var total: Int { LearningSessionRules.total(reviewed, due, new, relearning) }
 
     var fraction: Double {
         total > 0 ? min(Double(reviewed) / Double(total), 1) : 0
@@ -154,7 +156,7 @@ enum LearningOverviewBuilder {
         let session = LearningStore.reviewSession(at: now, calendar: calendar, in: context)
         overview.summary = LearningTodaySummary(counts: counts, sessionCount: session.count)
 
-        let words = (try? context.fetch(FetchDescriptor<WordLookupRecord>())) ?? []
+        let words = ((try? context.fetch(FetchDescriptor<WordLookupRecord>())) ?? []).filter { !$0.lookupKey.hasPrefix("demo|") }
         let favorites = words.filter(\.isFavorite)
         let sentences = (try? context.fetch(FetchDescriptor<TranslationFavoriteRecord>())) ?? []
         overview.notebookWordCount = favorites.count
@@ -178,8 +180,8 @@ enum LearningOverviewBuilder {
         }
 
         // 最近收下
-        let answerTimes = states.values.compactMap { $0.answers.last?.at }
-            + sentences.compactMap { LearningStore.state(of: $0).answers.last?.at }
+        let answerTimes = states.values.compactMap { $0.history.last?.at }
+            + sentences.compactMap { LearningStore.state(of: $0).history.last?.at }
         let lastReviewAt = answerTimes.max()
         let candidates = favorites.map { word -> LearningRecentRules.Candidate in
             let state = states[word.id] ?? WordReviewState()
@@ -356,6 +358,7 @@ enum NotebookSentenceSource: String, CaseIterable, Identifiable {
 
 struct NotebookSentenceItem: Identifiable, Equatable {
     var id: UUID
+    var favoriteKey: String = ""
     var sourceText: String
     var translatedText: String
     var bookID: UUID?
@@ -475,7 +478,7 @@ enum NotebookDataBuilder {
             }
             if let legacy = word.sourceBookID, bookActivity[legacy] == nil { bookActivity[legacy] = word.lastLookedUpAt }
             data.words.append(NotebookWordItem(
-                id: word.id, lookupKey: word.lookupKey, surface: word.surfaceForm, reading: word.reading,
+                id: word.id, lookupKey: word.lookupKey, surface: word.surfaceForm, reading: word.surfaceReading,
                 definition: word.definitions.joined(separator: "；"),
                 status: VocabularyStatus.of(state),
                 isFavorite: word.isFavorite, isInHistory: word.isInHistory,
@@ -490,7 +493,7 @@ enum NotebookDataBuilder {
         let favorites = (try? context.fetch(FetchDescriptor<TranslationFavoriteRecord>())) ?? []
         data.sentences = favorites.map { favorite in
             NotebookSentenceItem(
-                id: favorite.id, sourceText: favorite.sourceText, translatedText: favorite.translatedText,
+                id: favorite.id, favoriteKey: favorite.favoriteKey, sourceText: favorite.sourceText, translatedText: favorite.translatedText,
                 bookID: favorite.bookID, bookTitle: favorite.bookTitle, sourceKind: favorite.sourceKind,
                 cropFileName: favorite.cropFileName, locatorJSON: favorite.locatorJSON,
                 pageIndex: favorite.pageIndex, regionJSON: favorite.regionJSON,

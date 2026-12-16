@@ -1,5 +1,8 @@
 package com.jerreader.android.learning
 
+import androidx.room.withTransaction
+import com.jerreader.android.data.LearningLink
+import com.jerreader.android.data.JerreaderDatabase
 import com.jerreader.android.data.LearningAIDao
 import com.jerreader.android.data.QuizAnswerEntity
 import com.jerreader.android.data.QuizQuestionEntity
@@ -17,7 +20,7 @@ import com.jerreader.shared.translation.AIFeature
 import java.util.UUID
 
 /** A set opened for doing: the questions still to answer come first in their order. */
-data class QuizSession(val set: QuizSetEntity, val questions: List<QuizQuestionEntity>, val answered: Set<String>)
+data class QuizSession(val set: QuizSetEntity, val questions: List<QuizQuestionEntity>, val answered: Set<String>, val feedback: QuizAnswerEntity? = null)
 
 /** 讲题 prompt (one question, plain text, short: the reader asked for it, so it costs a little). */
 object QuizExplainPrompt {
@@ -32,25 +35,24 @@ object QuizExplainPrompt {
         }
 }
 
-/**
- * 做题 (2.10.0 R3 界面批): opens a set, writes each answer (`quiz_answers`) and enters it into the review: 答对＝认识，
- * 答错＝不认识，看了提示＝模糊. A word goes through [LearningRecordRepository.gradeWord] (FSRS and the old record), a grammar
- * point through an FSRS state of its own (itemKind `grammar`, itemKey = the learning item key). 题有问题 marks the
- * question `removed`, so the same stem is not made again (the hash is kept).
- */
+/** 练习只写答卷，正式评级才改排期。旧题撤销仍可按原事件回放。 */
 class QuizRepository(
     private val dao: LearningAIDao,
     private val records: LearningRecordRepository,
     private val actions: LearningItemActions,
     private val scheduler: FsrsScheduler = FsrsScheduler(),
+    private val database: JerreaderDatabase? = null,
     private val clock: () -> Long = System::currentTimeMillis
 ) {
     suspend fun open(setId: String): QuizSession? {
         val set = dao.quizSet(setId) ?: return null
         val questions = dao.quizQuestionsOfSet(setId).filter { it.status != "removed" }
-        val answered = dao.quizAnswersOfSet(setId).map { it.questionId }.toSet()
+        val rows = dao.quizAnswersOfSet(setId)
+        val answered = rows.map { it.questionId }.toSet()
+        val marker = database?.sessionDao()?.value("feedback:$setId")
+        val feedback = rows.firstOrNull { it.id == marker && set.status != "done" && questions.any { q -> q.id == it.questionId } }
         if (set.status == "ready") dao.updateQuizSetStatus(setId, "doing", null)
-        return QuizSession(set, questions, answered)
+        return QuizSession(set, questions, answered, feedback)
     }
 
     suspend fun answer(
@@ -58,7 +60,8 @@ class QuizRepository(
         correct: Boolean,
         usedHint: Boolean,
         chosen: String,
-        elapsedMs: Int?
+        elapsedMs: Int?,
+        waitForFeedback: Boolean = false
     ): QuizAnswerEntity {
         val now = clock()
         val grade = QuizResultRules.grade(correct, usedHint)
@@ -67,7 +70,27 @@ class QuizRepository(
             correct = correct, usedHint = usedHint, grade = grade, chosenJson = org.json.JSONObject.quote(chosen), elapsedMs = elapsedMs,
             explanationText = null, explanationNote = null
         )
-        return dao.submitQuiz(row) { enterIntoReview(question.itemKey, grade, now, row.id) }
+        val db = database ?: return dao.submitQuiz(row)
+        return db.withTransaction {
+            val saved = dao.submitQuiz(row)
+            if (row.id == saved.id && waitForFeedback) db.sessionDao().keepFeedbackOpen(row.setId)
+            if (row.id == saved.id && dao.quizSet(row.setId)?.status != "done") {
+                db.sessionDao().save(LearningLink("feedback:" + row.setId, saved.id))
+            } else if (row.id == saved.id) acknowledge(row.setId)
+            saved
+        }
+    }
+
+    suspend fun acknowledge(setId: String) {
+        val db = database ?: return
+        db.withTransaction {
+            db.sessionDao().remove("feedback:$setId")
+            val valid = dao.quizQuestionsOfSet(setId).filter { it.status != "removed" }
+            val answered = dao.quizAnswersOfSet(setId).map { it.questionId }.toSet()
+            if (valid.all { it.id in answered } && dao.quizSet(setId)?.status == "doing") {
+                dao.updateQuizSetStatus(setId, "done", clock())
+            }
+        }
     }
 
     private suspend fun enterIntoReview(itemKey: String?, grade: String, now: Long, answerId: String) {
@@ -94,9 +117,14 @@ class QuizRepository(
 
     /** 题有问题: gone from the set now, and its stem is not made again. */
     suspend fun remove(question: QuizQuestionEntity) = dao.reportQuiz(question.setId, question.id, clock()) {
-        val item = question.itemKey?.let { dao.itemByKey(it) } ?: return@reportQuiz
         val removed = dao.quizAnswersOfSet(question.setId).filter { it.questionId == question.id }
         if (removed.isEmpty()) return@reportQuiz
+        database?.sessionDao()?.let { session ->
+            val key = "feedback:" + question.setId
+            val current = session.value(key)
+            if (removed.any { it.id == current }) session.remove(key)
+        }
+        val item = question.itemKey?.let { dao.itemByKey(it) } ?: return@reportQuiz
         if (item.kind == "word") {
             val key = item.lookupKey ?: return@reportQuiz
             val old = WordReviewCodec.decode(records.lookupRecord(key)?.reviewJson)
@@ -109,7 +137,7 @@ class QuizRepository(
                 replay = service.grade(FsrsRows.WORD, key, replay, ReviewGrade.valueOf(checkNotNull(event.reviewGrade)), event.at, event.bookId)
                 replay = replay.copy(answers = replay.answers.dropLast(1) + event)
             }
-            records.saveReview(key, replay.copy(paused = old.paused, mark = old.mark))
+            records.saveReview(key, replay.copy(paused = old.paused, mark = old.mark, priorAnswers = old.priorAnswers))
         } else {
             val stateKey = FsrsRows.key(GRAMMAR_KIND, item.itemKey)
             val valid = dao.allQuizQuestions().filter { it.status != "removed" && it.itemKey == item.itemKey }.map { it.id }.toSet()
@@ -149,8 +177,7 @@ class QuizRepository(
 
     /** 存成笔记: the hook line (or the whole text) is kept as the answer's note. */
     suspend fun saveNote(answerId: String, text: String) {
-        val hook = text.lineSequence().lastOrNull { it.startsWith("记：") } ?: text
-        check(dao.updateAnswerExplanation(answerId, text, hook) == 1)
+        check(dao.updateAnswerExplanation(answerId, text, text) == 1)
     }
 
     companion object {

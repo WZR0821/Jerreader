@@ -33,7 +33,27 @@ class WordSenseFollowerTest {
     private fun follower(
         ai: RecordingAI, proactivity: LearningProactivity = LearningProactivity.Normal, cap: Long? = 200_000L,
         configured: Boolean = true, used: Long = 0L
-    ) = WordSenseFollower(ai, { proactivity }, { cap }, { configured }, { used })
+    ) = WordSenseFollower(ai, { proactivity }, { cap }, { configured }, { used }, { 0L })
+
+    @Test fun consentCannotReviveARequestFromBeforeRevocation() = runBlocking {
+        val ai = RecordingAI()
+        var revision: Long? = null
+        val follower = WordSenseFollower(ai, { LearningProactivity.Normal }, { 1000L }, { true }, { 0L }, { revision })
+        assertNull(follower.follow("散歩", sentence))
+        revision = 1L
+        val expected = requireNotNull(follower.permission())
+        revision = null
+        assertNull(follower.follow("散歩", sentence, expected))
+        revision = 3L
+        assertNull(follower.follow("散歩", sentence, expected))
+        assertEquals(0, ai.sent.size)
+        assertEquals("散步", follower.follow("散歩", sentence))
+        assertEquals(1, ai.sent.size)
+        val revokeDuringUsageCheck = WordSenseFollower(ai, { LearningProactivity.Normal }, { 1000L }, { true },
+            { revision = null; 0L }, { revision })
+        assertNull(revokeDuringUsageCheck.follow("散歩", sentence))
+        assertEquals(1, ai.sent.size)
+    }
 
     @Test fun oneRequestWithFeatureExplainAnAutomaticTriggerAndTheLearningModel() = runBlocking {
         val ai = RecordingAI("「散步」\n（多余的一行）")

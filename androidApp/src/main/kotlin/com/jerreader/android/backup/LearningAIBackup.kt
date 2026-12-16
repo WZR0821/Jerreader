@@ -1,5 +1,10 @@
 package com.jerreader.android.backup
 
+import com.jerreader.android.data.JerreaderDatabase
+import com.jerreader.android.data.LearningLink
+import com.jerreader.android.data.PersonalCardNote
+import com.jerreader.android.learning.LearningRecordRepository
+import com.jerreader.android.learning.WordReviewCodec
 import com.jerreader.android.data.FsrsStateEntity
 import com.jerreader.android.data.GrammarLevelCacheEntity
 import com.jerreader.android.data.LearningAIDao
@@ -38,23 +43,120 @@ object LearningAIBackup {
     /** What a restore put in, for the result. */
     data class Restored(val sentences: Int = 0, val items: Int = 0, val others: Int = 0)
 
-    /** Adds the eight arrays to the learning payload [target]. */
-    suspend fun putInto(target: JSONObject, dao: LearningAIDao): JSONObject = target
-        .put(READ_SENTENCES, JSONArray(dao.allSentences().map(::sentenceJson)))
-        .put(LEARNING_ITEMS, JSONArray(dao.allItems().map(::itemJson)))
-        .put(LEARNING_ITEM_SOURCES, JSONArray(dao.allItemSources().map(::sourceJson)))
-        .put(GRAMMAR_LEVELS, JSONArray(dao.allGrammarLevels().map(::grammarLevelJson)))
-        .put(QUIZ_SETS, JSONArray(dao.allQuizSets().map(::quizSetJson)))
-        .put(QUIZ_QUESTIONS, JSONArray(dao.allQuizQuestions().map(::questionJson)))
-        .put(QUIZ_ANSWERS, JSONArray(dao.allQuizAnswers().map(::answerJson)))
-        .put(FSRS_STATES, JSONArray(dao.allFsrsStates().map(::fsrsJson)))
+    /**
+     * Called inside the archive transaction. Keep stable favorite identities (and thereby notes,
+     * answer references and FSRS keys). Encounter and sentence keys, by contrast, include a book id.
+     */
+    suspend fun reconnectBooks(db: JerreaderDatabase, moved: Map<String, String>) {
+        val dao = db.learningDao()
+        val ai = db.learningAiDao()
+        val links = db.sessionDao()
+        fun map(id: String?) = moved[id] ?: id
+        fun review(raw: String?) = WordReviewCodec.restored(null, raw, ::map).first
+        for (word in dao.allWords()) {
+            val next = word.copy(sourceBookId = map(word.sourceBookId), reviewJson = review(word.reviewJson))
+            if (next != word) dao.upsertWord(next)
+        }
+        for (favorite in dao.allTranslationFavorites()) {
+            val next = favorite.copy(bookId = map(favorite.bookId), reviewJson = review(favorite.reviewJson))
+            if (next != favorite) dao.upsertTranslationFavorite(next)
+        }
+        for ((old, target) in moved) {
+            links.moveGrammarBook(old, target)
+            for (place in dao.encountersOfBook(old)) {
+                val key = com.jerreader.shared.learning.WordEncounterRules.key(place.lookupKey, target, place.pageIndex, place.sentence)
+                if (dao.encounterByKey(key) == null) dao.upsertEncounter(place.copy(bookId = target, encounterKey = key))
+            }
+        }
+        for (line in ai.allSentences()) {
+            val target = moved[line.bookId] ?: continue
+            val old = line.sentenceKey
+            val key = if (old == ReadSentenceRules.key(line.bookId, line.pageIndex, line.sourceText))
+                ReadSentenceRules.key(target, line.pageIndex, line.sourceText)
+            else com.jerreader.android.learning.locatedSentenceKey(target, line.pageIndex, line.sourceText,
+                line.sourceLanguage, line.targetLanguage, line.locatorJson, line.regionJson)
+            if (ai.sentenceByKey(key) != null) continue
+            ai.updateSentences(listOf(line.copy(bookId = target, sentenceKey = key)))
+            links.moveItemSentence(old, key)
+            links.moveQuizSentence(old, key)
+            links.moveDirectSentence(old, key)
+            links.moveLinkedSentence(old, key)
+            links.value("legacy:$old")?.let {
+                links.save(LearningLink("legacy:$key", it))
+                links.remove("legacy:$old")
+            }
+        }
+        for (link in links.scheduleLinks()) {
+            if (link.key.startsWith("pausedWord:") || link.key.startsWith("paused:")) {
+                val value = review(link.value)
+                if (value != null && value != link.value) links.save(link.copy(value = value))
+            } else if (link.key.startsWith("resume:")) {
+                val id = link.key.removePrefix("resume:").substringBefore(':')
+                val target = moved[id] ?: continue
+                val key = "resume:$target:" + link.key.substringAfterLast(':')
+                if (links.reserve(link.copy(key = key)) >= 0) links.remove(link.key)
+            }
+        }
+    }
+
+    suspend fun putInto(target: JSONObject, dao: LearningAIDao, database: JerreaderDatabase? = null): JSONObject {
+        val sets = dao.allQuizSets()
+        val demo = sets.filter { it.scopeJson == com.jerreader.android.learning.DemoLearningSeed.DEMO_SCOPE_JSON }
+            .mapTo(hashSetOf()) { it.id }
+        val sentences = dao.allSentences()
+        val excluded = sentences.filter { it.providerIdentifier == "demo" && it.bookId == null }
+            .mapTo(hashSetOf()) { it.sentenceKey }
+        if (database != null) {
+            val notes = database.sessionDao().cardNotes().mapNotNull { PersonalCardNote.read(it)?.json() }
+            if (notes.isNotEmpty()) target.put("cardNotes", JSONArray(notes))
+            val links = database.sessionDao().scheduleLinks().associate { it.key to it.value }
+            val included = sentences.mapTo(hashSetOf()) { it.sentenceKey } - excluded
+            val rows = JSONArray()
+            val liveWords = if (links.keys.any { it.startsWith("pausedWord:") })
+                database.learningDao().allWords().mapTo(hashSetOf()) { it.lookupKey } else emptySet()
+            for ((key, card) in links) {
+                if (key.startsWith("pausedWord:")) {
+                    val word = key.removePrefix("pausedWord:")
+                    if (word.isNotEmpty() && !word.startsWith("demo|") && word !in liveWords) {
+                        rows.put(JSONObject().put("card", word).put("word", true).put("pausedReview", card))
+                    }
+                    continue
+                }
+                if (key.startsWith("legacy:") && key.removePrefix("legacy:") in included) {
+                    rows.put(JSONObject().put("card", card).put("independentSource", key.removePrefix("legacy:")))
+                } else if (key.startsWith("resume:")) {
+                    val paused = links["paused:$card"] ?: continue
+                    val alias = key.removePrefix("resume:")
+                    rows.put(JSONObject().put("card", card).put("pausedReview", paused)
+                        .put("bookId", alias.substringBeforeLast(":"))
+                        .put("fingerprint", alias.substringAfterLast(":"))
+                        .putOpt0("returning", links["returning:$card"]))
+                }
+            }
+            if (rows.length() > 0) target.put("scheduleLinks", rows)
+        }
+        return target
+            .put(READ_SENTENCES, JSONArray(sentences.filterNot { it.sentenceKey in excluded }.map(::sentenceJson)))
+            .put(LEARNING_ITEMS, JSONArray(dao.allItems().filterNot { it.itemKey.startsWith("demo|") }.map(::itemJson)))
+            .put(LEARNING_ITEM_SOURCES, JSONArray(dao.allItemSources().filterNot {
+                it.sentenceKey in excluded || it.itemKey.startsWith("demo|")
+            }.map(::sourceJson)))
+            .put(GRAMMAR_LEVELS, JSONArray(dao.allGrammarLevels().map(::grammarLevelJson)))
+            .put(QUIZ_SETS, JSONArray(sets.filterNot { it.id in demo }.map(::quizSetJson)))
+            .put(QUIZ_QUESTIONS, JSONArray(dao.allQuizQuestions().filterNot { it.setId in demo }.map(::questionJson)))
+            .put(QUIZ_ANSWERS, JSONArray(dao.allQuizAnswers().filterNot { it.setId in demo }.map(::answerJson)))
+            .put(FSRS_STATES, JSONArray(dao.allFsrsStates().filterNot { it.itemKey.startsWith("demo|") }.map(::fsrsJson)))
+    }
 
     /**
      * Merges the arrays of [payload] into the tables. [mapBook] is the id a book of the archive has here (a copy
      * of the same file keeps its own id); a sentence's key is worked out again for it, and the rows that name the
      * old key (item sources, questions) follow. A row that cannot be read is skipped.
      */
-    suspend fun restore(payload: JSONObject, dao: LearningAIDao, mapBook: (String?) -> String?): Restored {
+    suspend fun restore(payload: JSONObject, dao: LearningAIDao, favorites: Map<String, String> = emptyMap(),
+                        preferredStates: Set<String> = emptySet(), protectedStates: Set<String> = emptySet(),
+                        database: JerreaderDatabase? = null,
+                        mapBook: (String?) -> String?): Restored {
         // Sentences first: their keys may change with the book id.
         val keyMap = HashMap<String, String>()
         var sentences = 0
@@ -96,23 +198,92 @@ object LearningAIBackup {
             payload.objects(GRAMMAR_LEVELS).mapNotNull { runCatching { grammarLevel(it) }.getOrNull() }
         ).count { it >= 0L }
         others += dao.insertQuizSetsIgnoringExisting(
-            payload.objects(QUIZ_SETS).mapNotNull { runCatching { quizSet(it) }.getOrNull() }
+            payload.objects(QUIZ_SETS).mapNotNull { runCatching { quizSet(it) }.getOrNull() }.map { set ->
+                val fields = runCatching { JSONObject(set.scopeJson) }.getOrNull()
+                if (fields == null || fields.isNull("bookId")) set
+                else set.copy(scopeJson = fields.put("bookId", mapBook(fields.getString("bookId")) ?: "").toString())
+            }
         ).count { it >= 0L }
         others += dao.insertQuizQuestionsIgnoringExisting(
             payload.objects(QUIZ_QUESTIONS).mapNotNull { runCatching { question(it) }.getOrNull() }
-                .map { q -> q.copy(sentenceKey = q.sentenceKey?.let(::mappedSentence)) }
+                .map { q ->
+                    fun replace(key: String, prefix: String): String? = if (key.startsWith(prefix))
+                        favorites[key.removePrefix(prefix)]?.let { prefix + it } else null
+                    q.copy(itemKey = q.itemKey?.let { replace(it, "sentence|") ?: it },
+                        sentenceKey = q.sentenceKey?.let { replace(it, "favorite:") ?: mappedSentence(it) })
+                }
         ).count { it >= 0L }
         others += dao.insertQuizAnswersIgnoringExisting(
             payload.objects(QUIZ_ANSWERS).mapNotNull { runCatching { answer(it) }.getOrNull() }
         ).count { it >= 0L }
-        others += dao.insertFsrsStatesIgnoringExisting(
-            payload.objects(FSRS_STATES).mapNotNull { runCatching { fsrs(it) }.getOrNull() }.map { row ->
-                if (row.itemKind != "direct") row else {
-                    val key = mappedSentence(row.itemKey)
-                    row.copy(stateKey = "direct|$key", itemKey = key)
-                }
+        val cardKeys = favorites.toMutableMap()
+        val keep = protectedStates.toMutableSet()
+        val replace = preferredStates.toMutableSet()
+        if (database != null && payload.has("scheduleLinks")) {
+            val links = database.sessionDao()
+            val active = database.learningDao().allTranslationFavorites()
+            val live = active.mapTo(hashSetOf()) { it.favoriteKey }
+            val byOrigin = active.associate {
+                LearningRecordRepository.resumeKey(it.sourceText, it.sourceLanguage, it.bookId, it.pageIndex) to it.favoriteKey
             }
-        ).count { it >= 0L }
+            val rows = payload.objects("scheduleLinks")
+            for (link in rows) {
+                val card = link.str("card")?.takeUnless { it.startsWith("demo|") } ?: continue
+                if (link.optBoolean("word")) {
+                    val incoming = link.str("pausedReview") ?: continue
+                    if (card.isEmpty()) continue
+                    val key = "pausedWord:$card"
+                    val word = database.learningDao().word(card)
+                    val local = word?.reviewJson ?: links.value(key)
+                    val (merged, newer) = WordReviewCodec.restored(local, incoming, mapBook)
+                    if (merged == null) continue
+                    if (newer) replace.add("word|$card") else keep.add("word|$card")
+                    if (word != null) database.learningDao().updateWordReview(card, merged)
+                    else links.save(LearningLink(key, merged))
+                    continue
+                }
+                val digest = link.str("fingerprint")?.takeIf { it.matches(Regex("[0-9a-f]{64}")) } ?: continue
+                val review = link.str("pausedReview") ?: continue
+                val old = link.str("bookId")?.ifEmpty { null }
+                val alias = "resume:" + mapBook(old).orEmpty() + ":" + digest
+                val key = byOrigin[alias] ?: links.value(alias) ?: card
+                cardKeys[card] = key
+                if (key in live || links.value("paused:$key") != null) {
+                    keep.add("sentence|$key")
+                    continue
+                }
+                val restored = WordReviewCodec.restored(null, review, mapBook).first ?: continue
+                links.save(LearningLink(alias, key))
+                links.save(LearningLink("paused:$key", restored))
+                link.str("returning")?.let { keyMap[it] }?.let { links.save(LearningLink("returning:$key", it)) }
+            }
+            for (link in rows) {
+                if (link.optBoolean("word")) continue
+                val source = link.str("independentSource")?.let { keyMap[it] } ?: continue
+                val card = cardKeys[link.str("card") ?: continue] ?: continue
+                links.reserve(LearningLink("legacy:$source", card))
+            }
+        }
+        if (database != null) {
+            for (value in payload.objects("cardNotes")) {
+                val note = PersonalCardNote.decode(value) ?: continue
+                val mapped = if (note.word) note else note.copy(card = cardKeys[note.card] ?: note.card)
+                if (mapped.card.isBlank() || mapped.card.startsWith("demo|")) continue
+                // Never overwrite a local edit or explicit removal.
+                if (database.sessionDao().reserve(LearningLink(mapped.key, mapped.json().toString())) >= 0L) others++
+            }
+        }
+        val schedules = payload.objects(FSRS_STATES).mapNotNull { runCatching { fsrs(it) }.getOrNull() }.map { row ->
+                if (row.itemKind == "sentence") {
+                    val key = cardKeys[row.itemKey] ?: row.itemKey
+                    row.copy(stateKey = "sentence|$key", itemKey = key)
+                } else if (row.itemKind != "direct" && row.itemKind != "archivedDirect") row else {
+                    val key = mappedSentence(row.itemKey)
+                    row.copy(stateKey = row.itemKind + "|" + key, itemKey = key)
+                }
+            }.filterNot { it.stateKey in keep }
+        others += dao.insertFsrsStatesIgnoringExisting(schedules).count { it >= 0L }
+        schedules.filter { it.stateKey in replace }.forEach { dao.upsertFsrsState(it) }
         return Restored(sentences, items, others)
     }
 

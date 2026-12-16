@@ -13,7 +13,6 @@ import com.jerreader.android.library.ImmutablePublicationStore
 import com.jerreader.android.library.LibraryBookService
 import com.jerreader.android.library.LibraryImportService
 import com.jerreader.android.lexical.DefaultLexicalLookupService
-import com.jerreader.android.lexical.ResilientLexicalLookupService
 import com.jerreader.android.learning.LearningRecordRepository
 import com.jerreader.android.reader.ReaderRecordRepository
 import com.jerreader.android.reader.ReadiumEnvironment
@@ -104,7 +103,7 @@ class AppGraph(application: Application, val database: JerreaderDatabase = Jerre
     /** 2.7.0 comic crops of encounters and saved translations, `filesDir/learning_media`. */
     val learningMedia = com.jerreader.android.learning.LearningMediaStore(java.io.File(application.filesDir, "learning_media"))
     val learningRecords = LearningRecordRepository(
-        database.learningDao(), media = learningMedia,
+        database.learningDao(), media = learningMedia, database = database,
         fsrs = com.jerreader.android.learning.FsrsReviewService(database.learningAiDao())
     )
     val readerRecords = ReaderRecordRepository(database.readerRecordDao())
@@ -121,7 +120,7 @@ class AppGraph(application: Application, val database: JerreaderDatabase = Jerre
     val configuredTranslationService = ConfiguredTranslationService(translationSettings, localTranslationService)
     /** 翻译缓存上限 (2.10.0): the rows kept; the oldest by last use go first. */
     val translationCacheLimit = com.jerreader.android.translation.TranslationCacheLimitStore(application)
-    val translationCache = TranslationCacheRepository(database.translationCacheDao(), maxEntries = { translationCacheLimit.maxEntries })
+    val translationCache = TranslationCacheRepository(database.translationCacheDao(), maxEntries = { translationCacheLimit.maxEntries }, database = database)
     /** 读过的句子 (2.10.0): every translation a reader is shown is recorded here, in the background. */
     val learningAISettings = com.jerreader.android.learning.LearningAISettingsStore(application)
     internal val preparedOrders = com.jerreader.android.learning.PreparedSentenceOrders(application, learningAISettings)
@@ -143,10 +142,8 @@ class AppGraph(application: Application, val database: JerreaderDatabase = Jerre
     var translationService: TranslationService = cachedTranslationService
     /** 整页翻译's service (2.5.0); tests put `MockPageTranslationService` here. */
     var pageTranslationService: com.jerreader.shared.translation.PageTranslationService = configuredTranslationService
-    val lexicalLookupService = ResilientLexicalLookupService(
-        DefaultLexicalLookupService(offline = offlineDictionary),
-        translationService as com.jerreader.shared.translation.ContextExplanationService
-    )
+    /** Explicit online dictionary action. A miss must not trigger a paid AI explanation. */
+    val lexicalLookupService = DefaultLexicalLookupService(offline = offlineDictionary)
     /** The word window's dictionary (2.10.0): offline only, never the network or the AI fallback. */
     val localLexicalLookupService = com.jerreader.android.lexical.LocalLexicalLookupService(offlineDictionary)
     val speechService = AndroidSpeechService(application)
@@ -165,11 +162,13 @@ class AppGraph(application: Application, val database: JerreaderDatabase = Jerre
         learningAISettings = learningAISettings,
         screenshotComics = screenshotComicRecords
     )
+    private val migration = kotlinx.coroutines.flow.MutableStateFlow<Boolean?>(null)
+    val learningReady: kotlinx.coroutines.flow.StateFlow<Boolean?> = migration
     val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     /** The day's tokens, for the 每日用量上限 (2.10.0). */
     private val dailyUsage = com.jerreader.android.translation.AIDailyUsageSource { aiUsage.tokensOn() }
     /** 通用结构化调用口 (2.10.0): the learning functions send through it; the features come in batch 2. */
-    val structuredAI = com.jerreader.android.translation.StructuredAIService(translationSettings, learningAISettings, dailyUsage)
+    val structuredAI = com.jerreader.android.translation.StructuredAIService(translationSettings, learningAISettings, dailyUsage, session = database.sessionDao())
     /** The port 点词对照 asks through; tests put a mock here (2.10.0). */
     var alignmentAI: com.jerreader.android.translation.StructuredAIPort = structuredAI
     /**
@@ -181,7 +180,8 @@ class AppGraph(application: Application, val database: JerreaderDatabase = Jerre
         proactivity = { learningAISettings.current().proactivity },
         dailyLimit = { learningAISettings.current().dailyLimitOrNull },
         aiConfigured = { translationSettings.isAIFeatureConfigured() },
-        tokensToday = { aiUsage.tokensOn() }
+        tokensToday = { aiUsage.tokensOn() },
+        permission = learningAISettings::sensePermission
     )
     /** 后台任务队列 (2.10.0): 整理 and 备题 wait here; their handlers are registered by the features (batch 2). */
     val learningTasks = com.jerreader.android.learning.LearningTaskQueue(
@@ -218,7 +218,7 @@ class AppGraph(application: Application, val database: JerreaderDatabase = Jerre
     )
     /** 读过的句子的补入、上限和清理 (2.10.0). */
     val readSentenceMaintenance = com.jerreader.android.learning.ReadSentenceMaintenance(
-        database.learningAiDao(), database.translationCacheDao(), database.learningDao()
+        database.learningAiDao(), database.translationCacheDao(), database.learningDao(), links = database.sessionDao()
     )
     /** 每日复习提醒 (2.10.0): the notification, the alarm, the permission question and the test notification. */
     val reviewReminder = com.jerreader.android.learning.ReviewReminderScheduler(application)
@@ -228,12 +228,13 @@ class AppGraph(application: Application, val database: JerreaderDatabase = Jerre
             learningTasks,
             organize = com.jerreader.android.learning.OrganizeTaskHandler(
                 database.learningAiDao(), structuredAI, learningAISettings, learningLexicon,
-                needsGrading = { trigger -> learningAutomation.gradeWaiting(trigger) }
+                needsGrading = { trigger -> learningAutomation.gradeWaiting(trigger) },
+                bookExists = { id -> repository.book(id) != null }
             ),
             grading = com.jerreader.android.learning.GradingTaskHandler(database.learningAiDao(), structuredAI),
             quiz = com.jerreader.android.learning.QuizPrepareTaskHandler(
-                database.learningAiDao(), structuredAI,
-                favoriteLookupKeys = { database.learningDao().allWords().filter { it.isFavorite }.map { it.lookupKey }.toSet() }
+                database.learningAiDao(), structuredAI, database = database,
+                sourceRows = com.jerreader.android.learning.QuizSources(database)::seeds
             )
         )
         AIUsageRecording.sink = aiUsage
@@ -243,12 +244,20 @@ class AppGraph(application: Application, val database: JerreaderDatabase = Jerre
         applicationScope.launch { runCatching { aiUsage.pruneOldEvents() } }
         // 2.10.0 R3: build the tap-word tables a little after launch (the first translation window starts it earlier).
         applicationScope.launch { kotlinx.coroutines.delay(3000); tapWords.ensureStarted() }
-        // 2.10.0: a task a killed process left running goes back to the queue.
-        applicationScope.launch { runCatching { learningTasks.recoverInterrupted() } }
-        // 2.10.0: once, in the background and safe to run again: old review records become FSRS states, old cached
-        // translations become read sentences; then the caps (5000 sentences a book, the translation cache's limit).
+        // Only release the learning UI and automatic backup after the upgrade transaction commits.
         applicationScope.launch {
-            runCatching { com.jerreader.android.learning.LegacyReviewMigration(database.learningDao(), database.learningAiDao()).run() }
+            try {
+                com.jerreader.android.learning.upgradeLearning(database)
+                learningTasks.recoverInterrupted()
+                com.jerreader.android.learning.LegacyReviewMigration(database.learningDao(), database.learningAiDao()).run()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                migration.value = false
+                android.util.Log.e("Jerreader", "Learning data unavailable at startup")
+                return@launch
+            }
+            migration.value = true
             val flags = application.getSharedPreferences("jerreader_learning", android.content.Context.MODE_PRIVATE)
             if (learningAISettings.current().savesHistory && !flags.getBoolean(SENTENCE_BACKFILL_FLAG, false)) {
                 runCatching { readSentenceMaintenance.backfillFromTranslationCache() }.onSuccess {

@@ -327,7 +327,7 @@ struct QuizDraft: Equatable, Sendable {
 
 enum QuizPrompt {
     static let maxOutputTokens = 1800
-    static let system = #"为每行出题，只输出JSON：{"x":[{"i":行号,...}]}。类型w/g/c/k：给3个看似合理但错误的干扰项"d":[..]，与正确答案同类、同长度；干扰项不得与正确答案相同或同义，也不得互相重复。类型o：把原句切成3到6小段"p":[..]，连起来必须等于原句。类型s：给该词在两句中各自的意思"m":[甲,乙]，两者不同。"#
+    static let system = #"为每行出题，只输出JSON：{"x":[{"i":行号,...}]}。类型w/g/c/k：给3个看似合理但错误的干扰项"d":[..]，与正确答案同类、同长度；干扰项不得与正确答案相同或同义，也不得互相重复。整句须用与正确译文相同的语言写完整译句，改动具体含义，禁止复制原文、追加编号或只改语气标点。类型o：把原句切成3到6小段"p":[..]，连起来必须等于原句。类型s：给该词在两句中各自的意思"m":[甲,乙]，两者不同。"#
 
     private static func letter(_ type: String) -> String {
         switch type {
@@ -400,7 +400,7 @@ struct QuizValidator: JerreaderStructuredValidator, Sendable {
     private func draft(_ m: QuizMaterial, _ o: [String: JerreaderJSONValue]) -> QuizDraft? {
         switch m.type {
         case QuizTypes.wordMeaning, QuizTypes.grammarChoice:
-            let prompt = m.type == QuizTypes.wordMeaning ? "「\(m.fragment)」在这句里是什么意思？" : "这句里的「\(m.fragment)」表示什么？"
+            let prompt = m.fragment == m.sentence ? "请选择正确的意思" : m.type == QuizTypes.wordMeaning ? "「\(m.fragment)」在这句里是什么意思？" : "这句里的「\(m.fragment)」表示什么？"
             return choice(m, correct: m.meaning, distractors: strings(o, "d"), prompt: prompt, shown: m.sentence, blank: nil)
         case QuizTypes.kanjiReading:
             return choice(m, correct: m.reading ?? "", distractors: strings(o, "d"), prompt: "「\(m.fragment)」在这句里怎么读？", shown: m.sentence, blank: nil)
@@ -422,6 +422,24 @@ struct QuizValidator: JerreaderStructuredValidator, Sendable {
         guard !LearningText.isBlank(correct), let distractors, distractors.count == 3 else { return nil }
         if distractors.contains(where: { LearningText.isBlank($0) || LearningText.length($0) > 80 })
             || Set(distractors).count != 3 || distractors.contains(correct) { return nil }
+        // Reject superficial differences only for full translations, never for a reading or a cloze.
+        if m.type == QuizTypes.wordMeaning, m.fragment == m.sentence {
+            let keys = (distractors + [correct]).map { value in
+                var text = value.filter { !$0.isWhitespace }
+                while let last = text.last, "。！？.!?…".contains(last) { text.removeLast() }
+                if let last = text.last, "呀啦啊".contains(last) { text.removeLast() }
+                return text
+            }
+            guard Set(keys).count == 4, let answer = keys.last, !answer.isEmpty else { return nil }
+            // Reject numbered copies and isolated words pretending to be sentence translations.
+            let choices = keys.dropLast()
+            let numbers = "0123456789０１２３４５６７８９一二三四五六七八九十"
+            let stems = choices.map { String($0.reversed().drop(while: { numbers.contains($0) }).reversed()) }
+            if Set(stems).count == 1 { return nil }
+            if answer.count >= 9 && choices.contains(where: { $0.count * 3 < answer.count }) { return nil }
+            func hasKana(_ value: String) -> Bool { value.unicodeScalars.contains { (0x3041...0x30FF).contains($0.value) } }
+            if !hasKana(answer) && choices.allSatisfy(hasKana) { return nil }
+        }
         let options = random.shuffled(distractors + [correct])
         var fields: [String: JerreaderJSONValue] = [
             "type": .string(m.type), "prompt": .string(prompt), "sentence": .string(shown),
@@ -503,9 +521,9 @@ enum QuizPlanner {
     private static func fits(_ type: String, _ seed: QuizSeed) -> Bool {
         guard let first = seed.sentences.first?.text, JerreaderText.containsExactly(first, seed.fragment) else { return false }
         switch type {
-        case QuizTypes.wordMeaning: return seed.kind == "word" && !LearningText.isBlank(seed.meaning)
+        case QuizTypes.wordMeaning: return (seed.kind == "word" || seed.kind == "sentence") && !LearningText.isBlank(seed.meaning)
         case QuizTypes.grammarChoice: return seed.kind == "grammar" && !LearningText.isBlank(seed.meaning)
-        case QuizTypes.cloze: return true
+        case QuizTypes.cloze: return first != seed.fragment
         case QuizTypes.contextSense:
             return seed.kind == "word" && seed.sentences.count >= 2 && JerreaderText.containsExactly(seed.sentences[1].text, seed.fragment)
         case QuizTypes.kanjiReading:
@@ -517,18 +535,20 @@ enum QuizPlanner {
     }
 
     /// `seeds` in the order to ask them; at most `count` materials, the question type rotating through what fits.
-    static func plan(_ seeds: [QuizSeed], count: Int) -> [QuizMaterial] {
+    static func plan(_ seeds: [QuizSeed], count: Int, requested: String? = nil) -> [QuizMaterial] {
         var out: [QuizMaterial] = []
         for (position, seed) in seeds.enumerated() {
             if out.count >= count { break }
             let candidates: [String]
-            if seed.kind == "grammar" {
+            if seed.kind == "sentence" {
+                candidates = [QuizTypes.wordMeaning, QuizTypes.sentenceOrder]
+            } else if seed.kind == "grammar" {
                 candidates = [QuizTypes.grammarChoice, QuizTypes.cloze, QuizTypes.sentenceOrder]
             } else {
                 let at = position % rotation.count
                 candidates = Array(rotation.dropFirst(at)) + Array(rotation.prefix(at))
             }
-            guard let type = candidates.first(where: { fits($0, seed) }), let first = seed.sentences.first else { continue }
+            guard let type = candidates.first(where: { (requested == nil || requested == $0) && fits($0, seed) }), let first = seed.sentences.first else { continue }
             let second = type == QuizTypes.contextSense ? seed.sentences[1] : nil
             out.append(QuizMaterial(
                 index: out.count, type: type, itemKey: seed.itemKey, sentenceKey: first.key, sentence: first.text,

@@ -140,7 +140,7 @@ struct WordRecordRow: View {
                 }
             }
 
-            if let reading = record.reading, !reading.isEmpty {
+            if let reading = record.surfaceReading, !reading.isEmpty {
                 Text(reading)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -210,14 +210,14 @@ struct WordRecordCard: View {
                 }
 
                 if let lemma = record.lemma, lemma != record.surfaceForm {
-                    JerreaderLabel(title: "基本形：\(lemma)", icon: "SWAP", size: 18)
+                    JerreaderLabel(title: record.reviewReading ?? "基本形：\(lemma)", icon: "SWAP", size: 18)
                         .font(.headline)
                         .foregroundStyle(.primary)
                         .textSelection(.enabled)
                 }
 
                 HStack(spacing: 10) {
-                    if let reading = record.reading, !reading.isEmpty {
+                    if let reading = record.surfaceReading, !reading.isEmpty {
                         JerreaderLabel(title: reading, icon: "character.book.closed", size: 18)
                             .font(.title3)
                     }
@@ -446,6 +446,12 @@ struct WordRecordDetailView: View {
                         ? nil : AnyView(WordSourcesSection(record: record))
                 )
 
+                if !record.lookupKey.hasPrefix("demo|") {
+                    NavigationLink("个人笔记与标签") {
+                        CardNoteEditor(seed: PersonalCardNote(word: true, card: record.lookupKey,
+                            title: record.surfaceForm, book: record.sourceBookTitle ?? ""))
+                    }
+                }
                 HStack(alignment: .top, spacing: JerreaderSpacing.md) {
                     dateItem(title: "首次查询", date: record.createdAt)
                     Rectangle()
@@ -496,7 +502,7 @@ struct WordRecordDetailView: View {
         Task {
             do {
                 try await SystemSpeechService.shared.speak(
-                    record.reading ?? record.surfaceForm,
+                    record.surfaceReading ?? record.surfaceForm,
                     language: record.language
                 )
             } catch {
@@ -691,7 +697,7 @@ struct WordSourcesSection: View {
         if source.isSoundEffect { LearningChip(text: "拟声词", tint: .secondary) }
         Spacer(minLength: 4)
         if !hidesOpenSource,
-           LearningSourceAccess.canOpen(bookID: source.bookID, locatorJSON: source.locatorJSON, shelfIDs: shelf),
+           LearningSourceAccess.canOpen(bookID: source.bookID, locatorJSON: source.locatorJSON, pageIndex: source.pageIndex, shelfIDs: shelf),
            let bookID = source.bookID
         {
             Button("回到原文") {
@@ -719,4 +725,13 @@ struct WordSourcesSection: View {
             alert = LearningAlert(title: "无法删除出处", message: "请稍后重试。")
         }
     }
+}
+
+extension WordLookupRecord {
+    var reviewReading: String? {
+        if let surfaceReading { return surfaceReading }
+        guard let lemma, !lemma.isEmpty, let reading, !reading.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return "基本形 " + lemma + "（" + reading + "）"
+    }
+    var surfaceReading: String? { LearningSessionRules.faceReading(surfaceForm, lemma, reading) }
 }

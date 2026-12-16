@@ -79,7 +79,18 @@ enum ReadSentenceStore {
         if let bookID { query.predicate = #Predicate { $0.bookID == bookID } }
         let rows = try context.fetch(query)
         let keys = Set(rows.map(\.sentenceKey))
-        let enrolled = try context.fetch(FetchDescriptor<FSRSStateRecord>(predicate: #Predicate { $0.itemKind == "direct" }))
+        if context.container.schema.entities.contains(where: { $0.name == "LearningLink" }) {
+            for link in try context.fetch(FetchDescriptor<LearningLink>()) {
+                if link.key.hasPrefix("legacy:") {
+                    if bookID == nil || keys.contains(String(link.key.dropFirst(7))) { context.delete(link) }
+                } else if link.key.hasPrefix("returning:") || link.key.hasPrefix("cache:") {
+                    if bookID == nil || keys.contains(link.value) { context.delete(link) }
+                }
+            }
+        }
+        let enrolled = try context.fetch(FetchDescriptor<FSRSStateRecord>(predicate: #Predicate {
+            $0.itemKind == "direct" || $0.itemKind == "archivedDirect"
+        }))
         for row in enrolled where bookID == nil || keys.contains(row.itemKey) { context.delete(row) }
         for row in rows { context.delete(row) }
         try context.save()
@@ -246,12 +257,15 @@ final class LearningTaskQueue {
         self.now = now
     }
 
-    /// A job stopped by a quit or a crash is queued again (its run counted as an attempt).
+    /// The provider may have received the request before an interruption.
     func recoverInterrupted() {
-        let running = LearningTaskState.running.rawValue
-        let descriptor = FetchDescriptor<LearningTaskRecord>(predicate: #Predicate { $0.state == running })
+        let descriptor = FetchDescriptor<LearningTaskRecord>(predicate: #Predicate {
+            $0.state == "running" || ($0.state == "queued" && $0.attempts > 0)
+        })
         for task in (try? context.fetch(descriptor)) ?? [] {
-            task.state = LearningTaskState.queued.rawValue
+            task.state = LearningTaskState.failed.rawValue
+            task.lastError = "interrupted"
+            task.finishedAt = now()
             task.updatedAt = now()
         }
         try? context.save()
@@ -264,6 +278,13 @@ final class LearningTaskQueue {
         kind: LearningTaskKind, dedupeKey: String, payloadJson: String = "{}", auto: Bool,
         requeueFinished: Bool = false
     ) -> LearningTaskRecord? {
+        var content = payloadJson
+        if auto {
+            var fields = TaskPayload.object(payloadJson)
+            fields["permissionRevision"] = UserDefaults.standard.integer(forKey: LearningSettings.revisionKey)
+            guard let data = try? JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys]) else { return nil }
+            content = String(decoding: data, as: UTF8.self)
+        }
         let descriptor = FetchDescriptor<LearningTaskRecord>(predicate: #Predicate { $0.dedupeKey == dedupeKey })
         if let existing = try? context.fetch(descriptor).first {
             let state = LearningTaskState(rawValue: existing.state)
@@ -271,7 +292,7 @@ final class LearningTaskQueue {
             existing.state = LearningTaskState.queued.rawValue
             existing.attempts = 0
             existing.lastError = nil
-            existing.payloadJson = payloadJson
+            existing.payloadJson = content
             existing.auto = auto
             existing.updatedAt = now()
             existing.startedAt = nil
@@ -279,7 +300,7 @@ final class LearningTaskQueue {
             try? context.save()
             return existing
         }
-        let task = LearningTaskRecord(kind: kind.rawValue, dedupeKey: dedupeKey, payloadJson: payloadJson, auto: auto, at: now())
+        let task = LearningTaskRecord(kind: kind.rawValue, dedupeKey: dedupeKey, payloadJson: content, auto: auto, at: now())
         context.insert(task)
         try? context.save()
         return task
@@ -321,7 +342,11 @@ final class LearningTaskQueue {
         task.attempts += 1
         task.startedAt = now()
         task.updatedAt = now()
-        try? context.save()
+        do { try context.save() } catch {
+            task.state = "failed"
+            task.lastError = "storage"
+            return .ran(kind: task.kind, state: .failed)
+        }
         var succeeded = false
         var cancelled = false
         var noRetry = false
@@ -337,13 +362,22 @@ final class LearningTaskQueue {
         } catch {
             task.lastError = "other"
         }
+        if task.state == "cancelled" { cancelled = true }
         let state = LearningTaskRules.stateAfter(
             succeeded: succeeded, cancelled: cancelled, attempts: noRetry ? max(task.attempts, LearningTaskRules.maxAttempts) : task.attempts
         )
         task.state = state.rawValue
         task.updatedAt = now()
         if state != .queued { task.finishedAt = now() }
-        try? context.save()
+        do {
+            try context.save()
+        } catch {
+            // A completed request cannot be replayed to repair a local save failure.
+            task.state = LearningTaskState.failed.rawValue
+            task.lastError = "storage"
+            return .ran(kind: task.kind, state: .failed)
+        }
+        if state == .succeeded { LearningChange.post() }
         return .ran(kind: task.kind, state: state)
     }
 }
@@ -378,22 +412,25 @@ enum PreparedSentenceOrders {
     }
     static func prepare(_ input: ReadSentenceInput, in context: ModelContext) {
         let settings = LearningSettings(defaults: .standard)
-        guard !busy, allows(settings), input.origin == "card", (6...500).contains(input.sourceText.count),
+        guard !busy, allows(settings), input.bookID != nil, input.origin == "card", ReaderPracticeRules.canOrder(input.sourceText),
               input.translatedText.count <= 1000, input.providerIdentifier != "demo",
               input.providerIdentifier != "local-dictionary", lookup(input).isEmpty else { return }
         busy = true
+        let revision = LearningAttempt.revision
         Task { @MainActor in
             defer { busy = false }
             guard await LearningNetwork.isOnWiFi(allowMetered: !settings.wifiOnly) else { return }
             let now = LearningSettings(defaults: .standard)
-            guard allows(now), now.wifiOnly == settings.wifiOnly,
+            guard revision == LearningAttempt.revision, allows(now), now.wifiOnly == settings.wifiOnly,
                   LearningTaskRules.gate(auto: true, settings: now, onWiFi: true, tokensToday: LearningUsageToday.tokens(in: context)) == .run else { return }
+            guard let claim = try? LearningAttempt.reserve("order", key(input), in: context) else { return }
             let answer = await LearningTextPorts.make(in: context).run(feature: .quiz,
-                system: "按原顺序把原句切成 3 到 8 个意义片段，只返回 JSON 字符串数组。保留空格，标点不单列，不改字。多解时返回空数组。",
+                system: ReaderPracticeRules.orderPrompt,
                 user: input.sourceText + "\n译文 " + input.translatedText, maxOutputTokens: 450, auto: true)
-            guard allows(LearningSettings(defaults: .standard)), let answer,
-                  let parts = try? JSONDecoder().decode([String].self, from: Data(answer.utf8)),
-                  ReaderPracticeRules.validOrder(input.sourceText, pieces: parts) else { return }
+            guard revision == LearningAttempt.revision, allows(LearningSettings(defaults: .standard)), let answer,
+                  let parts = ReaderPracticeRules.order(input.sourceText, response: answer) else { return }
+            context.delete(claim)
+            try? context.save()
             recent.insert((key(input), Array(parts.dropFirst()) + [parts[0]]), at: 0)
             if recent.count > 48 { recent.removeLast() }
         }

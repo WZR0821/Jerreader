@@ -1,15 +1,20 @@
 package com.jerreader.shared.learning
 
 enum class ReviewGrade(val title: String) { UNKNOWN("不认识"), FUZZY("模糊"), KNOWN("认识") }
-data class ReviewAnswer(val at: Long, val known: Boolean, val bookId: String? = null, val reviewGrade: String? = null, val quizAnswerId: String? = null)
+data class ReviewAnswer(val at: Long, val known: Boolean, val bookId: String? = null, val reviewGrade: String? = null, val quizAnswerId: String? = null, val eventId: String? = null)
 data class WordReviewState(
     val step: Int = 0,
     val dueAt: Long = 0,
     val paused: Boolean = false,
     val answers: List<ReviewAnswer> = emptyList(),
     /** 2.7.0 manual mark: [MARK_KNOWN], [MARK_IGNORED] or null (no mark). Other values count as no mark. */
-    val mark: String? = null
+    val mark: String? = null,
+    val lastScheduledAt: Long? = null,
+    val priorAnswers: List<ReviewAnswer> = emptyList()
 ) {
+    val history get() = priorAnswers + answers
+    fun resetSchedule() = WordReviewState(paused = paused, mark = mark, priorAnswers = history.takeLast(1000))
+
     /** Answered at least once, not paused, no known/ignored mark, `dueAt <= now` (parity fixture `word_status.json` `due`). */
     fun isDue(now: Long): Boolean = VocabularyStatusRules.isDue(this, now)
 

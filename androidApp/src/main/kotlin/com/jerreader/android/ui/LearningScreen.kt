@@ -201,8 +201,9 @@ fun LearningScreen(
     var reviewBookId by rememberSaveable { mutableStateOf<String?>(null) }
     var reviewBookTitle by rememberSaveable { mutableStateOf<String?>(null) }
     var reviewIntro by rememberSaveable { mutableStateOf(false) }
+    var historySet by rememberSaveable { mutableStateOf<String?>(null) }
     var quizAutoStart by rememberSaveable { mutableStateOf(false) }
-    val toolTitles = linkedMapOf("cloze" to "原句挖空", "growth" to "阅读成长报告", "quiz" to "一键出题")
+    val toolTitles = linkedMapOf("history" to "练习记录", "cloze" to "原句挖空", "growth" to "阅读成长报告", "quiz" to "AI 出题")
     // iOS QuizSessionView: the bar title of a quiz in play is its position ("第 1 / 3 题"); null elsewhere.
     var quizPlayTitle by remember { mutableStateOf<String?>(null) }
     var tab by rememberSaveable {
@@ -249,7 +250,8 @@ fun LearningScreen(
         }
     }
     // 练习's two review rows say what is due; only worked out while that page is the one shown.
-    val reviewCounts by produceState<LearningRecordRepository.ReviewCounts?>(null, words, translationFavorites, tab) {
+    val tick = learningClock()
+    val reviewCounts by produceState<LearningRecordRepository.ReviewCounts?>(null, words, translationFavorites, tab, tick) {
         if (tab == LearningTab.PRACTICE) {
             value = withContext(Dispatchers.Default) { graph.learningRecords.reviewCounts() }
         }
@@ -259,6 +261,16 @@ fun LearningScreen(
     val focusManager = LocalFocusManager.current
     val shownWordKey = selectedWordKey
     val shownReviewMode = reviewMode
+    if (studyTool == "settings") {
+        androidx.activity.compose.BackHandler { studyTool = null }
+        LearningAISettingsPage(graph, backTitle = "学习", onBack = { studyTool = null }, bottomBar = bottomBar,
+            aiModels = { close ->
+                AIModelsScreen(store = graph.translationSettings,
+                    requests = remember(graph) { AIProviderRequests.live(graph.configuredTranslationService) },
+                    backTitle = "学习与 AI", onBack = close, bottomBar = bottomBar)
+            })
+        return
+    }
     Scaffold(
         // The hub and its tools sit on the canvas, as on iOS.
         modifier = Modifier.jerreaderCanvasBackground(),
@@ -320,11 +332,17 @@ fun LearningScreen(
                 when (studyTool) {
                     "cloze" -> SentencePracticeScreen(translationFavorites, graph.learningRecords, selectedSentence) { selectedSentence = it }
                     "growth" -> ReadingGrowthScreen(graph)
+                    "history" -> QuizHistory(graph) { id ->
+                        historySet = id
+                        quizAutoStart = false
+                        studyTool = "quiz"
+                    }
                     "quiz" -> LearningQuizScreen(
+                        initialSet = historySet,
                         graph = graph,
                         autoStartPrepared = quizAutoStart,
                         onOpenAISettings = onOpenAISettings,
-                        onOpenCloze = { studyTool = "cloze" },
+                        onClose = { studyTool = null; historySet = null },
                         onPlayTitle = { quizPlayTitle = it }
                     )
                 }
@@ -377,7 +395,10 @@ fun LearningScreen(
                                     tab = LearningTab.NOTEBOOK
                                 },
                                 onGoLibrary = onGoLibrary,
-                                onOpenQuiz = { prepared -> quizAutoStart = prepared; studyTool = "quiz" },
+                                onOpenQuiz = { id -> historySet = id; quizAutoStart = false; studyTool = "quiz" },
+                                onOpenPractice = { tab = LearningTab.PRACTICE },
+                                onOpenGrowth = { studyTool = "growth" },
+                                onOpenSettings = { studyTool = "settings" },
                                 onOpenAISettings = onOpenAISettings
                             )
                             LearningTab.NOTEBOOK -> LearningNotebookScreen(
@@ -386,6 +407,7 @@ fun LearningScreen(
                                 onStartReview = { bookId, bookTitle -> openReview(ReviewMode.MIXED, bookId, bookTitle, false) }
                             )
                             LearningTab.PRACTICE -> LearningPracticeScreen(
+                                graph = graph,
                                 counts = reviewCounts,
                                 confusion = confusion,
                                 onOpen = { tool ->
@@ -394,7 +416,8 @@ fun LearningScreen(
                                         LearningPracticeTool.REVIEW_SENTENCES -> openReview(ReviewMode.SENTENCES, null, null, true)
                                         LearningPracticeTool.CLOZE -> studyTool = "cloze"
                                         LearningPracticeTool.GROWTH -> studyTool = "growth"
-                                        LearningPracticeTool.QUIZ -> { quizAutoStart = false; studyTool = "quiz" }
+                                        LearningPracticeTool.HISTORY -> studyTool = "history"
+                                        LearningPracticeTool.QUIZ -> { historySet = null; quizAutoStart = false; studyTool = "quiz" }
                                     }
                                 }
                             )
@@ -504,16 +527,17 @@ private fun TranslationTool(graph: AppGraph, showsChatGPTPlanIndicator: Boolean 
     val scope = rememberCoroutineScope()
     val session = remember(scope) { TranslationToolSession(scope) }
     val wordLookupSession = remember(scope, graph) {
-        StandaloneWordLookupSession(scope, graph.lexicalLookupService,
-            record = { graph.learningRecords.recordLookup(it) })
+        StandaloneWordLookupSession(scope, graph.localLexicalLookupService,
+            record = { graph.learningRecords.recordLookup(it) },
+            onlineDictionary = graph.lexicalLookupService)
     }
     val context = LocalContext.current
 
-    val runWordLookup: (StandaloneTranslationInput) -> Unit = { prepared ->
+    val runWordLookup: (StandaloneTranslationInput, Boolean) -> Unit = { prepared, online ->
         dictionaryInput = prepared
         dictionaryNote = null
         dictionaryLoading = true
-        wordLookupSession.start(prepared, available = explanation,
+        wordLookupSession.start(prepared, available = explanation, online = online,
             onFound = { explanation = it },
             onIssue = { dictionaryNote = it },
             onFinished = { dictionaryLoading = false })
@@ -600,6 +624,9 @@ private fun TranslationTool(graph: AppGraph, showsChatGPTPlanIndicator: Boolean 
                     )
                 )
             }.onSuccess { translated ->
+                savedFavorite = runCatchingActive {
+                    graph.learningRecords.isTranslationFavorited(prepared.text, translated)
+                }.getOrDefault(false)
                 result = translated
                 translatedSourceText = prepared.text
                 loading = false
@@ -608,7 +635,7 @@ private fun TranslationTool(graph: AppGraph, showsChatGPTPlanIndicator: Boolean 
                         prepared.sourceLanguage
                     )
                 ) {
-                    runWordLookup(prepared)
+                    runWordLookup(prepared, false)
                 }
             }.onFailure { status = it.message ?: "翻译失败，请重试。" }
         }
@@ -1000,9 +1027,9 @@ private fun TranslationTool(graph: AppGraph, showsChatGPTPlanIndicator: Boolean 
                                 Text(note, style = JerreaderLearningType.subheadline, color = secondary)
                             }
                             dictionaryInput?.let { prepared ->
-                                LearningButton(onClick = { runWordLookup(prepared) }, enabled = !dictionaryLoading) {
+                                LearningButton(onClick = { runWordLookup(prepared, true) }, enabled = !dictionaryLoading) {
                                     Text(
-                                        "重试词典查询",
+                                        "查询在线词典",
                                         style = JerreaderLearningType.subheadline.copy(fontWeight = FontWeight.SemiBold)
                                     )
                                 }
@@ -1051,7 +1078,6 @@ private fun TranslationTool(graph: AppGraph, showsChatGPTPlanIndicator: Boolean 
                     val sourceToSpeak = (translatedSourceText ?: input).trim()
                     if (!wordMode) {
                         val practice = PracticeLine(sourceToSpeak, translated)
-                        PracticeButton(graph, practice)
                         androidx.compose.runtime.LaunchedEffect(practice) { practice.record(graph) }
                     }
                     val speakingThis = isSpeaking && speakingText == sourceToSpeak
@@ -1285,4 +1311,18 @@ private fun languageName(language: LanguageCode): String = when (language) {
     LanguageCode.CHINESE_SIMPLIFIED -> "简体中文"
     LanguageCode.ENGLISH -> "英语"
     LanguageCode.JAPANESE -> "日语"
+}
+
+@Composable
+internal fun learningClock(): Long {
+    val ticks = remember {
+        kotlinx.coroutines.flow.flow {
+            while (true) {
+                emit(System.currentTimeMillis())
+                kotlinx.coroutines.delay(30_000L)
+            }
+        }
+    }
+    val current by ticks.collectAsStateWithLifecycle(initialValue = System.currentTimeMillis())
+    return current
 }

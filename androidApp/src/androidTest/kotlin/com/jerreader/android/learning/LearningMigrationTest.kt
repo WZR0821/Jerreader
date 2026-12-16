@@ -67,7 +67,7 @@ class LearningMigrationTest {
     @Test fun version9RowsSurviveAndTheNewTableWorks() = runBlocking {
         createVersion9()
         val database = Room.databaseBuilder(context, JerreaderDatabase::class.java, name)
-            .addMigrations(JerreaderDatabase.MIGRATION_9_10, JerreaderDatabase.MIGRATION_10_11, JerreaderDatabase.MIGRATION_11_12)
+            .addMigrations(JerreaderDatabase.MIGRATION_9_10, JerreaderDatabase.MIGRATION_10_11, JerreaderDatabase.MIGRATION_11_12, JerreaderDatabase.MIGRATION_12_13)
             .allowMainThreadQueries().build()
         try {
             val dao = database.learningDao()

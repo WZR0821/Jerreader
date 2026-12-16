@@ -15,7 +15,16 @@ private final class FoundationUsageSpy: AIUsageRecording, @unchecked Sendable {
     func record(_ record: AIUsageRecord) { lock.withLock { kept.append(record) } }
 }
 
-private final class FoundationScriptedClient: BackendTranslationHTTPClient, @unchecked Sendable {
+private struct LearningPlanFixture: ChatGPTPlanCredentialStoring {
+    func load() throws -> ChatGPTPlanCredential? {
+        ChatGPTPlanCredential(clientID: "sample", accessToken: "access", refreshToken: "refresh", idToken: nil,
+                              expiresAt: Date().addingTimeInterval(3600), email: "reader@example.test",
+                              planType: "plus", signedInAt: Date())
+    }
+    func save(_ credential: ChatGPTPlanCredential?) throws {}
+}
+
+private final class FoundationScriptedClient: BackendTranslationHTTPClient, ChatGPTPlanHTTPClient, @unchecked Sendable {
     struct Reply {
         var status = 200
         var body: String
@@ -41,7 +50,7 @@ final class LearningFoundationStoreTests: XCTestCase {
     private var held: [ModelContainer] = []
 
     private func makeContext() throws -> ModelContext {
-        let schema = Schema(versionedSchema: JerreaderSchemaV5.self)
+        let schema = Schema(versionedSchema: JerreaderSchemaV6.self)
         let container = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
         held.append(container)
         return container.mainContext
@@ -49,7 +58,51 @@ final class LearningFoundationStoreTests: XCTestCase {
 
     // MARK: migration
 
-    func testV4StoreOpensAsV5WithTheNewTablesEmpty() throws {
+    func testV5SnapshotUpgradeAndRollback() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let original = dir.appendingPathComponent("original")
+        let copy = dir.appendingPathComponent("upgrade")
+        let rollback = dir.appendingPathComponent("rollback")
+        let fm = FileManager.default
+        try fm.createDirectory(at: original, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+        let old = Schema(versionedSchema: JerreaderSchemaV5.self)
+        func open(_ folder: URL, _ schema: Schema) throws -> ModelContainer {
+            let config = ModelConfiguration(schema: schema, url: folder.appendingPathComponent("test.store"))
+            return try ModelContainer(for: schema, configurations: [config])
+        }
+        let id = UUID()
+        try autoreleasepool {
+            let db = try open(original, old)
+            db.mainContext.insert(ReadSentenceRecord(sentenceKey: "s", bookID: id, bookTitle: "A",
+                sourceText: "原文", translatedText: "译文", sourceLanguage: "ja", targetLanguage: "zh-Hans", providerIdentifier: "p"))
+            db.mainContext.insert(TranslationCacheRecord(cacheKey: "x", sourceText: "原文", translatedText: "译文",
+                sourceLanguage: .japanese, targetLanguage: .simplifiedChinese, providerIdentifier: "p", providerVersion: "v"))
+            try db.mainContext.save()
+        }
+        let snapshot = try fm.contentsOfDirectory(at: original, includingPropertiesForKeys: nil)
+            .filter { !$0.hasDirectoryPath }
+        let bytes = try snapshot.map { try Data(contentsOf: $0) }
+        try fm.copyItem(at: original, to: copy)
+        let v6 = Schema(versionedSchema: JerreaderSchemaV6.self)
+        let upgraded = try ModelContainer(for: v6, migrationPlan: JerreaderMigrationPlan.self,
+            configurations: [ModelConfiguration(schema: v6, url: copy.appendingPathComponent("test.store"))])
+        let context = upgraded.mainContext
+        try LearningUpgrade.run(in: context)
+        try LearningUpgrade.run(in: context)
+        XCTAssertEqual(try LearningUpgrade.link("cache:x:s", in: context)?.value, "s")
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<LearningLink>()), 2)
+        XCTAssertEqual(try context.fetch(FetchDescriptor<ReadSentenceRecord>()).first?.bookID, id)
+        context.insert(LearningReceipt(key: "interrupted", applied: 3))
+        context.rollback()
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<LearningReceipt>()), 0)
+        try fm.copyItem(at: original, to: rollback)
+        let restored = try open(rollback, old)
+        XCTAssertEqual(try restored.mainContext.fetch(FetchDescriptor<ReadSentenceRecord>()).first?.bookID, id)
+        XCTAssertEqual(try snapshot.map { try Data(contentsOf: $0) }, bytes)
+    }
+
+    func testV4StoreOpensAsV6WithTheNewTablesEmpty() throws {
         let workspace = FileManager.default.temporaryDirectory
             .appendingPathComponent("LearningFoundationMigration-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
@@ -65,7 +118,7 @@ final class LearningFoundationStoreTests: XCTestCase {
             container.mainContext.insert(AIUsageDayRecord(day: "2026-12-09", providerID: "deepSeek", model: "m", feature: "translate"))
             try container.mainContext.save()
         }
-        let schema = Schema(versionedSchema: JerreaderSchemaV5.self)
+        let schema = Schema(versionedSchema: JerreaderSchemaV6.self)
         let upgraded = try ModelContainer(
             for: schema, migrationPlan: JerreaderMigrationPlan.self,
             configurations: [ModelConfiguration(schema: schema, url: url)]
@@ -156,7 +209,7 @@ final class LearningFoundationStoreTests: XCTestCase {
 
     // MARK: task queue
 
-    func testQueueRunsOnceMoreAfterAFailureThenStops() async throws {
+    func testQueueWaitsForExplicitRetryAfterAFailure() async throws {
         let context = try makeContext()
         var settings = LearningSettings()
         settings.wifiOnly = false
@@ -165,14 +218,11 @@ final class LearningFoundationStoreTests: XCTestCase {
         XCTAssertTrue(queue.enqueue(kind: .organize, dedupeKey: "organize|d1", auto: false) === task, "the same key is not queued twice")
         var runs = 0
         let first = await queue.runNext { _ in runs += 1; throw LearningTaskQueue.Failure(category: "http-500") }
-        XCTAssertEqual(first, .ran(kind: "organize", state: .queued))
+        XCTAssertEqual(first, .ran(kind: "organize", state: .failed))
         XCTAssertEqual(task.lastError, "http-500")
         let second = await queue.runNext { _ in runs += 1; throw LearningTaskQueue.Failure(category: "http-500") }
-        XCTAssertEqual(second, .ran(kind: "organize", state: .failed))
-        XCTAssertEqual(runs, 2)
-        let none = await queue.runNext { _ in runs += 1 }
-        XCTAssertEqual(none, .nothingQueued)
-        XCTAssertEqual(runs, 2)
+        XCTAssertEqual(second, .nothingQueued)
+        XCTAssertEqual(runs, 1)
         // Asked for again by hand, it runs and succeeds.
         queue.enqueue(kind: .organize, dedupeKey: "organize|d1", auto: false, requeueFinished: true)
         let third = await queue.runNext { _ in }
@@ -211,14 +261,15 @@ final class LearningFoundationStoreTests: XCTestCase {
         XCTAssertEqual(manual, .ran(kind: "grade", state: .succeeded))
     }
 
-    func testAJobLeftRunningByAQuitIsQueuedAgain() throws {
+    func testAnUnknownResultNeverResends() throws {
         let context = try makeContext()
         let queue = LearningTaskQueue(context: context)
         let task = try XCTUnwrap(queue.enqueue(kind: .organize, dedupeKey: "x", auto: true))
         task.state = LearningTaskState.running.rawValue
         try context.save()
         queue.recoverInterrupted()
-        XCTAssertEqual(task.state, LearningTaskState.queued.rawValue)
+        XCTAssertEqual(task.state, LearningTaskState.failed.rawValue)
+        XCTAssertEqual(task.lastError, "interrupted")
     }
 
     // MARK: backup
@@ -315,7 +366,21 @@ final class LearningFoundationStoreTests: XCTestCase {
         XCTAssertEqual(body["stream"] as? Bool, false)
     }
 
-    func testStructuredCallRetriesOnceOnABadFormatAndCountsBothSends() async throws {
+    func testLearningStopsAtFirstPlanRefusal() async throws {
+        let client = FoundationScriptedClient([.init(status: 401, body: "")])
+        let spy = FoundationUsageSpy()
+        let config = DirectAITranslationConfiguration(provider: .chatGPTPlan,
+            endpoint: URL(string: "https://api.example.test/v1/responses")!, model: "gpt-test",
+            apiKey: "chatgpt-plan", style: .responses, entryID: "chatGPTPlan")
+        let caller = AIStructuredCaller(configuration: config, client: client,
+            planSession: ChatGPTPlanSession(store: LearningPlanFixture(), client: client), usageRecorder: spy)
+        let result = await caller.run(feature: .quiz, system: "s", user: "u", validator: JerreaderTermsValidator(sentences: ["猫が好き。"]))
+        XCTAssertEqual(result.outcome, .degraded)
+        XCTAssertEqual(client.requests.count, 1)
+        XCTAssertEqual(spy.records.count, 1)
+    }
+
+    func testLearningCountsOneSendEvenOnBadFormat() async throws {
         let spy = FoundationUsageSpy()
         let good = #"{"terms":[{"sentence":0,"surface":"猫"}]}"#
         let (caller, client) = caller(
@@ -324,10 +389,11 @@ final class LearningFoundationStoreTests: XCTestCase {
         let result = await caller.run(
             feature: .quiz, system: "s", user: "u", validator: JerreaderTermsValidator(sentences: ["猫が好き。"])
         )
-        XCTAssertEqual(result.outcome, .parsed)
-        XCTAssertEqual(result.requestCount, 2)
-        XCTAssertEqual(spy.records.count, 2)
-        XCTAssertEqual(client.requests.count, 2)
+        XCTAssertEqual(result.outcome, .degraded)
+        XCTAssertEqual(result.degradedReason, .notJSON)
+        XCTAssertEqual(result.requestCount, 1)
+        XCTAssertEqual(spy.records.count, 1)
+        XCTAssertEqual(client.requests.count, 1)
     }
 
     func testStructuredCallDegradesOnAFailedRequestWithoutARetry() async throws {

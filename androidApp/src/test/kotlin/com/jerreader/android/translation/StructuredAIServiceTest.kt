@@ -167,18 +167,15 @@ class StructuredAIServiceTest {
         assertEquals("Return JSON.", body.getJSONObject("systemInstruction").getJSONArray("parts").getJSONObject(0).getString("text"))
     }
 
-    @Test fun aBadStructureIsAskedOnceMoreAndEachSendIsCounted() = runBlocking<Unit> {
+    @Test fun learningDoesNotResendAnInvalidResponse() = runBlocking<Unit> {
         val transport = Scripted(ok(chat("not json at all")), ok(chat(goodAnswer)))
         val response = service(configuration(direct(AIProviderKind.DEEPSEEK, AIAPIStyle.CHAT_COMPLETIONS)), transport).run(request())
         val result = response.result!!
-        assertEquals(StructuredOutcome.Parsed, result.outcome)
-        assertEquals(2, result.requestCount)
-        assertEquals(RetryReason.NotJson, result.retryReason)
-        assertEquals(2, sink.records.size)
-        assertTrue(sink.records.all { it.feature == AIFeature.ORGANIZE })
-        val second = JSONObject(transport.sent[1].body).getJSONArray("messages").getJSONObject(1).getString("content")
-        assertTrue(second.startsWith("0: 彼は走っている。"))
-        assertTrue(second.contains("不是有效的 JSON"))
+        assertEquals(StructuredOutcome.Degraded, result.outcome)
+        assertEquals(1, result.requestCount)
+        assertEquals(1, sink.records.size)
+        assertEquals(AIFeature.ORGANIZE, sink.records.single().feature)
+        assertEquals(1, transport.sent.size)
     }
 
     @Test fun aRefusedRequestDegradesAtOnceAndKeepsTheProvidersReason() = runBlocking<Unit> {

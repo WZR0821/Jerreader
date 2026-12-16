@@ -53,7 +53,7 @@ class LearningAIQueriesTest {
         val cache = db.translationCacheDao()
         for (i in 1..5) cache.upsert(TranslationCacheEntity("k$i", "猫が好き$i。", "JAPANESE", "CHINESE_SIMPLIFIED", "ns|jerreader-direct-api-v2", "译$i", "p", i.toLong(), i.toLong()))
         cache.upsert(TranslationCacheEntity("e", "解説", "JAPANESE", "CHINESE_SIMPLIFIED", "ns|explain|guard-v2", "x", "p", 1, 1))
-        val maintenance = ReadSentenceMaintenance(db.learningAiDao(), cache, db.learningDao())
+        val maintenance = ReadSentenceMaintenance(db.learningAiDao(), cache, db.learningDao(), links = db.sessionDao())
         assertEquals(5, maintenance.backfillFromTranslationCache(pageSize = 2))
         assertEquals(0, maintenance.backfillFromTranslationCache())
         assertTrue(db.learningAiDao().allSentences().all { it.origin == "backfill" && it.unknownOrigin })
@@ -62,5 +62,19 @@ class LearningAIQueriesTest {
         assertEquals(listOf("e", "k1"), cache.oldestKeys(2))
         assertEquals(3, cache.deleteKeys(listOf("k1", "k2", "k3")))
         assertEquals(3, cache.count())
+        val links = db.sessionDao()
+        val key = db.learningAiDao().allSentences().first().sentenceKey
+        links.save(com.jerreader.android.data.LearningLink("cache:k4:$key", key))
+        links.save(com.jerreader.android.data.LearningLink("legacy:$key", "saved"))
+        links.save(com.jerreader.android.data.LearningLink("returning:saved", key))
+        links.save(com.jerreader.android.data.LearningLink("paused:saved", "progress"))
+        val repo = com.jerreader.android.translation.TranslationCacheRepository(cache, database = db)
+        assertEquals(3, repo.clear())
+        assertEquals(null, links.value("cache:k4:$key"))
+        assertEquals("saved", links.value("legacy:$key"))
+        assertEquals(3, maintenance.clearAll())
+        assertEquals(null, links.value("legacy:$key"))
+        assertEquals(null, links.value("returning:saved"))
+        assertEquals("progress", links.value("paused:saved"))
     }
 }

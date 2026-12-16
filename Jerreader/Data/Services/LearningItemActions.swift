@@ -36,7 +36,19 @@ struct LearningItemActions {
                 definitions: item.meaning.isEmpty ? [] : [item.meaning], usageNote: nil,
                 sentenceContext: firstSentence(of: item)
             )
-            do {
+            if item.itemKey.hasPrefix("demo|") {
+                let key = "demo|" + item.id.uuidString
+                let record = WordLookupStore.find(key: key, in: context) ?? WordLookupRecord(
+                    explanation: explanation, sourceBookTitle: DemoLearningData.bookTitle,
+                    lookupCount: 0, isFavorite: true, isInHistory: false)
+                if record.modelContext == nil {
+                    record.lookupKey = key
+                    record.aiProviderIdentifier = "demo"
+                    context.insert(record)
+                }
+                record.isFavorite = true
+                item.lookupKey = key
+            } else { do {
                 let record = try WordLookupStore.record(explanation, sourceBookID: firstBook(of: item)?.id, sourceBookTitle: firstBook(of: item)?.title, at: now(), in: context)
                 // Recording counts a lookup; accepting is not one.
                 record.lookupCount = max(0, record.lookupCount - 1)
@@ -45,11 +57,11 @@ struct LearningItemActions {
             } catch {
                 context.rollback()
                 return false
-            }
+            } }
         }
         item.status = "accepted"
         item.updatedAt = now()
-        try? context.save()
+        do { try context.save() } catch { context.rollback(); return false }
         LearningChange.post()
         return true
     }
@@ -115,11 +127,12 @@ struct QuizAnswering {
     let context: ModelContext
     var now: () -> Date = { Date() }
 
-    /// Writes the answer and records it in the review: a word through FSRS on its WordLookup, a grammar point on
-    /// its own FSRS row. Returns the grade written.
+    var commitRemoval: (ModelContext) throws -> Void = { try $0.save() }
+
+    /// Writes only the practice answer. Formal review scheduling is independent.
     @discardableResult
     func record(
-        question: QuizQuestionRecord, correct: Bool, usedHint: Bool, chosen: [Int], elapsedMs: Int? = nil
+        question: QuizQuestionRecord, correct: Bool, usedHint: Bool, chosen: [Int], elapsedMs: Int? = nil, waitForFeedback: Bool = false
     ) -> String {
         do {
             let id = question.id, group = question.setId
@@ -136,24 +149,33 @@ struct QuizAnswering {
             answer.elapsedMs = elapsedMs
             context.insert(answer)
             question.status = "answered"
-            if let itemKey = question.itemKey, let item = try context.fetch(FetchDescriptor<LearningItemRecord>(
-                predicate: #Predicate { $0.itemKey == itemKey }
-            )).first {
-                let reviewGrade = ReviewGrade(rawValue: grade) ?? .unknown
-                if item.kind == "word", let key = item.lookupKey, let word = WordLookupStore.find(key: key, in: context) {
-                    var state = FSRSReviewService(context: context).grade(itemKind: FSRSRows.word, itemKey: key,
-                        legacy: LearningStore.state(of: word), grade: reviewGrade, at: stamp, bookID: nil)
-                    state.answers[state.answers.count - 1].quizAnswerID = answer.id
-                    word.reviewData = try JSONEncoder().encode(state)
-                } else if item.kind == "grammar" {
-                    gradeGrammar(itemKey: itemKey, grade: reviewGrade, at: stamp)
-                }
+            // Practice records an answer only. A formal review rating owns the schedule.
+            if !waitForFeedback { try markComplete(group) }
+            if context.container.schema.entities.contains(where: { $0.name == "LearningLink" }) {
+                try LearningUpgrade.put("feedback:" + group.uuidString, id.uuidString, in: context)
             }
-            try markComplete(group)
             try context.save()
             LearningChange.post()
             return grade
         } catch { context.rollback(); return "" }
+    }
+
+    func feedback(for set: QuizSetRecord) throws -> QuizAnswerRecord? {
+        guard set.status != "done", context.container.schema.entities.contains(where: { $0.name == "LearningLink" }),
+              let marker = try LearningUpgrade.link("feedback:" + set.id.uuidString, in: context),
+              let question = UUID(uuidString: marker.value) else { return nil }
+        let group = set.id
+        return try context.fetch(FetchDescriptor<QuizAnswerRecord>(predicate: #Predicate {
+            $0.setId == group && $0.questionId == question
+        }, sortBy: [SortDescriptor(\.answeredAt)])).first
+    }
+
+    func acknowledge(_ set: QuizSetRecord) throws {
+        guard context.container.schema.entities.contains(where: { $0.name == "LearningLink" }),
+              let marker = try LearningUpgrade.link("feedback:" + set.id.uuidString, in: context) else { return }
+        context.delete(marker)
+        try markComplete(set.id)
+        try context.save()
     }
 
     private func markComplete(_ group: UUID) throws {
@@ -204,7 +226,27 @@ struct QuizAnswering {
     @discardableResult
     func removeQuestion(_ question: QuizQuestionRecord) -> Bool {
         guard question.status != "removed" else { return true }
+        // rollback() restores the store but SwiftData can leave a retained model
+        // showing its last assignment. Restore the values observed by the open screen too.
+        var restore: [() -> Void] = []
+        func preserveSchedule(_ row: FSRSStateRecord) {
+            let state = row.state, step = row.step, stability = row.stability, difficulty = row.difficulty
+            let due = row.dueAt, last = row.lastReviewAt, stamp = row.updatedAt
+            let reps = row.reps, lapses = row.lapses, migrated = row.migratedFromLegacy
+            restore.append {
+                row.state = state; row.step = step; row.stability = stability; row.difficulty = difficulty
+                row.dueAt = due; row.lastReviewAt = last; row.updatedAt = stamp
+                row.reps = reps; row.lapses = lapses; row.migratedFromLegacy = migrated
+            }
+        }
         do {
+            let group = question.setId, previous = question.status
+            guard let set = try context.fetch(FetchDescriptor<QuizSetRecord>(predicate: #Predicate { $0.id == group })).first else { return false }
+            let count = set.questionCount, status = set.status, finished = set.finishedAt
+            restore.append {
+                question.status = previous
+                set.questionCount = count; set.status = status; set.finishedAt = finished
+            }
             let questionID = question.id
             let answers = try context.fetch(FetchDescriptor<QuizAnswerRecord>(predicate: #Predicate { $0.questionId == questionID }))
             question.status = "removed"
@@ -213,9 +255,11 @@ struct QuizAnswering {
                 if item.kind == "word", let lookup = item.lookupKey, let word = WordLookupStore.find(key: lookup, in: context) {
                     let old = LearningStore.state(of: word)
                     let ids = Set(answers.map(\.id))
-                    if let index = old.answers.firstIndex(where: { $0.quizAnswerID.map(ids.contains) ?? false }) {
-                        let later = old.answers.dropFirst(index + 1)
-                        if later.allSatisfy({ $0.reviewGrade != nil }) {
+                    if old.answers.contains(where: { $0.quizAnswerID.map(ids.contains) ?? false }) {
+                        if old.answers.allSatisfy({ $0.reviewGrade != nil }) {
+                            let data = word.reviewData
+                            restore.append { word.reviewData = data }
+                            if let row = FSRSRows.row(kind: FSRSRows.word, key: lookup, in: context) { preserveSchedule(row) }
                             var replay = WordReviewState()
                             let service = FSRSReviewService(context: context)
                             for event in old.answers where !(event.quizAnswerID.map(ids.contains) ?? false) {
@@ -227,6 +271,7 @@ struct QuizAnswering {
                             if replay.answers.isEmpty, let row = FSRSRows.row(kind: FSRSRows.word, key: lookup, in: context) { context.delete(row) }
                             replay.mark = old.mark
                             replay.paused = old.paused
+                            replay.priorAnswers = old.priorAnswers
                             word.reviewData = try JSONEncoder().encode(replay)
                         }
                     }
@@ -236,6 +281,7 @@ struct QuizAnswering {
                     let kept = try context.fetch(FetchDescriptor<QuizAnswerRecord>(sortBy: [SortDescriptor(\.answeredAt)]))
                         .filter { valid.contains($0.questionId) }
                     if row.reps == kept.count + answers.count {
+                        preserveSchedule(row)
                         row.reps = 0; row.lapses = 0
                         for answer in kept {
                             gradeGrammar(itemKey: key, grade: ReviewGrade(rawValue: answer.grade) ?? .unknown, at: answer.answeredAt)
@@ -244,11 +290,20 @@ struct QuizAnswering {
                     }
                 }
             }
+            if context.container.schema.entities.contains(where: { $0.name == "LearningLink" }),
+               let marker = try LearningUpgrade.link("feedback:" + question.setId.uuidString, in: context),
+               UUID(uuidString: marker.value) == questionID {
+                context.delete(marker)
+            }
             try markComplete(question.setId)
-            try context.save()
+            try commitRemoval(context)
             LearningChange.post()
             return true
-        } catch { context.rollback(); return false }
+        } catch {
+            for undo in restore.reversed() { undo() }
+            context.rollback()
+            return false
+        }
     }
 
     @discardableResult
@@ -265,7 +320,7 @@ struct QuizAnswering {
             guard let answer = try context.fetch(FetchDescriptor<QuizAnswerRecord>(predicate: #Predicate { $0.questionId == id },
                 sortBy: [SortDescriptor(\.answeredAt)])).first else { return false }
             answer.explanationText = text
-            if note { answer.explanationNote = text }
+            if note && answer.explanationNote == nil { answer.explanationNote = text }
             try context.save()
             return true
         } catch { context.rollback(); return false }
@@ -290,11 +345,11 @@ struct QuizAnswering {
 
     /// The set the reader can start now: a ready or doing one, newest first.
     static func openSet(in context: ModelContext) -> QuizSetRecord? {
-        var descriptor = FetchDescriptor<QuizSetRecord>(
+        let descriptor = FetchDescriptor<QuizSetRecord>(
             predicate: #Predicate { $0.status == "ready" || $0.status == "doing" }, sortBy: [SortDescriptor(\.createdAt, order: .reverse)]
         )
-        descriptor.fetchLimit = 1
-        return (try? context.fetch(descriptor))?.first
+        let rows = (try? context.fetch(descriptor)) ?? []
+        return rows.first { $0.status == "doing" } ?? rows.first
     }
 }
 
@@ -325,19 +380,26 @@ final class LearningTextService: LearningTextPort {
 
     func run(feature: AIUsageFeature, system: String, user: String, maxOutputTokens: Int, auto: Bool) async -> String? {
         let learning = settings()
+        let revision = LearningAttempt.revision
+        if auto {
+            guard learning.allowsAutomatic(feature),
+                  await LearningNetwork.isOnWiFi(allowMetered: !learning.wifiOnly), settings() == learning, revision == LearningAttempt.revision else { return nil }
+        }
         let used = learning.dailyTokenCap > 0 ? tokensToday() : 0
         if LearningUsageCap.verdict(auto: auto, tokensToday: used, cap: learning.dailyTokenCap) == .stopped { return nil }
         let store = translationSettings()
         do {
             if learning.modelProviderId.isEmpty, store.provider == .backendProxy, let backend = store.backendConfiguration {
-                let caller = AIStructuredProxyCaller(configuration: backend)
+                let caller = AIStructuredProxyCaller(configuration: backend, client: URLSessionBackendTranslationHTTPClient.learning)
                 let request = JerreaderStructuredRequestBuilder.request(
                     format: .chatCompletions, model: backend.model ?? "", system: system, user: user, maxOutputTokens: maxOutputTokens
                 )
-                return Self.text(of: try await caller.send(request, feature: feature), format: .chatCompletions)
+                let response = try await caller.send(request, feature: feature)
+                guard !auto || (settings().allowsAutomatic(feature) && revision == LearningAttempt.revision) else { return nil }
+                return Self.text(of: response, format: .chatCompletions)
             }
             guard let configuration = store.learningConfiguration(settings: learning) else { return nil }
-            let caller = AIStructuredCaller(configuration: configuration)
+            let caller = AIStructuredCaller(configuration: configuration, client: URLSessionBackendTranslationHTTPClient.learning)
             let format = AIStructuredCaller.format(of: configuration.style)
             let extra = AIStructuredCaller.jsonFields(AIRequestTuning.extraFields(
                 kind: configuration.provider, style: configuration.style, model: configuration.model,
@@ -347,7 +409,9 @@ final class LearningTextService: LearningTextPort {
                 format: format, model: configuration.model, system: system, user: user,
                 maxOutputTokens: maxOutputTokens, temperature: 0.2, extraFields: extra
             )
-            return Self.text(of: try await caller.send(request, feature: feature), format: format)
+            let response = try await caller.send(request, feature: feature)
+            guard !auto || (settings().allowsAutomatic(feature) && revision == LearningAttempt.revision) else { return nil }
+            return Self.text(of: response, format: format)
         } catch {
             return nil
         }
@@ -396,11 +460,16 @@ struct WordSenseFollower {
     var aiConfigured: @MainActor () -> Bool
     var tokensToday: @MainActor () -> Int
 
+    var revision: @MainActor () -> Int = { LearningAttempt.revision }
+
+    var permission: Int? { settings().allowsAutomatic(.explain) ? revision() : nil }
+
     /// The delay between the card's answer and the call.
     static let delay: Duration = .seconds(1)
 
     /// The cleaned one-line meaning in this sentence, or nil when nothing was sent or nothing usable came back.
-    func follow(word: String, sentence: String) async -> String? {
+    func follow(word: String, sentence: String, expected: Int? = nil) async -> String? {
+        guard let token = permission, expected == nil || token == expected else { return nil }
         let learning = settings()
         let used = learning.dailyTokenCap > 0 ? tokensToday() : 0
         guard SenseFollowRules.shouldFollow(
@@ -409,7 +478,7 @@ struct WordSenseFollower {
         guard let raw = await port.run(
             feature: .explain, system: SenseFollowRules.system, user: SenseFollowRules.user(word: word, sentence: sentence),
             maxOutputTokens: SenseFollowRules.maxOutputTokens, auto: true
-        ) else { return nil }
+        ), permission == token else { return nil }
         return SenseFollowRules.clean(raw)
     }
 
@@ -472,7 +541,7 @@ struct DemoLearningSeed {
         }
         var itemKeys: [String] = []
         for demo in DemoLearningData.items {
-            let itemKey = LearningItemRules.itemKey(kind: demo.kind, language: DemoLearningData.language, canonical: demo.canonical)
+            let itemKey = "demo|" + LearningItemRules.itemKey(kind: demo.kind, language: DemoLearningData.language, canonical: demo.canonical)
             itemKeys.append(itemKey)
             let item = LearningItemRecord(itemKey: itemKey, kind: demo.kind, language: DemoLearningData.language, canonical: demo.canonical, at: stamp)
             item.surface = demo.surface
@@ -559,12 +628,21 @@ struct DemoLearningSeed {
     private static func matches(_ link: LearningItemSourceRecord, _ row: ReadSentenceRecord) -> DemoLearningData.Item? {
         DemoLearningData.items.first { sample in
             sample.sentenceIndex == row.pageIndex && link.createdAt == row.firstReadAt &&
-            link.itemKey == LearningItemRules.itemKey(kind: sample.kind, language: DemoLearningData.language, canonical: sample.canonical) &&
+            [link.itemKey, String(link.itemKey.dropFirst(5))].contains(
+                LearningItemRules.itemKey(kind: sample.kind, language: DemoLearningData.language, canonical: sample.canonical)) &&
+            (link.itemKey.hasPrefix("demo|") || link.itemKey.hasPrefix(sample.kind + "|")) &&
             link.fragment == sample.surface && (link.senseNote.isEmpty || link.senseNote == sample.meaning)
         }
     }
 
     private func isUntouched(_ item: LearningItemRecord, sample: DemoLearningData.Item, created: Date) throws -> Bool {
+        if item.itemKey.hasPrefix("demo|"), item.createdAt == created,
+           item.meaning == sample.meaning, item.grammarNoteIdsJson == nil,
+           item.lookupKey == nil || item.lookupKey?.hasPrefix("demo|") == true {
+            if item.status == "accepted" && item.kind == "word" && item.lookupKey == nil { return false }
+            let key = item.itemKey
+            return try context.fetchCount(FetchDescriptor<FSRSStateRecord>(predicate: #Predicate { $0.itemKey == key })) == 0
+        }
         guard item.createdAt == created, item.updatedAt == created, item.status == "suggested",
               item.sourceCount == 1, item.lookupKey == nil, item.grammarNoteIdsJson == nil,
               item.kind == sample.kind, item.language == DemoLearningData.language, item.canonical == sample.canonical,
@@ -624,6 +702,17 @@ struct DemoLearningSeed {
                 } else {
                     item.sourceCount = count
                 }
+            }
+            for word in try context.fetch(FetchDescriptor<WordLookupRecord>()) where word.lookupKey.hasPrefix("demo|") {
+                context.delete(word)
+            }
+            for state in try context.fetch(FetchDescriptor<FSRSStateRecord>()) where state.itemKind == "word" && state.itemKey.hasPrefix("demo|") {
+                context.delete(state)
+            }
+            if context.container.schema.entities.contains(where: { $0.name == "LearningLink" }) {
+                let feedback = Set(sets.map { "feedback:" + $0.id.uuidString })
+                for link in try context.fetch(FetchDescriptor<LearningLink>()) where
+                    link.key.hasPrefix("pausedWord:demo|") || feedback.contains(link.key) { context.delete(link) }
             }
             for set in sets {
                 let id = set.id

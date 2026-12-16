@@ -73,6 +73,10 @@ enum WordLookupStore {
                 createdAt: date,
                 lastLookedUpAt: date
             )
+            if modelContext.container.schema.entities.contains(where: { $0.name == "LearningLink" }),
+               let link = try LearningUpgrade.link("pausedWord:" + record.lookupKey, in: modelContext) {
+                record.reviewData = Data(base64Encoded: link.value)
+            }
             modelContext.insert(record)
             try modelContext.save()
             return record
@@ -120,9 +124,10 @@ enum WordLookupStore {
         let found: WordLookupRecord?
         do {
             let records = try modelContext.fetch(descriptor)
-            found = records.first { $0.lookupKey == key }
-                ?? records.first { normalizedTerm($0.surfaceForm) == surface }
-                ?? records.first { $0.lemma.map { normalizedTerm($0) } == surface }
+            let personal = records.filter { !$0.lookupKey.hasPrefix("demo|") }
+            found = personal.first { $0.lookupKey == key }
+                ?? personal.first { normalizedTerm($0.surfaceForm) == surface }
+                ?? personal.first { $0.lemma.map { normalizedTerm($0) } == surface }
         } catch {
             throw WordLookupStoreError.persistenceFailed
         }
@@ -158,6 +163,10 @@ enum WordLookupStore {
         for record: WordLookupRecord,
         in modelContext: ModelContext
     ) throws {
+        if !isFavorite, let data = record.reviewData, !record.lookupKey.hasPrefix("demo|"),
+           modelContext.container.schema.entities.contains(where: { $0.name == "LearningLink" }) {
+            try LearningUpgrade.put("pausedWord:" + record.lookupKey, data.base64EncodedString(), in: modelContext)
+        }
         record.isFavorite = isFavorite
         var crops: Set<String> = []
         if !isFavorite, !record.isInHistory {

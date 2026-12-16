@@ -176,6 +176,26 @@ enum LearningUIFixture {
         let comicLocator = "{\"href\":\"page-3.jpg\",\"type\":\"image/jpeg\",\"locations\":{\"position\":3}}"
         let region = LearningRegion(x: 0.12, y: 0.30, w: 0.10, h: 0.25).jsonString
 
+        if ProcessInfo.processInfo.arguments.contains("--jerreader-learning-locations") {
+            for (volume, locator, isComic) in [(book, bookLocator, false), (comic, comicLocator, true)] {
+                let text = "雨がやんだ。"
+                let page = isComic ? 2 : nil
+                let key = ReadSentenceRules.key(bookID: volume.id.uuidString, pageIndex: page, text: text)
+                context.insert(ReadSentenceRecord(sentenceKey: key, bookID: volume.id, bookTitle: volume.title,
+                    sourceKind: isComic ? "comic" : "book", sourceText: text, translatedText: "雨停了。",
+                    sourceLanguage: "ja", targetLanguage: "zh-Hans", providerIdentifier: "offline",
+                    locatorJSON: locator, pageIndex: page, regionJSON: isComic ? region : nil))
+                if !isComic {
+                    let name = "〜がやむ"
+                    let itemKey = LearningItemRules.itemKey(kind: "grammar", language: "ja", canonical: name)
+                    let item = LearningItemRecord(itemKey: itemKey, kind: "grammar", language: "ja", canonical: name)
+                    item.meaning = "雨等自然现象停止"
+                    context.insert(item)
+                    context.insert(LearningItemSourceRecord(itemKey: itemKey, sentenceKey: key, fragment: "やんだ"))
+                }
+            }
+        }
+
         func word(
             _ surface: String, reading: String, meaning: String, sentence: String?, review: WordReviewState?,
             favorite: Bool = true, history: Bool = true
@@ -249,6 +269,14 @@ enum LearningUIFixture {
             translatedText: "每天读日语书。", sourceLanguage: .japanese, targetLanguage: .simplifiedChinese,
             providerIdentifier: "UI fixture", bookID: book.id, bookTitle: book.title, locatorJSON: bookLocator)
         sentence.practiceData = try JSONEncoder().encode(SentencePractice(answer: "読む", prompt: "毎日、日本語の本を［____］。"))
+        if ProcessInfo.processInfo.arguments.contains("--jerreader-learning-locations") {
+            sentence.sourceText = "駅を出た。\n橋を渡った。\n森を抜けた。\n丘を登った。\nやっと海が見えた。"
+            sentence.translatedText = "出站过桥，穿过树林，爬上山坡，终于看见了海。"
+            sentence.practiceData = nil
+            hesitate.aiAnalysis = "动词原形在这里表示犹豫。"
+            hesitate.sentenceContext = "決断を躊躇う。"
+            hesitate.examplesData = try JSONEncoder().encode([WordExample(sourceText: "彼は一瞬躊躇った。", translatedText: "他犹豫了一下。")])
+        }
         context.insert(sentence)
         let line = TranslationFavoriteRecord(favoriteKey: "ui-comic-line", sourceText: "胸が高鳴る…！",
             translatedText: "心怦怦直跳……！", sourceLanguage: .japanese, targetLanguage: .simplifiedChinese,
@@ -261,7 +289,7 @@ enum LearningUIFixture {
         context.insert(line)
         context.insert(GrammarNoteRecord(GrammarNoteDraft(title: "〜ながら：同时进行的动作", sentence: "音楽を聞きながら、本を読む。",
             explanation: "动词ます形去掉ます后接「ながら」，表示同一个人同时进行两个动作，重点通常在后面的动作。",
-            language: "ja", tags: "同时进行，接续", bookID: book.id, bookTitle: book.title)))
+            language: "ja", tags: "同时进行，接续", bookID: book.id, bookTitle: book.title, locatorJSON: bookLocator)))
         try context.save()
     }
 

@@ -72,6 +72,15 @@ class ChatGPTPlanCompletionTest {
         assertEquals("Bearer access-2", client.requests[2].headers["Authorization"])
     }
 
+    @Test fun learningStopsAtTheFirstRefusalWithoutSendingThePromptAgain() = runBlocking<Unit> {
+        val client = FakePlanClient { ChatGPTPlanHttpResponse(401, "") }
+        val failure = runCatching {
+            completion(client).complete(direct(), "instructions", "text", quick = true, allowAuthReplay = false)
+        }.exceptionOrNull()
+        assertEquals(ChatGPTPlanServiceFailure.SignInRequired(), failure)
+        assertEquals(listOf(ChatGPTPlan.RESPONSES_URL), client.requests.map { it.url })
+    }
+
     @Test fun aSecondRefusalNeedsANewSignIn() = runBlocking<Unit> {
         val client = FakePlanClient { request ->
             if (request.url == ChatGPTPlan.TOKEN_URL) {

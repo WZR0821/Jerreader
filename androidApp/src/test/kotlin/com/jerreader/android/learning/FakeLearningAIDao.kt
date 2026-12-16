@@ -207,6 +207,10 @@ internal class FakeLearningAIDao : LearningAIDao {
     override suspend fun manualSetSince(since: Long) = quizSets.values
         .filter { !it.prepared && it.status in listOf("ready", "doing") && it.createdAtEpochMillis >= since }.maxByOrNull { it.createdAtEpochMillis }
 
+    override suspend fun updateQuestionCount(id: String, count: Int) {
+        quizSets[id]?.let { quizSets[id] = it.copy(questionCount = count) }
+    }
+
     override suspend fun updateQuizSetStatus(id: String, status: String, finishedAt: Long?) {
         quizSets[id]?.let { quizSets[id] = it.copy(status = status, finishedAtEpochMillis = finishedAt) }
     }

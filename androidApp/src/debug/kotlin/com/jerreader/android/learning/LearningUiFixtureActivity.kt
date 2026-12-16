@@ -22,6 +22,13 @@ import kotlinx.coroutines.launch
 class LearningUiFixtureActivity : ComponentActivity() {
     private var coverSelection: ((String) -> Unit)? = null
     private var fixtureGraph: AppGraph? = null
+
+    suspend fun managedWordState(surface: String) = checkNotNull(fixtureGraph).database.learningDao()
+        .allWords().single { it.surfaceForm == surface && it.isFavorite }.let { WordReviewCodec.decode(it.reviewJson) }
+
+    suspend fun manualLearningTaskIds(): Set<String> =
+        checkNotNull(fixtureGraph).database.learningAiDao().allTasks().filterNot { it.auto }.map { it.id }.toSet()
+
     private val cropNames = mutableListOf<String>()
     private val chooseCover = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
         val selected = coverSelection
@@ -66,6 +73,33 @@ class LearningUiFixtureActivity : ComponentActivity() {
                 cropNames += LearningUiFixtureSeed.seed(
                     graph, db, System.currentTimeMillis(), intent.getIntExtra("wordCount", 1).coerceIn(1, 2000)
                 )
+            }
+            if (intent.getBooleanExtra("locations", false)) {
+                with(LearningUiFixtureSeed) {
+                    for (comic in listOf(false, true)) {
+                        val id = if (comic) COMIC_ID else BOOK_ID
+                        db.learningAiDao().insertSentenceIgnoringExisting(com.jerreader.android.data.ReadSentenceEntity(
+                            "s-$id", "cache-$id", id, if (comic) COMIC_TITLE else BOOK_TITLE, if (comic) "comic" else "book", "card",
+                            "雨がやんだ。", "雨停了。", "ja", "zh-Hans", "offline", if (comic) COMIC_LOCATOR else BOOK_LOCATOR,
+                            if (comic) 2 else null, if (comic) REGION else null, null, 1, 1, 1, false, null))
+                    }
+                    val dao = db.learningDao()
+                    val sentence = requireNotNull(dao.translationFavorite("ui-sentence"))
+                    dao.upsertTranslationFavorite(sentence.copy(sourceText = "駅を出た。\n橋を渡った。\n森を抜けた。\n丘を登った。\nやっと海が見えた。",
+                        translatedText = "出站过桥，穿过树林，爬上山坡，终于看见了海。", practiceJson = null))
+                    val word = requireNotNull(dao.word(key("躊躇う")))
+                    dao.upsertWord(word.copy(aiAnalysis = "动词原形在这里表示犹豫。", sentenceContext = "決断を躊躇う。"))
+                }
+            }
+            if (intent.getBooleanExtra("answerNote", false)) {
+                val ai = db.learningAiDao()
+                ai.insertQuizSetsIgnoringExisting(listOf(com.jerreader.android.data.QuizSetEntity(
+                    "notes", 1, "{}", "done", 1, false, null, null, 2)))
+                val payload = """{"prompt":"本句中読む的含义","sentence":"毎日、日本語の本を読む。","options":["读","写"],"answer":0}"""
+                ai.insertQuizQuestionsIgnoringExisting(listOf(com.jerreader.android.data.QuizQuestionEntity(
+                    "q", "notes", 0, "word_meaning", "sentence|ui-sentence", "favorite:ui-sentence", payload, "hash", "answered", 1)))
+                ai.insertQuizAnswersIgnoringExisting(listOf(com.jerreader.android.data.QuizAnswerEntity(
+                    "a", "q", "notes", 2, false, false, "unknown", null, 1, "阅读动词的用法", "我的笔记 #focus")))
             }
             setContent {
                 val density = LocalDensity.current

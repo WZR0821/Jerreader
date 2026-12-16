@@ -159,6 +159,7 @@ final class EPUBReaderViewModel {
     private(set) var isPDFPaperModeEnabled: Bool
 
     private let initialLocatorJSON: String?
+    private let initialComicPage: Int?
     /// 回到原文 from a comic's word or line (2.7.0): the balloon to outline for
     /// about a second once its page is on screen.
     private let initialFlashRegion: LearningRegion?
@@ -389,6 +390,7 @@ final class EPUBReaderViewModel {
             OfflineFirstLexicalLookupService(),
         translationSettings: TranslationSettingsStore? = nil,
         initialLocatorJSON: String? = nil,
+        initialComicPage: Int? = nil,
         flashRegion: LearningRegion? = nil,
         publicationService: (any ReaderPublicationOpening)? = nil,
         loadTiming: ReaderLoadTiming = .standard,
@@ -400,6 +402,7 @@ final class EPUBReaderViewModel {
             }
     ) {
         self.initialLocatorJSON = initialLocatorJSON
+        self.initialComicPage = initialComicPage
         self.initialFlashRegion = flashRegion
         self.book = book
         // Read before this open's first saved location overwrites it.
@@ -709,7 +712,10 @@ final class EPUBReaderViewModel {
             }
             activePublicationService = publicationService
             let initialLocation: Locator?
-            if let json = initialLocatorJSON ?? book.lastReadLocatorJSON {
+            if isComicBook, initialComicPage != nil {
+                // A saved page belongs to the selected balloon. The reading cursor may have moved.
+                initialLocation = nil
+            } else if let json = initialLocatorJSON ?? book.lastReadLocatorJSON {
                 let saved = try? Locator(jsonString: json)
                 if let saved,
                    publication.readingOrder.contains(where: {
@@ -792,6 +798,7 @@ final class EPUBReaderViewModel {
                         publication: publication,
                         bookFileURL: fileURL,
                         initialLocation: initialLocation,
+                        initialPageIndex: initialComicPage,
                         bookID: book.id,
                         bookLanguage: book.language,
                         detectedDirection: detectedComicDirection,
@@ -1872,11 +1879,12 @@ final class EPUBReaderViewModel {
         }
         let follower = senseFollowerOverride
             ?? WordSenseFollower.make(in: modelContext, translationSettings: translationSettings)
+        guard let permission = follower.permission else { return }
         let delay = senseFollowDelay
         senseFollowTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: delay)
             guard let self, !Task.isCancelled, self.wordWindow?.id == window.id else { return }
-            guard let sense = await follower.follow(word: window.word, sentence: window.context) else { return }
+            guard let sense = await follower.follow(word: window.word, sentence: window.context, expected: permission) else { return }
             guard !Task.isCancelled, self.wordWindow?.id == window.id else { return }
             self.senseFollowCache[key] = sense
             self.wordWindow?.senseLine = sense
@@ -2396,7 +2404,7 @@ final class EPUBReaderViewModel {
                         Self.lookupLog.notice("A favorite's learning crop could not be made.")
                         return
                     }
-                    store.attachCrop(jpeg, bookID: bookID, result: result)
+                    store.attachCrop(jpeg, bookID: bookID, result: result, pageIndex: place.pageIndex)
                 }
             }
         } catch {
@@ -2463,16 +2471,13 @@ final class EPUBReaderViewModel {
                 }
             }
 
+            // Saving a translation is not consent to send a second request for a definition.
             let explanation: WordExplanation
-            do {
-                explanation = try await self.lexicalLookupService.lookup(
-                    word: term,
-                    sentenceContext: context,
-                    language: sourceLanguage
-                )
-            } catch is CancellationError {
-                return
-            } catch {
+            if let local = await self.lexicalLookupService.localLookup(
+                word: term, sentenceContext: context, language: sourceLanguage
+            ) {
+                explanation = local
+            } else {
                 explanation = WordExplanation(
                     surfaceForm: term,
                     lemma: nil,
@@ -3458,7 +3463,8 @@ final class EPUBReaderViewModel {
             bookID: request.bookID,
             sourceText: result.sourceText,
             sourceLanguage: result.sourceLanguage,
-            targetLanguage: result.targetLanguage
+            targetLanguage: result.targetLanguage,
+            pageIndex: comicController?.presentedLearningPlace?.pageIndex
         )
     }
 
@@ -3654,16 +3660,6 @@ final class EPUBReaderViewModel {
     /// The card's sentence is one the reader has read (2.10.0): kept for the
     /// learning features, with the book, and for a comic its page and balloon.
     /// A single word is not a sentence; its lookup is counted elsewhere.
-    var practiceSentence: ReadSentenceInput? {
-        guard case let .success(request, result, _) = translationState, result.providerIdentifier != "local-dictionary",
-              TranslationOutputPolicy.validated(result) != nil else { return nil }
-        let place = encounterContext(for: request, translation: result.translatedText, surface: nil)
-        return ReadSentenceInput(bookID: book.id, bookTitle: book.title, sourceKind: place.sourceKind,
-            sourceText: request.sourceText, translatedText: result.translatedText,
-            sourceLanguage: (request.sourceLanguage ?? result.sourceLanguage).rawValue, targetLanguage: request.targetLanguage.rawValue,
-            providerIdentifier: result.providerIdentifier, locatorJSON: request.locatorJSON, pageIndex: place.pageIndex, regionJSON: place.regionJSON)
-    }
-
     private func recordReadSentence(for request: ReaderTranslationRequest, result: TranslationResult) {
         guard result.providerIdentifier != "local-dictionary",
               let language = request.sourceLanguage
@@ -3939,17 +3935,10 @@ final class EPUBReaderViewModel {
         // Not cancelled by the next card: the lookup counts either way, and
         // only the card that asked shows the count.
         let task = Task { [weak self] in
-            let explanation: WordExplanation
-            do {
-                explanation = try await service.lookup(
-                    word: term,
-                    sentenceContext: nil,
-                    language: language
-                )
-            } catch {
-                Self.lookupLog.notice("A translation card's word lookup failed; nothing was counted.")
-                return
-            }
+            // A background tally can never fall through to the online dictionary.
+            guard let explanation = await service.localLookup(
+                word: term, sentenceContext: nil, language: language
+            ) else { return }
             guard let self, !self.isClosed else { return }
             do {
                 try self.recordCardLookup(explanation, cardID: cardID, encounter: encounter)
@@ -4045,7 +4034,8 @@ final class EPUBReaderViewModel {
             sourceKind: .book,
             sentence: request.contextText ?? request.sourceText,
             surface: surface,
-            translation: translation,
+            // Word cards translate the selection only, not the surrounding sentence.
+            translation: surface == nil && (request.contextText == nil || request.contextText == request.sourceText) ? translation : nil,
             locatorJSON: request.locatorJSON
         )
     }

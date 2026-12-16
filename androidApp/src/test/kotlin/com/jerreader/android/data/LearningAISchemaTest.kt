@@ -53,6 +53,20 @@ class LearningAISchemaTest {
         assertEquals(expected.sorted(), JerreaderDatabase.MIGRATION_11_12_STATEMENTS.sorted())
     }
 
+    @Test fun version13OnlyAddsReceiptsAndLinks() {
+        fun tables(version: Int): Map<String, String> {
+            val entities = schema(version).getJSONArray("entities")
+            return (0 until entities.length()).associate {
+                val table = entities.getJSONObject(it)
+                table.getString("tableName") to table.toString()
+            }
+        }
+        val old = tables(12)
+        val current = tables(13)
+        assertEquals(setOf("learning_links", "learning_receipts"), current.keys - old.keys)
+        assertEquals(old, current.filterKeys { it in old })
+    }
+
     @Test fun onlyTablesWereAdded() {
         val before = schema(11)
         val after = schema(12)

@@ -140,7 +140,7 @@ internal data class ReviewCard(
 )
 
 /** Where 回到原文 goes: a book, a saved place, and a comic balloon to outline. */
-internal data class ReviewOpenTarget(val bookId: String, val locatorJson: String?, val regionJson: String?)
+internal data class ReviewOpenTarget(val bookId: String, val locatorJson: String?, val regionJson: String?, val page: Int? = null)
 
 /** 回到原文 for a card, when the book is on the shelf and the place is known. */
 internal fun reviewOpenTarget(card: ReviewCard, shelfIds: Set<String>): ReviewOpenTarget? {
@@ -151,8 +151,12 @@ internal fun reviewOpenTarget(card: ReviewCard, shelfIds: Set<String>): ReviewOp
         }
         is ReviewSubject.Sentence -> Triple(subject.favorite.bookId, subject.favorite.locatorJson, subject.favorite.regionJson)
     }
-    if (bookId == null || !notebookCanOpen(bookId, locator, shelfIds)) return null
-    return ReviewOpenTarget(bookId, locator, region)
+    val page = when (val subject = card.subject) {
+        is ReviewSubject.Word -> card.encounter?.pageIndex
+        is ReviewSubject.Sentence -> subject.favorite.pageIndex
+    }
+    if (bookId == null || !notebookCanOpen(bookId, locator, shelfIds, page)) return null
+    return ReviewOpenTarget(bookId, locator, region, page)
 }
 
 private enum class ReviewPhase { INTRO, RUNNING, FINISHED }
@@ -291,12 +295,21 @@ fun ReviewSessionScreen(
         scope.launch {
             try {
                 val now = System.currentTimeMillis()
-                when (val subject = card.subject) {
+                val saved = when (val subject = card.subject) {
                     is ReviewSubject.Word -> {
                         // 2.10.0: the next due time comes from FSRS (the repository decides); the record keeps the answer as before.
-                        repository.gradeWord(subject.word.lookupKey, grade, now, card.bookId)
+                        repository.gradeWord(subject.word.lookupKey, grade, now, card.bookId, subject.word)
                     }
-                    is ReviewSubject.Sentence -> repository.gradeFavorite(subject.favorite.favoriteKey, grade, now)
+                    is ReviewSubject.Sentence -> repository.gradeFavorite(subject.favorite.favoriteKey, grade, now, subject.favorite)
+                }
+                if (saved == null) {
+                    queue = queue.drop(1)
+                    planned = maxOf(planned - 1, completed)
+                    revealed = false
+                    loadNext()
+                    if (current == null) finish()
+                    error = "这张卡已变更，已跳过，未重复计入。"
+                    return@launch
                 }
                 error = null
                 if (queue.isNotEmpty()) queue = queue.drop(1)
@@ -339,7 +352,7 @@ fun ReviewSessionScreen(
 
     fun openSource(target: ReviewOpenTarget) {
         scope.launch {
-            if (!openLearningSource(context, graph, target.bookId, target.locatorJson, target.regionJson)) {
+            if (!openLearningSource(context, graph, target.bookId, target.locatorJson, target.regionJson, target.page)) {
                 error = "这本书已不在书架上。"
             }
         }
@@ -368,17 +381,17 @@ fun ReviewSessionScreen(
     val manageRows by produceState(emptyList<Pair<WordLookupEntity, WordReviewState>>(), manageWords, showsManage) {
         value = if (showsManage) {
             withContext(Dispatchers.Default) {
-                manageWords.filter { it.isFavorite }.sortedBy { it.createdAtEpochMillis }
+                manageWords.filter { it.isFavorite && !it.lookupKey.startsWith("demo|") }.sortedBy { it.createdAtEpochMillis }
                     .map { it to WordReviewCodec.decode(it.reviewJson) }
             }
         } else {
             emptyList()
         }
     }
-    fun saveManaged(word: WordLookupEntity, state: WordReviewState) {
+    fun saveManaged(word: WordLookupEntity, state: WordReviewState?) {
         scope.launch {
             try {
-                repository.saveReview(word.lookupKey, state)
+                if (state == null) repository.resetSchedule(word.lookupKey) else repository.saveReview(word.lookupKey, state)
                 error = null
                 introTick++
             } catch (cancelled: CancellationException) {
@@ -389,6 +402,13 @@ fun ReviewSessionScreen(
         }
     }
 
+    var resetting by remember { mutableStateOf<WordLookupEntity?>(null) }
+    resetting?.let { word ->
+        androidx.compose.material3.AlertDialog(onDismissRequest = { resetting = null }, title = { Text("重置复习进度？") },
+            text = { Text("“" + word.surfaceForm + "”会从新词开始，保留收藏、历史评级、手动标记和暂停状态。") },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { resetting = null }) { Text("取消") } },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { resetting = null; saveManaged(word, null) }) { Text("确认重置") } })
+    }
     val continueBookId = remember(votes, shelfIds) { reviewContinueBookId(votes, shelfIds) }
 
     LearningPage {
@@ -511,7 +531,7 @@ fun ReviewSessionScreen(
                         ) { Text(if (state.paused) "恢复" else "暂停") }
                         // 重置进度 keeps a mark: only the schedule starts over.
                         LearningButton(
-                            onClick = { saveManaged(word, WordReviewState(mark = state.mark)) },
+                            onClick = { resetting = word },
                             kind = LearningButtonKind.TINTED
                         ) { Text("重置进度") }
                     }
@@ -524,7 +544,7 @@ fun ReviewSessionScreen(
 private fun manageStatusText(state: WordReviewState): String = when {
     state.paused -> "已暂停"
     state.mark != null -> VocabularyStatusRules.of(state).title
-    state.answers.isEmpty() -> "新词"
+    state.answers.isEmpty() && state.lastScheduledAt == null -> "新词"
     else -> "下次：${SimpleDateFormat("yyyy年M月d日 H:mm", Locale.CHINA).format(Date(state.dueAt))}"
 }
 
@@ -584,14 +604,16 @@ private fun ReviewRunningCard(
                 }
                 val language = LanguageCode.fromTag(word.language) ?: LanguageCode.JAPANESE
                 ReviewAnswerArea(revealed = revealed, revealTitle = "显示释义", onReveal = onReveal) {
-                    word.reading?.takeIf(String::isNotBlank)?.let { Text(it, style = JerreaderLearningType.title3, color = secondary) }
+                    word.reviewReading?.let { Text(it, style = JerreaderLearningType.title3, color = secondary) }
                     Text(
                         word.definitionsText.replace(LearningRecordRepository.DEFINITION_SEPARATOR, "；"),
                         style = JerreaderLearningType.body
                     )
                     if (encounter != null) {
                         if (crop != null && !sentence.isNullOrBlank()) ReviewLabelled("识字原文", sentence)
-                        encounter.translation?.takeIf(String::isNotBlank)?.let { ReviewLabelled("译文", it) }
+                        com.jerreader.shared.learning.LearningSessionRules.sentenceTranslation(
+                            encounter.translation, word.definitionsText.split(LearningRecordRepository.DEFINITION_SEPARATOR)
+                        )?.let { ReviewLabelled("译文", it) }
                     }
                     ReviewAnswerActions(
                         speakWord = if (language == LanguageCode.JAPANESE) word.surfaceForm else null,

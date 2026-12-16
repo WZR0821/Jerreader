@@ -38,7 +38,7 @@ class DemoLearningSeedTest {
         assertEquals("{\"source\":\"demo\"}", set.scopeJson)
         val questions = dao.quizQuestions.values.sortedBy { it.position }
         assertEquals(listOf("word_meaning", "cloze", "sentence_order"), questions.map { it.type })
-        assertEquals(listOf("word|ja|散歩", "word|ja|約束", "grammar|ja|〜にもかかわらず"), questions.map { it.itemKey })
+        assertEquals(listOf("demo|word|ja|散歩", "demo|word|ja|約束", "demo|grammar|ja|〜にもかかわらず"), questions.map { it.itemKey })
         // Every stored stem reads as a question the quiz page can play.
         assertTrue(questions.all { QuizQuestionView.parse(it.type, it.payloadJson) != null })
         assertTrue(flag.on)
@@ -96,7 +96,7 @@ class DemoLearningSeedTest {
         dao.sentences[sentence.id] = sentence.copy(sentenceKey = key)
         val source = dao.itemSources.values.first { it.sentenceKey == sentence.sentenceKey }
         dao.itemSources[source.id] = source.copy(sentenceKey = key)
-        val edited = dao.itemSources.values.first { it.itemKey == "word|ja|手紙" }
+        val edited = dao.itemSources.values.first { it.itemKey == "demo|word|ja|手紙" }
         dao.itemSources[edited.id] = edited.copy(senseNote = "个人笔记")
         seed.clear()
         assertEquals("个人笔记", dao.itemSources.values.single().senseNote)

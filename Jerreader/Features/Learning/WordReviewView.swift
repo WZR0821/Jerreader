@@ -62,6 +62,7 @@ struct ReviewSessionView: View {
     @State private var gradeEvent = ReviewGradeEvent()
     @State private var celebration = 0
     @State private var started = false
+    @State private var resetWord: WordLookupRecord?
 
     init(mode: Mode, bookID: UUID? = nil, bookTitle: String? = nil, showsIntro: Bool) {
         self.mode = mode
@@ -102,6 +103,16 @@ struct ReviewSessionView: View {
         }
         .navigationTitle(bookTitle == nil ? mode.title : "练这本")
         .learningReaderCover($reader)
+        .alert("重置复习进度？", isPresented: Binding(get: { resetWord != nil }, set: { if !$0 { resetWord = nil } }),
+               presenting: resetWord) { word in
+            Button("取消", role: .cancel) {}
+            Button("确认重置", role: .destructive) {
+                guard word.isFavorite, word.modelContext != nil else { return }
+                saveManaged(WordReviewState.decode(word.reviewData).resetSchedule(), word: word, reset: true)
+            }
+        } message: { word in
+            Text("“\(word.surfaceForm)”会从新词开始，保留收藏、历史评级、手动标记和暂停状态。")
+        }
         .sensoryFeedback(trigger: gradeEvent) { _, event in event.feedback }
         .onDisappear { SystemSpeechService.shared.stop() }
         .task {
@@ -209,7 +220,7 @@ struct ReviewSessionView: View {
             }
             if revealed {
                 VStack(alignment: .leading, spacing: 12) {
-                    if let reading = word.reading, !reading.isEmpty {
+                    if let reading = word.reviewReading, !reading.isEmpty {
                         Text(reading).font(.title3).foregroundStyle(.secondary)
                     }
                     Text(word.definitions.joined(separator: "；"))
@@ -218,7 +229,7 @@ struct ReviewSessionView: View {
                         if encounter.cropFileName != nil, let text = encounter.sentence {
                             labelled("识字原文", text)
                         }
-                        if let translation = encounter.translation, !translation.isEmpty {
+                        if let translation = LearningSessionRules.sentenceTranslation(encounter.translation, word.definitions) {
                             labelled("译文", translation)
                         }
                     }
@@ -364,13 +375,16 @@ struct ReviewSessionView: View {
     }
 
     private func answer(_ grade: ReviewGrade) {
-        guard let item = current else { return }
+        guard revealed, let item = current else { return }
         do {
-            switch item.subject {
-            case let .word(word):
-                try LearningStore.gradeWord(word, grade, bookID: item.bookID, in: context)
-            case let .sentence(favorite):
-                try LearningStore.grade(favorite, grade, in: context)
+            guard try item.applyIfCurrent(grade, in: context) else {
+                if !queue.isEmpty { queue.removeFirst() }
+                planned = max(planned - 1, completed)
+                revealed = false
+                error = "这张卡已更新或已移出复习，已跳过。"
+                loadCurrent()
+                if current == nil { finish() }
+                return
             }
         } catch {
             context.rollback()
@@ -440,7 +454,7 @@ struct ReviewSessionView: View {
     private var manageSection: some View {
         VStack(alignment: .leading, spacing: JerreaderSpacing.md) {
             LearningSectionHeading(title: "管理复习")
-            ForEach(manageWords) { word in
+            ForEach(manageWords.filter { !$0.lookupKey.hasPrefix("demo|") }) { word in
                 let state = LearningStore.state(of: word)
                 LearningCard {
                     Text(word.surfaceForm).font(.headline)
@@ -456,9 +470,7 @@ struct ReviewSessionView: View {
                             saveManaged(updated, word: word)
                         }
                         Button("重置进度") {
-                            var fresh = WordReviewState()
-                            fresh.mark = state.mark
-                            saveManaged(fresh, word: word)
+                            resetWord = word
                         }
                     }.buttonStyle(LearningActionStyle(kind: .tinted))
                 }
@@ -469,12 +481,15 @@ struct ReviewSessionView: View {
     private func manageStatusText(_ state: WordReviewState) -> String {
         if state.paused { return "已暂停" }
         if state.mark != nil { return VocabularyStatus.of(state).title }
-        if state.answers.isEmpty { return "新词" }
+        if state.isNew { return "新词" }
         return "下次：\(state.dueAt.formatted(date: .abbreviated, time: .shortened))"
     }
 
-    private func saveManaged(_ state: WordReviewState, word: WordLookupRecord) {
+    private func saveManaged(_ state: WordReviewState, word: WordLookupRecord, reset: Bool = false) {
         do {
+            if reset, let row = FSRSRows.row(kind: FSRSRows.word, key: word.lookupKey, in: context) {
+                context.delete(row)
+            }
             word.reviewData = try JSONEncoder().encode(state)
             try context.save()
             error = nil
@@ -528,6 +543,7 @@ final class ReviewCardContext: Identifiable {
 
     let id: UUID
     let subject: Subject
+    private let presentedReview: Data?
     let encounter: WordEncounterRecord?
     let status: VocabularyStatus
     let bookID: UUID?
@@ -535,9 +551,31 @@ final class ReviewCardContext: Identifiable {
     private init(id: UUID, subject: Subject, encounter: WordEncounterRecord?, status: VocabularyStatus, bookID: UUID?) {
         self.id = id
         self.subject = subject
+        switch subject {
+        case let .word(word): presentedReview = word.reviewData
+        case let .sentence(sentence): presentedReview = sentence.reviewData
+        }
         self.encounter = encounter
         self.status = status
         self.bookID = bookID
+    }
+
+    // The model instances are live. Compare with the data captured when the card was shown.
+    func applyIfCurrent(_ grade: ReviewGrade, in context: ModelContext) throws -> Bool {
+        let recordID = id
+        switch subject {
+        case .word:
+            let request = FetchDescriptor<WordLookupRecord>(predicate: #Predicate { $0.id == recordID })
+            guard let word = try context.fetch(request).first, word.isFavorite,
+                  word.reviewData == presentedReview, LearningStore.state(of: word).isInQueue else { return false }
+            try LearningStore.gradeWord(word, grade, bookID: bookID, in: context)
+        case .sentence:
+            let request = FetchDescriptor<TranslationFavoriteRecord>(predicate: #Predicate { $0.id == recordID })
+            guard let sentence = try context.fetch(request).first, sentence.reviewData == presentedReview,
+                  LearningStore.state(of: sentence).isInQueue else { return false }
+            try LearningStore.grade(sentence, grade, in: context)
+        }
+        return true
     }
 
     /// nil when the record is gone or no longer in a queue.
@@ -551,7 +589,7 @@ final class ReviewCardContext: Identifiable {
             descriptor.fetchLimit = 1
             guard let word = try? context.fetch(descriptor).first else { return nil }
             let state = LearningStore.state(of: word)
-            guard state.isInQueue else { return nil }
+            guard word.isFavorite, state.isInQueue else { return nil }
             let encounter = WordEncounterStore.reviewEncounter(
                 for: word.lookupKey, answers: state.answers.count, bookID: scopeBookID, in: context
             )
@@ -578,7 +616,7 @@ final class ReviewCardContext: Identifiable {
         case .word:
             guard let encounter,
                   LearningSourceAccess.canOpen(
-                      bookID: encounter.bookID, locatorJSON: encounter.locatorJSON, shelfIDs: shelfIDs),
+                      bookID: encounter.bookID, locatorJSON: encounter.locatorJSON, pageIndex: encounter.pageIndex, shelfIDs: shelfIDs),
                   let bookID = encounter.bookID
             else { return nil }
             return LearningReaderRequest(
@@ -587,7 +625,7 @@ final class ReviewCardContext: Identifiable {
             )
         case let .sentence(favorite):
             guard LearningSourceAccess.canOpen(
-                bookID: favorite.bookID, locatorJSON: favorite.locatorJSON, shelfIDs: shelfIDs),
+                bookID: favorite.bookID, locatorJSON: favorite.locatorJSON, pageIndex: favorite.pageIndex, shelfIDs: shelfIDs),
                 let bookID = favorite.bookID
             else { return nil }
             return LearningReaderRequest(

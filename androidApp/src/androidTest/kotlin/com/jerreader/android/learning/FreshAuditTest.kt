@@ -1,6 +1,16 @@
 package com.jerreader.android.learning
 
 import android.content.Context
+import com.jerreader.android.data.BookEntity
+import com.jerreader.android.data.TranslationCacheEntity
+import com.jerreader.android.translation.MockStructuredAI
+import com.jerreader.shared.ai.AITask
+import com.jerreader.shared.ai.AITaskStatus
+import com.jerreader.shared.ai.AITrigger
+import com.jerreader.shared.ai.QuizScope
+import com.jerreader.shared.ai.QuizPlanner
+import com.jerreader.shared.domain.LanguageCode
+import com.jerreader.shared.translation.TranslationResult
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.jerreader.android.data.JerreaderDatabase
@@ -34,7 +44,7 @@ class FreshAuditTest {
 
     @Before fun setUp() {
         db = Room.inMemoryDatabaseBuilder(context, JerreaderDatabase::class.java).build()
-        records = LearningRecordRepository(db.learningDao(), media = null, fsrs = FsrsReviewService(db.learningAiDao()))
+        records = LearningRecordRepository(db.learningDao(), media = null, fsrs = FsrsReviewService(db.learningAiDao()), database = db)
         actions = LearningItemActions(db.learningAiDao(), records)
         quiz = QuizRepository(db.learningAiDao(), records, actions)
     }
@@ -46,6 +56,63 @@ class FreshAuditTest {
         override fun isSet() = false
         override fun set() {}
     })
+    @Test fun revokingAndReopeningSettingsCannotRestoreAutomaticQuiz() {
+        val name = "temporary-learning-" + java.util.UUID.randomUUID()
+        try {
+            val store = LearningAISettingsStore(context, name)
+            org.junit.Assert.assertNull(store.sensePermission())
+            store.update { it.copy(sentencesConsent = true, autoQuiz = true, wifiOnly = false,
+                savesHistory = true, proactivity = com.jerreader.shared.ai.LearningProactivity.Normal) }
+            val old = requireNotNull(store.sensePermission())
+            assertTrue(store.allowsAutomatic(quiz = true))
+            store.update { it.copy(sentencesConsent = false) }
+            org.junit.Assert.assertNull(store.sensePermission())
+            val restored = LearningAISettingsStore(context, name)
+            restored.update { it.copy(sentencesConsent = true) }
+            assertTrue(requireNotNull(restored.sensePermission()) > old)
+            org.junit.Assert.assertFalse(restored.allowsAutomatic(quiz = true))
+            org.junit.Assert.assertFalse(restored.current().autoQuiz)
+            restored.update { it.copy(queuePaused = true) }
+            org.junit.Assert.assertNull(restored.sensePermission())
+        } finally { context.deleteSharedPreferences(name) }
+    }
+
+    @Test fun staleDirectGradeSkipsWithoutAnotherAnswer() = runBlocking<Unit> {
+        val now = System.currentTimeMillis()
+        val result = TranslationResult("雨停了。", LanguageCode.JAPANESE, LanguageCode.CHINESE_SIMPLIFIED, "offline")
+        val line = com.jerreader.android.ui.PracticeLine("雨がやんだ。", result)
+        val grade = com.jerreader.shared.review.ReviewGrade.Known
+        org.junit.Assert.assertFalse(line.grade(db, grade, true, false, null, "missing"))
+        dao.upsertFsrsState(FsrsRows.row("direct", line.key, com.jerreader.shared.review.Fsrs.newCard(now - 60000), 0, 0, false, now))
+        assertTrue(line.grade(db, grade, true, false, null, "first"))
+        val first = requireNotNull(dao.fsrsState("direct|" + line.key))
+        assertEquals(1, first.reps)
+        org.junit.Assert.assertFalse(line.grade(db, grade, true, false, null, "second"))
+        assertEquals(first, dao.fsrsState("direct|" + line.key))
+        assertNotNull(dao.quizSet("first"))
+        org.junit.Assert.assertNull(dao.quizSet("second"))
+        org.junit.Assert.assertNull(dao.quizSet("missing"))
+    }
+
+    @Test fun resettingOnlyClearsTheScheduleAndKeepsOneFormalEvent() = runBlocking<Unit> {
+        demo().seed()
+        val key = requireNotNull(actions.accept(dao.allItems().first { it.canonical == "散歩" }).lookupKey)
+        val snapshot = requireNotNull(records.lookupRecord(key))
+        val graded = requireNotNull(records.gradeWord(key, com.jerreader.shared.learning.ReviewGrade.UNKNOWN, 1000, expected = snapshot))
+        org.junit.Assert.assertNull(records.gradeWord(key, com.jerreader.shared.learning.ReviewGrade.UNKNOWN, 1001, expected = snapshot))
+        assertEquals(1, dao.fsrsState("word|$key")!!.reps)
+        assertNotNull(graded.answers.single().eventId)
+        assertNotNull(dao.fsrsState("word|$key"))
+        records.saveReview(key, graded.copy(paused = true, mark = "known"))
+        repeat(2) { records.resetSchedule(key) }
+        val row = requireNotNull(db.learningDao().word(key))
+        val state = WordReviewCodec.decode(row.reviewJson)
+        assertTrue(row.isFavorite && state.paused && state.mark == "known")
+        assertEquals(graded.answers, state.history)
+        assertTrue(state.answers.isEmpty())
+        org.junit.Assert.assertNull(dao.fsrsState("word|$key"))
+    }
+
     @Test fun realSourceSurvivesDemoClear() = runBlocking<Unit> {
         val seed = demo()
         seed.seed()
@@ -58,6 +125,99 @@ class FreshAuditTest {
         assertEquals("real sources after clear", 1, dao.sourcesOf(key).size)
         assertNotNull(dao.itemByKey(key))
     }
+    @Test fun dueDemoSurvivesNeitherCleanupNorDatabaseReopening() = runBlocking<Unit> {
+        for (sameName in listOf(false, true)) {
+            val name = "demo-reopen-" + java.util.UUID.randomUUID()
+            val flag = object : DemoFlag {
+                var used = false
+                override fun isSet() = used
+                override fun set() { used = true }
+            }
+            fun open() = Room.databaseBuilder(context, JerreaderDatabase::class.java, name).build()
+            val expected = if (sameName) 1 else 0
+            val temp = open()
+            try {
+                try {
+                    val ai = temp.learningAiDao()
+                    val words = temp.learningDao()
+                    val repo = LearningRecordRepository(words, media = null, fsrs = FsrsReviewService(ai), database = temp)
+                    val act = LearningItemActions(ai, repo)
+                    val sets = QuizRepository(ai, repo, act, database = temp)
+                    val seed = DemoLearningSeed(temp, flag)
+                    if (sameName) {
+                        // Obtain an isolated real record before creating any demo rows in this store.
+                        demo().seed()
+                        val sample = dao.allItems().first { it.canonical == "散歩" }
+                        val fixtureKey = requireNotNull(actions.accept(sample).lookupKey)
+                        val original = requireNotNull(db.learningDao().word(fixtureKey))
+                        words.upsertWord(original.copy(lookupKey = "ja|散歩", providerIdentifier = "real", definitionsText = "真实同名收藏",
+                            lookupCount = 7, reviewJson = null))
+                    }
+                    assertTrue(seed.isOffered(false))
+                    seed.seed()
+                    val key = requireNotNull(act.accept(ai.allItems().first { it.canonical == "散歩" }).lookupKey)
+                    val group = requireNotNull(sets.open(ai.allQuizSets().single().id))
+                    sets.answer(group.questions.first(), false, false, "wrong", 100, waitForFeedback = true)
+                    assertEquals(1, ai.allQuizAnswers().size)
+                    assertTrue(temp.sessionDao().answers(DemoLearningSeed.DEMO_SCOPE_JSON).first().isEmpty())
+                    val start = System.currentTimeMillis() - 1200000L
+                    repo.gradeWord(key, com.jerreader.shared.learning.ReviewGrade.UNKNOWN, start)
+                    val due = requireNotNull(ai.fsrsState("word|$key")).dueAtEpochMillis
+                    assertTrue(due > start && due < System.currentTimeMillis())
+                    assertEquals(expected, repo.reviewCandidates().size)
+                    val archive = com.jerreader.android.backup.LearningAIBackup.putInto(org.json.JSONObject(), ai)
+                    assertTrue(!archive.toString().contains("demo|"))
+                    assertEquals(0, archive.getJSONArray("quizSets").length())
+                    seed.clear()
+                    seed.clear()
+                } finally { temp.close() }
+                val reopened = open()
+                try {
+                    val ai = reopened.learningAiDao()
+                    val seed = DemoLearningSeed(reopened, flag)
+                    org.junit.Assert.assertFalse(seed.hasDemo())
+                    org.junit.Assert.assertFalse(seed.isOffered(false))
+                    assertTrue(ai.allSentences().isEmpty() && ai.allItems().isEmpty() && ai.allItemSources().isEmpty())
+                    assertTrue(ai.allQuizSets().isEmpty() && ai.allQuizQuestions().isEmpty() && ai.allQuizAnswers().isEmpty())
+                    assertTrue(ai.allFsrsStates().isEmpty())
+                    val words = reopened.learningDao().allWords()
+                    assertEquals(expected, words.size)
+                    if (sameName) {
+                        assertEquals("真实同名收藏", words.single().definitionsText)
+                        assertEquals(7, words.single().lookupCount)
+                        assertTrue(words.single().isFavorite)
+                    }
+                    val exported = com.jerreader.android.backup.LearningAIBackup.putInto(org.json.JSONObject(), ai)
+                    assertTrue(!exported.toString().contains("demo|"))
+                    assertEquals(0, exported.getJSONArray("quizSets").length())
+                } finally { reopened.close() }
+            } finally { context.deleteDatabase(name) }
+        }
+    }
+
+    @Test fun demoDoesNotChangeOrExportARealFavoriteWithTheSameName() = runBlocking<Unit> {
+        val seed = demo()
+        seed.seed()
+        val item = dao.allItems().first { it.canonical == "散歩" }
+        val key = checkNotNull(actions.accept(item).lookupKey)
+        assertTrue(key.startsWith("demo|"))
+        val words = db.learningDao()
+        val real = checkNotNull(words.word(key)).copy(lookupKey = "ja|散歩", providerIdentifier = "real",
+            definitionsText = "真实收藏", lookupCount = 7)
+        words.upsertWord(real)
+        records.gradeWord(key, com.jerreader.shared.learning.ReviewGrade.UNKNOWN, 5000)
+        assertNotNull(dao.fsrsState("word|$key"))
+        val exported = com.jerreader.android.backup.LearningAIBackup.putInto(org.json.JSONObject(), dao)
+        assertTrue(!exported.toString().contains("demo|"))
+        assertEquals(0, exported.getJSONArray("quizSets").length())
+        seed.clear()
+        seed.clear()
+        assertEquals(listOf(real), words.allWords())
+        assertTrue(dao.allFsrsStates().isEmpty())
+        assertTrue(dao.allItems().isEmpty())
+        assertTrue(dao.allQuizSets().isEmpty())
+    }
+
     @Test fun scoreExcludesReportedQuestion() = runBlocking<Unit> {
         demo().seed()
         val session = quiz.open(dao.allQuizSets().single().id)!!
@@ -81,6 +241,75 @@ class FreshAuditTest {
         assertTrue(dao.practiceCache().first().isEmpty())
     }
 
+    @Test fun oldIndependentScheduleFollowsFavoriteAndComesBackWithoutReset() = runBlocking<Unit> {
+        val source = ReadSentenceEntity("s", "s", "a", "A", "comic", "card", "雨だ。", "下雨了。",
+            "ja", "zh-Hans", "offline", null, 4, null, null, 1, 2, 1, false, null)
+        dao.insertSentenceIgnoringExisting(source)
+        val old = com.jerreader.android.data.FsrsStateEntity("direct|s", "direct", "s", "review",
+            null, 1.0, 5.0, 5500L, 1000L, 2, 0, false, 2000L)
+        dao.upsertFsrsState(old)
+        upgradeLearning(db)
+        val result = TranslationResult("下雨了。", LanguageCode.JAPANESE, LanguageCode.CHINESE_SIMPLIFIED, "offline")
+        repeat(2) {
+            val key = records.saveTranslationFavorite("雨だ。", result, "a", pageIndex = 4)
+            assertEquals("sentence|$key", dao.allFsrsStates().single().stateKey)
+            assertEquals(5500L, WordReviewCodec.decode(db.learningDao().translationFavorite(key)!!.reviewJson).dueAt)
+            val candidate = records.reviewCandidates().single()
+            assertTrue(!candidate.isNew && !candidate.isDue(5499L) && candidate.isDue(5500L))
+            records.deleteTranslationFavorite(key)
+            assertEquals(old, dao.allFsrsStates().single())
+        }
+    }
+
+    @Test fun twoSourcesSendOnlySelectedOriginsAndDoNotRetry() = runBlocking<Unit> {
+        val book = BookEntity(id = "a", title = "A", author = null, language = "ja", publicationFileName = "a.cbz",
+            coverFileName = null, fingerprint = "a", fileSize = 1, publicationLastModified = 1,
+            importedAtEpochMillis = 1, lastOpenedAtEpochMillis = null, locatorJson = null, preferencesJson = null, sourceFormat = "comic")
+        db.bookDao().insertIgnoringExisting(listOf(book, book.copy(id = "b", fingerprint = "b", publicationFileName = "b.cbz")))
+        val sample = TranslationCacheEntity("1","雨だ。","JAPANESE","CHINESE_SIMPLIFIED","mock","下雨了。","offline",1,2)
+        val cache = db.translationCacheDao()
+        cache.upsert(sample)
+        cache.upsert(sample.copy(cacheKey = "2", normalizedSourceText = "秘密だ。"))
+        cache.upsert(sample.copy(cacheKey = "3", normalizedSourceText = "無所属。"))
+        cache.upsert(sample.copy(cacheKey = "4", normalizedSourceText = "整頁。"))
+        val first = ReadSentenceEntity("x","line-a","a","A","comic","card","雨だ。","下雨了。","ja","zh-Hans",
+            "offline",null,4,null,null,1,2,1,false,null)
+        dao.insertSentenceIgnoringExisting(first)
+        dao.insertSentenceIgnoringExisting(first.copy(id = "y", sentenceKey = "line-b", bookId = "b", sourceText = "秘密だ。"))
+        dao.insertSentenceIgnoringExisting(first.copy(id = "z", sentenceKey = "line-page", origin = "page", sourceText = "整頁。"))
+        upgradeLearning(db)
+        assertEquals("line-a", db.sessionDao().value("cache:1:line-a"))
+        val pool = QuizSources(db)
+        assertEquals(3, pool.seeds(QuizScope(), 100).size)
+        assertEquals(2, pool.seeds(QuizScope(), 100, automatic = true).size)
+        val scope = QuizScope(bookId = "a")
+        assertTrue(pool.seeds(scope.copy(source = "favorites"), 100).isEmpty())
+        assertTrue(pool.seeds(scope.copy(bookId = ""), 100).isEmpty())
+        val ai = MockStructuredAI { """{"x":[{"i":0,"d":["甲","乙","丙"]}]}""" }
+        val rows = QuizPlanner.plan(pool.seeds(scope, 100), 10)
+        val request = AITask("t","quiz_prepare","manual",AITrigger.Manual,QuizScopeJson.payload(10,scope,quizDigest(rows)),
+            AITaskStatus.Running,1,1,1,lastError = null)
+        val worker = QuizPrepareTaskHandler(dao,ai,clock = { 100L },sourceRows = pool::seeds,database = db)
+        assertTrue(worker.handle(request).success)
+        val sent = ai.requests.single().user
+        assertTrue("雨だ。" in sent && "秘密" !in sent && "無所属" !in sent && "整頁" !in sent)
+        assertEquals("line-a", dao.allQuizQuestions().single().sentenceKey)
+        cache.clear()
+        assertEquals("materialsChanged", worker.handle(request).error)
+        assertEquals(1, ai.requests.size)
+        val result = TranslationResult("晴天", LanguageCode.JAPANESE, LanguageCode.CHINESE_SIMPLIFIED, "offline")
+        val key = records.saveTranslationFavorite("晴れだ。", result, "a", pageIndex = 4)
+        assertEquals(key, records.saveTranslationFavorite("晴れだ。", result.copy(translatedText = "晴了"), "a", pageIndex = 4))
+        val selected = scope.copy(source = "favorites")
+        assertEquals(1, pool.seeds(selected, 100).size)
+        assertTrue(pool.seeds(scope, 100).isEmpty())
+        val bad = MockStructuredAI { "not json" }
+        val malformed = QuizPrepareTaskHandler(dao,bad,sourceRows = pool::seeds,database = db)
+        assertTrue(!malformed.handle(request.copy(payload = QuizScopeJson.payload(10,selected))).success)
+        assertEquals(1, bad.requests.size)
+        assertEquals(1, dao.allQuizSets().size)
+    }
+
     @Test fun simultaneousSubmissionsAndReportedAll() = runBlocking<Unit> {
         demo().seed()
         val session = quiz.open(dao.allQuizSets().single().id)!!
@@ -93,6 +322,35 @@ class FreshAuditTest {
         assertEquals(2, quiz.finish(session.set.id).correct)
         session.questions.forEach { quiz.remove(it) }
         assertEquals(0, quiz.finish(session.set.id).total)
+    }
+
+    @Test fun removalRollsBackAndRepeatingItCannotDismissNewFeedback() = runBlocking<Unit> {
+        demo().seed()
+        val repo = QuizRepository(dao, records, actions, database = db)
+        val id = dao.allQuizSets().single().id
+        val session = checkNotNull(repo.open(id))
+        val question = session.questions.first()
+        val answer = repo.answer(question, false, false, "wrong", 1, waitForFeedback = true)
+        repo.saveNote(answer.id, "原笔记")
+        val sql = db.openHelper.writableDatabase
+        sql.execSQL("CREATE TRIGGER fail_report BEFORE DELETE ON learning_links WHEN OLD.`key` LIKE 'feedback:%' BEGIN SELECT RAISE(ABORT, 'report full'); END")
+        try {
+            val error = runCatching { repo.remove(question) }.exceptionOrNull()
+            assertTrue(error?.message.orEmpty().contains("report full"))
+        } finally { sql.execSQL("DROP TRIGGER fail_report") }
+        val unchanged = checkNotNull(repo.open(id))
+        assertEquals(3, unchanged.set.questionCount)
+        assertEquals(answer.id, unchanged.feedback?.id)
+        assertEquals("原笔记", unchanged.feedback?.explanationNote)
+        repo.remove(question)
+        assertEquals(null, repo.open(id)?.feedback)
+        val next = repo.answer(session.questions[1], true, false, "ok", 2, waitForFeedback = true)
+        repo.remove(question)
+        val after = checkNotNull(repo.open(id))
+        assertEquals(2, after.set.questionCount)
+        assertEquals(next.id, after.feedback?.id)
+        assertEquals("原笔记", dao.quizAnswersOfSet(id).single { it.id == answer.id }.explanationNote)
+        assertEquals(1, repo.finish(id).correct)
     }
 
     @Test fun duplicateSubmitIsIdempotent() = runBlocking<Unit> {

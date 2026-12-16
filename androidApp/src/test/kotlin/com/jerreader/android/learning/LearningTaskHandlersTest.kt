@@ -41,6 +41,23 @@ class LearningTaskHandlersTest {
     private fun organizer(ai: MockStructuredAI) =
         OrganizeTaskHandler(dao, ai, { settings }, lexicon, needsGrading = { gradingAsked++ }, clock = { 5_000L })
 
+    @Test fun manualOrganizationNeverSubstitutesUnconfirmedOrDeletedBookRows() = runBlocking<Unit> {
+        val confirmed = sentence(1, "彼は走っている。")
+        val unrelated = sentence(2, "別の本の文章。")
+        val ai = MockStructuredAI { organizeAnswer }
+        val payload = """{"bookId":"book","confirmed":["key1"],"beforeMs":500}"""
+        val unavailable = OrganizeTaskHandler(dao, ai, { settings }, lexicon, bookExists = { false })
+        assertEquals("materialsChanged", unavailable.handle(task(trigger = AITrigger.Manual, payload = payload)).error)
+        dao.sentences.remove(confirmed.id)
+        assertEquals("materialsChanged", organizer(ai).handle(task(trigger = AITrigger.Manual, payload = payload)).error)
+        assertTrue(ai.requests.isEmpty())
+        dao.sentences[confirmed.id] = confirmed
+        assertTrue(organizer(ai).handle(task(trigger = AITrigger.Manual, payload = payload)).success)
+        assertEquals(1, ai.requests.size)
+        assertNotNull(dao.sentences[confirmed.id]?.organizedAtEpochMillis)
+        assertNull(dao.sentences[unrelated.id]?.organizedAtEpochMillis)
+    }
+
     @Test fun organiseKeepsCheckedItemsAndSourcesAndMarksTheSentences() = runBlocking<Unit> {
         sentence(0, "彼は走っている。"); sentence(1, "静かな部屋で本を読んだ。")
         val ai = MockStructuredAI { organizeAnswer }
@@ -98,13 +115,13 @@ class LearningTaskHandlersTest {
         assertEquals(0, ai.requests.size)
     }
 
-    @Test fun aBadAnswerRetriesTheFormatOnceThenFailsWithoutStoringAnything() = runBlocking<Unit> {
+    @Test fun aBadAnswerStopsAfterOneRequestWithoutStoringAnything() = runBlocking<Unit> {
         sentence(0, "彼は走っている。")
         val ai = MockStructuredAI { "not json" }
         val outcome = organizer(ai).handle(task())
-        assertFalse(outcome.success); assertTrue(outcome.retry)
+        assertFalse(outcome.success); assertFalse(outcome.retry)
         assertEquals("degraded:notJSON", outcome.error)
-        assertEquals(2, ai.requests.size)
+        assertEquals(1, ai.requests.size)
         assertTrue(dao.items.isEmpty())
         assertNull(dao.sentences["id0"]!!.organizedAtEpochMillis)
     }
@@ -151,16 +168,10 @@ class LearningTaskHandlersTest {
 
     @Test fun quizPreparationStoresOnlyCheckedQuestionsAndSkipsRemovedOnes() = runBlocking<Unit> {
         val texts = listOf("彼は走っている。", "静かな部屋で本を読んだ。", "私は学生です。", "猫が好きです。")
-        texts.forEachIndexed { n, t -> sentence(n, t) }
-        val words = listOf("走って" to "走る", "静かな" to "静か", "学生" to "学生", "好き" to "好き")
-        words.forEachIndexed { n, (surface, canon) ->
-            dao.items["i$n"] = LearningItemEntity(
-                "i$n", "word|ja|$canon", "word", "ja", canon, surface, "よみ", "意思$n", null, null, true, false, "accepted", null, null, 1, 0, n.toLong()
-            )
-            dao.itemSources["s$n"] = com.jerreader.android.data.LearningItemSourceEntity("s$n", "word|ja|$canon", "key$n", surface, "", 0)
-        }
+        val seeds = texts.mapIndexed { n, text -> com.jerreader.shared.ai.QuizSeed(
+            "sentence|$n", "sentence", "ja", text, null, "译$n", listOf("key$n" to text)) }
         val ai = MockStructuredAI { """{"x":[{"i":0,"d":["a","b","c"]},{"i":1,"d":["a","b","c"]},{"i":2,"d":["a","b"]},{"i":3,"d":["x","y","z"]}]}""" }
-        val outcome = QuizPrepareTaskHandler(dao, ai, clock = { 9L }).handle(task("quiz_prepare", payload = """{"count":4}"""))
+        val outcome = QuizPrepareTaskHandler(dao, ai, sourceRows = { _, _, _ -> seeds }, clock = { 9L }).handle(task("quiz_prepare", payload = """{"count":4}"""))
         assertTrue(outcome.success)
         val set = dao.quizSets.values.single()
         assertEquals(3, set.questionCount); assertTrue(set.prepared); assertEquals("ready", set.status)
@@ -169,14 +180,14 @@ class LearningTaskHandlersTest {
         // Remove one question: the same set made again leaves it out.
         val gone = dao.quizQuestions.values.first()
         dao.quizQuestions[gone.id] = gone.copy(status = "removed")
-        QuizPrepareTaskHandler(dao, ai, clock = { 10L }).handle(task("quiz_prepare", payload = """{"count":4}"""))
+        QuizPrepareTaskHandler(dao, ai, sourceRows = { _, _, _ -> seeds }, clock = { 10L }).handle(task("quiz_prepare", payload = """{"count":4}"""))
         assertTrue(dao.quizSets.size == 2)
         assertTrue(dao.quizQuestions.values.filter { it.setId != set.id }.none { it.questionHash == gone.questionHash })
     }
 
     @Test fun quizPreparationWithTooLittleMaterialSendsNothing() = runBlocking<Unit> {
         val ai = MockStructuredAI { """{"x":[]}""" }
-        val outcome = QuizPrepareTaskHandler(dao, ai).handle(task("quiz_prepare"))
+        val outcome = QuizPrepareTaskHandler(dao, ai, sourceRows = { _, _, _ -> emptyList() }).handle(task("quiz_prepare"))
         assertEquals("notEnoughMaterial", outcome.error); assertFalse(outcome.retry)
         assertEquals(0, ai.requests.size)
     }

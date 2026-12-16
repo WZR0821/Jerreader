@@ -104,7 +104,14 @@ struct LearningFeatureTests {
         precondition(report.answerCount == 2 && report.knownAnswers == 1)
         let all = try ReadingGrowthSnapshot(request: .init(activities: [], reviews: [review], start: start,
             bookID: nil, calendar: calendar, enabled: true))
-        precondition(all.answerCount == 3)
+        precondition(all.answerCount == 2 && all.repetitions == 1)
+        var more = request
+        more.today = start.addingTimeInterval(86_400)
+        more.attempts = [.init(at: more.today, correct: true, bookID: id), .init(at: start, correct: nil, bookID: id),
+                         .init(at: more.today, correct: false, bookID: otherBook)]
+        let combined = try ReadingGrowthSnapshot(request: more)
+        precondition(combined.learningStreak == 3) // The Sunday just before the week counts toward the streak.
+        precondition(combined.objectiveCount == 1 && combined.correctCount == 1)
         do {
             _ = try ReadingGrowthSnapshot(request: request, checkpoint: { throw Stop.cancelled })
             preconditionFailure("Cancelled aggregation must stop")

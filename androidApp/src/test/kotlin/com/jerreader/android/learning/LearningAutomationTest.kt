@@ -79,12 +79,29 @@ class LearningAutomationTest {
         assertTrue(automation.onLearningPageOpened().isEmpty())
     }
 
+    @Test fun reenteringAfterAnUnknownAutomaticResultDoesNotResend() = runBlocking<Unit> {
+        settings = settings.copy(autoQuiz = true, savesHistory = true)
+        var attempts = 0
+        queue.register("quiz_prepare") { attempts++; LearningTaskOutcome.failed("unknown") }
+        assertEquals(1, automation.onLearningPageOpened().size)
+        queue.drain()
+        repeat(3) {
+            assertTrue(automation.onLearningPageOpened().isEmpty())
+            queue.drain()
+        }
+        assertEquals(1, attempts)
+    }
+
     @Test fun tapsQueueManualTasksThatTheLimitDoesNotStop() = runBlocking<Unit> {
         settings = settings.copy(dailyTokenCap = 100)
         used = 500
         val organize = automation.organizeNow("b")
         assertEquals(AITrigger.Manual, organize.trigger)
-        assertEquals("""{"bookId":"b"}""", organize.payload)
+        val payload = org.json.JSONObject(organize.payload)
+        assertEquals(3, payload.length())
+        assertEquals("b", payload.getString("bookId"))
+        assertEquals(OrganizeTaskHandler.DEFAULT_MAX_BATCHES, payload.getInt("maxBatches"))
+        assertEquals(Long.MAX_VALUE, payload.getLong("beforeMs"))
         automation.gradeWaiting(AITrigger.Automatic)
         queue.register("organize") { LearningTaskOutcome.Success }
         queue.register("grade") { LearningTaskOutcome.Success }
@@ -101,7 +118,10 @@ class LearningAutomationTest {
         queue.enqueue("grade", "g", "{}", AITrigger.Manual)
         queue.runNext(); queue.runNext()
         val organise = ai.tasks.values.first { it.kind == "organize" }
-        assertEquals("failed", organise.state); assertEquals(2, organise.attempts)
-        assertEquals("queued", ai.tasks.values.first { it.kind == "grade" }.state) // a curable failure waits for its second try
+        assertEquals("failed", organise.state); assertEquals(1, organise.attempts)
+        val grade = ai.tasks.values.first { it.kind == "grade" }
+        assertEquals("failed", grade.state)
+        assertEquals(1, grade.attempts)
+        assertEquals(false, queue.runNext())
     }
 }

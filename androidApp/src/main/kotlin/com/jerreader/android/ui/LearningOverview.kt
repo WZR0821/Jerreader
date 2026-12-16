@@ -25,9 +25,10 @@ data class LearningTodaySummary(
     val due: Int = 0,
     val new: Int = 0,
     /** The cards of the next review group (`reviewSession`), what the button counts. */
-    val sessionCount: Int = 0
+    val sessionCount: Int = 0,
+    val relearning: Int = 0
 ) {
-    val total: Int get() = reviewed + due + new
+    val total: Int get() = com.jerreader.shared.learning.LearningSessionRules.total(reviewed, due, new, relearning)
 
     val fraction: Float get() = if (total > 0) minOf(reviewed.toFloat() / total, 1f) else 0f
 
@@ -161,7 +162,8 @@ object LearningOverviewBuilder {
                     canPractice = repository.reviewSession(book.id, bookOrder, nowMillis).isNotEmpty()
                 )
             }
-        return assemble(words, sentences, encounters, rows, counts, session.size, nowMillis, zone)
+        return assemble(words, sentences, encounters, rows, counts, session.size, nowMillis, zone,
+            repository.suspendedReviews().map { it.value })
     }
 
     /** The pure part: everything except what [LearningRecordRepository] answers. */
@@ -173,18 +175,23 @@ object LearningOverviewBuilder {
         counts: LearningRecordRepository.ReviewCounts,
         sessionCount: Int,
         nowMillis: Long,
-        zone: ZoneId = ZoneId.systemDefault()
+        zone: ZoneId = ZoneId.systemDefault(),
+        retired: List<String> = emptyList()
     ): LearningOverview {
-        val favorites = words.filter { it.isFavorite }
+        val favorites = words.filter { it.isFavorite && !it.lookupKey.startsWith("demo|") }
         val wordStates = favorites.associate { it.lookupKey to WordReviewCodec.decode(it.reviewJson) }
         val sentenceStates = sentences.map { WordReviewCodec.decode(it.reviewJson) }
 
         val startOfDay = Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
             .atStartOfDay(zone).toInstant().toEpochMilli()
         // Answers are appended in time order, so the last one is the latest.
-        val lastAnswers = (wordStates.values + sentenceStates).mapNotNull { it.answers.lastOrNull()?.at }
+        val inactive = words.filter { !it.isFavorite && !it.lookupKey.startsWith("demo|") }.map { it.reviewJson } + retired
+        val lastAnswers = (wordStates.values + sentenceStates + inactive.map(WordReviewCodec::decode)).mapNotNull { it.history.lastOrNull()?.at }
         val reviewedToday = lastAnswers.count { it >= startOfDay }
-        val summary = LearningTodaySummary.of(counts, reviewedToday, sessionCount)
+        val summary = LearningTodaySummary.of(counts, reviewedToday, sessionCount).copy(
+            relearning = (wordStates.values + sentenceStates).count {
+                it.isDue(nowMillis) && (it.history.lastOrNull()?.at ?: Long.MIN_VALUE) >= startOfDay
+            })
 
         val known = favorites.count { VocabularyStatusRules.of(wordStates.getValue(it.lookupKey)) == VocabularyStatus.KNOWN }
 

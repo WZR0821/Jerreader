@@ -6464,6 +6464,31 @@ final class ReaderServicesTests: XCTestCase {
         XCTAssertEqual(model.translationState.request?.id, firstRequestID)
     }
 
+    func testCardAndFavoriteUseOnlyLocalDictionaryEvenOnMiss() async throws {
+        struct Miss: LexicalLookupService {
+            func lookup(word: String, sentenceContext: String?, language: LanguageCode) async throws -> WordExplanation {
+                XCTFail("Displaying or saving a translation must never call the full dictionary")
+                throw CancellationError()
+            }
+            func localLookup(word: String, sentenceContext: String?, language: LanguageCode) async -> WordExplanation? { nil }
+        }
+        let (model, container, _) = try makeReaderModel(lexicalLookupService: Miss())
+        defer { withExtendedLifetime(container) {} }
+        model.requestTranslation(for: selection("reader"))
+        await model.performPendingTranslation(using: MockTranslationService())
+        model.addCurrentSelectionToVocabulary()
+        for _ in 0 ..< 100 where !model.isCurrentSelectionInVocabulary {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let records = try container.mainContext.fetch(FetchDescriptor<WordLookupRecord>())
+        let record = try XCTUnwrap(records.first)
+        XCTAssertEqual(records.count, 1)
+        XCTAssertEqual(record.lookupCount, 1)
+        XCTAssertTrue(record.isFavorite)
+        XCTAssertFalse(record.definitions.isEmpty)
+        XCTAssertEqual(record.usageNote, "从阅读正文加入；释义来自本次译文。")
+    }
+
     func testReaderWordCanBeAddedDirectlyToVocabularyWithCurrentTranslation() async throws {
         let (model, container, book) = try makeReaderModel()
         defer { withExtendedLifetime(container) {} }

@@ -102,6 +102,7 @@ private struct SentencePracticeEditor: View {
                     .frame(minHeight: 44)
                     .background(JerreaderTheme.mutedSurface, in: RoundedRectangle(cornerRadius: JerreaderRadius.control, style: .continuous))
                     .onChange(of: answer) { _, value in
+                        error = nil
                         prompt = SentencePractice.make(source: record.sourceText, answer: value)?.prompt ?? ""
                     }
                 Text("题面，可编辑").font(.subheadline.weight(.semibold))
@@ -110,6 +111,7 @@ private struct SentencePracticeEditor: View {
                     .padding(8)
                     .background(JerreaderTheme.mutedSurface, in: RoundedRectangle(cornerRadius: JerreaderRadius.control, style: .continuous))
                     .accessibilityLabel("题面，可编辑")
+                    .onChange(of: prompt) { _, _ in error = nil }
                 Button {
                     guard let card = SentencePractice.make(source: record.sourceText, answer: answer),
                           !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

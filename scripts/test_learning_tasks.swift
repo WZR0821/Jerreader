@@ -52,6 +52,7 @@ struct LearningTasksHostTests {
         organize()
         grading()
         quiz()
+        try sentenceChoices(root)
         planner()
         proactivity()
         examTags()
@@ -175,6 +176,26 @@ struct LearningTasksHostTests {
     }
 
     static func payload(_ draft: QuizDraft) -> JerreaderJSONValue { parse(draft.payloadJson) }
+
+    static func sentenceChoices(_ root: URL) throws {
+        struct Cases: Decodable {
+            struct Row: Decodable {
+                let correct: String
+                let others: [String]
+                let valid: Bool
+            }
+            let sentenceChoices: [Row]
+        }
+        let url = root.appendingPathComponent("shared/parity/learning_session.json")
+        let cases = try JSONDecoder().decode(Cases.self, from: Data(contentsOf: url))
+        for row in cases.sentenceChoices {
+            var m = material(QuizTypes.wordMeaning, fragment: "行く。", sentence: "行く。")
+            m.meaning = row.correct
+            let options = String(decoding: try JSONEncoder().encode(row.others), as: UTF8.self)
+            let result = quizResult(m, #"{"x":[{"i":0,"d":\#(options)}]}"#)
+            expect(items(result).count == (row.valid ? 1 : 0), "quiz: meaningful differences in sentence options")
+        }
+    }
 
     static func quiz() {
         let word = quizResult(material(QuizTypes.wordMeaning), #"{"x":[{"i":0,"d":["走","飞","吃"]}]}"#)

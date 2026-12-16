@@ -76,6 +76,16 @@ class LearningSnapshotsTest {
         assertEquals(2, report.answerCount)
         assertEquals(1, report.knownAnswers)
         assertEquals(1200.0, report.maxSeconds, 0.0)
-        assertEquals(3, ReadingGrowthSnapshot.create(emptyList(), listOf(review), start, null, zone).answerCount)
+        val all = ReadingGrowthSnapshot.create(emptyList(), listOf(review), start, null, zone)
+        assertEquals(2, all.answerCount)
+        assertEquals(1, all.repetitions)
+        val next = start.plusDays(1)
+        val at = next.atStartOfDay(zone).toInstant().toEpochMilli()
+        val combined = ReadingGrowthSnapshot.create(emptyList(), listOf(review), start, "a", zone, listOf(
+            ReadingGrowthSnapshot.Attempt(at, true, "a"), ReadingGrowthSnapshot.Attempt(from, null, "a"),
+            ReadingGrowthSnapshot.Attempt(at, false, "b")), today = next)
+        assertEquals(3, combined.learningStreak)
+        assertEquals(1, combined.objectiveCount)
+        assertEquals(1, combined.correctCount)
     }
 }

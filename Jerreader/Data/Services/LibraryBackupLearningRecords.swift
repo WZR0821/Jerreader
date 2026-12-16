@@ -122,7 +122,38 @@ struct BackupFSRSState: Codable, Equatable, Sendable {
     var updatedAt: Date
 }
 
-/// The eight optional arrays, as they sit in the archive's records.
+// Personal text is deliberately separate from quiz inputs, grammar and provider payloads.
+// The saved title keeps detached notes recognizable after removing a favorite or book.
+struct PersonalCardNote: Codable, Equatable, Sendable, Identifiable {
+    var word: Bool
+    var card: String
+    var title: String
+    var book: String
+    var text: String = ""
+
+    var id: String { (word ? "memo:word:" : "memo:sentence:") + card }
+    var valid: Bool { !card.isEmpty && !card.hasPrefix("demo|") && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    static func read(key: String, value: String) -> Self? {
+        guard key.hasPrefix("memo:"), let note = try? JSONDecoder().decode(Self.self, from: Data(value.utf8)),
+              note.valid, note.id == key else { return nil }
+        return note
+    }
+
+    func encoded() throws -> String { String(decoding: try JSONEncoder().encode(self), as: UTF8.self) }
+}
+
+// Task, permission and cache links stay on the device.
+struct BackupScheduleLink: Codable, Equatable, Sendable {
+    var card: String
+    var independentSource: String?
+    var bookID: UUID?
+    var fingerprint: String?
+    var word: Bool?
+    var pausedReview: Data?
+    var returning: String?
+}
+
 struct BackupLearningFoundation: Codable, Equatable, Sendable {
     var readSentences: [BackupReadSentence]?
     var learningItems: [BackupLearningItem]?
@@ -132,10 +163,12 @@ struct BackupLearningFoundation: Codable, Equatable, Sendable {
     var quizQuestions: [BackupQuizQuestion]?
     var quizAnswers: [BackupQuizAnswer]?
     var fsrsStates: [BackupFSRSState]?
+    var scheduleLinks: [BackupScheduleLink]? = nil
+    var cardNotes: [PersonalCardNote]? = nil
 
     var isEmpty: Bool {
         [readSentences?.count, learningItems?.count, learningItemSources?.count, grammarLevels?.count,
-         quizSets?.count, quizQuestions?.count, quizAnswers?.count, fsrsStates?.count]
+         quizSets?.count, quizQuestions?.count, quizAnswers?.count, fsrsStates?.count, scheduleLinks?.count, cardNotes?.count]
             .allSatisfy { ($0 ?? 0) == 0 }
     }
 }

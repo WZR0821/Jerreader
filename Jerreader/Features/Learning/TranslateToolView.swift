@@ -617,7 +617,7 @@ struct TranslateToolView: View {
                     .foregroundStyle(.secondary)
 
                 if let request = wordLookupRetryRequest {
-                    Button("重试词典查询") { beginWordLookup(for: request) }
+                    Button("查询在线词典") { beginWordLookup(for: request, online: true) }
                         .font(.subheadline.weight(.semibold))
                         .frame(minHeight: 44)
                         .accessibilityIdentifier("standalone-retry-dictionary")
@@ -794,15 +794,6 @@ struct TranslateToolView: View {
             .scrollBounceBehavior(.basedOnSize)
 
             if let result {
-                if mode != .word {
-                    let input = ReadSentenceInput(sourceText: result.sourceText, translatedText: result.translatedText,
-                        sourceLanguage: result.sourceLanguage.rawValue, targetLanguage: result.targetLanguage.rawValue,
-                        providerIdentifier: result.providerIdentifier)
-                    PracticeButton(input: input)
-                        .onChange(of: result, initial: true) { _, _ in
-                            if TranslationOutputPolicy.validated(result) != nil { ReadSentenceStore.record(input, in: modelContext) }
-                        }
-                }
                 resultActions(result)
                     .padding(.horizontal, 16)
             }
@@ -991,9 +982,8 @@ struct TranslateToolView: View {
                     .font(.subheadline.weight(.semibold))
                     .frame(minHeight: 44)
                 }
-                .sensoryFeedback(trigger: didSaveFavorite) { old, new in
-                    !old && new ? SensoryFeedback.success : nil
-                }
+                .accessibilityIdentifier("standalone-translation-favorite")
+                .disabled(didSaveFavorite)
             }
 
             Spacer(minLength: 0)
@@ -1074,6 +1064,21 @@ struct TranslateToolView: View {
         }
     }
 
+    /// Two local lookups can finish within one SwiftUI update. Equal results
+    /// then produce no onChange event even though a new lookup cleared the star.
+    private func presentTranslation(_ value: TranslationResult) {
+        didSaveFavorite = TranslationFavoriteStore(modelContext: modelContext).isFavorite(
+            bookID: Self.standaloneBookID, sourceText: value.sourceText,
+            sourceLanguage: value.sourceLanguage, targetLanguage: value.targetLanguage
+        )
+        result = value
+        guard mode != .word, TranslationOutputPolicy.validated(value) != nil else { return }
+        let input = ReadSentenceInput(sourceText: value.sourceText, translatedText: value.translatedText,
+            sourceLanguage: value.sourceLanguage.rawValue, targetLanguage: value.targetLanguage.rawValue,
+            providerIdentifier: value.providerIdentifier)
+        ReadSentenceStore.record(input, in: modelContext)
+    }
+
     private func translate() {
         isInputFocused = false
         cancelTranslation(clearResult: true)
@@ -1106,12 +1111,12 @@ struct TranslateToolView: View {
                        word: request.text, sentenceContext: nil, language: request.sourceLanguage) {
                     guard !Task.isCancelled, activeRequestID == request.id else { return }
                     let japanese = request.sourceLanguage == .japanese
-                    result = TranslationResult(sourceText: request.text,
+                    presentTranslation(TranslationResult(sourceText: request.text,
                         translatedText: bundled.definitions.joined(separator: "\n"),
                         sourceLanguage: request.sourceLanguage, targetLanguage: .simplifiedChinese,
                         providerIdentifier: japanese ? "中日词典 · 离线" : "ECDICT 离线词库",
                         providerVersion: japanese ? JapaneseChineseLexicon.version : OfflineDictionaryManifest.version,
-                        isFromCache: false)
+                        isFromCache: false))
                     isTranslating = false; activeRequestID = nil
                     beginWordLookup(for: request)
                     return
@@ -1131,9 +1136,9 @@ struct TranslateToolView: View {
                 } else { translated = nil }
                 if let translated {
                     guard !Task.isCancelled, activeRequestID == request.id else { return }
-                    result = TranslationResult(sourceText: request.text, translatedText: translated,
+                    presentTranslation(TranslationResult(sourceText: request.text, translatedText: translated,
                         sourceLanguage: request.sourceLanguage, targetLanguage: request.targetLanguage,
-                        providerIdentifier: "中日词典 · 离线", providerVersion: JapaneseChineseLexicon.version, isFromCache: false)
+                        providerIdentifier: "中日词典 · 离线", providerVersion: JapaneseChineseLexicon.version, isFromCache: false))
                     isTranslating = false; activeRequestID = nil
                     beginWordLookup(for: request)
                     return
@@ -1145,9 +1150,9 @@ struct TranslateToolView: View {
                 let entry = await OfflineDictionaryPackageStore.shared.lookup(candidates: candidates)
                 guard !Task.isCancelled, activeRequestID == request.id else { return }
                 if let entry {
-                    result = TranslationResult(sourceText: request.text, translatedText: entry.definition,
+                    presentTranslation(TranslationResult(sourceText: request.text, translatedText: entry.definition,
                         sourceLanguage: .english, targetLanguage: .simplifiedChinese,
-                        providerIdentifier: "ECDICT 离线词库", providerVersion: OfflineDictionaryManifest.version, isFromCache: false)
+                        providerIdentifier: "ECDICT 离线词库", providerVersion: OfflineDictionaryManifest.version, isFromCache: false))
                     isTranslating = false; activeRequestID = nil
                     beginWordLookup(for: request)
                     return
@@ -1279,7 +1284,7 @@ struct TranslateToolView: View {
                 return
             }
             withAnimation(reduceMotion ? nil : JerreaderMotion.stateChange) {
-                result = output
+                presentTranslation(output)
             }
             errorMessage = nil
             beginWordLookup(for: request)
@@ -1316,7 +1321,7 @@ struct TranslateToolView: View {
         }
     }
 
-    private func beginWordLookup(for request: StandaloneTranslationRequest) {
+    private func beginWordLookup(for request: StandaloneTranslationRequest, online: Bool = false) {
         cancelWordLookup(clearResult: true)
         guard StandaloneLexicalLookupPolicy.supports(request) else { return }
 
@@ -1341,11 +1346,20 @@ struct TranslateToolView: View {
                 }
             }
             do {
-                let explanation = try await service.lookup(
-                    word: request.text,
-                    sentenceContext: nil,
-                    language: request.sourceLanguage
-                )
+                let explanation: WordExplanation
+                if online {
+                    explanation = try await service.lookup(
+                        word: request.text, sentenceContext: nil, language: request.sourceLanguage
+                    )
+                } else if let local = await service.localLookup(
+                    word: request.text, sentenceContext: nil, language: request.sourceLanguage
+                ) {
+                    explanation = local
+                } else {
+                    guard !Task.isCancelled, wordLookupRequestID == currentRequestID else { return }
+                    wordLookupErrorMessage = "本机词典未收录，已有译文仍可使用。"
+                    return
+                }
                 try Task.checkCancellation()
                 guard wordLookupRequestID == currentRequestID else { return }
                 let record = try WordLookupStore.record(
@@ -1430,6 +1444,7 @@ struct TranslateToolView: View {
                 result: result
             )
             didSaveFavorite = true
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
         } catch {
             errorMessage = (error as? LocalizedError)?.errorDescription
                 ?? "收藏没有保存成功，请稍后重试。"

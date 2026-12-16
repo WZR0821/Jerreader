@@ -10,10 +10,13 @@ data class QuizScope(
     val bookId: String? = null,
     val kinds: List<String> = emptyList(),
     val levels: List<String> = emptyList(),
-    val states: List<String> = emptyList()
+    val states: List<String> = emptyList(),
+    val recent: Boolean = false,
+    val language: String? = null,
+    val questionType: String? = null
 ) {
     /** Nothing narrowed: today's recommendation. */
-    val isRecommendation: Boolean get() = source == SOURCE_ALL && kinds.isEmpty() && levels.isEmpty() && states.isEmpty()
+    val isRecommendation: Boolean get() = source == SOURCE_ALL && bookId == null && !recent && language == null && questionType == null && kinds.isEmpty() && levels.isEmpty() && states.isEmpty()
 
     /** What one item is, for the filter. [state] is new (never answered), learning, relearning or review. */
     data class Facts(
@@ -27,10 +30,11 @@ data class QuizScope(
     )
 
     fun admits(facts: Facts, nowMs: Long): Boolean {
+        if (bookId != null && (bookId.isBlank() || bookId !in facts.bookIds)) return false
         if (kinds.isNotEmpty() && facts.kind !in kinds) return false
         if (levels.isNotEmpty() && (facts.level == null || facts.level !in levels)) return false
         when (source) {
-            SOURCE_BOOK -> if (bookId != null && bookId !in facts.bookIds) return false
+            SOURCE_BOOK -> if (bookId == null) return false
             SOURCE_RECENT7 -> if (facts.lastSeenMs < nowMs - 7L * DAY_MS) return false
             SOURCE_FAVORITES -> if (!facts.isFavorite) return false
         }

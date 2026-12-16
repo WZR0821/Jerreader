@@ -77,7 +77,10 @@ fun LearningTodayScreen(
     onOpenNotebook: () -> Unit,
     onGoLibrary: () -> Unit,
     modifier: Modifier = Modifier,
-    onOpenQuiz: (preparedFirst: Boolean) -> Unit = {},
+    onOpenQuiz: (setId: String?) -> Unit,
+    onOpenPractice: () -> Unit,
+    onOpenGrowth: () -> Unit,
+    onOpenSettings: () -> Unit,
     onOpenAISettings: () -> Unit = {}
 ) {
     // The overview waits for all four sources, so the guide card never flashes before the data.
@@ -93,7 +96,8 @@ fun LearningTodayScreen(
     val books by produceState<List<LibraryBook>?>(null, graph) {
         graph.repository.observeBooks().collect { value = it }
     }
-    val overview by produceState<LearningOverview?>(null, words, sentences, encounters, books) {
+    val tick = learningClock()
+    val overview by produceState<LearningOverview?>(null, words, sentences, encounters, books, tick) {
         val loadedWords = words
         val loadedSentences = sentences
         val loadedEncounters = encounters
@@ -110,10 +114,22 @@ fun LearningTodayScreen(
     // 整理结果 waiting for a yes, the set made ahead, and the AI settings the cards depend on (2.10.0 R3).
     val aiDao = remember(graph) { graph.database.learningAiDao() }
     val suggested by aiDao.observeItemsByStatus("suggested").collectAsStateWithLifecycle(initialValue = emptyList())
-    val dayStart = java.time.LocalDate.now().atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
-    val preparedReady by remember(aiDao, dayStart) {
-        aiDao.observePreparedSetAvailable(dayStart)
-    }.collectAsStateWithLifecycle(initialValue = false)
+    val prepared by remember(graph) { graph.database.sessionDao().openQuiz() }.collectAsStateWithLifecycle(null)
+    val totals by produceState<Pair<Int, Int>?>(null, graph, words, sentences, books, tick) {
+        if (words == null || sentences == null || books == null) return@produceState
+        value = withContext(Dispatchers.Default) {
+            val sources = com.jerreader.android.learning.QuizSources(graph.database)
+            suspend fun available(scope: com.jerreader.shared.ai.QuizScope): Int {
+                val seeds = sources.seeds(scope, tick)
+                return com.jerreader.shared.ai.QuizPlanner.plan(seeds, seeds.size).size
+            }
+            try {
+                available(com.jerreader.shared.ai.QuizScope()) to available(
+                    com.jerreader.shared.ai.QuizScope(source = com.jerreader.shared.ai.QuizScope.SOURCE_FAVORITES))
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { -1 to -1 }
+        }
+    }
     val aiSettings by graph.learningAISettings.settings.collectAsStateWithLifecycle()
     val aiConfigured = remember(graph) { runCatching { graph.translationSettings.isAIFeatureConfigured() }.getOrDefault(false) }
 
@@ -132,20 +148,30 @@ fun LearningTodayScreen(
             ) {
                 val data = overview
                 if (data != null) {
-                    val aiBlock: @Composable () -> Unit = {
-                        TodayAIBlock(
-                            graph = graph, suggested = suggested, preparedReady = preparedReady, configured = aiConfigured,
-                            proactivity = aiSettings.proactivity, consented = aiSettings.sentencesConsent,
-                            onOpenQuiz = onOpenQuiz, onOpenAISettings = onOpenAISettings, pageEmpty = data.isEmpty
-                        )
-                    }
-                    RecentPracticePanel(graph)
-                    if (data.isEmpty) {
+                    val group = prepared
+                    if (group?.status == "doing") TodayResumeRow(group) { onOpenQuiz(group.id) }
+                    if (!data.isEmpty) TodayReviewCard(data.summary) { onStartReview(null, null) }
+                    if (group?.status == "ready") TodayResumeRow(group) { onOpenQuiz(group.id) }
+                    val sizes = totals
+                    if (data.isEmpty && sizes == (0 to 0) && group == null) {
                         TodayGuideCard(onGoLibrary)
-                        aiBlock()
-                    } else {
-                        TodayReviewCard(data.summary) { onStartReview(null, null) }
-                        aiBlock()
+                    } else if (sizes != null || !data.isEmpty) {
+                        val detail = when {
+                            sizes == null -> "正在核对材料…"
+                            sizes.first < 0 -> "材料未能读取，进入出题重新核对"
+                            else -> "可用 · 翻译缓存 ${sizes.first} · 收藏 ${sizes.second}"
+                        }
+                        TodayQuizRow("AI 出题", detail, "出题", "today-ai-quiz-make") { onOpenQuiz(null) }
+                    }
+                    TodayAIBlock(graph, suggested, configured = aiConfigured,
+                        proactivity = aiSettings.proactivity, consented = aiSettings.sentencesConsent,
+                        onOpenAISettings = onOpenAISettings, pageEmpty = data.isEmpty,
+                        shortcuts = {
+                            LearningButton(onClick = onOpenPractice, kind = LearningButtonKind.OUTLINE, compact = true) { Text("本机练习") }
+                            LearningButton(onClick = onOpenGrowth, kind = LearningButtonKind.OUTLINE, compact = true) { Text("成长报告") }
+                            LearningButton(onClick = onOpenSettings, kind = LearningButtonKind.OUTLINE, compact = true) { Text("学习设置") }
+                        })
+                    if (!data.isEmpty) {
                         TodayReadingSection(
                             graph = graph,
                             rows = data.books,
@@ -204,13 +230,14 @@ private fun TodayReviewCard(summary: LearningTodaySummary, onStart: () -> Unit) 
                 }
             }
         }
-        LearningButton(
+        if (summary.hasWork) LearningButton(
             onClick = onStart,
             modifier = Modifier.testTag("today-start-review"),
             enabled = summary.hasWork,
             kind = LearningButtonKind.FILLED,
             fullWidth = true
         ) { Text(summary.buttonTitle, maxLines = 1) }
+        else if (summary.reviewed > 0) Text("今天的做完了", style = JerreaderLearningType.subheadline, color = secondary)
     }
 }
 
@@ -358,7 +385,6 @@ private fun TodayRecentSection(
 ) {
     val secondary = MaterialTheme.colorScheme.plainSecondary
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        TodayHeading("最近收下")
         Column(
             Modifier
                 .fillMaxWidth()
@@ -366,18 +392,15 @@ private fun TodayRecentSection(
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text(
-                "新收 ${overview.newlyCollectedCount}",
-                modifier = Modifier.testTag("today-new-count"),
-                style = JerreaderLearningType.subheadline.copy(fontWeight = FontWeight.SemiBold)
-            )
-            if (overview.newTags.isEmpty()) {
-                Text("上次复习之后收下的词会出现在这里。", style = JerreaderLearningType.footnote, color = secondary)
-            } else {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text("新收 ${overview.newlyCollectedCount}", Modifier.align(Alignment.CenterVertically).testTag("today-new-count"),
+                    style = JerreaderLearningType.subheadline.copy(fontWeight = FontWeight.SemiBold))
+                if (overview.newTags.isEmpty()) {
+                    Text("上次复习之后收下的词会出现在这里。", style = JerreaderLearningType.footnote, color = secondary)
+                } else {
                     overview.newTags.forEach { tag ->
                         TodayTag(tag.text, plus = false, description = null) { onOpenWord(tag.lookupKey) }
                     }
@@ -473,7 +496,7 @@ private fun TodayNotebookRow(overview: LearningOverview, onOpen: () -> Unit) {
 private fun TodayGuideCard(onGoLibrary: () -> Unit) {
     LearningCard {
         Text(
-            "在书或漫画里点一句话，在卡片上加入生词本或收藏，这里就会有今天要复习的内容。",
+            "点译后可从翻译缓存出题。收藏词句后，在这里复习。",
             modifier = Modifier.testTag("today-empty-guide"),
             style = JerreaderLearningType.body
         )
@@ -484,4 +507,18 @@ private fun TodayGuideCard(onGoLibrary: () -> Unit) {
             fullWidth = true
         ) { Text("去书架") }
     }
+}
+
+@Composable
+private fun TodayResumeRow(group: com.jerreader.android.data.OpenQuiz, open: () -> Unit) {
+    val doing = group.status == "doing"
+    val title = when {
+        group.scopeJson == com.jerreader.android.learning.DemoLearningSeed.DEMO_SCOPE_JSON -> "演示题组"
+        runCatching { org.json.JSONObject(group.scopeJson).optString("source") }.getOrNull() == "favorites" -> "收藏题组"
+        else -> "翻译缓存题组"
+    }
+    val position = minOf(group.questionCount, group.answered + if (group.feedback) 0 else 1)
+    val detail = if (doing) "第 $position/${group.questionCount} 题 · 已答 ${group.answered} 题"
+        else "共 ${group.questionCount} 题 · 离线可做"
+    TodayQuizRow(title, detail, if (doing) "继续答题" else "开始已备题", "today-ai-quiz-start", open)
 }

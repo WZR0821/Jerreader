@@ -94,15 +94,16 @@ enum QuizAnswerRules {
 
 enum QuizSetupOptions {
     static let counts = [10, 20, 30]
-    static let kinds: [(id: String, title: String)] = [("word", "词"), ("grammar", "语法")]
+    static let kinds: [(id: String, title: String)] = [("sentence", "句子"), ("word", "词"), ("grammar", "语法")]
     static let states: [(id: String, title: String)] = [("new", "新"), ("learning", "学习中"), ("due", "到期")]
     static let sources: [(id: String, title: String)] = [
-        ("all", "全部"), ("book", "某本书"), ("recent7", "最近 7 天"), ("favorites", "只看收藏"),
+        ("all", "翻译缓存"), ("favorites", "收藏"),
     ]
 
     /// The payload of a manual set: `{"count":10,"prepared":false,"scope":{...}}`; no scope for 今日推荐.
-    static func payload(count: Int, scope: QuizScope) -> String {
+    static func payload(count: Int, scope: QuizScope, digest: String? = nil) -> String {
         var fields: [String: JerreaderJSONValue] = ["count": .int(count), "prepared": .bool(false)]
+        if let digest { fields["digest"] = .string(digest) }
         if !scope.isRecommendation { fields["scope"] = scope.json }
         return JerreaderJSONValue.object(fields).serialized()
     }
@@ -115,10 +116,7 @@ enum LearningTodayCards {
 
     /// Nothing is shown for an empty page; 一组 ready beats everything; no AI gets one line of guidance.
     static func quizCard(hasReadySet: Bool, aiConfigured: Bool, acceptedCount: Int, pageHasContent: Bool) -> QuizCard {
-        guard pageHasContent else { return .none }
-        if hasReadySet { return .start }
-        if !aiConfigured { return .configure }
-        return acceptedCount >= 3 ? .make : .none
+        hasReadySet ? .start : .make
     }
 
     static func showsSuggestions(suggestedCount: Int) -> Bool { suggestedCount > 0 }

@@ -1750,7 +1750,7 @@ class ComicReaderSession(
                         countCardLookup(target.id, nextState)
                         scope.launch {
                             val saved = runCatching {
-                                graph.learningRecords.isTranslationFavorited(target.block.text, nextState.result)
+                                graph.learningRecords.isTranslationFavorited(target.block.text, nextState.result, bookId, target.page)
                             }.getOrDefault(false)
                             if (card?.id == target.id) {
                                 isCurrentCardFavorited = saved
@@ -1801,7 +1801,7 @@ class ComicReaderSession(
         countCardLookup(target.id, success)
         scope.launch {
             val saved = runCatching {
-                graph.learningRecords.isTranslationFavorited(target.block.text, result)
+                graph.learningRecords.isTranslationFavorited(target.block.text, result, bookId, target.page)
             }.getOrDefault(false)
             if (card?.id == target.id) isCurrentCardFavorited = saved
         }
@@ -2148,13 +2148,6 @@ class ComicReaderSession(
 
     // MARK: Card Learning & AI Actions
 
-    internal fun practiceLine(result: TranslationResult): com.jerreader.android.ui.PracticeLine? {
-        val current = card ?: return null
-        return com.jerreader.android.ui.PracticeLine(current.block.text, result, bookId, title,
-            pageLocatorJson(current.page, (loadState as? ComicLoadState.Ready)?.pageCount ?: current.page + 1),
-            current.page, if (current.hasLocation) ComicCrop.regionJson(current.block.bounds) else null)
-    }
-
     fun favoriteCurrentTranslation(result: TranslationResult) {
         val current = card ?: return
         val count = (loadState as? ComicLoadState.Ready)?.pageCount ?: 1
@@ -2181,7 +2174,7 @@ class ComicReaderSession(
                 } else {
                     graph.learningRecords.deleteTranslationFavorite(
                         sourceText = current.block.text,
-                        result = result
+                        result = result, bookId = bookId, page = current.page
                     )
                 }
             } catch (cancelled: CancellationException) {
@@ -2232,7 +2225,7 @@ class ComicReaderSession(
                 val existingLookup = current.soundLookup?.explanation
                 val explanation = existingLookup ?: runCatching {
                     withContext(Dispatchers.IO) {
-                        graph.lexicalLookupService.lookup(
+                        graph.localLexicalLookupService.lookup(
                             word = word,
                             sentenceContext = sentence,
                             language = current.sourceLanguage
@@ -2307,7 +2300,7 @@ class ComicReaderSession(
         val job = scope.launch {
             try {
                 val explanation = withContext(Dispatchers.IO) {
-                    graph.lexicalLookupService.lookup(word = word, sentenceContext = sentence, language = language)
+                    graph.localLexicalLookupService.lookup(word = word, sentenceContext = sentence, language = language)
                 }
                 val encounter = shown?.let {
                     comicEncounter(it, sentence, success.result.translatedText.takeIf(String::isNotBlank), it.block.isSoundEffect, word)

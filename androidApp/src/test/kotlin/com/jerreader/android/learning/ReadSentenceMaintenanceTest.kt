@@ -61,6 +61,22 @@ class ReadSentenceMaintenanceTest {
         assertNull(rows["解説"]) // an explanation is not a read sentence
     }
 
+    @Test fun existingOriginsDoNotProduceAnExtraUnknownCopy() = runBlocking<Unit> {
+        listOf("a", "b", "a").forEachIndexed { index, book ->
+            val text = if (index == 2) "漫画。" else "同じ文。"
+            val base = sentence(index, book, 1L)
+            ai.sentences[base.id] = base.copy(sourceText = text, translatedText = "译：$text",
+                origin = if (index == 2) "page" else "card")
+        }
+        for (text in listOf("同じ文。", "漫画。", "別の文。")) cache(text, text)
+        assertEquals(1, maintenance.backfillFromTranslationCache(pageSize = 1))
+        val rows = ai.allSentences()
+        assertEquals(4, rows.size)
+        assertEquals("別の文。", rows.single { it.unknownOrigin }.sourceText)
+        assertEquals(setOf("a", "b"), rows.filter { it.sourceText == "同じ文。" }.mapNotNull { it.bookId }.toSet())
+        assertEquals("page", rows.single { it.sourceText == "漫画。" }.origin)
+    }
+
     @Test fun runningTheBackfillAgainAddsNothing() = runBlocking<Unit> {
         cache("k1", "猫が好き。")
         assertEquals(1, maintenance.backfillFromTranslationCache())

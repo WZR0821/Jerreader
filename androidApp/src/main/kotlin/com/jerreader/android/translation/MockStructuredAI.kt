@@ -29,7 +29,7 @@ class MockStructuredAI(private val answer: (StructuredRequest) -> String?) : Str
         val result = StructuredCall.run(
             transport,
             StructuredRequest(StructuredFormat.ChatCompletions, "mock", request.system, request.user, request.jsonMode, request.maxOutputTokens),
-            request.validator
+            request.validator, allowFormatRetry = request.model != StructuredModelChoice.Learning
         )
         return StructuredAIResponse(result, null, limitNotice = false, failure = failure)
     }

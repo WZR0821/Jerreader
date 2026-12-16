@@ -1,5 +1,6 @@
 package com.jerreader.android.learning
 
+import androidx.room.withTransaction
 import com.jerreader.android.data.GrammarLevelCacheEntity
 import com.jerreader.android.data.LearningAIDao
 import com.jerreader.android.data.LearningItemEntity
@@ -55,26 +56,49 @@ class OrganizeTaskHandler(
     private val lexicon: LearningLexicon,
     /** Called when new grammar points are waiting for a level (the host queues 分级). */
     private val needsGrading: suspend (com.jerreader.shared.ai.AITrigger) -> Unit = {},
-    private val clock: () -> Long = System::currentTimeMillis
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val bookExists: suspend (String) -> Boolean = { true }
 ) {
     /** Payload: `{"bookId":..?, "beforeMs":..?, "maxBatches":..?}`; all optional. */
     suspend fun handle(task: AITask): LearningTaskOutcome {
         val current = settings.current()
-        if (!current.sentencesConsent) return LearningTaskOutcome.failedForGood("noConsent")
+        fun permitted() = settings.current().let {
+            task.trigger == com.jerreader.shared.ai.AITrigger.Manual || (it.sentencesConsent && it.savesHistory &&
+                it.proactivity != com.jerreader.shared.ai.LearningProactivity.Quiet && !it.queuePaused)
+        }
+        if (!permitted()) return LearningTaskOutcome.failedForGood("noConsent")
         val payload = runCatching { JSONObject(task.payload) }.getOrDefault(JSONObject())
         val bookId = payload.optString("bookId").takeIf { it.isNotEmpty() }
         val before = payload.optLong("beforeMs", Long.MAX_VALUE)
         val maxBatches = payload.optInt("maxBatches", DEFAULT_MAX_BATCHES).coerceIn(1, 20)
+        val selected = payload.optJSONArray("confirmed")?.let { keys ->
+            (0 until keys.length()).map { keys.getString(it) }.distinct()
+        }
+        if (selected != null && selected.isEmpty()) return LearningTaskOutcome.failedForGood("materialsChanged")
         var batches = 0
         var sent = 0
         var grammarWaiting = false
         while (batches < maxBatches) {
-            val rows = dao.unorganizedSentences(bookId, before, OrganizePrompt.SENTENCES_PER_REQUEST)
+            if (bookId != null && !bookExists(bookId)) return LearningTaskOutcome.failedForGood("materialsChanged")
+            val rows = if (selected == null) dao.unorganizedSentences(bookId, before, OrganizePrompt.SENTENCES_PER_REQUEST)
+            else {
+                val keys = selected.drop(batches * OrganizePrompt.SENTENCES_PER_REQUEST).take(OrganizePrompt.SENTENCES_PER_REQUEST)
+                if (keys.isEmpty()) break
+                val matches = dao.sentencesByKeys(keys).associateBy { it.sentenceKey }
+                keys.map { key ->
+                    matches[key]?.takeIf {
+                        it.organizedAtEpochMillis == null && it.origin != "page" && it.providerIdentifier != "demo" &&
+                            it.firstReadAtEpochMillis < before && (bookId == null || it.bookId == bookId)
+                    } ?: return LearningTaskOutcome.failedForGood("materialsChanged")
+                }
+            }
             if (rows.isEmpty()) break
             val askable = rows.filter { it.sourceText.length <= OrganizePrompt.MAX_SENTENCE_CHARS && it.sourceText.any(Char::isLetter) }
             val skipped = rows.filter { it !in askable }.map { it.sentenceKey }
+            if (selected != null && skipped.isNotEmpty()) return LearningTaskOutcome.failedForGood("materialsChanged")
             if (skipped.isNotEmpty()) dao.markSentencesOrganized(skipped, clock())
             if (askable.isEmpty()) continue
+            if (!permitted()) return LearningTaskOutcome.failedForGood("noConsent")
             val texts = askable.map { it.sourceText }
             val response = ai.run(
                 StructuredAIRequest(
@@ -86,6 +110,8 @@ class OrganizeTaskHandler(
                 // The limit reached part way: what was done stays done, the rest waits for the next run.
                 if (failed.error == "dailyLimit" && sent > 0) return finish(grammarWaiting, task) else return failed
             }
+            if (!permitted() || (selected != null && dao.task(task.id)?.state == "cancelled"))
+                return LearningTaskOutcome.failedForGood("noConsent")
             val now = clock()
             for (item in response.result!!.items.orEmpty()) {
                 if (store(item, askable[item.sentence], current.proactivity, now)) grammarWaiting = grammarWaiting || item.kind == "grammar"
@@ -98,7 +124,7 @@ class OrganizeTaskHandler(
     }
 
     private suspend fun finish(grammarWaiting: Boolean, task: AITask): LearningTaskOutcome {
-        if (grammarWaiting) needsGrading(task.trigger)
+        if (grammarWaiting && task.trigger == com.jerreader.shared.ai.AITrigger.Automatic) needsGrading(task.trigger)
         return LearningTaskOutcome.Success
     }
 
@@ -147,7 +173,7 @@ class GradingTaskHandler(
 ) {
     suspend fun handle(task: AITask): LearningTaskOutcome {
         // Points whose level is already cached take it from there, without a request.
-        val pending = dao.allItems().filter { it.kind == "grammar" && it.language == "ja" && it.level == null && it.status != "dismissed" }
+        val pending = dao.allItems().filter { !it.itemKey.startsWith("demo|") && it.kind == "grammar" && it.language == "ja" && it.level == null && it.status != "dismissed" }
         val toAsk = LinkedHashMap<String, MutableList<LearningItemEntity>>()
         for (item in pending) {
             val key = LearningItemKeys.grammarKey(item.language, item.canonical)
@@ -181,8 +207,8 @@ class QuizPrepareTaskHandler(
     private val ai: StructuredAIPort,
     private val clock: () -> Long = System::currentTimeMillis,
     private val random: kotlin.random.Random = kotlin.random.Random.Default,
-    /** The notebook words that are favorites, for the 只看收藏 scope (the host passes the learning records'). */
-    private val favoriteLookupKeys: suspend () -> Set<String> = { emptySet() }
+    private val sourceRows: suspend (com.jerreader.shared.ai.QuizScope, Long, Boolean) -> List<QuizSeed>,
+    private val database: com.jerreader.android.data.JerreaderDatabase? = null
 ) {
     /** Payload: `{"count":10, "prepared":true, "scope":{source,bookId,kinds,levels,states}}` (no scope: today's recommendation). */
     suspend fun handle(task: AITask): LearningTaskOutcome {
@@ -190,9 +216,11 @@ class QuizPrepareTaskHandler(
         val count = payload.optInt("count", DEFAULT_COUNT).coerceIn(MIN_QUESTIONS, 30)
         val prepared = payload.optBoolean("prepared", true)
         val scope = QuizScopeJson.parse(payload)?.takeIf { !it.isRecommendation }
-        val seeds = seeds(count * 2, scope, clock())
-        val materials = QuizPlanner.plan(seeds, count)
-        if (materials.size < MIN_QUESTIONS) return LearningTaskOutcome.failedForGood("notEnoughMaterial")
+        val seeds = sourceRows(scope ?: com.jerreader.shared.ai.QuizScope(), clock(), task.trigger == com.jerreader.shared.ai.AITrigger.Automatic)
+        val materials = QuizPlanner.plan(seeds, count, scope?.questionType)
+        if (payload.has("digest") && payload.optString("digest") != quizDigest(materials))
+            return LearningTaskOutcome.failedForGood("materialsChanged")
+        if (materials.isEmpty()) return LearningTaskOutcome.failedForGood("notEnoughMaterial")
         val response = ai.run(
             StructuredAIRequest(
                 feature = AIFeature.QUIZ, system = QuizPrompt.SYSTEM, user = QuizPrompt.user(materials),
@@ -205,23 +233,28 @@ class QuizPrepareTaskHandler(
         if (drafts.isEmpty()) return LearningTaskOutcome.failed("noQuestions")
         val now = clock()
         val setId = newId()
-        dao.insertQuizSetsIgnoringExisting(
-            listOf(
-                QuizSetEntity(
-                    id = setId, createdAtEpochMillis = now, scopeJson = scopeJson(count, scope),
-                    status = "ready", questionCount = drafts.size, prepared = prepared, providerId = null, model = null, finishedAtEpochMillis = null
+        suspend fun commit() {
+            check(dao.task(task.id)?.state != "cancelled") { "cancelled" }
+            check(dao.insertQuizSetsIgnoringExisting(
+                listOf(
+                    QuizSetEntity(
+                        id = setId, createdAtEpochMillis = now, scopeJson = scopeJson(count, scope),
+                        status = "ready", questionCount = drafts.size, prepared = prepared, providerId = null, model = null, finishedAtEpochMillis = null
+                    )
                 )
-            )
-        )
-        dao.insertQuizQuestionsIgnoringExisting(
-            drafts.mapIndexed { position, draft ->
-                QuizQuestionEntity(
-                    id = newId(), setId = setId, position = position, type = draft.material.type, itemKey = draft.material.itemKey,
-                    sentenceKey = draft.material.sentenceKey, payloadJson = draft.payloadJson, questionHash = draft.questionHash,
-                    status = "pending", createdAtEpochMillis = now
-                )
-            }
-        )
+            ).single() >= 0L)
+            check(dao.insertQuizQuestionsIgnoringExisting(
+                drafts.mapIndexed { position, draft ->
+                    QuizQuestionEntity(
+                        id = newId(), setId = setId, position = position, type = draft.material.type, itemKey = draft.material.itemKey,
+                        sentenceKey = draft.material.sentenceKey, payloadJson = draft.payloadJson, questionHash = draft.questionHash,
+                        status = "pending", createdAtEpochMillis = now
+                    )
+                }
+            ).all { it >= 0L })
+            database?.sessionDao()?.save(com.jerreader.android.data.LearningLink("quiz:" + task.id, setId))
+        }
+        if (database != null) database.withTransaction { commit() } else commit()
         return LearningTaskOutcome.Success
     }
 
@@ -229,33 +262,7 @@ class QuizPrepareTaskHandler(
     private fun scopeJson(count: Int, scope: com.jerreader.shared.ai.QuizScope?): String =
         (scope?.let(QuizScopeJson::toJson) ?: JSONObject().put("source", "auto")).put("count", count).toString()
 
-    private suspend fun seeds(limit: Int, scope: com.jerreader.shared.ai.QuizScope?, now: Long): List<QuizSeed> {
-        val favorites = if (scope?.source == com.jerreader.shared.ai.QuizScope.SOURCE_FAVORITES) favoriteLookupKeys() else emptySet()
-        val out = ArrayList<QuizSeed>()
-        for (item in dao.itemsByStatus("accepted")) {
-            if (out.size >= limit) break
-            val sources = dao.sourcesOf(item.itemKey)
-            if (sources.isEmpty()) continue
-            val byKey = dao.sentencesByKeys(sources.map { it.sentenceKey }).associateBy { it.sentenceKey }
-            val sentences = sources.mapNotNull { src -> byKey[src.sentenceKey]?.let { src.sentenceKey to it.sourceText } }
-            if (sentences.isEmpty()) continue
-            if (scope != null) {
-                val fsrsKey = if (item.kind == "word") item.lookupKey?.let { FsrsRows.key(FsrsRows.WORD, it) } else FsrsRows.key(QuizRepository.GRAMMAR_KIND, item.itemKey)
-                val fsrs = fsrsKey?.let { dao.fsrsState(it) }
-                val facts = com.jerreader.shared.ai.QuizScope.Facts(
-                    kind = item.kind, level = item.level, bookIds = byKey.values.mapNotNull { it.bookId }.toSet(),
-                    lastSeenMs = byKey.values.maxOfOrNull { it.lastReadAtEpochMillis } ?: item.updatedAtEpochMillis,
-                    isFavorite = if (item.kind == "word") item.lookupKey in favorites else true,
-                    state = fsrs?.state ?: "new", dueAtMs = fsrs?.dueAtEpochMillis
-                )
-                if (!scope.admits(facts, now)) continue
-            }
-            out.add(QuizSeed(item.itemKey, item.kind, item.language, sources.first().fragment, item.reading, item.meaning, sentences))
-        }
-        return out
-    }
-
-    companion object { const val DEFAULT_COUNT = 10; const val MIN_QUESTIONS = 3 }
+    companion object { const val DEFAULT_COUNT = 10; const val MIN_QUESTIONS = 1 }
 }
 
 /** Registers the three kinds on the queue. */

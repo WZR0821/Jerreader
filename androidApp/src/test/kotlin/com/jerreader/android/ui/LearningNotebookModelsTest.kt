@@ -22,6 +22,15 @@ import java.time.ZoneOffset
 
 /** 词句本 (2.7.0 spec 7.2): the filters, the counts, the shelf, the data and the export; mirrors iOS `LearningOverviewTests`. */
 class LearningNotebookModelsTest {
+    @Test fun comicOriginUsesSavedPageEvenAfterTheReaderMoved() {
+        val fifth = """{"page":4}"""
+        org.junit.Assert.assertEquals(fifth, learningComicLocator("""{"page":5}""", 4))
+        org.junit.Assert.assertEquals(fifth, learningComicLocator(null, 4))
+        org.junit.Assert.assertEquals(fifth, learningComicLocator(fifth, null))
+        org.junit.Assert.assertTrue(notebookCanOpen("comic", null, setOf("comic"), 4))
+        org.junit.Assert.assertFalse(notebookCanOpen("comic", null, emptySet(), 4))
+    }
+
     private val now = 1_800_000_000_000L
     private val day = 86_400_000L
     private val sep = LearningRecordRepository.DEFINITION_SEPARATOR

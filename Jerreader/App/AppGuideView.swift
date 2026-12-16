@@ -25,7 +25,7 @@ struct AppGuideView: View {
             GuideStepRow(number: 1, title: "导入书籍", detail: JerreaderFormatCopy.importStep)
             GuideStepRow(number: 2, title: "打开阅读", detail: "轻点封面进入阅读器；应用会自动保存每本书的阅读位置和排版偏好。")
             GuideStepRow(number: 3, title: "选择翻译", detail: "在设置的“翻译与 AI”中选择“句子”或“段落”，再轻点正文即可一次翻译一个句子或段落；长按选词或选一段会直接出窗口，拖动手柄可调整范围，窗口跟着更新。")
-            GuideStepRow(number: 4, title: "从翻译缓存出题", detail: "在书里点译后，点「用这句练习」。也可以在「学习」里从翻译缓存出题，最近点过的排在前面。对照译文补全原句，卡住时点「提示」或「看答案」。收藏方便查找，加入复习后才会提醒。自评不改复习时间，在「今天复习」里评级才会调整。")
+            GuideStepRow(number: 4, title: "从翻译缓存出题", detail: "在「学习」里用翻译缓存做本机练习，或选翻译缓存、收藏让 AI 出题。收藏后自动排入复习。自评不改复习时间，在「今天复习」里评级才会调整。")
             GuideStepRow(number: 5, title: "管理学习隐私", detail: "缓存出题在本机完成。手动换题和译后自动用 AI 出题会发送原句与译文，可能计费。自动出题默认关闭，与自动整理分开设置。漫画整页翻译只发送识别出的文字，另选看图时才会请求图片授权。")
             GuideStepRow(number: 6, title: "编辑页面", detail: "截图和照片都能在成册确认页点「编辑页面」。调整明暗，涂抹消除或恢复。要拼两页，先排在一起，再选「和下一页拼合」。可以交换左右、调整重叠和高度。点「应用」后仍能撤销。")
         } header: {

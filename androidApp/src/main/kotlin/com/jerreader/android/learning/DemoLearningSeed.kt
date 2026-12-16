@@ -64,11 +64,12 @@ class DemoLearningSeed internal constructor(
     private val dao: LearningAIDao,
     private val flag: DemoFlag,
     private val transaction: suspend (suspend () -> Unit) -> Unit,
+    private val session: com.jerreader.android.data.LearningSessionDao? = null,
     private val clock: () -> Long = System::currentTimeMillis,
     private val newId: () -> String = { UUID.randomUUID().toString().lowercase() }
 ) {
     constructor(database: JerreaderDatabase, flag: DemoFlag) : this(
-        database.learningAiDao(), flag, transaction = { write -> database.withTransaction { write() } }
+        database.learningAiDao(), flag, session = database.sessionDao(), transaction = { write -> database.withTransaction { write() } }
     )
 
     /** The button shows when nothing was organised yet, no AI is set up, and the demo was not made before. */
@@ -107,7 +108,7 @@ class DemoLearningSeed internal constructor(
             key
         }
         val itemKeys = DemoLearningData.items.map { demo ->
-            val itemKey = LearningItemKeys.itemKey(demo.kind, DemoLearningData.LANGUAGE, demo.canonical)
+            val itemKey = "demo|" + LearningItemKeys.itemKey(demo.kind, DemoLearningData.LANGUAGE, demo.canonical)
             check(dao.insertItemIgnoringExisting(
                 LearningItemEntity(
                     id = newId(), itemKey = itemKey, kind = demo.kind, language = DemoLearningData.LANGUAGE, canonical = demo.canonical,
@@ -187,11 +188,17 @@ class DemoLearningSeed internal constructor(
     private fun match(link: LearningItemSourceEntity, row: ReadSentenceEntity): DemoLearningData.Item? =
         DemoLearningData.items.firstOrNull { sample ->
             sample.sentenceIndex == row.pageIndex && link.createdAtEpochMillis == row.firstReadAtEpochMillis &&
-                link.itemKey == LearningItemKeys.itemKey(sample.kind, DemoLearningData.LANGUAGE, sample.canonical) &&
+                link.itemKey.removePrefix("demo|") == LearningItemKeys.itemKey(sample.kind, DemoLearningData.LANGUAGE, sample.canonical) &&
                 link.fragment == sample.surface && (link.senseNote.isEmpty() || link.senseNote == sample.meaning)
         }
 
     private suspend fun untouched(item: LearningItemEntity, sample: DemoLearningData.Item, stamp: Long): Boolean {
+        if (item.itemKey.startsWith("demo|") && item.createdAtEpochMillis == stamp &&
+            item.meaning == sample.meaning && item.grammarNoteIdsJson == null &&
+            (item.lookupKey == null || item.lookupKey.startsWith("demo|"))) {
+            if (item.status == "accepted" && item.kind == "word" && item.lookupKey == null) return false
+            return dao.fsrsState("grammar|${item.itemKey}") == null
+        }
         if (item.createdAtEpochMillis != stamp || item.updatedAtEpochMillis != stamp || item.status != "suggested" ||
             item.sourceCount != 1 || item.lookupKey != null || item.grammarNoteIdsJson != null ||
             item.kind != sample.kind || item.language != DemoLearningData.LANGUAGE || item.canonical != sample.canonical ||
@@ -231,7 +238,11 @@ class DemoLearningSeed internal constructor(
                 check(dao.updateItem(item.copy(sourceCount = count)) == 1)
             }
         }
+        session?.clearDemoWordProgress()
+        session?.clearDemoPauses()
+        session?.clearDemoWords()
         for (setId in dao.quizSetIdsByScope(DEMO_SCOPE_JSON)) {
+            session?.remove("feedback:$setId")
             dao.deleteQuizAnswersOfSet(setId)
             dao.deleteQuizQuestionsOfSet(setId)
             check(dao.deleteQuizSet(setId) == 1)

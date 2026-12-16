@@ -1,14 +1,27 @@
 import Foundation
 
+private final class SinglePostDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
+extension URLSessionBackendTranslationHTTPClient {
+    // Do not replay a learning POST at another location.
+    static let learning = URLSessionBackendTranslationHTTPClient(session:
+        URLSession(configuration: .ephemeral, delegate: SinglePostDelegate(), delegateQueue: nil))
+}
+
 /// The general structured-output call of the learning features (2.10.0 R3,
 /// SPEC 4 地基): "ask for structured output, parse it, check it on the device,
-/// one format retry, else degrade" (`JerreaderStructuredCall.run`), with the
+/// degrade if invalid" (`JerreaderStructuredCall.run`), with the
 /// HTTP part supplied here for the four API formats, the ChatGPT plan and any
 /// service address (a proxy is a custom address of one of the formats). It
 /// stands beside the multi-turn text path of `DirectAITranslationService`,
 /// whose requests are tied to the reading actions and stream; this one asks
 /// for a whole body and counts every request that goes out under the feature
-/// the caller names: one `send` is one usage record, the retry included.
+/// the caller names. A learning action makes only one attempt.
 struct AIStructuredCaller: Sendable {
     static let requestTimeout: TimeInterval = 60
 
@@ -66,7 +79,8 @@ struct AIStructuredCaller: Sendable {
         ))
         return await JerreaderStructuredCall.run(
             format: format, model: configuration.model, system: system, user: user, validator: validator,
-            maxOutputTokens: maxOutputTokens, temperature: temperature, extraFields: extra
+            maxOutputTokens: maxOutputTokens, temperature: temperature, extraFields: extra,
+            allowFormatRetry: ![AIUsageFeature.quiz, .quizExplain, .organize, .grading].contains(feature)
         ) { request in
             let reply = try await send(request, feature: feature)
             observe?(reply.status, reply.body)
@@ -157,8 +171,8 @@ struct AIStructuredCaller: Sendable {
 
     /// The plan only streams. The stream is read whole and handed to the flow
     /// as a Responses body with its text and usage, so the flow sees the same
-    /// shape as from the other formats. A 401 is retried once with a fresh
-    /// token; that second request is counted too.
+    /// shape as from the other formats. Only translation alignment may refresh a token and resend.
+    /// Learning requests stop after the first refusal, including plain text explanations.
     private func sendPlan(_ request: JerreaderStructuredRequest, feature: AIUsageFeature) async throws -> JerreaderHTTPResult {
         let extra = AIRequestTuning.extraFields(
             kind: configuration.provider, style: .responses, model: configuration.model,
@@ -169,7 +183,7 @@ struct AIStructuredCaller: Sendable {
             return JerreaderHTTPResult(status: 401, body: Data())
         }
         var attempt = try await planAttempt(request, token: token, extra: extra, feature: feature)
-        if attempt.status == 401 {
+        if attempt.status == 401 && feature == .translate {
             do { token = try await planSession.accessToken(rejected: token) } catch is CancellationError { throw CancellationError() } catch {
                 return JerreaderHTTPResult(status: 401, body: Data())
             }
@@ -279,7 +293,8 @@ struct AIStructuredProxyCaller: Sendable {
     ) async -> JerreaderStructuredResult<V.Item> {
         await JerreaderStructuredCall.run(
             format: .chatCompletions, model: configuration.model ?? "", system: system, user: user, validator: validator,
-            maxOutputTokens: maxOutputTokens
+            maxOutputTokens: maxOutputTokens,
+            allowFormatRetry: ![AIUsageFeature.quiz, .quizExplain, .organize, .grading].contains(feature)
         ) { request in
             let reply = try await send(request, feature: feature)
             observe?(reply.status, reply.body)

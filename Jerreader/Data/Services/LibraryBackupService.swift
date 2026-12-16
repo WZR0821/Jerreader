@@ -49,10 +49,12 @@ struct LibraryBackupSummary: Equatable, Codable, Sendable {
     var favorites = 0
     var words = 0
     var grammarNotes: Int? = nil
+    // Restore-only count. Missing in historical manifests.
+    var learningRows: Int? = nil
 
     var isEmpty: Bool {
         books == 0 && bookmarks == 0 && annotations == 0
-            && favorites == 0 && words == 0 && (grammarNotes ?? 0) == 0
+            && favorites == 0 && words == 0 && (grammarNotes ?? 0) == 0 && (learningRows ?? 0) == 0
     }
 
     var description: String {
@@ -63,6 +65,7 @@ struct LibraryBackupSummary: Equatable, Codable, Sendable {
         if favorites > 0 { parts.append("\(favorites) 条翻译收藏") }
         if words > 0 { parts.append("\(words) 条生词/历史") }
         if let grammarNotes, grammarNotes > 0 { parts.append("\(grammarNotes) 条语法收藏") }
+        if let learningRows, learningRows > 0 { parts.append("\(learningRows) 条学习记录") }
         return parts.isEmpty ? "设置或已有内容" : parts.joined(separator: " · ")
     }
 }
@@ -434,7 +437,8 @@ struct LibraryBackupService: @unchecked Sendable {
     @MainActor
     func importArchive(
         from sourceURL: URL,
-        context: ModelContext
+        context: ModelContext,
+        commit: @MainActor (ModelContext) throws -> Void = { try $0.save() }
     ) async throws -> LibraryBackupRestoreResult {
         let inspected = try await inspectPayload(at: sourceURL, includesRecords: true)
         guard var records = inspected.records else {
@@ -623,7 +627,7 @@ struct LibraryBackupService: @unchecked Sendable {
                     record.cropFileName = nil
                 }
             }
-            try context.save()
+            try commit(context)
 
             // After the books are in, so each record finds its book; a bad
             // record is reported and skipped, never failing the restore.

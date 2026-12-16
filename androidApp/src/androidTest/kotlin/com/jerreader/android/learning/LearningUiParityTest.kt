@@ -305,12 +305,13 @@ class LearningUiParityTest {
      */
     private fun launch(
         empty: Boolean = false, large: Boolean = false, dark: Boolean = false,
-        section: String = "today", wordCount: Int = 1
+        section: String = "today", wordCount: Int = 1, answerNote: Boolean = false, locations: Boolean = false
     ): ActivityScenario<LearningUiFixtureActivity> {
         setSystemFontScale(large)
         return ActivityScenario.launch<LearningUiFixtureActivity>(Intent(instrumentation.targetContext, LearningUiFixtureActivity::class.java)
             .putExtra("empty", empty).putExtra("large", large).putExtra("dark", dark)
-            .putExtra("section", section).putExtra("wordCount", wordCount)).also { scenario ->
+            .putExtra("locations", locations).putExtra("cachePractice", locations)
+            .putExtra("section", section).putExtra("wordCount", wordCount).putExtra("answerNote", answerNote)).also { scenario ->
             scenario.onActivity { assertEquals(if (large) 1.5f else 1f, it.resources.configuration.fontScale, 0.01f) }
         }
     }
@@ -618,7 +619,8 @@ class LearningUiParityTest {
             capture("android-review-end")
             back()
             waitFor("今天的做完了")
-            assertTrue(isDisabled("今天的做完了"))
+            assertTrue(findAll("开始复习", partial = true).isEmpty())
+            assertFalse(waitFor("今天的做完了").isClickable)
             waitFor("今天已复习 5 张，共 5 张")
         }
     }
@@ -875,6 +877,185 @@ class LearningUiParityTest {
         }
     }
 
+    @Test fun manageWordPauseResumeCancelAndConfirmReset() {
+        launch().use { scenario ->
+            lateinit var fixture: LearningUiFixtureActivity
+            scenario.onActivity { fixture = it }
+            fun state() = kotlinx.coroutines.runBlocking { fixture.managedWordState("食べる") }
+            fun action(label: String) {
+                reveal("食べる")
+                repeat(3) {
+                    val top = boundsOf(waitFor("食べる")).top
+                    val button = findAll(label).firstOrNull { it.isVisibleToUser && boundsOf(it).top >= top }
+                    if (button != null) {
+                        tapNode(button)
+                        return
+                    }
+                    scrollForward()
+                }
+                error("Missing $label on the due card")
+            }
+            tap("练习")
+            tap("词语复习")
+            waitFor("本组 3 张")
+            val before = state()
+            assertEquals(1, before.history.size)
+            action("暂停")
+            waitFor("已暂停")
+            scrollToTop()
+            waitFor("本组 2 张")
+            assertEquals(before.copy(paused = true), state())
+            action("恢复")
+            scrollToTop()
+            waitFor("本组 3 张")
+            assertEquals(before, state())
+            action("重置进度")
+            waitForContaining("会从新词开始")
+            capture("android-reset-confirmation")
+            tap("取消")
+            waitFor("食べる")
+            assertEquals(before, state())
+            action("重置进度")
+            tap("确认重置")
+            waitFor("食べる")
+            settleScreen()
+            assertEquals(before.resetSchedule(), state())
+            capture("android-reset-history-kept")
+            back()
+            waitFor("词语复习")
+        }
+    }
+
+    @Test fun searchSavedAnswerByBookSentenceExplanationAndTag() {
+        launch(answerNote = true).use {
+            tap("词句本"); tap("笔记")
+            val note = "我的笔记 #focus"
+            waitFor(note)
+            for ((i, term) in listOf("日本語の本", "中日阅读练习", "阅读动词", "#focus").withIndex()) {
+                setInput(term + "xyz")
+                waitFor("没有找到笔记")
+                setInput(term)
+                waitFor(note)
+                capture("saved-note-match-$i")
+            }
+            setInput("options")
+            waitFor("没有找到笔记")
+            setInput("")
+            waitFor(note)
+        }
+    }
+
+    @Test fun editingClozeKeepsTheUpdatedQuestion() {
+        launch().use {
+            tap("练习"); tap("原句挖空"); tap("开始练习 · 可编辑")
+            tap("编辑练习卡")
+            setInput("xyz")
+            tap("保存并练习")
+            waitFor("请指定原句中存在的内容，并填写题面。")
+            setInput("日本語")
+            waitGone("请指定原句中存在的内容，并填写题面。")
+            tap("保存并练习")
+            tap("显示答案与译文")
+            waitFor("答案：日本語")
+            capture("cloze-edited")
+            back(); tap("开始练习 · 可编辑"); tap("编辑练习卡")
+            waitFor("日本語")
+            capture("cloze-persisted")
+        }
+    }
+
+    @Test fun organizationWithoutAILeavesTheNotebookIntact() {
+        launch().use { scenario ->
+            lateinit var fixture: LearningUiFixtureActivity
+            scenario.onActivity { fixture = it }
+            val before = kotlinx.coroutines.runBlocking { fixture.manualLearningTaskIds() }
+            reveal("整理")
+            tap("整理")
+            waitFor("整理需要 AI，先去配置。")
+            capture("organize-unconfigured")
+            tap("词句本"); waitFor("新词 2")
+            tap("今天"); waitFor("开始复习 · 5")
+            assertEquals(before, kotlinx.coroutines.runBlocking { fixture.manualLearningTaskIds() })
+        }
+    }
+
+    @Test fun choosingEachMatchingCacheOriginRoutesToThatExactBook() {
+        launch(locations = true).use {
+            tap("练习")
+            val start = "从翻译缓存出题 · 本机练习"
+            reveal(start); tap(start)
+            waitFor("练习 1 / 1")
+            tapNode(waitForContaining("看").let { find("看答案") ?: find("看译文") ?: it })
+            for ((index, title) in listOf("漫画练习", "中日阅读练习").withIndex()) {
+                waitFor("选择出处"); tap("选择出处")
+                val choice = waitForContaining(" · $title")
+                capture("cache-locations-$index")
+                tapNode(choice)
+                val target = waitForOpened(index + 1)
+                assertEquals(if (index == 0) "ui-comic" else "ui-book", target.bookId)
+                assertTrue(target.locatorJson?.contains(if (index == 0) "page-3.jpg" else "fixture-chapter.xhtml") == true)
+                waitFor("选择出处")
+            }
+        }
+    }
+
+    @Test fun longNotebookOriginalExpandsAndCollapses() {
+        launch(locations = true).use {
+            tap("词句本"); tap("句子与台词")
+            waitFor("展开原文")
+            fun height(): Int {
+                val rect = android.graphics.Rect()
+                waitForContaining("やっと海が見えた。").getBoundsInScreen(rect)
+                return rect.height()
+            }
+            val before = height()
+            capture("long-before")
+            tap("展开原文")
+            waitFor("收起原文")
+            capture("long-expanded")
+            assertTrue(height() > before)
+            tap("收起原文")
+            waitFor("展开原文")
+            capture("long-collapsed")
+            assertEquals(before, height())
+        }
+    }
+
+    @Test fun saveWordContextAsANewLinkedGrammarNote() {
+        launch(locations = true).use {
+            tap("词句本")
+            reveal("躊躇う"); tap("躊躇う")
+            waitFor("词条详情"); waitFor("词典释义 · 中文")
+            waitForContaining("犹豫")
+            reveal("展开 AI 语境建议"); tap("展开 AI 语境建议")
+            reveal("保存到语法知识库"); tap("保存到语法知识库")
+            waitFor("保存语法")
+            capture("grammar-create")
+            tap("保存")
+            waitFor("词条详情")
+            back(); waitFor("语法"); tap("语法")
+            reveal("決断を躊躇う。")
+            waitFor("动词原形在这里表示犹豫。")
+            waitForContaining("中日阅读练习")
+            capture("grammar-created")
+        }
+    }
+
+    @Test fun grammarSourceReturnsToTheSameNote() {
+        launch().use {
+            tap("词句本"); tap("语法")
+            waitFor("〜ながら：同时进行的动作")
+            tap("回到原书原句")
+            val source = waitForOpened(1)
+            assertEquals("ui-book", source.bookId)
+            assertTrue(source.locatorJson?.contains("fixture-chapter.xhtml") == true)
+            waitFor("音楽を聞きながら、本を読む。")
+            tap("词语"); waitFor("新词 2")
+            tap("语法"); waitFor("〜ながら：同时进行的动作")
+            capture("grammar-returned")
+        }
+    }
+
     @Test fun grammarNotebookEditsAndDeletes() {
         launch().use {
             tap("词句本"); tap("语法")
@@ -884,7 +1065,31 @@ class LearningUiParityTest {
             tap("日语"); waitFor("英语"); back(); waitFor("保存语法")
             capture("android-grammar-editor")
             tap("取消"); tap("删除"); waitFor("删除这条语法收藏？"); tap("取消")
-            waitFor("〜ながら：同时进行的动作")
+            val title = "〜ながら：同时进行的动作"
+            waitFor(title)
+            tap("编辑")
+            var tags: AccessibilityNodeInfo? = waitFor("同时进行，接续")
+            while (tags != null && !tags.isEditable) tags = tags.parent
+            val args = android.os.Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "tagxyz")
+            }
+            check(tags?.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) == true)
+            waitFor("tagxyz")
+            tap("保存")
+            waitFor(title)
+            waitForContaining("tagxyz")
+            setInput("tagxyzq")
+            waitFor("没有找到匹配的语法。")
+            setInput("tagxyz")
+            waitFor(title)
+            capture("android-grammar-tag")
+            tap("删除")
+            waitFor("删除这条语法收藏？")
+            tap("删除", last = true)
+            waitGone("删除这条语法收藏？")
+            waitGone(title)
+            waitFor("还没有语法点或收藏。")
+            capture("android-grammar-deleted")
         }
     }
 
@@ -918,11 +1123,63 @@ class LearningUiParityTest {
 
     /** R6 key pages: 一键出题's range page (practice › 一键出题); the fixture has no AI, so the no-AI footnote shows as well. */
     @Test fun keyPageOneTapQuizRangePage() {
-        launch().use {
-            tap("练习"); waitFor("词语复习"); tap("一键出题")
+        launch().use { scenario ->
+            fun taskIds(): Set<String> {
+                lateinit var fixture: LearningUiFixtureActivity
+                scenario.onActivity { fixture = it }
+                return kotlinx.coroutines.runBlocking { fixture.manualLearningTaskIds() }
+            }
+            tap("练习"); waitFor("词语复习"); tap("AI 出题")
             waitFor("来源")
             capture("learning-practice-ai__s01__android")
-            if (findAll("还没有配置 AI", partial = true).isNotEmpty()) capture("learning-practice-ai__s03__android")
+            val originalTasks = taskIds()
+            waitFor("哪本书：所有书籍（不限书）")
+            fun choose(name: String, before: String, after: String) {
+                tap("$name：$before")
+                tap(after)
+                waitFor("$name：$after")
+            }
+            choose("来源", "收藏", "翻译缓存")
+            choose("来源", "翻译缓存", "收藏")
+            choose("哪本书", "所有书籍（不限书）", "漫画练习")
+            choose("哪本书", "漫画练习", "所有书籍（不限书）")
+            choose("时间", "不限时间", "近七天")
+            choose("时间", "近七天", "不限时间")
+            choose("语言", "不限语言", "日语")
+            choose("题型", "不限题型", "词义或句意")
+            for (label in listOf("句子", "N5", "到期")) {
+                reveal(label)
+                tap(label)
+                assertTrue(isOn(waitFor(label)))
+            }
+            reveal("20 题")
+            tap("20 题")
+            assertTrue(isOn(waitFor("20 题")))
+            capture("learning-scope-selected")
+            reveal("清空筛选")
+            tap("清空筛选")
+            assertFalse(isOn(waitFor("到期")))
+            assertTrue(isOn(waitFor("20 题")))
+            revealAbove("题型：不限题型")
+            waitFor("语言：不限语言")
+            revealAbove("来源：收藏")
+            waitFor("哪本书：所有书籍（不限书）")
+            reveal("查看将发送的材料")
+            tap("查看将发送的材料")
+            waitFor("收起材料")
+            capture("learning-scope-sources")
+            tap("收起材料")
+            waitFor("查看将发送的材料")
+            reveal("配置 AI")
+            // The help text is a separate line below the button and may still be below the fold.
+            reveal("也可以回到练习页，选择免费的本机练习。")
+            waitForContaining("免费的本机练习")
+            capture("learning-practice-ai__s03__android")
+            assertEquals("Preview and filters never enqueue a request", originalTasks, taskIds())
+            back()
+            waitFor("词语复习")
+            assertEquals("Backing out of setup is local", originalTasks, taskIds())
+            capture("quiz-setup-cancelled")
         }
     }
 
@@ -1004,12 +1261,14 @@ class LearningUiParityTest {
     @Test fun emptyLearningPages() {
         launch(empty = true).use {
             waitFor("去书架")
-            waitFor("在书或漫画里点一句话，在卡片上加入生词本或收藏，这里就会有今天要复习的内容。")
+            waitFor("点译后可从翻译缓存出题。收藏词句后，在这里复习。")
+            waitFor("看演示")
+            assertNull("no source materials available", find("出题"))
             assertTrue("an empty page has no review button", findAll("开始复习", partial = true).isEmpty())
             capture("android-empty-today")
             tap("词句本"); waitFor("词语还是空的"); capture("android-empty-notebook")
             tap("句子与台词"); waitFor("还没有收藏的句子")
-            tap("语法"); waitFor("还没有语法收藏。")
+            tap("语法"); waitFor("还没有语法点或收藏。")
             tap("练习"); waitFor("词语复习"); capture("android-empty-practice")
             tap("词语复习")
             waitFor("现在没有到期的，也没有新的可学。")
