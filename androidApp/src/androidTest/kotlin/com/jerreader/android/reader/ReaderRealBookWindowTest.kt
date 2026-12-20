@@ -190,27 +190,57 @@ class ReaderRealBookWindowTest {
         driver.click("a matching excerpt") { with(driver) { it.mentions("電話") && (it.text?.length ?: 0) > 4 } }
         delay(450)
         driver.capture("search-opening-chapter")
-        suspend fun arrived(reader: ReaderActivity) = waitFor(15_000) {
-            navigator(reader)?.currentLocator?.value?.href != origin &&
-                reader.findViewById<View>(com.jerreader.android.R.id.reader_loading)?.visibility == View.GONE &&
-                pageReady(reader) && evaluate(reader, """
-                    (() => {
-                      const walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
-                      for(let node=walker.nextNode();node;node=walker.nextNode()){
-                        if(node.parentElement.closest('rt,rp,style,script')) continue;
-                        const offset=node.data.indexOf('電話');
-                        if(offset<0) continue;
-                        const range=document.createRange();
-                        range.setStart(node,offset);range.setEnd(node,offset+2);
-                        const rect=range.getBoundingClientRect();
-                        return rect.width>0 && rect.height>0 && rect.left>=0 &&
-                          rect.right<=innerWidth && rect.top>=0 && rect.bottom<=innerHeight;
-                      }
-                      return false;
-                    })()
-                """.trimIndent()) == "true"
+        // Record geometry, never the book text. Decorations can split the match
+        // across text nodes, so measure each original character independently.
+        val locate = """
+            (() => {
+              const tree=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
+              let first=null;
+              const hits=[];
+              for(let n=tree.nextNode();n;n=tree.nextNode()){
+                if(n.parentElement.closest('rt,rp,style,script,[hidden]')) continue;
+                for(let i=0;i<n.length;i++){
+                  if(first && n.data[i]==='話'){
+                    for(const [node,pos] of [first,[n,i]]){
+                      const r=document.createRange();r.setStart(node,pos);r.setEnd(node,pos+1);
+                      const b=r.getBoundingClientRect();
+                      hits.push([b.left,b.top,b.right,b.bottom]);
+                    }
+                    break;
+                  }
+                  first=n.data[i]==='電'?[n,i]:null;
+                }
+                if(hits.length) break;
+              }
+              const visible=hits.length===2 && hits.every(([l,t,r,b])=>
+                r>l && b>t && l>=0 && r<=innerWidth && t>=0 && b<=innerHeight);
+              return {visible,hits,w:innerWidth,h:innerHeight,x:scrollX,y:scrollY,
+                mode:getComputedStyle(document.body).writingMode, page:window.__jrPages?.nearest(),
+                pages:window.__jrPages?.cuts.length,ready:document.readyState};
+            })()
+        """.trimIndent()
+        suspend fun arrived(reader: ReaderActivity): Boolean {
+            var last = ""
+            val start = SystemClock.elapsedRealtime()
+            val seen = waitFor(15_000) {
+                val moved = navigator(reader)?.currentLocator?.value?.href?.let { it != origin } == true
+                val idle = reader.findViewById<View>(com.jerreader.android.R.id.reader_loading)?.visibility == View.GONE
+                val ready = pageReady(reader)
+                val geometry = runCatching { evaluate(reader, locate)?.let { decodeJsonObject(it) } }.getOrNull() ?: JSONObject()
+                geometry.put("changedChapter", moved).put("idle", idle).put("bridge", ready)
+                val state = geometry.toString()
+                if (last != state) {
+                    last = state
+                    summary.put(geometry.put("ms", SystemClock.elapsedRealtime() - start))
+                }
+                moved && idle && ready && geometry.optBoolean("visible")
+            }
+            writeSummary()
+            return seen
         }
-        check(arrived(activity)) { "Search did not land on the first match" }
+        val landed = arrived(activity)
+        driver.capture("search-settled")
+        check(landed) { "Search did not land on the first match" }
         delay(450)
         driver.capture("search-arrived")
         val graph = (instrumentation.targetContext.applicationContext as JerreaderApplication).graph
