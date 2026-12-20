@@ -791,13 +791,17 @@ struct EPUBReaderScreen: View {
                     if model.comicPageTranslation.hasTranslation { comicOriginalTranslationSwitch }
                     // Both pictures use the same four slots. A second tap
                     // on the switch must not land on the crop or page button.
-                    pageButton(systemImage: "viewfinder") { model.armComicBoxSelection() }
-                        .accessibilityLabel("框选识字")
-                        .accessibilityIdentifier("comic-select-box")
-                        .disabled(model.comicPageTranslation.showsTranslation)
-                        .opacity(model.comicPageTranslation.showsTranslation ? 0 : 1)
-                        .allowsHitTesting(!model.comicPageTranslation.showsTranslation)
-                        .accessibilityHidden(model.comicPageTranslation.showsTranslation)
+                    if model.comicPageTranslation.showsTranslation {
+                        Color.clear
+                            .frame(width: 40, height: 40)
+                            .frame(maxWidth: .infinity, minHeight: ReaderChromeMetrics.hitSize)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    } else {
+                        pageButton(systemImage: "viewfinder") { model.armComicBoxSelection() }
+                            .accessibilityLabel("框选识字")
+                            .accessibilityIdentifier("comic-select-box")
+                    }
                 }
 
                 pageButton(systemImage: "chevron.right") {

@@ -753,32 +753,41 @@ final class JerreaderWindowUITests: XCTestCase {
         XCTAssertEqual(settledFrame(of: mockTranslation), card)
     }
 
-    /// Recreate the books and the process on every pass. The reader kind
-    /// must own the material, even when a different reader was used last.
+    // Each test seeds its own reader in light mode, then checks two cold
+    // launches before resetting. No method depends on XCTest execution order.
     func testPaperPreferenceAcrossThemesAndRelaunch() throws {
+        try checkPaperRelaunch("novel", target: 50)
+    }
+
+    func testComicPaperPreferenceAcrossThemesAndRelaunch() throws {
+        try checkPaperRelaunch("comic", target: 75)
+    }
+
+    func testPDFPaperPreferenceAcrossThemesAndRelaunch() throws {
+        try checkPaperRelaunch("pdf", target: 20)
+    }
+
+    private func checkPaperRelaunch(_ kind: String, target: Int) throws {
         executionTimeAllowance = 660
-        let samples = [("novel", 50), ("comic", 75), ("pdf", 20)]
         for theme in ["light", "dark", "sepia"] {
-            for (kind, target) in samples {
-                try openPaperSample(kind, theme: theme)
-                defer { app.terminate() }
-                let slider = app.sliders["window-opacity-popover-slider"].firstMatch
-                XCTAssertTrue(slider.waitForExistence(timeout: 5))
-                let reset = app.buttons["重置"].firstMatch
-                if theme == "light" {
-                    reset.tap()
-                    app.buttons["关"].firstMatch.tap()
-                    try dragPaper(slider, from: 92, to: target)
-                }
-                XCTAssertEqual(slider.value as? String, "\(target)%")
-                XCTAssertTrue(app.buttons["关"].firstMatch.isSelected, "Expected plain paper in \(kind) under \(theme)")
-                attach("theme-\(kind)-\(theme)-\(target)")
-                if theme == "sepia" {
-                    reset.tap()
-                    XCTAssertEqual(slider.value as? String, "25%")
-                    XCTAssertTrue(app.buttons["中"].firstMatch.isSelected)
-                    attach("theme-\(kind)-reset")
-                }
+            try openPaperSample(kind, theme: theme)
+            defer { app.terminate() }
+            let slider = app.sliders["window-opacity-popover-slider"].firstMatch
+            XCTAssertTrue(slider.waitForExistence(timeout: 5))
+            let reset = app.buttons["重置"].firstMatch
+            if theme == "light" {
+                reset.tap()
+                app.buttons["关"].firstMatch.tap()
+                try dragPaper(slider, from: 92, to: target)
+            }
+            XCTAssertEqual(slider.value as? String, "\(target)%")
+            XCTAssertTrue(app.buttons["关"].firstMatch.isSelected, "Expected plain paper in \(kind) under \(theme)")
+            attach("theme-\(kind)-\(theme)-\(target)")
+            if theme == "sepia" {
+                reset.tap()
+                XCTAssertEqual(slider.value as? String, "25%")
+                XCTAssertTrue(app.buttons["中"].firstMatch.isSelected)
+                attach("theme-\(kind)-reset")
             }
         }
     }

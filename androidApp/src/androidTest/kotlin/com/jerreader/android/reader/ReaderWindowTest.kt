@@ -15,8 +15,13 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.view.accessibility.AccessibilityNodeInfo
 import android.webkit.WebView
+import androidx.compose.ui.node.RootForTest
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
@@ -36,11 +41,13 @@ import java.io.File
 import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.max
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import org.json.JSONTokener
 import org.junit.Assert.assertEquals
@@ -352,12 +359,50 @@ class ReaderWindowTest {
         val source = (activity.currentTranslationState as TranslationCardState.Success).sourceText.trim()
         val bookId = checkNotNull(activity.intent.getStringExtra(ReaderActivity.EXTRA_BOOK_ID))
         val records = (activity.application as JerreaderApplication).graph.readerRecords
-        click(activity, "快速划线")
-        waitForNode("已划线 after 划线", activity) { it.says("已划线") }
-        capture("android-window-highlight-saved")
-        val saved = records.observeAnnotations(bookId).first().single()
+        assertTrue(records.observeAnnotations(bookId).first().isEmpty())
+        // Observe frames before the tap. The popup can still own the active
+        // accessibility window while the two-second Compose notice is drawn.
+        val decor = activity.window.decorView
+        val drawn = CompletableDeferred<Long>()
+        val observer = ViewTreeObserver.OnDrawListener {
+            if (!drawn.isCompleted && hasHighlightNotice(decor)) drawn.complete(SystemClock.elapsedRealtime())
+        }
+        withContext(Dispatchers.Main) { decor.viewTreeObserver.addOnDrawListener(observer) }
+        val started = SystemClock.elapsedRealtime()
+        val noticeMs = try {
+            click(activity, "快速划线")
+            withTimeoutOrNull(10_000) { drawn.await() - started }
+        } finally {
+            withContext(Dispatchers.Main) { decor.viewTreeObserver.removeOnDrawListener(observer) }
+        }
+        if (noticeMs != null) {
+            delay(300) // Allow the entrance animation to show before the screenshot.
+            capture("android-window-highlight-saved", settle = false)
+        }
+        // Check Room even if the notice wasn't observed. A missing UI event
+        // and a missing write should be distinguishable in the report.
+        val rows = withTimeoutOrNull(10_000) { records.observeAnnotations(bookId).first { it.isNotEmpty() } }
+        val saved = rows?.singleOrNull()
+        instrumentation.sendStatus(2, Bundle().apply {
+            putString("jerreaderHighlight", "noticeMs=$noticeMs rows=${rows?.size ?: 0} " +
+                "sourceMatches=${saved?.selectedText?.trim() == source} emptyNote=${saved?.noteText?.isEmpty()}")
+        })
+        if (saved == null) fail("Expected one saved highlight, found ${rows?.size ?: 0}, noticeMs=$noticeMs")
         assertEquals(source, saved.selectedText.trim())
         assertTrue(saved.noteText.isEmpty())
+        if (noticeMs == null) fail("Highlight saved but 已划线 was not visible")
+    }
+
+    private fun hasHighlightNotice(view: View): Boolean {
+        fun hasText(node: SemanticsNode, inNotice: Boolean): Boolean {
+            val notice = inNotice || node.config.contains(SemanticsProperties.LiveRegion)
+            if (notice && node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == "已划线" } == true &&
+                !node.boundsInWindow.isEmpty) return true
+            return node.children.any { hasText(it, notice) }
+        }
+        if (!view.isShown || view is WebView) return false
+        if (view is RootForTest) return hasText(view.semanticsOwner.unmergedRootSemanticsNode, false)
+        return view is ViewGroup && (view.childCount - 1 downTo 0).any { hasHighlightNotice(view.getChildAt(it)) }
     }
 
     /**
@@ -1121,10 +1166,12 @@ class ReaderWindowTest {
         error(message)
     }
 
-    private fun capture(name: String) {
-        instrumentation.waitForIdleSync()
-        // An idle main thread is not a drawn frame on the software-rendered emulator.
-        SystemClock.sleep(1_500)
+    private fun capture(name: String, settle: Boolean = true) {
+        if (settle) {
+            instrumentation.waitForIdleSync()
+            // An idle main thread is not a drawn frame on the software-rendered emulator.
+            SystemClock.sleep(1_500)
+        }
         val bitmap = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
         val directory = File(instrumentation.targetContext.getExternalFilesDir(null), "learning-ui").apply { mkdirs() }
         try { File(directory, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) } }
