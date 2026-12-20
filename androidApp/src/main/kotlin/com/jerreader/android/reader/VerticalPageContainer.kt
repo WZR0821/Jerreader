@@ -287,7 +287,7 @@ internal class VerticalPageContainer(
             """.trimIndent()
         }
 
-        private fun quoteIndex(quote: String) = quoteRange(quote) + "\nindex=pageOf(r); requestedAnchor=target;"
+        private fun quoteIndex(quote: String) = quoteRange(quote) + "\nindex=pageOf(r); requestedAnchor=target; requestedOffset=base+offset;"
 
         private fun quoteRange(quote: String) = """
             const clean=s=>s.replace(/\s+/g,'').toLowerCase();
@@ -295,12 +295,12 @@ internal class VerticalPageContainer(
             if(!needle) return null;
             const walker=document.createTreeWalker(body,NodeFilter.SHOW_TEXT);
             const runs=[],parts=[];
-            let length=0;
+            let length=0,rawLength=0;
             for(let node=walker.nextNode();node;node=walker.nextNode()){
               if(node.parentElement.closest('style,script,rt,rp,[hidden]')) continue;
               const value=clean(node.data);
               if(!value) continue;
-              runs.push([length,node]);parts.push(value);length+=value.length;
+              runs.push([length,node,rawLength]);parts.push(value);length+=value.length;rawLength+=node.length;
             }
             const text=parts.join('');
             let best=-1,where=-1,tie=false;
@@ -312,7 +312,7 @@ internal class VerticalPageContainer(
               else if(left+right===best) tie=true;
             }
             if(where<0 || tie) return null;
-            const [start,node]=runs.reverse().find(([start])=>start<=where);
+            const [start,node,base]=runs.reverse().find(([start])=>start<=where);
             let pos=0,offset=0;
             for(const ch of node.data){
               if(pos===where-start && clean(ch)) break;
@@ -343,6 +343,7 @@ internal class VerticalPageContainer(
               // layout, without selecting or modifying any publication text.
               const anchor=action==='align' && p?.navigation===navigation && p.key!==key
                 && p.anchor?.startContainer.isConnected ? p.anchor : null;
+              const priorOffset=anchor ? p.quoteOffset : null;
               if (!p || p.key!==key) {
                 const bands=[], pos=here();
                 let hasText=false, completeText=true;
@@ -445,7 +446,7 @@ internal class VerticalPageContainer(
                 while(i+1<p.cuts.length && p.cuts[i+1]<=centre) i++;
                 return i;
               }
-              let requestedAnchor=null;
+              let requestedAnchor=null,requestedOffset=null;
               ${destination.orEmpty()}
               if(action==='align' && Math.abs(p.at(from)-here())>1 && p.at(from)>here()) index=Math.max(from-1,0);
               let restored=false;
@@ -460,10 +461,15 @@ internal class VerticalPageContainer(
               index=Math.max(0,Math.min(p.cuts.length-1,index));
               const at=p.at(index);
               if(Math.abs(here()-at)>.25) move(at);
-              if(requestedAnchor) p.anchor=requestedAnchor;
-              else if(restored) p.anchor=anchor;
-              else if(action!=='align' || p.index!==index || p.navigation!==navigation || !p.anchor)
+              // A search hit may be halfway down the leading column. Keep the
+              // exact base-text offset through reflow, not just its column.
+              if(requestedAnchor || restored) {
+                p.anchor=requestedAnchor || anchor;
+                p.quoteOffset=requestedAnchor ? requestedOffset : priorOffset;
+              } else if(action!=='align' || p.index!==index || p.navigation!==navigation || !p.anchor) {
                 p.anchor=p.remember(index);
+                p.quoteOffset=null;
+              }
               p.index=index;p.navigation=navigation;
               const first=Math.max(0,(p.cuts[index]-at)/w);
               const last=Math.min(1,((p.cuts[index+1]??(at+w))-at)/w);

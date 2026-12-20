@@ -68,6 +68,12 @@ internal object ReaderLayoutAnchor {
                 const chars=Array.from(after);
                 return [before,chars.slice(0,32).join(''),chars.slice(32,64).join(''),offset];
               }
+              // Prefer the explicit search target to the first visible character.
+              // locate also checks the current clip, so a turn cannot pull us back.
+              if(Number.isInteger(p?.quoteOffset)) {
+                const target=locate(p.quoteOffset);
+                if(target) return target;
+              }
               const wanted=$saved;
               return (wanted>=0 && locate(wanted)) || locate(-1);
             })()
