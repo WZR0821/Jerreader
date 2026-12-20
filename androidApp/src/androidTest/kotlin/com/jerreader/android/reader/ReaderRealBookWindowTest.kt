@@ -212,8 +212,9 @@ class ReaderRealBookWindowTest {
                 }
                 if(hits.length) break;
               }
+              // Match the half-CSS-pixel rounding allowance of VerticalPageContainer.
               const visible=hits.length===2 && hits.every(([l,t,r,b])=>
-                r>l && b>t && l>=0 && r<=innerWidth && t>=0 && b<=innerHeight);
+                r>l && b>t && l>=-.5 && r<=innerWidth+.5 && t>=-.5 && b<=innerHeight+.5);
               return {visible,hits,w:innerWidth,h:innerHeight,x:scrollX,y:scrollY,
                 mode:getComputedStyle(document.body).writingMode, page:window.__jrPages?.nearest(),
                 pages:window.__jrPages?.cuts.length,ready:document.readyState};
@@ -240,7 +241,7 @@ class ReaderRealBookWindowTest {
         }
         val landed = arrived(activity)
         driver.capture("search-settled")
-        check(landed) { "Search did not land on the first match" }
+        if (!landed) problems += "Search did not land on the first match"
         delay(450)
         driver.capture("search-arrived")
         val graph = (instrumentation.targetContext.applicationContext as JerreaderApplication).graph
