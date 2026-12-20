@@ -134,10 +134,12 @@ internal class VerticalPageContainer(
         postDelayed(align, 240)
     }
 
-    fun changedResource(fromEnd: Boolean) {
+    fun changedResource(fromEnd: Boolean, confirmingJump: Boolean) {
         // Wait for the new chapter's visible WebView. A later jump, change of
         // settings or touch invalidates an outstanding last-page placement.
-        beginNavigation()
+        // An explicit jump already advanced navigation. Its delayed locator
+        // must not invalidate the quote we just resolved on this resource.
+        if (confirmingJump) reset() else beginNavigation()
         landOnLast = fromEnd
         alignSoon()
     }
@@ -341,9 +343,23 @@ internal class VerticalPageContainer(
               // The old pixel offset can become the very end of the chapter
               // on rotation. A live Range follows the same character through
               // layout, without selecting or modifying any publication text.
-              const anchor=action==='align' && p?.navigation===navigation && p.key!==key
-                && p.anchor?.startContainer.isConnected ? p.anchor : null;
-              const priorOffset=anchor ? p.quoteOffset : null;
+              const reflow=action==='align' && p?.navigation===navigation && p.key!==key;
+              const priorOffset=reflow ? p.quoteOffset : null;
+              let anchor=reflow && p.anchor?.startContainer.isConnected ? p.anchor : null;
+              // Search decorations can replace text nodes, collapsing a live
+              // Range. Recreate it from the base-text offset on a resize.
+              if(Number.isInteger(priorOffset)) {
+                const walker=document.createTreeWalker(body,NodeFilter.SHOW_TEXT);
+                let remaining=priorOffset;
+                for(let n=walker.nextNode();n;n=walker.nextNode()) {
+                  if(!n.data.trim() || n.parentElement.closest('style,script,rt,rp,[hidden]')) continue;
+                  if(remaining>=n.length) { remaining-=n.length; continue; }
+                  anchor=document.createRange();
+                  anchor.setStart(n,remaining);
+                  anchor.setEnd(n,remaining+(n.data.codePointAt(remaining)>65535?2:1));
+                  break;
+                }
+              }
               if (!p || p.key!==key) {
                 const bands=[], pos=here();
                 let hasText=false, completeText=true;

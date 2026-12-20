@@ -213,9 +213,15 @@ class ReaderRealBookWindowTest {
                 if(hits.length) break;
               }
               // Match the half-CSS-pixel rounding allowance of VerticalPageContainer.
+              const p=window.__jrPages, at=p?.at(p.index);
+              const rtl=getComputedStyle(document.body).writingMode.endsWith('rl');
+              const span=p ? Math.min(innerWidth,(p.cuts[p.index+1]??(at+innerWidth))-at) : innerWidth;
+              const left=rtl ? innerWidth-span : 0, right=rtl ? innerWidth : span;
               const visible=hits.length===2 && hits.every(([l,t,r,b])=>
-                r>l && b>t && l>=-.5 && r<=innerWidth+.5 && t>=-.5 && b<=innerHeight+.5);
-              return {visible,hits,w:innerWidth,h:innerHeight,x:scrollX,y:scrollY,
+                r>l && b>t && l>=left-.5 && r<=right+.5 && t>=-.5 && b<=innerHeight+.5);
+              const anchor=p?.anchor?.getBoundingClientRect();
+              return {visible,hits,w:innerWidth,h:innerHeight,x:scrollX,y:scrollY,left,right,
+                anchorX:anchor?.left,anchorY:anchor?.top,offset:p?.quoteOffset,nav:p?.navigation,
                 mode:getComputedStyle(document.body).writingMode, page:window.__jrPages?.nearest(),
                 pages:window.__jrPages?.cuts.length,ready:document.readyState};
             })()

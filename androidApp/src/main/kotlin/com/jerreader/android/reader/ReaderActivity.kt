@@ -2165,7 +2165,8 @@ class ReaderActivity : AppCompatActivity() {
                 // tells later reads it already uses Readium 3.4 page positions.
                 if (pageContainer?.dragging == true) return@collect
                 val locator = if (pdfPublicationOpen) PdfLocatorFormat.mark(emitted) else emitted
-                pendingJump()?.let { target ->
+                val jump = pendingJump()
+                jump?.let { target ->
                     if (locator.href.toString().substringBefore('#') != target.href.toString().substringBefore('#')) return@collect
                     val fragments = target.locations.fragments
                     if (fragments.isNotEmpty() && locator.locations.fragments.isNotEmpty() &&
@@ -2190,7 +2191,7 @@ class ReaderActivity : AppCompatActivity() {
                 if (currentChapterIndex != previousChapterIndex) {
                     val fromEnd = previousChapterEnd == locator.href.toString().substringBefore('#')
                     previousChapterEnd = null
-                    pageContainer?.changedResource(fromEnd)
+                    pageContainer?.changedResource(fromEnd, confirmingJump = jump != null)
                     tapTranslationController?.ensureNativeSelectionBridge()
                     longPressAim.attach(navigator?.publicationView)
                 }
