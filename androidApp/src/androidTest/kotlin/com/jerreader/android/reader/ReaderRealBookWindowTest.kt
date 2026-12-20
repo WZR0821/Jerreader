@@ -175,9 +175,16 @@ class ReaderRealBookWindowTest {
             assertTrue("$term ${activity.searchPhase} ${activity.visibleSearchCount}", received)
             delay(700)
         }
-        search("電話", BookSearchPhase.RESULTS, 65)
+        // One fixture has exactly 65 matches. The longer book fills the first batch.
+        withContext(Dispatchers.Main) { activity.searchBookFor("電話") }
+        check(waitFor(20_000) {
+            (activity.searchPhase == BookSearchPhase.RESULTS && activity.visibleSearchCount == 65) ||
+                (activity.searchPhase == BookSearchPhase.MORE && activity.visibleSearchCount == 80)
+        })
+        delay(700)
         driver.capture("search-results")
-        check(driver.findNode { with(driver) { it.mentions("65 处匹配") } } != null)
+        val countLabel = if (activity.visibleSearchCount == 65) "65 处匹配" else "已显示 80 条"
+        check(driver.findNode { with(driver) { it.mentions(countLabel) } } != null)
         check(driver.findNode { with(driver) { it.mentions("无法搜索") } } == null)
         val origin = withContext(Dispatchers.Main) { checkNotNull(navigator(activity)).currentLocator.value.href }
         driver.click("a matching excerpt") { with(driver) { it.mentions("電話") && (it.text?.length ?: 0) > 4 } }
@@ -431,6 +438,7 @@ class ReaderRealBookWindowTest {
         } finally {
             graph.appSettings.updateLayoutMode(originalLayout)
             graph.translationService = originalService
+            graph.translationSettings.updateWindowOutsideTap(originalSettings.windowOutsideTap)
             graph.translationSettings.updateQuickTranslationUnit(originalSettings.quickTranslationUnit)
             graph.translationSettings.updateQuickTranslationEnabled(originalSettings.quickTranslationEnabled)
             graph.bookService.delete(book.id)
