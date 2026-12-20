@@ -20,6 +20,8 @@ import com.jerreader.android.data.JerreaderDatabase
 import com.jerreader.android.data.ReadingBookmarkEntity
 import com.jerreader.android.data.RoomLibraryRepository
 import com.jerreader.android.reader.ReadiumEnvironment
+import com.jerreader.shared.library.LibraryBook
+import com.jerreader.shared.library.LibraryRepository
 import com.jerreader.shared.manga.ScreenshotBlankKind
 import com.jerreader.shared.manga.ScreenshotComicRules
 import com.jerreader.shared.manga.ScreenshotDuplicate
@@ -80,6 +82,44 @@ class ScreenshotComicImportTest {
             files.forEachIndexed { i, file ->
                 assertTrue(before[i].first.contentEquals(file.readBytes()))
                 assertEquals(before[i].second, file.lastModified())
+            }
+        }
+    }
+
+    @Test
+    fun failedShelfInsertCleansTheArchiveAndStateBeforeRetry() = runBlocking<Unit> {
+        ScreenshotTestLibrary(context).use { library ->
+            val picks = (1..3).map { Uri.fromFile(library.picture("$it.png", screenshot(it))) }
+            val analysis = library.service.analyze(library.service.readPicks(picks), ScreenshotComicTarget.New) { _, _ -> }
+            fun files() = library.root.walkTopDown().filter { it.isFile }.associate {
+                it.relativeTo(library.root).path to (sha256(it.readBytes()) to it.lastModified())
+            }
+            val before = files()
+            val failure = java.io.IOException("test shelf insertion")
+            var attempted: LibraryBook? = null
+            val service = library.withRepository(object : LibraryRepository by library.repository {
+                override suspend fun add(book: LibraryBook) {
+                    attempted = book
+                    check(library.records.isScreenshotComic(book.id))
+                    check(library.store.resolvePublication(book.publicationFileName).exists())
+                    throw failure
+                }
+            })
+            suspend fun save(using: ScreenshotComicService) = using.create(
+                analysis, listOf(0, 1, 2), "Rollback", "ja", ComicReadingDirection.RIGHT_TO_LEFT
+            ) { _, _ -> }
+            try {
+                val error = runCatching { save(service) }.exceptionOrNull()
+                assertEquals(failure, error)
+                val rejected = checkNotNull(attempted)
+                assertFalse(library.records.isScreenshotComic(rejected.id))
+                assertTrue(library.repository.book(rejected.id) == null)
+                assertEquals(before, files())
+                val book = save(library.service)
+                assertEquals(book.id, library.repository.book(book.id)?.id)
+                assertEquals(3, library.pages(library.store.resolvePublication(book.publicationFileName)).size)
+            } finally {
+                analysis.release()
             }
         }
     }
@@ -305,7 +345,8 @@ private class ScreenshotTestLibrary(private val context: Context) : Closeable {
     val states = ComicBookStateStore(context, root)
     val records = ScreenshotComicStore(root)
     private val repair = ComicRepairService(store, readium, database, repository, states)
-    val service = ScreenshotComicService(context, store, readium, repository, states, records, repair) { 1_796_398_200_000 }
+    val service = withRepository(repository)
+    fun withRepository(books: LibraryRepository) = ScreenshotComicService(context, store, readium, books, states, records, repair) { 1_796_398_200_000 }
 
     /** [bitmap] saved as a PNG named [name], as if picked in Files; the bitmap is recycled. */
     fun picture(name: String, bitmap: Bitmap): File {

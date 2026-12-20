@@ -73,6 +73,7 @@ class ReaderExternalPdfTest : PdfDeviceScenario() {
                 graph.appSettings.updateLayoutMode(ReaderLayoutMode.STANDARD)
                 graph.translationSettings.updateQuickTranslationEnabled(true)
                 graph.translationSettings.updateQuickTranslationUnit(QuickTranslationUnit.SENTENCE)
+                var savedLocation: String? = null
                 fun launch() = ActivityScenario.launch<ReaderActivity>(
                     Intent(app, ReaderActivity::class.java).putExtra(ReaderActivity.EXTRA_BOOK_ID, book.id)
                 )
@@ -87,6 +88,8 @@ class ReaderExternalPdfTest : PdfDeviceScenario() {
                     // Page coordinates were chosen on independently rendered pages.
                     for (target in listOf(
                         Target(8, "body", 0.35f, 0.276f, 0.08f, 0.94f),
+                        Target(8, "magnified", 0.35f, 0.276f, 0.08f, 0.94f),
+                        Target(9, "boundary", 0.35f, 0.13f, 0.08f, 0.91f),
                         Target(83, "left", 0.226f, 0.181f, 0.07f, 0.51f),
                         Target(83, "right", 0.664f, 0.181f, 0.49f, 0.92f),
                         Target(90, "names", 0.282f, 0.293f, 0.07f, 0.52f),
@@ -95,9 +98,25 @@ class ReaderExternalPdfTest : PdfDeviceScenario() {
                         val index = target.page - 1
                         withContext(Dispatchers.Main) {
                             activity.dismissTranslationForTesting()
-                            checkNotNull(pdfView(activity)).jumpTo(index)
+                            val view = checkNotNull(pdfView(activity))
+                            if (target.label == "boundary") view.resetZoom()
+                            view.jumpTo(index)
                         }
                         delay(2_000)
+                        if (target.label == "magnified" || target.label == "boundary") {
+                            withContext(Dispatchers.Main) {
+                                val view = checkNotNull(pdfView(activity))
+                                val rect = pageRect(activity, index)
+                                if (target.label == "magnified") {
+                                    view.zoomCenteredTo(1.45f, PointF(rect.centerX(), rect.top + rect.height() * target.y))
+                                    check(view.zoom > 1.4f)
+                                } else {
+                                    view.moveTo(view.currentXOffset, view.currentYOffset + view.height * .58f - rect.top)
+                                }
+                                view.javaClass.getDeclaredMethod("loadPageByOffset").apply { isAccessible = true }.invoke(view)
+                            }
+                            delay(1500)
+                        }
                         val (point, origin) = withContext(Dispatchers.Main) {
                             val rect = pageRect(activity, index)
                             val root = checkNotNull(navigator(activity)).publicationView
@@ -132,7 +151,9 @@ class ReaderExternalPdfTest : PdfDeviceScenario() {
                                 controller.selectionPageIndex() != index -> "wrong-page"
                                 lines.isEmpty() -> "no-selection"
                                 lines.any { it.left < target.left || it.right > target.right } -> "cross-column"
-                                target.label == "body" && lines.size < 2 -> "short-selection"
+                                index == 7 && lines.size < 2 -> "short-selection"
+                                index == 7 && lines.any { it.bottom > .317f } -> "second-paragraph"
+                                index == 8 && lines.any { it.bottom > .18f } -> "wrong-paragraph"
                                 activity.pdfSelectionRectsForTesting.any {
                                     val mapped = RectF(it)
                                     mapped.offset(origin[0].toFloat(), origin[1].toFloat())
@@ -145,6 +166,20 @@ class ReaderExternalPdfTest : PdfDeviceScenario() {
                                 controller.selectionGeometry(), card, count, error).joinToString("\t")
                         }
                         report.appendText(record + "\n")
+                        if (target.label == "boundary" && record.endsWith("\tok")) {
+                            val (card, locator) = withContext(Dispatchers.Main) {
+                                activity.currentTranslationState as TranslationCardState.Success to
+                                    checkNotNull(activity.translationLocatorForTesting)
+                            }
+                            graph.learningRecords.saveTranslationFavorite(
+                                sourceText = card.sourceText, result = card.result, bookId = book.id,
+                                bookTitle = book.title, locatorJson = locator
+                            )
+                            val saved = graph.database.learningDao().allTranslationFavorites().single { it.bookId == book.id }
+                            savedLocation = checkNotNull(saved.locatorJson)
+                            check(org.json.JSONObject(saved.locatorJson!!).getJSONObject("locations").getInt("position") == 9)
+                            check(saved.sourceText == card.sourceText)
+                        }
                     }
                     withContext(Dispatchers.Main) { activity.dismissTranslationForTesting() }
                     scene.moveToState(Lifecycle.State.CREATED)
@@ -161,6 +196,16 @@ class ReaderExternalPdfTest : PdfDeviceScenario() {
                     check(withContext(Dispatchers.Main) { currentPage(activity) } == 89)
                 }
                 unchanged("reopen")
+                val destination = Intent(app, ReaderActivity::class.java)
+                    .putExtra(ReaderActivity.EXTRA_BOOK_ID, book.id)
+                    .putExtra(ReaderActivity.EXTRA_INITIAL_LOCATOR, checkNotNull(savedLocation) { issues.joinToString() })
+                ActivityScenario.launch<ReaderActivity>(destination).use { scene ->
+                    val activity = waitForPdf(scene, pages = 94)
+                    delay(1800)
+                    capture("external-pdf-favorite-return")
+                    check(withContext(Dispatchers.Main) { currentPage(activity) } == 8)
+                }
+                unchanged("favorite-return")
                 check(issues.isEmpty()) { issues.joinToString() }
             } finally {
                 graph.bookService.delete(book.id)

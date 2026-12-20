@@ -891,6 +891,47 @@ final class LibraryTests: XCTestCase {
             "\(imported.title) did not return to the publication layout"
         )
         XCTAssertEqual(controller?.navigator.settings.readingProgression, .rtl)
+
+        if let query = ProcessInfo.processInfo.environment["JERREADER_LAYOUT_SEARCH"], !query.isEmpty {
+            let reader = try XCTUnwrap(controller)
+            let hits = try await reader.search(query)
+            let hit = try XCTUnwrap(hits.first)
+            XCTAssertNotEqual(hit.href, initialLocation?.href)
+            reader.navigate(to: hit)
+            let literal = String(decoding: try JSONEncoder().encode(query), as: UTF8.self)
+            func targetVisible() async -> Bool {
+                for web in allWebViews(in: reader.navigator.view) where web.window != nil {
+                    guard web.convert(web.bounds, to: window).intersects(window.bounds) else { continue }
+                    let result = try? await web.evaluateJavaScript("""
+                        (() => {
+                            const query = \(literal);
+                            const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+                            for (let n = w.nextNode(); n; n = w.nextNode()) {
+                                if (n.parentElement.closest('rt,rp,script,style')) continue;
+                                const i = n.data.indexOf(query);
+                                if (i < 0) continue;
+                                const r = document.createRange();
+                                r.setStart(n,i); r.setEnd(n,i+query.length);
+                                const b = r.getBoundingClientRect();
+                                return b.width > 0 && b.height > 0 && b.left >= 0 && b.right <= innerWidth
+                                    && b.top >= 0 && b.bottom <= innerHeight;
+                            }
+                            return false;
+                        })()
+                        """)
+                    if result as? Bool == true { return true }
+                }
+                return false
+            }
+            for _ in 0..<100 {
+                if await targetVisible() { break }
+                try await Task.sleep(for: .milliseconds(150))
+            }
+            try await Task.sleep(for: .seconds(1))
+            captureLayout("search-arrived")
+            let visible = await targetVisible()
+            XCTAssertTrue(visible, "First match is outside the viewport after chapter navigation")
+        }
     }
 
     func testExternalRubyEPUBRecoversBaseSelectionInHorizontalAndVerticalModes() async throws {
@@ -3953,6 +3994,29 @@ final class ComicBoxTests: XCTestCase {
             }
             XCTAssertEqual(try comicTestSnapshot(url), before)
         }
+    }
+
+    func testEnglishBalloonKeepsTheLastLine() async throws {
+        let folder = try fixtureFolder()
+        let url = folder.appendingPathComponent("english.jpg")
+        let before = try comicTestSnapshot(url)
+        let data = try Data(contentsOf: folder.appendingPathComponent("english.json"))
+        let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [Any])
+        XCTAssertEqual(fields.count, 7)
+        let v = try fields.prefix(6).map { CGFloat(try XCTUnwrap($0 as? Double)) }
+        let image = try XCTUnwrap(UIImage(contentsOfFile: url.path)?.cgImage)
+        let reader = MangaPageTextReader(bookLanguage: "en")
+        await reader.prepare(page: 0, image: image)
+        let tap = await reader.read(page: 0, at: CGPoint(x: v[0], y: v[1]))
+        let box = await reader.read(page: 0, in: CGRect(x: v[2], y: v[3], width: v[4], height: v[5]), original: image)
+        func letters(_ text: String) -> String { text.uppercased().filter { $0.isLetter || $0.isNumber } }
+        let expected = letters(try XCTUnwrap(fields[6] as? String))
+        XCTAssertFalse(expected.isEmpty)
+        for outcome in [tap, box] {
+            guard case .found(let block) = outcome else { return XCTFail("No English balloon") }
+            XCTAssertTrue(letters(block.text) == expected, "Missing or extraneous text")
+        }
+        XCTAssertEqual(try comicTestSnapshot(url), before)
     }
 
     func testLocalComics() async throws {

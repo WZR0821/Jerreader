@@ -183,10 +183,10 @@ class ReaderRealBookWindowTest {
         driver.click("a matching excerpt") { with(driver) { it.mentions("電話") && (it.text?.length ?: 0) > 4 } }
         delay(450)
         driver.capture("search-opening-chapter")
-        check(waitFor(15_000) {
-            navigator(activity)?.currentLocator?.value?.href != origin &&
-                activity.findViewById<View>(com.jerreader.android.R.id.reader_loading)?.visibility == View.GONE &&
-                pageReady(activity) && evaluate(activity, """
+        suspend fun arrived(reader: ReaderActivity) = waitFor(15_000) {
+            navigator(reader)?.currentLocator?.value?.href != origin &&
+                reader.findViewById<View>(com.jerreader.android.R.id.reader_loading)?.visibility == View.GONE &&
+                pageReady(reader) && evaluate(reader, """
                     (() => {
                       const walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
                       for(let node=walker.nextNode();node;node=walker.nextNode()){
@@ -202,9 +202,62 @@ class ReaderRealBookWindowTest {
                       return false;
                     })()
                 """.trimIndent()) == "true"
-        }) { "The first matching word was not visible on the destination page" }
+        }
+        check(arrived(activity)) { "Search did not land on the first match" }
         delay(450)
         driver.capture("search-arrived")
+        val graph = (instrumentation.targetContext.applicationContext as JerreaderApplication).graph
+        val initial = withContext(Dispatchers.Main) { activity.currentAppearance }
+        val margins = graph.appSettings.preferences.value.verticalMargins
+        val enlarged = initial.copy(lineHeight = 2.0, paragraphSpacing = 1.0, pageMargins = 2.0)
+        val show = ReaderActivity::class.java.getDeclaredMethod("showAppearance").apply { isAccessible = true }
+        val sheet = ReaderActivity::class.java.getDeclaredField("appearanceSheetWindow").apply { isAccessible = true }
+        try {
+            for ((step, appearance) in listOf(
+                "large" to enlarged,
+                "line" to enlarged.copy(lineHeight = initial.lineHeight),
+                "paragraph" to initial.copy(pageMargins = enlarged.pageMargins),
+                "sides" to initial, "vertical" to initial
+            )) {
+                withContext(Dispatchers.Main) { show.invoke(activity) }
+                delay(1250)
+                withContext(Dispatchers.Main) {
+                    activity.applyAppearance(appearance)
+                    if (step == "large") graph.appSettings.updateVerticalMargins(4f)
+                    if (step == "vertical") graph.appSettings.updateVerticalMargins(margins)
+                }
+                delay(1250)
+                withContext(Dispatchers.Main) {
+                    val window = checkNotNull(sheet.get(activity) as? android.view.Window)
+                    (window.callback as android.app.Dialog).dismiss()
+                }
+                delay(2200)
+                val found = arrived(activity)
+                driver.capture("search-restore-$step")
+                if (!found) problems += "First match no longer visible after $step"
+            }
+            for ((name, orientation) in listOf(
+                "landscape" to android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE,
+                "portrait" to android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            )) {
+                withContext(Dispatchers.Main) { activity.requestedOrientation = orientation }
+                delay(2600)
+                val landscape = withContext(Dispatchers.Main) {
+                    activity.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+                }
+                if (landscape != (name == "landscape") || !arrived(activity)) problems += "Rotation failed at $name"
+                driver.capture("search-$name")
+            }
+        } finally {
+            graph.appSettings.updateVerticalMargins(margins)
+            withContext(Dispatchers.Main) {
+                activity.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+        }
+        afterReopen = { reader ->
+            if (!arrived(reader)) problems += "First match missing on reopen"
+            driver.capture("search-reopened")
+        }
         check(driver.findNode { with(driver) { it.mentions("65 处匹配") } } == null)
         search("の", BookSearchPhase.MORE, 80)
         for (count in listOf(160, 240)) {
@@ -337,6 +390,8 @@ class ReaderRealBookWindowTest {
 
     // MARK: setup
 
+    private var afterReopen: (suspend (ReaderActivity) -> Unit)? = null
+
     private fun withBook(body: suspend (ReaderActivity) -> Unit) = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val graph = (context.applicationContext as JerreaderApplication).graph
@@ -345,9 +400,14 @@ class ReaderRealBookWindowTest {
         val originalLayout = graph.appSettings.preferences.value.layoutMode
         val source = File(context.cacheDir, "jerreader-real-window-${UUID.randomUUID()}.epub")
         try { copyStagedBook(source) } catch (error: Throwable) { source.delete(); throw error }
+        fun nanos(file: File) = if (android.os.Build.VERSION.SDK_INT >= 27)
+            android.system.Os.stat(file.path).st_mtim.let { it.tv_sec to it.tv_nsec } else null
+        val sourceTime = nanos(source)
         val sourceSnapshot = PublicationIntegrity.capture(source)
         val book = graph.importService.importPublication(Uri.fromFile(source)).book
-        val storedSnapshot = PublicationIntegrity.capture(graph.publicationStore.resolvePublication(book.publicationFileName))
+        val storedFile = graph.publicationStore.resolvePublication(book.publicationFileName)
+        val storedTime = nanos(storedFile)
+        val storedSnapshot = PublicationIntegrity.capture(storedFile)
         try {
             graph.appSettings.updateLayoutMode(ReaderLayoutMode.STANDARD)
             graph.translationService = MockTranslationService()
@@ -360,6 +420,12 @@ class ReaderRealBookWindowTest {
                 val original = withContext(Dispatchers.Main) { activity.currentAppearance }
                 try { body(activity) } finally { withContext(Dispatchers.Main) { activity.applyAppearance(original) } }
             }
+            afterReopen?.let { verify ->
+                ActivityScenario.launch<ReaderActivity>(intent).use { scenario ->
+                    verify(waitForActivityAndNavigator(scenario))
+                }
+            }
+            if (nanos(source) != sourceTime || nanos(storedFile) != storedTime) problems += "File timestamp changed"
             if (!PublicationIntegrity.isUnchanged(sourceSnapshot)) problems += "the staged copy changed"
             if (!PublicationIntegrity.isUnchanged(storedSnapshot)) problems += "the imported book file changed"
         } finally {

@@ -176,6 +176,35 @@ final class ScreenshotComicTests: XCTestCase {
 
         // Two new screenshots, after page 2.
         let added = try preparePictures((0 ..< 2).map { screenshotPNG($0 + 30) }, in: root)
+        // A file in place of the record directory forces a real atomic-save failure.
+        // The old book must survive and the rejected replacement must be discarded.
+        let blocked = root.appendingPathComponent("blocked-store")
+        try Data([1]).write(to: blocked)
+        let failingStore = ScreenshotComicStore(rootDirectoryURL: blocked)
+        let rejected = try await service.writeScreenshotComic(
+            added, webtoon: false, title: book.title, language: book.language,
+            direction: .rightToLeft, appendingTo: target, insertAt: 2
+        )
+        let rejectedPlan = try XCTUnwrap(rejected.plan)
+        let rejectedURL = try LibraryPaths.bookURL(fileName: rejectedPlan.newLocalFileName, rootDirectoryURL: root)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: rejectedURL.path))
+        do {
+            _ = try await ScreenshotComicLibrary.switchToNewCopy(
+                rejected, plan: rejectedPlan, bookID: book.id, in: context,
+                importer: service, states: states, store: failingStore
+            )
+            XCTFail("Expected a record write failure")
+        } catch is ScreenshotComicSwitchError {}
+        XCTAssertFalse(FileManager.default.fileExists(atPath: rejectedURL.path))
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<BookRecord>()), 1)
+        XCTAssertEqual(book.localFileName, oldFileName)
+        XCTAssertEqual(book.lastReadLocatorJSON, oldLocators[1])
+        XCTAssertEqual(store.record(for: book.id), made.record)
+        XCTAssertEqual(try snapshot(oldURL), oldBefore)
+        let unchanged = try await pageData(oldFileName, root: root)
+        XCTAssertEqual(unchanged, oldPages)
+
+        // Retry the identical edit with the writable store.
         let result = try await service.writeScreenshotComic(
             added,
             webtoon: false,
