@@ -49,7 +49,8 @@ class ReaderWordInteractionController(
      */
     private val onWordAnchor: ((tiles: List<RectF>, focus: RectF?) -> Unit)? = null,
     /** 2.10.0: the same gate as the translation controller's; see [ReaderWindowTapGate]. */
-    private val tapGate: ReaderWindowTapGate? = null
+    private val tapGate: ReaderWindowTapGate? = null,
+    private val onWordTapStarted: () -> Unit = {}
 ) {
     private val analyzer = WordMorphologyAnalyzer(AndroidWordBoundaryTokenizer())
     private var navigator: EpubNavigatorFragment? = null
@@ -97,7 +98,6 @@ class ReaderWordInteractionController(
                 }
             }
             invalidateForNewLookup()
-            lookupJob?.cancel()
             lookupJob = scope.launch {
                 if (tapGate?.turnOnEpubBlank(event.point, navigator) == true) return@launch
                 lookupAt(event.point, pointIsReadiumPixels = true, reportsBlankTap = true)
@@ -134,7 +134,7 @@ class ReaderWordInteractionController(
     }
 
     /** Invalidates only the transient card before a new lookup attempt. */
-    private fun invalidateForNewLookup() {
+    internal fun invalidateForNewLookup() {
         val hadAnalysis = lastAnalysis != null
         lookupJob?.cancel()
         lookupJob = null
@@ -165,6 +165,7 @@ class ReaderWordInteractionController(
         reportsBlankTap: Boolean = false
     ): WordLookupCardState? {
         val navigator = navigator ?: return null
+        onWordTapStarted()
         val selected = runShortTapScript(navigator, point, pointIsReadiumPixels)?.let(::decodeSelectedWord)
         if (selected == null) {
             navigator.clearSelection()

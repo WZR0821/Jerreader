@@ -100,6 +100,8 @@ struct PhotoScanCloudTests {
         let text = "```json\n{\"corners\":{\"tl\":[1,2],\"tr\":[3,4],\"br\":[5,6],\"bl\":[7,8]}}\n```"
         expect(PhotoScanCloudAssist.parseCorners(text) == [p(1, 2), p(3, 4), p(5, 6), p(7, 8)], "fenced answer read")
         expect(PhotoScanCloudAssist.parseCorners("{\"corners\":{\"tl\":[1,2]}}") == nil, "missing corners")
+        expect(PhotoScanCloudAssist.parseCorners(text.replacingOccurrences(of: "[1,2]", with: "[true,2]")) == nil, "reject booleans")
+        expect(PhotoScanCloudAssist.parseCorners(text.replacingOccurrences(of: "{\"corners\"", with: "{\"unit\":\"normalized\",\"corners\"")) == nil, "unsupported units are not pixels")
         expect(PhotoScanCloudAssist.parseCorners("no frame") == nil, "plain words")
     }
 

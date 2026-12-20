@@ -65,6 +65,14 @@ object ImportFileCheck {
     fun mismatchMessage(extension: String): String? =
         kindOf(extension)?.let { "这不是 ${it.title} 文件，请重新选择。" }
 
+    /** Only a truncated ZIP sample can hide a container after a large cover.
+     * Office packages must still get the wrong-format prompt on the picker. */
+    fun mayHaveLateEpubContainer(head: ByteArray): Boolean {
+        if (head.size < HEAD_BYTES || !isZip(head)) return false
+        val first = firstEntryName(head) ?: return false
+        return first != "[Content_Types].xml" && !first.startsWith("word/")
+    }
+
     // MARK: ZIP
 
     private fun isZip(head: ByteArray): Boolean =

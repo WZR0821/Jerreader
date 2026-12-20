@@ -164,11 +164,11 @@ class MainActivity : ComponentActivity() {
     // live in the view model's saved state: turning the phone or the system
     // ending the app while the picker is open keeps them.
     private val choosePublication =
-        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
             val request = viewModel.takePendingImport()
-            if (uri == null || request == null) return@registerForActivityResult
+            if (uris.isEmpty() || request == null) return@registerForActivityResult
             // A wrong file is answered on the import page, which stays; a right one closes it (R2, R1-导入-1).
-            viewModel.importFromPicker(uri, request)
+            viewModel.importFromPicker(uris, request)
         }
 
     // 从文件夹里找 (2.10.0 §2.5): the folder the user grants once (the read
@@ -213,9 +213,17 @@ class MainActivity : ComponentActivity() {
     private fun pickFromFolder(file: FolderFile) {
         val request = importFolder.request ?: return
         val generation = importFolder.generation
-        val uri = importFolder.fileUri(file) ?: return
+        val uri = importFolder.beginCheck(file) ?: return
         lifecycleScope.launch {
-            val problem = viewModel.checkPicked(uri, request)
+            val problem = try {
+                viewModel.checkPicked(uri, request)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                "无法读取文件，请重新选择文件夹。"
+            } finally {
+                importFolder.finishCheck(generation)
+            }
             if (generation != importFolder.generation) return@launch
             if (problem != null) {
                 // Said on the list, which stays for another pick.
@@ -623,7 +631,9 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
-        handleIncomingPublication(intent)
+        // A document is an event, not persistent shelf state. Recreating
+        // this activity must not reopen a reader the user just closed.
+        if (savedInstanceState == null) handleIncomingPublication(intent)
     }
 
     /** The shelf's questions about a comic import or rebuild (2.2.2), worded as on iOS. */
@@ -702,7 +712,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        setIntent(intent)
+        // Deliver each new share once. Keep the original launch intent
+        // instead of making a transient document URI the activity's identity.
+        if (intent.action != Intent.ACTION_VIEW && intent.action != Intent.ACTION_SEND) {
+            setIntent(intent)
+        }
         if (intent.getBooleanExtra(EXTRA_OPEN_SETTINGS, false)) translationSettingsRequests++
         requestLearningWord(intent)
         requestReview(intent)

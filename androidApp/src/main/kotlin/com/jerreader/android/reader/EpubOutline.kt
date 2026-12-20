@@ -11,6 +11,10 @@ import org.xmlpull.v1.XmlPullParser
 /** Read only declared navigation resources. Never extract an entry or follow an external URL. */
 internal object EpubOutline {
     const val GROUP = "jerreader:heading"
+
+    fun displayTitle(outlineTitle: String?, fallback: String): String =
+        outlineTitle?.trim()?.takeIf(String::isNotEmpty) ?: fallback
+
     private const val MAX_BYTES = 2 * 1024 * 1024
     private class Node(val name: String, val attributes: Map<String, String>) {
         val children = mutableListOf<Node>()

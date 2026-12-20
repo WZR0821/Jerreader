@@ -211,7 +211,21 @@ struct PhotoScanReviewView: View {
                 if model.attentionCount > 0 {
                     banner
                 }
-                if model.cards.isEmpty, !model.isProcessing, !model.isReadingPhotos {
+                if model.cards.isEmpty, let preview = model.analysisPreview {
+                    VStack(spacing: 8) {
+                        Image(uiImage: preview)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(maxHeight: 240)
+                            .accessibilityHidden(true)
+                        Text("原图预览 · 正在查找边框")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("photoScan.preview")
+                } else if model.cards.isEmpty, !model.isProcessing, !model.isReadingPhotos {
                     emptyState
                 } else {
                     LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
@@ -229,10 +243,18 @@ struct PhotoScanReviewView: View {
 
     private func progressBlock(_ progress: PhotoScanProgress) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(progress.text)
-                .font(.subheadline.weight(.semibold))
-            ProgressView(value: progress.fraction)
-                .progressViewStyle(.linear)
+            if progress.phase == .scanning || progress.phase == .analyzing {
+                let completed = progress.phase == .scanning ? progress.processed : min(progress.total, progress.unitsDone)
+                Text(progress.text).font(.subheadline.weight(.semibold))
+                if completed == 0 {
+                    ProgressView().progressViewStyle(.linear)
+                } else {
+                    ProgressView(value: Double(completed), total: Double(max(1, progress.total)))
+                        .progressViewStyle(.linear)
+                }
+            } else {
+                ProgressView(progress.text)
+            }
         }
         .jerreaderPaperCard(padding: 14)
         .accessibilityElement(children: .combine)

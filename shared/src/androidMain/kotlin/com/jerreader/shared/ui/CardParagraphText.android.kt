@@ -52,6 +52,7 @@ internal actual fun CardParagraphText(
     val lineHeight = with(density) { CardBodyText.LINE_HEIGHT_SP.sp.toPx() }
     val color = MaterialTheme.colorScheme.onSurface.toArgb()
     val accent = jerreaderPalette.accent.toArgb()
+    val edge = LocalCardInkEdge.current.toArgb()
     // The same wash on 原文 and 译文: the accent at about 28%.
     val washColor = (accent and 0x00FFFFFF) or (72 shl 24)
     val dotWidth = with(density) { 9.sp.toPx() }
@@ -76,13 +77,18 @@ internal actual fun CardParagraphText(
             if (applied?.settings != settings) {
                 view.applySettings(settings)
             }
+            if (applied?.edge != edge) {
+                // A centred shadow follows the actual glyph contours, including
+                // selected text. It does not change paragraph metrics or spans.
+                view.setShadowLayer(if (edge == AndroidColor.TRANSPARENT) 0f else textSize * 0.09f, 0f, 0f, edge)
+            }
             val showsDot = inkDotAlpha != null
             if (applied == null || applied.text != text || applied.showsDot != showsDot || applied.dot !== dot ||
                 applied.highlights != highlights || applied.washColor != washColor
             ) {
                 view.setText(paragraph(text, showsDot, dot, highlights, washColor), TextView.BufferType.SPANNABLE)
             }
-            view.tag = AppliedParagraph(settings, text, showsDot, dot, highlights, washColor)
+            view.tag = AppliedParagraph(settings, text, showsDot, dot, highlights, washColor, edge)
             if (inkDotAlpha != null) {
                 dot.alpha = inkDotAlpha().coerceIn(0f, 1f)
                 view.invalidate()
@@ -107,7 +113,8 @@ private class AppliedParagraph(
     val showsDot: Boolean,
     val dot: InkDotSpan,
     val highlights: List<IntRange>,
-    val washColor: Int
+    val washColor: Int,
+    val edge: Int
 )
 
 /** The two callbacks the view calls, read at the time of the tap (the composable updates them each time). */

@@ -44,7 +44,6 @@ final class PhotoScanReviewModel: ObservableObject {
 
     private var thumbnails: [URL: UIImage] = [:]
     private var loadingThumbnails: Set<URL> = []
-    private var accepted = 0
     private var observation: AnyCancellable?
     /// What the open 调整边框 page was made from (to turn its frame back).
     private var uprightForFrame: PhotoScanUprightPhoto?
@@ -73,14 +72,21 @@ final class PhotoScanReviewModel: ObservableObject {
 
     var isProcessing: Bool { session.isBusy }
     var progress: PhotoScanProgress? { session.progress }
+    var analysisPreview: UIImage? { session.analysisPreview.flatMap { thumbnails[$0] } }
     var attentionCount: Int { session.attentionCount }
     /// Photos taken into the batch so far (those still being read count too).
-    var photoCount: Int { max(session.photos.count, accepted - session.failedPhotoCount) }
+    var photoCount: Int { session.photos.count + session.pendingPhotoCount }
 
     /// 云端看图辅助: only when the switch is on and its notice was confirmed,
     /// and a vision model is set up. The suggestions come back as 调整边框's
     /// “AI 建议” button; nothing is taken on its own.
     func useCloudAssistIfOn() {
+#if DEBUG
+        if PhotoScanDebugHook.folder != nil {
+            session.quadSuggester = nil
+            return
+        }
+#endif
         guard PhotoScanSettings.cloudAssistEnabled(),
               let configuration = TranslationSettingsStore().aiFeatureConfiguration,
               PhotoScanCloudAssist.canSendPictures(configuration)
@@ -142,7 +148,7 @@ final class PhotoScanReviewModel: ObservableObject {
             notice = "一批最多 \(PhotoScanLimits.maximumPhotos) 张，多出的 \(urls.count - kept.count) 张没有加入。"
         }
         useCloudAssistIfOn()
-        accepted += session.addPhotos(kept)
+        session.addPhotos(kept)
         refresh()
     }
 
@@ -222,20 +228,30 @@ final class PhotoScanReviewModel: ObservableObject {
     private func refresh() {
         guard !finished else { return }
         var made: [Card] = []
+        var live = Set<URL>()
+        if let preview = session.analysisPreview {
+            live.insert(preview)
+            loadThumbnail(preview)
+        }
         for (index, page) in session.pages.enumerated() {
-            let url = page.thumbnailFile
+            // Bound the number of temporary original thumbnails. Never use
+            // one in place of a finished scan, even while it is loading.
+            let source = index < 2 && page.isProcessing && page.outputWidth == 0
+                ? session.photo(page.photoId)?.fileURL : nil
+            let url = source ?? page.thumbnailFile
+            live.insert(url)
             made.append(Card(
                 id: page.id,
                 number: index + 1,
                 thumbnail: thumbnails[url],
-                hint: page.isProcessing ? "正在处理…" : page.displayHint,
+                hint: source != nil && thumbnails[url] != nil ? "原图预览 · 正在处理…" :
+                    (page.isProcessing ? "正在处理…" : page.displayHint),
                 needsAttention: page.needsAttention && !page.isProcessing,
                 isProcessing: page.isProcessing
             ))
-            if !page.isProcessing { loadThumbnail(url) }
+            if !page.isProcessing || source != nil { loadThumbnail(url) }
         }
         cards = made
-        let live = Set(session.pages.map(\.thumbnailFile))
         for url in thumbnails.keys where !live.contains(url) { thumbnails[url] = nil }
     }
 

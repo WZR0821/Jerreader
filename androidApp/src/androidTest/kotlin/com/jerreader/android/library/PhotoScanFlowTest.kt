@@ -63,6 +63,17 @@ class PhotoScanFlowTest {
 
     private fun waitFor(label: String, seconds: Int = 20): AccessibilityNodeInfo = waitUntil("“$label” on screen", seconds) { node(label) }
 
+    // Compose exposes the text separately from the disabled action.
+    private fun enabledControl(label: String): Boolean {
+        var item: AccessibilityNodeInfo? = node(label)
+        while (item != null) {
+            if (!item.isEnabled) return false
+            if (item.isClickable) return true
+            item = item.parent
+        }
+        return false
+    }
+
     private fun waitForPart(part: String, seconds: Int = 20): AccessibilityNodeInfo =
         waitUntil("something saying “$part”", seconds) { nodeMentioning(part) }
 
@@ -126,7 +137,7 @@ class PhotoScanFlowTest {
     // ----- pictures drawn here ---------------------------------------------------------------------
 
     /** A page of Japanese text lying a little turned on a dark desk, 1600 x 1200. */
-    private fun syntheticPhoto(index: Int): Bitmap {
+    private fun syntheticPhoto(index: Int, marked: Boolean = false): Bitmap {
         val page = Bitmap.createBitmap(900, 1200, Bitmap.Config.ARGB_8888)
         Canvas(page).apply {
             drawColor(Color.rgb(248, 246, 238))
@@ -136,6 +147,7 @@ class PhotoScanFlowTest {
                 "何でも薄暗いじめじめした所で", "ニャーニャー泣いていた事だけは", "記憶している。吾輩はここで始めて",
                 "人間というものを見た。しかもあとで", "聞くとそれは書生という人間中で", "一番獰悪な種族であったそうだ。"
             )
+            if (marked && index == 1) drawRect(160f, 920f, 740f, 1060f, ink)
             lines.forEachIndexed { row, text -> drawText("${index + 1}．$text", 60f, 140f + row * 110f, ink) }
         }
         val photo = Bitmap.createBitmap(1600, 1200, Bitmap.Config.ARGB_8888)
@@ -153,10 +165,10 @@ class PhotoScanFlowTest {
         return photo
     }
 
-    private fun writeSyntheticFolder(count: Int): File {
+    private fun writeSyntheticFolder(count: Int, marked: Boolean = false): File {
         val folder = File(context.cacheDir, "photo-scan-test-${UUID.randomUUID()}").apply { mkdirs() }
         repeat(count) { index ->
-            syntheticPhoto(index).also { bitmap ->
+            syntheticPhoto(index, marked).also { bitmap ->
                 File(folder, "photo-%03d.jpg".format(index)).outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 92, it) }
                 bitmap.recycle()
             }
@@ -184,20 +196,74 @@ class PhotoScanFlowTest {
             SystemClock.sleep(200)
         }
         shot("library-photo-review", "s01")
-        waitGone("the progress line", minutes * 60) { nodeMentioning("正在处理 ") != null || nodeMentioning("正在读取照片") != null }
+        waitGone("the progress line", minutes * 60) { nodeMentioning("正在处理第 ") != null || nodeMentioning("已处理 ") != null ||
+            nodeMentioning("正在查找页面边框") != null ||
+            nodeMentioning("正在复核照片方向") != null || nodeMentioning("正在核对边框建议") != null ||
+            nodeMentioning("正在读取照片") != null }
         waitGone("the cards still being made", 60) { nodeMentioning("正在处理…") != null }
         // 继续 is on once nothing is being made.
         shot("library-photo-review", "default")
         // A picture the scan could not make is skipped with a line saying how many; name it here instead of waiting for a card that never comes.
         nodeMentioning("张图片打不开")?.let { driver.fail("the scan skipped pictures: ${it.text}") }
-        waitUntil("继续 enabled", 30) { node("继续")?.takeIf { it.isEnabled } }
+        waitUntil("继续 enabled", 30) { true.takeIf { enabledControl("继续") } }
     }
 
     // ----- the flow --------------------------------------------------------------------------------
 
-    private fun runFlow(folder: File, generate: Boolean) {
-        launchWithFolder(folder).use {
+    private fun fingerprint(file: File): String {
+        val sha = java.security.MessageDigest.getInstance("SHA-256")
+        file.inputStream().buffered().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                sha.update(buffer, 0, count)
+            }
+        }
+        val stat = android.system.Os.stat(file.path)
+        val nanos = if (android.os.Build.VERSION.SDK_INT >= 27) stat.st_mtim.tv_nsec else 0L
+        return listOf(file.length(), stat.st_mtime, nanos, sha.digest().joinToString("") { "%02x".format(it) })
+            .joinToString("\t")
+    }
+
+    internal fun runFlow(folder: File, generate: Boolean, keepEveryPage: Boolean = false) {
+        val evidence = File(context.getExternalFilesDir(null), "learning-ui").apply { mkdirs() }
+        fun books() = File(context.filesDir, "publications").listFiles().orEmpty().filter { it.extension == "cbz" }.toSet()
+        val initialBooks = if (generate) books() else emptySet()
+        val start = SystemClock.elapsedRealtime()
+        launchWithFolder(folder).use { scenario ->
+            if (generate) {
+                waitFor("校对照片", 30)
+                waitForPart("原图预览", 90)
+                val elapsed = SystemClock.elapsedRealtime() - start
+                File(evidence, "review-first.txt").writeText("previewMs=$elapsed")
+                waitFor("继续")
+                assertTrue(!enabledControl("继续"))
+                shot("library-photo-review", "first-preview")
+            }
             waitForPhotosMade(minutes = if (generate) 20 else 8)
+            if (generate) {
+                File(evidence, "review-first.txt").appendText(" readyMs=${SystemClock.elapsedRealtime() - start}")
+                // Preserve each output before edits and before the import removes the session.
+                // Only the explicitly staged real-photo instrumentation flow writes these files.
+                lateinit var rows: List<Pair<com.jerreader.shared.scan.PhotoScanPage, com.jerreader.shared.scan.PhotoScanPhoto>>
+                scenario.onActivity { main ->
+                    val model = androidx.lifecycle.ViewModelProvider(main)[com.jerreader.android.library.photoscan.PhotoScanViewModel::class.java]
+                    rows = model.pages.map { it to checkNotNull(model.photoForReview(it.photoId)) }
+                }
+                val report = File(evidence, "review-pages.tsv")
+                report.bufferedWriter().use { output ->
+                    output.appendLine("page\tpick\tturn\tattention\tsourceSHA256")
+                    rows.forEachIndexed { i, (page, photo) ->
+                        val sha = java.security.MessageDigest.getInstance("SHA-256").digest(File(photo.path).readBytes())
+                            .joinToString("") { "%02x".format(it) }
+                        File(checkNotNull(page.outputPath)).copyTo(File(evidence, "review-page-${i + 1}.png"), overwrite = true)
+                        output.appendLine("${i + 1}\t${photo.pickIndex}\t${page.uprightQuarters}\t${page.needsAttention}\t$sha")
+                    }
+                }
+                assertEquals(folder.listFiles().orEmpty().count { it.isFile && it.extension.lowercase() in setOf("jpg", "jpeg", "png", "heic") },
+                    rows.distinctBy { it.second.id }.size)
+            }
 
             // A card of the first page.
             waitFor("转 90 度，第 1 页")
@@ -227,24 +293,65 @@ class PhotoScanFlowTest {
             waitGone("the card being made again", 120) { nodeMentioning("正在处理…") != null }
             shot("library-photo-review", "after-frame")
 
-            // 转 90 度: the page is turned; the line under it stays.
-            tapNode(waitFor("转 90 度，第 1 页"))
-            waitGone("the card being made again", 120) { nodeMentioning("正在处理…") != null }
+            if (keepEveryPage) {
+                check(generate)
+                assertEquals(31, File(evidence, "review-pages.tsv").readLines().drop(1).size)
+            } else {
+                // 转 90 度: the page is turned; the line under it stays.
+                tapNode(waitFor("转 90 度，第 1 页"))
+                waitGone("the card being made again", 120) { nodeMentioning("正在处理…") != null }
 
-            // 删除: one page fewer.
-            val before = driver.countNodes { it.contentDescription?.toString()?.startsWith("删除，第 ") == true }
-            tapNode(waitFor("删除，第 1 页"))
-            instrumentation.waitForIdleSync()
-            SystemClock.sleep(600)
-            val after = driver.countNodes { it.contentDescription?.toString()?.startsWith("删除，第 ") == true }
-            // The list shows only the cards in view; with few cards that is all of them.
-            if (!generate) assertTrue("a page went ($before -> $after)", after < before)
+                // 删除: one page fewer.
+                val before = driver.countNodes { it.contentDescription?.toString()?.startsWith("删除，第 ") == true }
+                tapNode(waitFor("删除，第 1 页"))
+                instrumentation.waitForIdleSync()
+                SystemClock.sleep(600)
+                val after = driver.countNodes { it.contentDescription?.toString()?.startsWith("删除，第 ") == true }
+                // The list shows only the cards in view; with few cards that is all of them.
+                if (!generate) {
+                    assertTrue("a page went ($before -> $after)", after < before)
+                } else {
+                    val records = File(evidence, "review-pages.tsv").readLines().drop(1)
+                    scenario.onActivity { main ->
+                        val model = androidx.lifecycle.ViewModelProvider(main)[com.jerreader.android.library.photoscan.PhotoScanViewModel::class.java]
+                        val expected = records.drop(1).map { it.split('\t')[1].toInt() }
+                        assertEquals(expected, model.pages.map { checkNotNull(model.photoForReview(it.photoId)).pickIndex })
+                    }
+                }
+            }
 
             // 继续 → 确认照片 (or 放到哪里 first when there are screenshot comics already).
             tapNode(waitFor("继续"))
             waitUntil("确认照片 or 放到哪里", 120) { node("确认照片") ?: node("放到哪里") }
             node("新建一本")?.let { tapNode(it); waitFor("确认照片", 120) }
             shot("library-screenshot-confirm", "photo")
+            if (keepEveryPage) {
+                waitForPart("共 31 页，收入 31 页")
+                tap("编辑页面")
+                waitFor("1 / 31")
+                waitFor("预览", 30)
+                tap("下一页")
+                waitFor("2 / 31")
+                tap("上一页")
+                waitFor("1 / 31")
+                tap("看原图")
+                tap("看效果")
+                val row = boundsOf(waitFor("亮度"))
+                val slider = waitUntil("brightness slider", 10) {
+                    driver.findNode {
+                        it.isVisibleToUser && it.rangeInfo != null &&
+                            boundsOf(it).let { box -> row.centerY() in box.top..box.bottom && box.left >= row.left }
+                    }
+                }
+                drag(slider, -boundsOf(slider).width() * .08f, 0f)
+                check(enabledControl("撤销"))
+                shot("page-editor", "brightness31")
+                tap("应用")
+                waitFor("确认照片", 120)
+                waitUntil("edit complete", 90) { true.takeIf { enabledControl("撤销编辑") } }
+                waitForPart("共 31 页，收入 31 页")
+                shot("library-screenshot-confirm", "all31")
+            }
             if (!generate) {
                 // 取消: the batch is as it was, on 校对照片.
                 tap("取消")
@@ -265,17 +372,47 @@ class PhotoScanFlowTest {
                 runBlocking { driver.click("the control 生成") { it.said("生成") } }
                 waitGone("确认照片", 300) { node("确认照片") != null }
                 waitGone("校对照片", 60) { node("校对照片") != null }
-                // The comic is written: it opens at its first page or sits on the shelf with the 拍照 tag
-                // (the tag is a capsule under the author since R5, so “拍照漫画” no longer appears as one string).
-                waitUntil("the new photo comic", 60) { nodeMentioning("拍照") ?: node("第 1 页") }
+                waitFor("第 1 页", 60)
+                waitFor("下一页")
+                val created = (books() - initialBooks).single()
+                if (keepEveryPage) {
+                    java.util.zip.ZipFile(created).use { archive ->
+                        val pages = archive.entries().asSequence().filter {
+                            !it.isDirectory && it.name.substringAfterLast('.').lowercase() in setOf("jpg", "jpeg", "png", "webp")
+                        }.toList()
+                        assertEquals(31, pages.size)
+                        assertEquals(31, pages.distinctBy { it.name }.size)
+                    }
+                }
+                val snapshot = fingerprint(created)
+                val bookRecord = File(evidence, "review-book.tsv")
+                bookRecord.writeText("stage\tbytes\tmtime_s\tmtime_ns\tsha256\ncreated\t$snapshot\n")
+                created.copyTo(File(evidence, "review-book.cbz"), overwrite = true)
                 shot("library", "photo-comic")
+                tap("下一页")
+                waitFor("第 2 页", 30)
+                shot("photo-comic", "second")
+                tap("关闭阅读器")
+                val resume = waitForPart("继续阅读，拍照漫画", 20)
+                val closed = fingerprint(created)
+                bookRecord.appendText("closed\t$closed\n")
+                assertEquals(snapshot, closed)
+                shot("photo-comic", "shelf")
+                tapNode(resume)
+                waitFor("第 2 页", 30)
+                shot("photo-comic", "resumed")
+                tap("关闭阅读器")
+                waitForPart("继续阅读，拍照漫画", 20)
+                val reopened = fingerprint(created)
+                bookRecord.appendText("reopened\t$reopened\n")
+                assertEquals(snapshot, reopened)
             }
         }
     }
 
     @Test
     fun editorMergeAdjustUndoAndSplit() {
-        launchWithFolder(writeSyntheticFolder(2)).use {
+        launchWithFolder(writeSyntheticFolder(2, marked = true)).use {
             waitForPhotosMade(minutes = 8)
             tap("继续")
             waitUntil("确认照片 or 放到哪里", 60) { node("确认照片") ?: node("放到哪里") }
@@ -300,15 +437,100 @@ class PhotoScanFlowTest {
                 tap(label)
             }
             open(2)
-            for (label in listOf("下一页", "上一页", "看原图", "看效果", "邻色", "恢复", "消除")) tap(label)
-            drag(waitFor("预览"), 58f, 20f)
+            fun preview(state: String) {
+                waitFor("预览")
+                shot("page-editor", state)
+            }
+            fun moveSlider(label: String, fraction: Float) {
+                reveal(label)
+                val slider = waitUntil("slider for $label", 8) {
+                    val row = boundsOf(waitFor(label))
+                    driver.findNode {
+                        it.isVisibleToUser && it.rangeInfo != null &&
+                            boundsOf(it).let { box -> row.centerY() in box.top..box.bottom && box.left >= row.left }
+                    }
+                }
+                drag(slider, boundsOf(slider).width() * fraction, 0f)
+            }
+            // One gesture is one step, including the trip back to neutral.
+            check(!enabledControl("撤销"))
+            preview("unmodified")
+            moveSlider("亮度", -.30f)
+            preview("darker")
+            check(enabledControl("撤销"))
             tap("撤销")
+            check(!enabledControl("撤销"))
+            preview("neutral")
             tap("重做")
+            preview("dark-again")
+            tap("撤销")
+            moveSlider("亮度", 0f)
+            check(!enabledControl("撤销"))
+            preview("neutral-touch")
+            for (label in listOf("下一页", "上一页", "看原图", "看效果", "邻色", "消除")) tap(label)
+            val area = boundsOf(waitFor("预览"))
+            fun brush() = drag(waitFor("预览"), area.width() * .30f, area.height() * .22f)
+            brush()
+            preview("white")
+            tap("恢复")
+            brush()
+            preview("restored")
+            tap("撤销")
+            preview("ink-again")
+            moveSlider("纸边", .32f)
+            moveSlider("书沟", -.27f)
+            moveSlider("书脊位置", .29f)
+            preview("curved")
+            repeat(3) { tap("撤销") }
+            preview("flat-again")
+            // Page 2 has a heavy footer. Wait for the rendered content to
+            // exchange sides, even if the two spreads have the same size.
+            fun awaitSpread(markOnLeft: Boolean) {
+                waitUntil("rendered spread, left footer=$markOnLeft", 60) {
+                    val area = boundsOf(waitFor("预览"))
+                    if (area.width() <= area.height()) return@waitUntil null
+                    val shot = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
+                    try {
+                        fun ink(segment: Int): Int {
+                            var black = 0
+                            for (x in 0..39) for (y in 0..29) {
+                                val px = area.left + (segment * 50 + 5 + x) * area.width() / 100
+                                val py = area.top + (65 + y) * area.height() / 100
+                                if (Color.green(shot.getPixel(px, py)) < 110) black++
+                            }
+                            return black
+                        }
+                        val delta = ink(0) - ink(1)
+                        true.takeIf { if (markOnLeft) delta > 90 else delta < -90 }
+                    } finally { shot.recycle() }
+                }
+            }
+            press("和下一页拼合")
+            awaitSpread(markOnLeft = false)
+            shot("page-editor", "before-swap")
+            press("交换左右")
+            awaitSpread(markOnLeft = true)
+            moveSlider("重叠 / 留缝", .18f)
+            preview("joint")
+            moveSlider("上下对齐", -.22f)
+            preview("rise")
+            moveSlider("右页缩放", .26f)
+            preview("scale")
+            moveSlider("右页角度", -.24f)
+            preview("merge")
+            press("重置调整")
+            preview("reset")
+            check(node("交换左右") == null)
+            tap("取消")
+            waitFor("确认照片")
+            open(2)
+            preview("reopened")
+            check(!enabledControl("撤销"))
             press("扫描处理")
             press("和下一页拼合")
+            awaitSpread(markOnLeft = false)
             press("交换左右")
-            reveal("右页角度")
-            shot("page-editor", "merge")
+            awaitSpread(markOnLeft = true)
             tap("应用")
             waitFor("确认照片", 90)
             tap("撤销编辑")
@@ -397,6 +619,109 @@ class PhotoScanFlowTest {
     }
 
     @Test
+    fun reviewPortraitAndLandscapePair() {
+        val path = checkNotNull(InstrumentationRegistry.getArguments().getString(PHOTO_DIR_ARGUMENT))
+        val folder = File(path)
+        check(folder.listFiles()?.count { it.isFile && it.extension.lowercase() == "jpg" } == 2)
+        launchWithFolder(folder).use { scenario ->
+            waitForPhotosMade(8)
+            lateinit var model: com.jerreader.android.library.photoscan.PhotoScanViewModel
+            scenario.onActivity { main ->
+                model = androidx.lifecycle.ViewModelProvider(main)[com.jerreader.android.library.photoscan.PhotoScanViewModel::class.java]
+            }
+            val photos = model.pages.distinctBy { it.photoId }
+            assertEquals(2, photos.size)
+            for ((i, page) in photos.withIndex()) {
+                val index = model.pages.indexOfFirst { it.id == page.id } + 1
+                val before = model.pages
+                val previous = before.associate { it.id to fingerprint(File(checkNotNull(it.outputPath))) }
+                tapNode(waitFor("调整边框，第 $index 页"))
+                val handle = waitFor("边框上边")
+                val start = boundsOf(handle)
+                shot("photo-pair", "frame-$index")
+                drag(handle, 0f, 12f) { assertNotNull(node("放大镜")) }
+                val moved = boundsOf(waitFor("边框上边"))
+                shot("photo-pair", "moved-$index")
+                assertTrue("edge must actually move: $start -> $moved", moved.centerY() > start.centerY())
+                assertTrue(waitFor("撤销调框").isEnabled)
+                tap("撤销调框")
+                assertEquals(start, boundsOf(waitFor("边框上边")))
+                tap(if (i == 0) "完成" else "取消")
+                waitFor("校对照片")
+                waitUntil("review ready", 120) {
+                    true.takeIf { model.canContinue && enabledControl("继续") &&
+                        (i != 0 || model.pages[index - 1].userQuad != null) }
+                }
+                for (now in model.pages) {
+                    val actual = fingerprint(File(checkNotNull(now.outputPath)))
+                    if (i != 0 || now.id != page.id) assertEquals(previous.getValue(now.id), actual)
+                    else assertTrue("manual rescan must replace just this page", now.outputPath != page.outputPath)
+                }
+                shot("photo-pair", "after-$index")
+                assertEquals(before.filter { it.id != page.id }, model.pages.filter { it.id != page.id })
+                if (i != 0) assertEquals(before, model.pages)
+            }
+            // Keep the cancellation check above independent of the next edit.
+            // Drag a corner on both the portrait and landscape inputs.
+            for (index in 1..2) {
+                tapNode(waitFor("调整边框，第 $index 页"))
+                val corner = waitFor("边框左上角")
+                val before = boundsOf(corner)
+                drag(corner, 48f, 48f) { assertNotNull(node("放大镜")) }
+                assertTrue(waitFor("撤销调框").isEnabled)
+                assertTrue(boundsOf(waitFor("边框左上角")) != before)
+                shot("photo-pair", "corner-$index")
+                tap("撤销调框")
+                assertEquals(before, boundsOf(waitFor("边框左上角")))
+                val old = model.pages[index - 1]
+                val sibling = model.pages[2 - index]
+                val digest = fingerprint(File(checkNotNull(sibling.outputPath)))
+                tap("完成")
+                waitFor("校对照片")
+                waitUntil("finished framing page $index", 120) {
+                    true.takeIf { model.canContinue && enabledControl("继续") &&
+                        model.pages[index - 1].outputPath != old.outputPath }
+                }
+                shot("photo-pair", "done-$index")
+                val framed = model.pages[index - 1]
+                tapNode(waitFor("转 90 度，第 $index 页"))
+                val rotated = waitUntil("rotated page $index", 60) {
+                    model.pages[index - 1].takeIf {
+                        it.rotationSteps == (framed.rotationSteps + 1) % 4 && model.canContinue && enabledControl("继续")
+                    }
+                }
+                assertEquals(framed.outputHeight, rotated.outputWidth)
+                assertEquals(framed.outputWidth, rotated.outputHeight)
+                assertEquals(sibling, model.pages[2 - index])
+                assertEquals(digest, fingerprint(File(checkNotNull(sibling.outputPath))))
+                shot("photo-pair", "turned-$index")
+            }
+            tap("返回")
+            waitFor("放弃这批照片？")
+            tap("继续编辑")
+            waitGone("discard dialog", 10) { node("放弃这批照片？") != null }
+            assertEquals(2, model.pages.size)
+            for (index in 2 downTo 1) {
+                tapNode(waitFor("删除，第 $index 页"))
+                waitUntil("remaining pages after removing $index", 15) {
+                    true.takeIf { model.pages.size == index - 1 && node("删除，第 $index 页") == null &&
+                        enabledControl("继续") == (index == 2) && enabledControl("添加照片") }
+                }
+                shot("photo-pair", "left-" + (index - 1))
+            }
+            tap("添加照片")
+            waitFor("从相册选择")
+            shot("photo-pair", "add")
+            instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+            waitGone("source sheet", 10) { node("从相册选择") != null }
+            tap("返回")
+            waitGone("empty review", 10) { node("校对照片") != null }
+            assertTrue(node("放弃这批照片？") == null)
+            shot("photo-pair", "closed")
+        }
+    }
+
+    @Test
     fun verifyEdgeUndo() {
         val folder = writeSyntheticFolder(2)
         try {
@@ -479,6 +804,9 @@ class PhotoScanFlowTest {
                 }
                 return checkNotNull(value)
             }
+            val sources = folder.listFiles().orEmpty().filter { it.isFile }.associateWith { fingerprint(it) }
+            fun outputFiles() = model.pages.map { fingerprint(File(checkNotNull(it.outputPath))) }
+            var baseline = outputFiles()
             for (target in targets) {
                 val label = "调整边框，第 $target 页"
                 for (i in 0..24) {
@@ -520,12 +848,21 @@ class PhotoScanFlowTest {
                         previous[target - 1].userQuad != model.pages[target - 1].userQuad) } }
                     instrumentation.waitForIdleSync()
                     checkPosition("settled")
-                    previous.indices.filter { act != "完成" || it != target - 1 }.forEach {
+                    val after = outputFiles()
+                    assertEquals(baseline.size, after.size)
+                    val unchanged = previous.indices.filter { act != "完成" || it != target - 1 }
+                    unchanged.forEach {
                         assertEquals(previous[it], model.pages[it])
+                        assertEquals("Page ${it + 1}", baseline[it], after[it])
                     }
+                    report.appendText("files target=$target $act $round unchanged=${unchanged.size}\n")
+                    baseline = after
+                    shot("scroll-$target", "action-${listOf("取消", "返回", "完成").indexOf(act)}-$round")
                 }
                 shot("scroll-$target", "after")
             }
+            sources.forEach { (file, initial) -> assertEquals(initial, fingerprint(file)) }
+            report.appendText("originals unchanged=${sources.size}\n")
         }
     }
 
@@ -541,7 +878,7 @@ class PhotoScanFlowTest {
         if (control != null) tapNode(section)
         // The comic shelf says 把下一本漫画放进来 while it is empty and 所有漫画 once an earlier test left a comic on it.
         waitUntil("the comic shelf", 20) { node("把下一本漫画放进来") ?: nodeMentioning("所有漫画") }
-        tap("导入电子书")
+        tap("导入漫画文件")
         waitFor("先选择文件格式")
     }
 
@@ -647,7 +984,9 @@ class PhotoScanFlowTest {
                 }
                 tapNode(add)
                 waitFor("校对照片", 60)
-                waitGone("the progress line", 8 * 60) { nodeMentioning("正在处理 ") != null || nodeMentioning("正在读取照片") != null }
+                waitForPhotosMade(minutes = 8)
+                waitFor("转 90 度，第 1 页")
+                waitFor("转 90 度，第 2 页")
                 shot("library-photo-review", "system-pick")
                 assertTrue("a card of the picked photos", node("转 90 度，第 1 页") != null)
                 runBlocking { driver.click("the control 返回") { it.said("返回") } }
@@ -659,8 +998,77 @@ class PhotoScanFlowTest {
         }
     }
 
+    internal fun runCapacityCheck() {
+        val file = File.createTempFile("quota-", ".jpg", context.cacheDir)
+        try {
+            val image = Bitmap.createBitmap(300, 440, Bitmap.Config.ARGB_8888)
+            val paper = Canvas(image)
+            paper.drawColor(Color.WHITE)
+            val ink = Paint().apply { color = Color.BLACK }
+            repeat(8) { paper.drawRect(46f, 80f + it * 30, 255f, 84f + it * 30, ink) }
+            file.outputStream().use { check(image.compress(Bitmap.CompressFormat.JPEG, 90, it)) }
+            image.recycle()
+            val photo = android.net.Uri.fromFile(file)
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                lateinit var model: com.jerreader.android.library.photoscan.PhotoScanViewModel
+                scenario.onActivity { main ->
+                    model = androidx.lifecycle.ViewModelProvider(main)[com.jerreader.android.library.photoscan.PhotoScanViewModel::class.java]
+                    model.addPhotos(List(99) { photo })
+                    assertTrue(!model.isFull)
+                    model.addPhotos(listOf(photo, photo))
+                    assertTrue(model.isFull)
+                    assertTrue(model.notice.orEmpty().contains("多出的 1 张"))
+                }
+                waitFor("校对照片", 30)
+                fun full() {
+                    waitUntil("100 finished photos", 480) {
+                        true.takeIf { model.canContinue && model.pages.distinctBy { it.photoId }.size == 100 }
+                    }
+                    waitFor("添加照片")
+                    assertTrue(model.isFull && !enabledControl("添加照片"))
+                }
+                full()
+                shot("photo-capacity", "full")
+                val original = model.pages
+                val firstId = original.first().photoId
+                val count = original.count { it.photoId == firstId }
+                for (removed in 1..count) {
+                    tapNode(waitFor("删除，第 1 页"))
+                    waitUntil("page $removed of photo one removed", 15) {
+                        true.takeIf { model.pages.size == original.size - removed &&
+                            enabledControl("添加照片") == (removed == count) }
+                    }
+                    if (removed < count) {
+                        assertTrue(model.isFull)
+                        shot("photo-capacity", "half-spread")
+                    }
+                }
+                assertEquals(99, model.pages.distinctBy { it.photoId }.size)
+                shot("photo-capacity", "free")
+                tap("添加照片")
+                waitFor("从相册选择")
+                instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+                waitGone("source sheet", 10) { node("从相册选择") != null }
+                scenario.onActivity { model.addPhotos(listOf(photo)) }
+                full()
+                assertTrue(model.notice == null)
+                shot("photo-capacity", "refilled")
+                tap("返回")
+                waitFor("放弃这批照片？")
+                tap("放弃")
+                waitGone("review", 20) { node("校对照片") != null }
+            }
+        } finally {
+            file.delete()
+        }
+    }
+
     private companion object {
         /** `-e jerreaderPhotoDir <folder on the device>`, set by the runner from JERREADER_ANDROID_PHOTO_DIR. */
         const val PHOTO_DIR_ARGUMENT = "jerreaderPhotoDir"
     }
+}
+
+class PhotoScanCapacityTest {
+    @Test fun consecutivePicksReserveAndReleaseSlots() = PhotoScanFlowTest().runCapacityCheck()
 }

@@ -1187,6 +1187,35 @@ class MangaPageTextReader(bookLanguage: String?) {
         val build: () -> Pair<MangaGrayImage, Double>?
     )
 
+    /** A hand-drawn box can include the curved border, which the English
+     * recognizer sometimes treats as rotated lettering. Use the tap locator's
+     * image and bounds together: on coloured paper these are crop-relative.
+     * Keep the user's full box if it cuts through a word or spans other text. */
+    private suspend fun englishPrint(
+        target: LocatedTarget, state: PageState?, pageBounds: MangaPixelRect
+    ): MangaGrayImage? {
+        if (pageBounds.width.toLong() * pageBounds.height > MAX_CAPTION_PIXELS) return null
+        val manual = target.location.source == MangaTextSource.MANUAL
+        var chosen = target
+        if (manual && state != null && !target.location.isInverted) {
+            val cx = pageBounds.centerX.toInt()
+            val cy = pageBounds.centerY.toInt()
+            val hit = (tapTarget(state, cx, cy) as? TapTarget.Located)?.target
+            if (hit != null && !hit.location.isInverted) {
+                val ink = offsetRect(hit.location.textBounds, hit.offsetX, hit.offsetY)
+                val selectedInk = offsetRect(target.location.textBounds, target.offsetX, target.offsetY)
+                val tolerance = maxOf(2, (hit.location.layout.glyphSize * 0.5).toInt())
+                val near = ink.expanded(tolerance)
+                if (ink.contains(cx, cy) && pageBounds.contains(ink.minX, ink.minY) &&
+                    pageBounds.contains(ink.maxX, ink.maxY) && near.contains(selectedInk.minX, selectedInk.minY) &&
+                    near.contains(selectedInk.maxX, selectedInk.maxY)
+                ) chosen = hit
+            }
+        }
+        val rect = if (manual && chosen === target) target.location.bounds else chosen.location.textBounds
+        return withContext(Dispatchers.Default) { MangaTextCrops.box(chosen.analysis.image, rect, 16) }
+    }
+
     /** [state] is null for a page not analysed yet (a [quickRead]); what is read is then held for it. */
     private suspend fun read(
         target: LocatedTarget,
@@ -1257,7 +1286,24 @@ class MangaPageTextReader(bookLanguage: String?) {
             enabled = judgesLanguage,
             isShortBalloon = { MangaTextLocator.isShortBalloon(analysis, location) }
         )
-        for (attempt in attempts(location, analysis, target.tap)) {
+        // A glyph mask can merge rows or lose a short last line of joined
+        // lettering. Native resolution avoids turning punctuation into letters.
+        val interactiveEnglish = freeText && language == Language.ENGLISH && lines.size >= 2 &&
+            (target.tap != null || location.source == MangaTextSource.MANUAL)
+        if (interactiveEnglish) {
+            val crop = englishPrint(target, state, pageBounds)
+            if (crop != null) {
+                val cap = 2000.0 / maxOf(crop.width, crop.height)
+                val scale = MangaTextCrops.readingFactor(location.layout.glyphSize).coerceIn(1.5, 3.0)
+                for (factor in listOf(minOf(1.0, cap), minOf(scale, cap)).distinct()) {
+                    if (!currentCoroutineContext().isActive) return MangaReadOutcome.Nothing
+                    val raw = recognize(crop, factor, verticalHint = false, uprightOnly = true).orEmpty()
+                    if (consider(raw, "continuous print") && raw.lineSequence().count { it.isNotBlank() } >= lines.size) break
+                }
+            }
+        }
+        for (attempt in attempts(location, analysis, target.tap, shapes)) {
+            if ((best?.completeness ?: 0.0) >= MangaTextPolicy.PARTIAL_READING) break
             if (!currentCoroutineContext().isActive) return MangaReadOutcome.Nothing
             val (crop, factor) = withContext(Dispatchers.Default) { attempt.build() } ?: continue
             val raw = recognize(crop, factor, verticalHint = attempt.verticalHint,
@@ -1417,7 +1463,8 @@ class MangaPageTextReader(bookLanguage: String?) {
     private fun attempts(
         location: MangaTextLocation,
         analysis: MangaPageAnalysis,
-        tap: Pair<Int, Int>?
+        tap: Pair<Int, Int>?,
+        shapes: List<MangaCellShape>
     ): List<CropAttempt> {
         val layout = location.layout
         val factor = MangaTextCrops.readingFactor(layout.glyphSize)
@@ -1425,12 +1472,21 @@ class MangaPageTextReader(bookLanguage: String?) {
             CropAttempt(name, verticalHint) { make()?.let { it to factor } }
         val verticalCjk = rulesLanguage.supportsVerticalText && layout.isVertical
         val crops = mutableListOf<CropAttempt>()
+        // A broken kana may have only one stroke in its cell. For a short,
+        // isolated column retain all strokes inside its text box, at a discrete
+        // scale so faint punctuation survives interpolation.
+        val faint = analysis.paperWhite in MangaTextRules.PAPER_WHITE_AUTO_MIN until MangaTextRules.PAPER_WHITE_AUTO_THRESHOLD
+        if (verticalCjk && faint && MangaTextLocator.isShortBalloon(analysis, location)) {
+            crops += CropAttempt("faded short column", true, preserveColumns = true) {
+                MangaTextCrops.box(analysis.image, location.textBounds, 0)?.fadedCaption()?.let {
+                    it to minOf(2000.0 / maxOf(it.width, it.height), if (layout.glyphSize < 20) 4.0 else 2.0)
+                }
+            }
+        }
         // Faded strokes can split one glyph or join neighbouring columns in
         // the component map. For interactive reads only, preserve the columns
         // and let the native recognizer see the continuous-tone original first.
-        if (verticalCjk && (tap != null || location.source == MangaTextSource.MANUAL) &&
-            analysis.paperWhite in MangaTextRules.PAPER_WHITE_AUTO_MIN until MangaTextRules.PAPER_WHITE_AUTO_THRESHOLD
-        ) {
+        if (verticalCjk && faint && (tap != null || location.source == MangaTextSource.MANUAL)) {
             crops += CropAttempt("faded columns", true, preserveColumns = true) {
                 val rect = if (location.source == MangaTextSource.MANUAL) location.bounds else location.textBounds
                 if (rect.width.toLong() * rect.height > MAX_CAPTION_PIXELS) null
@@ -1440,7 +1496,13 @@ class MangaPageTextReader(bookLanguage: String?) {
             }
         }
         // Re-stack vertical CJK when the native pass is not available or inconclusive.
-        if (verticalCjk) crops += prepared("restacked", false) { MangaTextCrops.restackedVertical(analysis, location) }
+        if (verticalCjk) crops += CropAttempt("restacked", false) {
+            // Preserve the narrow mark after a long vowel when resizing a row.
+            val thinTail = shapes.getOrNull(shapes.size - 2) == MangaCellShape.BAR &&
+                shapes.lastOrNull() == MangaCellShape.GLYPH
+            val scale = if (thinTail && factor > 1.0) kotlin.math.ceil(factor) else factor
+            MangaTextCrops.restackedVertical(analysis, location)?.let { it to scale }
+        }
         when (location.source) {
             MangaTextSource.ENCLOSED -> {
                 crops += prepared("balloon", verticalCjk) { MangaTextCrops.enclosed(analysis, location) }
@@ -1519,7 +1581,8 @@ class MangaPageTextReader(bookLanguage: String?) {
         factor: Double,
         verticalHint: Boolean,
         engine: TextRecognizer = recognizer,
-        preserveColumns: Boolean = false
+        preserveColumns: Boolean = false,
+        uprightOnly: Boolean = false
     ): String? {
         val bitmap = withContext(Dispatchers.Default) { bitmap(gray, factor) }
         return suspendCancellableCoroutine { continuation ->
@@ -1533,7 +1596,7 @@ class MangaPageTextReader(bookLanguage: String?) {
             task
                 .addOnSuccessListener { result ->
                     val lines = orderRecognizedLines(
-                        result.textBlocks.flatMap { it.lines },
+                        result.textBlocks.flatMap { it.lines }.filterNot { uprightOnly && abs(it.angle) > 135f },
                         verticalHint = verticalHint,
                         preserveColumns = preserveColumns
                     )

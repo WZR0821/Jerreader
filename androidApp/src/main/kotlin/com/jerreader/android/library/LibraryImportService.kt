@@ -53,6 +53,8 @@ class LibraryImportService(
         if (!ImportFileCheck.knows(extension)) return@withContext null
         val head = runCatching { store.readHead(source, ImportFileCheck.HEAD_BYTES) }.getOrNull()
             ?: return@withContext null
+        // A late container is checked in the bounded staging copy before any import path.
+        if (extension.equals("epub", true) && ImportFileCheck.mayHaveLateEpubContainer(head)) return@withContext null
         if (ImportFileCheck.matches(extension, head)) null else ImportFileCheck.mismatchMessage(extension)
     }
 
@@ -75,6 +77,15 @@ class LibraryImportService(
         ) { importContext.ensureActive() }
         val sourceFormat = BookFormat.fromFileName(staged.displayName)
             ?: throw LibraryImportException.UnsupportedFormat
+        if (sourceFormat == BookFormat.EPUB) {
+            try {
+                if (!EpubArchiveCheck.accepts(staged.file)) throw LibraryImportException.InvalidEpub
+                importContext.ensureActive()
+            } catch (error: Throwable) {
+                store.discard(staged)
+                throw error
+            }
+        }
         val sourceFingerprint = staged.snapshot.sha256
         repository.bookWithSourceFingerprint(sourceFingerprint)?.let { existing ->
             store.discard(staged)
@@ -170,7 +181,7 @@ class LibraryImportService(
 
                 val book = LibraryBook(
                     id = id,
-                    title = metadata.title.orEmpty().trim().ifEmpty {
+                    title = (if (sourceFormat == BookFormat.PDF) pdfDisplayTitle(metadata.title) else metadata.title).orEmpty().trim().ifEmpty {
                         staged.displayName.substringBeforeLast('.').ifEmpty { "未命名书籍" }
                     },
                     author = metadata.authors.joinToString(", ") { author -> author.name }
@@ -267,4 +278,21 @@ sealed class LibraryImportException(message: String) : Exception(message) {
         val reason: String
             get() = ComicEpubLayout.unsupportedLayoutReason(documentNumber, documentName, issue)
     }
+}
+
+/** Some InDesign exports put a literal hex string in the PDF Info title. */
+internal fun pdfDisplayTitle(raw: String?): String? {
+    val title = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val decoded = if (title.startsWith("<") && title.endsWith(">")) {
+        val hex = title.drop(1).dropLast(1)
+        if (hex.isEmpty() || hex.length > 4096 || hex.length % 2 != 0 || hex.any { it.digitToIntOrNull(16) == null }) return null
+        val bytes = hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        val encodings = if (bytes.size >= 2 && bytes[0] == (-2).toByte() && bytes[1] == (-1).toByte())
+            listOf("UTF-16") else listOf("UTF-8", "windows-31j", "Shift_JIS")
+        encodings.firstNotNullOfOrNull { encoding ->
+            runCatching { charset(encoding).newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString() }.getOrNull()
+        } ?: return null
+    } else title
+    if (decoded.any { it.isISOControl() || it == '\uFFFD' }) return null
+    return decoded.trim().replace(Regex("""(?i)\.(indb|indd)$"""), "").trim().ifEmpty { null }
 }

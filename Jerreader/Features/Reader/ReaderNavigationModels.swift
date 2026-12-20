@@ -466,7 +466,13 @@ struct ReaderSearchResult: Identifiable {
     }
 
     var text: Locator.Text {
-        locator.text.sanitized()
+        var excerpt = locator.text.sanitized()
+        // A long context prefix previously pushed the actual match past
+        // the three visible lines. Only trim the preview, never the locator.
+        if let before = excerpt.before, before.count > 14 {
+            excerpt.before = "…" + before.suffix(14)
+        }
+        return excerpt
     }
 }
 

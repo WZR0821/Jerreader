@@ -1,6 +1,9 @@
 package com.jerreader.shared.ui
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -279,12 +282,45 @@ private fun AIResultContent(
 }
 
 /** The answer in body text; a 直译 answer that kept its format shows its two lines apart. */
+/** Display only. Saved notes, the generation stream and backups keep the original text. */
+fun readerAnswerDisplay(source: String) = buildAnnotatedString {
+    val bold = SpanStyle(fontWeight = FontWeight.Bold)
+    source.split('\n').forEachIndexed { i, raw ->
+        if (i > 0) append('\n')
+        val hashes = raw.takeWhile { it == '#' }.length
+        val heading = hashes in 1..6 && raw.getOrNull(hashes) == ' '
+        var start = when {
+            heading -> hashes + 1
+            raw.startsWith("- ") || raw.startsWith("* ") || raw.startsWith("+ ") -> {
+                append("• ")
+                2
+            }
+            else -> 0
+        }
+        if (heading) pushStyle(bold)
+        while (start < raw.length) {
+            val open = raw.indexOf("**", start)
+            if (open < 0) break
+            val close = raw.indexOf("**", open + 2)
+            if (close < 0) break
+            append(raw.substring(start, open))
+            val inner = raw.substring(open + 2, close)
+            if (inner.isEmpty() || inner.first().isWhitespace() || inner.last().isWhitespace()) {
+                append(raw.substring(open, close + 2))
+            } else withStyle(bold) { append(inner) }
+            start = close + 2
+        }
+        append(raw.substring(start))
+        if (heading) pop()
+    }
+}
+
 @Composable
 private fun AIAnswerText(action: AIReadingAction, text: String) {
     val literal = if (action == AIReadingAction.LITERAL) AIReadingActionPolicy.literalAnswer(text) else null
     val style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.5.sp)
     if (literal == null) {
-        Text(text, style = style)
+        Text(remember(text) { readerAnswerDisplay(text) }, style = style)
         return
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -300,7 +336,7 @@ private fun LabelledLine(label: String, text: String, style: TextStyle) {
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         Text(label, style = MaterialTheme.typography.labelMedium, color = jerreaderPalette.secondaryText, fontWeight = FontWeight.SemiBold)
-        Text(text, style = style)
+        Text(remember(text) { readerAnswerDisplay(text) }, style = style)
     }
 }
 

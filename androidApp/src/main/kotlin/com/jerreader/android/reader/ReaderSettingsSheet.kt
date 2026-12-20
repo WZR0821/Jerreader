@@ -268,7 +268,7 @@ internal fun ReaderSettingsSheet(
                                 BackgroundSection(appearance, onAppearanceChange)
                                 TranslationSection(
                                     graph,
-                                    hasBlur = comicBlur,
+                                    kind = "comic", hasBlur = comicBlur,
                                     onOpen = { page = ReaderSettingsPage.TRANSLATION }
                                 )
                             } else {
@@ -282,7 +282,7 @@ internal fun ReaderSettingsSheet(
                                 BackgroundSection(appearance, onAppearanceChange)
                                 TranslationSection(
                                     graph,
-                                    hasBlur = false,
+                                    kind = if (isPdf) "pdf" else "novel", hasBlur = false,
                                     onOpen = { page = ReaderSettingsPage.TRANSLATION }
                                 )
                             }
@@ -628,6 +628,7 @@ internal fun ReaderSheetSliderRow(
     steps: Int,
     onValueChange: (Float) -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     detail: String? = null
 ) {
     Column(modifier.readerSheetRow(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -648,6 +649,7 @@ internal fun ReaderSheetSliderRow(
                 value = value.coerceIn(range.start, range.endInclusive),
                 onValueChange = onValueChange,
                 modifier = Modifier.fillMaxWidth().semantics { contentDescription = title },
+                enabled = enabled,
                 steps = steps,
                 thumb = { ReaderSheetSliderThumb() },
                 track = { state -> ReaderSheetSliderTrack(state) },
@@ -806,7 +808,12 @@ private fun ReadingModeSection(
                 options = listOf(JerreaderPillOption(false, "逐页"), JerreaderPillOption(true, "滚动")),
                 selected = appearance.scroll,
                 onSelect = { onChange(appearance.copy(scroll = it)) },
-                detail = if (appearance.scroll) "上下连续滚动阅读" else "每次只显示一页，点击两侧或使用按钮翻页"
+                detail = when {
+                    !appearance.scroll -> "每次只显示一页，点击两侧或使用按钮翻页"
+                    appearance.orientation == ReaderTextOrientation.VERTICAL ||
+                        (appearance.orientation == ReaderTextOrientation.PUBLICATION && publicationIsVertical) -> "左右连续滚动阅读"
+                    else -> "上下连续滚动阅读"
+                }
             )
             // Offered only for books that render vertically, plus any book
             // already switched to 横排 so it can switch back (iOS
@@ -852,11 +859,10 @@ private fun InteractionSection(graph: AppGraph, isReflowable: Boolean) {
     val target = if (preferences.quickTranslationUnit == QuickTranslationUnit.SENTENCE) "当前句子" else "当前段落"
     ReaderSheetCard(
         "阅读交互",
-        // iOS `interactionDetail`: a book that reflows also looks words up.
         footer = when {
             !quick && isReflowable ->
                 "已关闭：轻点词语直接查词并记入学习记录，轻点空白处显示或隐藏阅读界面；长按选词、拖动选区仍可翻译。"
-            !quick -> "已关闭：轻点正文只显示或隐藏阅读界面；长按选词、拖动选区仍可翻译。"
+            !quick -> "快速翻译已关闭。轻点可识别的词语查词，轻点页面中间的空白处显示或隐藏工具栏。"
             preferences.readerEdgeMode == ReaderEdgeMode.OFF -> "轻点正文翻译$target，轻扫或使用底部按钮翻页。"
             preferences.readerEdgeMode == ReaderEdgeMode.BLANK -> "轻点两侧空白处翻页，点到文字仍可翻译。"
             else -> "轻点正文中间翻译$target，轻点左右边缘翻页。"
@@ -1306,7 +1312,7 @@ private fun ReaderThemeSwatch(swatch: ThemeSwatch, selected: Boolean, modifier: 
 
 /** iOS `translationSection`: one row into 翻译与 AI, with its mark, a summary and a chevron. */
 @Composable
-private fun TranslationSection(graph: AppGraph, hasBlur: Boolean, onOpen: () -> Unit) {
+private fun TranslationSection(graph: AppGraph, kind: String, hasBlur: Boolean, onOpen: () -> Unit) {
     val store = graph.translationSettings
     val preferences by store.preferences.collectAsState()
     ReaderSheetCard("翻译", footer = "翻译服务与密钥对所有书籍通用。") {
@@ -1331,18 +1337,7 @@ private fun TranslationSection(graph: AppGraph, hasBlur: Boolean, onOpen: () -> 
         ReaderSheetDivider()
         // 窗口不透明度 (2.10.0, as iOS): the paper's share over the blur, or over the page where
         // nothing blurs; the text stays opaque. 25% on blur, 92% without, 0–100% for both.
-        val opacity = ReaderWindowSettings.resolvedOpacity(preferences.windowOpacity, hasBlur)
-        val opacityRange = ReaderWindowSettings.range(hasBlur)
-        ReaderSheetSliderRow(
-            title = "窗口不透明度",
-            valueText = "${(opacity * 100).roundToInt()}%",
-            value = opacity.toFloat(),
-            range = opacityRange.start.toFloat()..opacityRange.endInclusive.toFloat(),
-            steps = ReaderWindowSettings.sliderSteps(hasBlur),
-            onValueChange = { store.updateWindowOpacity(roundedToStep(it.toDouble())) },
-            modifier = Modifier.testTag("reader-window-opacity")
-        )
-        ReaderBlurControl(hasBlur) { store.clearWindowOpacity() }
+        ReaderPaperControls(rememberReaderPaper(kind, hasBlur, preferences.windowOpacity), quick = false)
         ReaderSheetDivider()
         ReaderSheetMenuRow(
             title = "窗口打开时点别处",

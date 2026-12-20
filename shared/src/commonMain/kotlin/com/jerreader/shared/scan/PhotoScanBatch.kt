@@ -75,9 +75,8 @@ class PhotoScanOrientationVote(
 )
 
 /**
- * 校对页的进度，计数和进度条都照 iOS：每张照片两步（找边估长宽比、逐张处理），进度条用 [fraction]（做完的步数 / 2×张数），
- * “正在处理 3/31” 用 [processed]/[total]（已经处理完或跳过的张数）。找边阶段 processed 停在 0，
- * 找边结束后记上打不开的张数，再随逐张处理一张张加，所以数字和进度条都只增不减。
+ * [fraction] 记录整批两步的进度。校对页各阶段分别按已找边和已处理的张数显示。
+ * [processed] 包含已处理或跳过的照片，不把刚开始的第一张算作完成。
  */
 data class PhotoScanProgress(
     val processed: Int = 0,
@@ -86,14 +85,26 @@ data class PhotoScanProgress(
     /** 还在读取、找边、估长宽比（这时 processed 还是 0）。 */
     val analyzing: Boolean = false,
     val running: Boolean = false,
+    val analyzed: Int = 0,
+    val check: Check? = null,
 ) {
-    /** 进度行上的字。 */
-    val text: String get() = "正在处理 $processed/$total"
+    enum class Check { ORIENTATION, SUGGESTIONS }
+
+    /** The last processed photo can still be followed by a batch check. */
+    val text: String get() = when (check) {
+        Check.ORIENTATION -> "正在复核照片方向…"
+        Check.SUGGESTIONS -> "正在核对边框建议…"
+        null -> when {
+            analyzing -> "正在查找页面边框 ${analyzed.coerceAtMost(total)}/$total"
+            processed == 0 && total > 0 -> "正在处理第 1 张，共 $total 张"
+            else -> "已处理 $processed/$total"
+        }
+    }
 
     companion object {
         /** 找边阶段：[analyzed] 张已经读完找完边。 */
         fun analyzing(analyzed: Int, total: Int): PhotoScanProgress =
-            PhotoScanProgress(0, total, fractionOf(analyzed, total), analyzing = true, running = true)
+            PhotoScanProgress(0, total, fractionOf(analyzed, total), analyzing = true, running = true, analyzed = analyzed)
 
         /** 逐张处理阶段：[processed] 张已经处理完（含打不开而跳过的）；找边的 [total] 步都做完了。 */
         fun scanning(processed: Int, total: Int): PhotoScanProgress =

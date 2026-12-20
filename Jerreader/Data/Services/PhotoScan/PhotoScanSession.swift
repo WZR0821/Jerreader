@@ -20,8 +20,11 @@ final class PhotoScanSession: ObservableObject {
     @Published private(set) var photos: [PhotoScanPhoto] = []
     /// 校对页的卡片，已按拍摄时间（同时间按选取顺序）排好；切成两页的照片按核心给的顺序（日漫右页在前）。
     @Published private(set) var pages: [PhotoScanPage] = []
-    /// 正在处理时有值（“正在处理 3/31”加进度条）；空闲为 nil。
+    /// 正在处理时有值（“已处理 3/31”加进度条）；空闲为 nil。
+    @Published private(set) var pendingPhotoCount = 0
     @Published private(set) var progress: PhotoScanProgress?
+    /// A staged original only. It is never a scanned page or a selectable result.
+    @Published private(set) var analysisPreview: URL?
     /// 队里还有活（加入、重做、转向）。
     @Published private(set) var isBusy = false
     /// 读不了、拷不了、核心没出页的照片张数（界面可以提一句）。
@@ -110,7 +113,8 @@ final class PhotoScanSession: ObservableObject {
         let srcDir = directory.appendingPathComponent("src", isDirectory: true)
         try? fm.createDirectory(at: srcDir, withIntermediateDirectories: true)
         var items: [(id: UUID, url: URL, pick: Int)] = []
-        for url in urls.prefix(PhotoScanBatch.maxPhotos) {
+        let remaining = max(0, PhotoScanBatch.maxPhotos - photos.count - pendingPhotoCount)
+        for url in urls.prefix(remaining) {
             pickCounter += 1
             let ext = url.pathExtension.isEmpty ? "jpg" : url.pathExtension.lowercased()
             let copy = srcDir.appendingPathComponent(String(format: "%04d.%@", pickCounter, ext))
@@ -118,6 +122,7 @@ final class PhotoScanSession: ObservableObject {
             items.append((UUID(), copy, pickCounter))
         }
         if items.isEmpty { return 0 }
+        pendingPhotoCount += items.count
         enqueue { await self.process(items) }
         return items.count
     }
@@ -126,13 +131,21 @@ final class PhotoScanSession: ObservableObject {
         guard !discarded else { return }
         var progress = PhotoScanProgress(phase: .analyzing, processed: 0, total: items.count, unitsDone: 0, unitsTotal: 2 * items.count)
         self.progress = progress
+        if pages.isEmpty { analysisPreview = items.first?.url }
         // 第 1 步：读图、找框、估长宽比
         var added: [PhotoScanPhoto] = []
         for item in items {
             guard !discarded else { return }
+#if DEBUG
+            let analyzeStart = ProcessInfo.processInfo.systemUptime
+            defer { traceStep("analyze", pick: item.pick, since: analyzeStart) }
+#endif
             if let p = await engine.analyze(id: item.id, url: item.url, pickIndex: item.pick) {
                 added.append(p)
             } else {
+                if analysisPreview == item.url {
+                    analysisPreview = items.first { $0.pick > item.pick }?.url
+                }
                 failedPhotoCount += 1
                 try? FileManager.default.removeItem(at: item.url)
             }
@@ -144,18 +157,24 @@ final class PhotoScanSession: ObservableObject {
         progress.unitsDone = items.count + progress.processed
         self.progress = progress
         // 第 2 步：把新照片和占位页放进去，按拍摄时间排好；批内长宽比取全部估计的中位数
+        pendingPhotoCount = max(0, pendingPhotoCount - items.count)
         photos.append(contentsOf: added)
         photos = PhotoScanBatch.order(photos) { PhotoScanOrderKey(captureTime: $0.captureTime, pickIndex: $0.pickIndex) }
         batchAspect = PhotoScanBatch.batchAspect(photos.map(\.aspectEstimate))
         for p in added { pages.append(placeholder(for: p)) }
         resortPages()
         // 第 3 步：逐张处理（按排好的顺序）
+        analysisPreview = nil
         progress.phase = .scanning
         self.progress = progress
         let pagesDir = directory.appendingPathComponent("pages", isDirectory: true)
         let ordered = photos.filter { p in added.contains { $0.id == p.id } }
         for photo in ordered {
             guard !discarded else { return }
+#if DEBUG
+            let scanStart = ProcessInfo.processInfo.systemUptime
+            defer { traceStep("scan", pick: photo.pickIndex, since: scanStart) }
+#endif
             let out = await engine.scan(photo: photo, request: .auto(fallback: 0, orientationOverride: nil),
                                         aspect: batchAspect, dir: pagesDir, stem: nextStem())
             guard !discarded else { return }
@@ -178,6 +197,12 @@ final class PhotoScanSession: ObservableObject {
                 guard let rec = orientationRecords[photo.id],
                       PhotoScanBatch.needsOrientationFallback(confident: rec.confident, scores: rec.scores, predicted: rec.quarters, majority: majority)
                 else { continue }
+#if DEBUG
+                let fallbackStart = ProcessInfo.processInfo.systemUptime
+                defer { traceStep("fallback", pick: photo.pickIndex, since: fallbackStart) }
+#endif
+                progress.phase = .checkingOrientation
+                self.progress = progress
                 setProcessing(photoId: photo.id, true)
                 let out = await engine.scan(photo: photo, request: .auto(fallback: majority, orientationOverride: majority),
                                             aspect: batchAspect, dir: pagesDir, stem: nextStem())
@@ -294,6 +319,8 @@ final class PhotoScanSession: ObservableObject {
     /// 放弃这批：清空、整个临时目录删除（队里的活跑完后）。成册写完后也调它。
     func discard() {
         discarded = true
+        analysisPreview = nil
+        pendingPhotoCount = 0
         pages = []
         photos = []
         progress = nil
@@ -322,6 +349,18 @@ final class PhotoScanSession: ObservableObject {
             }
         }
     }
+
+#if DEBUG
+    // Keep photo names, contents and paths out of test logs.
+    private func traceStep(_ step: String, pick: Int, since: TimeInterval) {
+        guard ProcessInfo.processInfo.environment["JERREADER_PHOTO_IMPORT_DIR"] != nil else { return }
+        let seconds = ProcessInfo.processInfo.systemUptime - since
+        let id = photos.first(where: { $0.pickIndex == pick })?.id
+        let output = pages.enumerated().filter { $0.element.photoId == id }
+            .map { "\($0.offset + 1)/\($0.element.effectiveOrientation)/\($0.element.needsAttention ? 1 : 0)" }
+        NSLog("ScanTiming pick=%d step=%@ seconds=%.5f pages=%@", pick, step, seconds, output.joined(separator: ","))
+    }
+#endif
 
     private func nextStem() -> String {
         stemCounter += 1
@@ -399,12 +438,22 @@ final class PhotoScanSession: ObservableObject {
             guard !discarded else { return }
             let mine = pages.filter { $0.photoId == pid }
             guard mine.count == 1, let page = mine.first, page.needsAttention, !page.isProcessing,
+                  page.userQuad == nil, page.aiQuad == nil,
                   let upright = await uprightPhoto(photoId: pid, quarters: page.effectiveOrientation, maxLong: 1024),
                   let jpeg = PhotoScanImageIO.jpegData(upright.image, quality: 0.8) else { continue }
             let w = upright.image.width, h = upright.image.height
             guard let raw = await suggester.suggestQuad(jpeg: jpeg, imageWidth: w, imageHeight: h),
                   let ok = PhotoScanBatch.validatedAIQuad(raw.map { Pt(Double($0.x), Double($0.y)) }, imageWidth: Double(w), imageHeight: Double(h))
-            else { continue }
+            else {
+                if !discarded, let i = pages.firstIndex(where: { $0.id == page.id }),
+                   !pages[i].isProcessing, pages[i].userQuad == nil, pages[i].aiQuad == nil,
+                   pages[i].effectiveOrientation == page.effectiveOrientation {
+                    pages[i].hints.insert(page.initialQuad == nil ? "未找到可靠边框，请手动调整。" : "未取得有效建议，已保留原框。", at: 0)
+                }
+                continue
+            }
+            guard !discarded, let live = self.page(page.id), live.userQuad == nil, live.aiQuad == nil, !live.isProcessing,
+                  live.effectiveOrientation == page.effectiveOrientation else { continue }
             let sx = upright.displaySize.width / Double(w), sy = upright.displaySize.height / Double(h)
             let photoQuad = upright.photoQuad(fromDisplayCorners: ok.corners.map { CGPoint(x: $0.x * sx, y: $0.y * sy) })
             setAIQuad(pageId: page.id, quad: photoQuad)

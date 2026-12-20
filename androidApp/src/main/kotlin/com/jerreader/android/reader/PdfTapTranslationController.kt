@@ -93,7 +93,7 @@ class PdfTapTranslationController(
      * shows or hides the bars, as before.
      */
     private val tapWords: TapWordService? = null,
-    private val onWordTap: (suspend (word: String, sentence: String?, language: LanguageCode?) -> Unit)? = null
+    private val onWordTap: (suspend (word: String, sentence: String?, language: LanguageCode?) -> Boolean)? = null
 ) : Closeable {
     private val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
     private val renderer = PdfRenderer(descriptor)
@@ -137,8 +137,12 @@ class PdfTapTranslationController(
          * 2.7.0 SPEC 3.2: the page read column by column, when it is a
          * vertical scan. Its lines replace [text]'s for the selector.
          */
-        val columns: PdfVerticalColumns? = null
+        val columns: PdfVerticalColumns? = null,
+        val horizontalLines: List<RecognizedLineBox> = emptyList()
     ) {
+        // Reuse identical geometry for blank margins, words, sentences and paragraphs.
+        val selectionLines get() = columns?.lines ?: pdfOcrLines(horizontalLines, width, height)
+
         /** The page's text in reading order: the columns', else ML Kit's own. */
         val fullText: String get() = columns?.text ?: text.text
     }
@@ -248,7 +252,15 @@ class PdfTapTranslationController(
         return true
     }
 
-    /** Reuses the normal PDF request path for a locally completed cross-page segment. */
+    /** A language change or text revision replaces the request on the same
+     * card. Its tap, highlight and language choice still belong to the reader. */
+    suspend fun translateOnSelection(request: TranslationRequest): TranslationCardState {
+        job?.cancel()
+        job = null
+        return translate(request)
+    }
+
+    /** A completed cross-page segment no longer has a single selection. */
     suspend fun translateExpanded(request: TranslationRequest): TranslationCardState {
         invalidateForNewTap()
         val token = ++requestToken
@@ -314,7 +326,7 @@ class PdfTapTranslationController(
             val (index, rect) = pageUnder(point, width, height) ?: return@turnIfBlank false
             withContext(Dispatchers.Default) {
                 val ocr = ocrPage(index, width, height) ?: return@withContext false
-                val lines = ocr.columns?.lines ?: pdfOcrLines(ocr.text.recognizedLineBoxes(), ocr.width, ocr.height)
+                val lines = ocr.selectionLines
                 val x = (point.x - rect.left) / rect.width()
                 val y = (point.y - rect.top) / rect.height()
                 lines.isNotEmpty() && lines.none {
@@ -342,8 +354,7 @@ class PdfTapTranslationController(
         val hit = withContext(Dispatchers.Default) {
             if (viewWidth <= 0 || viewHeight <= 0 || renderer.pageCount <= 0) return@withContext null
             val ocr = ocrPage(pageIndex, viewWidth, viewHeight) ?: return@withContext null
-            val pdfLines = ocr.columns?.lines
-                ?: pdfOcrLines(ocr.text.recognizedLineBoxes(), ocr.width, ocr.height)
+            val pdfLines = ocr.selectionLines
             if (pdfLines.isEmpty()) return@withContext null
             val pageHasKana = ocr.fullText.any { char -> char in 'ぁ'..'ゖ' || char in 'ァ'..'ヺ' }
             val language = ocrLanguageHint() ?: LanguageCode.JAPANESE.takeIf { pageHasKana }
@@ -380,8 +391,19 @@ class PdfTapTranslationController(
         lastSelectionPageIndex = pageIndex
         lastSelectionAtPageEdge = false
         onHighlightChanged?.invoke(listOf(inView))
+        val accepted = open(word, probe.context ?: probe.lineText, language)
+        if (token != requestToken) return true
+        if (!accepted) {
+            // Segmentation can yield a punctuation-only token rejected by the
+            // lexical analyzer. Don't leave a highlighted word without a card.
+            lastSelectionGeometry = null
+            lastSelectionLines = null
+            lastSelectionPageIndex = null
+            lastSelectionAtPageEdge = null
+            onHighlightChanged?.invoke(emptyList())
+            return false
+        }
         if (settings.preferences.value.translationHapticsEnabled) onHapticFeedback?.invoke()
-        open(word, probe.context ?: probe.lineText, language)
         return true
     }
 
@@ -615,6 +637,13 @@ class PdfTapTranslationController(
             }.maxByOrNull { (language, page) -> ocrScore(page.text.text, language) }?.second
                 // 2.7.0 SPEC 3.2: a vertical scan by columns, rebuilt from ML Kit's pass.
                 ?.let { page -> withVerticalColumns(page) }
+                ?.let { page ->
+                    if (page.columns != null) page else page.copy(
+                        horizontalLines = separatePdfCaptions(page.text.recognizedOcrLines(), rendered.width) { line, split ->
+                            rendered.captionGap(line, split)
+                        }
+                    )
+                }
         } finally {
             rendered.recycle()
         }
@@ -627,6 +656,18 @@ class PdfTapTranslationController(
             }
         }
         result
+    }
+
+    private fun Bitmap.captionGap(line: RecognizedLineBox, split: Int): IntRange? {
+        val top = line.top.coerceAtLeast(0)
+        val h = minOf(line.bottom, height) - top
+        if (h !in 1..height / 8) return null
+        val start = maxOf(0, split - 3 * h)
+        val w = minOf(width, split + 2 * h) - start
+        if (w <= 0) return null
+        val strip = IntArray(w * h)
+        getPixels(strip, 0, w, start, top, w, h)
+        return captionPaperGap(strip, start, w, h, split)
     }
 
     private fun ocrLanguageHint(): LanguageCode? =
@@ -728,12 +769,7 @@ class PdfTapTranslationController(
         pageHeight: Float,
         unit: QuickTranslationUnit
     ): ExtractedText? {
-        val bitmapWidth = pageWidth.toInt()
-        val bitmapHeight = pageHeight.toInt()
-        // A vertical scan read by columns (2.7.0 SPEC 3.2) hands over one line
-        // per column; otherwise ML Kit's lines.
-        val pdfLines = recognized.columns?.lines
-            ?: pdfOcrLines(recognized.text.recognizedLineBoxes(), bitmapWidth, bitmapHeight)
+        val pdfLines = recognized.selectionLines
         if (pdfLines.isEmpty()) return null
         // The reader's language, else Japanese when the page has kana (as the
         // text repair decides); with neither the selector goes by the tapped line.
@@ -899,13 +935,15 @@ class PdfTapTranslationController(
             .filter { it > 0f }
             .maxOrNull()
             ?: pageSize.height
-        val beforeLength = if (pdfView.isSwipeVertical) {
-            (0 until pageIndex).sumOf { pdfView.getPageSize(it).height.toDouble() }
-                .toFloat() * zoom + pageIndex * pdfView.spacingPx
-        } else {
-            (0 until pageIndex).sumOf { pdfView.getPageSize(it).width.toDouble() }
-                .toFloat() * zoom + pageIndex * pdfView.spacingPx
+        // AndroidPdfViewer includes each fixed gap in the unscaled page
+        // offset. Scaling only the paper makes every later page drift.
+        var pageOffset = 0f
+        for (index in 0 until pageIndex) {
+            val size = pdfView.getPageSize(index)
+            val length = if (pdfView.isSwipeVertical) size.height else size.width
+            pageOffset += length + pdfView.spacingPx
         }
+        val beforeLength = pageOffset * zoom
         val pageRect = if (pdfView.isSwipeVertical) {
             val left = pdfView.currentXOffset + (maxWidth * zoom - pageWidth) / 2f
             val top = pdfView.currentYOffset + beforeLength

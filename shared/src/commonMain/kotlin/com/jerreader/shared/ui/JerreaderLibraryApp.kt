@@ -436,7 +436,9 @@ fun JerreaderLibraryApp(
                         icon = JerreaderIcon.PLUS,
                         enabled = !state.isImporting,
                         onClick = { isShowingImportOptions = true },
-                        modifier = Modifier.semantics { contentDescription = "导入电子书" },
+                        modifier = Modifier.semantics {
+                            contentDescription = if (shelfKind == LibraryShelfKind.BOOKS) "导入电子书" else "导入漫画文件"
+                        },
                         glass = false
                     )
                     Box {
@@ -772,7 +774,7 @@ fun JerreaderLibraryApp(
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         ReaderChromeLoadingGlyph(JerreaderIcon.BOOKS, 62.dp)
-                        Text("正在整理这本书…", style = MaterialTheme.typography.titleMedium)
+                        Text("正在导入书籍…", style = MaterialTheme.typography.titleMedium)
                         Text(
                             "正在校验格式，并把阅读副本与封面保存到本机",
                             style = MaterialTheme.typography.bodySmall,

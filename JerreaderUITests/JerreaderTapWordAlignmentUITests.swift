@@ -225,6 +225,14 @@ final class JerreaderTapWordAlignmentUITests: XCTestCase {
         XCTAssertTrue(element("alignment-no-correspondence").waitForExistence(timeout: 3), "the card says there is no counterpart")
         XCTAssertEqual(diagnostic()["translation"], "", "nothing lights in the translation")
         attach("reader-window-source-expanded__s04__ios")
+        tapCharacter(particleIndex, in: frames)
+        waitForDiagnostic("a second tap clears the particle and hint") {
+            range($0["source"]) == nil && $0["hint"] == "0"
+        }
+        XCTAssertEqual(diagnostic()["requests"], "1")
+        XCTAssertEqual(diagnostic()["translation"], "")
+        attach("reader-window-particle-cleared")
+
 
         // 4. A long press selects a stretch; 对照 sends it; the menu keeps 拷贝, 查询, 翻译.
         let anchor = frames[min(chars.count - 3, max(0, verb.location - 4))] ?? frames[2]!

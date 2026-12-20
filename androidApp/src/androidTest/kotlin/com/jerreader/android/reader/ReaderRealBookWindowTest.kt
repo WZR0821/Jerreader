@@ -83,8 +83,12 @@ class ReaderRealBookWindowTest {
         val before = number("Math.abs(scrollX)")
         checkNotNull(tapUntilWindow(activity, ruby.kanjiRect, "expanded"))
         val small = settledFrame(activity)
-        driver.click("更多翻译操作")
-        driver.click("展开原文")
+        if (driver.findNode { with(driver) { it.says("原文") } } != null) {
+            driver.click("原文")
+        } else {
+            driver.click("更多翻译操作")
+            driver.click("展开原文")
+        }
         delay(1300)
         val big = settledFrame(activity)
         val glyph = kanjiOnScreen(activity, ruby)
@@ -175,8 +179,32 @@ class ReaderRealBookWindowTest {
         driver.capture("search-results")
         check(driver.findNode { with(driver) { it.mentions("65 处匹配") } } != null)
         check(driver.findNode { with(driver) { it.mentions("无法搜索") } } == null)
+        val origin = withContext(Dispatchers.Main) { checkNotNull(navigator(activity)).currentLocator.value.href }
         driver.click("a matching excerpt") { with(driver) { it.mentions("電話") && (it.text?.length ?: 0) > 4 } }
-        delay(1100)
+        delay(450)
+        driver.capture("search-opening-chapter")
+        check(waitFor(15_000) {
+            navigator(activity)?.currentLocator?.value?.href != origin &&
+                activity.findViewById<View>(com.jerreader.android.R.id.reader_loading)?.visibility == View.GONE &&
+                pageReady(activity) && evaluate(activity, """
+                    (() => {
+                      const walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
+                      for(let node=walker.nextNode();node;node=walker.nextNode()){
+                        if(node.parentElement.closest('rt,rp,style,script')) continue;
+                        const offset=node.data.indexOf('電話');
+                        if(offset<0) continue;
+                        const range=document.createRange();
+                        range.setStart(node,offset);range.setEnd(node,offset+2);
+                        const rect=range.getBoundingClientRect();
+                        return rect.width>0 && rect.height>0 && rect.left>=0 &&
+                          rect.right<=innerWidth && rect.top>=0 && rect.bottom<=innerHeight;
+                      }
+                      return false;
+                    })()
+                """.trimIndent()) == "true"
+        }) { "The first matching word was not visible on the destination page" }
+        delay(450)
+        driver.capture("search-arrived")
         check(driver.findNode { with(driver) { it.mentions("65 处匹配") } } == null)
         search("の", BookSearchPhase.MORE, 80)
         for (count in listOf(160, 240)) {

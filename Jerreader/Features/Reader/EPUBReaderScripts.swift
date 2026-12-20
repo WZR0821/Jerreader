@@ -8,12 +8,63 @@ import Foundation
 // none edits the publication's text nodes or files. Kept apart from the
 // controller so the controller file holds lifecycle and gesture code only.
 extension EPUBReaderViewController {
+    /// Readium's scroll-to-text path only moves the Y axis in scroll mode.
+    /// Vertical writing uses that mode but advances along X. Locate the quote
+    /// without replacing the selection, wrapping text, or modifying the book.
+    static let passageOffsetScript = #"""
+    const clean = s => s.replace(/[\s\u00ad\u200b]/gu, '');
+    const needle = clean(quote);
+    if (!needle || !document.body || innerWidth < 2) return null;
+    const vertical = getComputedStyle(document.body).writingMode.startsWith('vertical');
+    if (vertical !== expectedVertical) return null;
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    const parts = [], chunks = [];
+    let n, length = 0;
+    while ((n = walker.nextNode())) {
+      if (n.parentElement.closest('rt,rp,script,style,noscript,[hidden]')) continue;
+      const chunk = clean(n.data);
+      if (!chunk) continue;
+      parts.push({node:n, start:length});
+      chunks.push(chunk);
+      length += chunk.length;
+    }
+    const text = chunks.join('');
+    const before = clean(prefix).slice(-48), after = clean(suffix).slice(0, 48);
+    let chosen = -1, score = -Infinity;
+    for (let at = text.indexOf(needle); at !== -1; at = text.indexOf(needle, at + 1)) {
+      let left = 0, right = 0;
+      while (left < before.length && text[at-left-1] === before[before.length-left-1]) left++;
+      while (right < after.length && text[at+needle.length+right] === after[right]) right++;
+      const quality = left + right - Math.abs(at / length - fraction);
+      if (quality > score) { chosen = at; score = quality; }
+    }
+    if (chosen < 0) return null;
+    let part = parts.length - 1;
+    while (part > 0 && parts[part].start > chosen) part--;
+    const {node, start} = parts[part];
+    let offset = 0, pos = start;
+    for (; offset < node.length; offset++) {
+      if (!clean(node.data[offset])) continue;
+      if (pos++ === chosen) break;
+    }
+    if (offset >= node.length) return null;
+    const range = document.createRange();
+    range.setStart(node, offset);
+    range.setEnd(node, offset + (node.data.codePointAt(offset) > 65535 ? 2 : 1));
+    const box = range.getBoundingClientRect();
+    if (!box.width || !box.height) return null;
+    const x = scrollX + box.left + box.width / 2;
+    return rtl ? innerWidth - x : x;
+    """#
+
     /// Readium's vertical CSS defaults to continuous columns. WebKit supports
     /// fragmenting those columns across horizontal pages through column-axis;
     /// opt into that CSS only for vertical page mode. Readium still owns the
     /// document, locators, typography, selection and previous/next navigation.
     /// No text nodes or imported publication files are changed by this policy.
-    static func verticalPaginationPolicyScript(enabled: Bool, authoritative: Bool = false) -> String {
+    static func verticalPaginationPolicyScript(
+        enabled: Bool, authoritative: Bool = false, verticalInset: Int = 14
+    ) -> String {
         let value = enabled ? "page" : "scroll"
         return #"""
         (() => {
@@ -30,6 +81,28 @@ extension EPUBReaderViewController {
             const root = document.documentElement;
             if (!root) return;
             root.setAttribute('data-jerreader-vertical-pagination', String(mode === 'page'));
+            if (mode === 'page') {
+              root.style.setProperty('--jerreader-page-inset', '\#(verticalInset)px');
+            } else {
+              root.style.removeProperty('--jerreader-page-inset');
+            }
+            // A fixed illustration inside a reflowable Japanese book can
+            // overflow into another WebKit column when its wrapper is auto-sized.
+            // Match only a full-page SVG image, never an illustration in prose.
+            const body = document.body;
+            if (body && document.readyState !== 'loading' &&
+                !root.hasAttribute('data-jerreader-illustration') &&
+                body.childElementCount === 1) {
+              const frame = body.firstElementChild;
+              const svg = frame.localName === 'svg' ? frame :
+                (frame.localName === 'div' && frame.childElementCount === 1
+                  ? frame.firstElementChild : null);
+              if (svg?.localName === 'svg' && svg.hasAttribute('viewBox') &&
+                  svg.childElementCount === 1 && svg.firstElementChild.localName === 'image' &&
+                  !body.textContent.trim()) {
+                root.setAttribute('data-jerreader-illustration', 'true');
+              }
+            }
             const id = 'jerreader-reader-vertical-pagination';
             if (document.getElementById(id)) return;
             const style = document.createElement('style');
@@ -48,17 +121,65 @@ extension EPUBReaderViewController {
                 }
                 html:root[data-jerreader-vertical-pagination="true"] body {
                   -webkit-column-axis: horizontal !important;
-                  -webkit-column-gap: calc(2 * var(--RS__pageGutter)) !important;
+                  --jerreader-side: min(25vw, calc(var(--RS__pageGutter) * var(--USER__pageMargins, 1)));
+                  -webkit-column-gap: calc(2 * var(--jerreader-side)) !important;
                   column-fill: auto !important;
                   width: 100vw !important;
                   max-width: 100vw !important;
                   height: 100vh !important;
-                  padding-left: var(--RS__pageGutter) !important;
-                  padding-right: var(--RS__pageGutter) !important;
+                  /* ReadiumCSS maps pageMargins to the vertical axis for
+                     continuous Japanese text. In paginated mode a column
+                     and its gap must add up to exactly one viewport. */
+                  box-sizing: border-box !important;
+                  padding-left: var(--jerreader-side) !important;
+                  padding-right: var(--jerreader-side) !important;
                 }
+                html:root[data-jerreader-vertical-pagination="true"]:not([data-jerreader-illustration="true"]) body {
+                  padding-top: var(--jerreader-page-inset) !important;
+                  padding-bottom: var(--jerreader-page-inset) !important;
+                }
+              }
+              html:root[data-jerreader-illustration="true"][data-jerreader-vertical-pagination="true"] body {
+                -webkit-column-axis: auto !important;
+                columns: auto !important;
+                display: grid !important;
+                grid-template: minmax(0, 1fr) / minmax(0, 1fr) !important;
+                box-sizing: border-box !important;
+              }
+              html:root[data-jerreader-illustration="true"][data-jerreader-vertical-pagination="true"] body > div,
+              html:root[data-jerreader-illustration="true"][data-jerreader-vertical-pagination="true"] body svg {
+                display: block !important;
+                width: 100% !important;
+                height: 100% !important;
+                min-width: 0 !important;
+                min-height: 0 !important;
+                max-width: 100% !important;
+                max-height: 100% !important;
+                margin: 0 !important;
+                padding: 0 !important;
+                break-inside: avoid !important;
               }
             `;
             (document.head || root).appendChild(style);
+            // Readium normally repositions highlights when body changes size.
+            // A paginated vertical body can keep the same width and height
+            // while the highlighted range moves several pages. Coalesce CSS
+            // preference writes and let Readium lay out its live ranges.
+            let pending = false;
+            const refreshMarks = () => {
+              if (pending || root.dataset.jerreaderVerticalPagination !== 'true') return;
+              const group = window.readium?.getDecorations?.('\#(annotationDecorationGroup)');
+              if (!group?.items?.length) return;
+              pending = true;
+              requestAnimationFrame(() => {
+                pending = false;
+                group.requestLayout?.();
+              });
+            };
+            new MutationObserver(refreshMarks).observe(root, {
+              attributes: true, attributeFilter: ['style']
+            });
+            document.fonts?.addEventListener('loadingdone', refreshMarks);
           };
           apply();
           if (document.readyState === 'loading') {
@@ -1679,19 +1800,31 @@ extension EPUBReaderViewController {
       return range;
     }
 
-    function jerreaderReaderNearestRect(rects, x, y) {
+    // A caret is an insertion position. The last glyph on a wrapped line
+    // and the first glyph on the next line share one such position.
+    function jerreaderReaderNearestGlyph(node, offset, x, y) {
+      const range = document.createRange();
       let nearest = null;
-      let bestDistance = Number.POSITIVE_INFINITY;
-      rects.forEach((rect) => {
-        const dx = Math.max(rect.left - x, 0, x - rect.right);
-        const dy = Math.max(rect.top - y, 0, y - rect.bottom);
-        const distance = dx * dx + dy * dy;
-        if (distance < bestDistance) {
-          bestDistance = distance;
-          nearest = rect;
+      let best = Infinity;
+      for (let start of [offset, offset - 1]) {
+        if (start < 0 || start >= node.length) continue;
+        const unit = node.data.charCodeAt(start);
+        if (start > 0 && unit >= 0xDC00 && unit <= 0xDFFF &&
+            node.data.codePointAt(start - 1) > 0xFFFF) start--;
+        range.setStart(node, start);
+        range.setEnd(node, start + (node.data.codePointAt(start) > 0xFFFF ? 2 : 1));
+        for (const rect of range.getClientRects()) {
+          if (rect.width <= 0.5 || rect.height <= 0.5) continue;
+          const dx = Math.max(rect.left - x, 0, x - rect.right);
+          const dy = Math.max(rect.top - y, 0, y - rect.bottom);
+          const distance = dx * dx + dy * dy;
+          if (distance < best) {
+            best = distance;
+            nearest = { rect, start };
+          }
         }
-      });
-      return bestDistance <= 784 ? nearest : null;
+      }
+      return best <= 784 ? nearest : null;
     }
 
     function jerreaderReaderAnnotationForNode(node) {
@@ -1901,16 +2034,11 @@ extension EPUBReaderViewController {
       });
       if (!foundCaret || !paragraph.trim() || paragraph.length > 50000) return null;
 
-      let probeNode = caretNode;
-      if (probeNode.nodeType !== Node.TEXT_NODE || !probeNode.data) return null;
-      let probeOffset = Math.min(caretOffset, probeNode.data.length);
-      if (probeOffset >= probeNode.data.length) probeOffset = Math.max(0, probeOffset - 1);
-      if (!probeNode.data.length) return null;
-      const probe = document.createRange();
-      probe.setStart(probeNode, probeOffset);
-      probe.setEnd(probeNode, Math.min(probeOffset + 1, probeNode.data.length));
-      const probeRect = jerreaderReaderNearestRect(Array.from(probe.getClientRects()), x, y);
-      if (!probeRect) return null;
+      if (caretNode.nodeType !== Node.TEXT_NODE || !caretNode.data) return null;
+      const glyph = jerreaderReaderNearestGlyph(caretNode, caretOffset, x, y);
+      if (!glyph) return null;
+      const probeRect = glyph.rect;
+      if (!rubyResolution) offset += glyph.start - caretOffset;
 
       const rubyBase = rubyBaseStart >= 0 && rubyBaseEnd > rubyBaseStart
         ? paragraph.slice(rubyBaseStart, rubyBaseEnd)

@@ -154,6 +154,134 @@ fun uvGridSane(g: GridMap): Boolean {
     return area >= 0.25 * (g.rect.w * g.rect.h).toDouble()
 }
 
+/** Check strips outside the UVDoc outline. The binding needs separate ink evidence. */
+internal fun retainingPaper(grid: GridMap, source: RGBImage, gutter: Int): GridMap {
+    val q = grid.quarters
+    val w = source.width.toDouble()
+    val h = source.height.toDouble()
+    val width = if (q % 2 == 0) w else h
+    val height = if (q % 2 == 0) h else w
+    if (height <= width || width < 240) return grid
+    val binding = if (gutter < 0) -1 else (gutter + q) % 4
+    fun paper(x: Double, y: Double): Boolean {
+        if (x < 0 || y < 0 || x >= width || y >= height) return false
+        val p = rotatePoint90(Pt(x, y), width, height, (4 - q) % 4)
+        val radius = max(1, (height / 540).toInt())
+        var r = 0.0
+        var g = 0.0
+        var b = 0.0
+        var g2 = 0.0
+        for (dy in -radius..radius) for (dx in -radius..radius) {
+            val i = p.x.toInt() + dx
+            val j = p.y.toInt() + dy
+            val green = source.g.at(i, j).toDouble()
+            r += source.r.at(i, j)
+            g += green
+            b += source.b.at(i, j)
+            g2 += green * green
+        }
+        val count = (2 * radius + 1) * (2 * radius + 1)
+        val mean = g / count
+        return mean > 123 && r - g < 37 * count && r - b >= -6 * count && g2 / count - mean * mean < 1225
+    }
+    fun upright(u: Double, v: Double) = rotatePoint90(grid.point(u, v), w, h, q)
+    // Look for several short ink runs straddling the binding-side crop.
+    fun bindingMargin(side: Int): Double {
+        val sign = if (side == 3) -1.0 else 1.0
+        var last = false
+        var runs = 0
+        var peak = 0
+        var across = 0f
+        for (i in 0 until 300) {
+            val t = 0.02 + i * 0.96 / 299
+            val p = upright(if (side == 3) 0.0 else 1.0, t)
+            fun sample(offset: Int): Float {
+                val r = rotatePoint90(Pt(p.x + offset * sign * width / 1000, p.y), width, height, (4 - q) % 4)
+                return source.g.at(r.x.toInt(), r.y.toInt())
+            }
+            var outer = 0f
+            var inner = 0f
+            var center = 255f
+            for (k in -8..0) inner = max(inner, sample(k))
+            for (k in -3..3) center = min(center, sample(k))
+            for (k in 9..24) outer = max(outer, sample(k))
+            // A brightening beyond the spine suggests the opposite page.
+            across += sample(12) + sample(20) - sample(-10) - sample(-6)
+            val ink = inner >= 65 && outer >= 58 && center < min(70f, 0.6f * min(inner, outer))
+            if (i % 50 == 0) runs = 0
+            if (ink && !last) { runs++; peak = max(peak, runs) }
+            last = ink
+        }
+        return if (peak >= 4 && across <= 2 * 300 * 3) 0.022 else 0.0
+    }
+    fun depth(side: Int): Double {
+        if (side == binding) return if (side % 2 == 1) bindingMargin(side) else 0.0
+        val vertical = side % 2 == 0
+        if (!vertical && binding != (side + 2) % 4) return 0.0
+        val edge = if (side == 0 || side == 3) 0.0 else 1.0
+        val sign = if (edge == 0.0) -1.0 else 1.0
+        val points = (1..19).map { k ->
+            val t = k / 20.0
+            if (vertical) upright(t, edge) else upright(edge, t)
+        }
+        fun votes(fraction: Double): Int {
+            val dx = if (vertical) 0.0 else width * fraction * sign
+            val dy = if (vertical) height * fraction * sign else 0.0
+            return points.count { paper(it.x + dx, it.y + dy) }
+        }
+        if (!vertical) {
+            if (votes(0.012) < 7 || votes(0.045) < 6 || votes(0.09) < 6) return 0.0
+            // Some inferred meshes stop well inside a speech balloon. If
+            // paper continues past the recovered edge, leave room for the
+            // outer strokes and the final enhancement trim. Keep the usual
+            // limit when the outer strip is dark or outside the source.
+            return if (votes(0.125) >= 5) 0.145 else 0.115
+        }
+        if (votes(0.012) < 6 || votes(0.025) < 5) return 0.0
+        return if (votes(0.045) >= 8) 0.065 else 0.029
+    }
+    val top = depth(0)
+    val right = depth(1)
+    val bottom = depth(2)
+    val left = depth(3)
+    if (top + bottom + left + right == 0.0) return grid
+    val cols = UVDoc.gridW
+    val rows = UVDoc.gridH
+    val cw = if (q % 2 == 0) grid.rect.w else grid.rect.h
+    val ch = if (q % 2 == 0) grid.rect.h else grid.rect.w
+    // Interpolate both edge offsets to avoid collapsing cells near the image boundary.
+    val across = Array(cols) { i ->
+        val u = i.toDouble() / (cols - 1)
+        min(top * height, max(0.0, upright(u, 0.0).y)) to
+            min(bottom * height, max(0.0, height - upright(u, 1.0).y))
+    }
+    val adjusted = grid.grid.copyOf()
+    for (y in 0 until rows) {
+        val v = y.toDouble() / (rows - 1)
+        val a = min(left * width, max(0.0, upright(0.0, v).x))
+        val b = min(right * width, max(0.0, width - upright(1.0, v).x))
+        for (x in 0 until cols) {
+            val u = x.toDouble() / (cols - 1)
+            val dx = u * b - (1 - u) * a
+            val dy = v * across[x].second - (1 - v) * across[x].first
+            adjusted[y * cols + x] += (2 * dx / (cw - 1)).toFloat()
+            adjusted[rows * cols + y * cols + x] += (2 * dy / (ch - 1)).toFloat()
+        }
+    }
+    fun node(i: Int) = Pt(adjusted[i].toDouble(), adjusted[i + rows * cols].toDouble())
+    for (y in 0 until rows - 1) for (x in 0 until cols - 1) {
+        val i = y * cols + x
+        val a = node(i)
+        val b = node(i + 1)
+        val c = node(i + cols + 1)
+        val d = node(i + cols)
+        if (cross(b - a, d - a) <= 0 || cross(c - b, a - b) <= 0 ||
+            cross(d - c, b - c) <= 0 || cross(a - d, c - d) <= 0) return grid
+    }
+    val proposed = GridMap(adjusted, grid.rect, q)
+    return if (uvGridSane(proposed)) proposed else grid
+}
+
 /** 本地映射（照片方位）：透视 + 弯边，弯得够明显再柱面展平。det 为 null 时整张图内收 2%。workScale = 原图宽 / 工作图宽。 */
 fun localPageMap(src: RGBImage, det: PageDetection?, workScale: Double, options: ScanOptions): Pair<PageMap, CylinderMap?> {
     var map: PageMap
@@ -194,7 +322,11 @@ fun estimatePageAspect(src: RGBImage, options: ScanOptions = ScanOptions()): Dou
     val (ww, wh) = fitLongSide(src.width, src.height, options.workLong)
     val work = src.map { areaResize(it, ww, wh) }
     val det = detectPage(work, options.detector) ?: return null
-    val (m, c) = localPageMap(src, det, src.width.toDouble() / ww.toDouble(), options)
+    return detectedPageAspect(src, det, src.width.toDouble() / ww.toDouble(), options)
+}
+
+internal fun detectedPageAspect(src: RGBImage, det: PageDetection, scale: Double, options: ScanOptions): Double {
+    val (m, c) = localPageMap(src, det, scale, options)
     val (w, h, _) = outputSize(m, c, options.maxOutputLong)
     return min(w, h).toDouble() / max(w, h).toDouble()
 }
@@ -258,6 +390,8 @@ suspend fun scanPhoto(
     val (fw, fh, sc) = outputSize(map, cylinder, options.maxOutputLong)
     val aspectEst = if (orient.quarters % 2 == 0) fw.toDouble() / fh.toDouble() else fh.toDouble() / fw.toDouble()
     // 深度展平：外扩裁块 → 转正 → UVDoc → 网格映射
+    var extendedPaper = false
+    var recoveredBinding = false
     var deepMap: GridMap? = null
     if (model != null && options.deepFlatten && det != null) {
         val rect = uvCropRect(det.quad.scaled(s), src.width, src.height, options.cropMargin)
@@ -271,7 +405,15 @@ suspend fun scanPhoto(
         val g = model.infer(uvModelInput(block))
         if (g != null && g.size == 2 * UVDoc.gridW * UVDoc.gridH) {
             val gm = GridMap(g, rect, orient.quarters)
-            if (uvGridSane(gm)) deepMap = gm
+            if (uvGridSane(gm)) {
+                deepMap = if (options.preservePrintedEdges && options.userQuad == null && !options.growCutOff) {
+                    retainingPaper(gm, src, det.gutterSide)
+                } else gm
+                extendedPaper = deepMap !== gm
+                val side = if (det.gutterSide < 0) -1 else (det.gutterSide + orient.quarters) % 4
+                val x = if (side == 3) 0 else UVDoc.gridW - 1
+                recoveredBinding = (side == 1 || side == 3) && deepMap.grid[x] != gm.grid[x]
+            }
         }
         lap("model")
     }
@@ -423,6 +565,8 @@ suspend fun scanPhoto(
                 }
             }
             val jr = junkStripEvidence(page, fillFrame, BooleanArray(4) { !cutPage[it] }, options.junk)
+            // Do not erase a panel border with recovered type alongside it.
+            if (recoveredBinding && gs >= 0) jr.lines[gs] = null
             if (jr.lines.any { it != null }) {
                 val filled = applyJunkFill(page, jr.lines, paperColor(page))
                 for (y in 0 until th) for (x in 0 until tw) {
@@ -445,7 +589,9 @@ suspend fun scanPhoto(
         }
         // 背景、邻页残条（主块以外、不是手指）：贴边、在画格线以外的块填纸色，不出提示
         if (np != null) {
-            fillFingers(page, np, tw, th, crop0, fillFrame, 0.0, options.noFrameFill, options.npMaxInk, log)
+            // A page number can occupy much less than 3% of a recovered margin.
+            val inkLimit = if (extendedPaper) min(options.npMaxInk, 0.001) else options.npMaxInk
+            fillFingers(page, np, tw, th, crop0, fillFrame, 0.0, options.noFrameFill, inkLimit, log)
         }
         if (skin != null) {
             val f = fillFingers(page, skin, tw, th, crop0, fillFrame, options.fingerInpaintMax, options.noFrameFill, null, log)

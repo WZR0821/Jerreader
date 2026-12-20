@@ -13,6 +13,7 @@ private final class ReaderScrollViewObservations {
     let paging: NSKeyValueObservation
     var pageAlignmentTask: Task<Void, Never>?
     var wasUserPaging = false
+    var passageTarget: (id: UUID, x: CGFloat, size: CGSize, viewport: CGSize)?
     var tapAnchor: (x: CGFloat, size: CGSize, viewport: CGSize, until: TimeInterval)?
 
     init(offset: NSKeyValueObservation, size: NSKeyValueObservation, paging: NSKeyValueObservation) {
@@ -88,7 +89,7 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
         NSMapTable<WKWebView, NSString>.weakToStrongObjects()
     private let verticalOffsetObservations =
         NSMapTable<UIScrollView, ReaderScrollViewObservations>.weakToStrongObjects()
-    private static let annotationDecorationGroup = "jerreader-reading-annotations"
+    static let annotationDecorationGroup = "jerreader-reading-annotations"
 #if DEBUG
     private var selectionUITestTargetView: UIView?
     private var selectionUITestDiagnosticView: UIView?
@@ -149,7 +150,8 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
             textOrientation: textOrientation,
             publicationLayout: publicationLayout,
             readingMode: readingMode,
-            customBackgroundHex: customBackgroundHex
+            customBackgroundHex: customBackgroundHex,
+            isFixedLayout: isFixedLayout
         )
         submittedPreferences = preferences
         appliedTextOrientation = textOrientation
@@ -226,6 +228,149 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
         fatalError("init(coder:) has not been implemented")
     }
 
+    // Keep the original resting page for the return trip. For the other
+    // orientation, anchor a Range in an isolated JS world. The same glyph
+    // moves with WebKit's layout without changing the selection or the book.
+    private struct ReflowPage {
+        let resource: AnyURL
+        let viewport: CGSize
+        let contentWidth: CGFloat
+        let x: CGFloat
+        let id = UUID()
+    }
+    private var reflowPage: ReflowPage?
+    private var rotationOrigin: CGSize?
+    private var rotationPending: Bool { rotationOrigin != nil }
+
+    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        if isViewLoaded, abs(size.width - view.bounds.width) > 1 { passage = nil }
+        if isViewLoaded, usesVerticalPageSnapping,
+           abs(size.width - view.bounds.width) > 1,
+           let href = navigator.currentLocation?.href,
+           let web = visibleContentWebViews().first {
+            let scroll = web.scrollView
+            if !scroll.isDragging, !scroll.isDecelerating, scroll.bounds.width > 1,
+               scroll.contentSize.width >= scroll.bounds.width {
+                capturePage(in: web, href: href)
+                adjustingTypography = false
+                rotationOrigin = scroll.bounds.size
+                coordinator.animate(alongsideTransition: nil) { [weak self, weak web] _ in
+                    guard let self, let web, self.rotationPending else { return }
+                    self.scheduleVerticalPageAlignment(in: web.scrollView)
+                }
+            }
+        }
+        super.viewWillTransition(to: size, with: coordinator)
+    }
+
+    private var adjustingTypography = false
+
+    private func capturePage(in web: WKWebView, href: AnyURL) {
+        guard reflowPage?.resource != href else { return }
+        let scroll = web.scrollView
+        let saved = ReflowPage(
+            resource: href, viewport: scroll.bounds.size,
+            contentWidth: scroll.contentSize.width, x: scroll.contentOffset.x
+        )
+        reflowPage = saved
+        let capture = #"""
+        (() => {
+          window.jerreaderReflow = null;
+          if (Math.abs(innerWidth - \#(saved.viewport.width)) > 1) return;
+          const rtl = getComputedStyle(document.body).writingMode === 'vertical-rl';
+          for (let d = 4; d < innerWidth; d += 10) {
+            for (const y of [4, innerHeight * .25, innerHeight * .5, innerHeight * .8]) {
+              const r = document.caretRangeFromPoint(rtl ? innerWidth - d : d, y);
+              if (!r || r.startContainer.nodeType !== Node.TEXT_NODE) continue;
+              const n = r.startContainer;
+              if (!n.data.trim() || n.parentElement.closest('rt,rp')) continue;
+              const i = Math.min(r.startOffset, n.length - 1);
+              r.setStart(n, i);
+              r.setEnd(n, i + 1);
+              const rect = r.getBoundingClientRect();
+              const x = rect.left + rect.width / 2;
+              if (x < 0 || x >= innerWidth || !rect.height ||
+                  rect.bottom <= 0 || rect.top >= innerHeight) continue;
+              window.jerreaderReflow = {id: '\#(saved.id.uuidString)', range: r};
+              return;
+            }
+          }
+        })()
+        """#
+        web.evaluateJavaScript(capture, in: nil, in: .defaultClient) { _ in }
+    }
+
+    /// Keep a single source glyph across a sequence of slider changes.
+    /// Re-anchoring on each newly visible page would drift backwards.
+    private func prepareTypographyChange() {
+        guard usesVerticalPageSnapping, let href = navigator.currentLocation?.href,
+              let web = visibleContentWebViews().first, !web.scrollView.isDragging,
+              !web.scrollView.isDecelerating, web.scrollView.bounds.width > 1,
+              web.scrollView.contentSize.width >= web.scrollView.bounds.width else { return }
+        capturePage(in: web, href: href)
+        adjustingTypography = true
+        rotationOrigin = nil
+    }
+
+    private func forgetReflowPage() {
+        adjustingTypography = false
+        reflowPage = nil
+        rotationOrigin = nil
+    }
+
+    private func alignReflowedPage(in scroll: UIScrollView) async -> Bool {
+        guard rotationPending || adjustingTypography, let saved = reflowPage,
+              saved.resource == navigator.currentLocation?.href,
+              let web = visibleContentWebViews().first, web.scrollView === scroll else { return false }
+        // UIKit can report new bounds before WebKit publishes its new
+        // content size. Do not align against a mixture of both geometries.
+        if let origin = rotationOrigin, abs(origin.width - scroll.bounds.width) <= 1 { return true }
+        let width = scroll.bounds.width
+        let content = scroll.contentSize.width
+        let rtl = navigator.settings.readingProgression == .rtl
+        let target: CGFloat
+        if !adjustingTypography, saved.viewport == scroll.bounds.size, abs(saved.contentWidth - content) < 0.5 {
+            target = saved.x
+            forgetReflowPage()
+        } else {
+            guard content >= width else { return false }
+            if !adjustingTypography, abs(saved.viewport.width - width) <= 1 { return true }
+            if !adjustingTypography, abs(saved.contentWidth - content) <= 0.5 { return true }
+            let query = #"""
+            (() => {
+              const a = window.jerreaderReflow;
+              if (!a || a.id !== '\#(saved.id.uuidString)' || !a.range.startContainer.isConnected) return null;
+              const rect = a.range.getBoundingClientRect();
+              if (!rect.width || !rect.height) return null;
+              const x = rect.left + rect.width / 2 + scrollX;
+              return \#(rtl ? "innerWidth - x" : "x");
+            })()
+            """#
+            let value: CGFloat? = await withCheckedContinuation { continuation in
+                web.evaluateJavaScript(query, in: nil, in: .defaultClient) { result in
+                    guard case let .success(raw) = result, let number = raw as? NSNumber else {
+                        continuation.resume(returning: nil)
+                        return
+                    }
+                    continuation.resume(returning: CGFloat(truncating: number))
+                }
+            }
+            guard !Task.isCancelled, rotationPending || adjustingTypography, saved.id == reflowPage?.id,
+                  saved.resource == navigator.currentLocation?.href, !scroll.isTracking,
+                  scroll.bounds.width == width, scroll.contentSize.width == content else { return true }
+            target = ReaderTapInteractionPolicy.rotatedOffset(
+                glyph: value, from: saved.x,
+                oldWidth: saved.viewport.width, oldContent: saved.contentWidth,
+                width: width, content: content, rtl: rtl
+            )
+            rotationOrigin = nil
+        }
+        if abs(target - scroll.contentOffset.x) > 0.5 {
+            scroll.setContentOffset(CGPoint(x: target, y: scroll.contentOffset.y), animated: false)
+        }
+        return true
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         configureViewport()
@@ -289,10 +434,17 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
             textOrientation: textOrientation,
             publicationLayout: publicationLayout,
             readingMode: readingMode,
-            customBackgroundHex: customBackgroundHex
+            customBackgroundHex: customBackgroundHex,
+            isFixedLayout: isFixedLayout
         )
-        if isViewLoaded { clearVerticalTapAnchors() }
         let orientationChanged = appliedTextOrientation != textOrientation
+        let carry = orientationChanged && readingMode == .paginated ? passage : nil
+        if isViewLoaded {
+            let keepGlyph = !orientationChanged && usesVerticalPageSnapping && readingMode == .paginated
+            if keepGlyph { prepareTypographyChange() }
+            clearVerticalTapAnchors(keepingGlyph: keepGlyph)
+        }
+        if let carry { passage = Passage(locator: carry.locator) }
         submittedPreferences = preferences
         appliedTextOrientation = textOrientation
         appliedReadingMode = readingMode
@@ -365,7 +517,11 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
         orientationReplayTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(420))
             guard !Task.isCancelled, let self else { return }
+            let destination = self.passage
             await convergeSubmittedWritingModeIfNeeded()
+            if let destination, !Task.isCancelled {
+                await self.alignPassage(destination)
+            }
         }
     }
 
@@ -521,6 +677,8 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
     /// to Readium, which is what moves between chapters.
     @discardableResult
     private func stepVerticalPage(forward: Bool) -> Bool {
+        passage = nil
+        forgetReflowPage()
         guard usesVerticalPageSnapping,
               let scrollView = visibleContentWebViews().first?.scrollView
         else { return false }
@@ -565,7 +723,10 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
         // Reserve the adapter's wider edge even when this tap is outside our smaller zone.
         guard isPageTurnTap(point), ReaderEdgeMode.read() == .full,
               ProcessInfo.processInfo.systemUptime - annotationTapTime > 0.25 else { return true }
-        guard usesVerticalPageSnapping, isPageTurnTap(point) else { return false }
+        guard usesVerticalPageSnapping, isPageTurnTap(point) else {
+            passage = nil
+            return false
+        }
         guard pendingSelectionRequestID == nil,
               !selectionGestureGate.shouldSuppressTap(at: ProcessInfo.processInfo.systemUptime)
         else { return true }
@@ -579,9 +740,12 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
         return true
     }
 
-    private func clearVerticalTapAnchors() {
+    private func clearVerticalTapAnchors(keepingGlyph: Bool = false) {
+        passage = nil
+        if !keepingGlyph { forgetReflowPage() }
         for web in navigator.view.descendantWebViews {
             verticalOffsetObservations.object(forKey: web.scrollView)?.tapAnchor = nil
+            verticalOffsetObservations.object(forKey: web.scrollView)?.passageTarget = nil
         }
     }
 
@@ -590,9 +754,75 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
         Task { await navigator.go(to: link, options: .animated) }
     }
 
+    private struct Passage {
+        let id = UUID()
+        let locator: Locator
+    }
+
+    private var passage: Passage?
+
     func navigate(to locator: Locator) {
         clearVerticalTapAnchors()
-        Task { await navigator.go(to: locator, options: .animated) }
+        guard !isFixedLayout, appliedReadingMode == .paginated, publicationLayout.verticalText,
+              let text = locator.text.highlight, !text.isEmpty else {
+            Task { await navigator.go(to: locator, options: .animated) }
+            return
+        }
+        let destination = Passage(locator: locator)
+        passage = destination
+        // Hand the resource jump to Readium. Its text jump in vertical
+        // scroll mode would move only Y and leave us at the chapter edge.
+        var target = locator
+        if usesVerticalPageSnapping { target.text = .init() }
+        Task { @MainActor [weak self] in
+            guard let self, self.passage?.id == destination.id else { return }
+            let arrived = await self.navigator.go(to: target, options: .none)
+            guard self.passage?.id == destination.id else { return }
+            guard arrived else { self.passage = nil; return }
+            await self.alignPassage(destination)
+        }
+    }
+
+    private func alignPassage(_ destination: Passage) async {
+        let locator = destination.locator
+        guard let quote = locator.text.highlight, !quote.isEmpty,
+              appliedReadingMode == .paginated, passage?.id == destination.id,
+              let web = visibleContentWebViews().first else { return }
+        let scroll = web.scrollView
+        let width = scroll.bounds.width
+        let vertical = usesVerticalPageSnapping
+        let rtl = navigator.settings.readingProgression == .rtl
+        guard width > 1, !scroll.isTracking, !scroll.isDecelerating else { return }
+        let arguments: [String: Any] = [
+            "quote": quote, "prefix": locator.text.before ?? "", "suffix": locator.text.after ?? "",
+            "fraction": locator.locations.progression ?? 0, "expectedVertical": vertical, "rtl": rtl
+        ]
+        let distance: CGFloat? = await withCheckedContinuation { continuation in
+            web.callAsyncJavaScript(Self.passageOffsetScript, arguments: arguments,
+                                    in: nil, in: .defaultClient) { result in
+                guard case let .success(raw) = result, let number = raw as? NSNumber else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                continuation.resume(returning: CGFloat(truncating: number))
+            }
+        }
+        guard let distance, distance.isFinite, distance >= 0, !Task.isCancelled,
+              passage?.id == destination.id, vertical == usesVerticalPageSnapping,
+              visibleContentWebViews().first === web, width == scroll.bounds.width,
+              !scroll.isTracking, !scroll.isDecelerating else { return }
+        let maximum = max(0, scroll.contentSize.width - width)
+        let page = min(maximum, floor(distance / width) * width)
+        let target = rtl ? maximum - page : page
+        // Readium can finish restoring its old progression after the
+        // new document has already laid out the requested quote. Keep the
+        // target local to this exact view, request and geometry.
+        verticalOffsetObservations.object(forKey: scroll)?.passageTarget = (
+            id: destination.id, x: target, size: scroll.contentSize, viewport: scroll.bounds.size
+        )
+        if abs(scroll.contentOffset.x - target) > 0.5 {
+            scroll.setContentOffset(CGPoint(x: target, y: scroll.contentOffset.y), animated: false)
+        }
     }
 
     func search(_ query: String) async throws -> [Locator] {
@@ -640,7 +870,20 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
         return nil
     }
 
+    private func extendVerticalSelectionAnchor() {
+        guard usesVerticalPageSnapping else { return }
+        for web in visibleContentWebViews() {
+            let scroll = web.scrollView
+            guard !scroll.isDragging, !scroll.isDecelerating,
+                  let state = verticalOffsetObservations.object(forKey: scroll) else { continue }
+            state.tapAnchor?.until = ProcessInfo.processInfo.systemUptime + 1.2
+        }
+    }
+
     func clearSelection() {
+        if navigator.currentSelection != nil || !selectionBridge.displayedRects.isEmpty {
+            extendVerticalSelectionAnchor()
+        }
         selectionLocationValidationTask?.cancel()
         selectionLocationValidationTask = nil
         selectionLocationValidationID = nil
@@ -861,6 +1104,9 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
     /// public hook that applies a new 上下边距 to the page already on screen
     /// without reloading it.
     func refreshContentInsets() {
+        guard isViewLoaded else { return }
+        prepareTypographyChange()
+        clearVerticalTapAnchors(keepingGlyph: true)
         guard !isFixedLayout else { return }
         for webView in navigator.view.descendantWebViews {
             webView.superview?.safeAreaInsetsDidChange()
@@ -873,6 +1119,7 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
     }
 
     func navigator(_ navigator: VisualNavigator, didTapAt point: CGPoint) {
+        guard !ReaderTapArbitration.isSystemEdge(x: point.x, width: navigator.view.bounds.width) else { return }
         // A long press can be followed by a synthetic tap callback when the
         // finger is released. Never let that trailing callback enter the quick
         // sentence path and erase the base-kanji highlight we just created.
@@ -1003,7 +1250,9 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
             Self.writingModePolicyScript(
                 forcesHorizontal: appliedTextOrientation == .horizontal
             ),
-            Self.verticalPaginationPolicyScript(enabled: usesVerticalPageSnapping)
+            Self.verticalPaginationPolicyScript(
+                enabled: usesVerticalPageSnapping, verticalInset: verticalPageInset
+            )
         ] {
             userContentController.addUserScript(
                 WKUserScript(
@@ -1065,10 +1314,17 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
         }
     }
 
+    private var verticalPageInset: Int {
+        Int(ReaderInterfaceDefaults.pageEdgeInset(verticalMargins: ReaderInterfaceDefaults.verticalMargins()))
+    }
+
     private func enforceVerticalPaginationPolicy() {
         let enabled = usesVerticalPageSnapping
-        let mode = enabled ? "page" : "scroll"
-        let script = Self.verticalPaginationPolicyScript(enabled: enabled, authoritative: true)
+        let inset = enabled ? verticalPageInset : 0
+        let mode = enabled ? "page-\(inset)" : "scroll"
+        let script = Self.verticalPaginationPolicyScript(
+            enabled: enabled, authoritative: true, verticalInset: inset
+        )
         for webView in navigator.view.descendantWebViews {
             guard verticalPaginationPolicyModes.object(forKey: webView) as String? != mode
             else { continue }
@@ -1315,7 +1571,10 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
     ) {
         switch gesture.state {
         case .began:
-            clearVerticalTapAnchors()
+            // WebKit reveals the selection by snapping from the left. Keep
+            // the touch-down page just as for a short tap. Real pans,
+            // navigation and layout changes still release the anchor.
+            extendVerticalSelectionAnchor()
             nativeSelectionFallbackTask?.cancel()
             nativeSelectionFallbackTask = nil
             nativeSelectionFallbackPoint = gesture.location(in: navigator.view)
@@ -1446,7 +1705,6 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
            let (web, _) = webView(at: touch.location(in: navigator.view)) {
             let scroll = web.scrollView
             if let state = verticalOffsetObservations.object(forKey: scroll) {
-                state.tapAnchor = nil
                 if !scroll.isDragging && !scroll.isDecelerating && navigator.currentSelection == nil {
                     state.pageAlignmentTask?.cancel()
                     state.wasUserPaging = false
@@ -3174,6 +3432,22 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
     private func scheduleVerticalPageAlignment(in scrollView: UIScrollView) {
         guard let observation = verticalOffsetObservations.object(forKey: scrollView) else { return }
         observation.pageAlignmentTask?.cancel()
+        if scrollView.isDragging || scrollView.panGestureRecognizer.state == .began {
+            passage = nil
+        }
+        if let anchor = observation.passageTarget {
+            if anchor.id == passage?.id, anchor.size == scrollView.contentSize,
+               anchor.viewport == scrollView.bounds.size, !scrollView.isTracking,
+               !scrollView.isDecelerating, navigator.currentSelection == nil {
+                if abs(scrollView.contentOffset.x - anchor.x) > 0.5 {
+                    scrollView.setContentOffset(
+                        CGPoint(x: anchor.x, y: scrollView.contentOffset.y), animated: false
+                    )
+                }
+                return
+            }
+            observation.passageTarget = nil
+        }
         guard usesVerticalPageSnapping else {
             observation.tapAnchor = nil
             observation.wasUserPaging = false
@@ -3183,10 +3457,14 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
             scrollView.panGestureRecognizer.state == .changed {
             observation.tapAnchor = nil
             observation.wasUserPaging = true
+            forgetReflowPage()
         }
         if let anchor = observation.tapAnchor {
             let delta = abs(scrollView.contentOffset.x - anchor.x)
-            if ProcessInfo.processInfo.systemUptime <= anchor.until, anchor.size == scrollView.contentSize,
+            let selecting = nativeSelectionFallbackPoint != nil || navigator.currentSelection != nil
+                || !selectionBridge.displayedRects.isEmpty
+            if (ProcessInfo.processInfo.systemUptime <= anchor.until || selecting),
+               anchor.size == scrollView.contentSize,
                anchor.viewport == scrollView.bounds.size,
                ReaderTapInteractionPolicy.preservesVerticalTap(
                    from: anchor.x, to: scrollView.contentOffset.x, width: anchor.viewport.width,
@@ -3202,8 +3480,12 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
             observation.tapAnchor = nil
         }
         observation.pageAlignmentTask = Task { @MainActor [weak self, weak scrollView] in
-            do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
-            guard let self, let scrollView,
+            // A rotation has an explicit anchor. Correct it as soon as
+            // WebKit publishes the new extent, before normal settling.
+            if self?.rotationPending != true {
+                do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
+            }
+            guard !Task.isCancelled, let self, let scrollView,
                   self.usesVerticalPageSnapping,
                   !scrollView.isTracking, !scrollView.isDragging, !scrollView.isDecelerating,
                   self.pendingSelectionRequestID == nil,
@@ -3213,6 +3495,7 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
             let width = scrollView.bounds.width
             guard width > 1 else { return }
             let maximum = max(scrollView.contentSize.width - width, 0)
+            if await self.alignReflowedPage(in: scrollView) { return }
             // The final fragment can be shorter than the regular page stride.
             // Both resource edges are already valid resting positions.
             guard scrollView.contentOffset.x > 0.5,
@@ -3228,7 +3511,8 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
             // UIKit's own swipe/deceleration remains responsible during touch.
             let observation = self.verticalOffsetObservations.object(forKey: scrollView)
             let index = observation?.wasUserPaging == true
-                ? round(distance / width) : floor(distance / width + 0.001)
+                ? round(distance / width)
+                : ReaderTapInteractionPolicy.restoredPageIndex(distance: distance, width: width)
             observation?.wasUserPaging = false
             let offset = rtl ? maximum - index * width : index * width
             let target = min(max(offset, 0), maximum)
@@ -3287,7 +3571,8 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
         textOrientation: ReaderTextOrientationChoice,
         publicationLayout: ReaderPublicationLayout = .horizontalLTR,
         readingMode: ReaderReadingMode = .paginated,
-        customBackgroundHex: String = ""
+        customBackgroundHex: String = "",
+        isFixedLayout: Bool = false
     ) -> EPUBPreferences {
         let customBackground = ReaderCustomBackground.normalizedHex(
             customBackgroundHex
@@ -3317,7 +3602,9 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
             publisherStyles: false,
             readingProgression: resolvedProgression,
             scroll: readingMode.scrollEnabled,
-            spread: .auto,
+            // A vertical text page has one viewport in both orientations.
+            // Automatic spreads make Readium tear down the loaded chapter on rotation.
+            spread: resolvedVerticalText && !isFixedLayout ? .never : .auto,
             textColor: customBackground == nil
                 ? theme.readiumTextColor
                 : ReadiumNavigator.Color(

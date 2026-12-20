@@ -24,7 +24,7 @@ struct PhotoScanRequest: Identifiable {
 @MainActor
 enum PhotoScanLimits {
     /// 最多 100 张 a batch (设计第 6 节).
-    static let maximumPhotos = 100
+    nonisolated static let maximumPhotos = 100
     static var cameraAvailable: Bool { UIImagePickerController.isSourceTypeAvailable(.camera) }
 }
 

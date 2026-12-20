@@ -1,5 +1,6 @@
 package com.jerreader.shared.parity
 
+import com.jerreader.shared.manga.MangaEraseColor
 import com.jerreader.shared.manga.MangaEraseSpan
 import com.jerreader.shared.manga.MangaPageEraser
 import com.jerreader.shared.manga.MangaPageTypesetter
@@ -49,6 +50,16 @@ class MangaPageRenderParityTest {
     fun mangaPageRenderMatchesFixtures() {
         val checks = Checks("manga-page-render")
         val erase = fixture("manga_erase.json")
+        val samples = erase.getJSONArray("translationInk").objects()
+        checks.expect(samples.isNotEmpty()) { "missing translation ink cases" }
+        for (sample in samples) {
+            fun color(key: String): MangaEraseColor {
+                val v = sample.getJSONArray(key).ints()
+                return MangaEraseColor(v[0], v[1], v[2])
+            }
+            val actual = color("ink").forTranslation(color("background"))
+            checks.expect(actual == color("expected")) { "translation ink $sample: $actual" }
+        }
         checks.expect(erase.optInt("pushPullPixelLimit", -1) == MangaPageEraser.PUSH_PULL_PIXEL_LIMIT) {
             "push–pull pixel limit ${MangaPageEraser.PUSH_PULL_PIXEL_LIMIT}, expected ${erase.opt("pushPullPixelLimit")}"
         }

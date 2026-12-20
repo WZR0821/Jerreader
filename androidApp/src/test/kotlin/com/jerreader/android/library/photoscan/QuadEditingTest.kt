@@ -67,6 +67,19 @@ class QuadEditingTest {
     }
 
     @Test
+    fun tiltedEdgeSpanningPhotoCanSlideWithoutChangingItsLength() {
+        val top = QuadEditing.full(bounds).toMutableList().apply { this[1] = Offset(bounds.width, 24f) }
+        val moved = QuadEditing.dragEdge(top, 0, Offset(0f, 12f), bounds)
+        assertTrue(moved[0].y > 11f && moved[0].x == 0f && moved[1].x == bounds.width)
+        assertOffset(top[1] - top[0], moved[1] - moved[0])
+        assertEquals(top.drop(2), moved.drop(2))
+        val side = QuadEditing.full(bounds).toMutableList().apply { this[0] = Offset(40f, 0f) }
+        val shifted = QuadEditing.dragEdge(side, 3, Offset(12f, 0f), bounds)
+        assertTrue(shifted[3].x > 11f && shifted[0].y == 0f && shifted[3].y == bounds.height)
+        assertOffset(side[0] - side[3], shifted[0] - shifted[3])
+    }
+
+    @Test
     fun anEdgeStopsWhereAnEndReachesTheBorder() {
         val moved = QuadEditing.dragEdge(frame, 3, Offset(-500f, 0f), bounds)
         assertTrue(moved[3].x >= -0.01f && moved[0].x >= -0.01f)

@@ -107,7 +107,8 @@ class ManualFixtureTest {
         val ps = sc.getJSONArray("photoSize").ints()
         assertEquals(listOf(img.width, img.height), ps.toList(), "$name photoSize")
         val opts = ScanOptions().apply { workLong = sc.getInt("workLong") }
-        val g = findPageQuad(img, opts)
+        val g = findPageQuad(img, opts, aspectOptions = opts)
+        assertEquals(estimatePageAspect(img, opts), g.aspectEstimate, "$name reused page aspect")
         val e = sc.getJSONObject("findPageQuad")
         val err = maxPtDist(g.quad.corners, e.getJSONArray("quad").pts())
         println("scene $name findPageQuad 四角最大差 %.4f px（容差 1.5），置信度 %.4f / %.4f，reasons=%s".format(err, g.confidence, e.getDouble("confidence"), g.reasons))

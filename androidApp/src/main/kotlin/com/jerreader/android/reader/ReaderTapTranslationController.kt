@@ -78,7 +78,8 @@ class ReaderTapTranslationController(
     private val longPressPoint: () -> PointF? = { null },
     private val timeSource: () -> Long = System::currentTimeMillis,
     /** Where the reader is, for 读过的句子 (2.10.0): the book and its position; null in tests without a reader. */
-    private val readingOrigin: (() -> ReadingOrigin?)? = null
+    private val readingOrigin: (() -> ReadingOrigin?)? = null,
+    private val onTranslationStarted: () -> Unit = {}
 ) {
     private var navigator: EpubNavigatorFragment? = null
     private var translationJob: Job? = null
@@ -437,6 +438,7 @@ class ReaderTapTranslationController(
 
     /** Invalidates only transient translation UI for a new tap. */
     private fun invalidateForNewTap() {
+        onTranslationStarted()
         val hadVisibleState = currentState != null || lastRequest != null
         translationJob?.cancel()
         translationJob = null
@@ -448,9 +450,14 @@ class ReaderTapTranslationController(
         if (hadVisibleState) onSelectionInvalidated?.invoke()
     }
 
-    /** Hides a translation while preserving the native selection for 查词. */
+    /** A new word tap owns the DOM range. Stop following the previous
+     * selection before the lookup script moves it, even during a retry. */
     fun forgetVisibleTranslation() {
+        stopFollowing()
+        requestToken++
         translationJob?.cancel()
+        translationJob = null
+        if (currentState != null || lastRequest != null) onSelectionInvalidated?.invoke()
         currentIdentity = null
         currentState = null
         lastRequest = null
@@ -708,18 +715,7 @@ class ReaderTapTranslationController(
                 const hitNode = caret.startContainer;
                 if (!hitNode || hitNode.nodeType !== Node.TEXT_NODE || !hitNode.data || !hitNode.data.length) return null;
                 if (!annotation) {
-                  const hitOffset = Math.max(0, Math.min(caret.startOffset, hitNode.data.length - 1));
-                  const hitProbe = document.createRange();
-                  hitProbe.setStart(hitNode, hitOffset);
-                  hitProbe.setEnd(hitNode, Math.min(hitOffset + 1, hitNode.data.length));
-                  let hitDistance = Number.POSITIVE_INFINITY;
-                  for (const rect of hitProbe.getClientRects()) {
-                    if (rect.width <= 0.5 && rect.height <= 0.5) continue;
-                    const dx = Math.max(rect.left - x, 0, x - rect.right);
-                    const dy = Math.max(rect.top - y, 0, y - rect.bottom);
-                    hitDistance = Math.min(hitDistance, dx * dx + dy * dy);
-                  }
-                  if (!(hitDistance <= 784)) return null;
+                  $RESOLVE_TAPPED_GLYPH
                 }
                 const resolvedElement = caret.startContainer.parentElement;
                 if (!resolvedElement || resolvedElement.closest(
@@ -862,18 +858,7 @@ class ReaderTapTranslationController(
                 const hitNode = caret.startContainer;
                 if (!hitNode || hitNode.nodeType !== Node.TEXT_NODE || !hitNode.data || !hitNode.data.length) return null;
                 if (!annotation) {
-                  const hitOffset = Math.max(0, Math.min(caret.startOffset, hitNode.data.length - 1));
-                  const hitProbe = document.createRange();
-                  hitProbe.setStart(hitNode, hitOffset);
-                  hitProbe.setEnd(hitNode, Math.min(hitOffset + 1, hitNode.data.length));
-                  let hitDistance = Number.POSITIVE_INFINITY;
-                  for (const rect of hitProbe.getClientRects()) {
-                    if (rect.width <= 0.5 && rect.height <= 0.5) continue;
-                    const dx = Math.max(rect.left - x, 0, x - rect.right);
-                    const dy = Math.max(rect.top - y, 0, y - rect.bottom);
-                    hitDistance = Math.min(hitDistance, dx * dx + dy * dy);
-                  }
-                  if (!(hitDistance <= 784)) return null;
+                  $RESOLVE_TAPPED_GLYPH
                 }
                 const resolvedElement = caret.startContainer.parentElement;
                 if (!resolvedElement || resolvedElement.closest(
@@ -1546,6 +1531,31 @@ class ReaderTapTranslationController(
     }
 
     private companion object {
+        // Use the same glyph for paragraph lookup and painting. A caret
+        // after a line's final glyph also points at the next line's start.
+        const val RESOLVE_TAPPED_GLYPH = """
+            const probe = document.createRange();
+            let best = Infinity;
+            for (let start of [caret.startOffset, caret.startOffset - 1]) {
+              if (start < 0 || start >= hitNode.length) continue;
+              const unit = hitNode.data.charCodeAt(start);
+              if (start > 0 && unit >= 0xDC00 && unit <= 0xDFFF &&
+                  hitNode.data.codePointAt(start - 1) > 0xFFFF) start--;
+              probe.setStart(hitNode, start);
+              probe.setEnd(hitNode, start + (hitNode.data.codePointAt(start) > 0xFFFF ? 2 : 1));
+              for (const rect of probe.getClientRects()) {
+                if (rect.width <= 0.5 || rect.height <= 0.5) continue;
+                const dx = Math.max(rect.left - x, 0, x - rect.right);
+                const dy = Math.max(rect.top - y, 0, y - rect.bottom);
+                const distance = dx * dx + dy * dy;
+                if (distance < best) {
+                  best = distance;
+                  caret = probe.cloneRange();
+                }
+              }
+            }
+            if (!(best <= 784)) return null;
+        """
         const val TRANSLATE_MENU_ITEM_ID = 0x4A455254
         const val LOOKUP_MENU_ITEM_ID = 0x4A455257
         const val ANNOTATE_MENU_ITEM_ID = 0x4A455241

@@ -4,12 +4,59 @@ import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** 2.10.0 R5：PhotoScanBatch.kt 的纯逻辑（排序、方向回填、提示文字、坐标换算、云端框核对、跨页切开后的初始框）。 */
 class PhotoScanBatchTest {
+    @Test fun printedEdgesRespectOrientationBindingAndMeshIntegrity() {
+        val cols = UVDoc.gridW
+        val rows = UVDoc.gridH
+        val mesh = FloatArray(2 * cols * rows)
+        for (i in 0 until cols * rows) {
+            mesh[i] = (i % cols).toFloat() / (cols - 1) * 1.4f - 0.7f
+            mesh[i + cols * rows] = (i / cols).toFloat() / (rows - 1) * 1.4f - 0.7f
+        }
+        for (q in 0..3) {
+            val (w, h) = if (q % 2 == 0) 400 to 600 else 600 to 400
+            val rect = IntRect(0, 0, w, h)
+            val grid = GridMap(mesh.copyOf(), rect, q)
+            fun image(tone: Float): RGBImage {
+                val p = Plane(w, h, FloatArray(w * h) { tone })
+                return RGBImage(p, p, p)
+            }
+            val gutter = (5 - q) % 4
+            val paper = image(220f)
+            val recovered = retainingPaper(grid, paper, gutter)
+            // The outer crop is allowed to continue only over paper.
+            // A strip of dark background just beyond the old margin must
+            // keep the previous extent, not widen into the table.
+            assertTrue(recovered.grid[0] < -0.97f)
+            if (q == 0) {
+                val shortMargin = image(220f)
+                for (y in 0 until h) for (x in 0 until 13) shortMargin.g[x, y] = 25f
+                val limited = retainingPaper(grid, shortMargin, gutter)
+                assertTrue(limited.grid[0] in -0.94f..-0.92f)
+            }
+            assertEquals(mesh[cols - 1], recovered.grid[cols - 1])
+            assertTrue(recovered.grid[cols * rows] < -0.80f && recovered.grid.last() > 0.80f)
+            assertEquals(mesh[0], retainingPaper(grid, paper, -1).grid[0])
+            assertTrue(retainingPaper(grid, image(50f), gutter).grid.contentEquals(mesh))
+            val folded = mesh.copyOf().apply { this[cols + 1] = 0.2f }
+            val bad = GridMap(folded, rect, q)
+            assertTrue(retainingPaper(bad, paper, gutter).grid.contentEquals(folded))
+            assertTrue(grid.grid.contentEquals(mesh))
+            if (q == 0) {
+                val strokes = image(220f)
+                for (y in 105 until 180 step 8) for (dy in 0..3) for (x in 338..340) strokes.g[x, y + dy] = 10f
+                val safe = retainingPaper(grid, strokes, gutter)
+                assertTrue(safe.grid[cols - 1] in 0.73f..0.75f)
+            }
+        }
+    }
+
     private fun guess(suggest: Boolean = false, reasons: List<String> = emptyList()) = PageQuadGuess(
         Quad(Pt(10.0, 10.0), Pt(90.0, 10.0), Pt(90.0, 190.0), Pt(10.0, 190.0)), 1.0, suggest, reasons, 0.0, 0.0
     )
@@ -55,13 +102,25 @@ class PhotoScanBatchTest {
         val total = 31
         val seen = ArrayList<PhotoScanProgress>()
         for (i in 0..total) seen.add(PhotoScanProgress.analyzing(i, total))
-        // 找边阶段：已处理还是 0，“正在处理 0/31”
+        // 找边阶段只显示已检查的照片数，不能提前计入完成数。
         assertTrue(seen.all { it.processed == 0 && it.analyzing && it.running })
-        assertEquals("正在处理 0/31", seen.last().text)
+        assertEquals("正在查找页面边框 31/31", seen.last().text)
+        assertEquals("正在查找页面边框 3/31", seen[3].text)
+        val first = PhotoScanProgress.scanning(0, total)
+        assertEquals("正在处理第 1 张，共 31 张", first.text)
+        assertEquals(0, first.processed)
+        assertEquals(0.5f, first.fraction, 1e-6f)
+        assertEquals("已处理 1/31", PhotoScanProgress.scanning(1, total).text)
+        assertEquals("已处理 31/31", PhotoScanProgress.scanning(total, total).text)
         // 打不开 2 张：逐张处理从 2 数起，到 31 为止
         for (n in 2..total) seen.add(PhotoScanProgress.scanning(n, total))
         assertTrue(seen.zipWithNext().all { (a, b) -> b.processed >= a.processed && b.fraction >= a.fraction - 1e-6f })
-        assertEquals("正在处理 2/31", PhotoScanProgress.scanning(2, total).text)
+        assertEquals("已处理 2/31", PhotoScanProgress.scanning(2, total).text)
+        val checking = PhotoScanProgress.scanning(total, total).copy(check = PhotoScanProgress.Check.ORIENTATION)
+        assertTrue(checking.running)
+        assertEquals("正在复核照片方向…", checking.text)
+        assertEquals("正在核对边框建议…", checking.copy(check = PhotoScanProgress.Check.SUGGESTIONS).text)
+        assertNull(PhotoScanProgress.finished(total).check)
         assertEquals(0.5f, PhotoScanProgress.analyzing(total, total).fraction, 1e-6f)
         assertEquals(1f, PhotoScanProgress.scanning(total, total).fraction, 1e-6f)
         assertEquals(0f, PhotoScanProgress.analyzing(0, 0).fraction, 0f)

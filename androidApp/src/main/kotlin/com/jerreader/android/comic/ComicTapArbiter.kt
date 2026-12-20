@@ -11,6 +11,12 @@ import com.jerreader.shared.library.ReaderTapArbitration
  * being dragged, 框选模式 and a zoomed page keep the pager still.
  */
 internal object ComicTapArbiter {
+    // A protected touch is not a middle tap: it must not trigger OCR or toggle the bars.
+    fun isSystemEdge(x: Float, width: Float, density: Float): Boolean {
+        val inset = ReaderTapArbitration.SYSTEM_EDGE.toFloat() * density
+        return x <= inset || x >= width - inset
+    }
+
     /**
      * Edges at least 44 dp wide, or 12% of the page: the number is
      * [ReaderTapArbitration.edgeWidth] for the comic (2.10.0, one place for every reader),

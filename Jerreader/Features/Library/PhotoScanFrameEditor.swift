@@ -93,6 +93,13 @@ struct PhotoScanFrameEditor: View {
                 }
             }
             .coordinateSpace(name: "photoFrameRoot")
+            // Handles own their drag before the background may dismiss the editor.
+            .gesture(DragGesture(minimumDistance: 20).onEnded { value in
+                guard value.startLocation.x < 16, value.translation.width >= 90,
+                      abs(value.translation.height) < 40, activeHandle == nil else { return }
+                onCancel()
+            })
+            .accessibilityAction(.escape, onCancel)
         }
         .background(Color.black.ignoresSafeArea())
         .preferredColorScheme(.dark)

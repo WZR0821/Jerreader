@@ -21,6 +21,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import com.jerreader.android.JerreaderApplication
+import com.jerreader.android.library.PublicationIntegrity
 import com.jerreader.android.test.createSyntheticEpub
 import com.jerreader.android.translation.AndroidTranslationSettingsStore
 import com.jerreader.shared.library.ReaderLayoutMode
@@ -28,6 +29,8 @@ import com.jerreader.shared.library.ReaderTapArbitration
 import com.jerreader.shared.library.ReaderTextOrientation
 import com.jerreader.shared.translation.MockTranslationService
 import com.jerreader.shared.translation.QuickTranslationUnit
+import com.jerreader.shared.translation.TranslationRequest
+import com.jerreader.shared.translation.TranslationService
 import com.jerreader.shared.ui.TranslationCardState
 import java.io.File
 import java.util.UUID
@@ -35,6 +38,7 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -318,6 +322,7 @@ class ReaderWindowTest {
         waitUntil("the window closed by back", activity) { !activity.isReaderWindowOpen() }
         delay(500)
         assertFalse("The first back left the reader", activity.isFinishing)
+        capture("android-window-back")
         back()
         waitUntil("the reader left by the second back", activity) { activity.isFinishing }
     }
@@ -335,14 +340,24 @@ class ReaderWindowTest {
         longPress(screenPoint(activity, elementCenter(activity, "japanese-word"))!!)
         waitUntil("the long press's window", activity) { activity.currentTranslationState is TranslationCardState.Success }
         assertTrue("WebView's selection did not start", activity.selectionMenusOpenedForTesting() > menus)
-        waitForNode("划线 in the window", activity) { it.says("划线") }
-        waitForNode("拷贝 in the window", activity) { it.says("拷贝") }
+        assertTrue(allWindowNodes().none { it.says("划线") || it.says("拷贝") })
+        click(activity, "更多翻译操作")
+        click(activity, "其他操作")
+        waitForNode("selection copy", activity) { it.says("拷贝原文") }
+        waitForNode("quick highlight", activity) { it.says("快速划线") }
         for (menuItem in listOf("翻译", "查词", "划线/批注")) {
             assertTrue("The system menu offers $menuItem", allWindowNodes().none { it.says(menuItem) })
         }
         capture("android-window-long-press")
-        click(activity, "划线")
+        val source = (activity.currentTranslationState as TranslationCardState.Success).sourceText.trim()
+        val bookId = checkNotNull(activity.intent.getStringExtra(ReaderActivity.EXTRA_BOOK_ID))
+        val records = (activity.application as JerreaderApplication).graph.readerRecords
+        click(activity, "快速划线")
         waitForNode("已划线 after 划线", activity) { it.says("已划线") }
+        capture("android-window-highlight-saved")
+        val saved = records.observeAnnotations(bookId).first().single()
+        assertEquals(source, saved.selectedText.trim())
+        assertTrue(saved.noteText.isEmpty())
     }
 
     /**
@@ -382,40 +397,80 @@ class ReaderWindowTest {
      * setting the reading settings read.
      */
     @Test
-    fun theOpacityPanelInMoreChangesTheSharedSetting() = withReader { activity ->
+    fun theOpacityPanelInMoreChangesTheSharedSetting() = withReader(filler = 30) { activity ->
         tapElement(activity, "english-word")
         waitForTranslation(activity)
         click(activity, "更多翻译操作")
         click(activity, "窗口不透明度…")
         val slider = waitForNode("the opacity slider", activity) { it.rangeInfo != null }
+        val prefs = instrumentation.targetContext.getSharedPreferences("reader.surface", 0)
+        fun otherReaders() = prefs.all.filterKeys { it.startsWith("pdf.") || it.startsWith("comic.") }
+        val baseline = otherReaders()
         capture("android-window-opacity-panel")
         val target = 0.55f
         val arguments = Bundle().apply { putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, target) }
         check(slider.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id, arguments)) {
             "The slider took no progress"
         }
-        val graph = (instrumentation.targetContext.applicationContext as JerreaderApplication).graph
-        waitUntil("the stored opacity", activity) {
-            graph.translationSettings.preferences.value.windowOpacity?.let { abs(it - target) < 0.011 } == true
-        }
-        // The reading settings read the same key.
-        val fresh = AndroidTranslationSettingsStore(instrumentation.targetContext)
-        assertEquals(target.toDouble(), fresh.preferences.value.windowOpacity ?: -1.0, 0.011)
+        waitUntil("novel opacity", activity) { prefs.getInt("novel.plain", -1) == 55 }
         waitForNode("55% in the panel", activity) { it.mentions("55%") }
+        waitForNode("no backdrop in WebView", activity) { it.mentions("当前页面不支持背景模糊") }
         capture("android-window-opacity-55")
-        val prefs = instrumentation.targetContext.getSharedPreferences("reader.surface", 0)
-        val activeBlur = com.jerreader.shared.ui.readerBlurLevel
-        assertEquals(prefs.getInt("blur", 2).coerceIn(0, 3), activeBlur.value)
-        for ((level, label) in listOf("关", "轻", "中", "强").withIndex()) {
-            click(activity, label)
-            waitUntil("blur level $level", activity) { prefs.getInt("blur", -1) == level }
-            assertEquals(level, activeBlur.value)
-            assertEquals(target.toDouble(), graph.translationSettings.preferences.value.windowOpacity ?: -1.0, 0.011)
+        val card = RectF(checkNotNull(activity.translationCardFrameForTesting))
+        val panel = Rect().also(slider::getBoundsInScreen)
+        for (percent in listOf(0, 10, 20, 25, 50, 75, 85, 100)) {
+            val control = waitForNode("novel opacity slider", activity) { it.rangeInfo != null }
+            val args = Bundle().apply {
+                putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, percent / 100f)
+            }
+            check(control.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id, args))
+            waitUntil("novel opacity $percent", activity) { prefs.getInt("novel.plain", -1) == percent }
+            waitForNode("$percent% reported", activity) { it.says("$percent%") }
+            delay(350)
+            val after = waitForNode("opacity control", activity) { it.rangeInfo != null }
+            assertEquals(panel, Rect().also(after::getBoundsInScreen))
+            assertEquals(card, activity.translationCardFrameForTesting)
+            capture("android-window-opacity-$percent")
+            back()
+            waitUntilOffMain("opacity panel dismissed with card intact") {
+                findNode { it.rangeInfo != null && it.mentions("窗口不透明度") } == null &&
+                    findNode { it.says("更多翻译操作") } != null
+            }
+            delay(400)
+            capture("android-paper-closed-$percent")
+            assertEquals(percent, prefs.getInt("novel.plain", -1))
+            click(activity, "更多翻译操作")
+            click(activity, "窗口不透明度…")
+            waitForNode("restored $percent%", activity) { it.says("$percent%") }
         }
-        capture("android-window-opacity-blurred")
+        // Physical drag both ways after re-opening at 100%. Confirm that
+        // pressing the thumb itself does not jump and release does not revert.
+        val y = panel.exactCenterY()
+        val thumb = PointF(panel.right - density * 14, y)
+        val down = SystemClock.uptimeMillis()
+        send(MotionEvent.ACTION_DOWN, thumb, down, down)
+        val afterDown = try {
+            delay(250)
+            prefs.getInt("novel.plain", -1)
+        } finally {
+            send(MotionEvent.ACTION_UP, thumb, down, SystemClock.uptimeMillis())
+        }
+        assertEquals(100, afterDown)
+        val left = PointF(panel.left + density, y)
+        drag(thumb, left, 950)
+        waitForNode("drag to zero", activity) { it.says("0%") }
+        capture("android-paper-drag-zero")
+        drag(PointF(panel.left + density * 14, y), PointF(panel.exactCenterX(), y), 950)
+        waitUntil("drag from zero", activity) { prefs.getInt("novel.plain", -1) in 45..55 }
+        val released = prefs.getInt("novel.plain", -1)
+        delay(800)
+        assertEquals(released, prefs.getInt("novel.plain", -1))
+        capture("android-paper-drag-back")
         click(activity, "重置")
-        waitUntil("blur restored", activity) { prefs.getInt("blur", -1) == 2 }
-        assertEquals(2, activeBlur.value)
+        waitUntil("novel paper reset", activity) { prefs.getInt("novel.plain", -1) == 92 }
+        waitForNode("92% after reset", activity) { it.mentions("92%") }
+        capture("android-window-opacity-reset")
+        assertEquals(baseline, otherReaders())
     }
 
     /**
@@ -435,6 +490,7 @@ class ReaderWindowTest {
         assertTrue("A slow drag closed the window", activity.isReaderWindowOpen())
         val moved = settledFrame(activity)
         assertTrue("A slow drag did not move the window: $frame -> $moved", moved != frame)
+        capture("android-window-slow-drag")
         frame = moved
         // Fast: 130 dp in 100 ms.
         val from = PointF(frame.centerX(), frame.top + 22 * density)
@@ -521,10 +577,268 @@ class ReaderWindowTest {
 
     // MARK: helpers
 
+    /** Resolve actual text on the current page, then touch the screen. A
+     * translated mock result by itself is not proof we hit the intended text. */
+    @Test
+    fun tapSentencesAcrossBothWritingModesWithoutMovingThePage() = withReader(tapGrid = true) { activity ->
+        val results = org.json.JSONArray()
+        val issues = mutableListOf<String>()
+        for (orientation in listOf(ReaderTextOrientation.HORIZONTAL, ReaderTextOrientation.VERTICAL)) {
+            setOrientation(activity, orientation)
+            delay(1800)
+            val mode = if (orientation == ReaderTextOrientation.HORIZONTAL) "h" else "v"
+            val grid = visibleSentenceGrid(activity)
+            val targets = grid.getJSONArray("targets")
+            val original = locatorProgress(activity)
+            capture("tap-grid-$mode-before")
+            // The outermost vertical column may lie inside the OS gesture strip.
+            // Exercise that tap too, but expect no lookup and no page turn there.
+            val edgePoints = grid.getJSONArray("edges")
+            for (index in 0 until edgePoints.length()) {
+                val item = edgePoints.getJSONObject(index)
+                val point = checkNotNull(screenPoint(activity, PointF(
+                    item.getDouble("x").toFloat(), item.getDouble("y").toFloat()
+                )))
+                tap(point)
+                delay(900)
+                val progress = locatorProgress(activity)
+                val (open, diagnostics) = withContext(Dispatchers.Main) {
+                    activity.isReaderWindowOpen() to activity.tapDiagnosticsForTesting
+                }
+                item.put("tapX", point.x).put("tapY", point.y)
+                    .put("before", original).put("after", progress)
+                    .put("open", open).put("gate", diagnostics)
+                saveSummary("tap-edge-$mode.json", grid.toString())
+                capture("tap-edge-$mode-$index")
+                assertFalse("window in system gesture area: $diagnostics", open)
+                assertEquals("system edge turned a page", original, progress, 0.00001)
+            }
+            for (i in 0 until targets.length()) {
+                val target = targets.getJSONObject(i)
+                val label = "tap-grid-$mode-$i"
+                val point = checkNotNull(screenPoint(activity, PointF(
+                    target.getDouble("x").toFloat(), target.getDouble("y").toFloat()
+                )))
+                tap(point)
+                delay(400)
+                target.put("gate", withContext(Dispatchers.Main) { activity.tapDiagnosticsForTesting })
+                    .put("tapX", point.x).put("tapY", point.y)
+                saveSummary("tap-attempt-$mode.json", grid.toString())
+                waitForTranslation(activity)
+                val card = settledFrame(activity)
+                val (sentence, selection) = withContext(Dispatchers.Main) {
+                    (activity.currentTranslationState as TranslationCardState.Success).sourceText to
+                        checkNotNull(activity.translationSelectionFrameForTesting())
+                }
+                capture(label)
+                click(activity, "关闭翻译")
+                waitUntil("dismiss $label", activity) { !activity.isReaderWindowOpen() }
+                val progress = locatorProgress(activity)
+                fun rectangle(r: RectF) = org.json.JSONArray(listOf(r.left, r.top, r.right, r.bottom))
+                val overlap = RectF()
+                if (overlap.setIntersect(card, selection)) issues += "$label: $overlap"
+                if (sentence.trim() != target.getString("sentence")) issues += "$label: wrong sentence $sentence"
+                if (abs(progress - original) > 0.00001) issues += "$label: reading position changed"
+                results.put(target.put("label", label).put("tapX", point.x).put("tapY", point.y)
+                    .put("actual", sentence).put("card", rectangle(card)).put("selection", rectangle(selection))
+                    .put("overlapPx", overlap.width() * overlap.height()).put("before", original).put("after", progress))
+                saveSummary("tap-grid.json", results.toString())
+            }
+            capture("tap-grid-$mode-after")
+        }
+        assertTrue(issues.joinToString(), issues.isEmpty())
+    }
+
+    private suspend fun visibleSentenceGrid(activity: ReaderActivity): org.json.JSONObject {
+        // Mirror screenPoint's transform and the publication view's actual density.
+        val (left, right) = withContext(Dispatchers.Main) {
+            val view = checkNotNull(navigator(activity)?.publicationView)
+            val web = checkNotNull(pageWebView(activity))
+            val origin = IntArray(2).also(view::getLocationOnScreen)
+            val page = IntArray(2).also(web::getLocationOnScreen)
+            val edge = ReaderTapArbitration.SYSTEM_EDGE * view.resources.displayMetrics.density
+            val offset = origin[0] - page[0]
+            check(web.width > 0)
+            (offset + edge) / web.width to (offset + view.width - edge) / web.width
+        }
+        val script = """
+            (() => {
+              const glyphs=[], range=document.createRange();
+              const w=innerWidth, h=innerHeight;
+              for (const span of document.querySelectorAll('[data-spot]')) {
+                const lines=Array.from(span.getClientRects());
+                if (!lines.length || !lines.every(r => r.left>=0 && r.right<=w && r.top>=0 && r.bottom<=h)) continue;
+                const text=span.firstChild;
+                for (let i=0;i<text.length-1;i++) {
+                  if (/[0-9]/.test(text.data[i])) continue;
+                  range.setStart(text,i); range.setEnd(text,i+1);
+                  const r=range.getBoundingClientRect();
+                  if (r.width && r.height) glyphs.push({sentence:text.data,x:r.left+r.width/2,y:r.top+r.height/2});
+                }
+              }
+              const minX=$left*w, maxX=$right*w;
+              const usable=glyphs.filter(g=>g.x>minX+1 && g.x<maxX-1);
+              const targets=[], edges=[];
+              const closest=(list,x,y)=>{
+                const distance=g=>Math.hypot(g.x/w-x,g.y/h-y);
+                return list.reduce((a,b)=>distance(a)<distance(b)?a:b);
+              };
+              for (const x of [0,1]) {
+                const edge=closest(glyphs,x,0);
+                if (edge.x<minX-1 || edge.x>maxX+1) edges.push(edge);
+              }
+              for (const y of [0,.5,1]) for (const x of [0,.5,1]) {
+                targets.push({...closest(usable,x,y),w,h});
+              }
+              return JSON.stringify({minX,maxX,targets,edges});
+            })()
+        """.trimIndent()
+        val raw = withContext(Dispatchers.Main) { navigator(activity)?.evaluateJavascript(script) }
+        return checkNotNull(decodeJsonObject(checkNotNull(raw)))
+    }
+
+    /** Place the same word at opposite corners and in the centre, using
+     * the real glyph rectangles after pagination. This also exercises the
+     * no-entry path without any online dictionary. */
+    @Test
+    fun wordWindowAtThreeLocationsAndUnknownDetail() = withReader(quick = false, wordGrid = true) { activity ->
+        val script = """
+            (() => {
+              const words=[];
+              for (const span of document.querySelectorAll('[data-placed-word]')) {
+                const rects=Array.from(span.getClientRects());
+                if (rects.length!==1) continue;
+                const r=rects[0], x=(r.left+r.right)/2, y=(r.top+r.bottom)/2;
+                if (x<24 || x>innerWidth-24 || r.top<0 || r.bottom>innerHeight) continue;
+                words.push({x,y,word:span.textContent});
+              }
+              const find=(x,y,word)=>{
+                const score=r=>Math.hypot(r.x/innerWidth-x,r.y/innerHeight-y);
+                return words.filter(r=>r.word===word).sort((a,b)=>score(a)-score(b))[0];
+              };
+              return JSON.stringify({targets:[find(0,0,'opened'),find(.5,.5,'opened'),
+                find(1,1,'opened'),find(.5,.5,'zylberquax')]});
+            })()
+        """.trimIndent()
+        val raw = withContext(Dispatchers.Main) { navigator(activity)?.evaluateJavascript(script) }
+        val items = checkNotNull(decodeJsonObject(checkNotNull(raw))).getJSONArray("targets")
+        val original = locatorProgress(activity)
+        val evidence = org.json.JSONArray()
+        for (index in 0 until items.length()) {
+            val item = items.getJSONObject(index)
+            val point = checkNotNull(screenPoint(activity, PointF(
+                item.getDouble("x").toFloat(), item.getDouble("y").toFloat()
+            )))
+            tap(point)
+            waitUntil("word answer at $index", activity, timeoutMillis = 30000) {
+                val state = activity.currentWordLookupState
+                state != null && state !is com.jerreader.shared.ui.WordLookupCardState.Loading
+            }
+            waitForNode("word actions", activity) { it.says("详细") }
+            val (word, anchor) = withContext(Dispatchers.Main) {
+                checkNotNull(activity.currentWordLookupState).analysis.surfaceForm to
+                    checkNotNull(activity.translationSelectionFrameForTesting())
+            }
+            val card = settledFrame(activity)
+            fun rect(r: RectF) = org.json.JSONArray(listOf(r.left, r.top, r.right, r.bottom))
+            evidence.put(item.put("actual", word).put("tapX", point.x).put("tapY", point.y)
+                .put("anchor", rect(anchor)).put("card", rect(card)).put("before", original))
+            capture("word-location-$index")
+            saveSummary("word-location.json", evidence.toString())
+            assertEquals(item.getString("word"), word)
+            assertFalse("word covered at $index", RectF.intersects(card, anchor))
+            when (index) {
+                0 -> {
+                    click(activity, "更多词卡操作")
+                    val menu = waitForNode("word menu", activity) { it.says("窗口不透明度…") }
+                    val menuRect = RectF(Rect().also(menu::getBoundsInScreen))
+                    val menuCard = settledFrame(activity)
+                    capture("word-location-menu")
+                    assertFalse(menuRect.isEmpty)
+                    assertFalse("menu covers word card", RectF.intersects(menuRect, menuCard))
+                    assertFalse("menu covers selection", RectF.intersects(menuRect, anchor))
+                    back()
+                    waitUntil("word menu closed", activity) { findNode { it.says("窗口不透明度…") } == null }
+                    assertTrue(activity.isReaderWindowOpen())
+                    click(activity, "更多词卡操作")
+                    click(activity, "窗口不透明度…")
+                    val slider = waitForNode("paper slider", activity) { it.rangeInfo != null }
+                    val sliderBox = Rect().also(slider::getBoundsInScreen)
+                    val cardAfter = settledFrame(activity)
+                    capture("word-location-paper")
+                    check(!RectF.intersects(RectF(sliderBox), cardAfter))
+                    check(!RectF.intersects(anchor, cardAfter))
+                    back()
+                    waitForNode("word retained", activity) { it.says("关闭词卡") }
+                    capture("word-location-paper-closed")
+                    click(activity, "关闭词卡")
+                }
+                1 -> back()
+                2 -> {
+                    click(activity, "加入生词本")
+                    waitForNode("word saved", activity) { it.says("已加入生词本") || it.says("已加入") }
+                    capture("word-location-added")
+                    click(activity, "关闭词卡")
+                }
+                else -> {
+                    assertTrue(findNode { it.says("加入生词本") } == null)
+                    click(activity, "详细")
+                    waitUntil("unknown word detail", activity) { activity.contextualLookupOpenForTesting }
+                    capture("word-location-detail")
+                    back()
+                    waitUntil("detail dismissed", activity) { !activity.contextualLookupOpenForTesting }
+                }
+            }
+            waitUntil("word window dismissed", activity) { !activity.isReaderWindowOpen() }
+            delay(550)
+            val progress = locatorProgress(activity)
+            item.put("after", progress)
+            saveSummary("word-location.json", evidence.toString())
+            capture("word-location-closed-$index")
+            assertFalse(activity.isFinishing)
+            assertEquals(original, progress, 0.00001)
+        }
+    }
+
+    @Test
+    fun lateSelectionAnswerCannotDisplaceANewerWordLookup() {
+        val release = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val finished = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val delayed = object : TranslationService {
+            override val identifier = "delayed-offline"
+            override suspend fun translate(request: TranslationRequest) =
+                withContext(kotlinx.coroutines.NonCancellable) {
+                    kotlinx.coroutines.withTimeout(30_000) { release.await() }
+                    MockTranslationService().translate(request).also { finished.complete(Unit) }
+                }
+        }
+        withReader(quick = false, service = delayed) { activity ->
+            try {
+                val target = englishWordCenter(activity, "opened")
+                longPress(checkNotNull(screenPoint(activity, elementCenter(activity, "japanese-word"))))
+                waitUntil("translation pending", activity) { activity.currentTranslationState is TranslationCardState.Loading }
+                val word = withContext(Dispatchers.Main) { checkNotNull(activity.lookupAtForTesting(target)) }
+                release.complete(Unit)
+                kotlinx.coroutines.withTimeout(10_000) { finished.await() }
+                delay(600)
+                withContext(Dispatchers.Main) {
+                    assertEquals(word, activity.currentWordLookupState)
+                    assertTrue(activity.currentTranslationState == null)
+                }
+                capture("android-window-late-selection")
+            } finally {
+                release.complete(Unit)
+            }
+        }
+    }
+
     private fun withReader(
         filler: Int = 0,
         quick: Boolean = true,
         edgesTurnPages: Boolean = false,
+        tapGrid: Boolean = false,
+        wordGrid: Boolean = false,
+        service: TranslationService = MockTranslationService(),
         body: suspend (ReaderActivity) -> Unit
     ) = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
@@ -533,12 +847,14 @@ class ReaderWindowTest {
         val originalSettings = graph.translationSettings.preferences.value
         val originalLayout = graph.appSettings.preferences.value.layoutMode
         val source = File(context.cacheDir, "jerreader-window-${UUID.randomUUID()}.epub")
-        createSyntheticEpub(source, fillerParagraphs = filler)
+        createSyntheticEpub(source, fillerParagraphs = filler, tapGrid = tapGrid, wordGrid = wordGrid)
         source.setLastModified(1_700_700_000_000)
+        val sourceSnapshot = PublicationIntegrity.capture(source)
         val book = graph.importService.importPublication(Uri.fromFile(source)).book
         try {
+            val stored = PublicationIntegrity.capture(graph.publicationStore.resolvePublication(book.publicationFileName))
             graph.appSettings.updateLayoutMode(ReaderLayoutMode.STANDARD)
-            graph.translationService = MockTranslationService()
+            graph.translationService = service
             graph.translationSettings.updateQuickTranslationEnabled(quick)
             graph.translationSettings.updateQuickTranslationUnit(QuickTranslationUnit.SENTENCE)
             // Choose the edge policy for this case and restore all three modes on exit.
@@ -558,12 +874,15 @@ class ReaderWindowTest {
                 delay(2_000)
                 body(activity)
             }
+            assertTrue("fixture changed", PublicationIntegrity.isUnchanged(sourceSnapshot))
+            assertTrue("stored EPUB changed", PublicationIntegrity.isUnchanged(stored))
         } finally {
             graph.appSettings.updateLayoutMode(originalLayout)
             graph.translationService = originalService
             graph.translationSettings.updateQuickTranslationEnabled(originalSettings.quickTranslationEnabled)
             graph.translationSettings.updateQuickTranslationUnit(originalSettings.quickTranslationUnit)
             graph.translationSettings.updateEdgeMode(originalSettings.readerEdgeMode)
+            graph.translationSettings.updateWindowOutsideTap(originalSettings.windowOutsideTap)
             // Never moved (null) goes back to never moved: a leftover 0.55 would show in every later capture.
             originalSettings.windowOpacity?.let(graph.translationSettings::updateWindowOpacity)
                 ?: graph.translationSettings.clearWindowOpacity()

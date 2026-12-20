@@ -572,6 +572,7 @@ struct LibraryBookTile: View {
     let onDelete: () -> Void
     /// 从原 EPUB 重新生成 (2.2.2), for a comic made from an EPUB; nil hides it.
     var onRegenerateComic: (() -> Void)? = nil
+    @State private var verifiedCopy: String?
 
     var body: some View {
         Group {
@@ -583,6 +584,14 @@ struct LibraryBookTile: View {
             }
         }
         .contextMenu { menuItems }
+        .task(id: book.localFileName, priority: .utility) {
+            let name = book.localFileName
+            guard onRegenerateComic != nil, !name.hasSuffix("-converted.cbz") else { return }
+            let converted = await EPUBImportService.shared.isConvertedComicCopy(
+                name: name, sourceFingerprint: book.fileFingerprint
+            )
+            if !Task.isCancelled { verifiedCopy = converted ? name : nil }
+        }
         // Flexible grid cells do not constrain a cover image's ideal size on
         // their own; binding the tile to its cell keeps oversized source
         // covers out of the neighbouring column.
@@ -715,7 +724,7 @@ struct LibraryBookTile: View {
             Label { Text("编辑书籍信息") } icon: { Image(uiImage: JerreaderIconImage.image("NOTE")) }
         }
 
-        if let onRegenerateComic {
+        if let onRegenerateComic, book.localFileName.hasSuffix("-converted.cbz") || verifiedCopy == book.localFileName {
             Button(action: onRegenerateComic) {
                 Label { Text("从原 EPUB 重新生成") } icon: { Image(uiImage: JerreaderIconImage.image("RESTORE")) }
             }

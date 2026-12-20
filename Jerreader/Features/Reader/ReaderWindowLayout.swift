@@ -12,6 +12,7 @@ final class ReaderWindowLayoutState: @unchecked Sendable {
     private(set) var lockedAnchor: ReaderWindowPlacement.Anchor?
     /// Where the window sat in the layer after the latest pass.
     private(set) var lastFrame: CGRect = .zero
+    var panelReference: CGRect?
 
     func prepare(key: String) {
         guard lockKey != key else { return }
@@ -57,6 +58,7 @@ struct ReaderWindowLayout: Layout {
     let maximumHeightOverride: CGFloat?
     /// 顶部悬浮: the window sits at the top of the safe area.
     let prefersTop: Bool
+    var compactMenu = false
 
     func sizeThatFits(
         proposal: ProposedViewSize,
@@ -76,7 +78,58 @@ struct ReaderWindowLayout: Layout {
         cache: inout ()
     ) {
         guard let window = subviews.first else { return }
-        let result = solve(window, in: bounds)
+        var input = base
+        if subviews.count > 1 {
+            let panel = subviews[1]
+            let reference = state.panelReference ?? state.lastFrame
+            state.panelReference = reference
+            let safe = CGRect(x: input.safe.x, y: input.safe.y, width: input.safe.width, height: input.safe.height)
+            let width = max(1, min(compactMenu ? 248 : 280, safe.width - 16))
+            let gap: CGFloat = 10
+            let side = safe.width >= 600
+            let wanted = compactMenu
+                ? max(48, panel.sizeThatFits(ProposedViewSize(width: width, height: nil)).height)
+                : 252
+            var height = max(1, min(wanted, safe.height - (side ? 0 : gap + 108)))
+            let x: CGFloat
+            let y: CGFloat
+            if side {
+                let onLeft = reference.midX > safe.midX
+                x = onLeft ? safe.minX : safe.maxX - width
+                y = min(max(reference.midY - height / 2, safe.minY), safe.maxY - height)
+                if onLeft { input.safe.x += width + gap }
+                input.safe.width -= width + gap
+            } else {
+                x = min(max(reference.midX - width / 2, safe.minX), safe.maxX - width)
+                var onTop = reference.midY > safe.midY
+                var upper = reference.minY
+                var lower = reference.maxY
+                // Count the highlighted text as occupied too. In a narrow gap
+                // the panel scrolls instead of hiding the selected balloon.
+                if let source = input.selection.intersection(input.safe),
+                   source.maxX > x, source.minX < x + width {
+                    upper = min(upper, CGFloat(source.minY))
+                    lower = max(lower, CGFloat(source.maxY))
+                    let above = upper - safe.minY - gap
+                    let below = safe.maxY - lower - gap
+                    if max(above, below) >= (compactMenu ? 48 : 108) {
+                        onTop = above >= below
+                        height = min(height, max(above, below))
+                    }
+                }
+                if compactMenu {
+                    let nearCard = onTop ? upper - gap - height : lower + gap
+                    y = min(max(nearCard, safe.minY), safe.maxY - height)
+                } else {
+                    y = onTop ? safe.minY : safe.maxY - height
+                }
+                if onTop { input.safe.y += height + gap }
+                input.safe.height = max(1, input.safe.height - height - gap)
+            }
+            panel.place(at: CGPoint(x: bounds.minX + x, y: bounds.minY + y), anchor: .topLeading,
+                        proposal: ProposedViewSize(width: width, height: height))
+        } else { state.panelReference = nil }
+        let result = solve(window, input: input)
         window.place(
             at: CGPoint(x: bounds.minX + result.minX, y: bounds.minY + result.minY),
             anchor: .topLeading,
@@ -84,12 +137,17 @@ struct ReaderWindowLayout: Layout {
         )
     }
 
-    private func solve(_ window: LayoutSubview, in bounds: CGRect) -> CGRect {
+    private func solve(_ window: LayoutSubview, input original: ReaderWindowPlacement.Input) -> CGRect {
         state.prepare(key: lockKey)
-        var input = base
+        var input = original
         input.lockedSide = state.lockedSide
         input.lockedAnchor = state.lockedAnchor
         input.userOrigin = nil
+        if let keyboardTop {
+            input.safe.height = max(1, min(input.safe.height, Double(keyboardTop) - 12 - input.safe.minY))
+            input.lockedSide = nil
+            input.lockedAnchor = nil
+        }
 
         // The width first (a side window beside a vertical column may be
         // narrowed), then the window measured at that width.
@@ -98,14 +156,12 @@ struct ReaderWindowLayout: Layout {
         let measured = window.sizeThatFits(ProposedViewSize(width: width, height: nil)).height
         input.contentHeight = Double(max(measured, 0))
         var output = ReaderWindowPlacement.place(input)
-        state.lock(output)
+        if keyboardTop == nil { state.lock(output) }
 
         if let override = maximumHeightOverride {
             output = Self.raiseCap(output, to: Double(override), input: input)
         }
-        if let keyboardTop {
-            output = Self.aboveKeyboard(output, keyboardTop: Double(keyboardTop), input: input)
-        } else if prefersTop, !input.vertical {
+        if keyboardTop == nil, prefersTop, !input.vertical {
             // 顶部悬浮 is a preference, not permission to cover the sentence being
             // translated (the rule of the old placement): the top of the safe
             // area when that is clear of the selection, else wherever the
@@ -139,7 +195,10 @@ struct ReaderWindowLayout: Layout {
             let rightBound = max(leftBound, min(safe.maxX, input.screenWidth - margin))
             moved.frame.x = min(max(input.userOrigin!.x, leftBound), max(leftBound, rightBound - moved.frame.width))
             moved.frame.y = min(max(input.userOrigin!.y, safe.minY), max(safe.minY, safe.maxY - moved.frame.height))
-            output = moved
+            output.frame = dragOffset != .zero ? moved.frame : ReaderWindowPlacement.settledFrame(
+                moved.frame, safe: safe, left: leftBound, right: rightBound,
+                selection: input.selection, focus: input.focus
+            )
         }
 
         let frame = CGRect(
@@ -170,36 +229,11 @@ struct ReaderWindowLayout: Layout {
         case .below: room = safe.maxY - output.frame.minY
         default: room = safe.height
         }
-        let height = min(input.contentHeight, cap, max(room, ReaderWindowPlacement.minimumHeight))
+        let height = min(safe.height, input.contentHeight, cap, max(room, ReaderWindowPlacement.minimumHeight))
         guard height > output.frame.height else { return output }
         if output.edge == .above { result.frame.y = output.frame.maxY - height }
         result.frame.height = height
         result.frame.y = min(max(result.frame.y, safe.minY), max(safe.minY, safe.maxY - height))
-        result.bodyVisibleHeight = height - input.headerHeight
-        result.needsScroll = input.contentHeight > height + 0.5
-        return result
-    }
-
-    /// Typing a follow-up: the window sits just above the keyboard, centred,
-    /// and may cover the text for that time (2.1.0 section 5).
-    nonisolated static func aboveKeyboard(
-        _ output: ReaderWindowPlacement.Output,
-        keyboardTop: Double,
-        input: ReaderWindowPlacement.Input
-    ) -> ReaderWindowPlacement.Output {
-        var result = output
-        let room = keyboardTop - 12 - input.safe.minY
-        let cap = max(
-            min(ReaderWindowPlacement.maximumHeight(kind: input.kind, screenHeight: input.screenHeight), room),
-            ReaderWindowPlacement.minimumHeight
-        )
-        let height = min(max(input.contentHeight, ReaderWindowPlacement.minimumHeight), cap)
-        result.frame.height = height
-        result.frame.y = keyboardTop - 12 - height
-        result.frame.x = min(
-            max(input.screenWidth / 2 - result.frame.width / 2, 16),
-            max(16, input.screenWidth - 16 - result.frame.width)
-        )
         result.bodyVisibleHeight = height - input.headerHeight
         result.needsScroll = input.contentHeight > height + 0.5
         return result

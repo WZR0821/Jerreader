@@ -22,6 +22,8 @@ struct ReaderWordWindowLayer: View {
     @State private var manualOrigin: CGPoint?
     @GestureState private var dragState = ReaderWordWindowDragState.inactive
     @State private var layoutState = ReaderWindowLayoutState()
+    private enum Panel { case menu, opacity }
+    @State private var panel: Panel?
 
     var body: some View {
         GeometryReader { geometry in
@@ -35,6 +37,11 @@ struct ReaderWordWindowLayer: View {
                 selectionFrame: selection
             )
             ZStack {
+                if panel != nil {
+                    Color.clear.contentShape(Rectangle()).onTapGesture { panel = nil }
+                        .accessibilityLabel(panel == .menu ? "关闭更多操作" : "关闭窗口调节")
+                        .accessibilityAddTraits(.isButton)
+                }
                 ReaderWindowLayout(
                     base: placementInput(
                         in: geometry, selection: selection, focus: focus, vertical: vertical
@@ -45,17 +52,27 @@ struct ReaderWordWindowLayer: View {
                     dragOffset: dragState.translation,
                     keyboardTop: nil,
                     maximumHeightOverride: nil,
-                    prefersTop: false
+                    prefersTop: false,
+                    compactMenu: panel == .menu
                 ) {
                     ReaderWordWindowCard(
                         model: model,
                         window: window,
                         isDragging: dragState.isActive,
                         handleGesture: dragGesture(),
+                        onMore: { panel = .menu },
                         revealOffset: selection.map {
                             layoutState.lastFrame.midY < $0.midY ? 12 : -12
                         } ?? 12
                     )
+                    .allowsHitTesting(panel == nil)
+                    if panel == .menu {
+                        ReaderWindowMoreMenu { panel = .opacity }
+                            .accessibilityAction(.escape) { panel = nil }
+                    } else if panel == .opacity {
+                        ReaderWindowOpacityPopover()
+                            .accessibilityAction(.escape) { panel = nil }
+                    }
                 }
                 .transaction { transaction in
                     if dragState.isActive {
@@ -170,8 +187,7 @@ private struct ReaderWordWindowDragState: Equatable {
 
 /// The word window itself: header (grabber and 关闭) over the word card.
 private struct ReaderWordWindowCard<HandleGesture: Gesture>: View {
-    @AppStorage(ReaderWindowSettings.opacityKey)
-    private var windowOpacity: Double?
+    @Environment(\.readerPaper) private var preference
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var colorScheme
@@ -179,6 +195,7 @@ private struct ReaderWordWindowCard<HandleGesture: Gesture>: View {
     let window: ReaderWordWindowState
     let isDragging: Bool
     let handleGesture: HandleGesture
+    let onMore: () -> Void
     let revealOffset: CGFloat
 
     var body: some View {
@@ -196,12 +213,8 @@ private struct ReaderWordWindowCard<HandleGesture: Gesture>: View {
             paper: colorScheme == .dark ? JerreaderTheme.raisedPaper : JerreaderTheme.paper,
             dark: colorScheme == .dark,
             hasShadow: colorScheme != .dark && !isDragging,
-            paperOpacity: ReaderWindowSettings.resolvedOpacity(
-                stored: windowOpacity,
-                hasBlur: JerreaderGlassCardSurface<RoundedRectangle>.drawsGlass(
-                    reduceTransparency: reduceTransparency
-                )
-            )
+            paperOpacity: Double(preference.wrappedValue.percent) / 100,
+            contribution: preference.wrappedValue.contribution
         )
         .animation(reduceMotion || isDragging ? nil : JerreaderMotion.stateChange, value: window.phase)
         .jerreaderReveal(order: 0, offset: revealOffset)
@@ -225,11 +238,12 @@ private struct ReaderWordWindowCard<HandleGesture: Gesture>: View {
 
             HStack(spacing: 0) {
                 Spacer(minLength: 0)
-                // The same 更多 as the translation window's, in the same place.
-                ReaderWindowMoreMenu(
-                    menuIdentifier: "word-window-more",
-                    opacityItemIdentifier: "word-window-menu-opacity"
-                )
+                Button(action: onMore) {
+                    JerreaderSymbol(name: "ellipsis", size: 15)
+                }
+                .buttonStyle(ReaderCardIconButtonStyle(circle: 28))
+                .accessibilityLabel("更多操作")
+                .accessibilityIdentifier("word-window-more")
                 Button {
                     model.dismissTranslation()
                 } label: {
@@ -450,7 +464,7 @@ private struct ReaderWordWindowCard<HandleGesture: Gesture>: View {
                 }
             }
             .font(.footnote.weight(.semibold))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.primary)
             .padding(.horizontal, 12)
             .frame(minHeight: 36)
             .background(Color.primary.opacity(0.06), in: Capsule())

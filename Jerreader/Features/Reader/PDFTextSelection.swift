@@ -921,9 +921,26 @@ enum PDFOCRTextSelector {
         guard bodyLines.contains(where: {
             ($0.box.midX < 0.5) != targetIsLeft
         }) else { return lines }
-        return bodyLines.filter {
-            ($0.box.midX < 0.5) == targetIsLeft
+        let column = bodyLines.filter { ($0.box.midX < 0.5) == targetIsLeft }
+        // A directory's left column contains separate row labels. Only
+        // isolate one if two different labels align with marked descriptions.
+        if targetIsLeft, target.box.maxX <= 0.53 {
+            let descriptions = bodyLines.filter {
+                $0.box.minX >= 0.5 && ($0.text.hasPrefix("：") || $0.text.hasPrefix(":"))
+            }
+            func matches(_ label: IndexedLine, _ entry: IndexedLine) -> Bool {
+                label.box.maxX < entry.box.minX &&
+                    abs(label.box.midY - entry.box.midY) <= max(label.box.height, entry.box.height) * 0.6
+            }
+            if descriptions.count >= 2,
+               let entry = descriptions.first(where: { matches(target, $0) }),
+               descriptions.contains(where: { other in
+                   other.id != entry.id && column.contains { $0.id != target.id && matches($0, other) }
+               }) {
+                return [target]
+            }
         }
+        return column
     }
 
     private static func paragraphWindow(
@@ -1002,6 +1019,12 @@ enum PDFOCRTextSelector {
             return largeGap || firstCharacterIndent > indentThreshold
         }
 
+        // A directory can put names and descriptions in separate columns.
+        // Each new marker starts an entry, but unmarked wraps stay attached.
+        let markers = "：:•●▪"
+        if let first = next.text.first, markers.contains(first) {
+            return true
+        }
         let lineGap = max(previous.box.minY - next.box.maxY, 0)
         let largeGap = lineGap > max(
             max(previous.box.height, next.box.height) * 1.15,
@@ -1012,6 +1035,14 @@ enum PDFOCRTextSelector {
             max(previous.box.height, next.box.height) * 0.55,
             0.018
         )
+        // A wrapped list entry may indent by one full printed character
+        // after the marker. A new marker or a paragraph gap still wins.
+        if !largeGap, let first = previous.text.first, markers.contains(first),
+           let last = previous.text.last, "、，,".contains(last),
+           firstLineIndent > 0,
+           firstLineIndent <= min(0.04, 1.6 * previous.box.width / CGFloat(previous.text.count)) {
+            return false
+        }
         return largeGap || firstLineIndent > indentThreshold
     }
 

@@ -59,6 +59,20 @@ struct MangaReadBlock: Equatable, Sendable {
         lines.isEmpty ? [textBounds] : lines.map(\.bounds)
     }
 
+    /// Only placement uses the enclosing balloon. Recognition, corrections,
+    /// and the saved reading location still belong to the reader's own crop.
+    func comparisonBounds(enclosures: [CGRect]) -> CGRect {
+        let ink = highlightBounds
+        if source == .freeText { return ink }
+        let selection = bounds.union(ink)
+        guard source == .manual, !ink.isEmpty else { return selection }
+        let enclosing = enclosures.lazy.filter { $0.contains(ink) }.min {
+            $0.width * $0.height < $1.width * $1.height
+        }
+        guard let enclosing else { return selection }
+        return selection.union(enclosing)
+    }
+
     /// The union of `highlightRects` and the furigana the outline takes in.
     var highlightBounds: CGRect {
         let rects = highlightRects + furigana
@@ -1372,6 +1386,18 @@ actor MangaPageTextReader {
         }
         let verticalCjk = language.supportsVerticalText && layout.isVertical
         var crops: [(name: String, make: () -> CGImage?)] = []
+        // Faint edges of one- or two-stroke kana can disappear from the
+        // component mask. Keep their original tones within the same cells.
+        if verticalCjk, analysis.paperWhite >= MangaTextRules.paperWhiteAutoMin,
+           analysis.paperWhite < MangaTextRules.paperWhiteAutoThreshold,
+           MangaTextLocator.isShortBalloon(analysis, location: location) {
+            crops.append(("faded short balloon", prepared {
+                let crop = readsVerticalText
+                    ? MangaTextCrops.box(analysis.image, rect: location.textBounds, padding: 0)
+                    : MangaTextCrops.restackedVertical(analysis, location: location, continuousTone: true)
+                return crop.flatMap(MangaTextCrops.fadedCaption)
+            }))
+        }
         if !readsVerticalText && verticalCjk {
             crops.append(("restacked", prepared { MangaTextCrops.restackedVertical(analysis, location: location) }))
         }

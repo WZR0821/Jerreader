@@ -250,6 +250,19 @@ enum MangaReaderHarness {
             if case let .found(block) = outcome {
                 expect(block.source == .manual, "box: source \(block.source)")
                 expect(block.isPartial, "box: two words of the lines is partial")
+                let originalBlock = block
+                let clipped = box.standardized.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+                expect(block.bounds == clipped, "box: reading uses the clipped selection")
+                let ink = block.highlightBounds
+                let outline = ink.insetBy(dx: -0.07, dy: -0.15)
+                let panel = outline.insetBy(dx: -0.04, dy: -0.04)
+                let other = outline.offsetBy(dx: 0, dy: -outline.height)
+                let manual = block.bounds.union(ink)
+                expect(block.comparisonBounds(enclosures: [panel, other, outline]) == manual.union(outline),
+                       "box: avoid the smallest surrounding balloon, not the panel or its neighbour")
+                expect(block.comparisonBounds(enclosures: [other]) == manual,
+                       "box: no enclosing balloon keeps the original crop")
+                expect(block == originalBlock && block.highlightBounds == ink, "box: geometry does not change the selection")
             } else {
                 expect(false, "box: \(outcome)")
             }

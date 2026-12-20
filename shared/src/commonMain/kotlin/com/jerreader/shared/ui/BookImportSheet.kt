@@ -242,6 +242,11 @@ fun BookImportOptionsSheet(
                             style = MaterialTheme.typography.labelMedium,
                             color = colors.secondaryText
                         )
+                        if (!directory && !isPhotoScan && selected != LibraryImportChoice.SCREENSHOTS) Text(
+                            "可多选文件。多选时逐本导入，完成后显示结果，不自动打开。",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.secondaryText
+                        )
                         // 拍照扫描 goes last, beside 截图／图片.
                         val cells = buildList<LibraryImportChoice?> {
                             addAll(choices)

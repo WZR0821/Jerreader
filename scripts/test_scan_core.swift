@@ -235,7 +235,8 @@ struct ScanCoreTests {
             base.workLong = int(sc["workLong"])
             // findPageQuad
             if let fq = sc["findPageQuad"] as? [String: Any], let want = quad(fq["quad"]) {
-                let g = findPageQuad(src, options: base)
+                let g = findPageQuad(src, options: base, estimateAspect: true)
+                expect(g.aspectEstimate == estimatePageAspect(src, options: base), "scene \(name): reused page aspect")
                 let errs = (0..<4).map { g.quad.corners[$0].dist(want.corners[$0]) }
                 expect(errs.allSatisfy { $0 <= 1.5 }, "scene \(name): findPageQuad corners off by \(errs.map { String(format: "%.2f", $0) })")
                 expect(near(g.confidence, num(fq["confidence"]), abs: 1e-3), "scene \(name): findPageQuad confidence \(g.confidence)")
@@ -423,8 +424,21 @@ struct ScanCoreTests {
         expect(PhotoScanBatch.nextRotation(3) == 0 && PhotoScanBatch.nextRotation(0) == 1, "next rotation")
         expect(PhotoScanBatch.effectiveOrientation(auto: 3, rotationSteps: 2) == 1, "effective orientation")
         // progress
-        var pr = PhotoScanProgress(); pr.total = 31; pr.processed = 3; pr.unitsTotal = 62; pr.unitsDone = 31
-        expect(pr.text == "正在处理 3/31" && pr.fraction == 0.5, "progress text and fraction")
+        var pr = PhotoScanProgress(total: 31, unitsDone: 3, unitsTotal: 62)
+        expect(pr.text == "正在查找页面边框 3/31" && pr.processed == 0, "analysis has its own count")
+        pr.unitsDone = 31
+        expect(pr.text == "正在查找页面边框 31/31", "all photos analyzed")
+        pr.phase = .scanning
+        expect(pr.text == "正在处理第 1 张，共 31 张" && pr.processed == 0 && pr.fraction == 0.5,
+               "starting a photo must not count it as finished")
+        pr.processed = 1
+        pr.unitsDone = 32
+        expect(pr.text == "已处理 1/31" && pr.fraction > 0.5, "first completed photo")
+        pr.processed = 31
+        pr.phase = .checkingOrientation
+        expect(pr.text == "正在复核照片方向…", "a completed scan may still be checking orientation")
+        pr.phase = .suggesting
+        expect(pr.text == "正在核对边框建议…", "suggestion step has a separate label")
     }
 
     // MARK: -

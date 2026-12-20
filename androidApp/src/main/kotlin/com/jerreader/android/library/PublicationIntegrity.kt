@@ -24,6 +24,16 @@ object PublicationIntegrity {
         )
     }
 
+    fun unchangedOrRemoved(expected: PublicationSnapshot): Boolean {
+        val file = File(expected.path)
+        return try {
+            isUnchanged(expected) || !file.exists()
+        } catch (error: java.io.FileNotFoundException) {
+            if (file.exists()) throw error
+            true
+        }
+    }
+
     fun isUnchanged(expected: PublicationSnapshot): Boolean {
         val file = File(expected.path)
         if (!file.isFile || file.lastModified() != expected.lastModified ||

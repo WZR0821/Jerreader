@@ -96,7 +96,7 @@ fun deviceAllowsBlur(): Boolean = currentGlassLevel() >= GlassLevel.Blur
 internal expect fun rememberPlatformGlassLevel(): GlassLevel
 
 @Composable
-internal fun currentGlassLevel(): GlassLevel =
+fun currentGlassLevel(): GlassLevel =
     LocalGlassLevelOverride.current ?: LocalGlassLevel.current ?: rememberPlatformGlassLevel()
 
 /**
@@ -148,8 +148,6 @@ fun Modifier.scrollUnderBars(top: Dp, bottom: Dp): Modifier = layout { measurabl
 }
 
 /** What a glass surface is, which decides how strong the glass is. */
-val readerBlurLevel = androidx.compose.runtime.mutableStateOf(2)
-
 enum class GlassRole {
     /** A bar along a screen edge: the reader's and the tab bar. No refraction. */
     Bar,
@@ -222,13 +220,14 @@ fun Modifier.glassSurface(
     tint: Color,
     opacity: Float = 1f,
     edge: GlassEdge = GlassEdge.None,
-    paperAlpha: Float? = null
+    paperAlpha: Float? = null,
+    blurLevel: Int = 2
 ): Modifier = composed {
     val level = currentGlassLevel()
     val backdrop = LocalGlassBackdrop.current
     val dark = tint.luminance() < 0.5f
     val style = GlassStyles.of(role, dark)
-    val strength = if (paperAlpha != null && role == GlassRole.Card) readerBlurLevel.value else 2
+    val strength = if (paperAlpha != null && role == GlassRole.Card) blurLevel else 2
     val blurFactor = when (strength) { 1 -> 0.5f; 3 -> 1.6f; else -> 1f }
     val safeOpacity = opacity.coerceIn(0f, 1f)
     // 2.10.0: a window's own 窗口不透明度 replaces the role's alphas, flat or over a backdrop.

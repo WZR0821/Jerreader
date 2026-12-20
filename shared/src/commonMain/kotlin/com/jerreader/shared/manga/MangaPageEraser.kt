@@ -4,6 +4,7 @@ import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.sqrt
 
 // 漫画整页翻译的擦字部分（2.5.0）：把气泡和说明框里的原文从页面上抹掉、补上底色，
@@ -42,7 +43,28 @@ data class MangaEraseSpan(val x0: Int, val y0: Int, val x1: Int, val y1: Int) {
 }
 
 /** A colour, 0 … 255 a channel. */
-data class MangaEraseColor(val red: Int, val green: Int, val blue: Int)
+data class MangaEraseColor(val red: Int, val green: Int, val blue: Int) {
+    // Match iOS for replacement lettering. Erasing keeps the raw samples.
+    fun forTranslation(paper: MangaEraseColor): MangaEraseColor {
+        val base = paper.luminance() + 0.05
+        val endpoint = if (base * base >= 0.0525) 0 else 255
+        for (step in 0..8) {
+            fun blend(value: Int) = (value * (8 - step) + endpoint * step + 4) / 8
+            val candidate = MangaEraseColor(blend(red), blend(green), blend(blue))
+            val ink = candidate.luminance() + 0.05
+            if (max(base, ink) >= 5 * min(base, ink)) return candidate
+        }
+        return MangaEraseColor(endpoint, endpoint, endpoint)
+    }
+
+    private fun luminance(): Double {
+        fun linear(value: Int): Double {
+            val x = value / 255.0
+            return if (x <= 0.04045) x / 12.92 else ((x + 0.055) / 1.055).pow(2.4)
+        }
+        return 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
+    }
+}
 
 /** What erasing one block of text gave. */
 class MangaEraseResult(

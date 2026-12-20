@@ -106,14 +106,46 @@ class ReaderAIActionBarTest {
                 assertHalfScreenAndClear(activity, "translation")
                 captureReader("android-card-caption")
 
-                // 3. 更多 is the short menu.
+                click("收藏译文")
+                waitForNode("filled favorite") { it.says("取消收藏译文") }
+                waitForState("stored favorite") {
+                    true.takeIf { graph.learningRecords.isTranslationFavorited(sentence.sourceText, sentence.result, book.id) }
+                }
+                captureReader("android-card-starred")
+                click("取消收藏译文")
+                waitForNode("cleared favorite") { it.says("收藏译文") }
+                waitForState("favorite removed") {
+                    true.takeUnless { graph.learningRecords.isTranslationFavorited(sentence.sourceText, sentence.result, book.id) }
+                }
+                captureReader("android-card-unstarred")
+
+                // 3. Keep the first level short. Retry and model details live in 其他操作.
                 click("更多翻译操作")
-                waitForNode("重新翻译 in 更多") { it.says("重新翻译") }
+                waitForNode("其他操作 in 更多") { it.says("其他操作") }
+                assertNull("retry leaked into first level", findNode { it.says("重新翻译") })
                 captureReader("android-card-menu")
+                click("其他操作")
+                waitForNode("retry in secondary menu") { it.says("重新翻译") }
+                waitForNode("model in secondary menu") { it.mentions(MockTranslationService.MODEL_NAME) }
+                captureReader("android-card-actions")
+                for (removed in ENTRIES_TAKEN_OUT) {
+                    assertNull("其他操作 still offers $removed", findNode { it.says(removed) })
+                }
+                click("返回")
                 for (removed in ENTRIES_TAKEN_OUT) {
                     assertNull("更多 still offers $removed", findNode { it.says(removed) })
                 }
                 waitForNode("复制译文 in 更多") { it.says("复制译文") }
+
+                click("复制译文")
+                val clipboard = checkNotNull(activity.getSystemService(android.content.ClipboardManager::class.java))
+                waitForState("copied translation") {
+                    withContext(Dispatchers.Main) {
+                        clipboard.primaryClip?.getItemAt(0)?.text?.toString()?.takeIf { it == sentence.result.translatedText }
+                    }
+                }
+                captureReader("android-card-copied")
+                click("更多翻译操作")
 
                 // 4. AI 解读 opens the lens sheet on 读懂这段; its lens row
                 // switches to 语境词义. No answer opens on the card.
@@ -291,12 +323,20 @@ class ReaderAIActionBarTest {
                 waitForNode("the typed text as 原文") { it.says("原文：She came home.") }
                 assertTrue("原文 closed with the new translation", withContext(Dispatchers.Main) { activity.bookSource.isExpanded })
                 assertNull("修订 ended with 重新翻译", withContext(Dispatchers.Main) { activity.bookSource.draft })
+                waitForNode("the displayed revised answer") { it.mentions(revised.result.translatedText) }
                 captureReader("android-book-source-revised")
 
                 // 5. No selection of its own: 更多 offers no 划线与笔记.
                 click("更多翻译操作")
                 waitForNode("复制译文 in 更多") { it.says("复制译文") }
                 assertNull("划线与笔记 on a revised card", findNode { it.says("划线与笔记") })
+                click("其他操作")
+                waitForNode("retry revised passage") { it.says("重新翻译") }
+                assertNull("secondary annotation on a revision", findNode { it.says("划线与笔记") })
+                assertNull("quick highlight on a revision", findNode { it.says("快速划线") })
+                captureReader("android-book-source-secondary")
+                click("返回")
+                waitForNode("primary actions after Back") { it.says("复制译文") }
 
                 // 6. Closing the card puts 原文 away.
                 withContext(Dispatchers.Main) { activity.dismissTranslationForTesting() }

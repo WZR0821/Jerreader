@@ -48,8 +48,8 @@ data class MangaPageTranslationInput(
     val blocks: List<MangaPageTextBlock>,
     val sourceLanguage: LanguageCode,
     val targetLanguage: LanguageCode,
+    // Legacy local metadata. The request must never include either field.
     val bookTitle: String? = null,
-    /** The previous page's last blocks (the protocol keeps three), with their translations when the page was translated. */
     val previousPageTail: List<MangaPageContextLine> = emptyList()
 )
 
@@ -210,7 +210,7 @@ object MangaPageTranslationProtocol {
     const val MAXIMUM_BATCH_CHARACTERS = 1_500
     const val MAXIMUM_BATCH_BLOCKS = 30
 
-    /** Blocks before a request sent as context, with the translations they already have. */
+    /** Maximum preceding OCR blocks from the current page. */
     const val CONTEXT_BLOCK_COUNT = 3
 
     // Request
@@ -262,40 +262,19 @@ object MangaPageTranslationProtocol {
         return result
     }
 
-    /**
-     * The context of a request that starts at [number]: the three blocks
-     * before it with the translations they already have, or the previous
-     * page's last three lines for the page's first block.
-     */
-    fun context(
-        number: Int,
-        blocks: List<MangaPageTextBlock>,
-        previousPageTail: List<MangaPageContextLine>,
-        translations: Map<Int, String> = emptyMap()
-    ): List<MangaPageContextLine> {
+    /** Batch continuations can use only earlier OCR blocks from this page. */
+    fun context(number: Int, blocks: List<MangaPageTextBlock>): List<MangaPageContextLine> {
         val index = blocks.indexOfFirst { it.number == number }
-        if (index < 0) return emptyList()
-        if (index == 0) {
-            return previousPageTail.takeLast(CONTEXT_BLOCK_COUNT).mapNotNull { line ->
-                val text = requestText(line.text)
-                if (text.isEmpty()) {
-                    null
-                } else {
-                    MangaPageContextLine(text, line.translation?.let { requestText(it) }?.takeIf { it.isNotEmpty() })
-                }
-            }
-        }
-        return blocks.subList(maxOf(0, index - CONTEXT_BLOCK_COUNT), index).map { block ->
-            MangaPageContextLine(block.text, translations[block.number])
-        }
+        if (index <= 0) return emptyList()
+        return blocks.subList(maxOf(0, index - CONTEXT_BLOCK_COUNT), index).map { MangaPageContextLine(it.text) }
     }
 
     /** The request for [blocks] (sendable blocks of [input], in order). */
     fun request(
         input: MangaPageTranslationInput,
-        blocks: List<MangaPageTextBlock>,
-        context: List<MangaPageContextLine>
+        blocks: List<MangaPageTextBlock>
     ): MangaPageTranslationRequest {
+        val context = blocks.firstOrNull()?.let { context(it.number, sendableBlocks(input.blocks)) }.orEmpty()
         val source = AIReadingActionPolicy.languageName(input.sourceLanguage)
         val target = AIReadingActionPolicy.languageName(input.targetLanguage)
         val rules = mutableListOf(
@@ -310,14 +289,13 @@ object MangaPageTranslationProtocol {
             rules += "6. 译文一律使用简体中文。"
         }
         if (context.isNotEmpty()) {
-            rules += "<context> 里是这些文字之前的内容，已有译文的写在“→”后面。它只用来理解剧情、沿用已有的人名和称呼译法，不要翻译，也不要输出。"
+            rules += "<context> 里是本页前面的原文，只用来理解语境，不要翻译，也不要输出。"
         }
         rules += AIReadingActionPolicy.GUARD
 
         val header = mutableListOf<String>()
-        input.bookTitle?.let { requestText(it) }?.takeIf { it.isNotEmpty() }?.let { header += "书名：$it" }
         if (context.isNotEmpty()) {
-            val lines = context.map { line -> line.translation?.let { line.text + " → " + it } ?: line.text }
+            val lines = context.map { it.text }
             header += "<context>\n" + lines.joinToString("\n") + "\n</context>"
         }
         val captions = blocks.indices.filter { blocks[it].isCaption }.map { "[${it + 1}]" }
@@ -705,13 +683,7 @@ object MangaPageTranslationRunner {
                 var followUpsLeft = MAXIMUM_FOLLOW_UPS
                 while (pending.isNotEmpty()) {
                     currentCoroutineContext().ensureActive()
-                    val request = MangaPageTranslationProtocol.request(
-                        input,
-                        pending,
-                        MangaPageTranslationProtocol.context(
-                            pending.first().number, blocks, input.previousPageTail, translations
-                        )
-                    )
+                    val request = MangaPageTranslationProtocol.request(input, pending)
                     val stream = MangaPageStreamBox(request)
                     requestCount += 1
                     val answer = send(request) { text ->

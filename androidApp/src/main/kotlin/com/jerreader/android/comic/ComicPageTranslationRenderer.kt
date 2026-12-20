@@ -145,7 +145,8 @@ internal object ComicPageTranslationRenderer {
         tile.copyPixelsFromBuffer(ByteBuffer.wrap(patch))
         val canvas = Canvas(tile)
         canvas.translate(-region.x0.toFloat(), -region.y0.toFloat())
-        val paint = textPaint(target).apply { color = Color.rgb(erased.ink.red, erased.ink.green, erased.ink.blue) }
+        val lettering = erased.ink.forTranslation(erased.background)
+        val paint = textPaint(target).apply { color = Color.rgb(lettering.red, lettering.green, lettering.blue) }
         drawResult(canvas, result, paint)
         val textBox = textBounds(result, paint)
         return ComicPageTranslationTile(

@@ -51,9 +51,8 @@ struct MangaPageTranslationInput: Equatable, Sendable {
     let blocks: [MangaPageTextBlock]
     let sourceLanguage: LanguageCode
     let targetLanguage: LanguageCode
+    // Legacy local metadata. The request must never include either field.
     let bookTitle: String?
-    /// The previous page's last blocks (the protocol keeps three), with
-    /// their translations when the page was translated.
     let previousPageTail: [MangaPageContextLine]
 
     init(
@@ -245,7 +244,7 @@ enum MangaPageTranslationProtocol {
     /// scalars); a longer block goes alone.
     static let maximumBatchCharacters = 1_500
     static let maximumBatchBlocks = 30
-    /// Blocks before a request sent as context, with the translations they already have.
+    /// Maximum preceding OCR blocks from the current page.
     static let contextBlockCount = 3
 
     // MARK: Request
@@ -301,36 +300,22 @@ enum MangaPageTranslationProtocol {
         return result
     }
 
-    /// The context of a request that starts at `number`: the three blocks
-    /// before it with the translations they already have, or the previous
-    /// page's last three lines for the page's first block.
-    static func context(
-        before number: Int,
-        in blocks: [MangaPageTextBlock],
-        previousPageTail: [MangaPageContextLine],
-        translations: [Int: String] = [:]
-    ) -> [MangaPageContextLine] {
+    /// Batch continuations can use only earlier OCR blocks from this page.
+    static func context(before number: Int, in blocks: [MangaPageTextBlock]) -> [MangaPageContextLine] {
         guard let index = blocks.firstIndex(where: { $0.number == number }) else { return [] }
-        if index == 0 {
-            return previousPageTail.suffix(contextBlockCount).compactMap { line in
-                let text = requestText(line.text)
-                guard !text.isEmpty else { return nil }
-                return MangaPageContextLine(text: text, translation: line.translation.map(requestText).flatMap {
-                    $0.isEmpty ? nil : $0
-                })
-            }
-        }
-        return blocks[max(0, index - contextBlockCount) ..< index].map { block in
-            MangaPageContextLine(text: block.text, translation: translations[block.number])
+        return blocks[max(0, index - contextBlockCount) ..< index].map {
+            MangaPageContextLine(text: $0.text)
         }
     }
 
     /// The request for `blocks` (sendable blocks of `input`, in order).
     static func request(
         for input: MangaPageTranslationInput,
-        blocks: [MangaPageTextBlock],
-        context: [MangaPageContextLine]
+        blocks: [MangaPageTextBlock]
     ) -> MangaPageTranslationRequest {
+        let context = blocks.first.map {
+            Self.context(before: $0.number, in: sendableBlocks(input.blocks))
+        } ?? []
         let source = input.sourceLanguage.displayName
         let target = input.targetLanguage.displayName
         var rules = [
@@ -346,19 +331,14 @@ enum MangaPageTranslationProtocol {
         }
         if !context.isEmpty {
             rules.append(
-                "<context> 里是这些文字之前的内容，已有译文的写在“→”后面。它只用来理解剧情、沿用已有的人名和称呼译法，不要翻译，也不要输出。"
+                "<context> 里是本页前面的原文，只用来理解语境，不要翻译，也不要输出。"
             )
         }
         rules.append(AIReadingActionPolicy.guardSentence)
 
         var header: [String] = []
-        if let title = input.bookTitle.map({ requestText($0) }), !title.isEmpty {
-            header.append("书名：" + title)
-        }
         if !context.isEmpty {
-            let lines = context.map { line in
-                line.translation.map { line.text + " → " + $0 } ?? line.text
-            }
+            let lines = context.map(\.text)
             header.append("<context>\n" + lines.joined(separator: "\n") + "\n</context>")
         }
         let captions = blocks.indices.filter { blocks[$0].isCaption }.map { "[\($0 + 1)]" }
@@ -768,16 +748,9 @@ enum MangaPageTranslationRunner {
                 var pending = batch
                 var retriesLeft = formatRetries
                 var followUpsLeft = maximumFollowUps
-                while let first = pending.first {
+                while !pending.isEmpty {
                     try Task.checkCancellation()
-                    let request = MangaPageTranslationProtocol.request(
-                        for: input,
-                        blocks: pending,
-                        context: MangaPageTranslationProtocol.context(
-                            before: first.number, in: blocks, previousPageTail: input.previousPageTail,
-                            translations: translations
-                        )
-                    )
+                    let request = MangaPageTranslationProtocol.request(for: input, blocks: pending)
                     let stream = MangaPageStreamBox(request: request)
                     requestCount += 1
                     let answer = try await send(request) { text in

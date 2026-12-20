@@ -164,12 +164,13 @@ object ReaderWindowPlacement {
             val limit = max(min(budget, cap), minHeight)
             if (content <= limit + EPSILON) {
                 val height = max(content, minHeight)
-                return Fit(height, height - header, false)
+                return Fit(height, max(height - header, 0.0), false)
             }
             val fitting = floor((limit - header) / line + EPSILON)
             val required = ceil((minHeight - header) / line - EPSILON)
             val lines = max(max(fitting, required), 1.0)
-            return Fit(header + lines * line, lines * line, true)
+            val height = min(header + lines * line, safeHeight)
+            return Fit(height, max(height - header, 0.0), true)
         }
         val whole = fit(cap)
 
@@ -316,19 +317,68 @@ object ReaderWindowPlacement {
             return chooseStacked(anchor.midX, stackedWidth, useSelectionFirst = false)
         }
 
-        val placed = when {
+        val initial = when {
             selectionAnchor == null -> overlay()
             input.vertical -> placeVertical()
             else -> placeHorizontal()
         }
 
-        // Rule 7: a dragged window stays where it was put, within the safe area.
+        // Preserve a stable edge until it obscures the expanded selection.
+        fun avoiding(a: Rect, name: Anchor): Output? {
+            val above = roomAbove(a)
+            val below = roomBelow(a)
+            val l = a.minX - gap - left
+            val r = right - gap - a.maxX
+            fun lateral(): Output? {
+                if (max(l, r) < MINIMUM_SIDE_WIDTH) return null
+                val onLeft = when (input.lockedSide) {
+                    Edge.LEFT -> l >= MINIMUM_SIDE_WIDTH
+                    Edge.RIGHT -> r < MINIMUM_SIDE_WIDTH
+                    else -> l >= r
+                }
+                return side(a, onLeft, min(SIDE_WIDTH, floor(if (onLeft) l else r))).copy(anchor = name)
+            }
+            if (input.vertical) lateral()?.let { return it }
+            val down = when (input.lockedSide) {
+                Edge.BELOW -> below >= minHeight
+                Edge.ABOVE -> above < minHeight
+                else -> below > above
+            }
+            if (max(above, below) >= minHeight) {
+                val center = if (input.kind == Kind.WORD) focusAnchor?.midX ?: a.midX else a.midX
+                val candidate = stacked(a, name, down, center, widthFor(input.kind))
+                if (candidate.frame.intersection(a) == null) return candidate
+            }
+            return lateral()
+        }
+        val placed = if (selectionAnchor != null && initial.frame.intersection(selectionAnchor) != null) {
+            avoiding(selectionAnchor, Anchor.SELECTION)
+                ?: focusAnchor?.takeIf { initial.frame.intersection(it) != null }?.let { avoiding(it, Anchor.FOCUS) }
+                ?: initial
+        } else initial
+
         val origin = input.userOrigin ?: return placed
-        return placed.copy(
-            frame = placed.frame.copy(
-                x = clampX(origin.x, placed.frame.width),
-                y = clampY(origin.y, placed.frame.height)
-            )
+        val moved = placed.frame.copy(
+            x = clampX(origin.x, placed.frame.width),
+            y = clampY(origin.y, placed.frame.height)
         )
+        return placed.copy(frame = settledFrame(moved, safe, left, right, input.selection, input.focus))
+    }
+
+    // Dragging keeps the measured size. On release, one axis is enough to
+    // clear a rectangle. Clamp the gap too, so an exact fit remains usable.
+    fun settledFrame(moved: Rect, safe: Rect, left: Double, right: Double, selection: Rect, focus: Rect): Rect {
+        fun clear(anchor: Rect): Rect? {
+            if (!anchor.isUsable) return null
+            if (moved.intersection(anchor) == null) return moved
+            return listOf(
+                moved.copy(y = max(safe.minY, anchor.minY - moved.height - 2)),
+                moved.copy(y = min(safe.maxY - moved.height, anchor.maxY + 2)),
+                moved.copy(x = max(left, anchor.minX - moved.width - 2)),
+                moved.copy(x = min(right - moved.width, anchor.maxX + 2))
+            ).filter { it.intersection(anchor) == null }
+                .minByOrNull { kotlin.math.abs(it.x - moved.x) + kotlin.math.abs(it.y - moved.y) }
+        }
+        return clear(selection) ?: clear(focus) ?: moved
     }
 }

@@ -417,6 +417,39 @@ class ComicPageTranslationPolicyTest {
     }
 
     @Test
+    fun manualCardUsesOnlyTheSmallestBalloonContainingTheSelection() {
+        val crop = ComicUnitRect(0.4, 0.3, 0.2, 0.2)
+        val ink = ComicUnitRect(0.42, 0.32, 0.14, 0.16)
+        val balloon = ComicUnitRect(0.3, 0.2, 0.4, 0.4)
+        val neighbour = ComicUnitRect(0.6, 0.1, 0.2, 0.2)
+        val panel = ComicUnitRect(0.0, 0.0, 1.0, 0.85)
+        val block = read("いつ？").copy(
+            isManual = true, isEnclosed = false, bounds = crop, textBounds = ink, lines = listOf(ink)
+        )
+        val avoided = block.cardAvoidanceBounds(listOf(panel, neighbour, balloon))
+        assertEquals(balloon.x, avoided.x, 1e-9)
+        assertEquals(balloon.y, avoided.y, 1e-9)
+        assertEquals(balloon.width, avoided.width, 1e-9)
+        assertEquals(balloon.height, avoided.height, 1e-9)
+        assertEquals(block.cardAvoidanceBounds(), block.cardAvoidanceBounds(listOf(neighbour)))
+        assertEquals(crop, block.bounds)
+        assertEquals(ink, block.textBounds)
+    }
+
+    @Test
+    fun cardReservesBubbleAndAnyProtrudingReading() {
+        val block = read("いつ？").copy(
+            isEnclosed = true, bounds = ComicUnitRect(0.25, 0.1, 0.5, 0.45),
+            lines = listOf(ComicUnitRect(0.5, 0.2, 0.15, 0.21)),
+            furigana = listOf(ComicUnitRect(0.74, 0.22, 0.02, 0.03))
+        )
+        val area = block.cardAvoidanceBounds()
+        assertEquals(0.25, area.x, 1e-9)
+        assertEquals(0.76, area.x + area.width, 1e-9)
+        assertEquals(0.45, area.height, 1e-9)
+    }
+
+    @Test
     fun aCardKeepsClearOfTheReadingsToo() {
         val block = read("かんじ").copy(
             lines = listOf(ComicUnitRect(0.5, 0.1, 0.03, 0.2)),

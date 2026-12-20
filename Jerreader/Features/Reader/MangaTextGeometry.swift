@@ -1947,6 +1947,38 @@ enum MangaTextLocator {
 
 /// The pictures handed to the recogniser: the block on a clean white card.
 enum MangaTextCrops {
+    /// Stretch only the tone range inside this caption. The margin is white,
+    /// so no pixels from adjacent text or the panel edge enter the OCR crop.
+    static func fadedCaption(_ image: MangaGrayImage) -> MangaGrayImage? {
+        guard (64...600_000).contains(image.pixels.count) else { return nil }
+        var histogram = [Int](repeating: 0, count: 256)
+        for pixel in image.pixels { histogram[Int(pixel)] += 1 }
+        func percentile(_ percent: Int) -> Int {
+            let count = (image.pixels.count * percent + 99) / 100
+            var sum = 0
+            for (level, frequency) in histogram.enumerated() {
+                sum += frequency
+                if sum >= count { return level }
+            }
+            return 255
+        }
+        let ink = percentile(2), paper = percentile(75)
+        guard paper >= Int(MangaTextRules.paperWhiteAutoMin),
+              paper < Int(MangaTextRules.paperWhiteAutoThreshold),
+              (24...132).contains(paper - ink) else { return nil }
+        let span = paper - 6 - ink
+        let lut = (0...255).map { UInt8(clamping: ($0 - ink) * 255 / span) }
+        let margin = min(28, max(6, min(image.width, image.height) / 4))
+        var out = MangaGrayImage(width: image.width + 2 * margin, height: image.height + 2 * margin, fill: 255)
+        for y in 0..<image.height {
+            let row = (y + margin) * out.width + margin
+            for x in 0..<image.width {
+                out.pixels[row + x] = lut[Int(image.pixels[y * image.width + x])]
+            }
+        }
+        return out
+    }
+
     /// A balloon's own content on white, furigana wiped with a small rim
     /// for their soft edges.
     static func enclosed(
@@ -2092,7 +2124,8 @@ enum MangaTextCrops {
     /// quarter so it reads as its horizontal form.
     static func restackedVertical(
         _ analysis: MangaPageAnalysis,
-        location: MangaTextLocation
+        location: MangaTextLocation,
+        continuousTone: Bool = false
     ) -> MangaGrayImage? {
         let cells = verticalCells(analysis, location: location)
         guard !cells.isEmpty else { return nil }
@@ -2107,7 +2140,9 @@ enum MangaTextCrops {
         }
         totalWidth += padding
         let lineHeight = max(Int(1.3 * size), maxDrawnHeight) + padding * 2
-        var out = MangaGrayImage(width: totalWidth, height: lineHeight, fill: 255)
+        var out = MangaGrayImage(
+            width: totalWidth, height: lineHeight, fill: continuousTone ? analysis.paperWhite : 255
+        )
         var cursor = padding
         let middle = lineHeight / 2
         let baseline = min(lineHeight - padding, middle + Int(0.45 * size))
@@ -2127,12 +2162,14 @@ enum MangaTextCrops {
             for y in 0 ..< rect.height {
                 for x in 0 ..< rect.width {
                     let pageIndex = (rect.minY + y) * analysis.width + rect.minX + x
-                    guard ids.contains(analysis.inkLabels[pageIndex]) else { continue }
+                    let label = analysis.inkLabels[pageIndex]
+                    guard ids.contains(label) || (continuousTone && label == 0) else { continue }
                     // A quarter turn counter-clockwise: (x, y) → (y, width - 1 - x).
                     let ox = cell.rotates ? cursor + y : cursor + x
                     let oy = cell.rotates ? top + (rect.width - 1 - x) : top + y
                     if ox >= 0 && oy >= 0 && ox < out.width && oy < out.height {
-                        out.pixels[oy * out.width + ox] = analysis.normalizedPixel(analysis.image.pixels[pageIndex])
+                        let pixel = analysis.image.pixels[pageIndex]
+                        out.pixels[oy * out.width + ox] = continuousTone ? pixel : analysis.normalizedPixel(pixel)
                     }
                 }
             }
@@ -2682,9 +2719,45 @@ extension MangaTextLocator {
         for cluster in pageFreeTextClusters(analysis, claimed: claimed, allowsVertical: allowsVertical) {
             if let location = kept(cluster) { free.append(location) }
         }
-        return blocks + mergedLines(
+        let captions = mergedLines(
             analysis, free, detectsFurigana: detectsFurigana, allowsVertical: allowsVertical
         )
+        return blocks + captions.flatMap {
+            splitCaptions(analysis, $0, detectsFurigana: detectsFurigana, allowsVertical: allowsVertical)
+        }
+    }
+
+    // A full-width space is valid inside a phrase. Separate neighbouring
+    // captions only if a clear gutter runs through multiple rows of both.
+    private static func splitCaptions(
+        _ analysis: MangaPageAnalysis, _ block: MangaTextLocation, detectsFurigana: Bool, allowsVertical: Bool
+    ) -> [MangaTextLocation] {
+        let em = block.layout.glyphSize
+        guard !block.layout.isVertical, block.layout.lineCount >= 2, em > 0,
+              Double(block.textBounds.width) >= 5 * em else { return [block] }
+        let ink = block.inkIDs.map { analysis.inkBlobs[Int($0)] }.sorted { $0.minX < $1.minX }
+        guard var end = ink.first?.maxX else { return [block] }
+        let lines = textLines(analysis, location: block)
+        var best = 0
+        var cut = 0
+        for blob in ink {
+            let gap = blob.minX - end - 1
+            if Double(gap) >= em, gap > best, Double(end - block.textBounds.minX + 1) >= em * 1.8,
+               Double(block.textBounds.maxX - blob.minX + 1) >= em * 1.8,
+               lines.filter({ Double(end - $0.rect.minX) >= em && Double($0.rect.maxX - blob.minX) >= em }).count >= 2 {
+                best = gap
+                cut = blob.minX
+            }
+            end = max(end, blob.maxX)
+        }
+        guard best > 0 else { return [block] }
+        let left = block.inkIDs.filter { analysis.inkBlobs[Int($0)].minX < cut }
+        let right = block.inkIDs.filter { analysis.inkBlobs[Int($0)].minX >= cut }
+        let halves = [left, right].map {
+            freeTextLocation(analysis, ids: $0, detectsFurigana: detectsFurigana, allowsVertical: allowsVertical)
+        }
+        guard halves.allSatisfy({ !$0.layout.isVertical && $0.layout.lineCount >= 2 }) else { return [block] }
+        return halves
     }
 
     /// A free-text cluster without its lines that are not text (2.6.0): a

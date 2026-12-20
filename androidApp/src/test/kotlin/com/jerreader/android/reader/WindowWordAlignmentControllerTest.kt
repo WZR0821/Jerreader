@@ -20,7 +20,7 @@ class WindowWordAlignmentControllerTest {
         isAi: Boolean = true,
         limit: Long? = null,
         used: Long = 0L,
-        unit: (Int) -> TapWordUnit? = { if (it == 0) TapWordUnit(0, 1, false) else if (it == 1) TapWordUnit(1, 2, true) else null }
+        unit: suspend (Int) -> TapWordUnit? = { if (it == 0) TapWordUnit(0, 1, false) else if (it == 1) TapWordUnit(1, 2, true) else null }
     ) = WindowWordAlignmentController(
         scope = CoroutineScope(Dispatchers.Unconfined),
         source = source, translation = translation, sourceLanguage = LanguageCode.JAPANESE,
@@ -71,5 +71,31 @@ class WindowWordAlignmentControllerTest {
         nonAi.onTap(0); delay(100)
         assertEquals(0, ai.textRequests.size)
         assertEquals(listOf(0 until 1), nonAi.translationHighlights)
+    }
+
+    @Test fun slowSegmentationCannotReplaceNewerTap() = runBlocking {
+        val ai = MockStructuredAI { "猫" }
+        val first = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val c = controller(ai) { offset ->
+            if (offset == 0) first.await()
+            TapWordUnit(offset, offset + 1, offset == 1)
+        }
+        c.onTap(0)
+        c.onTap(1)
+        first.complete(Unit)
+        delay(400)
+        assertEquals(listOf(1 until 2), c.sourceHighlights)
+        c.onTap(1)
+        assertTrue(c.sourceHighlights.isEmpty())
+        assertTrue(ai.textRequests.isEmpty())
+    }
+
+    @Test fun explicitCompareDoesNotEscalateOfflineTranslation() = runBlocking {
+        val ai = MockStructuredAI { "猫" }
+        val c = controller(ai, isAi = false)
+        c.onCompare(0, 1)
+        delay(400)
+        assertEquals(listOf(0 until 1), c.translationHighlights)
+        assertTrue(ai.textRequests.isEmpty())
     }
 }

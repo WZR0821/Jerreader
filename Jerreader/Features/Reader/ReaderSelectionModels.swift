@@ -168,6 +168,29 @@ enum ReaderTapInteractionPolicy {
         return rtl && (atEdge || resting) && delta <= width / 2 + 0.5
     }
 
+    /// Readium multiplies a persisted progression by scrollWidth.
+    /// 7236 / 26914 round-trips as 7235.999999999999, which WebKit
+    /// may truncate to 7235 CSS points. Allow one point, not one page.
+    static func restoredPageIndex(distance: CGFloat, width: CGFloat) -> CGFloat {
+        guard width > 1, distance.isFinite else { return 0 }
+        return floor((max(0, distance) + 1) / width)
+    }
+
+    // If a chapter was remounted or has no selectable text, use its
+    // progression, never a pixel distance measured in the old viewport.
+    static func rotatedOffset(
+        glyph: CGFloat?, from x: CGFloat, oldWidth: CGFloat, oldContent: CGFloat,
+        width: CGFloat, content: CGFloat, rtl: Bool
+    ) -> CGFloat {
+        guard width > 1, oldWidth > 1, oldContent >= oldWidth, content > width else { return 0 }
+        let maximum = content - width
+        let distance = rtl ? oldContent - oldWidth - x : x
+        let projected = max(0, distance) / oldContent * content
+        let anchor = glyph.flatMap { $0.isFinite && $0 >= 0 && $0 <= content ? $0 : nil } ?? projected
+        let snapped = min(maximum, floor(anchor / width) * width)
+        return rtl ? maximum - snapped : snapped
+    }
+
     static func suppressesPageTurn(
         quickSentenceTranslationEnabled: Bool,
         disablesTapPageTurnsDuringQuickTranslation: Bool

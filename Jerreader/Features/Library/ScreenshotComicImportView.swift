@@ -1488,22 +1488,33 @@ struct PageDraft: Equatable, Sendable {
         var path: [CGPoint]
         var width: Double
         var mode: Int
+        var onSource: Bool
     }
     var light = 0.0, contrast = 1.0, edge = 0.0, gutter = 0.0, spine = 0.5
     var joint = 0.0, rise = 0.0, scale = 1.0, angle = 0.0
     var merge = false, swap = false, scan = false
     var strokes: [Stroke] = []
 
-    func render(_ first: URL, next: URL?, preview: Bool) async throws -> CGImage {
+    func render(_ first: URL, next: URL?, preview: Bool, reviewed: Bool = false) async throws -> CGImage {
         func load(_ url: URL) throws -> CGImage {
             let raw = PhotoScanImageIO.loadCGImage(url, maxLong: preview ? 960 : 3600)
             guard let raw else { throw ScreenshotComicError.unreadablePicture("") }
             return raw
         }
         var raw = try load(first)
+        let originalInk = strokes.filter { $0.onSource }
+        if !originalInk.isEmpty {
+            raw = try paint(raw, strokes: originalInk, light: 0, contrast: 1)
+        }
         if scan || edge != 0 || gutter != 0 {
             var rgb = PhotoScanImageIO.rgbImage(from: raw)
-            if scan {
+            if scan && reviewed {
+                // Keep the reviewed frame. Re-detecting a sheet with no desk
+                // around it can crop the first or last line of text.
+                var params = EnhanceParams()
+                params.trimFraction = 0
+                rgb = enhancePage(rgb, params: params).0
+            } else if scan {
                 var options = ScanOptions()
                 options.splitSpreads = false
                 options.orientationOverride = 0
@@ -1543,6 +1554,11 @@ struct PageDraft: Equatable, Sendable {
             raw = joined
         }
         try Task.checkCancellation()
+        return try paint(raw, strokes: strokes.filter { !$0.onSource }, light: light, contrast: contrast)
+    }
+
+    private func paint(_ raw: CGImage, strokes: [Stroke], light: Double, contrast: Double) throws -> CGImage {
+        if light == 0, contrast == 1, strokes.isEmpty { return raw }
         let w = raw.width, h = raw.height
         guard let original = ScreenshotComicPipeline.rgbaPixels(of: raw) else { throw ScreenshotComicError.unreadablePicture("") }
         var pixels = original
@@ -1594,6 +1610,7 @@ private struct PageEditorSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var index = 0
     @State private var draft = PageDraft()
+    @State private var sliderStart: PageDraft?
     @State private var past: [PageDraft] = []
     @State private var future: [PageDraft] = []
     @State private var picture: CGImage?
@@ -1606,17 +1623,27 @@ private struct PageEditorSheet: View {
     @State private var version = UUID()
     private var hasNext: Bool { index+1 < model.entries.count }
     private func edit(_ f: (inout PageDraft) -> Void) {
-        past.append(draft); future = []; f(&draft)
+        let old = draft
+        f(&draft)
+        guard old != draft else { return }
+        past.append(old)
+        future = []
         if past.count > 50 { past.removeFirst() }
     }
     private func slider(_ label: String, _ key: WritableKeyPath<PageDraft, Double>, _ bounds: ClosedRange<Double>) -> some View {
         HStack {
             Text(label)
             Slider(value: Binding(get: { draft[keyPath: key] }, set: { draft[keyPath: key] = $0 }), in: bounds,
-                   onEditingChanged: { active in if active {
-                       past.append(draft); future = []
-                       if past.count > 50 { past.removeFirst() }
-                   } }).accessibilityLabel(label)
+                   onEditingChanged: { active in
+                       if active { sliderStart = draft }
+                       else {
+                           defer { sliderStart = nil }
+                           guard let old = sliderStart, old != draft else { return }
+                           past.append(old)
+                           future = []
+                           if past.count > 50 { past.removeFirst() }
+                       }
+                   }).accessibilityLabel(label)
             Text(String(format: "%.2f", draft[keyPath: key])).monospacedDigit()
         }
     }
@@ -1643,6 +1670,8 @@ private struct PageEditorSheet: View {
                 if let problem { Text(problem).foregroundStyle(.red).font(.caption) }
                 ScrollView {
                     controls
+                        .padding(.trailing, 14)
+                        .padding(.vertical, 4)
                 }.accessibilityIdentifier("page-controls")
             }.padding().disabled(busy).overlay { if busy { ProgressView("正在处理副本…") } }
             .navigationTitle("编辑页面").navigationBarTitleDisplayMode(.inline)
@@ -1660,7 +1689,7 @@ private struct PageEditorSheet: View {
             let recipe = comparing ? PageDraft() : draft
             do {
                 try await Task.sleep(for: .milliseconds(110))
-                let image = try await recipe.render(first, next: second, preview: true)
+                let image = try await recipe.render(first, next: second, preview: true, reviewed: model.comicSource == .photo)
                 if request == version, !Task.isCancelled { picture = image; problem = nil }
             } catch { if !Task.isCancelled { problem = error.localizedDescription } }
         }
@@ -1675,7 +1704,11 @@ private struct PageEditorSheet: View {
                                 guard !comparing, g.size.width > 0, g.size.height > 0 else { return }
                                 path.append(CGPoint(x: min(1,max(0,v.location.x/g.size.width)), y: min(1,max(0,v.location.y/g.size.height))))
                             }.onEnded { _ in
-                                if !path.isEmpty { edit { $0.strokes.append(.init(path: path, width: width, mode: brush)) }; path = [] }
+                                if !path.isEmpty {
+                                    let onSource = !draft.merge && !draft.scan && draft.edge == 0 && draft.gutter == 0
+                                    edit { $0.strokes.append(.init(path: path, width: width, mode: brush, onSource: onSource)) }
+                                    path = []
+                                }
                             })
                         if let p = path.last {
                             Circle().stroke(.orange, lineWidth: 2).frame(width: width*2*min(g.size.width,g.size.height))
@@ -1722,17 +1755,22 @@ private struct PageEditorSheet: View {
         let location = index
         var recipe = draft
         if all {
-            recipe = PageDraft(light: draft.light, contrast: draft.contrast, scan: true)
+            recipe = PageDraft(light: draft.light, contrast: draft.contrast, scan: draft.scan)
         }
         Task {
             defer { busy = false }
             do {
                 var updated = rows
+                var pairs = model.halves
+                var staged: [URL] = []
+                defer { for folder in staged { try? FileManager.default.removeItem(at: folder) } }
                 for i in rows.indices where (all ? rows[i].included : i == location) {
                     let source = rows[i].picture.source
                     let next = recipe.merge && i+1 < rows.count ? rows[i+1].picture.source.fileURL : nil
-                    let image = try await recipe.render(source.fileURL, next: next, preview: false)
-                    let temp = try ScreenshotImportFiles.makeFolder().appendingPathComponent("edit.png")
+                    let image = try await recipe.render(source.fileURL, next: next, preview: false, reviewed: model.comicSource == .photo)
+                    let folder = try ScreenshotImportFiles.makeFolder()
+                    staged.append(folder)
+                    let temp = folder.appendingPathComponent("edit.png")
                     let prepared = try await Task.detached(priority: .userInitiated) {
                         guard PhotoScanImageIO.writePNG(image, to: temp) else { throw ScreenshotComicError.unreadablePicture("") }
                         return try ScreenshotComicPipeline.prepare(ScreenshotSourcePicture(fileURL: temp, fileName: source.fileName,
@@ -1741,14 +1779,17 @@ private struct PageEditorSheet: View {
                     let full = ScreenshotBox.full(width: prepared.pixelWidth, height: prepared.pixelHeight)
                     updated[i] = .init(picture: prepared, included: rows[i].included, flag: .none, box: full, stripBox: full)
                     if let halves = model.halves[rows[i].id] {
-                        model.halves[updated[i].id] = halves
+                        pairs[updated[i].id] = halves
                     }
                 }
                 if recipe.merge && location+1 < rows.count {
-                    model.halves[updated[location].id] = [rows[location], rows[location+1]]
+                    pairs[updated[location].id] = [rows[location], rows[location+1]]
                     updated.remove(at: location+1)
                 }
+                try Task.checkCancellation()
+                model.halves = pairs
                 model.commitEdit(updated)
+                staged.removeAll()
                 dismiss()
             } catch { problem = "编辑未保存。" + error.localizedDescription }
         }

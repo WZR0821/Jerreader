@@ -128,11 +128,19 @@ class WindowAlignmentFlowTest {
                 assertEquals(1, mock.textRequests.size)
 
                 // 3. A particle sends nothing.
-                tapAt(source, sourceText.indexOf("は"))
-                SystemClock.sleep(900)
+                val particle = sourceText.indexOf("は")
+                tapAt(source, particle)
+                awaitUntil("only the particle is highlighted") {
+                    washed(source) == listOf(particle until particle + 1) && washed(translation).isEmpty()
+                }
+                screenshot("window-compare-particle")
                 assertEquals("a particle must not be sent", 1, mock.textRequests.size)
-                tapAt(source, sourceText.indexOf("は"))
-                SystemClock.sleep(300)
+                tapAt(source, particle)
+                awaitUntil("the second tap clears the particle") {
+                    washed(source).isEmpty() && washed(translation).isEmpty()
+                }
+                assertEquals("clearing sends nothing", 1, mock.textRequests.size)
+                screenshot("window-compare-particle-cleared")
 
                 // 4. A long press selects a stretch; 对照 sends exactly that.
                 val wordStart = sourceText.indexOf("新しい")

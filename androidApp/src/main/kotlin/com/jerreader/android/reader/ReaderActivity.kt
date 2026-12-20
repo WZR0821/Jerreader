@@ -182,6 +182,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlin.math.abs
@@ -192,12 +193,14 @@ import org.readium.adapter.pdfium.navigator.PdfiumDefaults
 import org.readium.adapter.pdfium.navigator.PdfiumEngineProvider
 import org.readium.r2.navigator.DecorableNavigator
 import org.readium.r2.navigator.Decoration
+import org.readium.r2.navigator.HyperlinkNavigator
 import org.readium.r2.navigator.epub.EpubNavigatorFactory
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
 import org.readium.r2.navigator.epub.EpubPreferences
 import org.readium.r2.navigator.pdf.PdfNavigatorFactory
 import org.readium.r2.navigator.pdf.PdfNavigatorFragment
 import org.readium.r2.shared.ExperimentalReadiumApi
+import org.readium.r2.shared.util.AbsoluteUrl
 import org.readium.r2.shared.publication.Link
 import org.readium.r2.shared.publication.Locator
 import org.readium.r2.shared.publication.Publication
@@ -229,6 +232,41 @@ class ReaderActivity : AppCompatActivity() {
     // Readium debounces currentLocator. The target chapter can already be on
     // screen while latestLocator still belongs to the page we just left.
     private var pendingChapterTarget: Locator? = null
+    private var pendingSince = 0L
+
+    // Readium may emit the old resource while a jump is settling. Expire a
+    // rejected or unreported jump so it cannot affect a later orientation change.
+    private fun pendingJump(): Locator? {
+        if (android.os.SystemClock.elapsedRealtime() - pendingSince > 8_000) pendingChapterTarget = null
+        return pendingChapterTarget
+    }
+
+    private data class SpineTurn(val targetIndex: Int, val step: Int, val landOnLast: Boolean)
+
+    private fun navigateToLocator(
+        target: Locator,
+        outlineFragment: String? = null,
+        seekProgression: Double? = null,
+        turn: SpineTurn? = null
+    ): Boolean {
+        val epub = navigator ?: return pdfNavigator?.go(target, animated = false) ?: false
+        val resource = target.href.toString().substringBefore('#')
+        val previous = epub.currentLocator.value.href.toString().substringBefore('#')
+        pendingChapterTarget = target
+        pendingSince = android.os.SystemClock.elapsedRealtime()
+        pageContainer?.beginNavigation()
+        if (!epub.go(target, animated = false)) {
+            pendingChapterTarget = null
+            return false
+        }
+        if (turn != null || resource != previous || chapterFrame != null ||
+            (outlineFragment != null || seekProgression != null) && verticalPage() != null
+        ) {
+            waitForEpubFrame(resource, target, outlineFragment, seekProgression, turn = turn)
+        }
+        pageContainer?.alignSoon()
+        return true
+    }
     private var latestLocatorJson: String? = null
     private var rootView: FrameLayout? = null
     private var tableOfContents = emptyList<ReaderChapter>()
@@ -243,6 +281,30 @@ class ReaderActivity : AppCompatActivity() {
 
     /** Puts a long press on the glyph under the finger (see [ReaderLongPressAim]); EPUB only. */
     private val longPressAim = ReaderLongPressAim { navigator != null && pdfNavigator == null }
+
+    private val epubLinks = object : EpubNavigatorFragment.Listener {
+        override fun shouldFollowInternalLink(link: Link, context: HyperlinkNavigator.LinkContext?): Boolean {
+            // Readium follows links in the book itself without going through
+            // our contents sheet. Show the same progress view for a spine
+            // change, but leave in-page links and footnotes alone.
+            if (context is HyperlinkNavigator.FootnoteContext) return true
+            val url = link.url().toString()
+            val target = url.substringBefore('#')
+            runOnUiThread {
+                val epub = navigator ?: return@runOnUiThread
+                if (isFinishing || isDestroyed || frameListener != null ||
+                    epub.currentLocator.value.href.toString().substringBefore('#') == target ||
+                    readingOrder.none { it.url().toString().substringBefore('#') == target }) return@runOnUiThread
+                pageContainer?.beginNavigation()
+                val fragment = android.net.Uri.parse(url).fragment?.takeIf { it.isNotBlank() }
+                waitForEpubFrame(target, outlineFragment = fragment)
+            }
+            return true
+        }
+
+        // Keep the existing behaviour of not opening external URLs.
+        override fun onExternalLinkActivated(url: AbsoluteUrl) = Unit
+    }
 
     /**
      * Each EPUB page Readium finishes loading gets the selection bridge (see
@@ -353,6 +415,7 @@ class ReaderActivity : AppCompatActivity() {
     }
     /** Where 加批注 on the card would put a PDF note (see `annotateTranslatedText`). */
     internal fun pdfAnnotationLocatorForTesting(): Locator? = pdfSelectionLocator() ?: latestLocator
+    internal val translationLocatorForTesting: String? get() = currentTranslationLocatorJson
     private var currentTranslationLocatorJson: String? = null
 
     /** The AI chips of the translation card and what they answered (2.1.0 §4–§5). */
@@ -475,6 +538,8 @@ class ReaderActivity : AppCompatActivity() {
     private var isCurrentPositionBookmarked by mutableStateOf(false)
     private var currentChapterIndex by mutableIntStateOf(-1)
     private var currentChapterName by mutableStateOf("")
+    // Keep the title shown in the bars separate from the title used by reading sessions.
+    private var visibleChapterTitle by mutableStateOf("")
     private var searchQuery by mutableStateOf("")
     private var searchResults by mutableStateOf(emptyList<ReaderSearchResultItem>())
     internal var searchPhase by mutableStateOf(BookSearchPhase.IDLE)
@@ -513,6 +578,8 @@ class ReaderActivity : AppCompatActivity() {
     private var focusRectPx by mutableStateOf<RectF?>(null)
     /** 更多 › 窗口不透明度…: the small panel with the slider is open. */
     private var showWindowOpacityPanel by mutableStateOf(false)
+    // Both the card shadow and PDF remapping follow the same gesture.
+    private var floatingCardDragging by mutableStateOf(false)
     private var cardDragX by mutableFloatStateOf(0f)
     private var cardDragY by mutableFloatStateOf(0f)
     private var anchorLeftPx by mutableIntStateOf(0)
@@ -653,6 +720,18 @@ class ReaderActivity : AppCompatActivity() {
         val geometryJson: String? = null
     )
 
+    private var viewportOrientation = android.content.res.Configuration.ORIENTATION_UNDEFINED
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        val rotated = viewportOrientation != newConfig.orientation
+        viewportOrientation = newConfig.orientation
+        super.onConfigurationChanged(newConfig)
+        // A configuration update for night mode or the keyboard must not
+        // start navigation. A chapter jump already owns its visual callback.
+        if (rotated && navigator != null && frameListener == null && !isReaderWindowOpen()) {
+            waitForEpubFrame(rotating = true)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // Android may restore Navigator fragments before the publication is
         // reopened. A dummy factory makes restoration safe until we replace it.
@@ -662,6 +741,7 @@ class ReaderActivity : AppCompatActivity() {
             EpubNavigatorFragment.createDummyFactory()
         }
         super.onCreate(savedInstanceState)
+        viewportOrientation = resources.configuration.orientation
 
         supportFragmentManager.findFragmentByTag(NAVIGATOR_TAG)?.let { restored ->
             supportFragmentManager.commitNow { remove(restored) }
@@ -725,6 +805,7 @@ class ReaderActivity : AppCompatActivity() {
 
     @SuppressLint("LogNotTimber")
     override fun onDestroy() {
+        finishFrameWait()
         stopSearch()
         searchFlash?.cancel()
         session.recorder.pause()
@@ -758,12 +839,7 @@ class ReaderActivity : AppCompatActivity() {
             graph.applicationScope.launch {
                 // R6-T1-android-3: a book removed from the shelf while the reader closes (a test, or 删除 right
                 // after leaving) leaves nothing to compare; that is not a changed file and must not crash.
-                if (!File(closedSnapshot.path).isFile) return@launch
-                val unchanged = try {
-                    PublicationIntegrity.isUnchanged(closedSnapshot)
-                } catch (_: java.io.FileNotFoundException) {
-                    return@launch // deleted between the existence check and the read
-                }
+                val unchanged = PublicationIntegrity.unchangedOrRemoved(closedSnapshot)
                 if (!unchanged) {
                     Log.e(INTEGRITY_TAG, "Readium session changed immutable publication bytes or mtime")
                 }
@@ -882,15 +958,10 @@ class ReaderActivity : AppCompatActivity() {
         val root = FrameLayout(this).apply { setBackgroundColor(pageColorArgb()) }
         val readerContainer = VerticalPageContainer(this,
             page = ::verticalPage,
+            onAligned = ::recordVerticalCut,
             blocked = { isReaderWindowOpen() || tapTranslationController?.selecting == true },
             rtl = { navigator?.settings?.value?.readingProgression == org.readium.r2.navigator.preferences.ReadingProgression.RTL },
-            boundary = { step ->
-                val target = readingOrder.getOrNull(currentChapterIndex + step)
-                if (target != null) {
-                    previousChapterEnd = if (step < 0) target.url().toString().substringBefore('#') else null
-                    goToAdjacentChapter(step)
-                }
-            }
+            boundary = { step -> turnAcrossSpine(chapterForTurn(), step) }
         ).apply { id = R.id.reader_container }
         root.addView(
             readerContainer,
@@ -899,12 +970,17 @@ class ReaderActivity : AppCompatActivity() {
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
         )
-        // iOS's loading card; attachNavigator hides it once the page is up.
+        // A cross-chapter quotation needs both layout and a scroll to its
+        // page. Keep the intermediate first page behind the progress view.
+        root.addView(chapterPaper, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+        // EPUB keeps the loading card until the central document can draw.
         root.addView(
             readerComposeView {
                 ReaderLoadingView(
-                    title = book?.title?.let { "正在打开《$it》" } ?: "正在打开…",
-                    detail = "正在由 Readium 解析 ${loadingFormatName()} 内容"
+                    title = if (rotatingPage) "正在调整排版…" else if (loadingChapter) "正在跳转章节…" else book?.title?.let { "正在打开《$it》" } ?: "正在打开…",
+                    detail = if (rotatingPage) "正在定位当前段落" else if (loadingChapter) "正在加载目标位置" else "正在由 Readium 解析 ${loadingFormatName()} 内容"
                 )
             }.apply { id = R.id.reader_loading },
             FrameLayout.LayoutParams(
@@ -917,7 +993,7 @@ class ReaderActivity : AppCompatActivity() {
         val topChrome = readerComposeView {
             val appPreferences by graph.appSettings.preferences.collectAsState()
             ReaderTopChrome(
-                chapterTitle = currentChapterName,
+                chapterTitle = visibleChapterTitle,
                 bookTitle = book?.title ?: "Jerreader",
                 isBookmarked = isCurrentPositionBookmarked,
                 // The reader's own 关闭 leaves the reader even with a window open (the back gesture would only close the window).
@@ -946,7 +1022,7 @@ class ReaderActivity : AppCompatActivity() {
             val appPreferences by graph.appSettings.preferences.collectAsState()
             val translationPreferences by graph.translationSettings.preferences.collectAsState()
             ReaderBottomChrome(
-                chapterLabel = currentChapterName,
+                chapterLabel = visibleChapterTitle,
                 progress = currentProgress,
                 showProgress = appPreferences.showReadingProgress,
                 chapterLabelAt = ::chapterTitleAtProgress,
@@ -1054,7 +1130,16 @@ class ReaderActivity : AppCompatActivity() {
 
         verticalMargins = graph.appSettings.preferences.value.verticalMargins
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            // Transient status/navigation bars must not resize the Readium viewport.
+            val bars = insets.getInsetsIgnoringVisibility(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            // Three-button navigation can sit on either side in landscape.
+            // Inset the common parent so Readium, its highlights and the
+            // floating layers continue to use the same horizontal origin.
+            if (root.paddingLeft != bars.left || root.paddingRight != bars.right) {
+                root.updatePadding(left = bars.left, right = bars.right)
+            }
             systemBarTopPx = bars.top
             systemBarBottomPx = bars.bottom
             chromeTopInsetPx = maxOf(
@@ -1179,13 +1264,13 @@ class ReaderActivity : AppCompatActivity() {
             (ReaderInterfaceDefaults.CONTENT_EDGE_INSET_DP * density).roundToInt()
         }
         val edge = (pageGap - (2 * density).roundToInt()).coerceAtLeast(0)
-        val minimum = (12 * density).roundToInt()
+        val minimum = ((if (pdfPublicationOpen) 44 else 12) * density).roundToInt()
         revealTopView?.let { view ->
-            val height = maxOf(systemBarTopPx + edge, minimum)
+            val height = systemBarTopPx + maxOf(edge, minimum)
             if (view.layoutParams?.height != height) view.updateLayoutParams { this.height = height }
         }
         revealBottomView?.let { view ->
-            val height = maxOf(systemBarBottomPx + edge, minimum)
+            val height = systemBarBottomPx + maxOf(edge, minimum)
             if (view.layoutParams?.height != height) view.updateLayoutParams { this.height = height }
         }
     }
@@ -1340,6 +1425,31 @@ class ReaderActivity : AppCompatActivity() {
 
     /** The 阅读与翻译 sheet's window while it is open. */
     private var appearanceSheetWindow: android.view.Window? = null
+    private var appearanceAnchor: Pair<String, Locator.Text>? = null
+    private var appearanceOffset = -1
+
+    private fun captureAppearanceAnchor(dialog: ComponentDialog) {
+        val epub = navigator ?: return
+        if (pendingJump() != null || publication?.metadata?.layout == org.readium.r2.shared.publication.Layout.FIXED) return
+        val page = visibleEpubWebView() as? android.webkit.WebView ?: return
+        val url = page.url ?: return
+        val href = epub.currentLocator.value.href.toString().substringBefore('#')
+        val path = android.net.Uri.parse(href).path?.trimStart('/') ?: return
+        if (path.isBlank() || !android.net.Uri.parse(url).path.orEmpty().endsWith("/$path")) return
+        val bookId = book?.id ?: return
+        val script = ReaderLayoutAnchor.script(bookId, href, page === verticalPage())
+        page.evaluateJavascript(script) { raw ->
+            if (!dialog.isShowing || appearanceSheetWindow !== dialog.window || navigator !== epub ||
+                page !== visibleEpubWebView() || page.url != url || pendingJump() != null ||
+                epub.currentLocator.value.href.toString().substringBefore('#') != href) return@evaluateJavascript
+            val parts = runCatching { org.json.JSONArray(raw) }.getOrNull() ?: return@evaluateJavascript
+            val text = parts.optString(1).takeIf { it.isNotBlank() } ?: return@evaluateJavascript
+            appearanceOffset = parts.optInt(3, -1)
+            appearanceAnchor = href to Locator.Text(
+                before = parts.optString(0), highlight = text, after = parts.optString(2)
+            )
+        }
+    }
 
     /**
      * The sheet is its own window. Its top shows the dimmed page, so the status
@@ -1433,7 +1543,7 @@ class ReaderActivity : AppCompatActivity() {
      * `outlineItem(atProgression:)`).
      */
     private fun chapterTitleAtProgress(progress: Double): String {
-        if (positions.isEmpty()) return currentChapterName
+        if (positions.isEmpty()) return visibleChapterTitle
         val index = ((positions.size - 1) * progress.coerceIn(0.0, 1.0)).toInt()
             .coerceIn(0, positions.lastIndex)
         val target = positions[index]
@@ -1483,13 +1593,13 @@ class ReaderActivity : AppCompatActivity() {
             asset,
             allowUserInteraction = false,
             onCreatePublication = {
-                if (!installed && manifest.conformsTo(Publication.Profile.EPUB) &&
-                    manifest.metadata.layout != org.readium.r2.shared.publication.Layout.FIXED
-                ) {
-                    container = org.readium.r2.shared.util.resource.TransformingContainer(
-                        container,
-                        writingModeInjection::transform
-                    )
+                if (!installed && manifest.conformsTo(Publication.Profile.EPUB)) {
+                    val guarded = ReaderResourceContainer(container)
+                    container = if (manifest.metadata.layout == org.readium.r2.shared.publication.Layout.FIXED) {
+                        guarded
+                    } else {
+                        org.readium.r2.shared.util.resource.TransformingContainer(guarded, writingModeInjection::transform)
+                    }
                     installed = true
                 }
             }
@@ -1498,6 +1608,10 @@ class ReaderActivity : AppCompatActivity() {
             return
         }
 
+        if (isDestroyed || isFinishing || !kotlin.coroutines.coroutineContext.isActive) {
+            openedPublication.close()
+            return
+        }
         if (openedPublication.isRestricted) {
             openedPublication.close()
             showError("当前出版物受保护，Jerreader 不会尝试绕过 DRM。")
@@ -1566,7 +1680,8 @@ class ReaderActivity : AppCompatActivity() {
                     },
                     onBlankTap = ::handleContentTap,
                     onWordAnchor = ::updateWordAnchor,
-                    tapGate = tapGate
+                    tapGate = tapGate,
+                    onWordTapStarted = { tapTranslationController?.forgetVisibleTranslation() }
                 )
                 wordInteractionController = wordController
                 val tapController = ReaderTapTranslationController(
@@ -1585,6 +1700,7 @@ class ReaderActivity : AppCompatActivity() {
                     onAnnotateRequested = ::requestAnnotationForSelection,
                     onHapticFeedback = ::performTranslationHaptic,
                     onHighlightChanged = ::updateSelectionAnchor,
+                    onTranslationStarted = wordController::invalidateForNewLookup,
                     onSelectionInvalidated = ::clearTransientCardPresentation,
                     appearance = { currentAppearance },
                     onBlankTap = ::handleContentTap,
@@ -1597,10 +1713,14 @@ class ReaderActivity : AppCompatActivity() {
                 val factory = navigatorFactory.createFragmentFactory(
                     initialLocator = initialLocator,
                     initialPreferences = basePreferences,
+                    listener = epubLinks,
                     paginationListener = epubPageLoads,
                     configuration = epubConfiguration(navigatorFactory, tapController, basePreferences)
                 )
-                attachEpubNavigator(factory)
+                val resumeProgression = initialLocator?.locations?.progression?.takeIf {
+                    !intent.hasExtra(EXTRA_INITIAL_LOCATOR) && publicationWritingModeIsVertical && !currentAppearance.scroll
+                }
+                attachEpubNavigator(factory, resumeProgression = resumeProgression)
             }
 
             openedPublication.conformsTo(Publication.Profile.PDF) -> {
@@ -1608,6 +1728,7 @@ class ReaderActivity : AppCompatActivity() {
                 // Must be set before any stored locator is parsed: PDF
                 // locators from Jerreader 1.4.1 and earlier are one page ahead.
                 pdfPublicationOpen = true
+                updateRevealZoneHeights()
                 val initialLocator = (intent.getStringExtra(EXTRA_INITIAL_LOCATOR) ?: libraryBook?.locatorJson)?.let(::parseLocator)
                 val factory = PdfNavigatorFactory(
                     openedPublication,
@@ -1691,12 +1812,149 @@ class ReaderActivity : AppCompatActivity() {
         updateReaderContentPadding()
     }
 
-    private fun attachEpubNavigator(factory: FragmentFactory) {
+    // Loading is a sibling of the navigator. Showing it cannot resize the
+    // viewport. Do not start a wait for overlays, in-resource turns or theme changes.
+    private val chapterPaper by lazy {
+        View(this).apply {
+            visibility = View.GONE
+            isClickable = true
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+    }
+    private var rotatingPage by mutableStateOf(false)
+    private var loadingChapter by mutableStateOf(false)
+    private var frameListener: ViewTreeObserver.OnPreDrawListener? = null
+    private var chapterFrame: kotlinx.coroutines.CompletableDeferred<Boolean>? = null
+    private val frameDeadline = Runnable { finishFrameWait() }
+
+    private fun finishFrameWait(painted: Boolean = false) {
+        val listener = frameListener ?: return
+        frameListener = null
+        readerContainerView?.apply {
+            removeCallbacks(frameDeadline)
+            viewTreeObserver.takeIf { it.isAlive }?.removeOnPreDrawListener(listener)
+        }
+        findViewById<View>(R.id.reader_loading)?.visibility = View.GONE
+        chapterPaper.visibility = View.GONE
+        val completion = chapterFrame
+        chapterFrame = null
+        completion?.complete(painted)
+    }
+
+    /** Only the central WebView for the requested resource may end the wait.
+     * A neighbouring preload or the previous page's callback must not hide
+     * the progress card or start the search highlight timer. */
+    private fun waitForEpubFrame(
+        resource: String? = null,
+        locator: Locator? = null,
+        outlineFragment: String? = null,
+        seekProgression: Double? = null,
+        rotating: Boolean = false,
+        restoringLayout: Boolean = false,
+        turn: SpineTurn? = null
+    ) {
+        finishFrameWait()
+        val loading = findViewById<View>(R.id.reader_loading) ?: return
+        val container = readerContainerView ?: return
+        rotatingPage = rotating
+        loadingChapter = resource != null
+        val target = resource?.let { android.net.Uri.parse(it).path?.trimStart('/') }
+        val quote = locator?.text?.takeIf { !it.highlight.isNullOrBlank() }
+        if (resource != null) {
+            chapterFrame = kotlinx.coroutines.CompletableDeferred()
+        }
+        // The first frame after go() can already contain an empty WebView.
+        // Start the indicator in that same frame, not after a timer.
+        loading.visibility = View.VISIBLE
+        if (quote != null || rotating) {
+            chapterPaper.setBackgroundColor(pageColorArgb())
+            chapterPaper.visibility = View.VISIBLE
+        }
+        var pending: android.webkit.WebView? = null
+        val listener = object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                val page = visibleEpubWebView() as? android.webkit.WebView ?: return true
+                val url = page.url
+                if (page === pending || url.isNullOrEmpty() || url == "about:blank" || page.progress < 100) return true
+                if (!target.isNullOrBlank()) {
+                    val path = android.net.Uri.parse(url).path.orEmpty()
+                    if (path != target && !path.endsWith("/$target")) return true
+                }
+                pending = page
+                val owner = this
+                page.postVisualStateCallback(0L, object : android.webkit.WebView.VisualStateCallback() {
+                    override fun onComplete(requestId: Long) {
+                        if (frameListener !== owner || pending !== page) return
+                        fun current() = page.isAttachedToWindow && page === visibleEpubWebView() && page.url == url
+                        if (!current()) {
+                            pending = null
+                            return
+                        }
+                        val pages = pageContainer
+                        fun settled() {
+                            if (frameListener === owner && current()) {
+                                page.postVisualStateCallback(1L, object : android.webkit.WebView.VisualStateCallback() {
+                                    override fun onComplete(requestId: Long) {
+                                        if (frameListener === owner && current()) finishFrameWait(painted = true)
+                                    }
+                                })
+                            }
+                        }
+                        if (turn != null) {
+                            // Repeated hrefs are ambiguous and locator updates can lag.
+                            // Only a sequential turn carries an exact spine position.
+                            page.evaluateJavascript(VerticalPageContainer.hiddenNavigationOnly) { hidden ->
+                                if (frameListener !== owner || !current()) return@evaluateJavascript
+                                if (hidden == "true" && turnAcrossSpine(turn.targetIndex, turn.step, turn.landOnLast)) {
+                                    return@evaluateJavascript
+                                }
+                                // A round trip can finish before Readium publishes
+                                // the intermediate locators. Place the visible edge
+                                // even if the start and end locator are identical.
+                                if (pages != null && page === verticalPage()) {
+                                    previousChapterEnd = null
+                                    pages.revealProgress(if (turn.landOnLast) 1.0 else 0.0, ::settled)
+                                } else finishFrameWait(painted = true)
+                            }
+                        } else if (rotating && pages != null && page === verticalPage()) {
+                            pages.alignNow(::settled)
+                        } else if (restoringLayout && quote != null && !publicationWritingModeIsVertical) {
+                            val script = VerticalPageContainer.horizontalQuote(
+                                quote.before.orEmpty(), quote.highlight.orEmpty(), quote.after.orEmpty(), currentAppearance.scroll
+                            )
+                            page.evaluateJavascript(script) { settled() }
+                        } else if (pages == null || page !== verticalPage()) finishFrameWait(painted = true)
+                        else if (outlineFragment != null) pages.revealFragment(outlineFragment, ::settled)
+                        else if (seekProgression != null) pages.revealProgress(seekProgression, ::settled)
+                        else if (quote != null) pages.revealQuote(
+                            quote.before.orEmpty(), quote.highlight.orEmpty(), quote.after.orEmpty(), ::settled
+                        )
+                        else finishFrameWait(painted = true)
+                    }
+                })
+                return true
+            }
+        }
+        frameListener = listener
+        container.viewTreeObserver.addOnPreDrawListener(listener)
+        container.postDelayed(frameDeadline, if (resource == null) READER_OPEN_TIMEOUT_MILLIS else 8_000L)
+        container.postInvalidateOnAnimation()
+    }
+
+    private fun attachEpubNavigator(
+        factory: FragmentFactory,
+        resumeQuote: Locator? = null,
+        resumeProgression: Double? = null
+    ) {
         attachNavigator(factory, EpubNavigatorFragment::class.java)
         val epubNavigator = supportFragmentManager.findFragmentByTag(NAVIGATOR_TAG)
             as? EpubNavigatorFragment
             ?: return
         navigator = epubNavigator
+        waitForEpubFrame(
+            resumeQuote?.href?.toString()?.substringBefore('#'), resumeQuote,
+            seekProgression = resumeProgression, restoringLayout = resumeQuote != null
+        )
         // 翻页方式 can change while the book is open; follow what Readium resolved.
         navigatorSettingsJob?.cancel()
         navigatorSettingsJob = lifecycleScope.launch {
@@ -1803,7 +2061,7 @@ class ReaderActivity : AppCompatActivity() {
             tapGate = pdfTapGate,
             readingOrigin = ::currentReadingOrigin,
             tapWords = graph.tapWords,
-            onWordTap = { word, sentence, language -> pdfWordController.lookupResolved(word, sentence, language) }
+            onWordTap = { word, sentence, language -> pdfWordController.lookupResolved(word, sentence, language) != null }
         )
         pdfTranslationController = controller
         controller.attach(fragment)
@@ -1876,6 +2134,29 @@ class ReaderActivity : AppCompatActivity() {
         pdfGeometryRefreshPosted = false
     }
 
+    // In a vertical resource Readium reports the containing publication
+    // position, not always the cut actually on screen. Preserve the fractional
+    // offset of the aligned column using the same units as revealProgress.
+    private fun recordVerticalCut(web: android.webkit.WebView, fraction: Double) {
+        val current = latestLocator ?: return
+        if (web !== verticalPage() || pendingJump() != null || isFinishing || isDestroyed) return
+        val href = current.href.toString().substringBefore('#')
+        val path = android.net.Uri.parse(href).path?.trimStart('/') ?: return
+        if (path.isBlank() || !android.net.Uri.parse(web.url ?: return).path.orEmpty().endsWith("/$path")) return
+        val loc = current.locations
+        if (loc.progression == fraction) return
+        val start = positions.firstOrNull { it.href == current.href }?.locations?.totalProgression
+        val end = chapterEndProgression(currentChapterIndex)
+        val total = if (start != null && end != null && end > start)
+            start + (end - start) * fraction else loc.totalProgression
+        val aligned = current.copy(locations = loc.copy(progression = fraction, totalProgression = total))
+        val json = aligned.toJSON().toString()
+        latestLocator = aligned
+        latestLocatorJson = json
+        currentProgress = total ?: currentProgress
+        session.recorder.recordPosition(json, currentProgress)
+    }
+
     private fun observeLocator(collect: suspend (suspend (Locator) -> Unit) -> Unit) {
         locatorObservationJob?.cancel()
         locatorObservationJob = lifecycleScope.launch {
@@ -1884,12 +2165,16 @@ class ReaderActivity : AppCompatActivity() {
                 // tells later reads it already uses Readium 3.4 page positions.
                 if (pageContainer?.dragging == true) return@collect
                 val locator = if (pdfPublicationOpen) PdfLocatorFormat.mark(emitted) else emitted
+                pendingJump()?.let { target ->
+                    if (locator.href.toString().substringBefore('#') != target.href.toString().substringBefore('#')) return@collect
+                    val fragments = target.locations.fragments
+                    if (fragments.isNotEmpty() && locator.locations.fragments.isNotEmpty() &&
+                        fragments.none { it in locator.locations.fragments }) return@collect
+                    pendingChapterTarget = null
+                }
                 readerTapGate?.noteScrollOrPageEnded()
                 resetTransientReaderState()
                 val locatorJson = locator.toJSON().toString()
-                if (locator.href == pendingChapterTarget?.href || locator.href != latestLocator?.href) {
-                    pendingChapterTarget = null
-                }
                 latestLocator = locator
                 latestLocatorJson = locatorJson
                 currentProgress = PdfLocatorFormat.readingProgress(
@@ -1900,7 +2185,7 @@ class ReaderActivity : AppCompatActivity() {
                 val previousChapterIndex = currentChapterIndex
                 val previousChapterName = currentChapterName
                 currentChapterIndex = readingOrder.indexOfFirst {
-                    it.url().toString() == locator.href.toString()
+                    it.url().toString().substringBefore('#') == locator.href.toString().substringBefore('#')
                 }
                 if (currentChapterIndex != previousChapterIndex) {
                     val fromEnd = previousChapterEnd == locator.href.toString().substringBefore('#')
@@ -1909,7 +2194,16 @@ class ReaderActivity : AppCompatActivity() {
                     tapTranslationController?.ensureNativeSelectionBridge()
                     longPressAim.attach(navigator?.publicationView)
                 }
+                // Readium can finish a restored scroll after onPageLoaded.
+                // Recheck the settled offset, including on a same-spine jump.
+                if (verticalPage() != null) pageContainer?.alignSoon()
                 currentChapterName = currentChapterTitle(locator)
+                // A repaired EPUB outline can name a chapter even if the raw locator
+                // merely repeats the book title. Resolve the same row as navigation.
+                visibleChapterTitle = if (pdfPublicationOpen) currentChapterName else {
+                    val activeTitle = outlineId()?.let { tableOfContentsLinks[it]?.title }
+                    EpubOutline.displayTitle(activeTitle, currentChapterName)
+                }
                 // Reading on into the next chapter offers its 90-second loop
                 // through the AI button's dot; nothing pops up over the page.
                 if (book != null && previousChapterIndex >= 0 &&
@@ -1919,7 +2213,7 @@ class ReaderActivity : AppCompatActivity() {
                     finishedChapterTitle = previousChapterName
                     hasCompanionUpdate = true
                 }
-                applyWritingModeOverride()
+                if (currentChapterIndex != previousChapterIndex) applyWritingModeOverride()
                 refreshBookmarkState()
                 refreshPdfAnnotationRects(locator)
                 session.recorder.recordPosition(locatorJson, currentProgress)
@@ -1973,7 +2267,9 @@ class ReaderActivity : AppCompatActivity() {
         factory: FragmentFactory,
         fragmentClass: Class<out androidx.fragment.app.Fragment>
     ) {
-        findViewById<View>(R.id.reader_loading)?.visibility = View.GONE
+        if (fragmentClass != EpubNavigatorFragment::class.java) {
+            findViewById<View>(R.id.reader_loading)?.visibility = View.GONE
+        }
         supportFragmentManager.fragmentFactory = factory
         supportFragmentManager.commitNow {
             replace(R.id.reader_container, fragmentClass, Bundle(), NAVIGATOR_TAG)
@@ -2011,12 +2307,9 @@ class ReaderActivity : AppCompatActivity() {
     internal fun navigateToChapter(chapterId: String): Boolean {
         val link = tableOfContentsLinks[chapterId] ?: return false
         lastChapterJump = chapterId
-        pageContainer?.alignSoon()
-        val epub = navigator ?: return pdfNavigator?.go(link, animated = false) ?: false
-        val target = publication?.locatorFromLink(link) ?: return false
-        if (!epub.go(target, animated = false)) return false
-        pendingChapterTarget = target.takeIf { it.href != latestLocator?.href }
-        return true
+        if (navigator == null) return pdfNavigator?.go(link, animated = false) ?: false
+        val fragment = android.net.Uri.parse(link.url().toString()).fragment?.takeIf { it.isNotBlank() }
+        return navigateToLocator(publication?.locatorFromLink(link) ?: return false, fragment)
     }
 
     // A scrolling chapter has no pages, so 上一页 / 下一页 step one chapter
@@ -2056,13 +2349,41 @@ class ReaderActivity : AppCompatActivity() {
         return true
     }
 
-    private fun goToAdjacentChapter(offset: Int) {
+    // The displayed document can be several items ahead of Readium's
+    // debounced locator after skipping hidden navigation pages. A second
+    // command must start from the accepted destination of the first one.
+    private fun chapterForTurn(): Int {
+        val href = pendingJump()?.href?.toString()?.substringBefore('#') ?: return currentChapterIndex
+        return readingOrder.indexOfFirst { it.url().toString().substringBefore('#') == href }
+            .takeIf { it >= 0 } ?: currentChapterIndex
+    }
+
+    private fun turnAcrossSpine(index: Int, step: Int, landOnLast: Boolean = step < 0): Boolean {
+        if (index !in readingOrder.indices || step != -1 && step != 1) return false
+        val current = readingOrder[index].url().toString().substringBefore('#')
+        var next = index + step
+        while (next in readingOrder.indices && readingOrder[next].url().toString().substringBefore('#') == current) {
+            next += step
+        }
+        val link = readingOrder.getOrNull(next) ?: return false
+        val target = publication?.locatorFromLink(link) ?: return false
+        previousChapterEnd = if (landOnLast) target.href.toString().substringBefore('#') else null
+        if (navigateToLocator(target, turn = SpineTurn(next, step, landOnLast))) return true
+        previousChapterEnd = null
+        return false
+    }
+
+    internal fun goToAdjacentChapter(offset: Int) {
         if (pdfPublicationOpen && goToAdjacentPdfChapter(offset)) return
         if (readingOrder.isEmpty()) return
-        val target = (currentChapterIndex + offset).coerceIn(0, readingOrder.lastIndex)
-        if (target == currentChapterIndex) return
-        val link = readingOrder[target]
-        navigator?.go(link, animated = false) ?: pdfNavigator?.go(link, animated = false)
+        if (navigator == null) {
+            val target = (currentChapterIndex + offset).coerceIn(0, readingOrder.lastIndex)
+            if (target != currentChapterIndex) pdfNavigator?.go(readingOrder[target], animated = false)
+            return
+        }
+        // Both chapter buttons land at the beginning, even when the spine
+        // includes a hidden landmarks page between two visible resources.
+        turnAcrossSpine(chapterForTurn(), offset, landOnLast = false)
     }
 
     private fun goToProgress(progress: Double) {
@@ -2075,8 +2396,7 @@ class ReaderActivity : AppCompatActivity() {
         if (positions.isEmpty()) return
         val index = ((positions.size - 1) * clamped).toInt().coerceIn(0, positions.lastIndex)
         val target = positions[index]
-        pageContainer?.alignSoon()
-        navigator?.go(target, animated = false) ?: pdfNavigator?.go(target, animated = false)
+        navigateToLocator(target, seekProgression = target.locations.progression)
     }
 
     private fun bookmarkKey(locator: Locator): String = buildString {
@@ -2142,7 +2462,7 @@ class ReaderActivity : AppCompatActivity() {
         pdfNavigator?.let { stylePdfAsPageCard(it) }
         val updated = appearance.toEpubPreferences(basePreferences)
         basePreferences = updated
-        navigator?.submitPreferences(updated)
+        if (previousOrientation == appearance.orientation) navigator?.submitPreferences(updated)
         tapTranslationController?.refreshSelectionAppearance()
         // The sentence marker is painted once, in the colours of that moment.
         // On new paper or with a new selection colour it would keep the old
@@ -2162,6 +2482,14 @@ class ReaderActivity : AppCompatActivity() {
         // 横排. Rebuilding the navigator at the current locator applies it.
         if (previousOrientation != appearance.orientation && publication != null) {
             recreateNavigatorForOrientation(updated)
+        } else if (previous.scroll && !appearance.scroll && verticalPage() != null && pendingJump() == null) {
+            // A continuous scroll can stop between two page cuts without a
+            // locator event. Resolve the actual visible quote on the new page.
+            val current = latestLocator
+            val href = current?.href?.toString()?.substringBefore('#')
+            val anchor = appearanceAnchor?.takeIf { it.first == href }?.second
+            if (current != null && anchor != null) waitForEpubFrame(href, current.copy(text = anchor))
+            else pageContainer?.alignSoon()
         }
 
         val bookId = book?.id ?: return
@@ -2174,7 +2502,16 @@ class ReaderActivity : AppCompatActivity() {
     private fun recreateNavigatorForOrientation(preferences: EpubPreferences) {
         val openedPublication = publication ?: return
         val tapController = tapTranslationController ?: return
-        val resumeLocator = pendingChapterTarget ?: navigator?.currentLocator?.value ?: latestLocator
+        val pending = pendingJump()
+        val current = pending ?: latestLocator ?: navigator?.currentLocator?.value
+        // A jump still in flight has priority over any quote from the outgoing page.
+        val anchor = if (pending == null && current != null) {
+            appearanceAnchor?.takeIf { it.first == current.href.toString().substringBefore('#') }?.second
+        } else null
+        if (anchor != null && current != null) {
+            book?.let { ReaderLayoutAnchor.remember(it.id, current.href.toString().substringBefore('#'), appearanceOffset) }
+        }
+        val resumeLocator = if (anchor != null) current?.copy(text = anchor) else current
         navigator?.removeDecorationListener(annotationDecorationListener)
         wordInteractionController?.detach()
         tapController.detach()
@@ -2186,10 +2523,11 @@ class ReaderActivity : AppCompatActivity() {
         val factory = navigatorFactory.createFragmentFactory(
             initialLocator = resumeLocator,
             initialPreferences = preferences,
+            listener = epubLinks,
             paginationListener = epubPageLoads,
             configuration = epubConfiguration(navigatorFactory, tapController, preferences)
         )
-        attachEpubNavigator(factory)
+        attachEpubNavigator(factory, resumeLocator?.takeIf { anchor != null || pending != null })
     }
 
     /**
@@ -2340,7 +2678,7 @@ class ReaderActivity : AppCompatActivity() {
                 phase = searchPhase,
                 selectedHit = lastHit,
                 onLoadMore = ::loadMoreHits,
-                currentChapterTitle = currentChapterName.takeIf { it.isNotBlank() },
+                currentChapterTitle = visibleChapterTitle.takeIf { it.isNotBlank() },
                 chapters = tableOfContents,
                 bookmarks = bookmarks.map { record ->
                     ReaderBookmarkItem(
@@ -2379,15 +2717,22 @@ class ReaderActivity : AppCompatActivity() {
                         if (epub == null) pdfNavigator?.go(locator, animated = false)
                         else {
                             searchFlash?.cancel()
-                            epub.go(locator, animated = false)
-                            pageContainer?.alignSoon()
-                            searchFlash = lifecycleScope.launch {
-                                try {
-                                    epub.applyDecorations(listOf(Decoration(id = id, locator = locator,
-                                        style = Decoration.Style.Highlight(tint = 0xFFFFC44D.toInt()))), "reader-search")
-                                    delay(2400)
-                                } finally {
-                                    if (navigator === epub) epub.applyDecorations(emptyList(), "reader-search")
+                            if (navigateToLocator(locator)) {
+                                val destination = chapterFrame
+                                searchFlash = lifecycleScope.launch {
+                                    if (destination?.await() == false || navigator !== epub) return@launch
+                                    if (destination == null) pageContainer?.revealQuote(
+                                        locator.text.before.orEmpty(),
+                                        locator.text.highlight.orEmpty(),
+                                        locator.text.after.orEmpty()
+                                    )
+                                    try {
+                                        epub.applyDecorations(listOf(Decoration(id = id, locator = locator,
+                                            style = Decoration.Style.Highlight(tint = 0xFFFFC44D.toInt()))), "reader-search")
+                                        delay(2400)
+                                    } finally {
+                                        if (navigator === epub) epub.applyDecorations(emptyList(), "reader-search")
+                                    }
                                 }
                             }
                         }
@@ -2403,9 +2748,7 @@ class ReaderActivity : AppCompatActivity() {
                         ?.locatorJson
                         ?.let(::parseLocator)
                         ?.let { locator ->
-                            pageContainer?.alignSoon()
-                            navigator?.go(locator, animated = false)
-                                ?: pdfNavigator?.go(locator, animated = false)
+                            navigateToLocator(locator)
                         }
                     dialog.dismiss()
                 },
@@ -2417,9 +2760,7 @@ class ReaderActivity : AppCompatActivity() {
                         ?.locatorJson
                         ?.let(::parseLocator)
                         ?.let { locator ->
-                            pageContainer?.alignSoon()
-                            navigator?.go(locator, animated = false)
-                                ?: pdfNavigator?.go(locator, animated = false)
+                            navigateToLocator(locator)
                         }
                     dialog.dismiss()
                 },
@@ -2550,6 +2891,8 @@ class ReaderActivity : AppCompatActivity() {
      */
     private fun showAppearance() {
         closeReaderWindow()
+        val original = currentAppearance
+        val initialMargins = verticalMargins
         val dialog = ComponentDialog(this, android.R.style.Theme_Translucent_NoTitleBar)
         dialog.setContentView(dialogComposeView {
             ReaderTheme {
@@ -2578,8 +2921,33 @@ class ReaderActivity : AppCompatActivity() {
                 sheetBars.hide(WindowInsetsCompat.Type.statusBars())
             }
         }
-        dialog.setOnDismissListener { appearanceSheetWindow = null }
+        dialog.setOnDismissListener {
+            if (appearanceSheetWindow === dialog.window) {
+                appearanceSheetWindow = null
+                // Keep the character from before the first slider movement.
+                // Re-anchoring on every intermediate page drifts towards the
+                // chapter start, particularly when changing several settings.
+                val now = currentAppearance
+                val resized = original.font != now.font || original.fontScale != now.fontScale ||
+                    original.lineHeight != now.lineHeight || original.paragraphSpacing != now.paragraphSpacing ||
+                    original.pageMargins != now.pageMargins || initialMargins != verticalMargins
+                if (resized && original.orientation == now.orientation && !original.scroll &&
+                    !isFinishing && !isDestroyed && verticalPage() != null && pendingJump() == null
+                ) {
+                    val current = navigator?.currentLocator?.value
+                    val href = current?.href?.toString()?.substringBefore('#')
+                    val quote = appearanceAnchor?.takeIf { it.first == href }?.second
+                    if (current != null && href != null && quote != null) {
+                        book?.let { ReaderLayoutAnchor.remember(it.id, href, appearanceOffset) }
+                        waitForEpubFrame(href, current.copy(text = quote))
+                    }
+                }
+                appearanceAnchor = null
+            }
+        }
+        appearanceAnchor = null
         dialog.show()
+        captureAppearanceAnchor(dialog)
     }
 
     private fun requestAnnotationForSelection() {
@@ -2727,8 +3095,8 @@ class ReaderActivity : AppCompatActivity() {
 
     /**
      * Puts the PDF selection back on its sentence after the page was dragged
-     * or zoomed, as the saved annotations are. Only the paint moves: the card
-     * stays where it is, since the reader may have dragged it there.
+     * or zoomed. An automatically placed card needs the new selection too.
+     * Keep a reader-positioned card at the origin chosen by its drag.
      */
     private fun refreshPdfSelectionRect() {
         if (selectionRects.isEmpty()) return
@@ -2737,14 +3105,20 @@ class ReaderActivity : AppCompatActivity() {
         val geometry = controller.selectionGeometry() ?: return
         val pageIndex = controller.selectionPageIndex() ?: return
         if (view.width <= 0 || view.height <= 0) return
+        val viewport = controller.viewportSignature()
         lifecycleScope.launch {
             // Line by line, so the moved highlight keeps its outline shape.
             val mapped = controller.mapSelectionLinesToView(view.width, view.height)
                 ?: controller.mapPageGeometryToView(geometry, pageIndex, view.width, view.height)?.let(::listOf)
                 ?: return@launch
             // The selection may have been dismissed or replaced meanwhile.
-            if (selectionRects.isNotEmpty() && controller.selectionGeometry() == geometry) {
+            if (controller !== pdfTranslationController || selectionRects.isEmpty() ||
+                controller.selectionGeometry() != geometry || controller.selectionPageIndex() != pageIndex ||
+                controller.viewportSignature() != viewport) return@launch
+            if (floatingCardDragging || cardDragX != 0f || cardDragY != 0f) {
                 selectionRects = mapped
+            } else {
+                applySelectionRects(mapped, paints = true, focus = null)
             }
         }
     }
@@ -2806,7 +3180,9 @@ class ReaderActivity : AppCompatActivity() {
         }
     }
 
-    private fun saveAnnotation(target: PendingAnnotation, note: String, color: String) {
+    private fun saveAnnotation(
+        target: PendingAnnotation, note: String, color: String, onSaved: () -> Unit = {}
+    ) {
         val libraryBook = book ?: return
         lifecycleScope.launch {
             val existingId = target.existingId
@@ -2825,6 +3201,7 @@ class ReaderActivity : AppCompatActivity() {
                     geometryJson = target.geometryJson
                 )
             }
+            onSaved()
             navigator?.clearSelection()
         }
     }
@@ -2856,8 +3233,6 @@ class ReaderActivity : AppCompatActivity() {
     @androidx.compose.runtime.Composable
     private fun ReaderFloatingLayer() {
         var grammarDraft by androidx.compose.runtime.remember { mutableStateOf<com.jerreader.android.data.GrammarNoteEntity?>(null) }
-        // iOS drops the card's shadow while it is dragged.
-        var floatingCardDragging by androidx.compose.runtime.remember { mutableStateOf(false) }
         grammarDraft?.let { draft ->
             com.jerreader.android.ui.GrammarNoteEditor(draft, graph.learningRecords) { grammarDraft = null }
         }
@@ -2980,26 +3355,34 @@ class ReaderActivity : AppCompatActivity() {
                 CardBodyText.LINE_HEIGHT_SP.sp.toPx().roundToInt() / density.density.toDouble()
             }
             val raisedLimit = if (cardUnfolded || translation != null) with(density) { preferredCardHeight.toPx() } / density.density else null
+            val paperState = rememberReaderPaper(if (pdfNavigator != null) "pdf" else "novel", false, translationPreferences.windowOpacity)
+            val selectionFrame = RectF(
+                minOf(anchorLeftPx, anchorRightPx).toFloat(), minOf(anchorTopPx, anchorBottomPx).toFloat(),
+                maxOf(anchorLeftPx, anchorRightPx).toFloat(), maxOf(anchorTopPx, anchorBottomPx).toFloat()
+            )
+            var wordMenuOpen by androidx.compose.runtime.remember(lookup?.analysis?.surfaceForm, translation != null) {
+                mutableStateOf(false)
+            }
+            val panelArea = rememberPanelArea(
+                showWindowOpacityPanel || wordMenuOpen, windowLayout, layerWidthPx, safeTopPx, safeBottomPx,
+                selectionFrame.takeIf { hasSelectionAnchor }, compactMenu = wordMenuOpen
+            )
             val cardModifier = Modifier.readerWindowPlacement(
                 state = windowLayout,
                 request = {
-                    val selectionFrame = RectF(
-                        minOf(anchorLeftPx, anchorRightPx).toFloat(), minOf(anchorTopPx, anchorBottomPx).toFloat(),
-                        maxOf(anchorLeftPx, anchorRightPx).toFloat(), maxOf(anchorTopPx, anchorBottomPx).toFloat()
-                    )
                     ReaderWindowLayoutRequest(
                         density = density.density,
                         layerWidthPx = layerWidthPx,
                         layerHeightPx = layerHeightPx,
-                        safe = RectF(0f, safeTopPx, layerWidthPx, safeBottomPx),
+                        safe = panelArea.card,
+                        panelOpen = panelArea.panel != null,
                         focus = focusRectPx?.takeIf { hasSelectionAnchor } ?: selectionFrame,
                         selection = selectionFrame,
                         vertical = isVertical,
                         kind = if (translation != null) com.jerreader.shared.library.ReaderWindowPlacement.Kind.TRANSLATION
                             else com.jerreader.shared.library.ReaderWindowPlacement.Kind.WORD,
                         // The header (44) and the body's top padding (2), and the action row under the text.
-                        fixedHeightDp = 46.0 + if (offersActionRow) ReaderWindowActionRowMetrics.HEIGHT_DP
-                            else if (offersWordFooter) com.jerreader.shared.ui.ReaderWordWindowFooter.HEIGHT_DP else 0,
+                        fixedHeightDp = 46.0 + if (offersWordFooter) com.jerreader.shared.ui.ReaderWordWindowFooter.HEIGHT_DP else 0,
                         // The word window's row raises the cap by its height: the body keeps the lines it had.
                         footerDp = if (offersWordFooter) com.jerreader.shared.ui.ReaderWordWindowFooter.HEIGHT_DP.toDouble() else 0.0,
                         lineHeightDp = bodyLineHeightDp,
@@ -3007,6 +3390,7 @@ class ReaderActivity : AppCompatActivity() {
                         contentWidthDp = if (translation != null) 240.0 else 272.0,
                         paragraph = translationPreferences.quickTranslationUnit ==
                             com.jerreader.shared.translation.QuickTranslationUnit.PARAGRAPH,
+                        dragging = floatingCardDragging,
                         userOriginPx = if (cardDragX != 0f || cardDragY != 0f) {
                             Offset(floatingCardPlacement.originX + cardDragX, floatingCardPlacement.originY + cardDragY)
                         } else null,
@@ -3121,7 +3505,7 @@ class ReaderActivity : AppCompatActivity() {
                     isAiTranslation = success?.result?.answerSource?.isAIModel == true,
                     revising = revision != null
                 )
-                FloatingSurface(cardModifier, dragging = floatingCardDragging) {
+                FloatingSurface(cardModifier, paperState.opacity, dragging = floatingCardDragging) {
                     TranslationCard(
                         state = translation,
                         // 更多 names the direction while it loads, from the
@@ -3175,7 +3559,6 @@ class ReaderActivity : AppCompatActivity() {
                         // iOS offers 日语注音 in every phase when the request
                         // reads or writes Japanese.
                         onToggleFurigana = if (
-                            (success?.result?.sourceLanguage ?: requestSource) == LanguageCode.JAPANESE ||
                             (success?.result?.targetLanguage ?: cardTarget) == LanguageCode.JAPANESE
                         ) {
                             { graph.appSettings.updateJapaneseFurigana(!interfacePreferences.japaneseFuriganaEnabled) }
@@ -3195,13 +3578,6 @@ class ReaderActivity : AppCompatActivity() {
                                 highlights = alignment?.translationHighlights.orEmpty(),
                                 waiting = alignment?.waiting == true
                             )
-                            // Not while 原文 is open: its 注音 reads the passage there.
-                            if (interfacePreferences.japaneseFuriganaEnabled && success.result.sourceLanguage == LanguageCode.JAPANESE &&
-                                !bookSource.isExpanded) {
-                                com.jerreader.shared.ui.JerreaderDivider(color = jerreaderPalette.line)
-                                Text("原文注音", style = MaterialTheme.typography.labelMedium, color = jerreaderPalette.secondaryText)
-                                com.jerreader.android.ui.JapaneseFuriganaText(success.sourceText, graph.offlineDictionary, Modifier.fillMaxWidth())
-                            }
                         },
                         onDismiss = ::dismissTranslation,
                         onRetry = ::retryTranslation,
@@ -3255,22 +3631,20 @@ class ReaderActivity : AppCompatActivity() {
                                 icon = com.jerreader.shared.ui.JerreaderIcon.SLIDERS,
                                 identifier = "translation-menu-opacity"
                             ) { showWindowOpacityPanel = true }
-                        ),
-                        // 划线 and 拷贝 under the text of a window a long press opened (2.10.0).
-                        footer = if (ReaderWindowActionRowMetrics.isOffered(windowTrigger ?: ReaderWindowTrigger.TAP)) {
-                            {
-                                ReaderWindowActionRow(
-                                    alreadyHighlighted = hasExistingAnnotationFor(translation.sourceText),
-                                    onHighlight = if (canAnnotate) {
-                                        { highlightTranslatedText(translation.sourceText) }
-                                    } else null,
-                                    onCopy = {
-                                        copyToClipboard(translation.sourceText.trim())
-                                        showCardToast("已拷贝")
-                                    }
-                                )
+                        ) + buildList {
+                            if (offersActionRow) {
+                                if (canAnnotate) add(com.jerreader.shared.ui.TranslationMenuEntry.Action(
+                                    "快速划线", com.jerreader.shared.ui.JerreaderIcon.HIGHLIGHTER,
+                                    enabled = !hasExistingAnnotationFor(translation.sourceText)
+                                ) { highlightTranslatedText(translation.sourceText) })
+                                add(com.jerreader.shared.ui.TranslationMenuEntry.Action(
+                                    "拷贝原文", com.jerreader.shared.ui.JerreaderIcon.COPY
+                                ) {
+                                    copyToClipboard(translation.sourceText.trim())
+                                    showCardToast("已拷贝")
+                                })
                             }
-                        } else null,
+                        },
                         onOpenSettings = ::openTranslationSettings,
                         scrollProbe = scrollProbe,
                         // The caption's 第 N 次查 (2.5.0); under the translation the hint's
@@ -3281,16 +3655,14 @@ class ReaderActivity : AppCompatActivity() {
                 }
                 if (showWindowOpacityPanel) {
                     ReaderWindowOpacityPanel(
-                        stored = translationPreferences.windowOpacity,
-                        hasBlur = com.jerreader.shared.ui.surfaceHasBlur(),
-                        onChange = graph.translationSettings::updateWindowOpacity,
+                        state = paperState, area = panelArea,
                         onDismiss = { showWindowOpacityPanel = false }
                     )
                 }
             } else if (lookup != null) {
                 // 2.10.0: a tap on a word opens this window, not the full sheet; 详细 opens the sheet.
                 val spokenWord = (lookup as? WordLookupCardState.Success)?.let(::wordWindowSpokenText)
-                FloatingSurface(cardModifier, dragging = floatingCardDragging) {
+                FloatingSurface(cardModifier, paperState.opacity, dragging = floatingCardDragging) {
                     ReaderWordWindowCard(
                         state = lookup,
                         isInVocabulary = wordWindowInVocabulary || lookupWordTally?.inVocabulary == true,
@@ -3306,25 +3678,22 @@ class ReaderActivity : AppCompatActivity() {
                         previousLine = wordWindowPrevious,
                         senseLine = wordWindowSense,
                         isHomograph = wordWindowHomograph,
-                        // 更多 › 窗口不透明度… (2.10.0, as the translation window's).
-                        menuEntries = listOf(
-                            com.jerreader.shared.ui.TranslationMenuEntry.Action(
-                                title = "窗口不透明度…",
-                                icon = com.jerreader.shared.ui.JerreaderIcon.SLIDERS,
-                                identifier = "word-window-menu-opacity"
-                            ) { showWindowOpacityPanel = true }
-                        ),
+                        onShowMenu = { wordMenuOpen = true },
                         onDrag = ::dragFloatingCard,
                         onDraggingChange = { floatingCardDragging = it },
                         onDragEnd = ::finishFloatingCardDrag,
                         scrollProbe = scrollProbe
                     )
                 }
-                if (showWindowOpacityPanel) {
+                if (wordMenuOpen) {
                     ReaderWindowOpacityPanel(
-                        stored = translationPreferences.windowOpacity,
-                        hasBlur = com.jerreader.shared.ui.surfaceHasBlur(),
-                        onChange = graph.translationSettings::updateWindowOpacity,
+                        state = paperState, area = panelArea,
+                        onAdjustOpacity = { showWindowOpacityPanel = true },
+                        onDismiss = { wordMenuOpen = false }
+                    )
+                } else if (showWindowOpacityPanel) {
+                    ReaderWindowOpacityPanel(
+                        state = paperState, area = panelArea,
                         onDismiss = { showWindowOpacityPanel = false }
                     )
                 }
@@ -3431,15 +3800,15 @@ class ReaderActivity : AppCompatActivity() {
     @androidx.compose.runtime.Composable
     private fun FloatingSurface(
         modifier: Modifier,
+        opacity: Double,
         dragging: Boolean = false,
         content: @androidx.compose.runtime.Composable () -> Unit
     ) {
         // 2.10.0 窗口不透明度: the paper's share over the page, the text always opaque.
-        val preferences by graph.translationSettings.preferences.collectAsState()
         com.jerreader.shared.ui.TranslationCardSurface(
             modifier = modifier,
             dragging = dragging,
-            windowOpacity = preferences.windowOpacity,
+            windowOpacity = opacity, blurLevel = 0,
             content = content
         )
     }
@@ -3545,6 +3914,7 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     private fun setFloatingLayerVisible(visible: Boolean) {
+        if (!visible) floatingCardDragging = false
         floatingLayer?.visibility = if (visible) View.VISIBLE else View.GONE
     }
 
@@ -3948,8 +4318,9 @@ class ReaderActivity : AppCompatActivity() {
         // A translation still arriving (2.1.0) stays one card: where the
         // reader dragged it holds until the whole text is in.
         val previous = currentTranslationState
-        val continuesStream = previous is TranslationCardState.Success && previous.isStreaming &&
-            state is TranslationCardState.Success && state.sourceText == previous.sourceText
+        // New taps invalidate the old presentation first. A loading card owns
+        // its manual offset even before the first chunk or a non-streaming reply.
+        val samePassage = previous != null && previous.sourceText == state.sourceText
         // 2.10.0: while a selection's handles are dragged the window keeps the
         // place the reader gave it (ReaderWindowFollow, as iOS).
         val trigger = if (pdfPublicationOpen) ReaderWindowTrigger.TAP
@@ -3959,7 +4330,7 @@ class ReaderActivity : AppCompatActivity() {
             next = trigger
         )
         windowTrigger = trigger
-        if (!continuesStream && !keepsPlace) {
+        if (!samePassage && !keepsPlace) {
             cardDragX = 0f
             cardDragY = 0f
             popupAvoidanceX = 0f
@@ -3986,7 +4357,8 @@ class ReaderActivity : AppCompatActivity() {
             cardLanguagePick = null
         }
         currentTranslationState = state
-        currentTranslationLocatorJson = latestLocatorJson
+        // In continuous PDF mode the sentence can be on an adjacent page.
+        currentTranslationLocatorJson = pdfSelectionLocator()?.toJSON()?.toString() ?: latestLocatorJson
         setFloatingLayerVisible(true)
         updateFloatingAnchor()
         if (state is TranslationCardState.Success && !state.isStreaming) {
@@ -4063,13 +4435,12 @@ class ReaderActivity : AppCompatActivity() {
                 otherTexts = listOfNotNull(selected?.text?.highlight),
                 geometryJson = geometryJson
             )
-            // iOS shows the new highlight on the page and says nothing.
-            saveAnnotation(draft, note = "", color = draft.color)
+            saveAnnotation(draft, note = "", color = draft.color) { showCardToast("已划线") }
         }
     }
 
     /** 更多's source languages after a failure: the 语言 row's change, asked again past the cache. */
-    private fun changeTranslationSourceLanguage(state: TranslationCardState, language: LanguageCode?) {
+    internal fun changeTranslationSourceLanguage(state: TranslationCardState, language: LanguageCode?) {
         changeTranslationLanguages(state, TranslationLanguagePair(language, currentCardTarget()), ignoreCache = true)
     }
 
@@ -4091,7 +4462,7 @@ class ReaderActivity : AppCompatActivity() {
             bookTitle = open.title,
             sourceKind = com.jerreader.shared.translation.ReadingOrigin.SOURCE_KIND_BOOK,
             origin = com.jerreader.shared.translation.ReadingOrigin.ORIGIN_CARD,
-            locatorJson = latestLocator?.toJSON()?.toString()
+            locatorJson = (pdfSelectionLocator() ?: latestLocator)?.toJSON()?.toString()
         )
     }
 
@@ -4119,7 +4490,7 @@ class ReaderActivity : AppCompatActivity() {
             val pdfController = pdfTranslationController
             val epubController = tapTranslationController
             if (pdfController != null) {
-                pdfController.translateExpanded(request)
+                pdfController.translateOnSelection(request)
             } else {
                 epubController?.translateExpanded(request)
             }
@@ -4158,7 +4529,7 @@ class ReaderActivity : AppCompatActivity() {
             val pdfController = pdfTranslationController
             val epubController = tapTranslationController
             if (pdfController != null) {
-                pdfController.translateExpanded(request)
+                pdfController.translateOnSelection(request)
             } else {
                 epubController?.translateExpanded(request)
             }
@@ -4412,6 +4783,7 @@ class ReaderActivity : AppCompatActivity() {
 
     private fun favoriteTranslation(state: TranslationCardState, result: TranslationResult) {
         val willBeFavorite = !isCurrentTranslationFavorited
+        val locatorJson = currentTranslationLocatorJson ?: latestLocatorJson
         isCurrentTranslationFavorited = willBeFavorite
         // iOS stars the translation without a message; only a failure is told.
         lifecycleScope.launch {
@@ -4422,7 +4794,7 @@ class ReaderActivity : AppCompatActivity() {
                         result = result,
                         bookId = book?.id,
                         bookTitle = book?.title,
-                        locatorJson = currentTranslationLocatorJson ?: latestLocatorJson
+                        locatorJson = locatorJson
                     )
                 } else {
                     graph.learningRecords.deleteTranslationFavorite(
@@ -5012,7 +5384,9 @@ class ReaderActivity : AppCompatActivity() {
     internal fun showTranslationGeometryForTesting(selection: RectF, vertical: Boolean, state: TranslationCardState.Success) {
         check(com.jerreader.android.BuildConfig.DEBUG)
         val viewport = checkNotNull(translationViewportForTesting)
-        val density = resources.displayMetrics.density
+        val density = interfaceDensity
+        // Injected coordinates have no tapped line from a previous real tap.
+        focusRectPx = null
         anchorLeftPx = (selection.left * density).toInt()
         anchorRightPx = (selection.right * density).toInt()
         anchorTopPx = (selection.top * density).toInt()
@@ -5281,6 +5655,7 @@ class ReaderActivity : AppCompatActivity() {
      * the way the shelf opened it; 返回书架 closes it.
      */
     private fun showError(message: String) {
+        finishFrameWait()
         val root = rootView ?: return
         root.removeAllViews()
         root.addView(

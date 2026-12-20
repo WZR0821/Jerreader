@@ -98,10 +98,16 @@ enum ReaderTapArbitration {
         }
     }
 
+    /// Also applies before a reader has ever presented a card. Being
+    /// outside a page-turn strip alone would still let this tap read text.
+    static func isSystemEdge(x: Double, width: Double) -> Bool {
+        x <= systemEdge || x >= width - systemEdge
+    }
+
     static func decide(_ input: Input) -> Action {
         // 1. Not a tap at all.
         if input.moved || input.holdMs > maximumHoldMs || input.fingers != 1 { return .none }
-        if input.startX <= systemEdge || input.startX >= input.viewWidth - systemEdge { return .none }
+        if isSystemEdge(x: input.startX, width: input.viewWidth) { return .none }
 
         // 2. Protection windows after another gesture.
         if let ms = input.msSinceScrollEnd, ms < scrollProtectionMs { return .none }
@@ -146,7 +152,7 @@ enum ReaderEdgeMode: String, CaseIterable {
     }
     func includes(x: CGFloat, width: CGFloat, comic: Bool = false) -> Bool {
         let distance = min(x, width - x)
-        guard distance > ReaderTapArbitration.systemEdge, self != .off else { return false }
+        guard !ReaderTapArbitration.isSystemEdge(x: x, width: width), self != .off else { return false }
         let limit = self == .blank ? min(56, max(36, width * 0.12))
             : ReaderTapArbitration.edgeWidth(surface: comic ? .comic : .book, viewWidth: width)
         return distance <= limit

@@ -39,6 +39,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -247,7 +248,7 @@ private fun PhotoScanReviewPage(model: PhotoScanViewModel, onContinue: () -> Uni
         if (model.isRunning && model.total > 0) {
             // iOS: a paper card, the count in semibold body text over a 4-high bar.
             PhotoScanProgressCard(
-                text = "正在处理 ${model.processed}/${model.total}",
+                text = model.progressLabel,
                 fraction = model.fraction
             )
         } else if (model.isReading) {
@@ -315,6 +316,8 @@ private fun PhotoScanReviewPage(model: PhotoScanViewModel, onContinue: () -> Uni
                     PhotoScanCard(
                         page = page,
                         number = number,
+                        original = if (number <= 2 && page.isProcessing && page.outputPath == null)
+                            model.photoForReview(page.photoId)?.file else null,
                         onRotate = { model.rotate(page.id) },
                         onFrame = { model.openFrame(page.id) },
                         onDelete = { model.delete(page.id) }
@@ -373,12 +376,14 @@ private fun PhotoScanProgressCard(text: String, fraction: Float?) {
 private fun PhotoScanCard(
     page: PhotoScanPage,
     number: Int,
+    original: File?,
     onRotate: () -> Unit,
     onFrame: () -> Unit,
     onDelete: () -> Unit
 ) {
     val colors = LocalJerreaderColors.current
     val busy = page.isProcessing
+    val thumbnail = rememberPageThumbnail(page.outputPath?.let(::File) ?: original, original != null)
     Column(
         Modifier
             .fillMaxWidth()
@@ -390,7 +395,6 @@ private fun PhotoScanCard(
                 .background(colors.secondaryText.copy(alpha = .12f)),
             contentAlignment = Alignment.Center
         ) {
-            val thumbnail = rememberPageThumbnail(page.outputPath?.let(::File))
             thumbnail?.let {
                 Image(
                     it.asImageBitmap(),
@@ -424,7 +428,11 @@ private fun PhotoScanCard(
             }
         }
         Text(
-            if (busy) "正在处理…" else page.displayHint,
+            when {
+                busy && original != null && thumbnail != null -> "原图预览 · 正在处理…"
+                busy -> "正在处理…"
+                else -> page.displayHint
+            },
             style = MaterialTheme.typography.labelSmall,
             color = if (page.needsAttention && !busy) colors.vermilion else colors.secondaryText,
             minLines = 2,
@@ -478,12 +486,17 @@ private fun RowScope.CardButton(
 
 /** The page's picture at card size, read off the main thread; null while it loads. */
 @Composable
-private fun rememberPageThumbnail(file: File?): Bitmap? {
+private fun rememberPageThumbnail(file: File?, original: Boolean): Bitmap? {
     if (file == null) return null
     val stamp = file.lastModified()
-    return produceState<Bitmap?>(initialValue = null, file.path, stamp) {
-        value = withContext(Dispatchers.IO) { decodeThumbnail(file, THUMBNAIL_LONG_SIDE) }
-    }.value
+    return key(file.path, stamp, original) {
+        produceState<Bitmap?>(initialValue = null) {
+            value = withContext(Dispatchers.IO) {
+                if (original) PhotoImageIO.decode(file, THUMBNAIL_LONG_SIDE)
+                else decodeThumbnail(file, THUMBNAIL_LONG_SIDE)
+            }
+        }.value
+    }
 }
 
 private const val THUMBNAIL_LONG_SIDE = 640

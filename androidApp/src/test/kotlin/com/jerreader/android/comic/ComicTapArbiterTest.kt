@@ -17,6 +17,20 @@ class ComicTapArbiterTest {
     private val edge = ComicTapArbiter.edgeWidth(width, minimumEdgePx = 44f * 2.75f)
 
     @Test
+    fun bothSystemInsetsAreInclusiveBeforeAnyCardIsShown() {
+        for (density in listOf(1f, 2.75f, 3f)) {
+            val right = width * density
+            val inset = 20f * density
+            for (x in listOf(0f, inset, right - inset, right)) {
+                assertTrue(ComicTapArbiter.isSystemEdge(x, right, density))
+            }
+            for (x in listOf(inset + 1, right - inset - 1)) {
+                assertFalse(ComicTapArbiter.isSystemEdge(x, right, density))
+            }
+        }
+    }
+
+    @Test
     fun theEdgesAreAtLeast44DpOr12PercentWide() {
         assertEquals(121f, edge, 0.001f)
         assertEquals(144f, ComicTapArbiter.edgeWidth(1_200f, minimumEdgePx = 121f), 0.001f)

@@ -70,6 +70,7 @@ class PageTranslationServiceTest {
         },
         sourceLanguage = LanguageCode.JAPANESE,
         targetLanguage = LanguageCode.CHINESE_SIMPLIFIED,
+        bookTitle = "测试漫画",
         previousPageTail = tail
     )
 
@@ -107,7 +108,7 @@ class PageTranslationServiceTest {
         assertTrue(system.getString("content").startsWith("你是漫画翻译。"))
         assertTrue(system.getString("content").endsWith(AIReadingActionPolicy.GUARD))
         val user = messages.getJSONObject(1).getString("content")
-        assertTrue(user, user.contains("<context>\n前の頁 → 上一页\n</context>"))
+        assertTrue(user, listOf("测试漫画", "前の頁", "上一页", "<context>").none { it in user })
         assertTrue(user, user.contains("其中 [3] 是旁白或说明框，其余是对白。"))
         assertTrue(user, user.endsWith("[1] おい、待てよ！\n[2] なんだよ\n[3] その夜……"))
     }
@@ -148,7 +149,7 @@ class PageTranslationServiceTest {
             assertEquals(2, result.requestCount)
             assertEquals(2, transport.calls.size)
             val followUp = JSONObject(transport.calls[1].body).getJSONArray("messages").getJSONObject(1).getString("content")
-            assertTrue(followUp, followUp.contains("あ → 甲\nい → 乙\n</context>"))
+            assertTrue(followUp, followUp.contains("あ\nい\n</context>"))
             assertTrue(followUp, followUp.endsWith("[1] う\n[2] え"))
             assertEquals(listOf(1, 2, 3, 4), partials.map { it.number })
         }

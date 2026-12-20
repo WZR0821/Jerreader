@@ -134,21 +134,26 @@ struct ReaderComicBlockImageSheet: View {
     let onDone: () -> Void
 
     var body: some View {
-        NavigationStack {
-            ScrollView([.horizontal, .vertical]) {
-                Image(uiImage: item.image)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(minWidth: 320)
-                    .padding()
+        VStack(spacing: 0) {
+            // Keep the crop outside the translucent navigation bar, even
+            // when a tall speech bubble is scrolled in the medium sheet.
+            HStack {
+                Text("原图")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button("完成", action: onDone)
+                    .frame(minWidth: 44, minHeight: 44)
             }
-            .navigationTitle("原图")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成", action: onDone)
-                }
-            }
+            .padding(.horizontal)
+            .padding(.top, 8)
+            Divider()
+            Image(uiImage: item.image)
+                .resizable()
+                .scaledToFit()
+                .padding()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityLabel("这一块的原图")
         }
         .presentationDetents([.medium, .large])
         .accessibilityIdentifier("comic-card-block-image")
@@ -328,7 +333,7 @@ struct ReaderCardTag: View {
 /// set in its language over as many lines as it takes, then 注音 (kana
 /// over it, from the same readings as the book card's 原文注音) and 修订.
 /// In 修订 the reading gives way to `editor` (原文修订, or 输入原文 for
-/// 手输) and the title row offers 取消. The card scrolls it within its
+/// 手输) with 取消 beside 重新翻译. The card scrolls it within its
 /// usual maximum height.
 struct ReaderComicSourceSection<Editor: View>: View {
     @Environment(\.colorScheme) private var colorScheme
@@ -345,7 +350,6 @@ struct ReaderComicSourceSection<Editor: View>: View {
     let languages: ReaderCardLanguageControls?
     let onToggleFurigana: () -> Void
     let onRevise: () -> Void
-    let onCancelRevision: () -> Void
     /// 原文点词对照 (2.10.0): a tap on a word of the reading finds it in the
     /// translation. nil: the reading takes no taps.
     let alignment: TapWordAlignmentController?
@@ -364,7 +368,6 @@ struct ReaderComicSourceSection<Editor: View>: View {
         alignment: TapWordAlignmentController? = nil,
         onToggleFurigana: @escaping () -> Void,
         onRevise: @escaping () -> Void,
-        onCancelRevision: @escaping () -> Void,
         @ViewBuilder editor: () -> Editor
     ) {
         self.source = source
@@ -379,7 +382,6 @@ struct ReaderComicSourceSection<Editor: View>: View {
         self.alignment = alignment
         self.onToggleFurigana = onToggleFurigana
         self.onRevise = onRevise
-        self.onCancelRevision = onCancelRevision
         self.editor = editor()
     }
 
@@ -388,10 +390,10 @@ struct ReaderComicSourceSection<Editor: View>: View {
             Divider()
                 .padding(.horizontal, 16)
             VStack(alignment: .leading, spacing: 8) {
-                titleRow
                 if isRevising {
                     editor
                 } else {
+                    titleRow
                     reading
                     if let hint = alignment?.noCorrespondenceHint {
                         Text(hint)
@@ -431,12 +433,6 @@ struct ReaderComicSourceSection<Editor: View>: View {
                 ReaderCardTag(text: "已修订", fill: JerreaderTheme.jade.opacity(colorScheme == .dark ? 0.18 : 0.14))
             }
             Spacer(minLength: 8)
-            if isRevising {
-                Button("取消", action: onCancelRevision)
-                    .buttonStyle(ReaderCardTextButtonStyle())
-                    .accessibilityLabel("取消修订")
-                    .accessibilityIdentifier("translation-card-source-cancel")
-            }
         }
         .frame(minHeight: 18)
     }
@@ -538,9 +534,16 @@ struct ReaderCardLanguageRow: View {
                     menus
                     Spacer(minLength: 0)
                 }
+                .fixedSize(horizontal: true, vertical: false)
                 VStack(alignment: .leading, spacing: 4) {
                     title
                     menus
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                VStack(alignment: .leading, spacing: 4) {
+                    title
+                    sourceMenu
+                    targetMenu
                 }
             }
             if controls.offersBookWideSource {
@@ -563,7 +566,7 @@ struct ReaderCardLanguageRow: View {
     private var title: some View {
         Text("语言")
             .font(.caption.weight(.semibold))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.primary)
             .accessibilityHidden(true)
     }
 
@@ -572,7 +575,7 @@ struct ReaderCardLanguageRow: View {
             sourceMenu
             Image(systemName: "arrow.right")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.primary)
                 .accessibilityHidden(true)
             targetMenu
         }
@@ -631,11 +634,12 @@ struct ReaderCardLanguageRow: View {
         HStack(spacing: 4) {
             Text(text)
                 .font(.footnote.weight(.medium))
-                .lineLimit(1)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
             Image(systemName: "chevron.down")
                 .font(.system(size: 9, weight: .bold))
         }
-        .foregroundStyle(Color.secondary)
+        .foregroundStyle(Color.primary)
         .padding(.horizontal, 10)
         .frame(minHeight: 30)
         .background(Color.primary.opacity(0.06), in: Capsule())
@@ -670,6 +674,7 @@ struct ReaderComicSourceEditor: View {
     let picture: UIImage?
     let onDraftChange: (String) -> Void
     let onCommit: (String) -> Void
+    let onCancelRevision: () -> Void
     let onShowPicture: () -> Void
     @State private var draft: String
     @FocusState private var isFocused: Bool
@@ -682,6 +687,7 @@ struct ReaderComicSourceEditor: View {
         picture: UIImage?,
         onDraftChange: @escaping (String) -> Void,
         onCommit: @escaping (String) -> Void,
+        onCancelRevision: @escaping () -> Void,
         onShowPicture: @escaping () -> Void
     ) {
         self.revision = revision
@@ -690,6 +696,7 @@ struct ReaderComicSourceEditor: View {
         self.picture = picture
         self.onDraftChange = onDraftChange
         self.onCommit = onCommit
+        self.onCancelRevision = onCancelRevision
         self.onShowPicture = onShowPicture
         _draft = State(initialValue: startingText)
     }
@@ -719,13 +726,16 @@ struct ReaderComicSourceEditor: View {
                 .accessibilityIdentifier("translation-card-source-picture-link")
             }
 
-            HStack(alignment: .center, spacing: 12) {
-                Text(revision.note)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            Text(revision.note)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 12) {
+                Spacer(minLength: 0)
+                Button("取消", action: onCancelRevision)
+                    .buttonStyle(ReaderCardTextButtonStyle())
+                    .accessibilityLabel("取消修订")
+                    .accessibilityIdentifier("translation-card-source-cancel")
                 Button(revision.commitTitle) {
                     commit()
                 }
@@ -822,9 +832,9 @@ struct ReaderComicSourceEditor: View {
 /// What 修订 shows for the room it has (2.6.0, DESIGN_2.0 §9.8): the card
 /// is at most `maximumCardHeight`, and the 原文 section in 修订 has to fit
 /// in it under the 44pt header (the translation above scrolls away). Per
-/// card height: header 44 + the section's hairline, title row and gaps 36.5
+/// card height: header 44 + the section's hairline, revision note and gaps 36.5
 /// + its bottom 14, then the strip and 8, the field (2 lines: 64; 1 line:
-/// 42), 查看原图 and 8, 8 and the 32pt row with 重新翻译.
+/// 42), 查看原图 and 8, 8 and the 32pt row with 取消 and 重新翻译.
 struct ReaderComicSourceEditorPlan: Equatable {
     /// The picture strip's height; nil without one.
     var pictureHeight: CGFloat?

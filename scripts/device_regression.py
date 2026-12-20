@@ -41,7 +41,8 @@ def kind(name):
     if name.split("#")[0] in ("reader.ReaderRealRubyBookTest", "reader.ReaderRealBookWindowTest",
                               "reader.ReaderRealBookWritingModeTest", "reader.ReaderRealBookSelectionMatrixTest"):
         return "book"
-    if name in PRIVATE_PHOTOS or name.split("#")[0] in ("library.ComicBoxSampleTest", "reader.ReaderOutlineRecoveryTest"):
+    if name in PRIVATE_PHOTOS or name.split("#")[0] in (
+            "library.PhotoBatchBookTest", "library.ComicBoxSampleTest", "reader.ReaderOutlineRecoveryTest"):
         return "photos"
     if name == "library.PhotoScanFlowTest":
         return "mixed"
@@ -101,6 +102,15 @@ def history(root, platform, wanted, synthetic=False):
     return records
 
 
+# The existing 31-image review/turn/delete runs took 788 s on Android and
+# 571 s on iOS. Budget the additional editor step until a full-book sample
+# is available. These estimates do not change the execution time limits.
+FULL_BOOK_ESTIMATES = {
+    "library.PhotoBatchBookTest": 900,
+    "JerreaderUITests/JerreaderPhotoScanUITests/testAll31PhotosAreEditedPublishedAndReopenedInOrder": 660,
+}
+
+
 def batches(platform, names, records, budget=480, synthetic=False):
     if not names or any(not re.fullmatch(PATTERNS[platform], n) for n in names):
         raise ValueError("expected explicit test names, without options or wildcards")
@@ -112,7 +122,7 @@ def batches(platform, names, records, budget=480, synthetic=False):
     for n in names:
         data = records.get(n, [])
         good = sorted(max(1, t) for t, status in data if status in ("ok", "passed"))
-        estimate = good[math.ceil(len(good) * .90) - 1] if good else 180
+        estimate = good[math.ceil(len(good) * .90) - 1] if good else FULL_BOOK_ESTIMATES.get(n.split("#")[0], 180)
         timeout = bool(data and data[0][1] == "timeout")
         if timeout:
             estimate = max(estimate, data[0][0])

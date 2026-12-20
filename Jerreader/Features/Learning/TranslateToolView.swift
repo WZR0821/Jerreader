@@ -1734,9 +1734,13 @@ enum JerreaderParagraphLayout {
         lineSpacing: CGFloat,
         reservesStreamingDot: Bool
     ) -> NSAttributedString {
+        // Reserve the ruby band only when a reading will actually be drawn.
+        // Use the same segmentation for sizing and rendering the paragraph.
+        let segments = furigana ? JapaneseFuriganaFormatter.segments(for: text) : []
+        let hasReadings = segments.contains { !$0.text.isEmpty && $0.reading?.isEmpty == false }
         let style = paragraphStyle(
             font: font,
-            furigana: furigana,
+            furigana: hasReadings,
             justified: isMostlyCJK(text),
             lineSpacing: lineSpacing
         )
@@ -1749,8 +1753,8 @@ enum JerreaderParagraphLayout {
             attributes[NSAttributedString.Key(kCTLanguageAttributeName as String)] = language.rawValue
         }
         let output = NSMutableAttributedString()
-        if furigana {
-            for segment in JapaneseFuriganaFormatter.segments(for: text) {
+        if hasReadings {
+            for segment in segments where !segment.text.isEmpty {
                 let piece = NSMutableAttributedString(string: segment.text, attributes: attributes)
                 if let reading = segment.reading, !reading.isEmpty {
                     piece.addAttribute(

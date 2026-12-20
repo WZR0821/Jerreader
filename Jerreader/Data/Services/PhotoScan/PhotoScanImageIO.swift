@@ -174,6 +174,35 @@ enum PhotoScanImageIO {
         let (nw, nh) = q == 2 ? (w, h) : (h, w)
         let space = cg.colorSpace
         let gray = space?.model == .monochrome
+        // Keep every sample of a scanned gray PNG, including the end of an
+        // unaligned row. Drawing through a rotated context can alter edge pixels.
+        if gray, let space, cg.bitsPerPixel == 8, cg.bitsPerComponent == 8,
+           cg.alphaInfo == .none, cg.decode == nil, !cg.isMask,
+           let source = cg.dataProvider?.data, cg.bytesPerRow >= w,
+           CFDataGetLength(source) / cg.bytesPerRow >= h {
+            let stride = cg.bytesPerRow
+            var bytes = Data(count: nw * nh)
+            (source as Data).withUnsafeBytes { (input: UnsafeRawBufferPointer) in
+                bytes.withUnsafeMutableBytes { (output: UnsafeMutableRawBufferPointer) in
+                    for y in 0..<h {
+                        let row = y * stride
+                        for x in 0..<w {
+                            let index: Int
+                            switch q {
+                            case 1: index = x * h + (h - 1 - y)
+                            case 2: index = (h - 1 - y) * w + (w - 1 - x)
+                            default: index = (w - 1 - x) * h + y
+                            }
+                            output[index] = input[row + x]
+                        }
+                    }
+                }
+            }
+            guard let provider = CGDataProvider(data: bytes as CFData) else { return nil }
+            return CGImage(width: nw, height: nh, bitsPerComponent: 8, bitsPerPixel: 8,
+                           bytesPerRow: nw, space: space, bitmapInfo: cg.bitmapInfo, provider: provider,
+                           decode: nil, shouldInterpolate: false, intent: cg.renderingIntent)
+        }
         let ctx: CGContext?
         if gray, let space {
             ctx = CGContext(data: nil, width: nw, height: nh, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.none.rawValue)

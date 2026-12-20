@@ -43,6 +43,30 @@ struct MangaEraseColor: Equatable, Hashable, Sendable {
     var red: Int
     var green: Int
     var blue: Int
+
+    // Only the replacement lettering changes. Keep the sampled colours for
+    // inpainting and leave saturated or reverse lettering alone if legible.
+    func forTranslation(on paper: Self) -> Self {
+        let base = paper.luminance + 0.05
+        let endpoint = base * base >= 0.0525 ? 0 : 255
+        for step in 0...8 {
+            func blend(_ value: Int) -> Int {
+                (value * (8 - step) + endpoint * step + 4) / 8
+            }
+            let candidate = Self(red: blend(red), green: blend(green), blue: blend(blue))
+            let ink = candidate.luminance + 0.05
+            if max(base, ink) >= 5 * min(base, ink) { return candidate }
+        }
+        return Self(red: endpoint, green: endpoint, blue: endpoint)
+    }
+
+    private var luminance: Double {
+        func linear(_ value: Int) -> Double {
+            let x = Double(value) / 255
+            return x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
+    }
 }
 
 /// What erasing one block of text gave.

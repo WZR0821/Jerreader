@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 
 /// 2.10.0 R5 拍照导入 (SPEC_2.10.0 6.4, notes/R5-design.md 第 6、7 节).
 ///
@@ -31,6 +32,14 @@ final class JerreaderPhotoScanUITests: XCTestCase {
     // MARK: The 31 photos, through the hook
 
     func testPhotosFromAFolderAreReviewedFramedRotatedDeletedAndMadeIntoAComic() throws {
+        try reviewAndPublish(keepEveryPage: false)
+    }
+
+    func testAll31PhotosAreEditedPublishedAndReopenedInOrder() throws {
+        try reviewAndPublish(keepEveryPage: true)
+    }
+
+    private func reviewAndPublish(keepEveryPage: Bool) throws {
         executionTimeAllowance = 2400
         let folder = try XCTUnwrap(
             ProcessInfo.processInfo.environment["JERREADER_PHOTO_IMPORT_DIR"],
@@ -88,17 +97,22 @@ final class JerreaderPhotoScanUITests: XCTestCase {
         app.buttons["photoFrame.cancel"].tap()
         XCTAssertTrue(waitUntil(timeout: 30) { !self.element("library-photo-frame").exists }, "取消 returns")
 
-        // 转 90°.
-        let rotate = app.buttons["photoScan.rotate.2"]
-        XCTAssertTrue(rotate.waitForExistence(timeout: 10), "a card turns")
-        rotate.tap()
-        XCTAssertTrue(waitUntil(timeout: 120) { continueButton.isEnabled }, "the turned page settles")
-        shot("library-photo-review", "s04")
+        if keepEveryPage {
+            XCTAssertEqual(total, 31)
+            XCTAssertEqual(pageCount(), total)
+        } else {
+            // 转 90°.
+            let rotate = app.buttons["photoScan.rotate.2"]
+            XCTAssertTrue(rotate.waitForExistence(timeout: 10), "a card turns")
+            rotate.tap()
+            XCTAssertTrue(waitUntil(timeout: 120) { continueButton.isEnabled }, "the turned page settles")
+            shot("library-photo-review", "s04")
 
-        // 删除 a page.
-        app.buttons["photoScan.delete.3"].tap()
-        XCTAssertTrue(waitUntil(timeout: 30) { self.pageCount() == total - 1 }, "a page was deleted")
-        shot("library-photo-review", "s05")
+            // 删除 a page.
+            app.buttons["photoScan.delete.3"].tap()
+            XCTAssertTrue(waitUntil(timeout: 30) { self.pageCount() == total - 1 }, "a page was deleted")
+            shot("library-photo-review", "s05")
+        }
 
         // 继续 → the screenshot comic's 放到哪里 / 确认 page (source: photo).
         XCTAssertTrue(continueButton.isEnabled)
@@ -124,13 +138,163 @@ final class JerreaderPhotoScanUITests: XCTestCase {
         app.buttons["上一页"].tap()
         app.buttons["看原图"].tap()
         app.buttons["看效果"].tap()
-        let control = app.sliders.firstMatch
-        XCTAssertTrue(control.waitForExistence(timeout: 5))
-        control.adjust(toNormalizedSliderPosition: 0.54)
-        app.swipeUp()
-        shot("editor", "preview")
-        app.buttons["取消"].firstMatch.tap()
+        if keepEveryPage {
+            XCTAssertTrue(app.staticTexts["1 / 31"].waitForExistence(timeout: 8))
+            let brightness = app.sliders["亮度"].firstMatch
+            XCTAssertTrue(brightness.waitForExistence(timeout: 10))
+            if !brightness.isHittable { app.swipeUp() }
+            // A small XCUI adjustment near the midpoint can leave the thumb at
+            // zero. Check an actual edit before relying on the outer undo stack.
+            let original = brightness.normalizedSliderPosition
+            let thumb = brightness.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            let darker = brightness.coordinate(withNormalizedOffset: CGVector(dx: 0.36, dy: 0.5))
+            thumb.press(forDuration: 0.18, thenDragTo: darker, withVelocity: .slow, thenHoldForDuration: 0.1)
+            let changed = brightness.normalizedSliderPosition
+            XCTAssertLessThan(changed, original - 0.04)
+            XCTAssertGreaterThan(changed, 0.15)
+            let undoSlider = app.buttons["撤销"].firstMatch
+            XCTAssertTrue(undoSlider.isEnabled)
+            undoSlider.tap()
+            XCTAssertEqual(brightness.normalizedSliderPosition, original, accuracy: 0.01)
+            XCTAssertFalse(undoSlider.isEnabled)
+            app.buttons["重做"].firstMatch.tap()
+            XCTAssertEqual(brightness.normalizedSliderPosition, changed, accuracy: 0.01)
+            print("SCAN_EDIT brightness normalized before=\(original) after=\(changed)")
+            shot("editor", "brightness")
+            app.buttons["应用"].firstMatch.tap()
+            let undo = app.buttons["撤销编辑"].firstMatch
+            XCTAssertTrue(waitUntil(timeout: 90) { undo.exists && undo.isEnabled && confirm.isEnabled })
+            let count = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "共 31 页，收入 31 页")).firstMatch
+            XCTAssertTrue(count.waitForExistence(timeout: 10))
+            shot("library-screenshot-confirm", "all31")
+        } else {
+            let control = app.sliders.firstMatch
+            XCTAssertTrue(control.waitForExistence(timeout: 5))
+            control.adjust(toNormalizedSliderPosition: 0.54)
+            app.swipeUp()
+            shot("editor", "preview")
+            app.buttons["取消"].firstMatch.tap()
+        }
         XCTAssertTrue(confirm.waitForExistence(timeout: 8))
+        confirm.tap()
+        let page = element("comic-page")
+        XCTAssertTrue(page.waitForExistence(timeout: 180))
+        shot("photo-comic", "first")
+        let forward = app.buttons["下一页"].firstMatch
+        XCTAssertTrue(forward.waitForExistence(timeout: 10))
+        forward.tap()
+        XCTAssertTrue(waitUntil(timeout: 20) { self.element("comic-page").label == "第 2 页" })
+        shot("photo-comic", "second")
+        let close = app.buttons["关闭阅读器"]
+        XCTAssertTrue(close.waitForExistence(timeout: 8))
+        close.tap()
+        XCTAssertTrue(page.waitForNonExistence(timeout: 8))
+        let resume = app.buttons.matching(NSPredicate(
+            format: "label BEGINSWITH %@", "继续阅读，拍照漫画"
+        )).firstMatch
+        XCTAssertTrue(resume.waitForExistence(timeout: 10))
+        shot("photo-comic", "shelf")
+        resume.tap()
+        XCTAssertTrue(page.waitForExistence(timeout: 30))
+        XCTAssertTrue(waitUntil(timeout: 15) { page.label == "第 2 页" })
+        shot("photo-comic", "resumed")
+        close.tap()
+        XCTAssertTrue(page.waitForNonExistence(timeout: 8))
+        app.terminate()
+    }
+
+    func testPhotoReviewReturnPositionAfterFrameEditing() throws {
+        try verifyReturnPosition(page: 15)
+    }
+
+    func testPhotoReviewReturnPositionAfterFrameEditingPage25() throws {
+        try verifyReturnPosition(page: 25)
+    }
+
+    private func verifyReturnPosition(page target: Int) throws {
+        executionTimeAllowance = 900
+        let folder = try XCTUnwrap(ProcessInfo.processInfo.environment["JERREADER_PHOTO_IMPORT_DIR"])
+        launch(folder: folder, extraArguments: [])
+        let next = app.buttons["photoScan.continue"]
+        func ready() -> Bool {
+            next.exists && next.isEnabled && !self.element("photoScan.progress").exists
+        }
+        let preview = element("photoScan.preview")
+        XCTAssertTrue(preview.waitForExistence(timeout: 60))
+        shot("return-preview", "first")
+        XCTAssertFalse(next.isEnabled)
+        XCTAssertTrue(waitUntil(timeout: 1200) { ready() && self.pageCount() >= 25 })
+        XCTAssertEqual(pageCount(), 31)
+        XCTAssertFalse(preview.exists)
+        // Read both values from one accessibility tree. Querying live frames one
+        // by one is slow, and can mix the pre- and post-scan layouts.
+        func position() throws -> (first: Int, y: CGFloat) {
+            let scroll = try app.scrollViews.firstMatch.snapshot()
+            let viewport = scroll.frame.intersection(app.frame)
+            var first: Int?
+            var y: CGFloat?
+            var pending = scroll.children
+            while let item = pending.popLast() {
+                pending.append(contentsOf: item.children)
+                if item.identifier == "photoScan.frame.\(target)" {
+                    y = item.frame.midY
+                }
+                guard item.identifier.hasPrefix("photoScan.page."),
+                      let number = Int(item.identifier.dropFirst("photoScan.page.".count)) else { continue }
+                let overlap = item.frame.intersection(viewport)
+                if !overlap.isNull, overlap.height > 1 {
+                    first = min(first ?? number, number)
+                }
+            }
+            return (try XCTUnwrap(first), try XCTUnwrap(y))
+        }
+        let anchor = app.buttons["photoScan.frame.\(target)"]
+        for _ in 0..<24 {
+            if anchor.exists && anchor.isHittable { break }
+            let y = (anchor.exists && anchor.frame.midY < app.frame.midY) ? 0.35 : 0.65
+            let origin = app.coordinate(withNormalizedOffset: CGVector(dx: 0.48, dy: y))
+            origin.press(forDuration: 0.12, thenDragTo: origin.withOffset(
+                CGVector(dx: 0, dy: y < 0.5 ? 216 : -216)), withVelocity: .slow, thenHoldForDuration: 0.23)
+        }
+        XCTAssertTrue(anchor.isHittable)
+        let (first, before) = try position()
+        XCTAssertGreaterThan(first, 0)
+        shot("return-\(target)", "before")
+        for action in ["取消", "返回", "完成"] {
+            for round in 1...3 {
+                let started = Date().timeIntervalSince1970
+                anchor.tap()
+                let frame = element("library-photo-frame")
+                XCTAssertTrue(frame.waitForExistence(timeout: 30))
+                let handle = element("photoFrame.corner.2")
+                XCTAssertTrue(handle.waitForExistence(timeout: 10))
+                let start = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                start.press(forDuration: 0.2, thenDragTo: start.withOffset(CGVector(dx: -10, dy: -10)))
+                XCTAssertTrue(app.buttons["撤销调框"].isEnabled)
+                if action == "返回" {
+                    let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.022, dy: 0.27))
+                    edge.press(forDuration: 0.1, thenDragTo: edge.withOffset(CGVector(dx: 160, dy: 0)))
+                } else {
+                    app.buttons[action == "完成" ? "photoFrame.done" : "photoFrame.cancel"].tap()
+                }
+                XCTAssertTrue(frame.waitForNonExistence(timeout: 10))
+                func measure(_ stage: String) throws {
+                    let (visible, y) = try position()
+                    let drift = abs(y - before)
+                    XCTAssertEqual(visible, first)
+                    let record = XCTAttachment(string: "page=\(target), action=\(action), round=\(round), stage=\(stage), y=\(y), driftPt=\(drift), first=\(first), visible=\(visible), started=\(started), at=\(Date().timeIntervalSince1970)")
+                    record.lifetime = .keepAlways
+                    record.name = "return-\(target)-\(action)-\(round)-\(stage)"
+                    add(record)
+                    XCTAssertLessThanOrEqual(drift, 2)
+                }
+                try measure("immediate")
+                XCTAssertTrue(waitUntil(timeout: 150) { ready() && anchor.isEnabled })
+                Thread.sleep(forTimeInterval: 0.6)
+                try measure("settled")
+                shot("return-\(target)", "\(action)-\(round)")
+            }
+        }
         app.terminate()
     }
 
@@ -157,6 +321,7 @@ final class JerreaderPhotoScanUITests: XCTestCase {
         launch(folder: folder, extraArguments: [])
         let next = app.buttons["photoScan.continue"]
         XCTAssertTrue(waitUntil(timeout: 630) { next.exists && next.isEnabled && !self.element("photoScan.progress").exists })
+        shot("pair", "review")
         app.buttons["photoScan.frame.1"].tap()
         XCTAssertTrue(element("library-photo-frame").waitForExistence(timeout: 30))
         for kind in ["corner", "edge"] {
@@ -175,10 +340,122 @@ final class JerreaderPhotoScanUITests: XCTestCase {
         shot("photoFrame", "reachable")
         app.buttons["photoFrame.done"].tap()
         XCTAssertTrue(waitUntil(timeout: 120) { !self.element("library-photo-frame").exists && next.isEnabled })
+        shot("pair", "after-first")
         app.buttons["photoScan.frame.2"].tap()
         XCTAssertTrue(app.buttons["photoFrame.cancel"].waitForExistence(timeout: 30))
+        shot("pair", "second")
         app.buttons["photoFrame.cancel"].tap()
         XCTAssertTrue(waitUntil(timeout: 30) { !self.element("library-photo-frame").exists })
+        app.terminate()
+    }
+
+    func testFullPhotoBatchFreesOneSlotAfterDeletion() throws {
+        executionTimeAllowance = 600
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 300, height: 440), format: format).image { context in
+            UIColor.white.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 300, height: 440))
+            UIColor.black.setFill()
+            for index in 0..<8 {
+                context.fill(CGRect(x: 46, y: 80 + index * 30, width: 209, height: 4))
+            }
+        }
+        let photo = try XCTUnwrap(image.jpegData(compressionQuality: 0.9))
+        for index in 1...100 {
+            try photo.write(to: folder.appendingPathComponent(String(format: "%03d.jpg", index)))
+        }
+        launch(folder: folder.path, extraArguments: [])
+        let next = app.buttons["photoScan.continue"]
+        let add = app.buttons["photoScan.addMore"]
+        XCTAssertTrue(waitUntil(timeout: 480) { next.exists && next.isEnabled })
+        let pages = pageCount()
+        // All 100 identical inputs can be identified as spreads. Removing half of
+        // the first spread must not free the slot for its source photo.
+        XCTAssertTrue(pages == 100 || pages == 200, "unexpected output count: \(pages)")
+        XCTAssertTrue(add.exists && !add.isEnabled)
+        shot("photo-capacity", "full")
+        for removed in 1...(pages / 100) {
+            app.buttons["photoScan.delete.1"].tap()
+            XCTAssertTrue(waitUntil(timeout: 10) { self.pageCount() == pages - removed })
+            if removed < pages / 100 {
+                XCTAssertFalse(add.isEnabled)
+                shot("photo-capacity", "half-spread")
+            }
+        }
+        XCTAssertTrue(waitUntil(timeout: 10) { add.isEnabled })
+        shot("photo-capacity", "free")
+        add.tap()
+        XCTAssertTrue(element("photoScan.source.library").waitForExistence(timeout: 10))
+        app.buttons["取消"].firstMatch.tap()
+        XCTAssertTrue(waitUntil(timeout: 10) { !self.element("photoScan.source.library").exists })
+        app.buttons["photoScan.back"].tap()
+        let alert = app.alerts["放弃这批照片？"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 10))
+        alert.buttons["放弃"].tap()
+        XCTAssertTrue(element("library-photo-review").waitForNonExistence(timeout: 20))
+    }
+
+    /// Use just the two requested photos. Removing a review page must only
+    /// remove the session's copy and release its place in the current batch.
+    func testPairFramingRotationAndRemovingTheLastPage() throws {
+        executionTimeAllowance = 600
+        let folder = try twoPhotoFolder()
+        defer { try? FileManager.default.removeItem(atPath: folder) }
+        launch(folder: folder, extraArguments: [])
+        let next = app.buttons["photoScan.continue"]
+        let add = app.buttons["photoScan.addMore"]
+        func ready() -> Bool {
+            next.exists && next.isEnabled && !self.element("photoScan.progress").exists && self.pageCount() == 2
+        }
+        XCTAssertTrue(waitUntil(timeout: 240) { ready() })
+        shot("pair", "start")
+        for index in 1...2 {
+            app.buttons["photoScan.frame.\(index)"].tap()
+            let handle = element("photoFrame.corner.0")
+            XCTAssertTrue(handle.waitForExistence(timeout: 20))
+            let initial = handle.frame
+            let start = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            shot("pair", "frame-\(index)")
+            start.press(forDuration: 0.2, thenDragTo: start.withOffset(CGVector(dx: 22, dy: 16)))
+            let undo = app.buttons["撤销调框"]
+            XCTAssertTrue(undo.isEnabled)
+            XCTAssertNotEqual(initial, handle.frame)
+            shot("pair", "drag-\(index)")
+            undo.tap()
+            XCTAssertTrue(waitUntil(timeout: 5) { handle.frame == initial })
+            shot("pair", "undo-\(index)")
+            app.buttons["photoFrame.done"].tap()
+            XCTAssertTrue(waitUntil(timeout: 120) { !handle.exists && ready() })
+            shot("pair", "done-\(index)")
+            app.buttons["photoScan.rotate.\(index)"].tap()
+            XCTAssertTrue(waitUntil(timeout: 60) { ready() })
+            shot("pair", "turn-\(index)")
+        }
+        app.buttons["photoScan.back"].tap()
+        let alert = app.alerts["放弃这批照片？"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 10))
+        alert.buttons["继续编辑"].tap()
+        XCTAssertTrue(waitUntil(timeout: 10) { !alert.exists && ready() })
+        for index in [2, 1] {
+            app.buttons["photoScan.delete.\(index)"].tap()
+            XCTAssertTrue(waitUntil(timeout: 10) { self.pageCount() == index - 1 })
+            XCTAssertEqual(next.isEnabled, index == 2)
+            XCTAssertTrue(add.isEnabled)
+            shot("pair", "remaining-\(index - 1)")
+        }
+        add.tap()
+        XCTAssertTrue(element("photoScan.source.library").waitForExistence(timeout: 10))
+        shot("pair", "add")
+        app.buttons["取消"].firstMatch.tap()
+        XCTAssertTrue(waitUntil(timeout: 10) { !self.element("photoScan.source.library").exists })
+        app.buttons["photoScan.back"].tap()
+        XCTAssertTrue(element("library-photo-review").waitForNonExistence(timeout: 10))
+        XCTAssertFalse(alert.exists)
+        shot("pair", "closed")
         app.terminate()
     }
 
@@ -214,6 +491,118 @@ final class JerreaderPhotoScanUITests: XCTestCase {
         app.terminate()
     }
 
+    func testRotatedPhotoInkFollowsCurveMergeSwapAndReset() throws {
+        executionTimeAllowance = 600
+        let folder = try twoPhotoFolder()
+        defer { try? FileManager.default.removeItem(atPath: folder) }
+        launch(folder: folder, extraArguments: [])
+        defer { app.terminate() }
+        let next = app.buttons["photoScan.continue"]
+        func ready() -> Bool {
+            next.exists && next.isEnabled && !self.element("photoScan.progress").exists && self.pageCount() == 2
+        }
+        XCTAssertTrue(waitUntil(timeout: 240) { ready() })
+        app.buttons["photoScan.rotate.1"].tap()
+        XCTAssertTrue(waitUntil(timeout: 60) { ready() })
+        shot("ink", "rotated")
+        next.tap()
+        let target = app.buttons["screenshot-target-new"]
+        let editor = app.buttons["picture-editor"]
+        XCTAssertTrue(waitUntil(timeout: 120) { editor.exists || target.exists })
+        if target.exists { target.tap() }
+        func open() {
+            XCTAssertTrue(editor.waitForExistence(timeout: 45))
+            editor.tap()
+            XCTAssertTrue(app.staticTexts["1 / 2"].waitForExistence(timeout: 10))
+        }
+        let controls = app.scrollViews["page-controls"]
+        func reveal(_ node: XCUIElement) -> XCUIElement {
+            for _ in 0..<6 {
+                if node.exists && node.isHittable { return node }
+                controls.swipeUp(velocity: .slow)
+            }
+            XCTAssertTrue(node.isHittable)
+            return node
+        }
+        func capture(_ name: String) {
+            Thread.sleep(forTimeInterval: 1.2)
+            shot("ink", name)
+        }
+        open()
+        let undo = app.buttons["撤销"].firstMatch
+        let redo = app.buttons["重做"].firstMatch
+        let brightness = app.sliders["亮度"].firstMatch
+        XCTAssertTrue(brightness.waitForExistence(timeout: 10))
+        let zero = brightness.normalizedSliderPosition
+        brightness.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.4)
+        XCTAssertEqual(brightness.normalizedSliderPosition, zero, accuracy: 0.01)
+        XCTAssertFalse(undo.isEnabled)
+        app.sliders["笔宽"].firstMatch.adjust(toNormalizedSliderPosition: 0.90)
+        app.buttons["消除"].firstMatch.tap()
+        capture("base")
+        let y = (app.staticTexts["1 / 2"].frame.maxY + undo.frame.minY) / 2
+        let center = app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: app.frame.midX, dy: y))
+        func draw() {
+            center.withOffset(CGVector(dx: -62, dy: 0)).press(forDuration: 0.2,
+                thenDragTo: center.withOffset(CGVector(dx: 62, dy: 0)),
+                withVelocity: .slow, thenHoldForDuration: 0.2)
+            XCTAssertTrue(undo.isEnabled)
+        }
+        draw()
+        capture("erased")
+        app.buttons["恢复"].firstMatch.tap()
+        draw()
+        capture("restored")
+        undo.tap()
+        XCTAssertTrue(redo.isEnabled)
+        capture("undo-restore")
+        reveal(app.buttons["曲面展平"].firstMatch).tap()
+        let edge = reveal(app.sliders["纸边"].firstMatch)
+        let before = edge.normalizedSliderPosition
+        edge.adjust(toNormalizedSliderPosition: 0.76)
+        XCTAssertNotEqual(edge.normalizedSliderPosition, before)
+        capture("curve")
+        reveal(app.switches["和下一页拼合"].firstMatch)
+            .coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        capture("joined")
+        reveal(app.buttons["交换左右"].firstMatch).tap()
+        capture("swapped")
+        reveal(app.buttons["重置调整"].firstMatch).tap()
+        capture("reset")
+        undo.tap()
+        capture("undo-reset")
+        redo.tap()
+        capture("redo-reset")
+        app.buttons["取消"].firstMatch.tap()
+        open()
+        XCTAssertFalse(undo.isEnabled)
+        capture("reopened")
+        let scan = reveal(app.switches["扫描处理"].firstMatch)
+        let toggle = scan.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5))
+        toggle.tap()
+        toggle.tap()
+        XCTAssertEqual(scan.value as? String, "0")
+        let light = reveal(brightness)
+        light.adjust(toNormalizedSliderPosition: 0.72)
+        XCTAssertGreaterThan(light.normalizedSliderPosition, zero + 0.05)
+        capture("batch-controls")
+        reveal(app.buttons["对全部收入页应用扫描和明暗"].firstMatch).tap()
+        open()
+        capture("batch-first")
+        app.buttons["下一页"].tap()
+        XCTAssertTrue(app.staticTexts["2 / 2"].waitForExistence(timeout: 10))
+        capture("batch-second")
+        app.buttons["取消"].firstMatch.tap()
+        XCTAssertTrue(editor.waitForExistence(timeout: 25))
+        app.buttons["撤销编辑"].firstMatch.tap()
+        open()
+        capture("undo-first")
+        app.buttons["下一页"].tap()
+        capture("undo-second")
+        app.buttons["取消"].firstMatch.tap()
+    }
+
     func testEditorMergeAdjustUndoAndSplit() throws {
         executionTimeAllowance = 900
         let folder = try twoPhotoFolder()
@@ -242,8 +631,22 @@ final class JerreaderPhotoScanUITests: XCTestCase {
             XCTAssertTrue(node.isHittable)
             return node
         }
-        func adjust(_ label: String, _ value: CGFloat) {
-            control(app.sliders[label].firstMatch).adjust(toNormalizedSliderPosition: value)
+        func adjust(_ label: String, _ value: CGFloat, verifyUndo: Bool = false) {
+            let slider = control(app.sliders[label].firstMatch)
+            let old = slider.value as? String
+            XCTAssertNotNil(old, label)
+            slider.adjust(toNormalizedSliderPosition: value)
+            let changed = slider.value as? String
+            XCTAssertNotNil(changed, label)
+            XCTAssertNotEqual(changed, old, label)
+            if verifyUndo {
+                shot("page-editor", "slider-change")
+                app.buttons["撤销"].firstMatch.tap()
+                XCTAssertEqual(slider.value as? String, old, label)
+                shot("page-editor", "slider-undo")
+                app.buttons["重做"].firstMatch.tap()
+                XCTAssertEqual(slider.value as? String, changed, label)
+            }
         }
         func toggle(_ name: String) {
             let item = control(app.switches[name].firstMatch)
@@ -252,21 +655,20 @@ final class JerreaderPhotoScanUITests: XCTestCase {
         open(2)
         for label in ["邻色", "恢复", "消除"] { app.buttons[label].firstMatch.tap() }
         adjust("笔宽", 0.35)
-        adjust("亮度", 0.55)
-        adjust("对比度", 0.45)
+        adjust("亮度", 0.72, verifyUndo: true)
+        adjust("对比度", 0.60)
         toggle("扫描处理")
         control(app.buttons["曲面展平"].firstMatch).tap()
-        adjust("纸边", 0.53)
-        adjust("书沟", 0.46)
-        adjust("书脊位置", 0.41)
+        adjust("纸边", 0.70)
+        adjust("书沟", 0.28)
+        adjust("书脊位置", 0.32)
+        shot("page-editor", "curve")
         toggle("和下一页拼合")
         control(app.buttons["交换左右"]).tap()
-        adjust("重叠 / 留缝", 0.6)
-        adjust("上下对齐", 0.54)
-        adjust("右页缩放", 0.47)
-        adjust("右页角度", 0.49)
-        app.buttons["撤销"].firstMatch.tap()
-        app.buttons["重做"].firstMatch.tap()
+        adjust("重叠 / 留缝", 0.62)
+        adjust("上下对齐", 0.66)
+        adjust("右页缩放", 0.28)
+        adjust("右页角度", 0.69, verifyUndo: true)
         shot("page-editor", "merge")
         app.buttons["应用"].firstMatch.tap()
         XCTAssertTrue(editor.waitForExistence(timeout: 90))
@@ -298,7 +700,7 @@ final class JerreaderPhotoScanUITests: XCTestCase {
         let comics = app.buttons["漫画"].firstMatch
         guard comics.waitForExistence(timeout: 30) else { throw skip("the 漫画 segment was not found") }
         comics.tap()
-        let importButton = app.buttons["导入电子书"]
+        let importButton = app.buttons["导入漫画文件"]
         guard importButton.waitForExistence(timeout: 10) else { throw skip("the 导入 button was not found") }
         importButton.tap()
         let option = element("import.photoScan")

@@ -137,13 +137,19 @@ struct PhotoScanCloudAssist: Sendable {
               let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let corners = object["corners"] as? [String: Any]
         else { return nil }
+        // Only upright pixels are specified by the current request.
+        if let rotation = object["rotation"], (rotation as? NSNumber)?.doubleValue != 0 { return nil }
+        for name in ["unit", "units", "coordinateUnit"] where object[name] != nil {
+            guard let unit = object[name] as? String, ["px", "pixel", "pixels"].contains(unit.lowercased()) else { return nil }
+        }
         var points: [CGPoint] = []
         for key in ["tl", "tr", "br", "bl"] {
             guard let pair = corners[key] as? [Any], pair.count == 2,
-                  let x = (pair[0] as? NSNumber)?.doubleValue, let y = (pair[1] as? NSNumber)?.doubleValue,
-                  x.isFinite, y.isFinite
+                  let x = pair[0] as? NSNumber, let y = pair[1] as? NSNumber,
+                  CFGetTypeID(x) != CFBooleanGetTypeID(), CFGetTypeID(y) != CFBooleanGetTypeID(),
+                  x.doubleValue.isFinite, y.doubleValue.isFinite
             else { return nil }
-            points.append(CGPoint(x: x, y: y))
+            points.append(CGPoint(x: x.doubleValue, y: y.doubleValue))
         }
         return points
     }
@@ -162,6 +168,8 @@ struct PhotoScanCloudAssist: Sendable {
             else { return nil }
             clamped.append(CGPoint(x: min(max(corner.x, 0), w), y: min(max(corner.y, 0), h)))
         }
+        guard clamped[0].x + clamped[3].x < clamped[1].x + clamped[2].x,
+              clamped[0].y + clamped[1].y < clamped[2].y + clamped[3].y else { return nil }
         // Clockwise on screen (y down): every turn has a positive cross product.
         for i in 0 ..< 4 {
             let a = clamped[i]

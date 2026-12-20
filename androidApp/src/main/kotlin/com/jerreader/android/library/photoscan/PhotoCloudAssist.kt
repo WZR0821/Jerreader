@@ -64,12 +64,18 @@ object PhotoCloudAssistProtocol {
         val end = text.lastIndexOf('}')
         if (start < 0 || end <= start) return null
         val json = runCatching { JSONObject(text.substring(start, end + 1)) }.getOrNull() ?: return null
+        // The current request specifies upright image pixels. Never infer a
+        // different unit from the magnitudes, or silently rotate a reply.
+        if (json.has("rotation") && (json.opt("rotation") as? Number)?.toDouble() != 0.0) return null
+        for (key in listOf("unit", "units", "coordinateUnit")) {
+            if (json.has(key) && json.optString(key).lowercase() !in listOf("px", "pixel", "pixels")) return null
+        }
         val corners = json.optJSONObject("corners") ?: return null
         val points = listOf("tl", "tr", "br", "bl").map { name ->
             val pair = corners.optJSONArray(name) ?: return null
             if (pair.length() != 2) return null
-            val x = pair.optDouble(0, Double.NaN)
-            val y = pair.optDouble(1, Double.NaN)
+            val x = (pair.opt(0) as? Number)?.toDouble() ?: return null
+            val y = (pair.opt(1) as? Number)?.toDouble() ?: return null
             if (!x.isFinite() || !y.isFinite()) return null
             Pt(x, y)
         }
@@ -88,14 +94,19 @@ object PhotoCloudAssistProtocol {
         val slackX = w * MAX_OUTSIDE_FRACTION
         val slackY = h * MAX_OUTSIDE_FRACTION
         for (p in answer.corners) {
+            if (!p.x.isFinite() || !p.y.isFinite()) return null
             if (p.x < -slackX || p.x > w + slackX || p.y < -slackY || p.y > h + slackY) return null
         }
         val clamped = answer.corners.map { Pt(min(max(it.x, 0.0), w), min(max(it.y, 0.0), h)) }
+        val (tl, tr, br, bl) = clamped
+        if (tl.x + bl.x >= tr.x + br.x || tl.y + tr.y >= bl.y + br.y) return null
         val local = Quad(clamped)
         // 屏幕坐标（y 向下）里顺时针：面积为正。
         if (!local.isConvex || local.signedArea <= 0) return null
         if (local.signedArea < w * h * MIN_AREA_FRACTION) return null
-        return Quad(local.corners.map(toPhoto))
+        val mapped = local.corners.map(toPhoto)
+        if (mapped.any { !it.x.isFinite() || !it.y.isFinite() }) return null
+        return Quad(mapped)
     }
 }
 

@@ -32,6 +32,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.channels.Channel
@@ -215,6 +217,70 @@ class LibraryViewModel(
         }
     }
 
+    /** A batch never opens a reader or interrupts the next file with a dialog. */
+    fun importFromPicker(sources: List<Uri>, request: LibraryImportRequest) {
+        if (sources.isEmpty() || operation.value.isImporting) return
+        if (sources.size == 1) {
+            importFromPicker(sources.first(), request)
+            return
+        }
+        importGeneration++
+        operation.value = LibraryOperationState(isImporting = true)
+        importPage.value = ImportPageState(closings = importPage.value.closings + 1)
+        viewModelScope.launch {
+            var imported = 0
+            var duplicates = 0
+            var failed = 0
+            var firstIssue: String? = null
+            var firstShelf: LibraryShelfKind? = null
+            fun failure(index: Int, name: String?, reason: String) {
+                failed++
+                if (firstIssue != null) return
+                val leaf = name.orEmpty().substringAfterLast('/').substringAfterLast('\\')
+                    .filterNot { it.isISOControl() || it.category == CharCategory.FORMAT }.trim()
+                val label = if (leaf.codePointCount(0, leaf.length) > 48) {
+                    leaf.substring(0, leaf.offsetByCodePoints(0, 30)) + "…" +
+                        leaf.substring(leaf.offsetByCodePoints(leaf.length, -17))
+                } else leaf
+                val detail = if (label.isEmpty()) "" else "（$label）"
+                firstIssue = "第 ${index + 1} 项未导入$detail，$reason"
+            }
+            try {
+                for ((index, uri) in sources.withIndex()) {
+                    coroutineContext.ensureActive()
+                    val name = pickedName(uri)
+                    try {
+                        val problem = checkPicked(uri, request, name)
+                        if (problem != null) {
+                            failure(index, name, problem)
+                            continue
+                        }
+                        when (val result = importService.importPublication(uri, asComic = request.asComic)) {
+                            is LibraryImportOutcome.AlreadyImported -> duplicates++
+                            is LibraryImportOutcome.Imported -> {
+                                imported++
+                                if (firstShelf == null) firstShelf = LibraryShelfKind.of(result.book.sourceFormat)
+                            }
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        failure(index, name, when (error) {
+                            is LibraryImportException.ComicLayoutUnsupported -> "请单独选择并用原版打开。"
+                            is LibraryImportException -> error.message ?: "请单独选择后重试。"
+                            else -> "请检查文件和读取权限。"
+                        })
+                    }
+                }
+                firstShelf?.let(::landOn)
+                val counts = "成功 $imported 本，重复 $duplicates 本，失败 $failed 本。"
+                promptState.value = LibraryPrompt.Notice("导入完成", counts + (firstIssue?.let { "\n$it" } ?: ""))
+            } finally {
+                operation.value = LibraryOperationState()
+            }
+        }
+    }
+
     /**
      * A file the system picker returned for "+" (2.10.0 R2, R1-导入-1). A file that cannot be imported for
      * [request] is answered on the import page, which stays open for another pick; one that can closes the
@@ -254,8 +320,18 @@ class LibraryViewModel(
      * folder list asks this too, so a wrong file is said right there and the
      * list stays for another pick.
      */
-    suspend fun checkPicked(source: Uri, request: LibraryImportRequest): String? {
-        val name = runCatching { importService.displayName(source) }.getOrNull()
+    suspend fun checkPicked(source: Uri, request: LibraryImportRequest): String? =
+        checkPicked(source, request, pickedName(source))
+
+    private suspend fun pickedName(source: Uri): String? = try {
+        importService.displayName(source)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
+
+    private suspend fun checkPicked(source: Uri, request: LibraryImportRequest, name: String?): String? {
         if (name != null && !LibraryShelfPolicy.accepts(request.choice, request.shelf, name)) {
             return LibraryShelfPolicy.wrongFileMessage(request.choice, request.shelf)
         }
@@ -314,7 +390,10 @@ class LibraryViewModel(
                         promptState.value = LibraryPrompt.OpenOriginalLayout(source, error.message.orEmpty())
                     } else {
                         operation.value = LibraryOperationState(
-                            message = error.message ?: "无法导入该电子书。"
+                            message = when (error) {
+                                is java.io.IOException, is SecurityException -> "导入中断，请检查文件、访问权限和可用空间后重试。"
+                                else -> error.message ?: "无法导入该电子书。"
+                            }
                         )
                     }
                 }

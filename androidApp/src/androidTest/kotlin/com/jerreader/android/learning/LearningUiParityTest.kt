@@ -378,7 +378,7 @@ class LearningUiParityTest {
             waitFor("书架")
             // 漫画: its own empty section, and "+" lists the comic formats.
             tap("漫画"); waitFor("把下一本漫画放进来"); capture("android-library-comics-empty")
-            tap("导入电子书"); waitFor("先选择文件格式"); waitFor("导入漫画")
+            tap("导入漫画文件"); waitFor("先选择文件格式"); waitFor("导入漫画")
             waitFor("只选 AZW3 文件"); waitFor("只选 MOBI 文件"); waitFor("只选 CBZ 文件")
             check(find("只选 DOCX 文件") == null) { "漫画 lists only comic formats" }
             for (format in listOf("AZW3", "MOBI", "CBZ")) openAndCancel(format)

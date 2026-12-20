@@ -40,13 +40,16 @@ class ReaderWindowLayoutRequest(
     val contentWidthDp: Double = 240.0,
     val paragraph: Boolean = false,
     /** The reader's own place for the window (top left, px), after a drag. */
+    val dragging: Boolean = false,
     val userOriginPx: androidx.compose.ui.geometry.Offset? = null,
     /** An open AI answer or 原文 lets a window grow to this many dp (half the safe area). */
     val raisedLimitDp: Double? = null,
     /** 追问 has the keyboard: the window sits on the bottom of [safe], which ends above it. */
     val aboveKeyboard: Boolean = false,
     /** 顶部悬浮: the window sits on the top of [safe]. */
-    val atTop: Boolean = false
+    val atTop: Boolean = false,
+    /** Only the adjustment popup has reserved space within the reader. */
+    val panelOpen: Boolean = false
 )
 
 /** What one window remembers between passes: the side it was first put on, and the height it was last measured at. */
@@ -54,6 +57,7 @@ class ReaderWindowLayoutState {
     var lockedSide: ReaderWindowPlacement.Edge? = null
     var lockedAnchor: ReaderWindowPlacement.Anchor? = null
     private var lockKey: Any? = null
+    private val lastSafe = RectF()
 
     /** A bound for the next measurement (px); content taller than it scrolls, and it follows the placed height. */
     var heightHintPx by mutableIntStateOf(Int.MAX_VALUE)
@@ -76,8 +80,16 @@ class ReaderWindowLayoutState {
         heightHintPx = Int.MAX_VALUE
     }
 
-    internal fun relockIfAnchorMoved(key: Any) {
-        if (lockKey != key) {
+    internal fun relockIfAnchorMoved(key: Any, safe: RectF, openingPanel: Boolean) {
+        if (lockKey == key && lastSafe == safe) return
+        // Reserving an empty strip for the popup must not move a fitting
+        // card to the other side of the selection. Keep measuring against
+        // the smaller safe area so later content still cannot cover it.
+        val keepSide = openingPanel && lockKey == key && lastSafe.contains(safe) &&
+            placedWidthPx > 0 && placedHeightPx > 0 &&
+            safe.contains(placedX, placedY, placedX + placedWidthPx, placedY + placedHeightPx)
+        lastSafe.set(safe)
+        if (!keepSide) {
             lockKey = key
             heightHintPx = Int.MAX_VALUE
             lockedSide = null
@@ -112,7 +124,10 @@ fun Modifier.readerWindowPlacement(
     val safeRect = req.safe.toRect(d)
     val focus = req.focus.toRect(d)
     val selection = req.selection.toRect(d)
-    state.relockIfAnchorMoved(listOf(req.selection.toShortString(), req.focus.toShortString(), req.vertical, req.kind, req.safe.toShortString(), req.raisedLimitDp))
+    state.relockIfAnchorMoved(
+        listOf(req.selection.toShortString(), req.focus.toShortString(), req.vertical, req.kind, req.raisedLimitDp),
+        req.safe, req.panelOpen && !req.aboveKeyboard && req.userOriginPx == null
+    )
     val fixed = req.fixedHeightDp
     fun input(contentDp: Double) = ReaderWindowPlacement.Input(
         screenWidth = (req.layerWidthPx / d).toDouble(),
@@ -189,14 +204,18 @@ fun Modifier.readerWindowPlacement(
         ) != null
         if (!covers) frame = atTop
     }
-    req.userOriginPx?.let { origin ->
+    req.userOriginPx?.takeUnless { req.aboveKeyboard }?.let { origin ->
         val margin = if (req.vertical) 12.0 else 16.0
-        frame = frame.copy(
-            x = (origin.x / d).toDouble().coerceIn(margin, max(margin, req.layerWidthPx / d.toDouble() - margin - frame.width)),
+        val left = max(margin, safeRect.minX)
+        val right = max(left, min(safeRect.maxX, req.layerWidthPx / d.toDouble() - margin))
+        val moved = frame.copy(
+            x = (origin.x / d).toDouble().coerceIn(left, max(left, right - frame.width)),
             y = (origin.y / d).toDouble().coerceIn(safeRect.minY, max(safeRect.minY, safeRect.maxY - frame.height))
         )
+        frame = if (req.dragging) moved else ReaderWindowPlacement.settledFrame(
+            moved, safeRect, left, right, selection, focus
+        )
     }
-    if (req.aboveKeyboard) frame = frame.copy(y = max(safeRect.minY, safeRect.maxY - frame.height))
     val placedHeightPx = (frame.height * d).roundToInt()
     if (kotlin.math.abs(placedHeightPx - placeable.height) > 1 && placedHeightPx != state.heightHintPx) {
         state.heightHintPx = placedHeightPx
@@ -214,8 +233,8 @@ fun Modifier.readerWindowPlacement(
     state.placedHeightPx = shownHeight
     state.placedEdge = out.edge
     val margin = (if (req.vertical) 12f else 16f) * d
-    state.minX = margin
-    state.maxX = max(margin, req.layerWidthPx - placeable.width - margin)
+    state.minX = max(margin, req.safe.left)
+    state.maxX = max(state.minX, min(req.safe.right, req.layerWidthPx - margin) - placeable.width)
     state.minY = req.safe.top
     state.maxY = max(req.safe.top, req.safe.bottom - shownHeight)
     onPlaced(x, y, placeable.width, shownHeight)

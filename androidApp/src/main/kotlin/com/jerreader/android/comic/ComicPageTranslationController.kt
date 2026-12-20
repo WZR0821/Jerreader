@@ -8,7 +8,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.jerreader.shared.domain.LanguageCode
 import com.jerreader.shared.translation.MangaPageBlockTranslation
-import com.jerreader.shared.translation.MangaPageContextLine
 import com.jerreader.shared.translation.MangaPageTextBlock
 import com.jerreader.shared.translation.MangaPageTranslationInput
 import com.jerreader.shared.translation.MangaPageTranslationPlan
@@ -413,7 +412,7 @@ internal class ComicPageTranslationController(
         if (source == key.targetLanguage) return null
         val pending = ComicPageTranslationPolicy.pending(record.items, known, key.targetLanguage)
         if (pending.isEmpty()) return null
-        return runCatching { host.service().pageTranslationPlan(input(page, pending, record, source)) }.getOrNull()
+        return runCatching { host.service().pageTranslationPlan(input(pending, source)) }.getOrNull()
     }
 
     // MARK: Pages
@@ -691,23 +690,13 @@ internal class ComicPageTranslationController(
     }
 
     private fun input(
-        page: Int,
         blocks: List<ComicPageTranslationItem>,
-        record: PageRecord,
         source: LanguageCode
     ): MangaPageTranslationInput = MangaPageTranslationInput(
         blocks = blocks.map { MangaPageTextBlock(it.number, it.text, it.isVertical, it.isCaption) },
         sourceLanguage = source,
-        targetLanguage = host.targetLanguage(),
-        bookTitle = host.bookTitle,
-        previousPageTail = previousTail(page)
+        targetLanguage = host.targetLanguage()
     )
-
-    /** The previous page's last three blocks, with their finished translations. */
-    private fun previousTail(page: Int): List<MangaPageContextLine> {
-        val previous = records[page - 1] ?: return emptyList()
-        return ComicPageTranslationPolicy.tail(previous.items, previous.texts)
-    }
 
     /** Shows what is kept for [page], then ([sends]) sends the blocks with no translation yet. */
     private fun translate(page: Int, sends: Boolean) {
@@ -768,7 +757,7 @@ internal class ComicPageTranslationController(
                 finish(page, completed = true)
                 return@launch
             }
-            val input = input(page, pending, record, source)
+            val input = input(pending, source)
             progress = ComicPageTranslationProgress.Translating(page)
             val byNumber = pending.associateBy { it.number }
             val lastActivity = AtomicLong(System.nanoTime())

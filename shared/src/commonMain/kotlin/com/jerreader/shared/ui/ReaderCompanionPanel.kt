@@ -584,7 +584,7 @@ private fun LensAnswer(
                 Text(state.basis, style = MaterialTheme.typography.labelSmall, color = colors.secondaryText)
                 SelectionContainer {
                     Text(
-                        state.explanation,
+                        remember(state.explanation) { readerAnswerDisplay(state.explanation) },
                         modifier = Modifier.fillMaxWidth(),
                         // iOS body with lineSpacing(6).
                         style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 26.5.sp)

@@ -92,6 +92,41 @@ final class JerreaderR2UITests: XCTestCase {
         app.terminate()
     }
 
+    func testMultiplePicksShowCountsAndStayOnShelf() {
+        executionTimeAllowance = 150
+        app = XCUIApplication()
+        app.launchArguments = [
+            "--jerreader-learning-ui-fixture", "--jerreader-learning-ui-empty",
+            "--jerreader-import-batch-ui-test", "-library.directoryMode", "NO",
+            "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
+            "-ApplePersistenceIgnoreState", "YES"
+        ]
+        app.launch()
+        defer { app.terminate() }
+        for round in 1...2 {
+            XCTAssertTrue(app.navigationBars["书架"].waitForExistence(timeout: 20))
+            app.buttons["导入电子书"].tap()
+            XCTAssertTrue(app.navigationBars["导入书籍"].waitForExistence(timeout: 8))
+            let choose = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "选择文档")).firstMatch
+            XCTAssertTrue(choose.waitForExistence(timeout: 5))
+            if !choose.isHittable { app.swipeUp() }
+            choose.tap()
+            let result = app.alerts["导入完成"]
+            XCTAssertTrue(result.waitForExistence(timeout: 30))
+            let counts = round == 1 ? "成功 2 本，重复 1 本，失败 1 本。" : "成功 0 本，重复 3 本，失败 1 本。"
+            XCTAssertTrue(result.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", counts)).firstMatch.exists)
+            attach("ios-import-summary-\(round)")
+            result.buttons["好"].tap()
+            XCTAssertTrue(result.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(app.navigationBars["书架"].exists)
+            for title in ["清晨", "黄昏"] {
+                XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", title))
+                    .firstMatch.waitForExistence(timeout: 5))
+            }
+            attach("ios-import-shelf-\(round)")
+        }
+    }
+
     // MARK: AI 大模型
 
     /// A model added by hand is announced on the provider's page ("已添加 …");

@@ -54,19 +54,37 @@ internal object HtmlRootStyleNormalizer {
         val css = declarations.joinToString(";").replace("<", "\\3c ").replace("]]>", "]]\\3e ")
         val rule = if (css.isEmpty()) byteArrayOf() else
             "<style type=\"text/css\">:root { $css }</style>".toByteArray(Charsets.ISO_8859_1)
-        val head = source.nextElement(end)
-        val at = if (head != null && source.isTag(head, "head")) source.tagEnd(head) ?: end else end
-        val out = ByteArray(source.size - tag.length + root.size + rule.size)
-        source.copyInto(out, 0, 0, start)
-        root.copyInto(out, start)
-        source.copyInto(out, start + root.size, end, at)
-        val insert = start + root.size + at - end
-        rule.copyInto(out, insert)
-        source.copyInto(out, insert + rule.size, at)
-        return out
+        val cleanSource = source.copyOfRange(0, start) + root + source.copyOfRange(end, source.size)
+        return if (rule.isEmpty()) cleanSource else insertStyle(cleanSource, rule)
     }
 
-    /** Start of the next element, skipping declarations and comments, never searching the body for a root. */
+    fun styleOffset(bytes: ByteArray): Int? {
+        var at = bytes.nextElement(0) ?: return null
+        var fallback: Int? = null
+        while (true) {
+            val end = bytes.tagEnd(at) ?: return fallback
+            when {
+                bytes.isTag(at, "head") -> return end
+                bytes.isTag(at, "html") -> fallback = end
+                bytes.isTag(at, "body") || bytes.isTag(at, "script") || fallback == null -> return fallback
+            }
+            at = bytes.nextElement(end) ?: return fallback
+        }
+    }
+
+    fun insertStyle(bytes: ByteArray, rule: ByteArray): ByteArray {
+        val at = styleOffset(bytes) ?: return bytes
+        if (at >= 2 && bytes.char(at - 2) == '/') {
+            return bytes.copyOfRange(0, at - 2) + ">".toByteArray() + rule +
+                "</head>".toByteArray() + bytes.copyOfRange(at, bytes.size)
+        }
+        return ByteArray(bytes.size + rule.size).also { result ->
+            bytes.copyInto(result, 0, 0, at)
+            rule.copyInto(result, at)
+            bytes.copyInto(result, at + rule.size, at)
+        }
+    }
+
     private fun ByteArray.nextElement(from: Int): Int? {
         var i = from
         while (i < size) {

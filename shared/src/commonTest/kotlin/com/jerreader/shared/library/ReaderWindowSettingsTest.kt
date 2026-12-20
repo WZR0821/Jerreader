@@ -29,7 +29,7 @@ class ReaderWindowSettingsTest {
     }
 
     @Test
-    fun withoutBlurTheDefaultIs92AndNothingGoesBelow40() {
+    fun withoutBlurTheDefaultIs92AndZeroIsAllowed() {
         assertEquals(0.92, ReaderWindowSettings.resolvedOpacity(null, hasBlur = false), tolerance)
         assertEquals(0.0..1.0, ReaderWindowSettings.range(hasBlur = false))
         assertEquals(0.0, ReaderWindowSettings.resolvedOpacity(0.0, hasBlur = false), tolerance)
@@ -45,10 +45,10 @@ class ReaderWindowSettingsTest {
     }
 
     @Test
-    fun theSliderMovesInFivePercentSteps() {
+    fun theSliderMovesInOnePercentSteps() {
         // Compose counts the steps between the ends: 0..1 in 5% is 20 intervals, 19 steps.
-        assertEquals(19, ReaderWindowSettings.sliderSteps(hasBlur = true))
-        assertEquals(19, ReaderWindowSettings.sliderSteps(hasBlur = false))
+        assertEquals(99, ReaderWindowSettings.sliderSteps(hasBlur = true))
+        assertEquals(99, ReaderWindowSettings.sliderSteps(hasBlur = false))
     }
 
     @Test
@@ -114,5 +114,17 @@ class ReaderWindowSettingsTest {
     fun theThresholdsAreTheOnesInTheSpec() {
         assertEquals(900.0, ReaderWindowDismissal.MINIMUM_VELOCITY, tolerance)
         assertEquals(0.4, ReaderWindowDismissal.DISTANCE_FRACTION, tolerance)
+    }
+
+    @Test fun paperBanksRemainIndependentWhenBlurChanges() {
+        val migrated = ReaderPaper.initial(true, 1, 0.37)
+        assertEquals(37, migrated.percent(true))
+        val off = migrated.copy(level = 0)
+        assertEquals(92, off.percent(true))
+        val clear = off.changed(true, 0)
+        assertEquals(0, clear.percent(true))
+        assertEquals(37, clear.copy(level = 3).percent(true))
+        assertEquals(37, ReaderPaper.initial(false, 2, 0.37).percent(false))
+        assertEquals(92, ReaderPaper.initial(false, 2, null).percent(false))
     }
 }

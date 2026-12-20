@@ -31,7 +31,8 @@ class ReaderWritingModeInjection {
     fun transform(url: Url, resource: Resource): Resource {
         if (!isHtml(url.toString())) return resource
         return TransformingResource(resource) { bytes ->
-            Try.success(ReaderWritingModeCss.inject(HtmlRootStyleNormalizer.normalize(bytes), mode))
+            val normalized = HtmlRootStyleNormalizer.normalize(bytes)
+            Try.success(ReaderWritingModeCss.inject(SingleImageCover.fit(VerticalTitlePage.fit(normalized)), mode))
         }
     }
 
@@ -40,6 +41,76 @@ class ReaderWritingModeInjection {
             val path = url.substringBefore('#').substringBefore('?').lowercase()
             return path.endsWith(".xhtml") || path.endsWith(".html") || path.endsWith(".htm")
         }
+    }
+}
+
+/**
+ * A converted title leaf may put a vertical table inside a horizontal
+ * wrapper. Its percentage height can consume the page even though the
+ * wrapper starts below Readium's top inset. Reserve space at both ends
+ * in the served stylesheet, without changing the text or the book.
+ */
+internal object VerticalTitlePage {
+    private val leaf = Regex(
+        """<body\b[^>]*>\s*<div\b[^>]*\bkindle_outer\b[^>]*>\s*<div\b[^>]*\bkindle_inner\b[^>]*>\s*""" +
+            """<table\b[^>]*\bmiddle\b[^>]*>\s*<tr\b[^>]*>\s*<td\b[^>]*>\s*(?:<br\b[^>]*/?>\s*)?""" +
+            """<div\b[^>]*\btitle\b[^>]*>[^<]+</div>\s*<div\b[^>]*\bcreator\b[^>]*>[^<]+</div>\s*""" +
+            """</td>\s*</tr>\s*</table>\s*</div>\s*</div>\s*</body>"""
+    )
+    private val rule = """
+        <style id="jerreader-title-fit" type="text/css">
+        html:root body > div.kindle_outer > div.kindle_inner {
+            max-height: 78vh !important;
+        }
+        </style>
+    """.trimIndent().toByteArray(Charsets.US_ASCII)
+
+    fun fit(source: ByteArray): ByteArray {
+        if (source.size > 16 * 1024) return source
+        val html = String(source, Charsets.ISO_8859_1)
+        if ("kindle_inner" !in html || "jerreader-title-fit" in html || !leaf.containsMatchIn(html)) return source
+        return HtmlRootStyleNormalizer.insertStyle(source, rule)
+    }
+}
+
+/**
+ * Fit only a publisher-marked single-image cover, before Readium adds its own
+ * viewport, styles and nodes. The container never calls this for fixed-layout
+ * publications. A vertical page can otherwise size a 100% SVG from the page
+ * height, clipping the left of the image. No publication bytes are written.
+ */
+internal object SingleImageCover {
+    private val calibre = Regex("""<meta\s+name=["']calibre:cover["']\s+content=["']true["']\s*/?>""", RegexOption.IGNORE_CASE)
+    private val coverType = Regex("""\sepub:type=["']cover["']""", RegexOption.IGNORE_CASE)
+    private val imageOnly = Regex(
+        """<body\b([^<>]*)>\s*<div\b[^<>]*>\s*<svg\b([^<>]*)>\s*<image\s+[^<>]*/>\s*</svg>\s*</div>\s*</body>""",
+        RegexOption.IGNORE_CASE
+    )
+    private val viewBox = Regex("""\sviewBox=["']\s*0\s+0\s+([0-9.]+)\s+([0-9.]+)\s*["']""")
+
+    fun fit(source: ByteArray): ByteArray {
+        if (source.size > 16 * 1024) return source
+        val html = String(source, Charsets.ISO_8859_1)
+        if (!html.contains("viewBox") || html.contains("jerreader-cover-fit") ||
+            html.contains("<!--") || html.contains("<script", ignoreCase = true)) return source
+        val body = imageOnly.find(html) ?: return source
+        if (!coverType.containsMatchIn(body.groupValues[1]) && !calibre.containsMatchIn(html)) return source
+        val box = viewBox.find(body.groupValues[2]) ?: return source
+        val width = box.groupValues[1].toDoubleOrNull() ?: return source
+        val height = box.groupValues[2].toDoubleOrNull() ?: return source
+        val ratio = width / height
+        if (ratio !in 0.1..10.0) return source
+        val rule = """
+            <style id="jerreader-cover-fit" type="text/css">
+            html:root body > div > svg {
+                margin: auto !important;
+                width: min(90vw, ${ratio * 90}vh) !important;
+                height: min(90vh, ${90 / ratio}vw) !important;
+                max-width: none !important; max-height: none !important; display: block !important;
+            }
+            </style>
+        """.trimIndent()
+        return HtmlRootStyleNormalizer.insertStyle(source, rule.toByteArray(Charsets.US_ASCII))
     }
 }
 
@@ -87,44 +158,18 @@ object ReaderWritingModeCss {
         val css = css(mode)
         if (css.isEmpty()) return html
         val style = "<style id=\"$STYLE_ID\">$css</style>".toByteArray(Charsets.US_ASCII)
-        val at = insertionOffset(html) ?: return html
-        val out = ByteArray(html.size + style.size)
-        System.arraycopy(html, 0, out, 0, at)
-        System.arraycopy(style, 0, out, at, style.size)
-        System.arraycopy(html, at, out, at + style.size, html.size - at)
-        return out
-    }
-
-    /** Byte offset just past `<head…>`, else past `<html…>`; null when neither is there. */
-    internal fun insertionOffset(html: ByteArray): Int? =
-        afterOpeningTag(html, "head") ?: afterOpeningTag(html, "html")
-
-    private fun afterOpeningTag(bytes: ByteArray, name: String): Int? {
-        var index = 0
-        val limit = bytes.size
-        while (index < limit) {
-            if (bytes[index] == '<'.code.toByte() && tagNameAt(bytes, index + 1, name)) {
-                val next = index + 1 + name.length
-                val boundary = if (next < limit) bytes[next].toInt().toChar() else '>'
-                if (boundary == '>' || boundary == '/' || boundary.isWhitespace()) {
-                    var end = next
-                    while (end < limit && bytes[end] != '>'.code.toByte()) end++
-                    return if (end < limit) end + 1 else null
-                }
-            }
-            index++
+        if (html.size >= 2 && ((html[0] == (-1).toByte() && html[1] == (-2).toByte()) ||
+                (html[0] == (-2).toByte() && html[1] == (-1).toByte()))) {
+            val charset = if (html[0] == (-1).toByte()) Charsets.UTF_16LE else Charsets.UTF_16BE
+            val decoded = String(html, 2, html.size - 2, charset).toByteArray()
+            val result = HtmlRootStyleNormalizer.insertStyle(decoded, style)
+            if (result === decoded) return html
+            return html.copyOf(2) + result.decodeToString().toByteArray(charset)
         }
-        return null
+        return HtmlRootStyleNormalizer.insertStyle(html, style)
     }
 
-    private fun tagNameAt(bytes: ByteArray, start: Int, name: String): Boolean {
-        if (start + name.length > bytes.size) return false
-        for (offset in name.indices) {
-            val c = bytes[start + offset].toInt().toChar().lowercaseChar()
-            if (c != name[offset]) return false
-        }
-        return true
-    }
+    internal fun insertionOffset(html: ByteArray): Int? = HtmlRootStyleNormalizer.styleOffset(html)
 
     /**
      * Applies the stylesheet to a page that is already loaded and returns the

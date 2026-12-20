@@ -666,7 +666,10 @@ final class EPUBReaderViewModel {
     }
 
     func installTranslationUITestCard(frameInWindow: CGRect) {
-        guard let controller = controller as? EPUBReaderViewController else {
+        // SwiftUI can deliver the outgoing frame after dismissTranslation has
+        // removed both diagnostic views. Never reattach a dismissed card.
+        guard translationState.request != nil,
+              let controller = controller as? EPUBReaderViewController else {
             return
         }
         controller.installTranslationUITestCard(frameInWindow: frameInWindow)
@@ -1599,6 +1602,8 @@ final class EPUBReaderViewModel {
 
     func setLayoutMode(_ mode: ReaderLayoutMode) {
         guard layoutMode != mode else { return }
+        // A mode change resizes the page just like a typography change.
+        if translationState.request != nil || wordWindow != nil { dismissTranslation() }
         layoutMode = mode
         cancelChromeAutoHide()
         // Switching happens from the settings sheet: the standard layout brings

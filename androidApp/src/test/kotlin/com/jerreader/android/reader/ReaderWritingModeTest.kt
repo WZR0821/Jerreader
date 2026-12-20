@@ -21,6 +21,49 @@ class ReaderWritingModeTest {
     private fun inject(html: String, mode: String?): String =
         String(ReaderWritingModeCss.inject(html.toByteArray(Charsets.UTF_8), mode), Charsets.UTF_8)
 
+    @Test fun onlyCapsAnIsolatedConvertedTitleTable() {
+        val head = "<html><head><title>test</title></head>"
+        val body = """<body><div class="a kindle_outer"><div class="kindle_inner a">
+            <table class="middle"><tr><td><br/>
+            <div class="title a">表題</div><div class="creator">作者</div>
+            </td></tr></table></div></div></body></html>"""
+        val input = (head + body).toByteArray()
+        val output = VerticalTitlePage.fit(input)
+        assertTrue(output.decodeToString().contains("jerreader-title-fit"))
+        assertTrue(output.decodeToString().endsWith(body))
+        assertSame(output, VerticalTitlePage.fit(output))
+        for (other in listOf(
+            body.replace("creator", "paragraph"), body.replace("kindle_outer", "section"),
+            body.replace("</body>", "<p>正文</p></body>"), body.replace("<br/>", "<img/>")
+        )) {
+            val bytes = (head + other).toByteArray()
+            assertSame(bytes, VerticalTitlePage.fit(bytes))
+        }
+    }
+
+    @Test fun fitsSingleImageCoversBeforeReadiumAddsItsViewport() {
+        val head = """<html><head><meta name="calibre:cover" content="true"/></head>"""
+        val body = """<body><div><svg viewBox="0 0 1200 1600"><image href="cover.jpg"/></svg></div></body></html>"""
+        val input = (head + body).toByteArray()
+        val fitted = SingleImageCover.fit(input)
+        assertTrue(fitted.decodeToString().contains("min(90vw, 67.5vh)"))
+        assertFalse(fitted.decodeToString().contains("position: fixed"))
+        assertTrue(fitted.decodeToString().endsWith(body))
+        assertSame(fitted, SingleImageCover.fit(fitted))
+        val viewport = """<html><head><meta name="viewport" content="width=1442,height=2048"/></head>"""
+        val typed = body.replace("<body>", """<body epub:type="cover">""")
+        assertTrue(SingleImageCover.fit((viewport + typed).toByteArray()).decodeToString().contains("jerreader-cover-fit"))
+        for (other in listOf(
+            viewport + body, head + body.replace("<div>", "<div>caption"),
+            head + body.replace("</svg>", "<text>title</text></svg>"),
+            head + body.replace("1600", "0"), head + body.replace("</div>", "</div><div/>"),
+            head + "<!--" + body + "-->", head + body.replace("1200", "0")
+        )) {
+            val bytes = other.toByteArray()
+            assertSame(bytes, SingleImageCover.fit(bytes))
+        }
+    }
+
     // ---- inject ----
 
     @Test

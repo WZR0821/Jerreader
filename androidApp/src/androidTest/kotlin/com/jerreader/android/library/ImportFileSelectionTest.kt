@@ -24,6 +24,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -134,6 +135,67 @@ class ImportFileSelectionTest {
         "epub" to "epub", "pdf" to "pdf", "docx" to "docx", "txt" to "txt",
         "azw3" to "comic", "mobi" to "comic", "cbz" to "comic"
     )
+
+    @Test
+    fun interruptedProviderLeavesNoPartialBookAndTheNextFileStillImports() {
+        Harness(context).use { library ->
+            fun broken(uri: Uri) = uri.buildUpon().appendQueryParameter("breakStream", "1").build()
+            val request = LibraryImportRequest(LibraryShelfKind.BOOKS, LibraryImportChoice.ALL)
+            val tree = DocumentsContract.buildTreeDocumentUri(ImportFixtures.AUTHORITY, ImportFixtures.TREE_ROOT)
+            val entry = ImportFolderScanner.scan(
+                context.contentResolver, tree, ImportFolderScanner.extensionsFor(request)
+            ).files.first { it.name == "样本.txt" }
+            val file = broken(fileUri("样本.txt"))
+            val folder = broken(ImportFolderScanner.fileUri(tree, entry))
+            for (action in listOf<() -> LibraryUiState>(
+                { library.pick(file, request) },
+                { library.pick(folder, request) },
+                { library.handedOver(file) }
+            )) {
+                val state = action()
+                assertEquals("导入中断，请检查文件、访问权限和可用空间后重试。", state.message)
+                assertTrue(state.books.isEmpty())
+                assertTrue(library.root.walkTopDown().none { it.isFile && it.name.endsWith(".part") })
+            }
+            library.viewModel.importFromPicker(listOf(file, fileUri("样本.txt")), request)
+            library.until("batch after read error") {
+                it.importPageClosings == 1 && !it.isImporting && library.viewModel.prompt.value != null
+            }
+            val notice = library.viewModel.prompt.value as com.jerreader.android.LibraryPrompt.Notice
+            assertTrue(notice.message, notice.message.startsWith("成功 1 本，重复 0 本，失败 1 本。\n第 1 项未导入（样本.txt）"))
+            assertEquals("txt", library.booksAfterSettling(1).single().sourceFormat)
+            assertTrue(library.root.walkTopDown().none { it.isFile && it.name.endsWith(".part") })
+            assertNull(kotlinx.coroutines.runBlocking {
+                kotlinx.coroutines.withTimeoutOrNull(500) { library.viewModel.events.first() }
+            })
+        }
+    }
+
+    @Test
+    fun batchCountsRepeatedAndBadPicksWithoutOpeningAReader() {
+        Harness(context).use { library ->
+            val request = LibraryImportRequest(LibraryShelfKind.BOOKS, LibraryImportChoice.ALL)
+            val txt = fileUri("样本.txt")
+            val bad = fileUri("冒充.epub")
+            val files = listOf(txt, bad, txt, fileUri("样本.pdf"))
+            for (round in 1..2) {
+                library.viewModel.importFromPicker(files, request)
+                library.until("one closing and a final notice") {
+                    it.importPageClosings == round && !it.isImporting && library.viewModel.prompt.value != null
+                }
+                val result = library.viewModel.prompt.value as com.jerreader.android.LibraryPrompt.Notice
+                val counts = if (round == 1) "成功 2 本，重复 1 本，失败 1 本。" else "成功 0 本，重复 3 本，失败 1 本。"
+                assertEquals("导入完成", result.title)
+                assertTrue(result.message.startsWith(counts + "\n第 2 项未导入（冒充.epub）"))
+                assertEquals(setOf("txt", "pdf"), library.booksAfterSettling(2).map { it.sourceFormat }.toSet())
+                library.viewModel.dismissPrompt()
+            }
+            assertNull(kotlinx.coroutines.runBlocking {
+                kotlinx.coroutines.withTimeoutOrNull(500) { library.viewModel.events.first() }
+            })
+            assertTrue(library.root.walkTopDown().none { it.isFile && it.name.endsWith(".part") })
+        }
+    }
 
     @Test
     fun everyFormatUnderAWrongTypeIsListedByThePickerAndImports() {

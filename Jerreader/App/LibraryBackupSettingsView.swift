@@ -44,6 +44,7 @@ struct LibraryBackupSettingsView: View {
     private enum PickerAction: Equatable { case configure, backup, restore, singleArchive }
     @State private var pickerAction: PickerAction = .configure
     @State private var pendingRestoreFolder: URL?
+    @State private var restoringLatestInFolder = false
     @State private var restoreAccess: LibraryBackupDirectoryAccess?
     @State private var showsAdvancedOptions = false
     @State private var manualScopes = LibraryBackupOptions.full.scopes
@@ -188,7 +189,7 @@ struct LibraryBackupSettingsView: View {
                 restoreAccess = nil
             }
         } message: {
-            Text((pendingRestoreFolder == nil ? "将恢复所选备份文件。" : "将恢复所选文件夹中最新的有效备份，并继续备份到同一目录。") + "恢复会校验文件并补齐缺少的数据；较新的本机阅读进度不会被较旧备份覆盖。")
+            Text((restoringLatestInFolder ? "将恢复所选文件夹中最新的一份备份，并尝试继续使用此文件夹。" : "将恢复所选备份文件。") + "恢复会校验文件并补齐缺少的数据；较新的本机阅读进度不会被较旧备份覆盖。")
         }
         .confirmationDialog(
             "删除这份备份？",
@@ -270,7 +271,7 @@ struct LibraryBackupSettingsView: View {
         } header: {
             Text("备份位置").settingsHeader()
         } footer: {
-            Text("选择你自己的文件夹，备份直接保存在那里。重装或重签后点‘从备份文件夹恢复’，选择同一文件夹即可恢复并继续使用。")
+            Text("选择你自己的文件夹，备份直接保存在那里。重装或重签后点「从备份文件夹恢复」，选择同一文件夹即可恢复并继续使用。")
         }
     }
 
@@ -432,6 +433,7 @@ struct LibraryBackupSettingsView: View {
                     ManagedBackupRow(backup: backup) {
                         restoreAccess = try? LibraryBackupDirectoryStore().selectedDirectoryAccess()
                         pendingRestoreFolder = restoreAccess?.url
+                        restoringLatestInFolder = false
                         pendingRestoreURL = backup.url
                     } onShare: {
                         shareBackup(backup)
@@ -656,6 +658,7 @@ struct LibraryBackupSettingsView: View {
                 // Keep the File Provider grant until the user cancels or the
                 // last read of the archive finishes, including async reads.
                 restoreAccess = LibraryBackupDirectoryAccess(url: url, startsSecurityScopedAccess: true)
+                restoringLatestInFolder = false
                 pendingRestoreURL = url
                 return
             }
@@ -670,6 +673,7 @@ struct LibraryBackupSettingsView: View {
                             return
                         }
                         pendingRestoreFolder = url
+                        restoringLatestInFolder = true
                         pendingRestoreURL = newest.url
                     } catch {
                         restoreAccess = nil

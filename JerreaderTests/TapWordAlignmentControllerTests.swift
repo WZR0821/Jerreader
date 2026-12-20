@@ -77,6 +77,11 @@ final class TapWordAlignmentControllerTests: XCTestCase {
         XCTAssertEqual(ai.requests.count, 0)
         XCTAssertEqual(controller.sourceRange, JerreaderUTF16Range(1, 2))
         XCTAssertEqual(controller.noCorrespondenceHint, JerreaderWordAlignment.noCorrespondenceHint)
+        controller.tapSource(utf16Offset: 1)
+        await settle(100)
+        XCTAssertNil(controller.sourceRange)
+        XCTAssertNil(controller.noCorrespondenceHint, "clearing a function word also removes its hint")
+        XCTAssertTrue(controller.translationRanges.isEmpty)
         controller.tapSource(utf16Offset: 9)
         await settle(500)
         XCTAssertEqual(ai.requests.count, 0)
@@ -99,6 +104,9 @@ final class TapWordAlignmentControllerTests: XCTestCase {
         await settle(800)
         XCTAssertEqual(ai.requests.count, 0)
         XCTAssertEqual(controller.translationRanges.count, 1)
+        controller.compare(selection: NSRange(location: 1, length: 1))
+        await settle(500)
+        XCTAssertTrue(ai.requests.isEmpty)
     }
 
     func testTablesNotReadyOnlyHighlight() async {

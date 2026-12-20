@@ -13,6 +13,15 @@ struct OfflineFirstLexicalLookupService: LexicalLookupService {
             return explanation
         }
         try Task.checkCancellation()
+#if DEBUG
+        // The reader UI fixtures also open 详细 on words absent locally.
+        // Keep the real local dictionaries, but never contact the remote one.
+        if ProcessInfo.processInfo.arguments.contains("--jerreader-mock-translation-ui-test") {
+            return try await MockLexicalLookupService().lookup(
+                word: word, sentenceContext: sentenceContext, language: language
+            )
+        }
+#endif
         return try await fallback.lookup(word: word, sentenceContext: sentenceContext, language: language)
     }
 

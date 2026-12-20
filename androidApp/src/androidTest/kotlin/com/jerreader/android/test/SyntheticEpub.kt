@@ -30,7 +30,9 @@ fun createSyntheticEpub(
     // longer than its kanji (玄 くろう, 人 と), so the line has blank room
     // between the two kanji, for the long-press test. Off by default too.
     rubyRoomSentence: Boolean = false,
-    nestedContents: Boolean = false
+    nestedContents: Boolean = false,
+    tapGrid: Boolean = false,
+    wordGrid: Boolean = false
 ) {
     val outline = if (nestedContents) """
         <li><a href="chapter-one.xhtml">第一章</a><ol>
@@ -43,6 +45,13 @@ fun createSyntheticEpub(
         <li><a href="chapter-one.xhtml">第一章</a></li>
         <li><a href="chapter-two.xhtml">第二章</a></li>
     """
+    // Short, distinct sentences in ordinary flow. No fixed positioning or
+    // browser-side edits: the test finds glyphs after Readium paginates.
+    val grid = if (wordGrid) (1..80).joinToString("", "<p lang='en'>", "</p>") {
+        "<span data-placed-word='known'>opened</span> a book. <span data-placed-word='unknown'>zylberquax</span> $it. "
+    } else if (!tapGrid) "" else (1..160).joinToString("", "<p>", "</p>") {
+        "<span data-spot='$it'>次は${it}番の駅です。</span>"
+    }
     val filler = (1..fillerParagraphs).joinToString("") { "<p>这是让第一章超过一屏的填充段落，第 $it 段。</p>" }
     val ruby = if (!rubySentence) "" else
         "<p id=\"ruby-sentence\">彼は<ruby id=\"ruby-door\">扉<rt id=\"ruby-door-reading\">とびら</rt></ruby>を" +
@@ -131,7 +140,7 @@ fun createSyntheticEpub(
                 <html xmlns="http://www.w3.org/1999/xhtml" lang="zh-CN">
                   <head><title>第一章</title></head>
                   <body>
-                    <h1>第一章</h1>
+                    ${grid}<h1>第一章</h1>
                     <p>这是不含版权内容的合成 EPUB 测试夹具。</p>
                     <p id="english-sentence">She <span id="english-word">went</span> home. Then she opened a book.</p>
                     <p id="japanese-sentence">昨日ご飯を<span id="japanese-word">食べました</span>。</p>$ruby$rubyRoom$phrases$filler

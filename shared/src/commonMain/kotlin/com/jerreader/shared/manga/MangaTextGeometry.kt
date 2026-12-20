@@ -2238,7 +2238,39 @@ object MangaTextLocator {
             val location = kept(cluster)
             if (location != null) free.add(location)
         }
-        return blocks + mergedLines(analysis, free, detectsFurigana, allowsVertical)
+        val captions = mergedLines(analysis, free, detectsFurigana, allowsVertical)
+        return blocks + captions.flatMap { splitCaptions(analysis, it, detectsFurigana, allowsVertical) }
+    }
+
+    // A full-width space is valid inside a phrase. Separate neighbouring
+    // captions only if a clear gutter runs through multiple rows of both.
+    private fun splitCaptions(
+        analysis: MangaPageAnalysis, block: MangaTextLocation, detectsFurigana: Boolean, allowsVertical: Boolean
+    ): List<MangaTextLocation> {
+        val em = block.layout.glyphSize
+        if (block.layout.isVertical || block.layout.lineCount < 2 || em <= 0 || block.textBounds.width < 5 * em)
+            return listOf(block)
+        val ink = block.inkIDs.map { analysis.inkBlobs[it] }.sortedBy { it.minX }
+        var end = ink.firstOrNull()?.maxX ?: return listOf(block)
+        var best = 0
+        val lines = textLines(analysis, block)
+        var cut = 0
+        for (blob in ink) {
+            val gap = blob.minX - end - 1
+            if (gap >= em && gap > best && end - block.textBounds.minX + 1 >= em * 1.8 &&
+                block.textBounds.maxX - blob.minX + 1 >= em * 1.8 &&
+                lines.count { it.rect.minX <= end - em && it.rect.maxX >= blob.minX + em } >= 2
+            ) {
+                best = gap
+                cut = blob.minX
+            }
+            end = max(end, blob.maxX)
+        }
+        if (best == 0) return listOf(block)
+        val (left, right) = block.inkIDs.partition { analysis.inkBlobs[it].minX < cut }
+        val halves = listOf(left, right).map { freeTextLocation(analysis, it, detectsFurigana, allowsVertical) }
+        if (halves.any { it.layout.isVertical || it.layout.lineCount < 2 }) return listOf(block)
+        return halves
     }
 
     /**

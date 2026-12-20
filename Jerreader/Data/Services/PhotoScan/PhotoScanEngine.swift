@@ -27,8 +27,7 @@ struct PhotoScanEngine: Sendable {
         var opts = ScanOptions()
         opts.focal35 = meta.focal35
         let guess = reviewQuad(src, options: opts)
-        if let side = guess.chosenWorkLong { opts.workLong = side }
-        let aspect = estimatePageAspect(src, options: opts)
+        let aspect = guess.aspectEstimate
         return PhotoScanPhoto(id: id, fileURL: url, captureTime: meta.captureTime, pickIndex: pickIndex, focal35: meta.focal35,
                               width: src.width, height: src.height, autoGuess: guess, aspectEstimate: aspect)
     }
@@ -76,6 +75,7 @@ struct PhotoScanEngine: Sendable {
         var fallback = 0
         switch request {
         case .auto(let fb, let override):
+            opts.preservePrintedEdges = true
             fallback = fb
             opts.orientationOverride = override
         case .manual(let quad, let orientation):

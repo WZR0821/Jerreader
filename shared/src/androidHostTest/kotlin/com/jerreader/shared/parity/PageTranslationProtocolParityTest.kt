@@ -90,13 +90,7 @@ class PageTranslationProtocolParityTest {
         val sendable = MangaPageTranslationProtocol.sendableBlocks(page.blocks)
         val numbers = item.optJSONArray("requestNumbers")?.ints() ?: sendable.map { it.number }
         val asked = sendable.filter { it.number in numbers }
-        val context = MangaPageTranslationProtocol.context(
-            asked.first().number,
-            sendable,
-            page.previousPageTail,
-            numberedTexts(item.optJSONObject("translations"))
-        )
-        return MangaPageTranslationProtocol.request(page, asked, context)
+        return MangaPageTranslationProtocol.request(page, asked)
     }
 
     private fun checkRender(item: JSONObject) {
@@ -130,10 +124,8 @@ class PageTranslationProtocolParityTest {
         val numbers = split.map { batch -> batch.map { it.number } }
         val wantedBatches = expected.getJSONArray("batches").let { array -> List(array.length()) { array.getJSONArray(it).ints() } }
         expect(numbers == wantedBatches) { "$name: batches $numbers" }
-        val tail = contextLines(item.optJSONArray("previousPageTail"))
-        val translations = numberedTexts(item.optJSONObject("translations"))
         val contexts = split.map { batch ->
-            MangaPageTranslationProtocol.context(batch.first().number, sendable, tail, translations)
+            MangaPageTranslationProtocol.context(batch.first().number, sendable)
         }
         val wanted = expected.getJSONArray("contexts").let { array -> List(array.length()) { contextLines(array.getJSONArray(it)) } }
         expect(contexts == wanted) { "$name: contexts $contexts" }
@@ -280,7 +272,7 @@ class PageTranslationProtocolParityTest {
             expect(script.requests.size == 2) { "runner format mismatch after two requests" }
         }
         // A cut answer: only the blocks after the last finished tag are asked
-        // again, tagged from [1], with what came back as context.
+        // again, tagged from [1], with only preceding OCR text as context.
         run {
             val script = Script(
                 listOf(
@@ -295,7 +287,7 @@ class PageTranslationProtocolParityTest {
             }
             val follow = script.requests.lastOrNull()
             expect(follow?.numbers == listOf(3, 4)) { "runner follow-up numbers ${follow?.numbers}" }
-            expect(follow?.userContent?.contains("あ → 甲\nい → 乙\n</context>") == true) {
+            expect(follow?.userContent?.contains("あ\nい\n</context>") == true) {
                 "runner follow-up context: ${follow?.userContent}"
             }
             expect(follow?.userContent?.endsWith("[1] う\n[2] え") == true) { "runner follow-up tags from 1" }
@@ -326,18 +318,18 @@ class PageTranslationProtocolParityTest {
                     outcome.missing == listOf(5, 6) && outcome.requestCount == 4
             ) { "runner follow-up limit: $outcome" }
         }
-        // A long page goes in batches; the second gets the first's translations as context.
+        // A long page goes in batches; the second uses only source text from this page.
         run {
             val texts = (1..32).map { "第${it}句" }
             val first = (1..30).joinToString("\n") { "[$it] 句$it" }
             val script = Script(listOf(MangaPageBatchAnswer(first), MangaPageBatchAnswer("[1] 句31\n[2] 句32")), piece = 40)
             val outcome = translate(page(texts, tail = listOf(MangaPageContextLine("前", "前译"))), script).getOrNull()
             expect(outcome != null && outcome.translations.size == 32 && outcome.requestCount == 2) { "runner batches: $outcome" }
-            expect(script.requests.firstOrNull()?.userContent?.contains("<context>\n前 → 前译\n</context>") == true) {
-                "runner first batch has the previous page"
+            expect(script.requests.firstOrNull()?.userContent?.startsWith("[1] 第1句") == true) {
+                "runner first batch excludes title and previous page"
             }
             expect(script.requests.lastOrNull()?.numbers == listOf(31, 32)) { "runner second batch numbers" }
-            expect(script.requests.lastOrNull()?.userContent?.contains("第28句 → 句28\n第29句 → 句29\n第30句 → 句30") == true) {
+            expect(script.requests.lastOrNull()?.userContent?.contains("第28句\n第29句\n第30句") == true) {
                 "runner second batch context"
             }
         }

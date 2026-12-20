@@ -1,3 +1,4 @@
+import SwiftUI
 import UIKit
 import XCTest
 @testable import Jerreader
@@ -47,6 +48,28 @@ final class ParagraphTextLayoutTests: XCTestCase {
         let style = view.attributedText.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
         XCTAssertEqual(style?.alignment, .natural, "Latin text is not justified")
         attachPicture(of: view, named: "paragraph-latin")
+    }
+
+    func testFuriganaOnlyAddsHeightWhenThereAreReadings() {
+        let kana = "あいうえお。\nまたあした。"
+        let mixed = "私は学生です。\n食べました。"
+        for size in [DynamicTypeSize.small, .accessibility3] {
+            let plain = laidOut(kana, language: .japanese, maximumPointSize: 19, dynamicTypeSize: size)
+            let enabled = laidOut(kana, furigana: true, language: .japanese, maximumPointSize: 19, dynamicTypeSize: size)
+            let base = laidOut(mixed, language: .japanese, maximumPointSize: 19, dynamicTypeSize: size)
+            let annotated = laidOut(mixed, furigana: true, language: .japanese, maximumPointSize: 19, dynamicTypeSize: size)
+            XCTAssertEqual(enabled.attributedText.string, kana)
+            XCTAssertEqual(annotated.attributedText.string, mixed)
+            XCTAssertGreaterThanOrEqual(lineRects(of: plain).count, 2)
+            XCTAssertEqual(lineRects(of: enabled), lineRects(of: plain))
+            XCTAssertEqual(enabled.bounds.height, plain.bounds.height)
+            XCTAssertGreaterThan(annotated.bounds.height, base.bounds.height)
+            let points = Int(JerreaderParagraphLayout.font(for: size, maximumPointSize: 19).pointSize)
+            print("RUBY_HEIGHT points=\(points) plain=\(plain.bounds.height) kana=\(enabled.bounds.height) mixed=\(base.bounds.height) annotated=\(annotated.bounds.height)")
+            attachPicture(of: enabled, named: "kana-on-\(points)")
+            attachPicture(of: plain, named: "kana-off-\(points)")
+            attachPicture(of: annotated, named: "mixed-on-\(points)")
+        }
     }
 
     /// Every line of furigana text is as tall, with the band for its
@@ -109,9 +132,10 @@ final class ParagraphTextLayoutTests: XCTestCase {
         furigana: Bool = false,
         language: LanguageCode?,
         maximumPointSize: CGFloat? = nil,
+        dynamicTypeSize: DynamicTypeSize = .large,
         isStreaming: Bool = false
     ) -> JerreaderParagraphTextView {
-        let font = JerreaderParagraphLayout.font(for: .large, maximumPointSize: maximumPointSize)
+        let font = JerreaderParagraphLayout.font(for: dynamicTypeSize, maximumPointSize: maximumPointSize)
         let view = JerreaderParagraphTextView()
         view.attributedText = JerreaderParagraphLayout.attributedText(
             text,

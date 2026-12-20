@@ -95,6 +95,21 @@ class ImportFixtureProvider : ContentProvider() {
             "tree" -> documentId(uri)?.let(ImportFixtureRegistry::treeEntry)?.bytes?.invoke()
             else -> null
         } ?: throw java.io.FileNotFoundException(uri.toString())
+        // A reliable pipe reports a provider error after a valid prefix.
+        // Keep the write below pipe capacity so openFile never needs a worker.
+        if (uri.getQueryParameter("breakStream") == "1") {
+            val (reader, writer) = ParcelFileDescriptor.createReliablePipe()
+            try {
+                val count = minOf(1024, bytes.size / 2)
+                check(android.system.Os.write(writer.fileDescriptor, bytes, 0, count) == count)
+                writer.closeWithError("Fixture transfer interrupted")
+                return reader
+            } catch (error: Throwable) {
+                reader.close()
+                writer.close()
+                throw error
+            }
+        }
         val directory = File(checkNotNull(context).cacheDir, "import-fixtures").apply { mkdirs() }
         val file = File.createTempFile("served", ".bin", directory)
         file.writeBytes(bytes)

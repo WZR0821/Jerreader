@@ -205,12 +205,13 @@ enum ReaderWindowPlacement {
             let limit = max(min(budget, cap), minHeight)
             if content <= limit + epsilon {
                 let height = max(content, minHeight)
-                return Fit(height: height, body: height - header, scrolls: false)
+                return Fit(height: height, body: max(height - header, 0), scrolls: false)
             }
             let fitting = floor((limit - header) / line + epsilon)
             let required = ceil((minHeight - header) / line - epsilon)
             let lines = max(fitting, required, 1)
-            return Fit(height: header + lines * line, body: lines * line, scrolls: true)
+            let height = min(header + lines * line, safeHeight)
+            return Fit(height: height, body: max(height - header, 0), scrolls: true)
         }
         let whole = fit(cap)
 
@@ -391,11 +392,71 @@ enum ReaderWindowPlacement {
             result = placeHorizontal()
         }
 
-        // Rule 7: a dragged window stays where it was put, within the safe area.
+        // Preserve a stable edge until it obscures the expanded selection.
+        func avoiding(_ a: Rect, _ name: Anchor) -> Output? {
+            let above = roomAbove(a), below = roomBelow(a)
+            let l = a.minX - gap - left, r = right - gap - a.maxX
+            func lateral() -> Output? {
+                guard max(l, r) >= minimumSideWidth else { return nil }
+                let onLeft: Bool
+                switch input.lockedSide {
+                case .left: onLeft = l >= minimumSideWidth
+                case .right: onLeft = r < minimumSideWidth
+                default: onLeft = l >= r
+                }
+                var candidate = side(a, left: onLeft, width: min(sideWidth, floor(onLeft ? l : r)))
+                candidate.anchor = name
+                return candidate
+            }
+            if input.vertical, let candidate = lateral() { return candidate }
+            let down: Bool
+            switch input.lockedSide {
+            case .below: down = below >= minHeight
+            case .above: down = above < minHeight
+            default: down = below > above
+            }
+            if max(above, below) >= minHeight {
+                let center = input.kind == .word ? (focusAnchor?.midX ?? a.midX) : a.midX
+                let candidate = stacked(a, name, below: down, centerX: center, width: widthFor(input.kind))
+                if candidate.frame.intersection(a) == nil { return candidate }
+            }
+            return lateral()
+        }
+        if let selectionAnchor, result.frame.intersection(selectionAnchor) != nil {
+            if let candidate = avoiding(selectionAnchor, .selection) {
+                result = candidate
+            } else if let focusAnchor, result.frame.intersection(focusAnchor) != nil {
+                result = avoiding(focusAnchor, .focus) ?? result
+            }
+        }
+
         if let origin = input.userOrigin {
             result.frame.x = clampX(origin.x, result.frame.width)
             result.frame.y = clampY(origin.y, result.frame.height)
+            result.frame = settledFrame(result.frame, safe: safe, left: left, right: right,
+                                        selection: input.selection, focus: input.focus)
         }
         return result
+    }
+
+    // Mirror Kotlin. Keep the measured size and use only one axis to
+    // correct a collision. An exact fit takes priority over the 2 pt gap.
+    static func settledFrame(_ moved: Rect, safe: Rect, left: Double, right: Double,
+                             selection: Rect, focus: Rect) -> Rect {
+        func clear(_ anchor: Rect) -> Rect? {
+            guard anchor.isUsable else { return nil }
+            guard moved.intersection(anchor) != nil else { return moved }
+            var above = moved, below = moved, before = moved, after = moved
+            above.y = max(safe.minY, anchor.minY - moved.height - 2)
+            below.y = min(safe.maxY - moved.height, anchor.maxY + 2)
+            before.x = max(left, anchor.minX - moved.width - 2)
+            after.x = min(right - moved.width, anchor.maxX + 2)
+            func distance(_ candidate: Rect) -> Double {
+                abs(candidate.x - moved.x) + abs(candidate.y - moved.y)
+            }
+            return [above, below, before, after].filter { $0.intersection(anchor) == nil }
+                .min { distance($0) < distance($1) }
+        }
+        return clear(selection) ?? clear(focus) ?? moved
     }
 }

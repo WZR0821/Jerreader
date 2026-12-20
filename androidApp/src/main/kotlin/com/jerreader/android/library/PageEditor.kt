@@ -6,6 +6,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -25,7 +26,7 @@ import java.io.File
 import kotlin.math.*
 import kotlinx.coroutines.*
 
-internal data class BrushRun(val points: List<Offset>, val radius: Float, val mode: Int)
+internal data class BrushRun(val points: List<Offset>, val radius: Float, val mode: Int, val onSource: Boolean = true)
 internal data class EditPage(
     val light: Float = 0f, val contrast: Float = 1f, val scan: Boolean = false,
     val edge: Float = 0f, val gutter: Float = 0f, val spine: Float = .5f,
@@ -43,7 +44,8 @@ internal data class EditPage(
         }
     }
 
-    suspend fun render(service: ScreenshotComicService, first: ScreenshotPick, second: ScreenshotPick?, preview: Boolean): Bitmap =
+    suspend fun render(service: ScreenshotComicService, first: ScreenshotPick, second: ScreenshotPick?,
+                       preview: Boolean, reviewed: Boolean = false): Bitmap =
         withContext(Dispatchers.Default) {
             suspend fun load(pick: ScreenshotPick): Bitmap {
                 val bitmap = service.decodePicture(pick, if (preview) 1_600_000L else 9_000_000L)
@@ -54,10 +56,19 @@ internal data class EditPage(
                     .also { if (it !== bitmap) bitmap.recycle() }
             }
             var image = load(first)
+            // Ink drawn on the single original travels through the same
+            // warp, scale, rotation and left/right swap as its source page.
+            val originalInk = strokes.filter { it.onSource }
+            if (originalInk.isNotEmpty()) image = paint(image, originalInk, 0f, 1f)
             if (scan || edge != 0f || gutter != 0f) {
                 var rgb = PhotoImageIO.toImage(image)
                 image.recycle()
-                if (scan) {
+                if (scan && reviewed) {
+                    // Photo review has already chosen the four corners. A second
+                    // detection on a white page can mistake the text for paper.
+                    val params = EnhanceParams().apply { trimFraction = 0.0 }
+                    rgb = enhancePage(rgb, params).first
+                } else if (scan) {
                     val options = ScanOptions().apply { orientationOverride = 0; splitSpreads = false }
                     rgb = scanPhoto(rgb, options).pages.firstOrNull()?.image ?: error("扫描失败，已保留原图。")
                 }
@@ -66,7 +77,9 @@ internal data class EditPage(
             }
             ensureActive()
             if (merge && second != null) {
-                val other = load(second)
+                val original = image
+                val other = try { load(second) } catch (e: Throwable) { image.recycle(); throw e }
+                try {
                 val left = if (swap) other else image
                 val right = if (swap) image else other
                 val h = left.height
@@ -84,10 +97,16 @@ internal data class EditPage(
                 canvas.translate(w - w2 / 2f, max(0,y) + h2 / 2f)
                 canvas.rotate(angle)
                 canvas.drawBitmap(right, null, RectF(-w2/2f, -h2/2f, w2/2f, h2/2f), paint)
-                left.recycle()
-                right.recycle()
+                } finally {
+                    original.recycle()
+                    other.recycle()
+                }
             }
-            if (light == 0f && contrast == 1f && strokes.isEmpty()) return@withContext image
+            paint(image, strokes.filterNot { it.onSource }, light, contrast)
+        }
+
+    private suspend fun paint(image: Bitmap, strokes: List<BrushRun>, light: Float, contrast: Float): Bitmap {
+            if (light == 0f && contrast == 1f && strokes.isEmpty()) return image
             val w = image.width
             val h = image.height
             val pixels = IntArray(w*h)
@@ -100,7 +119,7 @@ internal data class EditPage(
             }
             val base = if (strokes.isEmpty()) pixels else pixels.copyOf()
             for (stroke in strokes) {
-                ensureActive()
+                currentCoroutineContext().ensureActive()
                 val r = max(1, (stroke.radius * min(w,h)).toInt())
                 var last = stroke.points.firstOrNull() ?: continue
                 for (point in stroke.points) {
@@ -119,7 +138,7 @@ internal data class EditPage(
                     last = point
                 }
             }
-            Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
+            return Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
         }
 }
 
@@ -155,6 +174,7 @@ internal fun PageEditor(model: ScreenshotComicImportViewModel, close: () -> Unit
     val scope = rememberCoroutineScope()
     val edits = model.edits
     val service = model.service
+    val reviewed = model.source == ScreenshotComicSource.PHOTO
     val split = edits.halves[rows[index].first.uri]
     fun update(next: EditPage) {
         if (next == draft) return
@@ -166,7 +186,7 @@ internal fun PageEditor(model: ScreenshotComicImportViewModel, close: () -> Unit
         if (saving) return@LaunchedEffect
         delay(120)
         try {
-            photo = (if (comparing) EditPage() else draft).render(service, rows[index].first, rows.getOrNull(index+1)?.first, true)
+            photo = (if (comparing) EditPage() else draft).render(service, rows[index].first, rows.getOrNull(index+1)?.first, true, reviewed)
             problem = ""
         } catch (e: CancellationException) { throw e }
         catch (_: OutOfMemoryError) { problem = "图片过大，请先缩小。" }
@@ -176,36 +196,44 @@ internal fun PageEditor(model: ScreenshotComicImportViewModel, close: () -> Unit
         if (saving) return
         saving = true
         scope.launch {
+            val staged = mutableListOf<File>()
+            val pairs = mutableMapOf<Uri, List<Pair<ScreenshotPick, Boolean>>>()
             try {
                 val modified = rows.toMutableList()
                 if (separate && split != null) {
                     modified.removeAt(index)
                     modified.addAll(index, split)
                 } else {
-                    val recipe = if (all) EditPage(light = draft.light, contrast = draft.contrast, scan = true) else draft
+                    val recipe = if (all) EditPage(light = draft.light, contrast = draft.contrast, scan = draft.scan) else draft
                     for (i in rows.indices) {
                         if (if (all) !rows[i].second else i != index) continue
-                        val image = recipe.render(service, rows[i].first, rows.getOrNull(i+1)?.first, false)
+                        val image = recipe.render(service, rows[i].first, rows.getOrNull(i+1)?.first, false, reviewed)
                         val tmp = File.createTempFile("jer-page-", ".png", service.editDir)
-                        edits.files.add(tmp)
+                        staged.add(tmp)
                         try {
                             withContext(Dispatchers.IO) { tmp.outputStream().buffered().use { check(image.compress(Bitmap.CompressFormat.PNG, 100, it)) } }
                         } finally { image.recycle() }
                         val pick = rows[i].first.copy(uri = Uri.fromFile(tmp), rotation = 0)
                         modified[i] = pick to rows[i].second
-                        edits.halves[rows[i].first.uri]?.let { edits.halves[pick.uri] = it }
+                        edits.halves[rows[i].first.uri]?.let { pairs[pick.uri] = it }
                         if (recipe.merge && i+1 < rows.size) {
-                            edits.halves[pick.uri] = listOf(rows[i], rows[i+1])
+                            pairs[pick.uri] = listOf(rows[i], rows[i+1])
                             modified.removeAt(i+1)
                         }
                     }
                 }
-                model.commitPages(modified)
+                if (!model.commitPages(modified)) return@launch
+                edits.files.addAll(staged)
+                staged.clear()
+                edits.halves.putAll(pairs)
                 close()
             } catch (e: CancellationException) { throw e }
             catch (_: OutOfMemoryError) { problem = "图片过大，已保留原图。" }
             catch (e: Exception) { problem = e.message ?: "编辑未保存。" }
-            finally { saving = false }
+            finally {
+                staged.forEach { it.delete() }
+                saving = false
+            }
         }
     }
     Dialog({ if (!saving) close() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -233,12 +261,13 @@ internal fun PageEditor(model: ScreenshotComicImportViewModel, close: () -> Unit
                                 points.add(Offset((p.x / size.width).coerceIn(0f,1f), (p.y / size.height).coerceIn(0f,1f)))
                             }
                             detectDragGestures(onDragStart = { points.clear(); add(it) },
-                                onDragEnd = { update(draft.copy(strokes = draft.strokes + BrushRun(points.toList(),radius,mode))) },
+                                onDragEnd = { update(draft.copy(strokes = draft.strokes + BrushRun(points.toList(), radius, mode,
+                                    onSource = !draft.merge && !draft.scan && draft.edge == 0f && draft.gutter == 0f))) },
                                 onDrag = { change, _ -> change.consume(); add(change.position) })
                         })
                     }
                 }
-                Row {
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
                     TextButton({ future.add(draft); draft = past.removeAt(past.lastIndex) }, enabled = past.isNotEmpty()) { Text("撤销") }
                     TextButton({ past.add(draft); draft = future.removeAt(future.lastIndex) }, enabled = future.isNotEmpty()) { Text("重做") }
                     TextButton({ comparing = !comparing }) { Text(if (comparing) "看效果" else "看原图") }

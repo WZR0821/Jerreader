@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// 2.10.0 (docs/SPEC_2.10.0.md 2.3, 2.4): the reading window in one place.
@@ -7,9 +8,8 @@ import XCTest
 /// selects part of itself; 窗口不透明度 sits in 更多; the grabber flings the
 /// window away; 关闭 has a 44 point hit area.
 ///
-/// Every test reads the sample text (an original Japanese passage the app
-/// writes in Debug builds) with the Mock translation; no book text is kept
-/// here. Each test stays under the runner's three-minute cap.
+/// Uses generated text, PDF and comic fixtures with Mock translation.
+/// The multi-step opacity tests include settling and reopening each panel.
 final class JerreaderWindowUITests: XCTestCase {
     private var app: XCUIApplication!
 
@@ -31,6 +31,8 @@ final class JerreaderWindowUITests: XCTestCase {
             "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
             "-ApplePersistenceIgnoreState", "YES",
             "-translation.quickSentenceEnabled", quickTranslation ? "YES" : "NO",
+            // An earlier immersive session can leave the settings button hidden.
+            "-reader.layoutMode", "standard",
             // Start every run from the default window: opacity and 点别处.
             "-reader.window.outsideTap", "closeOnly",
         ]
@@ -111,7 +113,7 @@ final class JerreaderWindowUITests: XCTestCase {
     /// the meanings; the same card carries the 中日同形异义 mark when the word is marked so.
     func testTheWordWindowFollowsWithTheSenseAndMarksAHomograph() {
         executionTimeAllowance = 180
-        launch(quickTranslation: false, extra: ["--jerreader-mock-learning-ai", "--jerreader-homograph-ui-test"])
+        launchSenseFixture(consented: true, quiet: false)
         tapWord()
         XCTAssertTrue(element("word-window-detail").waitForExistence(timeout: 10), "the dictionary answers first")
         XCTAssertTrue(element("word-window-sense").waitForExistence(timeout: 12), "the sense follows about a second later")
@@ -121,14 +123,33 @@ final class JerreaderWindowUITests: XCTestCase {
         attach("reader-window-word__s03-homograph__ios")
     }
 
-    /// In 安静 the window asks nothing and shows no sense row.
+    // Launch-only arguments on the synthetic book and offline AI port. Keep
+    // all other gates open to test consent and quiet mode independently.
+    private func launchSenseFixture(consented: Bool, quiet: Bool) {
+        launch(quickTranslation: false, extra: [
+            "--jerreader-mock-learning-ai", "--jerreader-homograph-ui-test",
+            "-learning.sentencesConsent", consented ? "YES" : "NO",
+            "-learning.proactivity", quiet ? "quiet" : "normal",
+            "-learning.disableHistory", "NO", "-learning.queuePaused", "NO",
+        ])
+    }
+
     func testTheWordWindowAsksNothingInQuiet() {
+        checkNoSenseLine(consented: true, quiet: true)
+    }
+
+    func testTheWordWindowHidesSenseWithoutConsent() {
+        checkNoSenseLine(consented: false, quiet: false)
+    }
+
+    private func checkNoSenseLine(consented: Bool, quiet: Bool) {
         executionTimeAllowance = 150
-        launch(quickTranslation: false, extra: ["--jerreader-mock-learning-ai", "-learning.proactivity", "quiet"])
+        launchSenseFixture(consented: consented, quiet: quiet)
         tapWord()
         XCTAssertTrue(element("word-window-detail").waitForExistence(timeout: 10))
         Thread.sleep(forTimeInterval: 3.5)
-        XCTAssertFalse(element("word-window-sense").exists, "no request, no row")
+        XCTAssertFalse(element("word-window-sense").exists)
+        attach(quiet ? "word-window-quiet" : "word-window-no-consent")
     }
 
     private func settledFrame(of element: XCUIElement) -> CGRect {
@@ -278,6 +299,129 @@ final class JerreaderWindowUITests: XCTestCase {
 
     // MARK: 2. A tap outside only closes
 
+    /// A reserved tap must not even start a lookup or hide the toolbars.
+    /// Check each side independently, since a second toggle could hide the first.
+    private func checkReservedEdges(_ name: String, open: XCUIElement? = nil) throws {
+        let before = try XCTUnwrap(progress())
+        let screen = app.frame
+        let y = open.map { pointClear(of: settledFrame(of: $0), edge: true).y } ?? screen.midY
+        attach("edge-\(name)-before")
+        for (side, x) in [("left", CGFloat(10)), ("right", screen.width - 10)] {
+            tapScreen(at: CGPoint(x: x, y: y))
+            Thread.sleep(forTimeInterval: 1.2)
+            attach("edge-\(name)-\(side)")
+            if let open {
+                XCTAssertTrue(open.exists)
+            } else {
+                XCTAssertFalse(element("word-window").exists)
+                XCTAssertFalse(app.buttons["关闭翻译"].firstMatch.exists)
+                XCTAssertFalse(lookupPanel.exists)
+            }
+            XCTAssertTrue(app.buttons["阅读设置"].firstMatch.exists)
+            XCTAssertEqual(progress(), before)
+            print("EDGE \(name) \(side) x=\(x) y=\(y) page=\(before)")
+        }
+    }
+
+    // The immersive reveal buttons sit above the page and must leave
+    // the same system gesture margins as taps handled by the navigator.
+    func testImmersiveCornersPDF() throws {
+        executionTimeAllowance = 240
+        try launchPaperPDF(immersive: true)
+        defer { app.terminate() }
+        try checkImmersiveCorners("pdf")
+    }
+
+    func testImmersiveCornersComic() throws {
+        executionTimeAllowance = 240
+        openPaperFixture(["--jerreader-screenshot-comic-ui-test", "--jerreader-comic-ui-test", "-reader.edgeTapMode", "关"], immersive: true)
+        defer { app.terminate() }
+        XCTAssertTrue(element("comic-webtoon-strip").waitForExistence(timeout: 90))
+        try checkImmersiveCorners("comic")
+    }
+
+    func testImmersiveCornersText() throws {
+        executionTimeAllowance = 240
+        openPaperFixture(["--jerreader-sample-book-ui-test", "--jerreader-sample-text-ui-test", "-reader.edgeTapMode", "关"], immersive: true)
+        defer { app.terminate() }
+        try checkImmersiveCorners("text")
+    }
+
+    private func checkImmersiveCorners(_ kind: String) throws {
+        let top = app.buttons["reader-reveal-top"].firstMatch
+        let bottom = app.buttons["reader-reveal-bottom"].firstMatch
+        XCTAssertTrue(top.waitForExistence(timeout: 60))
+        XCTAssertTrue(bottom.exists)
+        Thread.sleep(forTimeInterval: 1.0)
+        let width = app.frame.width
+        let upperY = top.frame.maxY - 6
+        let lowerY = bottom.frame.minY + 6
+        let prefix = "corners-" + kind + "-"
+        attach(prefix + "start")
+        var wrong = [String]()
+        for (label, distance, isRight, upper) in [
+            ("top-in", 10.0, false, true), ("bottom-in", 10.0, true, false),
+            ("top-bound", 20.0, true, true), ("bottom-bound", 20.0, false, false),
+            ("top-out", 22.0, false, true), ("bottom-out", 22.0, true, false)
+        ] {
+            XCTAssertTrue(top.waitForExistence(timeout: 9))
+            let pt = CGPoint(x: isRight ? width - distance : distance, y: upper ? upperY : lowerY)
+            tapScreen(at: pt)
+            Thread.sleep(forTimeInterval: 0.65)
+            let revealed = !top.exists
+            attach(prefix + label)
+            print("CORNER \(kind) \(label) point=\(pt) revealed=\(revealed)")
+            if revealed != (distance > 20) { wrong.append(label) }
+            XCTAssertFalse(app.buttons["关闭翻译"].firstMatch.exists)
+            XCTAssertFalse(element("word-window").exists)
+        }
+        XCTAssertTrue(top.waitForExistence(timeout: 9))
+        attach(prefix + "returned")
+        XCTAssertTrue(wrong.isEmpty, "Unexpected toolbar changes: \(wrong)")
+    }
+
+    func testSystemInsetsAroundEPUBTranslation() throws {
+        executionTimeAllowance = 240
+        launch(quickTranslation: true, extra: ["-reader.edgeTapMode", "仅空白处"])
+        defer { app.terminate() }
+        try checkReservedEdges("epub")
+        translateASentence()
+        try checkReservedEdges("epub-open", open: element("translation-card-diagnostic"))
+    }
+
+    func testSystemInsetsAroundWordLookup() throws {
+        executionTimeAllowance = 240
+        launch(quickTranslation: false, extra: ["-reader.edgeTapMode", "关"])
+        defer { app.terminate() }
+        try checkReservedEdges("word")
+        tapWord()
+        try checkReservedEdges("word-open", open: element("word-window"))
+    }
+
+    func testSystemInsetsAroundPDFTranslation() throws {
+        executionTimeAllowance = 240
+        try launchPaperPDF()
+        defer { app.terminate() }
+        try checkReservedEdges("pdf")
+        tapPaperPDF()
+        XCTAssertTrue(mockTranslation.waitForExistence(timeout: 15))
+        try checkReservedEdges("pdf-open", open: mockTranslation)
+    }
+
+    func testSystemInsetsAroundComicBalloon() throws {
+        executionTimeAllowance = 240
+        openPaperFixture(["--jerreader-screenshot-comic-ui-test", "--jerreader-comic-ui-test"])
+        defer { app.terminate() }
+        let strip = element("comic-webtoon-strip")
+        XCTAssertTrue(strip.waitForExistence(timeout: 90))
+        let first = strip.descendants(matching: .any).matching(identifier: "comic-page").firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 20))
+        try checkReservedEdges("comic")
+        first.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(mockTranslation.waitForExistence(timeout: 30))
+        try checkReservedEdges("comic-open", open: mockTranslation)
+    }
+
     func testTapAwayFromTheWordWindowOnlyClosesAndKeepsThePage() {
         executionTimeAllowance = 180
         launch(quickTranslation: false)
@@ -334,11 +478,25 @@ final class JerreaderWindowUITests: XCTestCase {
         XCTAssertLessThanOrEqual(frame.height, screen.height / 2 + 1, "a long translation stops at the cap: \(frame)")
         attach("ios-vertical-long-translation-top")
         // A drag inside the window scrolls its text and not the page.
-        let from = mockTranslation.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
-        let to = mockTranslation.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1))
-        from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.3)
-        Thread.sleep(forTimeInterval: 0.8)
-        XCTAssertTrue(mockTranslation.exists, "the window stays open while its text scrolls")
+        let initialPage = progress()
+        let initialTextY = mockTranslation.frame.minY
+        let start = CGPoint(x: frame.midX, y: frame.maxY - 32)
+        let end = CGPoint(x: frame.midX, y: frame.minY + 68)
+        XCTAssertTrue(screen.contains(start) && screen.contains(end) && start.y > end.y)
+        let origin = app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
+        let from = origin.withOffset(CGVector(dx: start.x, dy: start.y))
+        let to = origin.withOffset(CGVector(dx: end.x, dy: end.y))
+        for _ in 0..<8 {
+            from.press(forDuration: 0.08, thenDragTo: to, withVelocity: .fast, thenHoldForDuration: 0)
+            Thread.sleep(forTimeInterval: 0.8)
+            XCTAssertEqual(app.state, .runningForeground)
+            XCTAssertTrue(mockTranslation.exists && card.exists)
+            if mockTranslation.frame.maxY <= frame.maxY + 2 { break }
+        }
+        XCTAssertLessThan(mockTranslation.frame.minY, initialTextY - 5)
+        XCTAssertLessThanOrEqual(mockTranslation.frame.maxY, frame.maxY + 2)
+        XCTAssertEqual(progress(), initialPage)
+        XCTAssertEqual(card.frame, frame)
         attach("ios-vertical-long-translation-scrolled")
         app.terminate()
     }
@@ -349,22 +507,31 @@ final class JerreaderWindowUITests: XCTestCase {
         executionTimeAllowance = 180
         launch(quickTranslation: true)
         longPressASentence()
-        XCTAssertTrue(element("translation-window-actions").waitForExistence(timeout: 5), "the action row")
-        let highlight = element("translation-window-highlight")
-        let copy = element("translation-window-copy")
-        XCTAssertTrue(highlight.exists, "划线 is in the window's action row")
-        XCTAssertTrue(copy.exists, "拷贝 is in the window's action row")
+        XCTAssertFalse(element("translation-window-actions").exists)
+        app.buttons["更多翻译操作"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["其他操作"].firstMatch.waitForExistence(timeout: 4))
+        app.buttons["其他操作"].firstMatch.tap()
+        let highlight = app.buttons["快速划线"].firstMatch
+        XCTAssertTrue(highlight.waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["拷贝原文"].firstMatch.exists)
         attach("long-press-window-actions")
-        // The system's own edit menu does not show over the window.
-        let systemCopy = app.menuItems.matching(NSPredicate(format: "label IN %@", ["拷贝", "Copy", "复制"]))
-        XCTAssertEqual(systemCopy.count, 0, "the system edit menu showed beside the window")
-
         highlight.tap()
-        let done = element("translation-window-highlight")
-        XCTAssertTrue(
-            NSPredicate(format: "label CONTAINS %@", "已划线").evaluate(with: done),
-            "划线 turns into 已划线: \(done.label)"
-        )
+        XCTAssertTrue(app.buttons["更多翻译操作"].firstMatch.waitForExistence(timeout: 4))
+        app.buttons["更多翻译操作"].firstMatch.tap()
+        app.buttons["其他操作"].firstMatch.tap()
+        XCTAssertTrue(highlight.waitForExistence(timeout: 4))
+        XCTAssertFalse(highlight.isEnabled)
+        let copy = app.buttons["拷贝原文"].firstMatch
+        XCTAssertTrue(copy.isHittable)
+        attach("long-press-after-highlight")
+        copy.tap()
+        // The toast is a combined accessibility element, visible for two
+        // seconds including the time the native submenu spends dismissing.
+        let feedback = element("card-ai-toast")
+        let label = feedback.exists ? feedback.label : ""
+        attach("long-press-copy-feedback")
+        XCTAssertEqual(label, "已拷贝")
+        XCTAssertTrue(app.buttons["关闭翻译"].exists)
         app.terminate()
     }
 
@@ -377,7 +544,7 @@ final class JerreaderWindowUITests: XCTestCase {
 
     func testOpacityInMoreIsTheSliderOfTheReadingSettings() {
         executionTimeAllowance = 180
-        launch(quickTranslation: true)
+        launch(quickTranslation: true, extra: ["--jerreader-paper-comparison"])
         translateASentence()
         let more = app.buttons["更多翻译操作"]
         XCTAssertTrue(more.waitForExistence(timeout: 5))
@@ -390,25 +557,68 @@ final class JerreaderWindowUITests: XCTestCase {
         let shown = slider.waitForExistence(timeout: 6)
         attach("window-opacity-popover-opened")
         XCTAssertTrue(shown, "窗口不透明度… shows its slider")
+        let panel = element("window-opacity-popover")
+        let card = element("translation-card-diagnostic")
+        XCTAssertTrue(panel.exists && card.exists)
+        XCTAssertFalse(settledFrame(of: card).intersects(panel.frame))
+        let heldPanelFrame = panel.frame
         func percent(_ slider: XCUIElement) -> Int {
             Int(((slider.value as? String) ?? "").dropLast()) ?? -1
         }
-        // The setting outlives a run, so go to the thin end first, then to the
-        // opaque end. The accessibility adjust moves in coarse steps and may
-        // stop short of an end; what counts is that the value follows it.
-        slider.adjust(toNormalizedSliderPosition: 0.0)
-        Thread.sleep(forTimeInterval: 0.6)
-        let low = percent(slider)
-        for label in ["关", "轻", "中", "强"] {
+        func dragToEnd(_ target: Int) {
+            let value = percent(slider)
+            XCTAssertTrue((0...100).contains(value))
+            let width = slider.frame.width
+            let inset: CGFloat = 18
+            let x = inset + CGFloat(value) * (width - 2 * inset) / 100
+            // A long drag from 92% can still land at 2% just outside
+            // the track. Continue toward the screen edge, inside the window.
+            let padding = min(40, max(0, min(slider.frame.minX,
+                app.windows.firstMatch.frame.maxX - slider.frame.maxX) - 8))
+            let end: CGFloat = target == 100 ? width + padding : -padding
+            let origin = slider.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+            origin.withOffset(CGVector(dx: x, dy: 0)).press(forDuration: 0.15,
+                thenDragTo: origin.withOffset(CGVector(dx: end, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.2)
+            let actual = percent(slider)
+            if actual != target { attach("slider-expected-\(target)-actual-\(actual)") }
+            XCTAssertEqual(actual, target)
+        }
+        // Compare at exactly 25% before resetting both saved values. A gesture
+        // uses its actual lifted value, never a nominal XCUI slider position.
+        for (index, label) in ["关", "轻", "中", "强"].enumerated() {
             app.buttons[label].firstMatch.tap()
-            XCTAssertEqual(percent(slider), low, "Blur must not change opacity")
+            XCTAssertEqual(percent(slider), 25)
+            Thread.sleep(forTimeInterval: 0.5)
+            attach("paper-25-level-\(index)")
+            attach("paper-25-repeat-\(index)")
         }
         attach("window-opacity-blurred")
+
+        // Start from the reset values. Require the exact percentage after lift.
         app.buttons["重置"].firstMatch.tap()
-        slider.adjust(toNormalizedSliderPosition: 1.0)
+        XCTAssertEqual(percent(slider), 25)
+        dragToEnd(0)
+        Thread.sleep(forTimeInterval: 0.6)
+        let low = percent(slider)
+        app.buttons["关"].firstMatch.tap()
+        XCTAssertEqual(percent(slider), 92)
+        dragToEnd(0)
+        attach("paper-0-level-0")
+        attach("paper-0-repeat-0")
+        for (index, label) in ["轻", "中", "强"].enumerated() {
+            app.buttons[label].firstMatch.tap()
+            XCTAssertEqual(percent(slider), low)
+            Thread.sleep(forTimeInterval: 0.5)
+            attach("paper-0-level-\(index + 1)")
+            attach("paper-0-repeat-\(index + 1)")
+        }
+        app.buttons["重置"].firstMatch.tap()
+        dragToEnd(100)
         Thread.sleep(forTimeInterval: 0.6)
         let high = percent(slider)
-        XCTAssertGreaterThanOrEqual(high - low, 30, "moving the slider changes the value: \(low)% -> \(high)%")
+        XCTAssertEqual(heldPanelFrame, panel.frame)
+        XCTAssertEqual(low, 0)
+        XCTAssertEqual(high, 100)
         let after = slider.value as? String
         attach("window-opacity-popover-max")
         let chosen = after ?? ""
@@ -428,7 +638,278 @@ final class JerreaderWindowUITests: XCTestCase {
         for _ in 0 ..< 6 where !settingsValue.exists || !settingsValue.isHittable { app.swipeUp() }
         XCTAssertTrue(settingsValue.exists, "阅读设置 has 窗口不透明度")
         XCTAssertEqual(settingsValue.label, chosen, "the two sliders are one setting")
+        let restore = app.buttons["重置"].firstMatch
+        if restore.isHittable { restore.tap() }
         app.terminate()
+    }
+
+    private func dragPaper(_ slider: XCUIElement, from: Int, to: Int) throws {
+        let width = slider.frame.width
+        let track = width - 36
+        let left = slider.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+        let x = 18 + track * CGFloat(from) / 100
+        let end: CGFloat = to == 0 ? -8 : to == 100 ? width + 8 : 18 + track * CGFloat(to) / 100
+        left.withOffset(CGVector(dx: x, dy: 0)).press(forDuration: 0.25,
+            thenDragTo: left.withOffset(CGVector(dx: end, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.25)
+        let raw = try XCTUnwrap(slider.value as? String)
+        let actual = try XCTUnwrap(Int(raw.dropLast()))
+        print("PAPER from=\(from) target=\(to) read=\(actual) track=\(track)")
+        XCTAssertEqual(actual, to)
+    }
+
+    func testPDFOpacityAndBlur() throws {
+        executionTimeAllowance = 390
+        try openPaperPDF()
+        defer { app.terminate() }
+        try checkPaperWindow("pdf")
+    }
+
+    func testComicOpacityAndBlur() throws {
+        executionTimeAllowance = 390
+        openPaperComic()
+        defer { app.terminate() }
+        try checkPaperWindow("comic")
+    }
+
+    private func openPaperPDF(theme: String? = nil) throws {
+        try launchPaperPDF()
+        if let theme { choosePaperTheme(theme) }
+        tapPaperPDF()
+    }
+
+    private func launchPaperPDF(grid: Bool = false, words: Bool = false, immersive: Bool = false) throws {
+        let pdf = FileManager.default.temporaryDirectory.appendingPathComponent("opacity-\(UUID().uuidString).pdf")
+        defer { try? FileManager.default.removeItem(at: pdf) }
+        let page = CGRect(x: 0, y: 0, width: 595, height: 842)
+        try UIGraphicsPDFRenderer(bounds: page).writePDF(to: pdf) { context in
+            context.beginPage()
+            let line = words ? "朝から静かな雨が降り続く東京の公園"
+                : (grid ? "朝から静かな雨が降り続いていました。" : "朝から静かな雨が降っていました。")
+            for y in stride(from: 24, through: 800, by: 36) {
+                (line as NSString).draw(at: CGPoint(x: 60, y: y), withAttributes: [
+                    .font: UIFont.systemFont(ofSize: 26), .foregroundColor: UIColor.black
+                ])
+            }
+        }
+        openPaperFixture(["--jerreader-sample-book-ui-test", "-reader.edgeTapMode", "关", "--jerreader-sample-pdf-path=\(pdf.path)"], quickTranslation: !words, immersive: immersive)
+        if !immersive { XCTAssertTrue(app.buttons["阅读设置"].waitForExistence(timeout: 60)) }
+        Thread.sleep(forTimeInterval: 1.2)
+    }
+
+    private func tapPaperPDF() {
+        attach("pdf-before")
+        for y in [0.42, 0.44, 0.46, 0.48] {
+            app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.42, dy: y)).tap()
+            if mockTranslation.waitForExistence(timeout: 3) { break }
+        }
+    }
+
+    private func openPaperComic(theme: String? = nil) {
+        openPaperFixture(["--jerreader-screenshot-comic-ui-test", "--jerreader-comic-ui-test"])
+        let strip = element("comic-webtoon-strip")
+        XCTAssertTrue(strip.waitForExistence(timeout: 90))
+        let page = strip.descendants(matching: .any).matching(identifier: "comic-page").firstMatch
+        XCTAssertTrue(page.waitForExistence(timeout: 20))
+        if let theme { choosePaperTheme(theme) }
+        attach("comic-before")
+        page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    }
+
+    private func choosePaperTheme(_ theme: String) {
+        let label = theme == "sepia" ? "护眼" : theme == "dark" ? "深色" : "浅色"
+        let settings = app.buttons["阅读设置"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        settings.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let bar = app.navigationBars["阅读与翻译"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 5))
+        let choice = app.buttons[label + "背景"].firstMatch
+        for _ in 0..<6 where !choice.isHittable { app.swipeUp() }
+        XCTAssertTrue(choice.isHittable)
+        choice.tap()
+        bar.buttons["完成"].tap()
+        waitUntilGone(bar, timeout: 6, "return to the sample")
+        Thread.sleep(forTimeInterval: 1.2)
+    }
+
+    private func openPaperSample(_ kind: String, theme: String) throws {
+        switch kind {
+        case "comic": openPaperComic(theme: theme)
+        case "pdf": try openPaperPDF(theme: theme)
+        default:
+            launch(quickTranslation: true)
+            choosePaperTheme(theme)
+            translateASentence()
+        }
+        XCTAssertTrue(mockTranslation.waitForExistence(timeout: 30))
+        let card = settledFrame(of: mockTranslation)
+        let more = app.buttons["更多翻译操作"].firstMatch
+        more.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let item = app.buttons["窗口不透明度…"].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 5))
+        item.tap()
+        let panel = element("window-opacity-popover")
+        XCTAssertTrue(panel.waitForExistence(timeout: 5))
+        XCTAssertFalse(settledFrame(of: panel).intersects(card))
+        XCTAssertEqual(settledFrame(of: mockTranslation), card)
+    }
+
+    /// Recreate the books and the process on every pass. The reader kind
+    /// must own the material, even when a different reader was used last.
+    func testPaperPreferenceAcrossThemesAndRelaunch() throws {
+        executionTimeAllowance = 660
+        let samples = [("novel", 50), ("comic", 75), ("pdf", 20)]
+        for theme in ["light", "dark", "sepia"] {
+            for (kind, target) in samples {
+                try openPaperSample(kind, theme: theme)
+                defer { app.terminate() }
+                let slider = app.sliders["window-opacity-popover-slider"].firstMatch
+                XCTAssertTrue(slider.waitForExistence(timeout: 5))
+                let reset = app.buttons["重置"].firstMatch
+                if theme == "light" {
+                    reset.tap()
+                    app.buttons["关"].firstMatch.tap()
+                    try dragPaper(slider, from: 92, to: target)
+                }
+                XCTAssertEqual(slider.value as? String, "\(target)%")
+                XCTAssertTrue(app.buttons["关"].firstMatch.isSelected, "Expected plain paper in \(kind) under \(theme)")
+                attach("theme-\(kind)-\(theme)-\(target)")
+                if theme == "sepia" {
+                    reset.tap()
+                    XCTAssertEqual(slider.value as? String, "25%")
+                    XCTAssertTrue(app.buttons["中"].firstMatch.isSelected)
+                    attach("theme-\(kind)-reset")
+                }
+            }
+        }
+    }
+
+    private func openPaperFixture(_ arguments: [String], quickTranslation: Bool = true, immersive: Bool = false) {
+        app = XCUIApplication()
+        app.launchArguments = arguments + [
+            "--jerreader-mock-translation-ui-test", "-reader.layoutMode", immersive ? "immersive" : "standard",
+            "-translation.quickSentenceEnabled", quickTranslation ? "YES" : "NO", "-reader.window.outsideTap", "closeOnly",
+            "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-ApplePersistenceIgnoreState", "YES"
+        ]
+        app.launch()
+    }
+
+    private func checkPaperWindow(_ kind: String) throws {
+        XCTAssertTrue(mockTranslation.waitForExistence(timeout: 30))
+        let bounds = settledFrame(of: mockTranslation)
+        let slider = app.sliders.matching(identifier: "window-opacity-popover-slider").firstMatch
+        let panel = element("window-opacity-popover")
+        let more = app.buttons["更多翻译操作"].firstMatch
+        func value() throws -> Int {
+            let raw = try XCTUnwrap(slider.value as? String)
+            return try XCTUnwrap(Int(raw.dropLast()))
+        }
+        func open() {
+            more.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            let item = app.buttons["窗口不透明度…"].firstMatch
+            XCTAssertTrue(item.waitForExistence(timeout: 5))
+            item.tap()
+            XCTAssertTrue(slider.waitForExistence(timeout: 5))
+            XCTAssertFalse(settledFrame(of: panel).intersects(bounds))
+        }
+        func close() {
+            let screen = app.windows.firstMatch.frame
+            let y = panel.frame.midY > screen.midY ? screen.height * 0.16 : screen.height * 0.84
+            tapScreen(at: CGPoint(x: 12, y: y))
+            waitUntilGone(slider, timeout: 5, "close only the opacity panel")
+            XCTAssertTrue(mockTranslation.exists)
+            XCTAssertEqual(settledFrame(of: mockTranslation), bounds)
+        }
+        attach(kind + "-original")
+        open()
+        attach(kind + "-initial")
+        app.buttons["重置"].firstMatch.tap()
+        XCTAssertEqual(try value(), 25)
+        attach(kind + "-reset-default")
+        app.buttons["关"].firstMatch.tap()
+        XCTAssertEqual(try value(), 92)
+        attach(kind + "-plain-default")
+        for target in [0, 50, 10, 75, 20, 85, 25, 100] {
+            try dragPaper(slider, from: value(), to: target)
+            let actual = try value()
+            let name = "\(kind)-plain-\(target)-read-\(actual)"
+            attach(name + "-open")
+            XCTAssertEqual(try value(), target)
+            if target == 0 || target == 25 {
+                for (level, title) in ["轻", "中", "强", "关"].enumerated() {
+                    app.buttons[title].firstMatch.tap()
+                    if level == 0 && target == 0 { try dragPaper(slider, from: value(), to: 0) }
+                    if level == 0 && target == 25 { try dragPaper(slider, from: value(), to: 25) }
+                    XCTAssertEqual(try value(), target)
+                    attach("\(kind)-\(target)-blur-\((level + 1) % 4)")
+                    attach("\(kind)-\(target)-repeat-\((level + 1) % 4)")
+                }
+            }
+            close()
+            attach(name + "-closed")
+            attach(name + "-repeat")
+            open()
+            XCTAssertEqual(try value(), target)
+        }
+        app.buttons["重置"].firstMatch.tap()
+        XCTAssertEqual(try value(), 25)
+        close()
+        attach(kind + "-reset-closed")
+    }
+
+    func testNovelOpacityAfterClosingAndReopeningThePanel() throws {
+        executionTimeAllowance = 420
+        launch(quickTranslation: true, extra: ["--jerreader-paper-comparison"])
+        defer { app.terminate() }
+        translateASentence()
+        let original = try XCTUnwrap(progress())
+        let slider = app.sliders.matching(identifier: "window-opacity-popover-slider").firstMatch
+        let card = element("translation-card-diagnostic")
+        let panel = element("window-opacity-popover")
+        let bounds = settledFrame(of: card)
+        func openPanel() {
+            app.buttons["更多翻译操作"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            let item = app.buttons["窗口不透明度…"].firstMatch
+            XCTAssertTrue(item.waitForExistence(timeout: 4))
+            item.tap()
+            XCTAssertTrue(slider.waitForExistence(timeout: 5))
+            XCTAssertFalse(settledFrame(of: panel).intersects(card.frame))
+        }
+        func value() throws -> Int {
+            let raw = try XCTUnwrap(slider.value as? String)
+            let percent = try XCTUnwrap(Int(raw.dropLast()))
+            XCTAssertTrue((0...100).contains(percent))
+            return percent
+        }
+        openPanel()
+        app.buttons["重置"].firstMatch.tap()
+        XCTAssertEqual(try value(), 25)
+        attach("novel-reset-default")
+        app.buttons["关"].firstMatch.tap()
+        XCTAssertEqual(try value(), 92)
+        attach("novel-plain-default")
+        for target in [0, 50, 10, 75, 20, 85, 25, 100] {
+            let start = try value()
+            try dragPaper(slider, from: start, to: target)
+            let actual = try value()
+            let name = "novel-plain-\(target)-read-\(actual)"
+            attach(name + "-open")
+            XCTAssertEqual(try value(), actual)
+            tapScreen(at: CGPoint(x: 20, y: app.windows.firstMatch.frame.height * 0.9))
+            waitUntilGone(slider, timeout: 5, "dismiss only the opacity panel")
+            XCTAssertTrue(mockTranslation.exists)
+            XCTAssertEqual(settledFrame(of: card), bounds)
+            attach(name + "-closed")
+            attach(name + "-repeat")
+            openPanel()
+            XCTAssertEqual(try value(), actual)
+        }
+        app.buttons["重置"].firstMatch.tap()
+        XCTAssertEqual(try value(), 25)
+        tapScreen(at: CGPoint(x: 20, y: app.windows.firstMatch.frame.height * 0.9))
+        waitUntilGone(slider, timeout: 5, "close after reset")
+        app.buttons["关闭翻译"].firstMatch.tap()
+        waitUntilGone(mockTranslation, timeout: 5, "dismiss translation")
+        XCTAssertEqual(progress(), original)
     }
 
     // MARK: 6. The grabber
@@ -457,6 +938,280 @@ final class JerreaderWindowUITests: XCTestCase {
                     withVelocity: XCUIGestureVelocity(rawValue: 2500), thenHoldForDuration: 0)
         waitUntilGone(mockTranslation, timeout: 5, "a fast flick dismisses the window")
         app.terminate()
+    }
+
+    /// This fixture draws only black text on a white page. Read the actual
+    /// blue highlight beside the tapped stroke, independently of PDFKit ranges.
+    private func hasBlueSelection(near point: CGPoint) throws -> Bool {
+        let image = try XCTUnwrap(app.screenshot().image.cgImage)
+        let x = CGFloat(image.width) * point.x / app.frame.width
+        let y = CGFloat(image.height) * point.y / app.frame.height
+        let patch = try XCTUnwrap(image.cropping(to: CGRect(x: x - 9, y: y - 9, width: 18, height: 18)))
+        var pixels = [UInt8](repeating: 0, count: 18 * 18 * 4)
+        try pixels.withUnsafeMutableBytes { bytes in
+            let context = try XCTUnwrap(CGContext(
+                data: bytes.baseAddress, width: 18, height: 18, bitsPerComponent: 8, bytesPerRow: 72,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
+            context.draw(patch, in: CGRect(x: 0, y: 0, width: 18, height: 18))
+        }
+        return stride(from: 0, to: pixels.count, by: 4).contains { Int(pixels[$0 + 2]) - Int(pixels[$0]) > 32 }
+    }
+
+    func testPDFSentenceGrid() throws {
+        executionTimeAllowance = 360
+        try launchPaperPDF(grid: true)
+        defer { app.terminate() }
+        choosePaperTheme("light")
+        let before = try XCTUnwrap(progress())
+        attach("pdf-grid-before")
+        let points = try textPointsOnPage(pdf: true)
+        var missed = [Int]()
+        // Exercise the first glyph both just after dismissing settings and
+        // again after tapping the other eight positions. Both must succeed.
+        let first = try XCTUnwrap(points.first)
+        for (index, point) in (points + [first]).enumerated() {
+            tapScreen(at: point)
+            let title = "pdf-grid-\(index)"
+            guard mockTranslation.waitForExistence(timeout: 8) else {
+                attach(title + "-missing")
+                print("PDF_GRID_MISSING \(index) point=\(point) progress=\(progress() ?? "?")")
+                missed.append(index)
+                continue
+            }
+            let text = settledFrame(of: mockTranslation)
+            XCTAssertFalse(text.contains(point))
+            attach(title)
+            if try !hasBlueSelection(near: point) { missed.append(index) }
+            app.buttons["关闭翻译"].firstMatch.tap()
+            waitUntilGone(mockTranslation, timeout: 5, title)
+            let after = try XCTUnwrap(progress())
+            XCTAssertEqual(before, after)
+            print("PDF_GRID \(index) point=\(point) text=\(text) before=\(before) after=\(after)")
+        }
+        attach("pdf-grid-after")
+        XCTAssertTrue(missed.isEmpty, "Missing translation or wrong PDF line at grid positions \(missed)")
+    }
+
+    func testPDFTopLeftWithoutOpeningSettings() throws {
+        executionTimeAllowance = 180
+        try launchPaperPDF(grid: true)
+        defer { app.terminate() }
+        let before = try XCTUnwrap(progress())
+        let points = try textPointsOnPage(pdf: true)
+        let point = try XCTUnwrap(points.first)
+        attach("pdf-immediate-before")
+        for turn in 1...2 {
+            tapScreen(at: point)
+            let found = mockTranslation.waitForExistence(timeout: 8)
+            attach("pdf-immediate-\(turn)")
+            XCTAssertTrue(found, "No translation on tap \(turn) at \(point)")
+            XCTAssertTrue(try hasBlueSelection(near: point))
+            XCTAssertFalse(settledFrame(of: mockTranslation).contains(point))
+            app.buttons["关闭翻译"].firstMatch.tap()
+            waitUntilGone(mockTranslation, timeout: 5, "close after tap \(turn)")
+            XCTAssertEqual(progress(), before)
+            print("PDF_IMMEDIATE \(turn) point=\(point) progress=\(before)")
+        }
+    }
+
+    func testPDFInitialGesturesKeepNativeSelectionAndZoom() throws {
+        executionTimeAllowance = 240
+        for gesture in ["double", "hold", "drag"] {
+            try launchPaperPDF(grid: true)
+            defer { app.terminate() }
+            let point = try textPointsOnPage(pdf: true)[4]
+            let origin = app.coordinate(withNormalizedOffset: .zero)
+            let target = origin.withOffset(CGVector(dx: point.x, dy: point.y))
+            attach("pdf-first-" + gesture + "-before")
+            switch gesture {
+            case "double":
+                target.doubleTap()
+            case "hold":
+                target.press(forDuration: 1.2)
+            default:
+                target.press(forDuration: 0.06, thenDragTo: target.withOffset(CGVector(dx: 0, dy: -112)))
+            }
+            Thread.sleep(forTimeInterval: 1.2)
+            attach("pdf-first-" + gesture + "-after")
+            XCTAssertFalse(mockTranslation.exists)
+            XCTAssertFalse(element("word-window").exists)
+            XCTAssertFalse(app.buttons["关闭翻译"].firstMatch.exists)
+        }
+    }
+
+    func testWordWindowLocationsInPDF() throws {
+        executionTimeAllowance = 300
+        try launchPaperPDF(words: true)
+        defer { app.terminate() }
+        choosePaperTheme("light")
+        try checkWordLocations(pdf: true, indices: [2, 6])
+    }
+
+    func testWordWindowLocationsInEPUB() throws {
+        executionTimeAllowance = 300
+        launch(quickTranslation: false, extra: ["-reader.edgeTapMode", "关"])
+        defer { app.terminate() }
+        XCTAssertTrue(page.waitForExistence(timeout: 20))
+        try checkWordLocations(pdf: false, indices: [0, 4, 8])
+    }
+
+    private func checkWordLocations(pdf: Bool, indices: [Int]) throws {
+        let kind = pdf ? "pdf" : "epub"
+        let prefix = "word-locations-" + kind
+        let before = try XCTUnwrap(progress())
+        attach(prefix + "-before")
+        let points = try textPointsOnPage(pdf: pdf)
+        let window = element("word-window")
+        let detail = element("word-window-detail")
+        for index in indices {
+            let name = prefix + "-\(index)"
+            let point = points[index]
+            tapScreen(at: point)
+            guard detail.waitForExistence(timeout: 12) else {
+                attach(name + "-missing")
+                XCTFail("Word did not finish loading at \(point)")
+                return
+            }
+            let rect = settledFrame(of: window)
+            let head = element("word-window-headword")
+            let unknown = element("word-window-unknown")
+            XCTAssertTrue(head.exists || unknown.exists)
+            XCTAssertFalse(rect.contains(point))
+            XCTAssertTrue(app.frame.insetBy(dx: -1, dy: -1).contains(rect))
+            XCTAssertFalse(mockTranslation.exists || lookupPanel.exists)
+            attach(name)
+            print("WORD_LOCATION \(name) tap=\(point) card=\(rect) progress=\(before)")
+            if index == indices.first {
+                element("word-window-more").tap()
+                let item = app.buttons["窗口不透明度…"].firstMatch
+                XCTAssertTrue(item.waitForExistence(timeout: 5))
+                let menuItem = settledFrame(of: item)
+                attach(name + "-more")
+                XCTAssertFalse(menuItem.intersects(rect), "More must leave the word readable")
+                XCTAssertTrue(app.frame.contains(menuItem))
+                XCTAssertFalse(app.keyboards.firstMatch.exists, "More must not start keyboard input")
+                item.tap()
+                let slider = element("window-opacity-popover-slider")
+                XCTAssertTrue(slider.waitForExistence(timeout: 5))
+                let panel = settledFrame(of: element("window-opacity-popover"))
+                let adjusted = settledFrame(of: window)
+                attach(name + "-adjust")
+                XCTAssertFalse(adjusted.intersects(panel))
+                XCTAssertFalse(adjusted.contains(point))
+                let screen = app.frame
+                tapScreen(at: CGPoint(x: 12, y: screen.height * (panel.midY > screen.midY ? 0.16 : 0.84)))
+                waitUntilGone(slider, timeout: 5, "dismiss only word adjustments")
+                XCTAssertEqual(settledFrame(of: window), rect)
+            }
+            if index == indices.last {
+                detail.tap()
+                XCTAssertTrue(lookupPanel.waitForExistence(timeout: 10))
+                XCTAssertFalse(window.exists)
+                attach(name + "-detail")
+                lookupPanel.buttons["关闭"].tap()
+                waitUntilGone(lookupPanel, timeout: 6, "return from word details")
+            } else {
+                element("word-window-close").tap()
+                waitUntilGone(window, timeout: 5, name)
+            }
+            XCTAssertEqual(progress(), before)
+            attach(name + "-returned")
+        }
+    }
+
+    func testHorizontalSentenceGrid() throws {
+        try checkSentenceGrid(vertical: false)
+    }
+
+    func testVerticalSentenceGrid() throws {
+        try checkSentenceGrid(vertical: true)
+    }
+
+    /// Locate ink on the rendered page. A fixed tap at a screen percentage can
+    /// fall between lines, especially after changing the writing direction.
+    private func textPointsOnPage(pdf: Bool = false) throws -> [CGPoint] {
+        let image = try XCTUnwrap(app.screenshot().image.cgImage)
+        let width = Int(app.frame.width)
+        let height = Int(app.frame.height)
+        let bounds = pdf
+            ? app.frame.insetBy(dx: 26, dy: app.frame.height * 0.19).integral
+            : app.frame.insetBy(dx: 26, dy: 140).intersection(page.frame).integral
+        XCTAssertGreaterThan(bounds.width, 150)
+        XCTAssertGreaterThan(bounds.height, 250)
+        var gray = [UInt8](repeating: 0, count: width * height)
+        try gray.withUnsafeMutableBytes { bytes in
+            let context = try XCTUnwrap(CGContext(
+                data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
+                bitmapInfo: CGImageAlphaInfo.none.rawValue
+            ))
+            context.draw(image, in: app.frame)
+        }
+        var points: [CGPoint] = []
+        for y in [bounds.minY, bounds.midY, bounds.maxY] {
+            for x in [bounds.minX, bounds.midX, bounds.maxX] {
+                var closest: CGPoint?
+                var distance = CGFloat.infinity
+                for row in max(Int(bounds.minY), Int(y)-90)...min(Int(bounds.maxY), Int(y)+90) {
+                    for col in max(Int(bounds.minX), Int(x)-70)...min(Int(bounds.maxX), Int(x)+70) {
+                        let i = row * width + col
+                        let contrast = abs(Int(gray[i]) - Int(gray[i + 3])) + abs(Int(gray[i]) - Int(gray[i + 3 * width]))
+                        guard gray[i] < 150, contrast > 155 else { continue }
+                        let p = CGPoint(x: col, y: row)
+                        let offset = hypot(p.x - x, p.y - y)
+                        if offset < distance { closest = p; distance = offset }
+                    }
+                }
+                points.append(try XCTUnwrap(closest, "No text near (\(x), \(y))"))
+            }
+        }
+        return points
+    }
+
+    private func checkSentenceGrid(vertical: Bool) throws {
+        executionTimeAllowance = 420
+        launch(quickTranslation: true, vertical: vertical, extra: ["-reader.edgeTapMode", "关"])
+        defer { app.terminate() }
+        XCTAssertTrue(page.waitForExistence(timeout: 20))
+        let mode = vertical ? "v" : "h"
+        let initial = try XCTUnwrap(progress())
+        attach("tap-grid-\(mode)-before")
+        let points = try textPointsOnPage()
+        let card = element("translation-card-diagnostic")
+        let original = element("translation-source-diagnostic")
+        var issues = [String]()
+        for (index, point) in points.enumerated() {
+            let label = "tap-grid-\(mode)-\(index)"
+            tapScreen(at: point)
+            guard mockTranslation.waitForExistence(timeout: 10) else {
+                attach(label + "-miss")
+                issues.append("\(label) no translated text at \(point)")
+                XCTAssertEqual(progress(), initial, label)
+                if app.buttons["关闭翻译"].firstMatch.exists { break }
+                continue
+            }
+            XCTAssertTrue(card.waitForExistence(timeout: 5))
+            XCTAssertTrue(original.waitForExistence(timeout: 5))
+            let frame = settledFrame(of: card)
+            let selection = original.frame
+            attach(label)
+            print("GRID \(label) point=\(point) selection=\(selection) card=\(frame) progress=\(initial)")
+            if !selection.insetBy(dx: -1, dy: -1).contains(point) { issues.append(label + " missed source") }
+            if !frame.intersection(selection).isEmpty { issues.append(label + " covered source") }
+            if !app.frame.insetBy(dx: -1, dy: -1).contains(frame) { issues.append(label + " outside screen") }
+            app.buttons["关闭翻译"].firstMatch.tap()
+            waitUntilGone(mockTranslation, timeout: 5, label + " translated text")
+            XCTAssertFalse(app.buttons["关闭翻译"].firstMatch.exists, label)
+            XCTAssertFalse(card.exists, label + " card marker")
+            XCTAssertFalse(original.exists, label + " source marker")
+            let after = try XCTUnwrap(progress())
+            XCTAssertEqual(after, initial, label)
+            print("GRID_CLOSED \(label) progress=\(after)")
+        }
+        attach("tap-grid-\(mode)-after")
+        XCTAssertTrue(issues.isEmpty, issues.joined(separator: ", "))
     }
 
     func testTranslationWindowCloseButtonHasA44PointHitArea() {

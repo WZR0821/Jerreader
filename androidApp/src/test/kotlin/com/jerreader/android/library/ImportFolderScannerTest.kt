@@ -64,6 +64,7 @@ class ImportFolderScannerTest {
         val tree = Tree()
         tree.file("root", "old.epub", modified = 100)
         tree.file("root", "photo.jpg", modified = 900)
+        tree.file("root", "~\$notes.docx", modified = 901)
         tree.file("root", "notes.docx", modified = 300)
         tree.dir("root", "a")
         tree.file("a", "newest.PDF", modified = 500)

@@ -59,7 +59,15 @@ class WindowWordAlignmentController(
         private set
 
     /** 修订 is open on this card: a tap does nothing. */
+    private var sequence = 0L
     var revising: Boolean = false
+        set(value) {
+            if (value && !field) {
+                sequence++
+                clear()
+            }
+            field = value
+        }
 
     /** How many questions this card sent to the model (a test reads it). */
     var requestsSent: Int = 0
@@ -72,8 +80,11 @@ class WindowWordAlignmentController(
     /** A single tap at [offset] of [source]. */
     fun onTap(offset: Int) {
         if (TapPolicy.decide(if (revising) TapKind.RevisionState else TapKind.Tap, true, false).ignoresTap) return
+        val issued = ++sequence
+        dueJob?.cancel()
         scope.launch {
             val found = withTimeoutOrNull(segmentTimeoutMs) { unitAt(source, sourceLanguage, offset) }
+            if (issued != sequence || revising) return@launch
             val unit = found?.unit
             if (unit == null || unit.end > source.length) {
                 clear(); return@launch
@@ -97,13 +108,19 @@ class WindowWordAlignmentController(
     /** 对照 in the long-press menu: the selected [start, end) of [source]. */
     fun onCompare(start: Int, end: Int) {
         if (revising || start < 0 || end <= start || end > source.length) return
-        scope.launch { tapSending(TextRange(start, end), forced = true) }
+        val issued = ++sequence
+        dueJob?.cancel()
+        scope.launch {
+            if (issued != sequence || revising) return@launch
+            val range = TextRange(start, end)
+            if (isAiTranslation) tapSending(range) else toggleOnly(range, null, fallback = true)
+        }
     }
 
-    private suspend fun tapSending(range: TextRange, forced: Boolean = false) {
+    private fun tapSending(range: TextRange) {
         dueJob?.cancel()
         val outcome = session.tap(now(), range)
-        outcome.sent?.let { send(it) }
+        outcome.sent?.let { expired -> session.requestFailed(expired.range) }
         when (val result = outcome.result) {
             AlignmentSession.TapResult.Cleared -> clear(keepSession = true)
             is AlignmentSession.TapResult.SelectedCached -> show(range, result.answer)
@@ -115,7 +132,7 @@ class WindowWordAlignmentController(
                 waiting = true
                 dueJob = scope.launch {
                     delay(AlignmentSession.DEBOUNCE_MS)
-                    session.due(now())?.let { send(it) }
+                    session.due(now())?.let { request -> scope.launch { send(request) } }
                 }
             }
             AlignmentSession.TapResult.SelectedInFlight -> {
@@ -130,6 +147,10 @@ class WindowWordAlignmentController(
     private suspend fun send(request: SentRequest) {
         val range = request.range
         val used = tokensToday()
+        if (revising || selected != range || !isAiTranslation) {
+            session.requestFailed(range)
+            return
+        }
         if (!AIDailyLimitPolicy.tapWordAlignmentAllowed(dailyLimit(), used)) {
             session.requestFailed(range)
             fallback(range); return
@@ -165,7 +186,9 @@ class WindowWordAlignmentController(
         if (selected != range) return
         val word = source.substring(range.start, range.end)
         val language = if (sourceLanguage == LanguageCode.ENGLISH) "en" else "ja"
+        val issued = sequence
         val gloss = glossOf(word, language)
+        if (issued != sequence || selected != range || revising) return
         val result = gloss?.let { DictionaryFallback.match(it, language, translation, source, range.start, range.end) }
         waiting = false
         sourceHighlights = listOf(range.start until range.end)
@@ -177,7 +200,7 @@ class WindowWordAlignmentController(
     /** A tap that sends nothing: wash (or un-wash) the word; [fallback] asks the dictionary, [hint] shows the line. */
     private suspend fun toggleOnly(range: TextRange, hint: Boolean?, fallback: Boolean = false) {
         dueJob?.cancel()
-        session.tapEmpty(now())?.let { send(it) }
+        session.tapEmpty(now())?.let { session.requestFailed(it.range) }
         if (selected == range) {
             clear(); return
         }

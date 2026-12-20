@@ -1,5 +1,7 @@
 package com.jerreader.android.reader
 
+import com.jerreader.shared.pdf.PdfOcrRecognizedLine
+import com.jerreader.shared.pdf.PdfOcrSymbol
 import com.jerreader.shared.pdf.PdfOcrTextSelector
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -59,5 +61,44 @@ class PdfOcrLinesTest {
         assertNotNull(selection)
         assertEquals("傘を持って駅まで歩いた。", selection!!.text)
         assertEquals(listOf(0, 1), selection.lineIndices)
+    }
+
+    @Test
+    fun aMergedCaptionRequiresBothAnInkGapAndTwoAlignedNeighbours() {
+        fun row(text: String, x: Double, y: Double, end: Double) =
+            PdfOcrRecognizedLine(text, x, y, end, y + 20, 0.0, emptyList())
+        val left = row("左の見出し", 100.0, 80.0, 388.0)
+        val right = row("右の見出し", 521.0, 81.0, 794.0)
+        val mixed = row("左の 説明  右の説明", 100.0, 120.0, 864.0).copy(
+            symbols = "左の説明右の説明".mapIndexed { i, c ->
+                val start = if (i < 4) 100.0 + i * 100 else 520.0 + (i - 4) * 86
+                PdfOcrSymbol(c.toString(), start, 120.0, start + if (i < 4) 100 else 86, 140.0, 1.0)
+            }
+        )
+        val separated = separatePdfCaptions(listOf(left, right, mixed), 1000)
+        assertEquals(listOf("左の見出し", "右の見出し", "左の 説明", "右の説明"), separated.map { it.text })
+        assertEquals(500, separated[2].right)
+        assertEquals(520, separated[3].left)
+        val lines = pdfOcrLines(separated, 1000, 1000)
+        for ((x, expected) in listOf(.24 to "左", .64 to "右")) {
+            val hit = checkNotNull(PdfOcrTextSelector.sentence(x, .13, lines, null, false))
+            assertEquals(true, hit.text.contains(expected))
+            assertEquals(true, hit.boxes.all { if (x < .5) it.left + it.width <= .5 else it.left > .5 })
+        }
+        assertEquals(mixed.text, separatePdfCaptions(listOf(left, mixed), 1000).last().text)
+        val tight = mixed.copy(symbols = mixed.symbols.mapIndexed { i, symbol ->
+            if (i == 3) symbol.copy(right = 517.0) else symbol
+        })
+        val strip = IntArray(90 * 20) { if (it % 90 in 40..59) -1 else 0 }
+        val repaired = separatePdfCaptions(listOf(left, right, tight), 1000) { _, split ->
+            captionPaperGap(strip, 460, 90, 20, split)
+        }
+        assertEquals(separated, repaired)
+        strip[50] = 0
+        assertEquals(null, captionPaperGap(strip, 460, 90, 20, 520))
+        assertEquals(null, captionPaperGap(IntArray(90 * 20) { -1 }, 460, 90, 20, 520))
+        for (line in listOf(tight, mixed.copy(text = "文字が一致しない"), mixed.copy(symbols = emptyList()))) {
+            assertEquals(line.text, separatePdfCaptions(listOf(left, right, line), 1000).last().text)
+        }
     }
 }

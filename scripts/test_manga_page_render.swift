@@ -445,6 +445,16 @@ struct MangaPageRenderTests {
         let erase = load("manga_erase.json")
         expect(int(erase["pushPullPixelLimit"]) == MangaPageEraser.pushPullPixelLimit,
                "push–pull pixel limit \(MangaPageEraser.pushPullPixelLimit), expected \(erase["pushPullPixelLimit"] ?? "?")")
+        let samples = objects(erase["translationInk"])
+        expect(!samples.isEmpty, "missing translation ink cases")
+        for sample in samples {
+            func color(_ key: String) -> MangaEraseColor {
+                let v = ints(sample[key])
+                return MangaEraseColor(red: v[0], green: v[1], blue: v[2])
+            }
+            let actual = color("ink").forTranslation(on: color("background"))
+            expect(actual == color("expected"), "translation ink \(sample): \(actual)")
+        }
         runErase(erase)
         runTypeset(load("manga_typeset.json"))
         if let flag = arguments.firstIndex(of: "--emit"), flag + 1 < arguments.count {

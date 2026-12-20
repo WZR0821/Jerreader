@@ -1,5 +1,6 @@
 import PDFKit
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 @preconcurrency import Vision
 import ReadiumAdapterGCDWebServer
 @preconcurrency import ReadiumNavigator
@@ -44,6 +45,8 @@ final class PDFReaderViewController: UIViewController, PDFNavigatorDelegate,
     private var quickTranslationUnit = ReaderQuickTranslationUnit.sentence
     private var disablesTapPageTurnsDuringQuickTranslation = true
     private var isPDFPaperModeEnabled: Bool
+    private weak var indexedTextPage: PDFPage?
+    private var textLayerIndex: PDFTextLayerHitResolver?
     private var ocrCache: [Int: [PDFOCRTextObservation]] = [:]
     private var ocrCacheOrder: [Int] = []
     private static let maximumCachedOCRPages = 12
@@ -63,6 +66,8 @@ final class PDFReaderViewController: UIViewController, PDFNavigatorDelegate,
     /// The document the saved highlights were last drawn on.
     private weak var annotatedDocument: PDFKit.PDFDocument?
     private var selectionGestureGate = EPUBSelectionGestureGate()
+    private var firstTapTask: Task<Void, Never>?
+    private var recoveredPoint: CGPoint?
 
     init(
         publication: Publication,
@@ -141,6 +146,7 @@ final class PDFReaderViewController: UIViewController, PDFNavigatorDelegate,
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        cancelFirstTap()
         stopTranslationHighlightTracking()
         cancelOCRRecognition()
     }
@@ -153,6 +159,7 @@ final class PDFReaderViewController: UIViewController, PDFNavigatorDelegate,
     }
 
     func navigator(_ navigator: Navigator, locationDidChange locator: Locator) {
+        cancelFirstTap()
         cancelOCRRecognition()
         ocrEditMenuInteraction?.dismissMenu()
         pendingOCRMenuPoint = nil
@@ -207,13 +214,18 @@ final class PDFReaderViewController: UIViewController, PDFNavigatorDelegate,
         view.addInteraction(menuInteraction)
         ocrEditMenuInteraction = menuInteraction
 
-        let longPress = UILongPressGestureRecognizer(
+        cancelFirstTap()
+        let longPress = PDFPageLongPress(
             target: self,
             action: #selector(handleOCRLongPress(_:))
         )
+        if #available(iOS 26, *) {
+            longPress.onContact = { [weak self] in self?.cancelFirstTap() }
+            longPress.onFirstTap = { [weak self] point in self?.awaitNativeTap(at: point) }
+        }
         longPress.minimumPressDuration = PDFSelectionGesturePolicy.ocrLongPressDuration
         longPress.allowableMovement = 36
-        longPress.cancelsTouchesInView = false
+        longPress.cancelsTouchesInView = true
         longPress.delaysTouchesBegan = false
         longPress.delegate = self
         view.addGestureRecognizer(longPress)
@@ -251,7 +263,54 @@ final class PDFReaderViewController: UIViewController, PDFNavigatorDelegate,
         return UIEdgeInsets(top: inset, left: 0, bottom: inset, right: 0)
     }
 
+    private func cancelFirstTap() {
+        firstTapTask?.cancel()
+        firstTapTask = nil
+        recoveredPoint = nil
+    }
+
+    /// On iOS 26 the first touch can reach PDFKit's text input view without a
+    /// Readium tap callback. Only recover a stationary tap on selectable text.
+    /// Native handling wins immediately, including a tap that clears a selection.
+    private func awaitNativeTap(at point: CGPoint) {
+        guard let pdfView, pdfView.currentSelection == nil, isWindowOpen?() != true,
+              let page = pdfView.page(for: point, nearest: false) else { return }
+        let original = pdfView.convert(point, to: page)
+        let navPoint = navigator.view.convert(point, from: pdfView)
+        let width = navigator.view.bounds.width
+        guard !ReaderTapArbitration.isSystemEdge(x: navPoint.x, width: width),
+              !(ReaderEdgeMode.read() == .full && ReaderEdgeMode.full.includes(x: navPoint.x, width: width)),
+              page.annotation(at: original) == nil else { return }
+
+        // Wait through the system double-tap interval. Any intervening touch,
+        // navigation, selection, or normal callback cancels this task.
+        firstTapTask = Task { @MainActor [weak self, weak pdfView, weak page] in
+            do { try await Task.sleep(for: .milliseconds(550)) } catch { return }
+            guard let self, let pdfView, let page, self.pdfView === pdfView,
+                  pdfView.window != nil, pdfView.currentSelection == nil,
+                  self.isWindowOpen?() != true, pdfView.page(for: point, nearest: false) === page,
+                  page.annotation(at: original) == nil else { return }
+            let now = pdfView.convert(original, from: page)
+            guard hypot(now.x - point.x, now.y - point.y) <= 1,
+                  self.hasUsableTextLayer(page),
+                  self.textLayer(on: page).hit(
+                      at: original,
+                      tolerance: PDFTextLayerHitTolerance.pageSpaceTolerance(around: point, in: pdfView, on: page)
+                  ) != nil else { return }
+            self.recoveredPoint = navPoint
+            self.handleReaderTap(navPoint)
+        }
+    }
+
     func navigator(_ navigator: VisualNavigator, didTapAt point: CGPoint) {
+        let recovered = recoveredPoint
+        cancelFirstTap()
+        if let recovered, hypot(point.x - recovered.x, point.y - recovered.y) <= 1 { return }
+        handleReaderTap(point)
+    }
+
+    private func handleReaderTap(_ point: CGPoint) {
+        guard !ReaderTapArbitration.isSystemEdge(x: point.x, width: navigator.view.bounds.width) else { return }
         // PDFKit can emit a normal tap immediately after the user releases a
         // native long-press selection. Without the same gate used by EPUB, that
         // trailing callback enters quick translation and clears the range
@@ -294,9 +353,9 @@ final class PDFReaderViewController: UIViewController, PDFNavigatorDelegate,
                 let local = pdfView.convert(point, from: navigator.view)
                 if let page = pdfView.page(for: local, nearest: false) {
                     let position = pdfView.convert(local, to: page)
-                    let pad = CGRect(x: position.x - 7, y: position.y - 7, width: 14, height: 14)
-                    turn = hasUsableTextLayer(page) && page.annotation(at: position) == nil
-                        && (page.selection(for: pad)?.string?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                    let layer = textLayer(on: page)
+                    turn = layer.isUsable && page.annotation(at: position) == nil
+                        && layer.hit(at: position, tolerance: CGSize(width: 7, height: 7)) == nil
                 }
             }
         }
@@ -336,6 +395,7 @@ final class PDFReaderViewController: UIViewController, PDFNavigatorDelegate,
         _ navigator: SelectableNavigator,
         shouldShowMenuForSelection selection: Selection
     ) -> Bool {
+        cancelFirstTap()
         selectionGestureGate.noteNativeSelection(
             at: ProcessInfo.processInfo.systemUptime
         )
@@ -678,8 +738,7 @@ final class PDFReaderViewController: UIViewController, PDFNavigatorDelegate,
             in: pdfView,
             on: page
         )
-        guard let hit = PDFTextLayerHitResolver.hit(
-            on: page,
+        guard let hit = textLayer(on: page).hit(
             at: pagePoint,
             tolerance: tolerance
         ),
@@ -805,8 +864,7 @@ final class PDFReaderViewController: UIViewController, PDFNavigatorDelegate,
             in: pdfView,
             on: page
         )
-        guard let hit = PDFTextLayerHitResolver.hit(
-            on: page,
+        guard let hit = textLayer(on: page).hit(
             at: pagePoint,
             tolerance: tolerance
         ),
@@ -1021,10 +1079,20 @@ final class PDFReaderViewController: UIViewController, PDFNavigatorDelegate,
 
     func gestureRecognizer(
         _ gestureRecognizer: UIGestureRecognizer,
+        shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        // Give the OCR menu priority over native selection on broken text
+        // layers. On valid pages gestureRecognizerShouldBegin declines it.
+        gestureRecognizer === ocrLongPressGesture && otherGestureRecognizer is UILongPressGestureRecognizer
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
         shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
     ) -> Bool {
         PDFSelectionGesturePolicy.allowsSimultaneousRecognition(
-            otherGestureIsPagePan: otherGestureRecognizer is UIPanGestureRecognizer
+            otherGestureIsPagePan: otherGestureRecognizer is UIPanGestureRecognizer,
+            otherGestureIsLongPress: otherGestureRecognizer is UILongPressGestureRecognizer
         )
     }
 
@@ -1425,11 +1493,16 @@ final class PDFReaderViewController: UIViewController, PDFNavigatorDelegate,
         )
     }
 
+    private func textLayer(on page: PDFPage) -> PDFTextLayerHitResolver {
+        if indexedTextPage === page, let textLayerIndex { return textLayerIndex }
+        let index = PDFTextLayerHitResolver(page: page)
+        indexedTextPage = page
+        textLayerIndex = index
+        return index
+    }
+
     private func hasUsableTextLayer(_ page: PDFPage) -> Bool {
-        guard let text = page.string?.trimmingCharacters(in: .whitespacesAndNewlines),
-              text.utf16.count >= 4
-        else { return false }
-        return text.unicodeScalars.contains { CharacterSet.letters.contains($0) }
+        textLayer(on: page).isUsable
     }
 
     private func updateOCRLongPressAvailability() {
@@ -1701,7 +1774,58 @@ private struct PDFHighlightLayoutSignature: Equatable {
     let zoomScale: CGFloat
 }
 
+/// Observe the first contact on our existing OCR recognizer without changing
+/// its state or introducing another recognizer that competes with Readium.
+private final class PDFPageLongPress: UILongPressGestureRecognizer {
+    var onContact: (() -> Void)?
+    var onFirstTap: ((CGPoint) -> Void)?
+    private var candidate: (CGPoint, TimeInterval)?
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        onContact?()
+        if onFirstTap != nil, candidate == nil, touches.count == 1,
+           let touch = touches.first, touch.type == .direct, touch.tapCount == 1,
+           let pdf = view as? PDFView, pdf.currentSelection == nil, !(touch.view is UIControl) {
+            candidate = (touch.location(in: pdf), touch.timestamp)
+        } else {
+            candidate = nil
+        }
+        super.touchesBegan(touches, with: event)
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        if let (origin, _) = candidate, let touch = touches.first {
+            let point = touch.location(in: view)
+            if hypot(origin.x - point.x, origin.y - point.y) > 8 { candidate = nil }
+        }
+        super.touchesMoved(touches, with: event)
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        if let (origin, start) = candidate, let touch = touches.first, touches.count == 1 {
+            let end = touch.location(in: view)
+            if PDFSelectionGesturePolicy.isShortTap(
+                duration: touch.timestamp - start, distance: hypot(origin.x - end.x, origin.y - end.y)
+            ) {
+                onFirstTap?(end)
+            }
+        }
+        candidate = nil
+        onFirstTap = nil
+        super.touchesEnded(touches, with: event)
+    }
+
+    override func reset() {
+        candidate = nil
+        super.reset()
+    }
+}
+
 enum PDFSelectionGesturePolicy {
+    static func isShortTap(duration: TimeInterval, distance: CGFloat) -> Bool {
+        duration >= 0 && duration < ocrLongPressDuration && distance <= 8
+    }
+
     static let ocrLongPressDuration: TimeInterval = 0.30
 
     static func usesCustomOCRLongPress(hasUsableTextLayer: Bool) -> Bool {
@@ -1709,9 +1833,10 @@ enum PDFSelectionGesturePolicy {
     }
 
     static func allowsSimultaneousRecognition(
-        otherGestureIsPagePan: Bool
+        otherGestureIsPagePan: Bool,
+        otherGestureIsLongPress: Bool = false
     ) -> Bool {
-        !otherGestureIsPagePan
+        !otherGestureIsPagePan && !otherGestureIsLongPress
     }
 }
 
@@ -1755,90 +1880,117 @@ enum PDFTextLayerHitTolerance {
     }
 }
 
-enum PDFTextLayerHitResolver {
-    static func hit(
-        on page: PDFPage,
-        at point: CGPoint,
-        tolerance: CGSize
-    ) -> PDFTextLayerHit? {
-        let horizontal = max(abs(tolerance.width), 1)
-        let vertical = max(abs(tolerance.height), 1)
-        let sampleOffsets = [
-            CGPoint.zero,
-            CGPoint(x: horizontal * 0.4, y: 0),
-            CGPoint(x: -horizontal * 0.4, y: 0),
-            CGPoint(x: horizontal * 0.8, y: 0),
-            CGPoint(x: -horizontal * 0.8, y: 0),
-            CGPoint(x: horizontal, y: 0),
-            CGPoint(x: -horizontal, y: 0),
-            CGPoint(x: 0, y: vertical * 0.5),
-            CGPoint(x: 0, y: -vertical * 0.5),
-            CGPoint(x: 0, y: vertical),
-            CGPoint(x: 0, y: -vertical),
-            CGPoint(x: horizontal * 0.45, y: vertical * 0.45),
-            CGPoint(x: -horizontal * 0.45, y: vertical * 0.45),
-            CGPoint(x: horizontal * 0.45, y: -vertical * 0.45),
-            CGPoint(x: -horizontal * 0.45, y: -vertical * 0.45),
-            CGPoint(x: horizontal * 0.75, y: vertical * 0.75),
-            CGPoint(x: -horizontal * 0.75, y: vertical * 0.75),
-            CGPoint(x: horizontal * 0.75, y: -vertical * 0.75),
-            CGPoint(x: -horizontal * 0.75, y: -vertical * 0.75),
-        ]
+/// Some mixed image/text PDFs expose only their headers, sidebars and page
+/// numbers. Their bogus word boxes can span the entire page and asking PDFKit
+/// for the word at a point can trap inside CoreGraphics. Never probe a word or
+/// a point range. Index the current page in PDF coordinates once, so zooming
+/// and rotating need only convert the tap and its tolerance.
+struct PDFTextLayerHitResolver {
+    private weak var page: PDFPage?
+    private let glyphs: [PDFTextLayerHit]
+    let isUsable: Bool
 
-        var best: (hit: PDFTextLayerHit, score: CGFloat)?
-        for offset in sampleOffsets {
-            let samplePoint = CGPoint(x: point.x + offset.x, y: point.y + offset.y)
-            guard let candidate = candidate(on: page, at: samplePoint) else { continue }
-            let bounds = candidate.bounds.standardized
-            guard !bounds.isEmpty,
-                  bounds.minX.isFinite,
-                  bounds.minY.isFinite,
-                  bounds.width.isFinite,
-                  bounds.height.isFinite
-            else { continue }
-
-            let dx = max(bounds.minX - point.x, 0, point.x - bounds.maxX)
-            let dy = max(bounds.minY - point.y, 0, point.y - bounds.maxY)
-            guard dx <= horizontal, dy <= vertical else { continue }
-            let score = hypot(dx / horizontal, dy / vertical)
-            if best == nil || score < best!.score {
-                best = (candidate, score)
-            }
+    init(page: PDFPage) {
+        self.page = page
+        let text = page.string ?? ""
+        let source = text as NSString
+        let count = min(page.numberOfCharacters, source.length)
+        let bounds = page.bounds(for: .cropBox).standardized
+        let media = page.bounds(for: .mediaBox).standardized.insetBy(dx: -2, dy: -2)
+        // PDFKit may synthesize line breaks in page.string and selection
+        // ranges without giving them a slot in characterBounds. In that case
+        // every following line would drift one character farther from its ink.
+        // Preserve all other UTF-16 units, including ordinary spaces. Some
+        // pages report the string length but return zero boxes past the ink.
+        let compactOffsets = text.utf16.enumerated().compactMap { offset, unit -> Int? in
+            unit == 10 || unit == 13 ? nil : offset
         }
-        return best?.hit
+        let dense = !compactOffsets.isEmpty && compactOffsets.count < source.length
+            && compactOffsets.count <= count
+            && (compactOffsets.count == count || (
+                (compactOffsets.count ..< count).allSatisfy { page.characterBounds(at: $0) == .zero }
+                && compactOffsets.indices.contains { slot in
+                    let unit = source.character(at: slot)
+                    return (unit == 10 || unit == 13) && !page.characterBounds(at: slot).isEmpty
+                }
+            ))
+        let glyphCount = dense ? compactOffsets.count : count
+        var candidates: [PDFTextLayerHit] = []
+        var invalid = 0
+        for slot in 0 ..< glyphCount {
+            let index = dense ? compactOffsets[slot] : slot
+            if let scalar = Unicode.Scalar(source.character(at: index)),
+               CharacterSet.whitespacesAndNewlines.contains(scalar) { continue }
+            let box = page.characterBounds(at: slot)
+            // Inspect the signed size before standardizing. A negative advance
+            // between disjoint rows is not a hittable glyph.
+            guard box.origin.x.isFinite, box.origin.y.isFinite,
+                  box.size.width.isFinite, box.size.height.isFinite,
+                  box.size.width >= 0, box.size.height >= 0 else {
+                invalid += 1
+                continue
+            }
+            guard !box.isEmpty else { continue }
+            guard box.intersects(media),
+                  box.width < media.width * 0.75, box.height < media.height * 0.75 else {
+                invalid += 1
+                continue
+            }
+            guard box.intersects(bounds) else { continue }
+            candidates.append(PDFTextLayerHit(utf16Index: index, bounds: box))
+        }
+        // Do not let a few valid running headers disable local OCR on a page
+        // with multiple impossible glyph positions.
+        glyphs = candidates
+        isUsable = invalid < 2 && !candidates.isEmpty &&
+            text.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count >= 4 &&
+            text.unicodeScalars.contains { CharacterSet.letters.contains($0) }
     }
 
-    private static func candidate(
-        on page: PDFPage,
-        at point: CGPoint
-    ) -> PDFTextLayerHit? {
-        if let word = page.selectionForWord(at: point),
-           word.numberOfTextRanges(on: page) > 0
-        {
-            let range = word.range(at: 0, on: page)
-            if range.location != NSNotFound,
-               range.length > 0,
-               range.location < page.numberOfCharacters
-            {
-                return PDFTextLayerHit(
-                    utf16Index: range.location,
-                    bounds: word.bounds(for: page)
-                )
+    static func hit(on page: PDFPage, at point: CGPoint, tolerance: CGSize) -> PDFTextLayerHit? {
+        PDFTextLayerHitResolver(page: page).hit(at: point, tolerance: tolerance)
+    }
+
+    func hit(at point: CGPoint, tolerance: CGSize) -> PDFTextLayerHit? {
+        guard isUsable, point.x.isFinite, point.y.isFinite else { return nil }
+        let horizontal = max(abs(tolerance.width), 1)
+        let vertical = max(abs(tolerance.height), 1)
+        var best: PDFTextLayerHit?
+        var nearestInk: PDFTextLayerHit?
+        var inkDistance = CGFloat.infinity
+        var distance = CGFloat.infinity
+        var centerDistance = CGFloat.infinity
+        for glyph in glyphs {
+            let box = glyph.bounds
+            let dx = max(box.minX - point.x, 0, point.x - box.maxX)
+            let dy = max(box.minY - point.y, 0, point.y - box.maxY)
+            let score = hypot(dx / horizontal, dy / vertical)
+            if score < inkDistance {
+                nearestInk = glyph
+                inkDistance = score
+            }
+            guard dx <= horizontal, dy <= vertical else { continue }
+            let center = hypot(box.midX - point.x, box.midY - point.y)
+            if score < distance || (score == distance && center < centerDistance) {
+                best = glyph
+                distance = score
+                centerDistance = center
             }
         }
-
-        let index = page.characterIndex(at: point)
-        guard index != NSNotFound,
-              index >= 0,
-              index < page.numberOfCharacters,
-              let glyph = page.selection(
-                  for: NSRange(location: index, length: 1)
-              )
+        if let best { return best }
+        // Lowercase ink can stop well below the top of its typographic
+        // selection. Check only the closest character's known text range,
+        // never a point-based PDFKit query on a potentially broken page.
+        guard let page, let nearestInk,
+              let selection = page.selection(for: NSRange(location: nearestInk.utf16Index, length: 1))
         else { return nil }
-        return PDFTextLayerHit(
-            utf16Index: index,
-            bounds: glyph.bounds(for: page)
-        )
+        let rect = selection.bounds(for: page).standardized
+        guard rect.intersects(nearestInk.bounds),
+              rect.width <= max(nearestInk.bounds.width, nearestInk.bounds.height) * 4,
+              rect.height <= max(nearestInk.bounds.width, nearestInk.bounds.height) * 4,
+              rect.insetBy(dx: -horizontal, dy: -vertical).contains(point)
+        else { return nil }
+        return nearestInk
     }
 }
 

@@ -332,6 +332,22 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(EPUBRootStyleNormalizer.normalize(data), data)
     }
 
+    func testPDFTitleAndUTF16RootStyle() throws {
+        XCTAssertEqual(EPUBImportService.pdfDisplayTitle("<8CBB91E390A28A4582CC8F94918A20566F6C2E362E696E6462>"), "現代世界の諸相 Vol.6")
+        XCTAssertEqual(EPUBImportService.pdfDisplayTitle("<FEFF65E5672C>"), "日本")
+        XCTAssertEqual(EPUBImportService.pdfDisplayTitle("A.indb 说明"), "A.indb 说明")
+        XCTAssertNil(EPUBImportService.pdfDisplayTitle("<8CB>"))
+        let page = "<html style='color:red'><!-- <head> --><head data-a='>' /><body>日本語</body></html>"
+        for enc in [String.Encoding.utf16LittleEndian, .utf16BigEndian] {
+            let data = try XCTUnwrap(("\u{FEFF}" + page).data(using: enc))
+            let result = EPUBRootStyleNormalizer.normalize(data)
+            let text = try XCTUnwrap(String(data: result.dropFirst(2), encoding: enc))
+            XCTAssertTrue(text.contains("<!-- <head> -->"))
+            XCTAssertTrue(text.contains("</style></head><body>日本語"))
+            XCTAssertEqual(EPUBRootStyleNormalizer.normalize(result), result)
+        }
+    }
+
     func testRootStyleLeavesPlainDocumentsAndOtherAttributesAlone() {
         for page in [
             "<html><head></head><body style='color:red'>test</body></html>",
@@ -697,8 +713,14 @@ final class LibraryTests: XCTestCase {
         )
         defer { try? FileManager.default.removeItem(at: root) }
 
+        let sourceBefore = try comicTestSnapshot(sourceURL)
+        defer { XCTAssertEqual(try? comicTestSnapshot(sourceURL), sourceBefore) }
         let imported = try await EPUBImportService(rootDirectoryURL: root)
             .importBook(from: sourceURL, existingFingerprints: [])
+        let storedURL = try LibraryPaths.bookURL(fileName: imported.localFileName, rootDirectoryURL: root)
+        let storedBefore = try comicTestSnapshot(storedURL)
+        XCTAssertEqual(sourceBefore.sha256, storedBefore.sha256)
+        defer { XCTAssertEqual(try? comicTestSnapshot(storedURL), storedBefore) }
         let book = BookRecord(
             title: imported.title,
             author: imported.author,
@@ -898,8 +920,14 @@ final class LibraryTests: XCTestCase {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
 
+        let sourceBefore = try comicTestSnapshot(sourceURL)
+        defer { XCTAssertEqual(try? comicTestSnapshot(sourceURL), sourceBefore) }
         let imported = try await EPUBImportService(rootDirectoryURL: root)
             .importBook(from: sourceURL, existingFingerprints: [])
+        let storedURL = try LibraryPaths.bookURL(fileName: imported.localFileName, rootDirectoryURL: root)
+        let storedBefore = try comicTestSnapshot(storedURL)
+        XCTAssertEqual(sourceBefore.sha256, storedBefore.sha256)
+        defer { XCTAssertEqual(try? comicTestSnapshot(storedURL), storedBefore) }
         let book = BookRecord(
             title: imported.title,
             author: imported.author,
@@ -938,6 +966,7 @@ final class LibraryTests: XCTestCase {
             locations: .init(progression: 0)
         )
 
+        let detected = await JapanesePublicationLayoutDetector.detect(in: publication, fallbackLanguage: imported.language)
         var controller: EPUBReaderViewController? = try EPUBReaderViewController(
             publication: publication,
             initialLocation: rubyLocator,
@@ -948,6 +977,7 @@ final class LibraryTests: XCTestCase {
             paragraphSpacing: 1,
             pageMargins: 1,
             textOrientation: .horizontal,
+            publicationLayout: detected,
             bookLanguage: imported.language
         )
         let windowScene = try XCTUnwrap(
@@ -1060,6 +1090,7 @@ final class LibraryTests: XCTestCase {
             ' scroll=' + Math.round(window.scrollX) + ',' + Math.round(window.scrollY) : 'none';
         };
         """
+        try await Task.sleep(for: .milliseconds(750))
         let fixtureRaw = try await webView.evaluateJavaScript(
             """
             (() => {
@@ -1154,7 +1185,7 @@ final class LibraryTests: XCTestCase {
         XCTAssertFalse(bridge.displayedRects.isEmpty, horizontalGeometry)
         try await Task.sleep(for: .milliseconds(120))
         let horizontalImage = UIGraphicsImageRenderer(bounds: window.bounds).image { context in
-            window.layer.render(in: context.cgContext)
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
         }
         let horizontalAttachment = XCTAttachment(image: horizontalImage)
         horizontalAttachment.name = "real-epub-horizontal-kanji-selection"
@@ -1163,27 +1194,41 @@ final class LibraryTests: XCTestCase {
 
         // Vertical text lays the chapter out anew, so the ruby on screen may
         // be a different one: pick again rather than reuse the horizontal one.
-        let verticalFixtureRaw = try await webView.evaluateJavaScript(
+        bridge.clear()
+        controller?.applyPreferences(
+            fontSize: 1, theme: .coolGray, fontChoice: .serif, lineHeight: 1.4,
+            paragraphSpacing: 1, pageMargins: 1, textOrientation: .publication,
+            readingMode: .paginated, customBackgroundHex: ""
+        )
+        // A change of reading direction can replace the navigator's web view.
+        // Observe the reloaded chapter instead of forcing inline CSS on its old DOM.
+        var visibleVertical: WKWebView?
+        for _ in 0..<80 {
+            try await Task.sleep(for: .milliseconds(125))
+            for candidate in allWebViews(in: controller?.navigator.view) {
+                guard let controller, !candidate.isLoading,
+                      candidate.convert(candidate.bounds, to: controller.view).intersects(controller.view.bounds)
+                else { continue }
+                let ready = try? await candidate.evaluateJavaScript("""
+                    (() => {
+                      \(rubyHelpers)
+                      return document.readyState === 'complete' &&
+                        globalThis.__jerreaderReaderSelectionBridgeVersion === 3 &&
+                        getComputedStyle(document.documentElement).writingMode === 'vertical-rl' &&
+                        Boolean(jerreaderTestPickRuby());
+                    })()
+                    """) as? Bool
+                if ready == true { visibleVertical = candidate; break }
+            }
+            if visibleVertical != nil { break }
+        }
+        let verticalWeb = try XCTUnwrap(visibleVertical, "No visible vertical ruby in the reloaded chapter")
+        let verticalFixtureRaw = try await verticalWeb.evaluateJavaScript(
             """
             (() => {
-              // The horizontal policy pins the writing mode with an inline
-              // !important on both html and body; only an inline !important
-              // wins over it (a plain inline value left this half horizontal
-              // before 2.5.0, unnoticed). Both are flipped: WebKit in iOS 26
-              // takes the root's writing mode from body, so flipping html
-              // alone now reads back horizontal (2.8.0).
-              for (const element of [document.documentElement, document.body]) {
-                const style = element.style;
-                style.setProperty('writing-mode', 'vertical-rl', 'important');
-                style.setProperty('-webkit-writing-mode', 'vertical-rl', 'important');
-                style.setProperty('text-orientation', 'mixed', 'important');
-              }
-              void document.documentElement.offsetHeight;
               \(rubyHelpers)
               const ruby = jerreaderTestPickRuby();
-              if (!ruby) {
-                return { writingMode: getComputedStyle(document.documentElement).writingMode };
-              }
+              if (!ruby) return null;
               const { expectedBase } = jerreaderTestSelectRubyBase(ruby);
               return {
                 writingMode: getComputedStyle(document.documentElement).writingMode,
@@ -1203,7 +1248,7 @@ final class LibraryTests: XCTestCase {
         )
         XCTAssertFalse(verticalExpectedBase.isEmpty)
         try await Task.sleep(for: .milliseconds(80))
-        let verticalRaw = try await webView.evaluateJavaScript(
+        let verticalRaw = try await verticalWeb.evaluateJavaScript(
             EPUBReaderViewController.nativeSelectionSnapshotScript
         )
         let vertical = try XCTUnwrap(verticalRaw as? [String: Any])
@@ -1224,18 +1269,18 @@ final class LibraryTests: XCTestCase {
         )
         let verticalFrame = bridge.display(
             snapshot: verticalSnapshot,
-            from: webView
+            from: verticalWeb
         )
         let verticalGeometry = """
         DOM=\(verticalSnapshot.localRects)
-        webView.frame=\(webView.frame) bounds=\(webView.bounds)
-        webViewInController=\(webView.convert(webView.bounds, to: controller?.view))
+        verticalWeb.frame=\(verticalWeb.frame) bounds=\(verticalWeb.bounds)
+        webViewInController=\(verticalWeb.convert(verticalWeb.bounds, to: controller?.view))
         controller.bounds=\(String(describing: controller?.view.bounds))
         """
         XCTAssertNotNil(verticalFrame, verticalGeometry)
         try await Task.sleep(for: .milliseconds(120))
         let verticalImage = UIGraphicsImageRenderer(bounds: window.bounds).image { context in
-            window.layer.render(in: context.cgContext)
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
         }
         let verticalAttachment = XCTAttachment(image: verticalImage)
         verticalAttachment.name = "real-epub-vertical-kanji-selection"
@@ -2173,6 +2218,9 @@ final class LibraryTests: XCTestCase {
             fileFingerprint: imported.fileFingerprint,
             readerDetectedPublicationLayout: imported.comicDirection?.rawValue ?? ""
         )
+        XCTAssertFalse(ComicRegenerationApplier.canRegenerate(record))
+        let converted = await importer.isConvertedComicCopy(name: imported.localFileName, sourceFingerprint: imported.fileFingerprint)
+        XCTAssertFalse(converted)
         let publicationService = EPUBPublicationService(rootDirectoryURL: root)
         let publication = try await publicationService.open(book: record)
         defer { publication.close() }
@@ -2375,6 +2423,10 @@ final class ComicEPUBImportTests: XCTestCase {
         let comic = try await EPUBImportService(rootDirectoryURL: comicRoot)
             .importBook(from: source, existingFingerprints: [], asComic: true)
         XCTAssertEqual(comic.sourceFormat, .comic)
+        XCTAssertTrue(comic.localFileName.hasSuffix("-converted.cbz"))
+        let converted = await EPUBImportService(rootDirectoryURL: comicRoot)
+            .isConvertedComicCopy(name: comic.localFileName, sourceFingerprint: comic.fileFingerprint)
+        XCTAssertTrue(converted)
         let pages = try await comicTestPageFingerprints(comic, root: comicRoot)
         XCTAssertEqual(pages, images.map { comicTestSHA256($0.data) })
 
@@ -2408,6 +2460,10 @@ final class ComicEPUBImportTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: comicRoot) }
         let comic = try await EPUBImportService(rootDirectoryURL: comicRoot)
             .importBook(from: source, existingFingerprints: [], asComic: true)
+        XCTAssertTrue(comic.localFileName.hasSuffix("-converted.cbz"))
+        let converted = await EPUBImportService(rootDirectoryURL: comicRoot)
+            .isConvertedComicCopy(name: comic.localFileName, sourceFingerprint: comic.fileFingerprint)
+        XCTAssertTrue(converted)
         let pages = try await comicTestPageFingerprints(comic, root: comicRoot)
         XCTAssertEqual(pages.count, 4)
         XCTAssertEqual(pages, images.map { comicTestSHA256($0.data) })
@@ -2441,6 +2497,73 @@ final class ComicEPUBImportTests: XCTestCase {
         XCTAssertEqual(imported.sourceFormat, .comic)
         let pages = try await comicTestPageFingerprints(imported, root: root)
         XCTAssertEqual(pages, [a, a, b, a].map { comicTestSHA256($0.data) })
+    }
+
+    func testBatchImportsIndependentlyAndRemovesOnlyStagedCopies() async throws {
+        let root = try makeComicTestRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let other = root.appendingPathComponent("other", isDirectory: true)
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let a = root.appendingPathComponent("book.txt")
+        let b = other.appendingPathComponent("book.txt")
+        let bad = root.appendingPathComponent("invalid.epub")
+        try Data("第一章\n朝の光が窓から差し込んだ。".utf8).write(to: a)
+        try Data("第二章\n雨はなかなか止まなかった。".utf8).write(to: b)
+        try Data("This is not an EPUB archive.".utf8).write(to: bad)
+        let sources = [a, bad, a, b]
+        let snapshots = try sources.map(comicTestSnapshot)
+        let library = try makeComicTestRoot()
+        defer { try? FileManager.default.removeItem(at: library) }
+        let service = EPUBImportService(rootDirectoryURL: library)
+        var accepted = Set<String>()
+        for round in 1...2 {
+            let picked = try sources.map { try BookDirectoryAccess.copy(root: root, file: $0) }
+            let result = await PublicationBatchResult.run(picked, choice: .all, shelf: .books, existing: accepted) { url, known in
+                let record = try await service.importBook(from: url, existingFingerprints: known)
+                accepted.insert(record.fileFingerprint)
+                return record.fileFingerprint
+            }
+            XCTAssertEqual(result.imported, round == 1 ? 2 : 0)
+            XCTAssertEqual(result.duplicates, round == 1 ? 1 : 3)
+            XCTAssertEqual(result.failed, 1)
+            XCTAssertTrue(result.message.contains("第 2 项未导入（invalid.epub）"))
+            XCTAssertFalse(result.message.contains(root.path))
+            XCTAssertEqual(accepted.count, 2)
+            XCTAssertTrue(picked.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) })
+            XCTAssertEqual(try sources.map(comicTestSnapshot), snapshots)
+        }
+    }
+
+    func testDirectoryComicRetainsCopyUntilOriginalLayoutDecision() async throws {
+        let root = try makeComicTestRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = try await writeComicTestEPUB(
+            to: root.appendingPathComponent("mixed.epub"),
+            documents: [#"<img src="a.png" alt=""/>"#, #"<p>第二章</p><img src="a.png" alt=""/>"#],
+            images: [ComicTestImage(path: "a.png", data: comicTestPNG(3))]
+        )
+        let original = try comicTestSnapshot(source)
+        let library = try makeComicTestRoot()
+        defer { try? FileManager.default.removeItem(at: library) }
+        let service = EPUBImportService(rootDirectoryURL: library)
+        for retry in [false, true] {
+            let copy = try BookDirectoryAccess.copy(root: root, file: source)
+            var picked: BookDirectoryAccess.PickedFile? = .init(copy)
+            do {
+                _ = try await service.importBook(from: XCTUnwrap(picked).url, existingFingerprints: [], asComic: true)
+                XCTFail("Expected mixed content to require a decision")
+            } catch is ComicEPUBUnsupportedLayoutError {}
+            XCTAssertTrue(FileManager.default.fileExists(atPath: copy.path))
+            if retry {
+                let book = try await service.importBook(
+                    from: XCTUnwrap(picked).url, existingFingerprints: [], keepsOriginalLayout: true
+                )
+                XCTAssertEqual(book.sourceFormat, .epub)
+            }
+            picked = nil
+            XCTAssertFalse(FileManager.default.fileExists(atPath: copy.path))
+            XCTAssertEqual(try comicTestSnapshot(source), original)
+        }
     }
 
     // MARK: Layouts a comic would not keep
@@ -3037,6 +3160,11 @@ final class LibraryShelfParityTests: XCTestCase {
         try Data("嵌套".utf8).write(to: nested)
         try fm.createSymbolicLink(at: child.appendingPathComponent("循环"), withDestinationURL: root)
         let date = try nested.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        try Data("临时".utf8).write(to: root.appendingPathComponent("~$文档.pdf"))
+        let partial = try BookDirectoryAccess.scan(root: root, folder: root, format: .pdf, shelf: .books, recursive: true, limit: 1)
+        XCTAssertEqual(partial.entries.count, 1)
+        XCTAssertTrue(partial.limited)
+        XCTAssertThrowsError(try BookDirectoryAccess.list(root: child, folder: root, format: .pdf, shelf: .books, recursive: true))
         let top = try BookDirectoryAccess.list(root: root, folder: root, format: .pdf, shelf: .books, recursive: false)
         XCTAssertEqual(top.filter { !$0.folder }.map(\.path), ["同名.pdf"])
         XCTAssertEqual(top.filter(\.folder).count, 1)
@@ -3299,6 +3427,43 @@ final class LibraryShelfParityTests: XCTestCase {
         }.write(to: url)
     }
 
+    func testExternalPDFTitleAndImmutableOpen() async throws {
+        guard let path = ProcessInfo.processInfo.environment["JERREADER_LAYOUT_PDF_PATH"], !path.isEmpty else {
+            throw XCTSkip("Requires the local test PDF")
+        }
+        let source = URL(fileURLWithPath: path)
+        let sourceBefore = try comicTestSnapshot(source)
+        defer { XCTAssertEqual(try? comicTestSnapshot(source), sourceBefore) }
+        let root = try makeComicTestRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let book = try await EPUBImportService(rootDirectoryURL: root).importBook(
+            from: source, existingFingerprints: [], asComic: false
+        )
+        XCTAssertEqual(book.sourceFormat, .pdf)
+        XCTAssertEqual(book.title, "現代世界の諸相 Vol.6")
+        let stored = try LibraryPaths.bookURL(fileName: book.localFileName, rootDirectoryURL: root)
+        let before = try comicTestSnapshot(stored)
+        XCTAssertEqual(sourceBefore.sha256, before.sha256)
+        let sourcePages = try XCTUnwrap(PDFDocument(url: source)?.pageCount)
+        XCTAssertEqual(sourcePages, 94)
+        let pdf = try XCTUnwrap(PDFDocument(url: stored))
+        let contents = try XCTUnwrap(pdf.page(at: 0))
+        XCTAssertTrue(PDFTextLayerHitResolver(page: contents).isUsable)
+        // The sidebar/footer text is present but the body is missing from
+        // PDFKit's map. The footer on page 90 previously trapped in getWordRange.
+        for (number, x, y) in [(6, 0.43, 0.68), (8, 0.47, 0.53), (90, 0.44, 0.95)] {
+            let page = try XCTUnwrap(pdf.page(at: number - 1))
+            let box = page.bounds(for: .cropBox)
+            let layer = PDFTextLayerHitResolver(page: page)
+            let tap = CGPoint(x: box.minX + box.width * CGFloat(x),
+                              y: box.maxY - box.height * CGFloat(y))
+            XCTAssertFalse(layer.isUsable, "Page \(number) needs local recognition")
+            XCTAssertNil(layer.hit(at: tap, tolerance: CGSize(width: 22, height: 22)))
+        }
+        try await openAndCloseInPDFReader(shelfTestRecord(book), root: root, expectedPages: sourcePages)
+        XCTAssertEqual(try comicTestSnapshot(stored), before)
+    }
+
     private func shelfTestRecord(_ imported: ImportedBook) -> BookRecord {
         BookRecord(
             title: imported.title,
@@ -3315,6 +3480,7 @@ final class LibraryShelfParityTests: XCTestCase {
     private func openAndCloseInPDFReader(
         _ record: BookRecord,
         root: URL,
+        expectedPages: Int = 2,
         file: StaticString = #filePath,
         line: UInt = #line
     ) async throws {
@@ -3339,7 +3505,7 @@ final class LibraryShelfParityTests: XCTestCase {
             }
             try await Task.sleep(for: .milliseconds(25))
         }
-        XCTAssertEqual(pageCount, 2, "PDF reader pages", file: file, line: line)
+        XCTAssertEqual(pageCount, expectedPages, "PDF reader pages", file: file, line: line)
 
         window.rootViewController = nil
         window.isHidden = true
@@ -3601,6 +3767,21 @@ private struct OneGlyphReader: MangaTextRecognizer {
 
 @MainActor
 final class ComicBoxTests: XCTestCase {
+    func testFadedCaptionRestoresShadesOnlyInsideTheCrop() throws {
+        var source = MangaGrayImage(width: 12, height: 24, fill: 213)
+        source.pixels.replaceSubrange(0..<12, with: repeatElement(UInt8(129), count: 12))
+        source.pixels[12] = 168
+        let result = try XCTUnwrap(MangaTextCrops.fadedCaption(source))
+        XCTAssertEqual(result.width, 24)
+        XCTAssertEqual(result.height, 36)
+        XCTAssertEqual(result.pixels[6 * 24 + 6], 0)
+        XCTAssertEqual(result.pixels[7 * 24 + 6], 127)
+        XCTAssertEqual(result.pixels.filter { $0 < 255 }.count, 13)
+        XCTAssertNil(MangaTextCrops.fadedCaption(MangaGrayImage(width: 20, height: 20, fill: 210)))
+        source.pixels.replaceSubrange(13..<288, with: repeatElement(UInt8(255), count: 275))
+        XCTAssertNil(MangaTextCrops.fadedCaption(source))
+    }
+
     func testManualBoxWithoutLocatorOnlyReadsItsOwnPixels() async throws {
         let source = try XCTUnwrap(MangaPageTextReader.cgImage(from: MangaGrayImage(width: 600, height: 400, fill: 255)))
         let reader = MangaPageTextReader(bookLanguage: "ja", recognizer: OneGlyphReader())
@@ -3649,6 +3830,12 @@ final class ComicBoxTests: XCTestCase {
         let inputs = Array(urls.prefix(2))
         let before = try inputs.map { try Data(contentsOf: $0) }
         let dates = try inputs.map { try $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate }
+        for preview in [true, false] {
+            let original = try await PageDraft().render(inputs[0], next: nil, preview: preview)
+            let enhanced = try await PageDraft(scan: true).render(inputs[0], next: nil, preview: preview, reviewed: true)
+            XCTAssertEqual(enhanced.width, original.width)
+            XCTAssertEqual(enhanced.height, original.height)
+        }
         for overlap in [0.0, 0.05, 0.15, -0.05] {
             var recipe = PageDraft()
             recipe.merge = true; recipe.joint = overlap; recipe.swap = overlap < 0; recipe.rise = 0.02
@@ -3721,6 +3908,51 @@ final class ComicBoxTests: XCTestCase {
             }
         }
         return "truth=\(a.count) size=\(b.count) edits=\(cost[b.count]) matched=\(common[b.count])"
+    }
+
+    /// Local samples only. Compare fresh single-tap recognition with a separate,
+    /// cold page scan so the tap cannot seed the page's recognition cache.
+    func testLocalBalloonCandidates() async throws {
+        let root = try fixtureFolder()
+        let manifest = root.appendingPathComponent("targets.json")
+        guard FileManager.default.fileExists(atPath: manifest.path) else {
+            throw XCTSkip("Requires local short balloon samples")
+        }
+        let input = try JSONSerialization.jsonObject(with: Data(contentsOf: manifest))
+        let pages = try XCTUnwrap(input as? [[[Any]]])
+        XCTAssertEqual(pages.map(\.count), [2, 1])
+        for (page, targets) in pages.enumerated() {
+            let url = root.appendingPathComponent("\(page + 1).jpg")
+            let before = try comicTestSnapshot(url)
+            let image = try XCTUnwrap(UIImage(contentsOfFile: url.path)?.cgImage)
+            let automatic = MangaPageTextReader(bookLanguage: "ja")
+            let manual = MangaPageTextReader(bookLanguage: "ja")
+            await automatic.prepare(page: page, image: image)
+            await manual.prepare(page: page, image: image)
+            let result = await automatic.scanForPageTranslation(page: page)
+            let scan = ComicPageScanRecord.make(page: page, scan: try XCTUnwrap(result))
+            let items = ComicPageTranslationPolicy.items(
+                scan.blocks, rightToLeft: true, isNotText: { _ in false }, correction: { _, _ in nil }
+            )
+            for (index, target) in targets.enumerated() {
+                guard target.count == 5 else { return XCTFail("Invalid local balloon target") }
+                let point = CGPoint(x: try XCTUnwrap(target[0] as? Double), y: try XCTUnwrap(target[1] as? Double))
+                let reference = try XCTUnwrap(target[2] as? String)
+                let token = try XCTUnwrap(target[3] as? String)
+                let neighbour = try XCTUnwrap(target[4] as? String)
+                let matching = scan.blocks.filter { $0.bounds.contains(point) }
+                let read = matching.compactMap { $0.block?.text }.joined()
+                let kept = items.filter { $0.bounds.contains(point) }.map(\.text).joined()
+                var tap = ""
+                if case .found(let block) = await manual.read(page: page, at: point) { tap = block.text }
+                let mixed = [tap, kept].contains { $0.contains(neighbour) }
+                print("BALLOON page=\(page + 1) at=\(index + 1) boxes=\(matching.count) tap=\(tap.contains(token)) raw=\(read.contains(token)) kept=\(kept.contains(token)) mixed=\(mixed) \(alignment(reference, kept))")
+                XCTAssertFalse(mixed)
+                XCTAssertTrue(tap.contains(token))
+                XCTAssertTrue(kept.contains(token))
+            }
+            XCTAssertEqual(try comicTestSnapshot(url), before)
+        }
     }
 
     func testLocalComics() async throws {

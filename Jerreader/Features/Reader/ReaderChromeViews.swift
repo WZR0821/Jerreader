@@ -304,7 +304,7 @@ struct ReaderCardIconButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .foregroundStyle(isOn ? JerreaderTheme.accent : Color.secondary)
+            .foregroundStyle(isOn ? JerreaderTheme.accent : Color.primary)
             .frame(width: circle, height: circle)
             .background {
                 Circle().fill(
@@ -495,7 +495,7 @@ struct ReaderCardIconLabel: View {
 
     var body: some View {
         JerreaderSymbol(name: systemImage, size: size)
-            .foregroundStyle(Color.secondary)
+            .foregroundStyle(Color.primary)
             .frame(width: circle, height: circle)
             .background(Color.primary.opacity(0.06), in: Circle())
             .frame(width: ReaderChromeMetrics.hitSize, height: ReaderChromeMetrics.hitSize)

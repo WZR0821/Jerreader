@@ -85,12 +85,13 @@ object ImportFolderScanner {
                     break@walk
                 }
                 // Hidden files and folders (.Trash, .thumbnails) hold nothing to read.
-                if (entry.name.startsWith(".")) continue
+                if (entry.name.startsWith(".") || entry.name.startsWith("~$") || entry.name.endsWith("~")) continue
                 if (!ids.add(entry.documentId) || entry.documentId == rootDocumentId) continue
                 if (entry.isDirectory) {
                     if (depth == 0) directories.add(entry)
                     path[entry.documentId] = listOf(path[folderId].orEmpty(), entry.name).filter { it.isNotBlank() }.joinToString(" / ")
                     if (depth < maxDepth) queue.addLast(entry.documentId to depth + 1)
+                    else if (maxDepth > 0) limited = true
                     continue
                 }
                 val extension = entry.name.substringAfterLast('.', missingDelimiterValue = "").lowercase()
@@ -149,7 +150,7 @@ object ImportFolderScanner {
         val entries = ArrayList<FolderEntry>()
         run {
             resolver.query(childrenUri, columns, null, null, null)?.use { cursor ->
-                while (cursor.moveToNext()) {
+                while (entries.size <= MAX_ENTRIES && cursor.moveToNext()) {
                     val id = cursor.getString(0) ?: continue
                     val name = cursor.getString(1) ?: continue
                     entries += FolderEntry(

@@ -30,6 +30,7 @@ public struct ScanOptions {
     /// 被画面裁掉的边往外长（growToFrame）。第 5 轮实验：08、30、03 长错了边（书脊侧的主块带着邻页），19、27 该长的没长
     /// （本地主块没连到画面边），净效果不好，默认关。
     public var growCutOff = false
+    public var preservePrintedEdges = false
     /// 展平后二次裁边（背景线、邻页谷，画格线护栏）和手指填白。
     public var postTrim = true
     /// 是否真的按 trimFlattened 的结果裁。第 5 轮几何指标：裁边让背景均值 0.98%→0.88%，切掉的页面 7.4%→8.8%（18 到 24.5%），
@@ -190,6 +191,128 @@ public func uvGridSane(_ g: GridMap) -> Bool {
     return area >= 0.25 * Double(g.rect.w * g.rect.h)
 }
 
+/// UVDoc may end inside a printed panel. Read sparse strips *outside* the
+/// prediction before expanding it. The binding requires separate ink evidence.
+func retainingPaper(_ grid: GridMap, source: RGBImage, gutter: Int) -> GridMap {
+    let q = grid.quarters, w = Double(source.width), h = Double(source.height)
+    let (width, height) = q % 2 == 0 ? (w, h) : (h, w)
+    guard height > width, width >= 240 else { return grid }
+    let binding = gutter < 0 ? -1 : (gutter + q) % 4
+    func paper(_ x: Double, _ y: Double) -> Bool {
+        guard x >= 0, y >= 0, x < width, y < height else { return false }
+        let p = rotatePoint90(Pt(x, y), w: width, h: height, quarters: (4 - q) % 4)
+        let radius = max(1, Int(height / 540))
+        var r = 0.0, g = 0.0, b = 0.0, g2 = 0.0
+        for dy in -radius...radius {
+            for dx in -radius...radius {
+                let i = Int(p.x) + dx, j = Int(p.y) + dy
+                let green = Double(source.g.at(i, j))
+                r += Double(source.r.at(i, j))
+                g += green
+                b += Double(source.b.at(i, j))
+                g2 += green * green
+            }
+        }
+        let count = Double((2 * radius + 1) * (2 * radius + 1))
+        let mean = g / count
+        return mean > 123 && r - g < 37 * count && r - b >= -6 * count && g2 / count - mean * mean < 1225
+    }
+    // A line of type crossing the binding-side crop gives several short
+    // ink runs, with lighter paper on both sides. A solid spine does not.
+    func bindingMargin(_ side: Int) -> Double {
+        let sign = side == 3 ? -1.0 : 1.0
+        var last = false, runs = 0, peak = 0
+        var across: Float = 0
+        for i in 0..<300 {
+            let t = 0.02 + Double(i) * 0.96 / 299
+            let point = grid.point(side == 3 ? 0 : 1, t)
+            let p = rotatePoint90(point, w: w, h: h, quarters: q)
+            func sample(_ offset: Int) -> Float {
+                let r = rotatePoint90(Pt(p.x + Double(offset) * sign * width / 1000, p.y),
+                                      w: width, h: height, quarters: (4 - q) % 4)
+                return source.g.at(Int(r.x), Int(r.y))
+            }
+            var outer: Float = 0, inner: Float = 0, center: Float = 255
+            for k in -8...0 { inner = max(inner, sample(k)) }
+            for k in -3...3 { center = min(center, sample(k)) }
+            for k in 9...24 { outer = max(outer, sample(k)) }
+            // A brightening beyond the spine suggests the opposite page.
+            across += sample(12) + sample(20) - sample(-10) - sample(-6)
+            let ink = inner >= 65 && outer >= 58 && center < min(70, 0.6 * min(inner, outer))
+            if i % 50 == 0 { runs = 0 }
+            if ink && !last { runs += 1; peak = max(peak, runs) }
+            last = ink
+        }
+        return peak >= 4 && across <= 2 * 300 * 3 ? 0.022 : 0
+    }
+    func depth(_ side: Int) -> Double {
+        if side == binding { return side % 2 == 1 ? bindingMargin(side) : 0 }
+        let vertical = side % 2 == 0
+        if !vertical && (binding != (side + 2) % 4 || gutter < 0) { return 0 }
+        let edge = side == 0 || side == 3 ? 0.0 : 1.0
+        let sign = edge == 0 ? -1.0 : 1.0
+        let points = (1...19).map { k -> Pt in
+            let t = Double(k) / 20
+            let original = vertical ? grid.point(t, edge) : grid.point(edge, t)
+            return rotatePoint90(original, w: w, h: h, quarters: q)
+        }
+        func votes(_ fraction: Double) -> Int {
+            let dx = vertical ? 0 : width * fraction * sign
+            let dy = vertical ? height * fraction * sign : 0
+            return points.filter { paper($0.x + dx, $0.y + dy) }.count
+        }
+        // Only recover a lateral strip when a broad area of paper is present
+        // all the way towards the outer edge, away from a known spine.
+        if !vertical {
+            guard votes(0.012) >= 7, votes(0.045) >= 6, votes(0.09) >= 6 else { return 0 }
+            return 0.115
+        }
+        guard votes(0.012) >= 6, votes(0.025) >= 5 else { return 0 }
+        if votes(0.045) >= 8 { return 0.065 }
+        return 0.029
+    }
+    let top = depth(0), right = depth(1), bottom = depth(2), left = depth(3)
+    guard top + bottom + left + right > 0 else { return grid }
+    let cols = UVDoc.gridW, rows = UVDoc.gridH
+    let (cw, ch) = grid.uprightSize
+    func upright(_ u: Double, _ v: Double) -> Pt {
+        rotatePoint90(grid.point(u, v), w: w, h: h, quarters: q)
+    }
+    // Interpolate the two end displacements across a column/row. Using
+    // each interior point's own clearance here can collapse the outer cells.
+    let across = (0..<cols).map { i -> (Double, Double) in
+        let u = Double(i) / Double(cols - 1)
+        return (min(top * height, max(0, upright(u, 0).y)),
+                min(bottom * height, max(0, height - upright(u, 1).y)))
+    }
+    var adjusted = grid.grid
+    for y in 0..<rows {
+        let v = Double(y) / Double(rows - 1)
+        let a = min(left * width, max(0, upright(0, v).x))
+        let b = min(right * width, max(0, width - upright(1, v).x))
+        for x in 0..<cols {
+            let u = Double(x) / Double(cols - 1)
+            let dx = u * b - (1 - u) * a
+            let dy = v * across[x].1 - (1 - v) * across[x].0
+            adjusted[y * cols + x] += Float(2 * dx / (cw - 1))
+            adjusted[rows * cols + y * cols + x] += Float(2 * dy / (ch - 1))
+        }
+    }
+    let proposed = GridMap(grid: adjusted, rect: grid.rect, quarters: q)
+    func node(_ i: Int) -> Pt {
+        Pt(Double(adjusted[i]), Double(adjusted[i + rows * cols]))
+    }
+    for y in 0..<(rows - 1) {
+        for x in 0..<(cols - 1) {
+            let i = y * cols + x
+            let a = node(i), b = node(i + 1), c = node(i + cols + 1), d = node(i + cols)
+            guard cross(b - a, d - a) > 0, cross(c - b, a - b) > 0,
+                  cross(d - c, b - c) > 0, cross(a - d, c - d) > 0 else { return grid }
+        }
+    }
+    return uvGridSane(proposed) ? proposed : grid
+}
+
 /// 本地映射（照片方位）：透视 + 弯边，弯得够明显再柱面展平。det 为 nil 时整张图内收 2%。workScale = 原图宽 / 工作图宽。
 public func localPageMap(_ src: RGBImage, det: PageDetection?, workScale s: Double, options: ScanOptions) -> (PageMap, CylinderMap?) {
     var map: PageMap
@@ -227,7 +350,11 @@ public func estimatePageAspect(_ src: RGBImage, options: ScanOptions = ScanOptio
     let (ww, wh) = fitLongSide(src.width, src.height, options.workLong)
     let work = src.map { areaResize($0, to: ww, wh) }
     guard let det = detectPage(work: work, params: options.detector) else { return nil }
-    let (m, c) = localPageMap(src, det: det, workScale: Double(src.width) / Double(ww), options: options)
+    return detectedPageAspect(src, det: det, scale: Double(src.width) / Double(ww), options: options)
+}
+
+func detectedPageAspect(_ src: RGBImage, det: PageDetection, scale: Double, options: ScanOptions) -> Double {
+    let (m, c) = localPageMap(src, det: det, workScale: scale, options: options)
     let (w, h, _) = outputSize(m, cylinder: c, maxLong: options.maxOutputLong)
     return Double(min(w, h)) / Double(max(w, h))
 }
@@ -272,6 +399,8 @@ public func scanPhoto(_ src: RGBImage, options: ScanOptions = ScanOptions(), ori
     let (fw, fh, sc) = outputSize(map, cylinder: cylinder, maxLong: options.maxOutputLong)
     let aspectEst = orient.quarters % 2 == 0 ? Double(fw) / Double(fh) : Double(fh) / Double(fw)
     // 深度展平：外扩裁块 → 转正 → UVDoc → 网格映射
+    var extendedPaper = false
+    var recoveredBinding = false
     var deepMap: GridMap?
     if let model = model, options.deepFlatten, let d = det {
         let rect = uvCropRect(quad: d.quad.scaled(s), imageWidth: src.width, imageHeight: src.height, margin: options.cropMargin)
@@ -284,7 +413,16 @@ public func scanPhoto(_ src: RGBImage, options: ScanOptions = ScanOptions(), ori
         lap("crop")
         if let g = await model(uvModelInput(block)), g.count == 2 * UVDoc.gridW * UVDoc.gridH {
             let gm = GridMap(grid: g, rect: rect, quarters: orient.quarters)
-            if uvGridSane(gm) { deepMap = gm }
+            if uvGridSane(gm) {
+                deepMap = options.preservePrintedEdges && options.userQuad == nil && !options.growCutOff
+                    ? retainingPaper(gm, source: src, gutter: d.gutterSide) : gm
+                if let adjusted = deepMap {
+                    extendedPaper = adjusted.grid != gm.grid
+                    let side = d.gutterSide < 0 ? -1 : (d.gutterSide + orient.quarters) % 4
+                    let x = side == 3 ? 0 : UVDoc.gridW - 1
+                    recoveredBinding = (side == 1 || side == 3) && adjusted.grid[x] != gm.grid[x]
+                }
+            }
         }
         lap("model")
     }
@@ -420,7 +558,9 @@ public func scanPhoto(_ src: RGBImage, options: ScanOptions = ScanOptions(), ori
                     if sd[k].border || onFrame { cutPage[(k + orient.quarters) % 4] = true }
                 }
             }
-            let jr = junkStripEvidence(page, frameDepth: fillFrame, frameAsJunkAllowed: cutPage.map { !$0 }, params: options.junk)
+            var jr = junkStripEvidence(page, frameDepth: fillFrame, frameAsJunkAllowed: cutPage.map { !$0 }, params: options.junk)
+            // The continuous line next to recovered type is often the panel border.
+            if recoveredBinding && gs >= 0 { jr.lines[gs] = nil }
             if jr.lines.contains(where: { $0 != nil }) {
                 let filled = applyJunkFill(&page, lines: jr.lines, paper: paperColor(page))
                 for y in 0..<th { for x in 0..<tw where filled[min(page.height - 1, (y * page.height + page.height / 2) / th) * page.width + min(page.width - 1, (x * page.width + page.width / 2) / tw)] { log[y * tw + x] = true } }
@@ -442,8 +582,10 @@ public func scanPhoto(_ src: RGBImage, options: ScanOptions = ScanOptions(), ori
         if ProcessInfo.processInfo.environment["DEBUG_FILL"] != nil { print("fill junk+clip", log.filter { $0 }.count, "/", log.count, "frame", tr.frameDepth.map { $0.map { String(format: "%.3f", $0) } ?? "-" }) }
         // 背景、邻页残条（主块以外、不是手指）：贴边、在画格线以外的块填纸色，不出提示
         if let n = np {
+            // A page number can occupy much less than 3% of a recovered margin.
+            let inkLimit = extendedPaper ? min(options.npMaxInk, 0.001) : options.npMaxInk
             _ = fillFingers(&page, skinFull: n, skinW: tw, skinH: th, cropFraction: crop0, frameDepth: fillFrame,
-                            noFrameDepth: options.noFrameFill, maxInkFrac: options.npMaxInk, fillLog: &log)
+                            noFrameDepth: options.noFrameFill, maxInkFrac: inkLimit, fillLog: &log)
         }
         if ProcessInfo.processInfo.environment["DEBUG_FILL"] != nil { print("fill np", log.filter { $0 }.count, "/", log.count) }
         if options.keepDebug, skin != nil { debugPrefill = page }

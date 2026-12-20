@@ -64,6 +64,144 @@ final class JerreaderParityShotsUITests: XCTestCase {
         }
     }
 
+    private enum ShelfOperation { case fields, tags, deletion }
+
+    func testBookShelfBatchFields() { exerciseShelf(comic: false, .fields) }
+    func testBookShelfBatchAndTagSearch() { exerciseShelf(comic: false, .tags) }
+    func testBookShelfEditAndDelete() { exerciseShelf(comic: false, .deletion) }
+    func testComicShelfBatchFields() { exerciseShelf(comic: true, .fields) }
+    func testComicShelfBatchAndTagSearch() { exerciseShelf(comic: true, .tags) }
+    func testComicShelfEditAndDelete() { exerciseShelf(comic: true, .deletion) }
+
+    private func exerciseShelf(comic: Bool, _ operation: ShelfOperation) {
+        continueAfterFailure = false
+        launchFixture()
+        defer { app.terminate() }
+        let title = comic ? "漫画练习" : "中日阅读练习"
+        let kind = comic ? "漫画" : "书籍"
+        let key = comic ? "comic-batch" : "book-batch"
+        let marker = comic ? "QAcomic" : "QAbook"
+        func tap(_ label: String) {
+            let control = app.buttons[label].firstMatch
+            XCTAssertTrue(control.waitForExistence(timeout: 8), label)
+            control.tap()
+        }
+        func field(_ label: String) -> XCUIElement {
+            let field = app.textFields[label].firstMatch
+            XCTAssertTrue(field.waitForExistence(timeout: 6), label)
+            return field
+        }
+        func toggle(_ label: String) {
+            let control = app.switches.matching(NSPredicate(format: "label CONTAINS %@", label)).firstMatch
+            XCTAssertTrue(control.waitForExistence(timeout: 6), label)
+            if !control.isHittable { app.swipeUp() }
+            let old = control.value as? String
+            control.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+            XCTAssertNotEqual(control.value as? String, old)
+        }
+        func batch() {
+            tap("书架更多操作")
+            tap("批量整理" + kind)
+            XCTAssertTrue(app.navigationBars["批量整理"].waitForExistence(timeout: 8))
+            XCTAssertFalse(app.buttons["应用"].isEnabled)
+            if operation == .tags {
+                tap("全选")
+                XCTAssertTrue(app.staticTexts["已选择 1 本"].waitForExistence(timeout: 4))
+                return
+            }
+            tap("全选")
+            XCTAssertTrue(app.staticTexts["已选择 1 本"].waitForExistence(timeout: 4))
+            tap("取消全选")
+            XCTAssertTrue(app.staticTexts["已选择 0 本"].waitForExistence(timeout: 4))
+            let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
+            XCTAssertTrue(row.isHittable)
+            row.tap()
+            XCTAssertTrue(app.staticTexts["已选择 1 本"].waitForExistence(timeout: 4))
+        }
+        XCTAssertTrue(app.buttons["书架更多操作"].waitForExistence(timeout: 20))
+        if comic { tap("漫画") }
+        let cover = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title + "，作者 Jerreader")).firstMatch
+        XCTAssertTrue(cover.waitForExistence(timeout: 8))
+        if !cover.isHittable { app.swipeUp() }
+        switch operation {
+        case .fields:
+            batch()
+            for (name, prompt) in [("修改文件夹", "新文件夹；留空可移出文件夹"), ("修改系列", "系列；留空可清除")] {
+                toggle(name)
+                XCTAssertTrue(field(prompt).exists)
+                toggle(name)
+                XCTAssertFalse(app.textFields[prompt].exists)
+            }
+            toggle("修改语言")
+            shot(key, "language")
+            toggle("修改语言")
+            tap("取消")
+            XCTAssertTrue(app.navigationBars["批量整理"].waitForNonExistence(timeout: 6))
+        case .tags:
+            batch()
+            toggle("追加标签")
+            let tag = field("标签，用逗号分隔")
+            tag.tap()
+            tag.typeText("discarded")
+            tap("取消")
+            XCTAssertTrue(app.navigationBars["批量整理"].waitForNonExistence(timeout: 6))
+            batch()
+            toggle("追加标签")
+            tag.tap()
+            tag.typeText(marker)
+            XCTAssertTrue(app.buttons["应用"].isEnabled)
+            shot(key, "tag")
+            tap("应用")
+            XCTAssertTrue(app.navigationBars["批量整理"].waitForNonExistence(timeout: 6))
+            app.swipeDown()
+            let search = app.searchFields.firstMatch
+            XCTAssertTrue(search.waitForExistence(timeout: 6))
+            search.tap()
+            search.typeText("discarded")
+            XCTAssertTrue(cover.waitForNonExistence(timeout: 6))
+            search.buttons.firstMatch.tap()
+            search.typeText(marker)
+            XCTAssertTrue(cover.waitForExistence(timeout: 6))
+            shot(key, "search")
+            search.buttons.firstMatch.tap()
+            XCTAssertTrue(cover.exists)
+        case .deletion:
+            shot(key, "start")
+            app.swipeUp()
+            let bar = app.tabBars.firstMatch
+            XCTAssertTrue(bar.waitForExistence(timeout: 5))
+            shot(key, "last-row")
+            XCTAssertLessThanOrEqual(cover.frame.maxY, bar.frame.minY, "Last row must clear the tab bar")
+            XCTAssertTrue(cover.isHittable)
+            cover.press(forDuration: 1.1)
+            tap("编辑书籍信息")
+            XCTAssertTrue(app.navigationBars["管理书籍"].waitForExistence(timeout: 8))
+            shot(key, "edit")
+            tap("取消")
+            cover.press(forDuration: 1.1)
+            tap("删除")
+            XCTAssertTrue(app.buttons["删除本地副本"].waitForExistence(timeout: 6))
+            let title = comic ? "删除这本漫画？" : "删除这本电子书？"
+            XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 4))
+            shot(key, "delete")
+            let dismiss = app.buttons.matching(NSPredicate(format: "label IN %@", ["取消", "关闭", "Cancel", "Close", "Dismiss"])).firstMatch
+            if dismiss.waitForExistence(timeout: 2) && dismiss.isHittable {
+                dismiss.tap()
+            } else {
+                // A compact confirmation popover can omit the cancel action.
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.10)).tap()
+            }
+            XCTAssertTrue(app.buttons["删除本地副本"].waitForNonExistence(timeout: 6))
+            XCTAssertTrue(cover.isHittable)
+            shot(key, "cancelled")
+            cover.press(forDuration: 1.1)
+            tap("删除")
+            tap("删除本地副本")
+            XCTAssertTrue(cover.waitForNonExistence(timeout: 8))
+            shot(key, "removed")
+        }
+    }
+
     func testShelfLight() {
         executionTimeAllowance = 600
         setAppearance(dark: false)
@@ -81,6 +219,19 @@ final class JerreaderParityShotsUITests: XCTestCase {
         executionTimeAllowance = 800
         setAppearance(dark: false)
         reader(everyState: true)
+    }
+
+    func testReaderPaperVariants() {
+        setAppearance(dark: false)
+        guard openStandardReader() else { return }
+        // The bars on the other papers (reader-settings-background states).
+        for (paper, key) in [("护眼", "sepia"), ("冷灰", "gray"), ("深色", "dark")] {
+            choosePaper(paper)
+            Thread.sleep(forTimeInterval: 0.6)
+            shot("reader-book", "paper-\(key)")
+        }
+        choosePaper("浅色")
+        app.terminate()
     }
 
     func testReaderDark() {
@@ -228,7 +379,7 @@ final class JerreaderParityShotsUITests: XCTestCase {
         if tapIfThere(comics, "library comics segment") {
             Thread.sleep(forTimeInterval: 1.0)
             shot("library", "s06")
-            if tapIfThere(app.buttons["导入电子书"], "library-import-sheet comics") {
+            if tapIfThere(app.buttons["导入漫画文件"], "library-import-sheet comics") {
                 Thread.sleep(forTimeInterval: 1.0)
                 shot("library-import-sheet", "s02")
             }
@@ -256,7 +407,7 @@ final class JerreaderParityShotsUITests: XCTestCase {
     private var readerSettings: XCUIElement { app.buttons["阅读设置"] }
     private var revealTop: XCUIElement { app.buttons["reader-reveal-top"] }
 
-    private func reader(everyState: Bool) {
+    private func openStandardReader() -> Bool {
         app = XCUIApplication()
         app.launchArguments = [
             "--jerreader-sample-book-ui-test", "--jerreader-sample-text-ui-test",
@@ -266,9 +417,16 @@ final class JerreaderParityShotsUITests: XCTestCase {
         app.launch()
         guard readerSettings.waitForExistence(timeout: 60) else {
             miss("reader-book", "the sample book did not open")
-            return
+            return false
         }
         chooseLayout("标准")
+        return true
+    }
+
+    private func reader(everyState: Bool) {
+        guard openStandardReader() else { return }
+        // Paper is a book setting, independent of system appearance.
+        choosePaper(dark ? "深色" : "浅色")
         Thread.sleep(forTimeInterval: 0.8)
         shot("reader-book", "default")
         shot("reader-book", "s01")
@@ -277,13 +435,6 @@ final class JerreaderParityShotsUITests: XCTestCase {
         shot("reader-chrome-bottom", "default")
 
         if everyState {
-            // The bars on the other papers (reader-settings-background states).
-            for (paper, key) in [("护眼", "sepia"), ("冷灰", "gray"), ("深色", "dark")] {
-                choosePaper(paper)
-                Thread.sleep(forTimeInterval: 0.6)
-                shot("reader-book", "paper-\(key)")
-            }
-            choosePaper("浅色")
             chooseLayout("沉浸")
             if revealTop.exists {
                 revealTop.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.8)).tap()
@@ -335,6 +486,7 @@ final class JerreaderParityShotsUITests: XCTestCase {
         } else {
             miss("reader-nav", "no title button")
         }
+        if dark { choosePaper("浅色") }
         app.terminate()
     }
 

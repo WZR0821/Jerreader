@@ -54,6 +54,14 @@ class ScreenshotComicImportTest {
             val files = listOf(library.picture("first.png", screenshot(1)), library.picture("second.png", screenshot(2)))
             val before = files.map { it.readBytes() to it.lastModified() }
             val picks = library.service.readPicks(files.map { Uri.fromFile(it) })
+            for (preview in listOf(true, false)) {
+                val original = EditPage().render(library.service, picks[0], null, preview)
+                val enhanced = EditPage(scan = true).render(library.service, picks[0], null, preview, reviewed = true)
+                assertEquals(original.width, enhanced.width)
+                assertEquals(original.height, enhanced.height)
+                original.recycle()
+                enhanced.recycle()
+            }
             for (seam in listOf(0f, .05f, .15f, -.05f)) {
                 val recipe = EditPage(merge = true, joint = seam, swap = seam < 0f, rise = .02f)
                 val preview = recipe.render(library.service, picks[0], picks[1], true)

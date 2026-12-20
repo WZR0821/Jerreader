@@ -6,6 +6,32 @@ import os
 // throw-away rule of its header. Placement and the tap decision are covered by
 // the host suite `reader-window` against the shared parity files.
 final class ReaderWindowInteractionTests: XCTestCase {
+    func testAIAnswerMarkupPreservesMathAndUnfinishedStreamingText() {
+        let result = readerAnswerDisplay("## 语法\n- **話** 2 * 3\n**未完")
+        XCTAssertEqual(String(result.characters), "语法\n• 話 2 * 3\n**未完")
+        XCTAssertEqual(result.runs.filter { $0.inlinePresentationIntent == .stronglyEmphasized }.count, 2)
+    }
+
+    func testLocalPaperBanksAndMigration() throws {
+        for start in [0, 10, 25, 49, 92, 100] {
+            for end in -1...101 {
+                let distance = CGFloat(end - start) * 216 / 100
+                XCTAssertEqual(ReaderPaperPreference.dragPercent(start: start, distance: distance, track: 216),
+                               min(100, max(0, end)))
+            }
+        }
+        var paper = ReaderPaperPreference(legacyOpacity: 0.37)
+        XCTAssertEqual(paper.percent, 37)
+        paper.level = 0
+        XCTAssertEqual(paper.percent, 92)
+        paper.percent = 0
+        paper.level = 3
+        XCTAssertEqual(paper.percent, 37)
+        let data = try JSONEncoder().encode(paper)
+        XCTAssertEqual(try JSONDecoder().decode(ReaderPaperPreference.self, from: data), paper)
+        XCTAssertEqual((0...3).map { ReaderPaperPreference(legacyLevel: $0).contribution }, [0, 0.35, 0.68, 1])
+    }
+
     func testOpacityDefaultsFollowTheMaterial() {
         XCTAssertEqual(ReaderWindowSettings.resolvedOpacity(stored: nil, hasBlur: true), 0.25)
         XCTAssertEqual(ReaderWindowSettings.resolvedOpacity(stored: nil, hasBlur: false), 0.92)
@@ -227,6 +253,12 @@ final class ReaderWindowInteractionTests: XCTestCase {
         ))
         XCTAssertTrue(ReaderWindowFollow.keepsManualPosition(
             previousRequestID: first, newRequestID: second, newTrigger: .smartSelection
+        ))
+        XCTAssertTrue(ReaderWindowFollow.keepsManualPosition(
+            previousRequestID: first, newRequestID: second, newTrigger: .quickSentence, sameAnchor: true
+        ))
+        XCTAssertFalse(ReaderWindowFollow.keepsManualPosition(
+            previousRequestID: first, newRequestID: nil, newTrigger: nil, sameAnchor: true
         ))
         // Closed, newly opened, or another tap took the window: start over.
         XCTAssertFalse(ReaderWindowFollow.keepsManualPosition(

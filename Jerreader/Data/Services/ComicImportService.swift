@@ -131,6 +131,7 @@ extension EPUBImportService {
             language: comic.language,
             direction: direction,
             fingerprint: fingerprint,
+            fromMobi: true,
             pageCount: pages.count
         ) { index in
             let page = pages[index]
@@ -146,7 +147,7 @@ extension EPUBImportService {
     ) async throws -> ImportedBook {
         let fingerprint = try checkedFingerprint(sourceURL, existingFingerprints)
         let directories = try LibraryPaths.prepareDirectories(fileManager: fileManager, rootDirectoryURL: rootDirectoryURL)
-        let localFileName = "\(UUID().uuidString.lowercased()).cbz"
+        let localFileName = "\(UUID().uuidString.lowercased())-direct.cbz"
         let localURL = directories.books.appendingPathComponent(localFileName, isDirectory: false)
         var coverFileName: String?
         do {
@@ -493,6 +494,7 @@ extension EPUBImportService {
         language: String?,
         direction: ComicReadingDirection,
         fingerprint: String,
+        fromMobi: Bool = false,
         pageCount: Int,
         page: (Int) async throws -> (data: Data, fileExtension: String)
     ) async throws -> ImportedBook {
@@ -502,6 +504,7 @@ extension EPUBImportService {
             language: language,
             direction: direction,
             pageCount: pageCount,
+            fromMobi: fromMobi,
             page: page
         )
         return ImportedBook(
@@ -532,13 +535,15 @@ extension EPUBImportService {
         direction: ComicReadingDirection,
         pageCount: Int,
         makesCover: Bool = true,
+        fromMobi: Bool = false,
         page: (Int) async throws -> (data: Data, fileExtension: String)
     ) async throws -> VerifiedComicArchive {
         guard pageCount > 0 else { throw BookImportError.invalidComic }
         let directories = try LibraryPaths.prepareDirectories(fileManager: fileManager, rootDirectoryURL: rootDirectoryURL)
         let staging = try LibraryPaths.stagingDirectory(fileManager: fileManager, rootDirectoryURL: rootDirectoryURL)
         removeAbandonedStagingFiles(in: staging)
-        let localFileName = "\(UUID().uuidString.lowercased()).cbz"
+        let origin = fromMobi ? "mobi" : "converted"
+        let localFileName = "\(UUID().uuidString.lowercased())-\(origin).cbz"
         let stagedURL = staging.appendingPathComponent(localFileName, isDirectory: false)
         let localURL = directories.books.appendingPathComponent(localFileName, isDirectory: false)
         var coverFileName: String?

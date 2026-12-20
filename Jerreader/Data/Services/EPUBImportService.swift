@@ -214,7 +214,50 @@ actor LibraryPendingFileCleanupStore {
 }
 
 actor EPUBImportService {
+    /// InDesign sometimes exports a literal hex string as the PDF Info title.
+    nonisolated static func pdfDisplayTitle(_ raw: String?) -> String? {
+        guard var title = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty else { return nil }
+        if title.hasPrefix("<"), title.hasSuffix(">") {
+            let hex = title.dropFirst().dropLast()
+            guard !hex.isEmpty, hex.count <= 4096, hex.count.isMultiple(of: 2),
+                  hex.allSatisfy({ $0.isASCII && $0.isHexDigit }) else { return nil }
+            var bytes = Data()
+            var cursor = hex.startIndex
+            while cursor < hex.endIndex {
+                let next = hex.index(cursor, offsetBy: 2)
+                guard let value = UInt8(hex[cursor..<next], radix: 16) else { return nil }
+                bytes.append(value)
+                cursor = next
+            }
+            let bom = bytes.starts(with: [0xFE, 0xFF]) || bytes.starts(with: [0xFF, 0xFE])
+            let encodings: [String.Encoding] = bom ? [.utf16] : [.utf8, .shiftJIS]
+            guard let decoded = encodings.lazy.compactMap({ String(data: bytes, encoding: $0) }).first else { return nil }
+            title = decoded.trimmingCharacters(in: CharacterSet(charactersIn: "\u{FEFF}"))
+        }
+        guard title.rangeOfCharacter(from: .controlCharacters) == nil, !title.contains("\u{FFFD}") else { return nil }
+        let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: #"(?i)\.(indb|indd)$"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return clean.isEmpty ? nil : clean
+    }
+
     static let shared = EPUBImportService()
+
+    // Older and restored records can have an opaque UUID filename. A directly
+    // imported CBZ is byte-identical to the source. Check visible candidates
+    // once, on this actor, without changing the book, its metadata or backups.
+    private var convertedCopies: [String: Bool] = [:]
+
+    func isConvertedComicCopy(name: String, sourceFingerprint: String) -> Bool {
+        guard !Task.isCancelled, !sourceFingerprint.isEmpty else { return false }
+        let key = name + ":" + sourceFingerprint
+        if let known = convertedCopies[key] { return known }
+        guard let url = try? LibraryPaths.bookURL(fileName: name, fileManager: fileManager, rootDirectoryURL: rootDirectoryURL),
+              let digest = try? fileFingerprint(for: url, cancellable: true) else { return false }
+        let converted = digest != sourceFingerprint
+        convertedCopies[key] = converted
+        return converted
+    }
 
     let fileManager: FileManager
     let rootDirectoryURL: URL?
@@ -613,9 +656,7 @@ actor EPUBImportService {
             }
 
             let fallbackTitle = fallbackTitle(for: sourceURL)
-            let title = publication.metadata.title?
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-                .nilIfEmpty ?? fallbackTitle
+            let title = Self.pdfDisplayTitle(publication.metadata.title) ?? fallbackTitle
             let author = publication.metadata.authors
                 .map(\.name)
                 .joined(separator: "、")
@@ -836,13 +877,14 @@ actor EPUBImportService {
         }
     }
 
-    func fileFingerprint(for url: URL) throws -> String {
+    func fileFingerprint(for url: URL, cancellable: Bool = false) throws -> String {
         do {
             let handle = try FileHandle(forReadingFrom: url)
             defer { try? handle.close() }
 
             var hasher = SHA256()
             while let data = try handle.read(upToCount: 1_048_576), !data.isEmpty {
+                if cancellable { try Task.checkCancellation() }
                 hasher.update(data: data)
             }
             return hasher.finalize().map { String(format: "%02x", $0) }.joined()

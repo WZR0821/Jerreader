@@ -190,7 +190,7 @@ final class ComicPageTranslationServiceTests: XCTestCase {
         let system = try XCTUnwrap(messages.first?["content"] as? String)
         XCTAssertTrue(system.hasSuffix(AIReadingActionPolicy.guardSentence))
         let user = try PageFixture.userContent(request)
-        XCTAssertTrue(user.contains("<context>\n前の頁 → 上一页\n</context>"), user)
+        XCTAssertFalse(user.contains("测试漫画") || user.contains("前の頁") || user.contains("上一页") || user.contains("<context>"), user)
         XCTAssertTrue(user.hasSuffix("[1] おい、待てよ！\n[2] なんだよ\n[3] その夜……\n[4] はい！"), user)
     }
 
@@ -234,7 +234,7 @@ final class ComicPageTranslationServiceTests: XCTestCase {
         XCTAssertEqual(result.translations, [1: "甲", 2: "乙", 3: "那天夜里……", 4: "是！"])
         XCTAssertEqual(result.requestCount, 2)
         let followUp = try PageFixture.userContent(XCTUnwrap(client.requests.last))
-        XCTAssertTrue(followUp.contains("おい、待てよ！ → 甲\nなんだよ → 乙\n</context>"), followUp)
+        XCTAssertTrue(followUp.contains("おい、待てよ！\nなんだよ\n</context>"), followUp)
         XCTAssertTrue(followUp.hasSuffix("[1] その夜……\n[2] はい！"), followUp)
         let blocks = await handed.blocks
         XCTAssertEqual(blocks.map(\.number), [1, 2, 3, 4], "the cut block is never handed on half-written")

@@ -39,7 +39,7 @@ struct AIModelsView: View {
                     .accessibilityIdentifier("useAIModelsButton")
                     .jerreaderGlassListRow()
                 }
-            } footer: { activeFooter }
+            } footer: { activeFooter.id(activeHasKey) }
 
             Section {
                 ForEach(providers.entries) { entry in

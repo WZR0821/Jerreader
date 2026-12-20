@@ -976,6 +976,13 @@ class ComicReaderSession(
         )
     }
 
+    private fun cardArea(page: Int, block: MangaReadBlock): ComicUnitRect {
+        if (!block.isManual) return block.cardAvoidanceBounds()
+        val state = graph.comicStates.state(bookId)
+        val outlines = textReader?.enclosedBounds(page).orEmpty().filterNot { state.isNotText(page, it) }
+        return block.cardAvoidanceBounds(outlines)
+    }
+
     private fun isOnKnownText(reader: MangaPageTextReader, page: Int, unit: Offset): Boolean {
         val state = graph.comicStates.state(bookId)
         val x = unit.x.toDouble()
@@ -1052,7 +1059,12 @@ class ComicReaderSession(
                         locatedPreview = ComicLocatedPreview(request.serial, page, located)
                     }
                     trace.mark(ComicTapTrace.Stage.OCR_START)
-                    read(reader, image).also { trace.mark(ComicTapTrace.Stage.OCR_END) }
+                    read(reader, image).also { result ->
+                        trace.mark(ComicTapTrace.Stage.OCR_END)
+                        if (kind == ComicReadRequests.Kind.BOX && isLive(request) &&
+                            result is MangaReadOutcome.Found && reader.enclosedBounds(page) == null
+                        ) reader.findEnclosedBounds(page)
+                    }
                 }
                 if (!isLive(request)) {
                     // A late result: no card, no notice, nothing cleared (§4.3).
@@ -1390,8 +1402,7 @@ class ComicReaderSession(
             highlight = ComicHighlight(
                 current.page,
                 current.block.highlightRects,
-                ComicSelectionOutline.avoidBounds(current.block, current.block.highlightRects)
-                    ?: current.block.highlightBounds,
+                cardArea(current.page, current.block),
                 current.block
             )
         }
@@ -1545,7 +1556,7 @@ class ComicReaderSession(
         /** The block as read off the page, for 撤销 of a 原文修订 (2.6.0). */
         recognizedBlock: MangaReadBlock? = null
     ) {
-        val reader = textReader ?: return
+        if (textReader == null) return
         graph.speechService.stop()
         visionJob?.cancel()
         visionJob = null
@@ -1558,16 +1569,12 @@ class ComicReaderSession(
         highlight = ComicHighlight(
             page,
             block.highlightRects,
-            ComicSelectionOutline.avoidBounds(block, block.highlightRects) ?: block.highlightBounds,
+            cardArea(page, block),
             block
         )
         chromeVisible = false
-        val state = graph.comicStates.state(bookId)
-        val context = contextOverride?.takeIf { it.isNotBlank() && it != block.text } ?: reader.context(
-            page = page,
-            block = block,
-            rightToLeft = readsRightToLeft
-        ) { bounds -> state.isNotText(page, bounds) }
+        // Only a selection may supply its own block. Neighbouring balloons are separate dialogue.
+        val context = contextOverride?.takeIf { it.isNotBlank() && it != block.text }
         val detectedSource = cardSourceLanguage(block.text, block.language)
         val policyLanguage = when (detectedSource) {
             LanguageCode.JAPANESE -> MangaTextLanguage.JAPANESE
@@ -2067,7 +2074,7 @@ class ComicReaderSession(
             ComicHighlight(
                 shown.page,
                 fresh.highlightRects,
-                ComicSelectionOutline.avoidBounds(fresh, fresh.highlightRects) ?: fresh.highlightBounds,
+                cardArea(shown.page, fresh),
                 fresh
             )
         } ?: highlight
@@ -3045,7 +3052,7 @@ class ComicReaderSession(
         openedSnapshot?.let { closed ->
             openedSnapshot = null
             graph.applicationScope.launch {
-                if (!PublicationIntegrity.isUnchanged(closed)) {
+                if (!PublicationIntegrity.unchangedOrRemoved(closed)) {
                     Log.e(COMIC_INTEGRITY_TAG, "Comic session changed immutable publication bytes or mtime")
                 }
             }
@@ -3058,3 +3065,17 @@ private const val COMIC_INTEGRITY_TAG = "JerreaderIntegrity"
 
 /** The decoded pages kept: three display pages (2,400 px on the long side) of ARGB pixels. */
 private const val BITMAP_CACHE_BYTES = 3 * ComicPageSource.DISPLAY_SIDE * ComicPageSource.DISPLAY_SIDE * 4
+
+/** The highlight follows the glyphs. The card leaves the complete bubble or crop visible. */
+internal fun MangaReadBlock.cardAvoidanceBounds(enclosures: List<ComicUnitRect> = emptyList()): ComicUnitRect {
+    val text = ComicSelectionOutline.avoidBounds(this, highlightRects) ?: highlightBounds
+    if (!isManual && !isEnclosed) return text
+    val outline = if (isManual) enclosures.asSequence().filter {
+        it.contains(text.x, text.y) && it.contains(text.x + text.width, text.y + text.height)
+    }.minByOrNull { it.width * it.height } ?: bounds else bounds
+    val left = minOf(bounds.x, text.x, outline.x)
+    val top = minOf(bounds.y, text.y, outline.y)
+    val right = maxOf(bounds.x + bounds.width, text.x + text.width, outline.x + outline.width)
+    val bottom = maxOf(bounds.y + bounds.height, text.y + text.height, outline.y + outline.height)
+    return ComicUnitRect(left, top, right - left, bottom - top)
+}

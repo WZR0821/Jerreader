@@ -48,6 +48,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -59,6 +61,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -66,10 +69,14 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.addOutline
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -95,6 +102,10 @@ import com.jerreader.shared.domain.LanguageCode
 import com.jerreader.shared.library.ReaderWindowSettings
 import com.jerreader.shared.translation.ReaderTextNormalizer
 import kotlinx.coroutines.delay
+
+// The foreground alone may need contrast when the page remains legible
+// through it. Do not tint the space between glyphs or clamp the paper.
+internal val LocalCardInkEdge = compositionLocalOf { Color.Transparent }
 
 // The 2.6.0 pieces of the floating translation card (docs: CARD_REDESIGN):
 // the frame both readers share, a comic's 原文 (the header's toggle and the
@@ -234,29 +245,53 @@ fun TranslationCardSurface(
      * [ReaderWindowSettings.resolvedOpacity] of it; the text is always opaque.
      */
     windowOpacity: Double? = null,
+    blurLevel: Int = 2,
     content: @Composable () -> Unit
 ) {
     val palette = jerreaderPalette
     val shape = RoundedCornerShape(JerreaderRadius.card)
-    Surface(
-        modifier = modifier
-            .jerreaderReveal(order = 0, rise = rise)
-            .then(
-                if (palette.isDark || dragging) Modifier
-                else Modifier.jerreaderOutsideShadow(JerreaderGlassShadow.WINDOW, shape)
+    val blurred = blurLevel > 0 && surfaceHasBlur()
+    val paper = translationCardPaper(palette)
+    val alpha = ReaderWindowSettings.resolvedOpacity(windowOpacity, blurred).toFloat()
+    val edge = if (blurred || alpha >= 0.75f) Color.Transparent
+        else paper.copy(alpha = 1f - alpha / 0.75f)
+    Box(
+        modifier = modifier.jerreaderReveal(order = 0, rise = rise),
+        propagateMinConstraints = true
+    ) {
+        // dropShadow also paints the inside of the shape. With a clear
+        // card this used to tint even a white page. Clip only the shadow
+        // sibling, leaving the backdrop, paper, ink and controls untouched.
+        if (!palette.isDark && !dragging) {
+            Box(
+                Modifier.matchParentSize()
+                    .drawWithCache {
+                        val outline = shape.createOutline(size, layoutDirection, this)
+                        val interior = Path().apply { addOutline(outline) }
+                        onDrawWithContent {
+                            clipPath(interior, ClipOp.Difference) {
+                                this@onDrawWithContent.drawContent()
+                            }
+                        }
+                    }
+                    .jerreaderOutsideShadow(JerreaderGlassShadow.WINDOW, shape)
             )
-            .glassSurface(
+        }
+        Surface(
+            modifier = Modifier.glassSurface(
                 shape,
                 GlassRole.Card,
-                translationCardPaper(palette),
-                paperAlpha = ReaderWindowSettings.resolvedOpacity(windowOpacity, surfaceHasBlur()).toFloat()
-                    .coerceAtLeast(if (!surfaceHasBlur() && readerBlurLevel.value > 0) 0.85f else 0f)
+                paper,
+                paperAlpha = alpha,
+                blurLevel = blurLevel
             ),
-        shape = shape,
-        color = Color.Transparent,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        content = content
-    )
+            shape = shape,
+            color = Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.onSurface
+        ) {
+            CompositionLocalProvider(LocalCardInkEdge provides edge, content = content)
+        }
+    }
 }
 
 /** The card's paper: DESIGN_2.0's raised paper in the dark, where it floats over the page. */
@@ -573,7 +608,7 @@ internal fun TranslationCardTag(text: String, fill: Color, modifier: Modifier = 
 /**
  * 原文 before 关闭 on a comic's card (2.6.0): 原文 and ⌄ (⌃ while open) in a
  * capsule [TranslationCardHeaderMetrics.sourceToggleHeight] high — the text
- * colour at 6% (12% pressed, as the 更多 and 关闭 circles) behind secondary
+ * colour at 6% (12% pressed, as the 更多 and 关闭 circles) behind primary
  * words while closed, the accent tint behind the accent while open — in a 44
  * target. It sits in the header's row, so the card is no taller for it.
  *
@@ -597,7 +632,7 @@ internal fun TranslationCardSourceToggle(
     val source = remember { MutableInteractionSource() }
     val spec = if (reduceMotion) JerreaderMotion.reduced<Color>() else JerreaderMotion.stateChange<Color>()
     val tint by animateColorAsState(
-        targetValue = if (isExpanded) palette.accent else palette.secondaryText,
+        targetValue = if (isExpanded) palette.accent else MaterialTheme.colorScheme.onSurface,
         animationSpec = spec,
         label = "sourceToggleTint"
     )

@@ -1098,6 +1098,89 @@ final class ReaderServicesTests: XCTestCase {
         )
     }
 
+    func testSearchPreviewKeepsTheMatchAndFullLocator() throws {
+        let before = String(repeating: "一段很长的前文", count: 20) + "紧邻"
+        let locator = Locator(
+            href: try XCTUnwrap(AnyURL(string: "chapter.xhtml")), mediaType: .xhtml,
+            text: .init(after: "后文", before: before, highlight: "電話")
+        )
+        let hit = ReaderSearchResult(locator: locator)
+        XCTAssertTrue(hit.text.before?.hasSuffix("紧邻") == true)
+        XCTAssertEqual(hit.text.before?.count, 15)
+        XCTAssertEqual(hit.text.highlight, "電話")
+        XCTAssertEqual(hit.locator.text.before, before)
+    }
+
+    func testPassageAnchorUsesContextAcrossRuby() async throws {
+        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
+        web.loadHTMLString("""
+        <!doctype html><html lang="ja"><meta name="viewport" content="width=device-width">
+        <style>html{writing-mode:vertical-rl}p{margin:0;width:460px}</style>
+        <body><p>昨日電話開始</p><p>今日<ruby>電<rt>でん</rt></ruby>話終了</p></body></html>
+        """, baseURL: nil)
+        for _ in 0 ..< 200 {
+            if try await web.evaluateJavaScript("!!document.querySelector('ruby') && document.readyState === 'complete'") as? Bool == true { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let before = try await web.evaluateJavaScript("document.body.innerHTML") as? String
+        func offset(_ prefix: String, _ suffix: String) async throws -> Double {
+            let script = """
+            (function(quote, prefix, suffix, fraction, expectedVertical, rtl) {
+            \(EPUBReaderViewController.passageOffsetScript)
+            })('電話', '\(prefix)', '\(suffix)', 0, true, true)
+            """
+            let result = try await web.evaluateJavaScript(script)
+            return try XCTUnwrap(result as? NSNumber).doubleValue
+        }
+        let first = try await offset("昨日", "開始")
+        let second = try await offset("今日", "終了")
+        XCTAssertLessThan(first, 390)
+        XCTAssertGreaterThan(second, 390)
+        let after = try await web.evaluateJavaScript("document.body.innerHTML") as? String
+        XCTAssertEqual(before, after)
+    }
+
+    func testVerticalRestorationAllowsOneTruncatedCSSPoint() {
+        func page(_ distance: CGFloat) -> CGFloat {
+            ReaderTapInteractionPolicy.restoredPageIndex(distance: distance, width: 402)
+        }
+        XCTAssertEqual(page(floor(0.26885635728617074 * 26914)), 18)
+        XCTAssertEqual(page(7235), 18)
+        XCTAssertEqual(page(7236), 18)
+        XCTAssertEqual(page(7234), 17)
+        XCTAssertEqual(page(0), 0)
+        XCTAssertEqual(page(7236 + 201), 18)
+    }
+
+    func testVerticalTypographyKeepsSourceGlyphAtUnchangedViewportWidth() {
+        // Measured in a 402 pt viewport. Changing the font alone can move
+        // the source glyph across a page boundary without a size transition.
+        func offset(_ glyph: CGFloat, content: CGFloat) -> CGFloat {
+            ReaderTapInteractionPolicy.rotatedOffset(
+                glyph: glyph, from: 18874, oldWidth: 402, oldContent: 26914,
+                width: 402, content: content, rtl: true
+            )
+        }
+        XCTAssertEqual(offset(7922.5, content: 28120), 20080)
+        XCTAssertEqual(offset(8232, content: 28924), 20482)
+        XCTAssertEqual(offset(5064, content: 18472), 13246)
+    }
+
+    func testVerticalRotationUsesGlyphThenFallsBackToChapterProgress() {
+        func target(_ glyph: CGFloat?, rtl: Bool = true) -> CGFloat {
+            ReaderTapInteractionPolicy.rotatedOffset(
+                glyph: glyph, from: rtl ? 18874 : 7638, oldWidth: 402, oldContent: 26914,
+                width: 750, content: 69710, rtl: rtl
+            )
+        }
+        XCTAssertEqual(target(nil), 49460)
+        XCTAssertEqual(target(.nan), 49460)
+        XCTAssertEqual(target(20345), 48710)
+        XCTAssertEqual(target(20345, rtl: false), 20250)
+        XCTAssertEqual(target(69709), 0)
+        XCTAssertEqual(target(0), 68960)
+    }
+
     func testQuickTranslationTapPolicySuppressesOnlyTapModePageTurns() {
         func holds(_ x: CGFloat, _ proposed: CGFloat, rtl: Bool = true) -> Bool {
             ReaderTapInteractionPolicy.preservesVerticalTap(
@@ -1106,6 +1189,13 @@ final class ReaderServicesTests: XCTestCase {
         }
         XCTAssertTrue(holds(1630, 1760)) // UIKit's left-origin snap used to slip one page.
         XCTAssertTrue(holds(1630, 1650))
+        // The native selection shifts by 20 pt before page alignment.
+        XCTAssertTrue(ReaderTapInteractionPolicy.preservesVerticalTap(
+            from: 18874, to: 18894, width: 402, maximum: 26512, rtl: true
+        ))
+        XCTAssertFalse(ReaderTapInteractionPolicy.preservesVerticalTap(
+            from: 18874, to: 19276, width: 402, maximum: 26512, rtl: true
+        ))
         XCTAssertTrue(holds(2070, 2200))
         XCTAssertFalse(holds(1630, 1190)) // an explicit page turn
         XCTAssertFalse(holds(1440, 1540)) // a locator between pages
@@ -1484,6 +1574,108 @@ final class ReaderServicesTests: XCTestCase {
             expansion.text,
             "彼は扉に手をかけたが、声を聞いて立ち止まった。"
         )
+    }
+
+    func testQuickSentenceHitUsesTheTouchedSideOfAWrappedCaret() async throws {
+        let webView = WKWebView(
+            frame: CGRect(x: 0, y: 0, width: 390, height: 600)
+        )
+        let host = UIViewController()
+        host.view.frame = webView.bounds
+        host.view.backgroundColor = .white
+        host.view.addSubview(webView)
+        let windowScene = try XCTUnwrap(
+            UIApplication.shared.connectedScenes
+                .compactMap { $0 as? UIWindowScene }
+                .first
+        )
+        let window = UIWindow(windowScene: windowScene)
+        window.frame = webView.bounds
+        window.windowLevel = .alert + 1
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        webView.loadHTMLString(
+            """
+            <!doctype html><html lang="ja"><head>
+            <meta name="viewport" content="width=device-width">
+            <style>
+            p { font: 24px/1.5 sans-serif; line-break: anywhere; inline-size: 6em; }
+            #vertical { writing-mode: vertical-rl; }
+            </style></head><body>
+            <p id="horizontal">春夏秋冬東西南北上下左右</p>
+            <p id="vertical">春夏秋冬東西南北上下左右</p>
+            </body></html>
+            """,
+            baseURL: nil
+        )
+        for _ in 0 ..< 300 {
+            if try await webView.evaluateJavaScript(
+                "document.readyState === 'complete' && !!document.getElementById('vertical')"
+            ) as? Bool == true { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        window.layoutIfNeeded()
+        host.view.layoutIfNeeded()
+        webView.layoutIfNeeded()
+        _ = try await webView.callAsyncJavaScript(
+            "await document.fonts.ready; await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); return true",
+            arguments: [:], in: nil, contentWorld: .page
+        )
+        for mode in ["horizontal", "vertical"] {
+            // Use actual line breaks and hit the trailing and leading quarters
+            // on opposite sides of the same insertion offset.
+            let rawPoints = try await webView.evaluateJavaScript(
+                """
+                (() => {
+                  const n = document.getElementById('\(mode)').firstChild;
+                  const vertical = '\(mode)' === 'vertical';
+                  const range = document.createRange();
+                  const points = [];
+                  let previous;
+                  for (let i = 0; i < n.length; i++) {
+                    range.setStart(n, i);
+                    range.setEnd(n, i + 1);
+                    const r = Array.from(range.getClientRects()).find(box => box.width > 0.5 && box.height > 0.5);
+                    if (!r) throw new Error("Missing visible glyph at " + i);
+                    if (previous && (vertical ? r.top < previous.top : r.left < previous.left)) {
+                      for (const [box, offset, fraction] of [[previous, i-1, 0.8], [r, i, 0.2]]) {
+                        const x = box.left + box.width * (vertical ? 0.5 : fraction);
+                        const y = box.top + box.height * (vertical ? fraction : 0.5);
+                        const caret = document.caretRangeFromPoint(x, y);
+                        points.push({ x, y, offset, caret: caret?.startOffset ?? -1,
+                          left: box.left, top: box.top, right: box.right, bottom: box.bottom });
+                      }
+                      break;
+                    }
+                    previous = r;
+                  }
+                  return points;
+                })()
+                """
+            )
+            let points = try XCTUnwrap(rawPoints as? [[String: NSNumber]])
+            XCTAssertEqual(points.count, 2, mode)
+            for sample in points {
+                let point = CGPoint(
+                    x: CGFloat(truncating: try XCTUnwrap(sample["x"])),
+                    y: CGFloat(truncating: try XCTUnwrap(sample["y"]))
+                )
+                let raw = try await webView.evaluateJavaScript(
+                    EPUBReaderViewController.quickSentenceHitScript(at: point)
+                )
+                let hit = try XCTUnwrap(raw as? [String: Any], "\(mode) at \(point)")
+                let rect = try XCTUnwrap(hit["rect"] as? [String: NSNumber])
+                print("WRAP \(mode) sample=\(sample) offset=\(String(describing: hit["offset"])) rect=\(rect)")
+                XCTAssertEqual(hit["offset"] as? NSNumber, sample["offset"], "\(mode) at \(point)")
+                XCTAssertEqual(try XCTUnwrap(rect["x"]).doubleValue, try XCTUnwrap(sample["left"]).doubleValue, accuracy: 0.5)
+                XCTAssertEqual(try XCTUnwrap(rect["y"]).doubleValue, try XCTUnwrap(sample["top"]).doubleValue, accuracy: 0.5)
+            }
+        }
     }
 
     func testQuickSentenceHitReadsTextThatSitsOutsideEveryBlock() async throws {
@@ -2540,7 +2732,7 @@ final class ReaderServicesTests: XCTestCase {
         XCTAssertEqual(publication.verticalText, true)
         XCTAssertEqual(publication.scroll, false)
         XCTAssertEqual(publication.columnCount, .auto)
-        XCTAssertNil(publication.spread)
+        XCTAssertEqual(publication.spread, .never)
         XCTAssertEqual(publication.paragraphSpacing, 0.5)
     }
 
@@ -3250,6 +3442,118 @@ final class ReaderServicesTests: XCTestCase {
         }
     }
 
+    func testVerticalPaginationUsesIndependentInsetsAndRelayoutsAnnotations() async throws {
+        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 402, height: 652))
+        let host = UIViewController()
+        host.view.frame = web.bounds
+        host.view.backgroundColor = .white
+        host.view.addSubview(web)
+        let windowScene = try XCTUnwrap(
+            UIApplication.shared.connectedScenes
+                .compactMap { $0 as? UIWindowScene }
+                .first
+        )
+        let window = UIWindow(windowScene: windowScene)
+        window.frame = web.bounds
+        window.windowLevel = .alert + 1
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        web.loadHTMLString("""
+            <!DOCTYPE html><html lang="ja" style="--USER__pageMargins:1.5"><head>
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <style>
+              html { writing-mode:vertical-rl; --RS__pageGutter:20px; }
+              html,body { margin:0; padding:0; box-sizing:border-box; }
+              :root[style*="--USER__pageMargins"] body {
+                padding:calc(var(--RS__pageGutter) * var(--USER__pageMargins)) 0 !important;
+              }
+            </style></head><body>文字と余白<script>
+              window.draws = 0;
+              window.readium = {getDecorations: () => ({items:[{}], requestLayout: () => window.draws++})};
+            </script></body></html>
+            """, baseURL: nil)
+        for _ in 0 ..< 100 {
+            if try await web.evaluateJavaScript("!!window.readium") as? Bool == true { break }
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        for inset in [8, 43] {
+            _ = try await web.evaluateJavaScript(EPUBReaderViewController.verticalPaginationPolicyScript(
+                enabled: true, authoritative: true, verticalInset: inset
+            ))
+            let raw = try await web.evaluateJavaScript("""
+                (() => {
+                  const s = getComputedStyle(document.body);
+                  return [s.paddingTop, s.paddingBottom, s.paddingLeft, s.paddingRight, s.columnGap];
+                })()
+                """)
+            XCTAssertEqual(raw as? [String], ["\(inset)px", "\(inset)px", "30px", "30px", "60px"])
+        }
+        for _ in 0 ..< 100 {
+            if (try await web.evaluateJavaScript("window.draws") as? Int ?? 0) > 0 { break }
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        let draws = try await web.evaluateJavaScript("window.draws") as? Int
+        XCTAssertGreaterThan(draws ?? 0, 0)
+        _ = try await web.evaluateJavaScript(EPUBReaderViewController.verticalPaginationPolicyScript(
+            enabled: false, authoritative: true
+        ))
+        let padding = try await web.evaluateJavaScript("getComputedStyle(document.body).paddingTop")
+        XCTAssertEqual(padding as? String, "30px")
+    }
+
+    func testVerticalPaginationKeepsStandaloneSVGOnOnePageWithoutResizingProse() async throws {
+        let script = EPUBReaderViewController.verticalPaginationPolicyScript(enabled: true, authoritative: true)
+        for prose in ["", "本の本文"] {
+            let configuration = WKWebViewConfiguration()
+            configuration.userContentController.addUserScript(
+                WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+            )
+            let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 630), configuration: configuration)
+            web.loadHTMLString("""
+                <!DOCTYPE html><html lang="ja"><head>
+                <meta name="viewport" content="width=device-width, initial-scale=1">
+                <style>
+                html { writing-mode:vertical-rl; --RS__pageGutter:20px; }
+                html,body { margin:0; padding:0; box-sizing:border-box; }
+                </style></head><body><div>\(prose)<svg xmlns="http://www.w3.org/2000/svg"
+                width="100%" height="100%" viewBox="0 0 1442 2048">
+                <image width="1442" height="2048"/></svg></div></body></html>
+                """, baseURL: nil)
+            for _ in 0 ..< 200 {
+                if try await web.evaluateJavaScript(
+                    "document.readyState === 'complete' && !!document.querySelector('svg image')"
+                ) as? Bool == true { break }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            let result = try await web.evaluateJavaScript("""
+                (() => {
+                  const root = document.documentElement;
+                  const svg = document.querySelector('svg');
+                  const rect = svg.getBoundingClientRect();
+                  return [root.hasAttribute('data-jerreader-illustration') ? 1 : 0,
+                    root.scrollWidth - innerWidth, rect.left, innerWidth - rect.right,
+                    rect.width, rect.height, svg.getClientRects().length];
+                })()
+                """)
+            let metrics = try XCTUnwrap(result as? [Double])
+            XCTAssertEqual(metrics.count, 7)
+            XCTAssertEqual(metrics[0], prose.isEmpty ? 1 : 0)
+            if prose.isEmpty {
+                XCTAssertLessThanOrEqual(metrics[1], 1)
+                XCTAssertGreaterThanOrEqual(metrics[2], -1)
+                XCTAssertGreaterThanOrEqual(metrics[3], -1)
+                XCTAssertGreaterThan(metrics[4], 300)
+                XCTAssertGreaterThan(metrics[5], 500)
+                XCTAssertEqual(metrics[6], 1)
+            }
+        }
+    }
+
     func testWritingModePolicyReadsStoredModeOnlyWhenNotAuthoritative() {
         let injected = EPUBReaderViewController.writingModePolicyScript(
             forcesHorizontal: false,
@@ -3466,6 +3770,19 @@ final class ReaderServicesTests: XCTestCase {
         XCTAssertEqual(ReaderEdgeMode.read(defaults), .blank)
         defaults.set(true, forKey: "translation.quickSentenceDisablesTapPageTurns")
         XCTAssertEqual(ReaderEdgeMode.read(defaults), .off)
+        defaults.set(false, forKey: "translation.quickSentenceDisablesTapPageTurns")
+        XCTAssertEqual(ReaderEdgeMode.read(defaults), .full)
+        defaults.set(ReaderEdgeMode.blank.rawValue, forKey: ReaderEdgeMode.key)
+        XCTAssertEqual(ReaderEdgeMode.read(defaults), .blank)
+        for x in [0.0, 20, 20.1, 381.9, 382, 402] {
+            let reserved = x <= 20 || x >= 382
+            XCTAssertEqual(ReaderTapArbitration.isSystemEdge(x: x, width: 402), reserved)
+            for mode in ReaderEdgeMode.allCases {
+                for comic in [false, true] {
+                    XCTAssertEqual(mode.includes(x: x, width: 402, comic: comic), !reserved && mode != .off)
+                }
+            }
+        }
         for x in [10, 32, 70, 210, 335, 367, 392] {
             XCTAssertFalse(ReaderEdgeMode.off.includes(x: CGFloat(x), width: 402))
             XCTAssertEqual(ReaderEdgeMode.blank.includes(x: CGFloat(x), width: 402), [32, 367].contains(x))
@@ -5210,6 +5527,96 @@ final class ReaderServicesTests: XCTestCase {
         XCTAssertFalse(selection.text.contains("Selectable text PDF"))
     }
 
+    func testPDFRepeatedRowsAtVisibleInkEdges() throws {
+        let line = "朝から静かな雨が降り続いていました。"
+        let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 595, height: 842))
+        let data = renderer.pdfData { context in
+            context.beginPage()
+            for row in 0 ..< 22 {
+                (line as NSString).draw(
+                    at: CGPoint(x: 60, y: 24 + 36 * row),
+                    withAttributes: [.font: UIFont.systemFont(ofSize: 26), .foregroundColor: UIColor.black]
+                )
+            }
+        }
+        let document = try XCTUnwrap(PDFDocument(data: data))
+        let page = try XCTUnwrap(document.page(at: 0))
+        let text = try XCTUnwrap(page.string)
+        let resolver = PDFTextLayerHitResolver(page: page)
+        XCTAssertTrue(resolver.isUsable)
+        // Page-space equivalent of the nine actual taps in the UI grid.
+        let taps: [(CGFloat, CGFloat)] = [
+            (48, 172), (201, 174), (326, 185),
+            (45, 441), (201, 437), (326, 447),
+            (48, 687), (208, 687), (325, 687)
+        ]
+        let scale: CGFloat = 394.1 / 595
+        for (x, y) in taps {
+            let point = CGPoint(x: (x - 4) / scale, y: 842 - (y - 153.2) / scale)
+            let hit = try XCTUnwrap(resolver.hit(
+                at: point, tolerance: CGSize(width: 16 / scale, height: 16 / scale)
+            ))
+            let sentence = try XCTUnwrap(PDFTextLayerSentenceSelector.sentence(
+                in: text, utf16Offset: hit.utf16Index, language: .japanese
+            ))
+            XCTAssertEqual(sentence.text, line)
+            let selection = try XCTUnwrap(page.selection(for: NSRange(
+                location: sentence.utf16Range.lowerBound, length: sentence.utf16Range.count
+            )))
+            let boxes = PDFTranslationHighlightGeometry.pageRectangles(
+                for: selection, on: page, expectedText: sentence.text
+            )
+            XCTAssertTrue(boxes.contains { $0.insetBy(dx: -2, dy: -2).contains(point) },
+                          "point=\(point) hit=\(hit.utf16Index) boxes=\(boxes)")
+        }
+    }
+
+    func testPDFGlyphHitKeepsTheDrawnRowAcrossTheWholePage() throws {
+        let rows = Array("一二三四五六七八九十月火水木金土日朝昼夜雨雪")
+        let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 595, height: 842))
+        let data = renderer.pdfData { context in
+            context.beginPage()
+            for (row, mark) in rows.enumerated() {
+                ("\(mark)から静かな雨が降り続いていました。" as NSString).draw(
+                    at: CGPoint(x: 60, y: 24 + 36 * row),
+                    withAttributes: [.font: UIFont.systemFont(ofSize: 26)]
+                )
+            }
+        }
+        let document = try XCTUnwrap(PDFDocument(data: data))
+        let page = try XCTUnwrap(document.page(at: 0))
+        let text = try XCTUnwrap(page.string)
+        let resolver = PDFTextLayerHitResolver(page: page)
+        XCTAssertTrue(resolver.isUsable)
+        var misses = [String]()
+        for (row, mark) in rows.enumerated() {
+            let line = "\(mark)から静かな雨が降り続いていました。"
+            let range = (text as NSString).range(of: line)
+            XCTAssertNotEqual(range.location, NSNotFound)
+            for column in [0, 9, 16] {
+                let point = CGPoint(x: 73 + 26 * column, y: 842 - (24 + 36 * row + 16))
+                let hit = try XCTUnwrap(resolver.hit(at: point, tolerance: CGSize(width: 12, height: 12)))
+                let segment = try XCTUnwrap(PDFTextLayerSentenceSelector.sentence(
+                    in: text, utf16Offset: hit.utf16Index, language: .japanese
+                ))
+                let selection = try XCTUnwrap(page.selection(for: NSRange(
+                    location: segment.utf16Range.lowerBound, length: segment.utf16Range.count
+                )))
+                let boxes = PDFTranslationHighlightGeometry.pageRectangles(
+                    for: selection, on: page, expectedText: segment.text
+                )
+                let containsTap = boxes.contains { $0.insetBy(dx: -2, dy: -2).contains(point) }
+                if !range.contains(hit.utf16Index) || segment.text != line || !containsTap {
+                    let expected = page.characterBounds(at: range.location + column)
+                    let detail = "row=\(row) col=\(column) at=\(point) want=\(range.location + column) stored=\(expected) hit=\(hit.utf16Index) glyph=\(hit.bounds) range=\(segment.utf16Range) selected=\(segment.text.prefix(2)) boxes=\(boxes)"
+                    print("PDF_ROW " + detail)
+                    misses.append(detail)
+                }
+            }
+        }
+        XCTAssertTrue(misses.isEmpty, "\(misses.count) wrong hits, first: \(misses.first ?? "-")")
+    }
+
     func testPDFTextLayerHitResolverAcceptsNearGlyphTapButRejectsBlankArea() throws {
         let renderer = UIGraphicsPDFRenderer(
             bounds: CGRect(x: 0, y: 0, width: 320, height: 480)
@@ -5233,7 +5640,7 @@ final class ReaderServicesTests: XCTestCase {
             at: nearStroke,
             tolerance: CGSize(width: 16, height: 10)
         )
-        let resolved = try XCTUnwrap(hit)
+        let resolved = try XCTUnwrap(hit, "word=\(bounds) glyphs=\((4...7).map { page.characterBounds(at: $0) }) usable=\(PDFTextLayerHitResolver(page: page).isUsable)")
         XCTAssertTrue(wordRange.contains(resolved.utf16Index))
 
         XCTAssertNil(
@@ -5246,6 +5653,11 @@ final class ReaderServicesTests: XCTestCase {
     }
 
     func testPDFCustomOCRLongPressNeverCompetesWithSelectableTextLayer() {
+        XCTAssertTrue(PDFSelectionGesturePolicy.isShortTap(duration: 0.08, distance: 1))
+        XCTAssertFalse(PDFSelectionGesturePolicy.isShortTap(duration: 0.08, distance: 12))
+        XCTAssertFalse(PDFSelectionGesturePolicy.isShortTap(
+            duration: PDFSelectionGesturePolicy.ocrLongPressDuration, distance: 0
+        ))
         XCTAssertGreaterThanOrEqual(PDFSelectionGesturePolicy.ocrLongPressDuration, 0.25)
         XCTAssertLessThanOrEqual(PDFSelectionGesturePolicy.ocrLongPressDuration, 0.35)
         XCTAssertFalse(
@@ -5268,6 +5680,9 @@ final class ReaderServicesTests: XCTestCase {
                 otherGestureIsPagePan: false
             )
         )
+        XCTAssertFalse(PDFSelectionGesturePolicy.allowsSimultaneousRecognition(
+            otherGestureIsPagePan: false, otherGestureIsLongPress: true
+        ))
     }
 
     func testPDFOCRHighlightClipsContextFromTheSameRecognizedLine() throws {
@@ -5609,6 +6024,47 @@ final class ReaderServicesTests: XCTestCase {
         )
         XCTAssertFalse(selection.text.contains("Right column"))
         XCTAssertEqual(selection.boundingBoxes.count, 2)
+
+        let entries = ["：経済学", ":国際関係論", "と地域研究", "：社会学"].enumerated().map { index, text in
+            PDFOCRTextObservation(
+                text: text,
+                boundingBox: CGRect(x: 0.56, y: 0.82 - CGFloat(index) * 0.06, width: 0.34, height: 0.04)
+            )
+        }
+        let directory = Array(observations.prefix(2)) + entries
+        for y: CGFloat in [0.78, 0.72] {
+            let item = try XCTUnwrap(PDFOCRTextSelector.paragraph(
+                at: CGPoint(x: 0.65, y: y), observations: directory,
+                preferredLanguage: .japanese, paperMode: true
+            ))
+            XCTAssertEqual(item.lineIndices, [3, 4])
+            XCTAssertTrue(item.text.contains("国際関係論と地域研究"))
+        }
+
+        // One-character hanging indent, measured on a scanned directory.
+        let columns: [PDFOCRTextObservation] = [
+            .init(text: "左の名前", boundingBox: CGRect(x: 0.11, y: 0.5654, width: 0.29, height: 0.0174)),
+            .init(text: "：前の項目", boundingBox: CGRect(x: 0.5216, y: 0.5914, width: 0.2136, height: 0.0177)),
+            .init(text: "：地域社会の研究、教育と文化、", boundingBox: CGRect(x: 0.5216, y: 0.5654, width: 0.2772, height: 0.0174)),
+            .init(text: "社会科学の調査と資料の収集", boundingBox: CGRect(x: 0.5441, y: 0.5407, width: 0.3511, height: 0.0161)),
+            .init(text: "：次の項目", boundingBox: CGRect(x: 0.5277, y: 0.5159, width: 0.1314, height: 0.0146))
+        ]
+        for point in [CGPoint(x: 0.611, y: 0.573), CGPoint(x: 0.702, y: 0.553)] {
+            let sentence = try XCTUnwrap(PDFOCRTextSelector.sentence(
+                at: point, observations: columns, preferredLanguage: .japanese, paperMode: true
+            ))
+            XCTAssertEqual(sentence.lineIndices, [2, 3])
+            XCTAssertEqual(sentence.text, columns[2].text + columns[3].text)
+        }
+        let names = columns + [
+            PDFOCRTextObservation(text: "別の名前", boundingBox: CGRect(x: 0.11, y: 0.5914, width: 0.29, height: 0.0177)),
+            PDFOCRTextObservation(text: "下の名前", boundingBox: CGRect(x: 0.11, y: 0.5159, width: 0.29, height: 0.0146))
+        ]
+        let label = try XCTUnwrap(PDFOCRTextSelector.paragraph(
+            at: CGPoint(x: 0.16, y: 0.573), observations: names, preferredLanguage: .japanese, paperMode: true
+        ))
+        XCTAssertEqual(label.lineIndices, [0])
+        XCTAssertEqual(label.text, "左の名前")
     }
 
     func testPDFOCRSentenceStopsAtIndentedParagraphWhenPunctuationIsMissing() throws {

@@ -27,7 +27,7 @@ struct AppGuideView: View {
             GuideStepRow(number: 3, title: "选择翻译", detail: "在设置的“翻译与 AI”中选择“句子”或“段落”，再轻点正文即可一次翻译一个句子或段落；长按选词或选一段会直接出窗口，拖动手柄可调整范围，窗口跟着更新。")
             GuideStepRow(number: 4, title: "从翻译缓存出题", detail: "在「学习」里用翻译缓存做本机练习，或选翻译缓存、收藏让 AI 出题。收藏后自动排入复习。自评不改复习时间，在「今天复习」里评级才会调整。")
             GuideStepRow(number: 5, title: "管理学习隐私", detail: "缓存出题在本机完成。手动换题和译后自动用 AI 出题会发送原句与译文，可能计费。自动出题默认关闭，与自动整理分开设置。漫画整页翻译只发送识别出的文字，另选看图时才会请求图片授权。")
-            GuideStepRow(number: 6, title: "编辑页面", detail: "截图和照片都能在成册确认页点「编辑页面」。调整明暗，涂抹消除或恢复。要拼两页，先排在一起，再选「和下一页拼合」。可以交换左右、调整重叠和高度。点「应用」后仍能撤销。")
+            GuideStepRow(number: 6, title: "编辑页面", detail: "在书架切到「漫画」，点「＋」选「拍照扫描」，拍照或从相册选择书页。在「校对照片」里检查方向，必要时点「调整边框」拖动四角，再点「继续」。截图和照片都能在成册确认页点「编辑页面」，调整明暗、涂抹消除或恢复。要拼两页，先排在一起，再选「和下一页拼合」。可以交换左右、调整重叠和高度。点「应用」后仍能撤销。")
         } header: {
             Text("快速开始").settingsHeader()
         }
@@ -403,13 +403,13 @@ private extension View {
 /// one text, so they do not drift apart. Android's guide uses the same words.
 enum JerreaderFormatCopy {
     static let comicFormats = "AZW3、MOBI、CBZ，以及一页一张图的 EPUB 和扫描版 PDF"
-    static let comicGuide = "漫画：支持 \(comicFormats)（在书架上切到“漫画”，再点 ＋ 导入）。点对白、旁白或拟声词，就在本机识字并翻译；长按文字选一个词或一行，拖动两端调整范围；长按空白处可以拖出一个框。点译文浮窗右上角的“原文”可以展开识别出的原文，在里面加注音或修订；这里没认出字时可以手输。这不是字和让 AI 看图在左上角“更多”里。"
+    static let comicGuide = "漫画：支持 \(comicFormats)（在书架上切到“漫画”，再点 ＋ 导入）。点对白、旁白或拟声词，就在本机识字并翻译；长按文字选一个词或一行，拖动两端调整范围；长按空白处可以拖出一个框。点译卡上的“原文”可查看识别结果、加注音或修订。窗口较窄时，从“更多”里选“展开原文”。没有识别到文字时可手动输入。对识别出的文字块，点“更多”里的“其他操作”可选“这不是字”或“让 AI 看图”。"
 
     /// Quick start step 1 (2.5.0): imports go by the shelf's section.
-    static let importStep = "先在书架上方选“书籍”或“漫画”，再点右上角“＋”、选格式和文件；书籍支持 EPUB、PDF、DOCX、TXT，漫画支持 \(comicFormats)。导入完成后会直接打开。"
+    static let importStep = "先在书架上方选“书籍”或“漫画”，再点右上角“＋”、选格式和文件；书籍支持 EPUB、PDF、DOCX、TXT，漫画支持 \(comicFormats)。单选成功后会打开书籍。多选时逐本校验和去重，完成后在书架汇总成功、重复和失败的数量，不自动打开书籍。"
 
     /// 整页翻译 and 原图／译文 (2.5.0). Android's guide uses the same words.
-    static let comicPageTranslationGuide = "整页翻译：点漫画顶栏的“整页翻译”，这一页对白框和旁白框里识别出的文字会一起翻译，译文直接排在原文的位置。每次开启都先确认，写明大约多少字、几次请求；只发文字，不发图片。可以选“只翻这一页”，或“本次阅读一直开着”（翻到哪页翻哪页，再点一次按钮就关闭）；翻译中可以点进度条上的“停止”。翻过的页存在本机，回看不再消耗 token。底栏的“原图／译文”随时切换，长按选字时会自动切回原图。"
+    static let comicPageTranslationGuide = "整页翻译：点漫画顶栏的“整页翻译”，这一页对白框和旁白框里识别出的文字会一起翻译，译文直接排在原文的位置。本页全部命中本机缓存时可直接显示。需要联网时，每次开启前会提示预计字数和请求次数，确认后只发文字，不发图片。可以选“只翻这一页”，或“本次阅读一直开着”（翻到哪页翻哪页，再点一次按钮就关闭）；翻译中可以点进度条上的“停止”。翻过的页存在本机，回看不再消耗 token。底栏的“原图／译文”随时切换，长按选字时会自动切回原图。"
 
     /// VoiceOver hint of the shelf's "+" (2.5.0): it imports into the
     /// section on show.

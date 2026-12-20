@@ -76,8 +76,8 @@ enum PhotoScanFrameGeometry {
     }
 
     /// 拖边: the whole edge (corners `edge` and `edge + 1`) moves along its own
-    /// normal by the part of the finger's move in that direction. The shift is
-    /// scaled down so neither end leaves the photo.
+    /// normal by the part of the finger's move in that direction. Clamp the two axes
+    /// independently so a tilted edge spanning the image can still slide.
     static func movedEdge(start: [CGPoint], edge: Int, translation: CGSize, size: CGSize) -> [CGPoint] {
         guard start.count == 4, edge >= 0, edge < 4, size.width > 0, size.height > 0 else { return start }
         let first = edge
@@ -90,26 +90,16 @@ enum PhotoScanFrameGeometry {
         guard length > 0.5 else { return start }
         let normal = CGPoint(x: -dy / length, y: dx / length)
         let amount = translation.width * normal.x + translation.height * normal.y
-        let shift = CGPoint(x: normal.x * amount, y: normal.y * amount)
-
-        var scale: CGFloat = 1
-        for (point, bound) in [(a.x, size.width), (b.x, size.width)] where abs(shift.x) > 1e-6 {
-            let limit = shift.x > 0 ? (bound - point) / shift.x : (0 - point) / shift.x
-            scale = min(scale, max(limit, 0))
+        func limit(_ delta: CGFloat, _ a: CGFloat, _ b: CGFloat, _ extent: CGFloat) -> CGFloat {
+            min(max(0, extent - max(a, b)), max(-max(0, min(a, b)), delta))
         }
-        for (point, bound) in [(a.y, size.height), (b.y, size.height)] where abs(shift.y) > 1e-6 {
-            let limit = shift.y > 0 ? (bound - point) / shift.y : (0 - point) / shift.y
-            scale = min(scale, max(limit, 0))
-        }
+        let shiftX = limit(normal.x * amount, a.x, b.x, size.width) / size.width
+        let shiftY = limit(normal.y * amount, a.y, b.y, size.height) / size.height
         var quad = start
-        quad[first] = CGPoint(
-            x: (a.x + shift.x * scale) / size.width,
-            y: (a.y + shift.y * scale) / size.height
-        )
-        quad[second] = CGPoint(
-            x: (b.x + shift.x * scale) / size.width,
-            y: (b.y + shift.y * scale) / size.height
-        )
+        for i in [first, second] {
+            quad[i].x += shiftX
+            quad[i].y += shiftY
+        }
         return quad
     }
 

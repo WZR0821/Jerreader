@@ -2,6 +2,343 @@
   "note": "Comic text rules (2.2.0), run by iOS host-test manga-text and Android MangaTextParityTest. resolvedLanguage: a tagged book keeps its tag's language; an untagged one (null or empty) is English when the recognized text has no kana or kanji and at least 2 Latin letters making up 60% or more of its Latin, kana, kanji and Hangul letters, otherwise Japanese. Pages are drawn from the shapes in order on a grey canvas: rect fills a box, frame draws its outline, ellipse fills one, ellipseRing draws an outline `thickness` wide (pixel centres, (dx/rx)^2+(dy/ry)^2 <= 1 and > 1 for the radii less the thickness), dots puts 2x2 squares every `spacing` pixels. Coordinates are inclusive pixels, origin top-left. 2.5.0: a page's cells are the shapes (glyph, dots, colon, dot, bar, dash, wave) of its first enclosed block's character cells in reading order and cellsRotated the indices of those turned in the restacked line; shapeRepair runs repairedByShapes(text, shapes) and contextRepair repairedByContext(text, vertical, language). 2.5.0 review: shapeRepair takes an optional language (japanese when absent); repair runs repaired(text, shapes, vertical, language): the shape alignment, then context rules where no cell settled the character: a glyph cell spares it the mark rules (： | 1) but not the look-alike letter rules, any other cell spares it every rule; every character when the shapes are unknown or the alignment is given up; more than 200 cells are not aligned. plausiblePage runs isPlausiblePageText(text, languageTag) (null: unknown). 2.9.0 (new keys; a twin that does not know them skips them): shortPages are page cases like pages, with pageShortBalloon (MangaTextLocator.isShortBalloon of each page block: enclosed, white, not page free text, one line by textLines at most 1.6 glyphs across and 6.5 along) and pageGlyphSizes; glyphSize runs MangaTextLocator.glyphSize on solid blobs [minX, minY, maxX, maxY] (the size is the dimension a sixth down from the longest; a line, aspect over 4, longer than 1.5 times the glyphs' own size is left out, that size taken the same way over the blobs not a line and at least 0.3 of the longest of them; when there are none, that size is under 0.25 of the longest blob, there are more than 2 such lines, or one is longer than 5 times that size or does not run on from a blob of its line (centred within 0.5 of that size across and at most that size away along), every blob counts); shortUtterance runs isShortUtterance(text, languageTag) (one letter, or one or two digits and a Han character, then marks); plausiblePageShort runs isPlausiblePageText(text, languageTag, shortBalloon); scriptLanguage runs scriptLanguage(of:) (null for nil); mayBeChinese runs mayBeChinese (a Han character and fewer than one kana in three); clearlyChinese runs isClearlyChinese(text, shortBalloon) (language is unused: no kana, a simplified-only character, and at least 3 Han of which 2 or a third are simplified-only, or a short utterance in a short balloon); simplifiedOnly is simplifiedOnlyHanziText (GB 2312 Han not in JIS X 0208, radicals left out, in code-point order), compared character for character.",
   "pages": [
     {
+      "name": "horizontal captions sharing a baseline retain a clear gutter across three rows",
+      "width": 520,
+      "height": 520,
+      "background": 255,
+      "shapes": [
+        {
+          "kind": "frame",
+          "x": 110,
+          "y": 140,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 127,
+          "y": 140,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 144,
+          "y": 140,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 161,
+          "y": 140,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 193,
+          "y": 140,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 210,
+          "y": 140,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 227,
+          "y": 140,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 244,
+          "y": 140,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 110,
+          "y": 160,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 127,
+          "y": 160,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 144,
+          "y": 160,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 161,
+          "y": 160,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 193,
+          "y": 160,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 210,
+          "y": 160,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 227,
+          "y": 160,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 244,
+          "y": 160,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 110,
+          "y": 180,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 127,
+          "y": 180,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 144,
+          "y": 180,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 161,
+          "y": 180,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 193,
+          "y": 180,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 210,
+          "y": 180,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 227,
+          "y": 180,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 244,
+          "y": 180,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        }
+      ],
+      "taps": [],
+      "enclosedCount": 0,
+      "pageBlocks": [
+        "freeText",
+        "freeText"
+      ],
+      "pageBlockBounds": [
+        [
+          110,
+          140,
+          174,
+          193
+        ],
+        [
+          193,
+          140,
+          257,
+          193
+        ]
+      ]
+    },
+    {
+      "name": "a single line with a full-width space remains one caption",
+      "width": 520,
+      "height": 520,
+      "background": 255,
+      "shapes": [
+        {
+          "kind": "frame",
+          "x": 110,
+          "y": 140,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 127,
+          "y": 140,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 144,
+          "y": 140,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 161,
+          "y": 140,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 192,
+          "y": 140,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 209,
+          "y": 140,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 226,
+          "y": 140,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        },
+        {
+          "kind": "frame",
+          "x": 243,
+          "y": 140,
+          "w": 14,
+          "h": 14,
+          "thickness": 2,
+          "value": 0
+        }
+      ],
+      "taps": [],
+      "enclosedCount": 0,
+      "pageBlocks": [
+        "freeText"
+      ],
+      "pageBlockBounds": [
+        [
+          110,
+          140,
+          256,
+          153
+        ]
+      ]
+    },
+    {
       "name": "vertical balloon with furigana to the right of each column",
       "width": 400,
       "height": 400,

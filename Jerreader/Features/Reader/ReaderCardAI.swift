@@ -851,7 +851,7 @@ struct ReaderCardAIAnswerText: View {
     }
 
     private func answer(_ text: String) -> some View {
-        Text(text)
+        Text(readerAnswerDisplay(text))
             .font(.body)
             .lineSpacing(5)
             .textSelection(.enabled)
@@ -1267,4 +1267,39 @@ struct ReaderCardAIToastView: View {
                 AccessibilityNotification.Announcement(text).post()
             }
     }
+}
+
+// Render only the markup used by explanations. Keep unpaired delimiters and
+// ordinary multiplication signs, and never turn generated URLs into actions.
+func readerAnswerDisplay(_ source: String) -> AttributedString {
+    var result = AttributedString()
+    for (index, raw) in source.components(separatedBy: "\n").enumerated() {
+        if index > 0 { result += AttributedString("\n") }
+        var line = raw[...]
+        let hashes = line.prefix { $0 == "#" }.count
+        let heading = (1...6).contains(hashes) && line.dropFirst(hashes).first == " "
+        if heading { line = line.dropFirst(hashes + 1) }
+        else if line.hasPrefix("- ") || line.hasPrefix("* ") || line.hasPrefix("+ ") {
+            result += AttributedString("• ")
+            line = line.dropFirst(2)
+        }
+        func append(_ value: Substring, bold: Bool) {
+            var piece = AttributedString(String(value))
+            if bold || heading { piece.inlinePresentationIntent = .stronglyEmphasized }
+            result += piece
+        }
+        while let open = line.range(of: "**"),
+              let close = line[open.upperBound...].range(of: "**") {
+            append(line[..<open.lowerBound], bold: false)
+            let inner = line[open.upperBound..<close.lowerBound]
+            if inner.isEmpty || inner.first?.isWhitespace == true || inner.last?.isWhitespace == true {
+                append(line[open.lowerBound..<close.upperBound], bold: false)
+            } else {
+                append(inner, bold: true)
+            }
+            line = line[close.upperBound...]
+        }
+        append(line, bold: false)
+    }
+    return result
 }

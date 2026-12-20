@@ -642,7 +642,7 @@ enum ComicPageTileRenderer {
         {
             context.draw(fill, in: CGRect(x: 0, y: 0, width: width, height: height))
         }
-        let ink = erased.result.ink
+        let ink = erased.result.ink.forTranslation(on: erased.result.background)
         let color = CGColor(
             srgbRed: CGFloat(ink.red) / 255, green: CGFloat(ink.green) / 255, blue: CGFloat(ink.blue) / 255, alpha: 1
         )

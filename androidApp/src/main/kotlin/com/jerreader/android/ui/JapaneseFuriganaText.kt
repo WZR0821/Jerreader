@@ -56,10 +56,10 @@ fun JapaneseFuriganaText(text: String, store: OfflineDictionaryPackageStore, mod
         SpannableString(full).apply {
             var offset = 0
             for (segment in segments) {
-                segment.reading?.let { setSpan(FuriganaSpan(it), offset, offset + segment.text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
+                segment.reading?.takeIf { it.isNotBlank() && segment.text.isNotEmpty() }?.let { setSpan(FuriganaSpan(it), offset, offset + segment.text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
                 offset += segment.text.length
             }
-            if (full.isNotEmpty()) setSpan(FuriganaLineHeightSpan(lineGap), 0, full.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            if (segments.any { it.text.isNotEmpty() && !it.reading.isNullOrBlank() }) setSpan(FuriganaLineHeightSpan(lineGap), 0, full.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
     }
     val cjk = remember(annotated) { isMostlyCjkText(annotated.toString()) }

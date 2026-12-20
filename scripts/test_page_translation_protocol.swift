@@ -113,11 +113,7 @@ struct PageTranslationProtocolTests {
         let sendable = MangaPageTranslationProtocol.sendableBlocks(page.blocks)
         let numbers = item["requestNumbers"] as? [Int] ?? sendable.map(\.number)
         let asked = sendable.filter { numbers.contains($0.number) }
-        let context = MangaPageTranslationProtocol.context(
-            before: asked[0].number, in: sendable, previousPageTail: page.previousPageTail,
-            translations: numberedTexts(item["translations"])
-        )
-        return MangaPageTranslationProtocol.request(for: page, blocks: asked, context: context)
+        return MangaPageTranslationProtocol.request(for: page, blocks: asked)
     }
 
     // MARK: Parity
@@ -159,11 +155,8 @@ struct PageTranslationProtocolTests {
         )
         let numbers = split.map { $0.map(\.number) }
         expect(numbers == expected["batches"] as! [[Int]], "\(name): batches \(numbers)")
-        let tail = contextLines(item["previousPageTail"])
-        let translations = numberedTexts(item["translations"])
         let contexts = split.map {
-            MangaPageTranslationProtocol.context(before: $0[0].number, in: sendable, previousPageTail: tail,
-                                                 translations: translations)
+            MangaPageTranslationProtocol.context(before: $0[0].number, in: sendable)
         }
         let wanted = (expected["contexts"] as! [Any]).map(contextLines)
         expect(contexts == wanted, "\(name): contexts \(contexts)")
@@ -334,7 +327,7 @@ struct PageTranslationProtocolTests {
             expect(script.requests.count == 2, "runner format mismatch after two requests")
         }
         // A cut answer: only the blocks after the last finished tag are asked
-        // again, tagged from [1], with what came back as context.
+        // again, tagged from [1], with only preceding OCR text as context.
         do {
             let script = Script([
                 MangaPageBatchAnswer(text: "[1] 甲\n[2] 乙\n[3] 丙", cutShort: true),
@@ -346,7 +339,7 @@ struct PageTranslationProtocolTests {
                    "runner cut follow-up: \(String(describing: outcome))")
             let follow = script.requests.last
             expect(follow?.numbers == [3, 4], "runner follow-up numbers \(String(describing: follow?.numbers))")
-            expect(follow?.userContent.contains("あ → 甲\nい → 乙\n</context>") == true,
+            expect(follow?.userContent.contains("あ\nい\n</context>") == true,
                    "runner follow-up context: \(follow?.userContent ?? "")")
             expect(follow?.userContent.hasSuffix("[1] う\n[2] え") == true, "runner follow-up tags from 1")
             let handed = await partials.items
@@ -371,7 +364,7 @@ struct PageTranslationProtocolTests {
             expect(outcome?.translations == [1: "一", 2: "二", 3: "三", 4: "四"] && outcome?.missing == [5, 6]
                 && outcome?.requestCount == 4, "runner follow-up limit: \(String(describing: outcome))")
         }
-        // A long page goes in batches; the second gets the first's translations as context.
+        // A long page goes in batches; the second uses only source text from this page.
         do {
             let texts = (1 ... 32).map { "第\($0)句" }
             let first = (1 ... 30).map { "[\($0)] 句\($0)" }.joined(separator: "\n")
@@ -380,10 +373,10 @@ struct PageTranslationProtocolTests {
             let outcome = try? await run(page(texts, tail: [MangaPageContextLine(text: "前", translation: "前译")]),
                                          script, partials: Partials()).get()
             expect(outcome?.translations.count == 32 && outcome?.requestCount == 2, "runner batches: \(String(describing: outcome))")
-            expect(script.requests.first?.userContent.contains("<context>\n前 → 前译\n</context>") == true,
-                   "runner first batch has the previous page")
+            expect(script.requests.first?.userContent.hasPrefix("[1] 第1句") == true,
+                   "runner first batch excludes title and previous page")
             expect(script.requests.last?.numbers == [31, 32], "runner second batch numbers")
-            expect(script.requests.last?.userContent.contains("第28句 → 句28\n第29句 → 句29\n第30句 → 句30") == true,
+            expect(script.requests.last?.userContent.contains("第28句\n第29句\n第30句") == true,
                    "runner second batch context")
         }
         // A service that does not stream: every block is handed on with the answer.

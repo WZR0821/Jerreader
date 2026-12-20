@@ -19,7 +19,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -127,8 +126,7 @@ internal fun WindowDragZone(
  * second after the answer) and the 中日同形异义 mark; each is drawn only when it has something to say,
  * never as an empty row.
  *
- * [menuEntries] are the entries of 更多 (窗口不透明度…); with none, 更多 is not
- * drawn. [scrollProbe] tells the placement how much more the body holds than it
+ * [onShowMenu] opens 更多 in the reader's free space. A null action hides it. [scrollProbe] tells the placement how much more the body holds than it
  * shows, as the translation window's does.
  */
 @Composable
@@ -140,7 +138,7 @@ fun ReaderWordWindowCard(
     onSpeak: (() -> Unit)?,
     onAddToVocabulary: () -> Unit,
     onDetail: () -> Unit,
-    menuEntries: List<TranslationMenuEntry>,
+    onShowMenu: (() -> Unit)?,
     onDrag: ((Float, Float) -> Unit)?,
     onDraggingChange: ((Boolean) -> Unit)?,
     onDragEnd: ((Float, Float, Float, Float) -> Unit)?,
@@ -156,7 +154,7 @@ fun ReaderWordWindowCard(
     val phase = ReaderWordWindowPhase.of(state)
     Column(modifier = modifier.fillMaxWidth().testTag("word-window")) {
         ReaderWordWindowHeader(
-            menuEntries = menuEntries,
+            onShowMenu = onShowMenu,
             onDismiss = onDismiss,
             onDrag = onDrag,
             onDraggingChange = onDraggingChange,
@@ -214,7 +212,7 @@ fun ReaderWordWindowCard(
 /** The translation window's header without 原文: a band, the grabber over a drag zone, 更多 and 关闭. */
 @Composable
 private fun ReaderWordWindowHeader(
-    menuEntries: List<TranslationMenuEntry>,
+    onShowMenu: (() -> Unit)?,
     onDismiss: () -> Unit,
     onDrag: ((Float, Float) -> Unit)?,
     onDraggingChange: ((Boolean) -> Unit)?,
@@ -224,7 +222,6 @@ private fun ReaderWordWindowHeader(
     val metrics = TranslationCardHeaderMetrics
     val palette = jerreaderPalette
     val band = bandColor(CardBandTone.NORMAL, palette)
-    var menuExpanded by remember { mutableStateOf(false) }
     val density = LocalDensity.current
     val capped = remember(density) { Density(density.density, minOf(density.fontScale, metrics.TEXT_SCALE_CAP)) }
     CompositionLocalProvider(LocalDensity provides capped) {
@@ -261,21 +258,13 @@ private fun ReaderWordWindowHeader(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Spacer(Modifier.weight(1f))
-                if (menuEntries.isNotEmpty()) {
-                    Box {
-                        TranslationCardIconButton(
-                            icon = JerreaderIcon.MORE,
-                            label = "更多词卡操作",
-                            onClick = { menuExpanded = true },
-                            tag = "word-window-more"
-                        )
-                        DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                            TranslationCardMenu(
-                                groups = listOf(TranslationMenuGroup(menuEntries)),
-                                onDone = { menuExpanded = false }
-                            )
-                        }
-                    }
+                if (onShowMenu != null) {
+                    TranslationCardIconButton(
+                        icon = JerreaderIcon.MORE,
+                        label = "更多词卡操作",
+                        onClick = onShowMenu,
+                        tag = "word-window-more"
+                    )
                 }
                 TranslationCardIconButton(
                     icon = JerreaderIcon.CLOSE,
@@ -287,6 +276,17 @@ private fun ReaderWordWindowHeader(
             }
         }
     }
+}
+
+@Composable
+fun ReaderWordWindowMenu(onAdjustOpacity: () -> Unit, onDismiss: () -> Unit) {
+    val opacity = TranslationMenuEntry.Action(
+        title = "窗口不透明度…",
+        icon = JerreaderIcon.SLIDERS,
+        identifier = "word-window-menu-opacity",
+        run = onAdjustOpacity
+    )
+    TranslationCardMenu(listOf(TranslationMenuGroup(listOf(opacity))), onDone = onDismiss)
 }
 
 @Composable

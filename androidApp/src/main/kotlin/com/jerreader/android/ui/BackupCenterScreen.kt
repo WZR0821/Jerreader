@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -145,6 +147,7 @@ fun BackupCenterScreen(
         if (uri == null) { selectForRestore = false; return@rememberLauncherForActivityResult }
         scope.launch {
             error = null
+            message = null
             if (selectForRestore) {
                 selectForRestore = false
                 busy = true
@@ -243,7 +246,7 @@ fun BackupCenterScreen(
     }
 
     SettingsPage(title = "备份中心", onBack = onBack, bottomBar = bottomBar) {
-        SettingsGroup("备份位置", footer = "选择你自己的文件夹，备份直接保存在那里。重装或重签后点‘从备份文件夹恢复’，选择同一文件夹即可恢复并继续使用。") {
+        SettingsGroup("备份位置", footer = "选择你自己的文件夹，备份直接保存在那里。重装或重签后点「从备份文件夹恢复」，选择同一文件夹即可恢复并继续使用。") {
             SettingsValueRow("当前文件夹", folder?.displayName ?: "尚未选择外部文件夹", compact = false)
             locationError?.let {
                 BackupLabelRow(it, icon = JerreaderIcon.WARNING, iconSize = 16.dp, tint = aiWarning(), textColor = aiWarning())
@@ -371,9 +374,17 @@ fun BackupCenterScreen(
         }
         // 2.0 feedback: a jade done notice and a vermilion error banner. iOS shows
         // these results as alerts; Android keeps them at the foot of the page.
-        if (message != null || error != null) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            message?.let { AINoticeRow(it) }
-            error?.let { AIErrorBanner(it) }
+        if (message != null || error != null) {
+            // The picker can return to a row several screens above the result.
+            val feedback = remember { BringIntoViewRequester() }
+            Column(
+                modifier = Modifier.bringIntoViewRequester(feedback),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                message?.let { AINoticeRow(it) }
+                error?.let { AIErrorBanner(it) }
+            }
+            LaunchedEffect(message, error) { feedback.bringIntoView() }
         }
     }
 
@@ -408,7 +419,12 @@ fun BackupCenterScreen(
             onDismissRequest = { pendingRestore = null; restoringFolder = null },
             title = { Text("从这份备份恢复？") },
             text = {
-                Text("会把备份中的书籍与记录合并到本机，已有的内容保持不变。API Key 未包含在备份中，需要重新填写。")
+                val source = if (restoringFolder != null) {
+                    "将恢复所选文件夹中最新的一份备份，并尝试继续使用此文件夹。"
+                } else {
+                    "将恢复所选备份文件。"
+                }
+                Text(source + "书籍与记录会合并到本机。备份不包含 API Key。")
             },
             confirmButton = {
                 TextButton(onClick = {

@@ -5,17 +5,24 @@
 
 import Foundation
 
-/// 处理进度。`unitsTotal` = 每张照片两步（找边估长宽比、逐张处理）；界面的进度条用 `fraction`，
-/// “正在处理 3/31” 用 `processed`/`total`（已处理完的张数）。
+/// 每张照片两步。fraction 表示整批进度，校对页各阶段按本阶段已完成的张数显示。
 struct PhotoScanProgress: Equatable, Sendable {
-    enum Phase: String, Sendable { case analyzing, scanning, suggesting }
+    enum Phase: String, Sendable { case analyzing, scanning, checkingOrientation, suggesting }
     var phase: Phase = .analyzing
     var processed = 0
     var total = 0
     var unitsDone = 0
     var unitsTotal = 0
     var fraction: Double { unitsTotal > 0 ? min(1, Double(unitsDone) / Double(unitsTotal)) : 0 }
-    var text: String { "正在处理 \(processed)/\(total)" }
+    var text: String {
+        switch phase {
+        case .checkingOrientation: "正在复核照片方向…"
+        case .suggesting: "正在核对边框建议…"
+        case .analyzing: "正在查找页面边框 \(min(unitsDone, total))/\(total)"
+        case .scanning where processed == 0 && total > 0: "正在处理第 1 张，共 \(total) 张"
+        case .scanning: "已处理 \(processed)/\(total)"
+        }
+    }
 }
 
 /// 排序用的键：拍摄时间（EXIF DateTimeOriginal，没有为 nil）和选取顺序。

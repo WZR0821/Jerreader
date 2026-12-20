@@ -7,6 +7,7 @@ import com.jerreader.android.translation.chatgptplan.ChatGPTPlanAccount
 import com.jerreader.android.translation.chatgptplan.ChatGPTPlanModel
 import com.jerreader.shared.domain.LanguageCode
 import com.jerreader.shared.translation.ContextExplanationRequest
+import com.jerreader.shared.translation.ReaderEdgeMode
 import com.jerreader.shared.translation.TranslationFailure
 import com.jerreader.shared.translation.TranslationFallbackMode
 import com.jerreader.shared.translation.TranslationPreferences
@@ -50,6 +51,22 @@ class AIProviderSettingsStoreTest {
 
     private fun store(keys: ProviderKeyStore = ProviderKeyStore(), name: String = preferencesName()) =
         AndroidTranslationSettingsStore(context, keys, name)
+
+    @Test fun oldTapTurnSettingYieldsToAnExplicitEdgeChoiceOnReopen() {
+        val name = preferencesName()
+        val prefs = context.getSharedPreferences(name, Context.MODE_PRIVATE)
+        fun reopen() = store(name = name).preferences.value.readerEdgeMode
+        assertEquals(ReaderEdgeMode.BLANK, reopen())
+        for (disabled in listOf(true, false)) {
+            assertTrue(prefs.edit().putBoolean("quick.disablesTapPageTurns", disabled).commit())
+            assertEquals(if (disabled) ReaderEdgeMode.OFF else ReaderEdgeMode.FULL, reopen())
+        }
+        for (mode in ReaderEdgeMode.entries) {
+            store(name = name).updateEdgeMode(mode)
+            assertEquals(mode, reopen())
+            assertEquals(mode != ReaderEdgeMode.FULL, prefs.getBoolean("quick.disablesTapPageTurns", false))
+        }
+    }
 
     @Test fun freshInstallKeepsTheCacheIdentityItHadBefore() {
         val settings = store()

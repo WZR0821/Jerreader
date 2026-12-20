@@ -775,6 +775,56 @@ final class JerreaderLearningUITests: XCTestCase {
         app.terminate()
     }
 
+    /// Only the final controls shared with reading and the app's bottom inset.
+    /// Never start a paid task from this suite.
+    func testQuizSetupBottomControls() {
+        launch()
+        let make = element("today-quiz-make")
+        XCTAssertTrue(make.waitForExistence(timeout: 10))
+        make.tap()
+        let last = app.buttons["30 题"].firstMatch
+        revealQuizControl(last)
+        last.tap()
+        XCTAssertTrue(last.isSelected)
+        capture("quiz-count-last")
+        let first = app.buttons["10 题"].firstMatch
+        first.tap()
+        XCTAssertTrue(first.isSelected)
+        app.terminate()
+
+        launch(large: true)
+        XCTAssertTrue(make.waitForExistence(timeout: 10))
+        make.tap()
+        let action = element("quiz-make")
+        revealQuizControl(action)
+        guard action.label == "配置 AI" else {
+            XCTFail("Expected an unconfigured, offline fixture")
+            return
+        }
+        capture("quiz-setup-bottom-large")
+        action.tap()
+        let title = app.navigationBars["AI 大模型"]
+        XCTAssertTrue(title.waitForExistence(timeout: 8))
+        capture("quiz-setup-opened-models")
+        let handle = title.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.86))
+        handle.press(forDuration: 0.05, thenDragTo: bottom)
+        XCTAssertTrue(title.waitForNonExistence(timeout: 6))
+        revealQuizControl(action)
+        capture("quiz-setup-returned")
+        app.terminate()
+    }
+
+    private func revealQuizControl(_ control: XCUIElement) {
+        let frame = app.windows.firstMatch.frame
+        for _ in 0..<5 {
+            if control.exists, control.isHittable, control.frame.maxY <= frame.maxY - 34 { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(control.isHittable)
+        XCTAssertLessThanOrEqual(control.frame.maxY, frame.maxY - 34)
+    }
+
     func testQuizScopePreviewAndResetStayLocal() {
         executionTimeAllowance = 240
         launch()
@@ -1436,7 +1486,9 @@ final class JerreaderSelectionUITests: XCTestCase {
         comicsAttachment.lifetime = .keepAlways
         add(comicsAttachment)
 
-        app.buttons["导入电子书"].tap()
+        let comicImport = app.buttons["导入漫画文件"]
+        XCTAssertTrue(comicImport.waitForExistence(timeout: 5))
+        comicImport.tap()
         XCTAssertTrue(app.navigationBars["导入漫画"].waitForExistence(timeout: 5))
         for format in ["EPUB", "PDF", "AZW3", "MOBI", "CBZ"] {
             XCTAssertTrue(app.buttons["只选 \(format) 文件"].exists, "Missing 只选 \(format) 文件")
@@ -1585,6 +1637,15 @@ final class JerreaderSelectionUITests: XCTestCase {
             scrollToElement(element, in: app)
             XCTAssertTrue(element.waitForExistence(timeout: 5))
         }
+        for label in ["选择备份文件夹", "从备份文件夹恢复", "选择单个备份文件"] {
+            let button = app.buttons[label].firstMatch
+            scrollToElement(button, in: app)
+            XCTAssertTrue(button.isHittable, label)
+            let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            shot.name = "iphone-backup-\(label)"
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
         let managedHeader = app.staticTexts.matching(NSPredicate(format: "label IN %@",
             ["当前文件夹中的备份", "本机旧备份（可导出）"])).firstMatch
         scrollToElement(managedHeader, in: app)
@@ -1690,7 +1751,7 @@ final class JerreaderSelectionUITests: XCTestCase {
     {
         guard ProcessInfo.processInfo.environment["JERREADER_RUN_REAL_RUBY_UI_TESTS"] == "1"
         else {
-            throw XCTSkip("Inject UITestRubyBook.epub and enable the real-ruby UI test")
+            throw XCTSkip("Place tmp/JerreaderUITestBook.epub and enable the real-ruby UI test")
         }
         // Three layouts of the real book and two page swipes.
         executionTimeAllowance = 360
@@ -1755,7 +1816,7 @@ final class JerreaderSelectionUITests: XCTestCase {
     func testRealBookExposesReaderCustomizationControls() throws {
         guard ProcessInfo.processInfo.environment["JERREADER_RUN_REAL_RUBY_UI_TESTS"] == "1"
         else {
-            throw XCTSkip("Inject UITestRubyBook.epub and enable the real-ruby UI test")
+            throw XCTSkip("Place tmp/JerreaderUITestBook.epub and enable the real-ruby UI test")
         }
         executionTimeAllowance = 360
 
@@ -1843,7 +1904,7 @@ final class JerreaderSelectionUITests: XCTestCase {
     func testRealBookExposesBookManagementControls() throws {
         guard ProcessInfo.processInfo.environment["JERREADER_RUN_REAL_RUBY_UI_TESTS"] == "1"
         else {
-            throw XCTSkip("Inject UITestRubyBook.epub and enable the real-ruby UI test")
+            throw XCTSkip("Place tmp/JerreaderUITestBook.epub and enable the real-ruby UI test")
         }
         executionTimeAllowance = 180
 
@@ -1930,7 +1991,7 @@ final class JerreaderSelectionUITests: XCTestCase {
     func testRealBookTranslationDoesNotExposeTemporarySpeechControls() throws {
         guard ProcessInfo.processInfo.environment["JERREADER_RUN_REAL_RUBY_UI_TESTS"] == "1"
         else {
-            throw XCTSkip("Inject UITestRubyBook.epub and enable the real-ruby UI test")
+            throw XCTSkip("Place tmp/JerreaderUITestBook.epub and enable the real-ruby UI test")
         }
 
         let app = XCUIApplication()
@@ -1991,7 +2052,7 @@ final class JerreaderSelectionUITests: XCTestCase {
 
     private func verifyActualTapTranslationAvoidsOriginal(orientation: String) throws {
         guard ProcessInfo.processInfo.environment["JERREADER_RUN_REAL_RUBY_UI_TESTS"] == "1" else {
-            throw XCTSkip("Inject the synthetic EPUB for actual Readium tap geometry")
+            throw XCTSkip("Provide a Japanese EPUB in tmp/JerreaderUITestBook.epub")
         }
         executionTimeAllowance = 180
         do {
@@ -2019,12 +2080,28 @@ final class JerreaderSelectionUITests: XCTestCase {
             XCTAssertFalse(card.frame.intersects(original.frame), "Actual \(orientation) result covers the selected original")
             XCTAssertFalse(card.frame.intersects(tappedTextFrame), "The real DOM glyph must remain visible")
             let plain = XCTAttachment(screenshot: app.screenshot()); plain.name = "translation-actual-\(orientation)-plain"; plain.lifetime = .keepAlways; add(plain)
-            tapVisibleControlByCoordinate(app.buttons["更多翻译操作"], in: app)
-            let toggle = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@ OR label == %@", "reader-furigana-toggle", "日语注音")).firstMatch
-            XCTAssertTrue(toggle.waitForExistence(timeout: 5)); toggle.tap()
-            let furigana = app.descendants(matching: .any).matching(NSPredicate(
-                format: "identifier == %@ OR label == %@", "japanese-source-furigana", "原文注音")).firstMatch
+            // This is Japanese source text, not a Japanese translation.
+            // The source action is in the header or in More on a narrow card.
+            let source = app.buttons["translation-card-source-toggle"]
+            if source.exists {
+                tapVisibleControlByCoordinate(source, in: app)
+            } else {
+                tapVisibleControlByCoordinate(app.buttons["更多翻译操作"], in: app)
+                let expand = app.buttons["展开原文"]
+                XCTAssertTrue(expand.waitForExistence(timeout: 5))
+                expand.tap()
+            }
+            let toggle = app.buttons["translation-card-source-furigana-toggle"]
+            XCTAssertTrue(toggle.waitForExistence(timeout: 8))
+            let expanded = XCTAttachment(screenshot: app.screenshot())
+            expanded.name = "translation-actual-\(orientation)-expanded"
+            expanded.lifetime = .keepAlways
+            add(expanded)
+            tapVisibleControlByCoordinate(toggle, in: app)
+            let furigana = app.descendants(matching: .any)
+                .matching(identifier: "translation-card-source-furigana").firstMatch
             XCTAssertTrue(furigana.waitForExistence(timeout: 8))
+            XCTAssertTrue(toggle.isSelected)
             Thread.sleep(forTimeInterval: 0.6)
             XCTAssertFalse(card.frame.intersects(original.frame), "Furigana height must be remeasured and avoided")
             XCTAssertFalse(card.frame.intersects(tappedTextFrame), "Furigana must not cover the real DOM glyph")
@@ -2038,7 +2115,7 @@ final class JerreaderSelectionUITests: XCTestCase {
     private func verifyTranslationFloatingWindow(mode: String, showsControlsAndFurigana: Bool = false) throws {
         guard ProcessInfo.processInfo.environment["JERREADER_RUN_REAL_RUBY_UI_TESTS"] == "1"
         else {
-            throw XCTSkip("Inject UITestRubyBook.epub and enable the real-ruby UI test")
+            throw XCTSkip("Place tmp/JerreaderUITestBook.epub and enable the real-ruby UI test")
         }
 
         let app = XCUIApplication()
@@ -2254,7 +2331,7 @@ final class JerreaderSelectionUITests: XCTestCase {
     ) throws {
         guard ProcessInfo.processInfo.environment["JERREADER_RUN_REAL_RUBY_UI_TESTS"] == "1"
         else {
-            throw XCTSkip("Inject UITestRubyBook.epub and enable the real-ruby UI test")
+            throw XCTSkip("Place tmp/JerreaderUITestBook.epub and enable the real-ruby UI test")
         }
         let app = XCUIApplication()
         app.launchArguments = [
@@ -2506,8 +2583,14 @@ final class JerreaderOneScreenUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["DeepSeek"].waitForExistence(timeout: 5))
         let flash = element("model-deepseek-flash")
         XCTAssertTrue(flash.waitForExistence(timeout: 5))
-        XCTAssertTrue(element("model-deepseek-v4-pro").exists)
+        // The provider's List creates offscreen model rows lazily.
+        let pro = element("model-deepseek-v4-pro")
+        for _ in 0..<3 where !(pro.exists && pro.isHittable) { app.swipeUp() }
+        XCTAssertTrue(pro.waitForExistence(timeout: 5))
+        XCTAssertTrue(pro.isHittable)
         attach("ai-provider-deepseek")
+        for _ in 0..<3 where !(flash.exists && flash.isHittable) { app.swipeDown() }
+        XCTAssertTrue(flash.isHittable)
         flash.tap()
         XCTAssertTrue(app.navigationBars["模型"].waitForExistence(timeout: 5))
         XCTAssertTrue(element("apiStylePicker").exists)
@@ -3012,20 +3095,59 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
         translateASentence()
         attach("card-menu-translation")
 
-        assertCardShowsOnlyTheTranslation("translation")
+        assertTranslationHeader("translation")
         assertCaptionFitsTheHeader("translation", mentions: ["Mock"])
         checkCardGeometry("translation")
 
+        func checkNoPractice(_ step: String) {
+            let labels = app.buttons.allElementsBoundByIndex.filter(\.isHittable).map(\.label)
+            XCTAssertFalse(labels.contains { $0.contains("练习") || $0.contains("出题") },
+                           "\(step) exposed a practice action: \(labels)")
+            let proof = XCTAttachment(string: labels.joined(separator: "\n"))
+            proof.name = "card-actions-\(step)"
+            proof.lifetime = .keepAlways
+            add(proof)
+        }
+        let sourceToggle = cardElement("translation-card-source-toggle")
+        XCTAssertTrue(sourceToggle.waitForExistence(timeout: 5))
+        sourceToggle.tap()
+        let sourceSection = cardElement("translation-card-source-section")
+        XCTAssertTrue(sourceSection.waitForExistence(timeout: 5))
+        attach("card-menu-source-expanded")
+        checkNoPractice("expanded")
         openCardMenu("the card has 更多")
-        XCTAssertTrue(app.buttons["重新翻译"].waitForExistence(timeout: 3), "the card's 更多 opens")
-        assertMenuHeadsWithTheCaption("translation", mentions: ["Mock"])
+        let secondary = app.buttons["其他操作"].firstMatch
+        XCTAssertTrue(secondary.waitForExistence(timeout: 5))
         attach("card-menu-open")
-        for removed in Self.entriesTakenOutOfTheCardMenu {
+        for removed in Self.entriesTakenOutOfTheCardMenu + ["重新翻译", "翻译设置"] {
             XCTAssertFalse(app.buttons[removed].exists, "更多 still offers \(removed)")
         }
-        for kept in ["复制译文", "重新翻译"] {
+        for kept in ["复制译文", "AI 解读", "窗口不透明度…"] {
             XCTAssertTrue(app.buttons[kept].exists, "更多 no longer offers \(kept)")
         }
+        checkNoPractice("main")
+        secondary.tap()
+        let retry = app.buttons["重新翻译"].firstMatch
+        XCTAssertTrue(retry.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["翻译设置"].exists, "Service recovery is only offered on failure")
+        attach("card-menu-other")
+        // Tapping a sentence does not create a long-press selection.
+        XCTAssertFalse(app.buttons["拷贝原文"].exists)
+        XCTAssertFalse(app.buttons["快速划线"].exists)
+        assertSecondaryMenuSource("translation", mentions: ["Mock"])
+        checkNoPractice("other")
+        // Dismiss the native submenu with a tap away from its panel.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.12)).tap()
+        waitUntilGone(retry, timeout: 5, "其他操作 closes")
+        if secondary.exists && secondary.isHittable {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.12)).tap()
+        }
+        waitUntilGone(secondary, timeout: 5, "更多 closes")
+        XCTAssertTrue(sourceSection.exists)
+        sourceToggle.tap()
+        waitUntilGone(sourceSection, timeout: 5, "原文 closes")
+        attach("card-menu-source-collapsed")
+        openCardMenu("reopen 更多 for AI 解读")
         let aiReading = app.buttons["AI 解读"].firstMatch
         XCTAssertTrue(aiReading.waitForExistence(timeout: 3), "the card's 更多 offers AI 解读")
         XCTAssertTrue(aiReading.wait(for: \.isHittable, toEqual: true, timeout: 5),
@@ -3272,11 +3394,31 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
         let dialog = app.alerts["原文修订"]
         XCTAssertTrue(dialog.waitForExistence(timeout: 5), "\(step): 修订 on the side card types in the dialog")
         XCTAssertFalse(cardElement("translation-card-source-editor").exists, "\(step): 修订 typed in the narrow card")
+        let field = dialog.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        let before = field.value as? String
+        XCTAssertFalse(before?.isEmpty ?? true)
         attach("card-source-dialog-\(step)")
+        field.tap()
+        field.typeText("ABC")
         dialog.buttons["取消"].tap()
         let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: dialog)
         XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 5), .completed, "\(step): 取消 closes the dialog")
         XCTAssertTrue(section.exists, "\(step): 取消 leaves 原文 open")
+        revise.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, before, "Cancel discarded the typed draft")
+        field.tap()
+        field.typeText("XYZ")
+        attach("card-source-edit-\(step)")
+        dialog.buttons["重新翻译"].tap()
+        let revised = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@",
+                                  "translation-card-source-text", "XYZ")).firstMatch
+        XCTAssertTrue(revised.waitForExistence(timeout: 15))
+        XCTAssertTrue(mockTranslation.waitForExistence(timeout: 15))
+        XCTAssertFalse(dialog.exists)
+        attach("card-source-committed-\(step)")
         chooseFromCardMenu("收起原文", "\(step): 更多 offers 收起原文 while it is open")
         let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: section)
         XCTAssertEqual(XCTWaiter.wait(for: [closed], timeout: 5), .completed, "\(step): 收起原文 puts the passage away")
@@ -3336,12 +3478,9 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
         }
     }
 
-    /// 2.8.0: 更多 opens with what the card is about, above its actions.
-    private func assertMenuHeadsWithTheCaption(_ step: String, mentions: [String] = []) {
-        let direction = app.descendants(matching: .any).matching(NSPredicate(
-            format: "label CONTAINS %@ OR label CONTAINS %@", "译为", "→"
-        )).firstMatch
-        XCTAssertTrue(direction.waitForExistence(timeout: 3), "\(step): 更多 does not name the direction")
+    /// The direction is spoken by the header. The secondary menu keeps
+    /// the provider without duplicating the direction in the visible menu.
+    private func assertSecondaryMenuSource(_ step: String, mentions: [String]) {
         for part in mentions {
             let mention = app.descendants(matching: .any)
                 .matching(NSPredicate(format: "label CONTAINS %@", "来源：\(part)")).firstMatch
@@ -3407,15 +3546,17 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
         }
     }
 
-    /// 2.2.3: the card shows the translation under a header with 更多 and
-    /// 关闭 (and, since 2.5.0, the caption between them), and nothing else:
-    /// no AI chips, no favourite or read-aloud buttons, no source badge.
-    private func assertCardShowsOnlyTheTranslation(_ step: String) {
+    /// On a wide card the favorite action belongs beside More and Close.
+    private func assertTranslationHeader(_ step: String) {
+        let favorite = app.buttons["translation-favorite"]
+        XCTAssertTrue(favorite.waitForExistence(timeout: 5))
+        XCTAssertTrue(["收藏译文", "取消收藏译文"].contains(favorite.label))
+        XCTAssertFalse(favorite.frame.intersects(app.buttons["更多翻译操作"].frame))
         XCTAssertTrue(app.buttons["更多翻译操作"].waitForExistence(timeout: 5), "\(step): the card has 更多")
         XCTAssertTrue(app.buttons["关闭翻译"].exists, "\(step): the card has 关闭")
         let chips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "card-ai-chip-"))
         XCTAssertEqual(chips.count, 0, "\(step): the card still shows AI chips")
-        for label in ["收藏译文", "取消收藏译文", "朗读当前句段", "加入生词本"] {
+        for label in ["朗读当前句段", "加入生词本"] {
             XCTAssertFalse(app.buttons[label].exists, "\(step): the card still shows \(label) outside 更多")
         }
         XCTAssertFalse(
@@ -3642,61 +3783,40 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
         closeSettingsSheet(sheet)
     }
 
-    /// The brightness (0…1) of the canvas a few points in from the left edge,
-    /// where every page of the app shows only its background.
-    private func canvasBrightness() -> CGFloat {
-        Thread.sleep(forTimeInterval: 1.2)
-        let shot = app.screenshot().image
-        guard let image = shot.cgImage, shot.size.width > 0 else { return -1 }
-        let scale = CGFloat(image.width) / shot.size.width
-        var total: CGFloat = 0
-        let rows: [CGFloat] = [0.40, 0.55, 0.70]
-        for row in rows {
-            guard let sample = image.cropping(to: CGRect(
-                x: (5 * scale).rounded(.down),
-                y: (CGFloat(image.height) * row).rounded(.down),
-                width: 1,
-                height: 1
-            )) else { return -1 }
-            var pixel = [UInt8](repeating: 0, count: 4)
-            let drawn = pixel.withUnsafeMutableBytes { bytes -> Bool in
-                guard let context = CGContext(
-                    data: bytes.baseAddress, width: 1, height: 1,
-                    bitsPerComponent: 8, bytesPerRow: 4,
-                    space: CGColorSpaceCreateDeviceRGB(),
-                    bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue
-                        | CGImageAlphaInfo.premultipliedLast.rawValue
-                ) else { return false }
-                context.draw(sample, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-                return true
-            }
-            guard drawn else { return -1 }
-            total += CGFloat(Int(pixel[0]) + Int(pixel[1]) + Int(pixel[2])) / (3 * 255)
-        }
-        return total / CGFloat(rows.count)
-    }
-
     /// 外观模式 (2.0.1): 跟随系统 has to follow the system while the app is
     /// open, and 浅色 / 深色 have to hold against it. Only the setting's own
     /// parameters were checked before; this flips the simulator's appearance.
     func testAppearanceModeFollowsOrHoldsAgainstTheSystem() {
         let device = XCUIDevice.shared
-        device.appearance = .light
-        addTeardownBlock { device.appearance = .light }
+        let original = device.appearance
+        addTeardownBlock { device.appearance = original }
+        func setSystem(dark: Bool) {
+            let value = dark ? type(of: original).dark : type(of: original).light
+            device.appearance = value
+            let until = Date().addingTimeInterval(6)
+            while device.appearance != value, Date() < until {
+                Thread.sleep(forTimeInterval: 0.25)
+            }
+            XCTAssertEqual(device.appearance, value)
+            print("SYSTEM-APPEARANCE requested=\(value.rawValue) actual=\(device.appearance.rawValue)")
+        }
         app = XCUIApplication()
         app.launchArguments = [
             "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
             "-ApplePersistenceIgnoreState", "YES",
         ]
-        app.launch()
-        let settingsTab = app.tabBars.buttons["设置"]
-        XCTAssertTrue(settingsTab.waitForExistence(timeout: 30))
-        settingsTab.tap()
-        XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 5))
-        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "界面主题")).firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 5))
-        row.tap()
-        XCTAssertTrue(app.navigationBars["界面主题"].waitForExistence(timeout: 5))
+        func openTheme() {
+            app.launch()
+            let settingsTab = app.tabBars.buttons["设置"]
+            XCTAssertTrue(settingsTab.waitForExistence(timeout: 30))
+            settingsTab.tap()
+            XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 5))
+            let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "界面主题")).firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 5))
+            row.tap()
+            XCTAssertTrue(app.navigationBars["界面主题"].waitForExistence(timeout: 5))
+        }
+        openTheme()
 
         let followSystem = app.buttons["appearanceMode-system"]
         let light = app.buttons["appearanceMode-light"]
@@ -3707,14 +3827,17 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
             waitForExpectations(timeout: 5)
         }
 
+        // Drive both transitions with the scene in the foreground, just as
+        // when the user changes appearance while the app is running.
+        setSystem(dark: false)
         choose(followSystem)
-        let systemLight = canvasBrightness()
+        let systemLight = app.readerCanvasBrightness()
         attach("appearance-follow-system-light")
         XCTAssertGreaterThan(systemLight, 0.7, "跟随系统 under a light system is light")
 
-        device.appearance = .dark
+        setSystem(dark: true)
         Thread.sleep(forTimeInterval: 1.5)
-        let systemDark = canvasBrightness()
+        let systemDark = app.readerCanvasBrightness()
         attach("appearance-follow-system-dark")
         // A control for the step above: the home screen shows whether the
         // simulator itself went dark, whatever this app does. Then the app
@@ -3727,32 +3850,56 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
         add(home)
         app.activate()
         XCTAssertTrue(app.navigationBars["界面主题"].waitForExistence(timeout: 8))
-        let systemDarkAfterReturn = canvasBrightness()
+        let systemDarkAfterReturn = app.readerCanvasBrightness()
         attach("appearance-follow-system-dark-after-return")
+        // Capture both explicit modes and a cold start even if live
+        // propagation failed. All the brightness checks remain mandatory.
+        app.terminate()
+        openTheme()
+        XCTAssertTrue(followSystem.isSelected)
+        let coldDark = app.readerCanvasBrightness()
+        attach("appearance-system-cold-dark")
+
+        choose(light)
+        let liveHeldLight = app.readerCanvasBrightness()
+        attach("appearance-light-after-system-dark")
+        app.terminate()
+        openTheme()
+        XCTAssertTrue(light.isSelected)
+        let heldLight = app.readerCanvasBrightness()
+        attach("appearance-light-under-dark-system")
+
+        choose(followSystem)
+        let backToSystem = app.readerCanvasBrightness()
+        attach("appearance-returned-to-system")
+
+        choose(dark)
+        setSystem(dark: false)
+        let liveHeldDark = app.readerCanvasBrightness()
+        attach("appearance-dark-after-system-light")
+        app.terminate()
+        openTheme()
+        XCTAssertTrue(dark.isSelected)
+        let heldDark = app.readerCanvasBrightness()
+        attach("appearance-dark-under-light-system")
+
+        choose(followSystem)
+        let finalLight = app.readerCanvasBrightness()
+        attach("appearance-final-system-light")
+        app.terminate()
+        print("APPEARANCE-BRIGHTNESS live=\(systemDark) return=\(systemDarkAfterReturn) cold=\(coldDark) heldLight=\(heldLight) system=\(backToSystem) heldDark=\(liveHeldDark) coldHeldDark=\(heldDark) end=\(finalLight)")
+        XCTAssertGreaterThan(finalLight, 0.7)
+        XCTAssertGreaterThan(liveHeldLight, 0.7)
+        XCTAssertLessThan(liveHeldDark, 0.3)
+        XCTAssertLessThan(coldDark, 0.3)
         XCTAssertLessThan(
             systemDarkAfterReturn, 0.3,
             "跟随系统 is dark once the app comes back (live: \(systemDark))"
         )
         XCTAssertLessThan(systemDark, 0.3, "跟随系统 must turn dark with the system, without a relaunch")
-
-        choose(light)
-        let heldLight = canvasBrightness()
-        attach("appearance-light-under-dark-system")
         XCTAssertGreaterThan(heldLight, 0.7, "浅色 holds light while the system is dark")
-
-        choose(followSystem)
-        let backToSystem = canvasBrightness()
         XCTAssertLessThan(backToSystem, 0.3, "going back to 跟随系统 takes effect at once")
-
-        choose(dark)
-        device.appearance = .light
-        let heldDark = canvasBrightness()
-        attach("appearance-dark-under-light-system")
         XCTAssertLessThan(heldDark, 0.3, "深色 holds dark while the system is light")
-
-        choose(followSystem)
-        XCTAssertGreaterThan(canvasBrightness(), 0.7)
-        app.terminate()
     }
 
     /// 2.0 opens a book from the shelf with the iOS 18 zoom transition, which
@@ -5059,11 +5206,20 @@ final class JerreaderComicPageTranslationUITests: XCTestCase {
             app.descendants(matching: .any).matching(identifier: "comic-page-translate-progress").firstMatch,
             timeout: 20, "the progress pill goes once the page is done"
         )
+        let translatedHeight = toggle.frame.height
+        let translatedCenter = toggle.frame.midX
+        XCTAssertGreaterThanOrEqual(translatedHeight, 44)
+        XCTAssertFalse(app.buttons["comic-select-box"].exists)
         attach("comic-page-translated")
 
         toggle.tap()
         waitForValue(toggle, "正在显示原图")
         waitForValue(page, "正在显示原图")
+        let selectBox = app.buttons["comic-select-box"]
+        XCTAssertTrue(selectBox.waitForExistence(timeout: 5))
+        XCTAssertEqual(toggle.frame.height, translatedHeight, accuracy: 1, "原图／译文 should stay on one line")
+        XCTAssertLessThanOrEqual(toggle.frame.maxX, selectBox.frame.minX + 1)
+        XCTAssertEqual(toggle.frame.midX, translatedCenter, accuracy: 1, "原译切换不应移动点击位置")
         attach("comic-page-original")
         toggle.tap()
         waitForValue(toggle, "正在显示译文")
@@ -5221,5 +5377,43 @@ final class JerreaderComicPageTranslationUITests: XCTestCase {
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
+    }
+}
+
+
+@MainActor
+extension XCUIApplication {
+    /// The brightness (0…1) of the canvas a few points in from the left edge,
+    /// where every page of the app shows only its background.
+    func readerCanvasBrightness() -> CGFloat {
+        Thread.sleep(forTimeInterval: 1.2)
+        let shot = screenshot().image
+        guard let image = shot.cgImage, shot.size.width > 0 else { return -1 }
+        let scale = CGFloat(image.width) / shot.size.width
+        var total: CGFloat = 0
+        let rows: [CGFloat] = [0.40, 0.55, 0.70]
+        for row in rows {
+            guard let sample = image.cropping(to: CGRect(
+                x: (5 * scale).rounded(.down),
+                y: (CGFloat(image.height) * row).rounded(.down),
+                width: 1,
+                height: 1
+            )) else { return -1 }
+            var pixel = [UInt8](repeating: 0, count: 4)
+            let drawn = pixel.withUnsafeMutableBytes { bytes -> Bool in
+                guard let context = CGContext(
+                    data: bytes.baseAddress, width: 1, height: 1,
+                    bitsPerComponent: 8, bytesPerRow: 4,
+                    space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue
+                        | CGImageAlphaInfo.premultipliedLast.rawValue
+                ) else { return false }
+                context.draw(sample, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+                return true
+            }
+            guard drawn else { return -1 }
+            total += CGFloat(Int(pixel[0]) + Int(pixel[1]) + Int(pixel[2])) / (3 * 255)
+        }
+        return total / CGFloat(rows.count)
     }
 }

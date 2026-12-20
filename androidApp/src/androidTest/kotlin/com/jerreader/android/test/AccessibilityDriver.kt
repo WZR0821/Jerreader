@@ -69,7 +69,7 @@ class AccessibilityDriver(private val instrumentation: Instrumentation, private 
     suspend fun click(what: String, matches: (AccessibilityNodeInfo) -> Boolean) {
         var node: AccessibilityNodeInfo? = waitForNode(what, matches)
         while (node != null && !node.isClickable) node = node.parent
-        check(node?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) { "Could not tap $what" }
+        if (node?.performAction(AccessibilityNodeInfo.ACTION_CLICK) != true) fail("Could not tap $what")
         com.jerreader.android.test.recordControl(instrumentation, what)
         delay(300)
     }
@@ -87,7 +87,7 @@ class AccessibilityDriver(private val instrumentation: Instrumentation, private 
         val nodes = mutableListOf<String>()
         fun collect(node: AccessibilityNodeInfo?) {
             if (node == null) return
-            nodes += "text=${node.text}; description=${node.contentDescription}; clickable=${node.isClickable}; visible=${node.isVisibleToUser}"
+            nodes += "text=${node.text}; description=${node.contentDescription}; clickable=${node.isClickable}; enabled=${node.isEnabled}; selected=${node.isSelected}; visible=${node.isVisibleToUser}"
             for (index in 0 until node.childCount) collect(node.getChild(index))
         }
         runCatching {

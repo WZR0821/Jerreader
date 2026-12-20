@@ -60,30 +60,19 @@ object QuadEditing {
         val length = hypot(along.x, along.y)
         if (length < 1e-6f) return start
         val normal = Offset(-along.y / length, along.x / length)
-        var shift = delta.x * normal.x + delta.y * normal.y
-        // Keep a + shift * normal and b + shift * normal inside [0, w] x [0, h].
-        var low = -Float.MAX_VALUE
-        var high = Float.MAX_VALUE
-        for (end in listOf(a, b)) {
-            val (l1, h1) = range(end.x, normal.x, bounds.width)
-            val (l2, h2) = range(end.y, normal.y, bounds.height)
-            low = max(low, max(l1, l2))
-            high = min(high, min(h1, h2))
-        }
-        if (low > high) return start
-        shift = shift.coerceIn(low, high)
+        val shift = delta.x * normal.x + delta.y * normal.y
+        // Clamp the shared translation on each axis. A sloped edge touching
+        // both sides can still slide down without pushing either end outside.
+        fun limit(d: Float, a: Float, b: Float, extent: Float) =
+            d.coerceIn(-maxOf(0f, minOf(a, b)), maxOf(0f, extent - maxOf(a, b)))
+        val movement = Offset(
+            limit(normal.x * shift, a.x, b.x, bounds.width),
+            limit(normal.y * shift, a.y, b.y, bounds.height)
+        )
         return start.toMutableList().also {
-            it[edge] = a + normal * shift
-            it[(edge + 1) % 4] = b + normal * shift
+            it[edge] = a + movement
+            it[(edge + 1) % 4] = b + movement
         }
-    }
-
-    /** The shifts t with 0 <= p + t * n <= limit. */
-    private fun range(p: Float, n: Float, limit: Float): Pair<Float, Float> {
-        if (abs(n) < 1e-6f) return Pair(-Float.MAX_VALUE, Float.MAX_VALUE)
-        val t0 = (min(0f, p) - p) / n
-        val t1 = (max(limit, p) - p) / n
-        return Pair(min(t0, t1), max(t0, t1))
     }
 
     fun edgeMidpoint(frame: List<Offset>, edge: Int): Offset = (frame[edge] + frame[(edge + 1) % 4]) / 2f

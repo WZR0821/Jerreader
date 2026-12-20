@@ -22,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.foundation.layout.offset
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -330,7 +331,7 @@ fun TranslationCard(
         requestSource = requestSourceLanguage,
         requestTarget = requestTargetLanguage,
         directionOverride = directionOverride,
-        lookupHint = lookupHint,
+        lookupHint = null,
         isTypedEntry = !showsPhase
     )
     // 2.7.0: 加入生词本 is on a word's card itself; only a card too narrow for
@@ -340,7 +341,7 @@ fun TranslationCard(
         state = state,
         subjectEntries = subjectMenuEntries,
         favorited = favorited,
-        favorite = favorite,
+        favorite = favorite.takeIf { compactHeader },
         onCopy = onCopy,
         isSpeaking = isSpeaking,
         onToggleSpeak = onToggleSpeak,
@@ -350,7 +351,7 @@ fun TranslationCard(
         onLookUpWord = onLookUpWord?.takeIf {
             offersLookUpForAnyText || state.sourceText.isSingleWord(activeSourceLanguage)
         },
-        onAddToVocabulary = onAddToVocabulary.takeIf { compactHeader },
+        onAddToVocabulary = onAddToVocabulary,
         isAddingToVocabulary = isAddingToVocabulary,
         isInVocabulary = isInVocabulary,
         onExpandCrossPage = onExpandCrossPage,
@@ -377,33 +378,14 @@ fun TranslationCard(
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         val boundedHeight = constraints.hasBoundedHeight
         val cardMaxHeight: Dp? = if (boundedHeight) maxHeight else null
-        val compactHeader = !TranslationCardHeaderMetrics.headerHoldsSourceToggle(maxWidth)
-        val menuGroups = menuGroupsFor(compactHeader)
-        // 2.7.0: what the card says about learning, under the finished
-        // translation: the rest of the hint (上次 … · 状态 · 已排进今天的复习),
-        // 上次见, and 加入生词本 on a word's card that is not too narrow for it.
-        val hintTail = if (finished != null) lookupHintTail(lookupHint) else null
-        val previousRow = previousEncounterRow.takeIf { finished != null }
-        val addOnCard = onAddToVocabulary.takeIf {
-            finished != null && !compactHeader && state.sourceText.isSingleWord(activeSourceLanguage)
-        }
-        val learningRows: (@Composable () -> Unit)? =
-            if (hintTail != null || previousRow != null || addOnCard != null) {
-                @Composable {
-                    TranslationCardLearningRows(
-                        hintTail = hintTail,
-                        previousEncounterRow = previousRow,
-                        onAddToVocabulary = addOnCard,
-                        isAddingToVocabulary = isAddingToVocabulary,
-                        isInVocabulary = isInVocabulary
-                    )
-                }
-            } else {
-                null
-            }
+        val favoriteInHeader = maxWidth >= 288.dp && favorite != null
+        val menuGroups = menuGroupsFor(!favoriteInHeader)
         Column(modifier = Modifier.fillMaxWidth().heightIn(min = CardMinimumHeight)) {
             TranslationCardHeader(
                 menuGroups = menuGroups,
+                favorite = favorite.takeIf { favoriteInHeader },
+                favorited = favorited,
+                previous = previousEncounterRow.takeIf { finished != null },
                 captionParts = caption,
                 tone = tone,
                 source = source,
@@ -418,7 +400,6 @@ fun TranslationCard(
                 loadingTitle = loadingTitle,
                 translationContent = translationContent,
                 belowTranslation = belowTranslation,
-                learningRows = learningRows,
                 isRetryCoolingDown = isRetryCoolingDown,
                 onRetry = onRetry,
                 onOpenSettings = onOpenSettings,
@@ -496,6 +477,9 @@ internal fun bandColor(tone: CardBandTone, palette: JerreaderColors): Color {
 @Composable
 private fun TranslationCardHeader(
     menuGroups: List<TranslationMenuGroup>,
+    favorite: (() -> Unit)?,
+    favorited: Boolean,
+    previous: (@Composable () -> Unit)?,
     captionParts: List<CardCaptionPart>,
     tone: CardBandTone,
     source: TranslationCardSource?,
@@ -526,10 +510,14 @@ private fun TranslationCardHeader(
             val reading = source?.takeIf { it.hasReading }
             val wide = metrics.headerHoldsSourceToggle(maxWidth)
             // 2.6.1: a card too narrow for 原文 in the header offers it first in 更多.
-            val groups = buildList<TranslationMenuGroup> {
-                captionGroup(captionParts)?.let { add(it) }
-                if (reading != null && !wide) add(TranslationMenuGroup(listOf(sourceMenuEntry(reading))))
-                addAll(menuGroups)
+            val handleOffset = if (favorite == null) 0.dp else (-22).dp
+            val main = buildList {
+                if (reading != null && !wide) add(sourceMenuEntry(reading))
+                addAll(menuGroups.first().entries)
+            }
+            val secondary = buildList {
+                addAll(menuGroups.drop(1))
+                captionGroup(captionParts.filter { it.text.startsWith("来源") || source?.hasReading != true })?.let { add(it) }
             }
             if (onDrag != null) {
                 WindowDragZone(
@@ -545,6 +533,7 @@ private fun TranslationCardHeader(
                 Box(
                     modifier = Modifier
                         .align(Alignment.Center)
+                        .offset(x = handleOffset)
                         .size(width = metrics.grabberWidth, height = metrics.grabberHeight)
                         .background(
                             MaterialTheme.colorScheme.onSurface.copy(
@@ -562,6 +551,7 @@ private fun TranslationCardHeader(
                 Box(
                     modifier = Modifier
                         .align(Alignment.Center)
+                        .offset(x = handleOffset)
                         .size(width = metrics.grabberWidth, height = metrics.captionNodeHeight)
                         .testTag("translation-card-caption")
                         .clearAndSetSemantics { contentDescription = spoken }
@@ -588,7 +578,22 @@ private fun TranslationCardHeader(
                             tag = "translation-card-more"
                         )
                         DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                            TranslationCardMenu(groups = groups, onDone = { menuExpanded = false })
+                            var more by remember { mutableStateOf(false) }
+                            if (more) {
+                                DropdownMenuItem(text = { Text("返回") }, onClick = { more = false })
+                                TranslationCardMenu(secondary) { menuExpanded = false }
+                                previous?.invoke()
+                            } else {
+                                TranslationCardMenu(listOf(TranslationMenuGroup(main))) { menuExpanded = false }
+                                if (secondary.isNotEmpty() || previous != null) {
+                                    DropdownMenuItem(
+                                        text = { Text("其他操作") },
+                                        trailingIcon = { JerreaderGlyph(JerreaderIcon.CHEVRON_RIGHT, palette.secondaryText, Modifier.size(16.dp)) },
+                                        modifier = Modifier.testTag("translation-menu-other"),
+                                        onClick = { more = true }
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -601,6 +606,14 @@ private fun TranslationCardHeader(
                         )
                     }
                     Spacer(Modifier.weight(1f))
+                    if (favorite != null) {
+                        TranslationCardIconButton(
+                            icon = if (favorited) JerreaderIcon.STAR_FILLED else JerreaderIcon.STAR_OUTLINE,
+                            label = if (favorited) "取消收藏译文" else "收藏译文",
+                            onClick = favorite,
+                            tag = "translation-favorite"
+                        )
+                    }
                     moreButton()
                 } else {
                     moreButton()
@@ -650,7 +663,6 @@ private fun TranslationCardBody(
     loadingTitle: String,
     translationContent: (@Composable (TranslationCardState.Success) -> Unit)?,
     belowTranslation: (@Composable () -> Unit)?,
-    learningRows: (@Composable () -> Unit)?,
     isRetryCoolingDown: Boolean,
     onRetry: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -714,11 +726,6 @@ private fun TranslationCardBody(
                                 isStreaming = state.isStreaming,
                                 language = state.result.targetLanguage
                             )
-                        }
-                        // 2.7.0: the hint's rest, 上次见 and 加入生词本, once the whole
-                        // translation is in.
-                        if (!state.isStreaming && state.result.translatedText.isNotBlank()) {
-                            learningRows?.invoke()
                         }
                     }
 
@@ -811,53 +818,8 @@ internal fun lookupHintTail(hint: String?): String? {
 }
 
 /**
- * What a word's card says about learning (2.7.0), under its translation: the
- * hint's rest, the caller's 上次见 row and, on a card wide enough, 加入生词本
- * (a tinted capsule; 已加入生词本 and disabled once the word is in).
- */
-@Composable
-private fun TranslationCardLearningRows(
-    hintTail: String?,
-    previousEncounterRow: (@Composable () -> Unit)?,
-    onAddToVocabulary: (() -> Unit)?,
-    isAddingToVocabulary: Boolean,
-    isInVocabulary: Boolean,
-    modifier: Modifier = Modifier
-) {
-    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        hintTail?.let { tail ->
-            Text(
-                text = tail,
-                style = JerreaderLearningType.caption,
-                color = jerreaderPalette.secondaryText,
-                modifier = Modifier.testTag("card-lookup-hint")
-            )
-        }
-        previousEncounterRow?.invoke()
-        onAddToVocabulary?.let { add ->
-            JerreaderTintedButton(
-                text = when {
-                    isAddingToVocabulary -> "正在查询词形…"
-                    isInVocabulary -> "已加入生词本"
-                    else -> "加入生词本"
-                },
-                onClick = add,
-                icon = when {
-                    isAddingToVocabulary -> JerreaderIcon.HOURGLASS
-                    isInVocabulary -> JerreaderIcon.BOOKMARK_FILLED
-                    else -> JerreaderIcon.BOOKMARK_OUTLINE
-                },
-                enabled = !isAddingToVocabulary && !isInVocabulary,
-                height = 36.dp,
-                modifier = Modifier.testTag("card-add-to-vocabulary")
-            )
-        }
-    }
-}
-
-/**
  * A round icon button of the header (iOS `ReaderCardIconButtonStyle`, circle
- * 28): the text colour at 6% (12% pressed) behind a secondary glyph, in a
+ * 28): the text colour at 6% (12% pressed) behind a high-contrast glyph, in a
  * 44dp target. Pressing shrinks it to 0.9.
  */
 @Composable
@@ -894,7 +856,8 @@ internal fun TranslationCardIconButton(
                 .drawBehind { drawCircle(fill) },
             contentAlignment = Alignment.Center
         ) {
-            JerreaderGlyph(icon, jerreaderPalette.secondaryText, Modifier.size(metrics.buttonGlyph))
+            val ink = if (icon == JerreaderIcon.STAR_FILLED) jerreaderPalette.accent else MaterialTheme.colorScheme.onSurface
+            JerreaderGlyph(icon, ink, Modifier.size(metrics.buttonGlyph))
         }
     }
 }
@@ -1045,6 +1008,8 @@ private fun translationMenuGroups(
             }
         }
         // iOS reads aloud only a passage whose language is known.
+    }
+    val speech = buildList<TranslationMenuEntry> {
         onToggleSpeak?.takeIf { activeSourceLanguage != null }?.let { speak ->
             add(
                 TranslationMenuEntry.Action(
@@ -1093,6 +1058,8 @@ private fun translationMenuGroups(
             )
         }
         // Once the whole translation is in, as iOS `canAddCurrentSelectionToVocabulary`.
+    }
+    val learning = buildList<TranslationMenuEntry> {
         onAddToVocabulary?.takeIf { finished != null && state.sourceText.isSingleWord(activeSourceLanguage) }?.let { addWord ->
             val label = when {
                 isAddingToVocabulary -> "正在查询词形…"
@@ -1129,7 +1096,7 @@ private fun translationMenuGroups(
         onToggleFurigana?.let { toggle ->
             add(
                 TranslationMenuEntry.Action(
-                    title = "日语注音",
+                    title = "译文注音",
                     icon = null,
                     checked = japaneseFuriganaEnabled,
                     run = toggle
@@ -1161,12 +1128,13 @@ private fun translationMenuGroups(
         }
         add(TranslationMenuEntry.Action("重新翻译", JerreaderIcon.ARROW_CLOCKWISE, enabled = canRetry, run = onRetry))
     }
-    return listOf(
-        TranslationMenuGroup(subjectEntries),
-        TranslationMenuGroup(translation),
-        TranslationMenuGroup(passage),
-        TranslationMenuGroup(request)
-    ).filter { it.entries.isNotEmpty() }
+    fun TranslationMenuEntry.id() = (this as? TranslationMenuEntry.Action)?.identifier
+    val main = translation + passage.filterNot {
+        it.id() == "translation-menu-annotate" && onLookUpWord != null
+    } + subjectEntries.filter { it.id() == "translation-menu-opacity" }
+    val extra = passage.filterNot { it in main } + learning + speech + request +
+        subjectEntries.filterNot { it in main }
+    return listOf(TranslationMenuGroup(main), TranslationMenuGroup(extra))
 }
 
 private fun phaseIdentity(state: TranslationCardState): String {

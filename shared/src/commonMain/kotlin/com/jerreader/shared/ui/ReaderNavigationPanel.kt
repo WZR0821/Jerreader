@@ -151,8 +151,8 @@ private fun ContentsSection(
 ) {
     if (chapters.isEmpty()) {
         NavigationEmpty(
-            JerreaderIcon.TABLE_OF_CONTENTS, "这本书没有目录",
-            "这份文件既没有目录，也只有一个正文文件。仍可使用页面左右区域、底部按钮或进度条阅读。"
+            JerreaderIcon.TABLE_OF_CONTENTS, "没有可跳转的目录",
+            "可用阅读界面底部的按钮翻页，或拖动进度条跳转。"
         )
         return
     }

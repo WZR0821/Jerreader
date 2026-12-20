@@ -153,6 +153,55 @@ final class JerreaderLearningUIUITests: XCTestCase {
     }
 
     /// 演示 → 整理结果 → 加入一个词 → 做一组演示题（选择、填空、排序）→ 结果页。
+    func testQuizSessionFinalOptionAndFeedbackAtLargeSize() {
+        launch(["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityM"])
+        openLearningTab()
+        let demo = element("today-demo")
+        XCTAssertTrue(demo.waitForExistence(timeout: 10))
+        demo.tap()
+        let start = element("today-quiz-start")
+        XCTAssertTrue(start.waitForExistence(timeout: 8))
+        start.tap()
+        XCTAssertTrue(element("quiz-session").waitForExistence(timeout: 8))
+
+        func select(_ id: String, _ shot: String) {
+            let button = element(id)
+            let frame = app.windows.firstMatch.frame
+            for _ in 0..<4 {
+                if button.exists && button.isHittable && button.frame.maxY <= frame.maxY - 34 { break }
+                app.swipeUp()
+            }
+            XCTAssertTrue(button.isHittable, id)
+            XCTAssertLessThanOrEqual(button.frame.maxY, frame.maxY - 34, id)
+            attach(shot)
+            button.tap()
+        }
+        select("quiz-option-3", "quiz-session-last-choice")
+        XCTAssertTrue(element("quiz-result").waitForExistence(timeout: 5))
+        select("quiz-explain", "quiz-session-explain-action")
+        XCTAssertTrue(element("quiz-explanation").waitForExistence(timeout: 6))
+        select("quiz-next", "quiz-session-explained-next")
+        XCTAssertTrue(element("quiz-option-0").waitForExistence(timeout: 5))
+        select("quiz-option-0", "quiz-session-second")
+        XCTAssertTrue(element("quiz-result").waitForExistence(timeout: 5))
+        select("quiz-next", "quiz-session-second-next")
+        // The tray is an empty SwiftUI Text until the first choice. Check
+        // both the available part and the resulting nonempty tray.
+        XCTAssertTrue(element("quiz-part-1").waitForExistence(timeout: 6))
+        for part in [1, 2, 0] {
+            XCTAssertFalse(element("quiz-result").exists)
+            select("quiz-part-\(part)", "quiz-order-before-\(part)")
+            if part == 1 { XCTAssertTrue(element("quiz-order-tray").waitForExistence(timeout: 4)) }
+        }
+        XCTAssertTrue(element("quiz-result").waitForExistence(timeout: 5))
+        select("quiz-next", "quiz-session-result-action")
+        let score = element("quiz-score")
+        XCTAssertTrue(score.waitForExistence(timeout: 5))
+        XCTAssertTrue(score.label.contains("2 / 3"), score.label)
+        attach("quiz-score-after-order")
+        app.terminate()
+    }
+
     func testDemoSuggestionsAndAQuizSetFromStartToFinish() {
         executionTimeAllowance = 240
         launch()

@@ -1,22 +1,84 @@
 import SwiftUI
 import UIKit
 
-/// 窗口不透明度 in the window's 更多 (2.10.0 SPEC 2.3): a small popover with
-/// one slider. It reads and writes the same key as the slider in 阅读设置
-/// (`ReaderWindowSettings.opacityKey`), with the same range and default.
+extension EnvironmentValues {
+    @Entry var readerPanelOpen: Binding<Bool> = .constant(false)
+    @Entry var readerPaper: Binding<ReaderPaperPreference> = .constant(ReaderPaperPreference())
+}
+
+struct ReaderPaperProvider: ViewModifier {
+    @AppStorage private var data: Data?
+    @AppStorage("reader.window.blur") private var oldLevel = 2
+    @AppStorage(ReaderWindowSettings.opacityKey) private var oldOpacity: Double?
+
+    init(kind: String) {
+        _data = AppStorage("reader.paper." + kind)
+    }
+
+    func body(content: Content) -> some View {
+        let current = data.flatMap { try? JSONDecoder().decode(ReaderPaperPreference.self, from: $0) }
+            ?? ReaderPaperPreference(legacyLevel: oldLevel, legacyOpacity: oldOpacity)
+        content.environment(\.readerPaper, Binding(
+            get: { current },
+            set: { data = try? JSONEncoder().encode($0) }
+        ))
+    }
+}
+
 struct ReaderWindowOpacityPopover: View {
-    @AppStorage(ReaderWindowSettings.opacityKey)
-    private var windowOpacity: Double?
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    var body: some View {
+        ScrollView {
+            ReaderPaperControls(quick: true)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
+        .clipShape(RoundedRectangle(cornerRadius: 18))
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("window-opacity-popover")
+    }
+}
+
+struct ReaderPaperControls: View {
+    @Environment(\.readerPaper) private var preference
+    @Environment(\.accessibilityReduceTransparency) private var reduced
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.layoutDirection) private var direction
+    @State private var dragStart: Int?
+    @GestureState private var touching = false
+    let quick: Bool
+
+    // The system thumb expands while held. Keep one travel range and one
+    // starting value throughout the stroke, including the release event.
+    private func opacityDrag(width: CGFloat) -> some Gesture {
+        let inset: CGFloat
+        if #available(iOS 26.0, *) { inset = 18 } else { inset = 14 }
+        func apply(_ movement: CGSize) {
+            guard dragStart != nil || abs(movement.width) > abs(movement.height) else { return }
+            let start = dragStart ?? preference.wrappedValue.percent
+            if dragStart == nil { dragStart = start }
+            let next = ReaderPaperPreference.dragPercent(
+                start: start, distance: direction == .rightToLeft ? -movement.width : movement.width,
+                track: width - 2 * inset
+            )
+            preference.wrappedValue.percent = next
+        }
+        return DragGesture(minimumDistance: 2)
+            .updating($touching) { _, state, _ in state = true }
+            .onChanged { apply($0.translation) }
+            .onEnded {
+                apply($0.translation)
+                dragStart = nil
+            }
+    }
 
     var body: some View {
-        let hasBlur = JerreaderGlassCardSurface<RoundedRectangle>.drawsGlass(
-            reduceTransparency: reduceTransparency
-        )
-        let range = hasBlur ? ReaderWindowSettings.blurRange : ReaderWindowSettings.solidRange
-        let value = ReaderWindowSettings.resolvedOpacity(stored: windowOpacity, hasBlur: hasBlur)
+        let solid = reduced || contrast == .increased
+        let value = solid ? 1.0 : Double(preference.wrappedValue.percent) / 100
         let text = value.formatted(.percent.precision(.fractionLength(0)))
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: quick ? 6 : 10) {
             HStack {
                 Text("窗口不透明度")
                     .font(.subheadline.weight(.semibold))
@@ -25,149 +87,81 @@ struct ReaderWindowOpacityPopover: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
-                    .accessibilityIdentifier("window-opacity-popover-value")
+                    .accessibilityIdentifier(quick ? "window-opacity-popover-value" : "reader-window-opacity-value")
             }
             Slider(
-                value: Binding(get: { value }, set: { windowOpacity = $0 }),
-                in: range,
-                step: 0.05
+                value: Binding(get: { value }, set: { preference.wrappedValue.percent = Int(($0 * 100).rounded()) }),
+                in: 0...1, step: 0.01
             )
-            .accessibilityLabel("窗口不透明度")
-            .accessibilityValue(text)
-            .accessibilityIdentifier("window-opacity-popover-slider")
-            ReaderBlurControl(opacity: $windowOpacity)
-            Text("文字始终不透明。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-        .padding(16)
-        .frame(width: 280)
-        .presentationCompactAdaptation(.popover)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("window-opacity-popover")
-    }
-}
-
-/// The 更多 button of the word window: a menu with 窗口不透明度…, the same
-/// button as the translation window's (28pt circle in a 44pt hit area, in the
-/// header beside 关闭).
-struct ReaderWindowMoreMenu: View {
-    @State private var showsOpacity = false
-    let menuIdentifier: String
-    let opacityItemIdentifier: String
-
-    var body: some View {
-        Menu {
-            Button {
-                // The menu is still closing: a popover raised in the same
-                // turn is dropped, so it waits for the menu to be gone.
-                Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(350))
-                    showsOpacity = true
-                }
-            } label: {
-                Label("窗口不透明度…", systemImage: "circle.lefthalf.filled")
-            }
-            .accessibilityIdentifier(opacityItemIdentifier)
-        } label: {
-            ReaderCardIconLabel(systemImage: "ellipsis", size: 15, circle: 28)
-        }
-        .menuOrder(.fixed)
-        .accessibilityLabel("更多操作")
-        .accessibilityIdentifier(menuIdentifier)
-        .popover(isPresented: $showsOpacity) {
-            ReaderWindowOpacityPopover()
-        }
-    }
-}
-
-/// The action row of a window a long press made (2.10.0 SPEC 2.3): 划线 and
-/// 拷贝, the two the system menu had. 划线 is the one the 更多 menu's 划线与笔记
-/// saves in the default colour; 拷贝 copies the selected text.
-struct ReaderWindowActionRow: View {
-    let model: EPUBReaderViewModel
-
-    var body: some View {
-        HStack(spacing: 8) {
-            if model.canAnnotateCurrentSelection {
-                let annotated = model.isCurrentSelectionAnnotated
-                rowButton(
-                    title: annotated ? "已划线" : "划线",
-                    systemImage: "highlighter",
-                    identifier: "translation-window-highlight"
-                ) {
-                    model.addHighlightForCurrentSelection()
-                    if model.isCurrentSelectionAnnotated {
-                        model.cardAI.showToast("已划线")
+            .overlay {
+                if !solid {
+                    GeometryReader { proxy in
+                        Color.clear.contentShape(Rectangle())
+                            .simultaneousGesture(opacityDrag(width: proxy.size.width))
+                            .accessibilityHidden(true)
                     }
                 }
-                .disabled(annotated)
             }
-            rowButton(
-                title: "拷贝",
-                systemImage: "doc.on.doc",
-                identifier: "translation-window-copy"
-            ) {
-                guard let text = model.translationState.request?.sourceText, !text.isEmpty else { return }
-                UIPasteboard.general.string = text
-                model.cardAI.showToast("已拷贝")
+            .onChange(of: touching) { _, active in
+                if !active { dragStart = nil }
             }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 16)
-        .frame(height: ReaderWindowActionRowMetrics.height)
-        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("translation-window-actions")
-    }
-
-    private func rowButton(
-        title: String,
-        systemImage: String,
-        identifier: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                Image(systemName: systemImage)
-                    .font(.system(size: 13, weight: .semibold))
-                    .accessibilityHidden(true)
-                Text(title)
-            }
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(JerreaderTheme.accent)
-            .padding(.horizontal, 12)
-            .frame(minHeight: 34)
-            .background(JerreaderTheme.accentFill, in: Capsule())
-            .contentShape(Capsule())
-        }
-        .buttonStyle(JerreaderPressButtonStyle(pressedScale: 0.96))
-        .accessibilityIdentifier(identifier)
-    }
-}
-
-struct ReaderBlurControl: View {
-    @Binding var opacity: Double?
-    @AppStorage("reader.window.blur") private var level = 2
-    @Environment(\.accessibilityReduceTransparency) private var reduced
-    @Environment(\.colorSchemeContrast) private var contrast
-    var body: some View {
-        VStack(alignment: .leading) {
+            .disabled(solid)
+            .accessibilityLabel("窗口不透明度")
+            .accessibilityValue(text)
+            .accessibilityIdentifier(quick ? "window-opacity-popover-slider" : "reader-window-opacity")
             HStack {
                 Text("背景模糊")
                 Spacer()
-                Button("重置") { level = 2; opacity = nil }.buttonStyle(.borderless)
+                Button("重置") { preference.wrappedValue = ReaderPaperPreference() }
+                    .buttonStyle(.borderless)
+                    .disabled(solid)
             }
-            Picker("背景模糊", selection: $level) {
-                Text("关").tag(0); Text("轻").tag(1); Text("中").tag(2); Text("强").tag(3)
-            }.pickerStyle(.segmented).accessibilityIdentifier("reader-blur")
-            if reduced || contrast == .increased { Text("系统辅助设置已启用实底。").font(.caption) }
+            Picker("背景模糊", selection: solid ? .constant(0) : preference.level) {
+                Text("关").tag(0)
+                Text("轻").tag(1)
+                Text("中").tag(2)
+                Text("强").tag(3)
+            }
+            .disabled(solid || value >= 1)
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("reader-blur")
+            Text(solid ? "系统辅助设置已启用实底。" : value >= 1 ? "降低不透明度后可调节模糊。" : "文字始终不透明。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
             ZStack {
                 Text("雨がやんだ。窓から光が差し込んでいた。").font(.caption)
-                Text("雨停了。").padding(6).modifier(JerreaderGlassCardSurface(
-                    shape: RoundedRectangle(cornerRadius: 8), paper: Color(uiColor: .systemBackground),
-                    dark: false, hasShadow: false, paperOpacity: opacity ?? 0.25))
+                Text("雨停了。").padding(6).jerreaderGlassCardSurface(
+                    in: RoundedRectangle(cornerRadius: 8),
+                    paper: scheme == .dark ? JerreaderTheme.raisedPaper : JerreaderTheme.paper,
+                    dark: scheme == .dark, hasShadow: false, paperOpacity: value,
+                    contribution: preference.wrappedValue.contribution
+                )
             }.accessibilityHidden(true)
         }
+    }
+}
+
+/// The system menu can cover the headword and give PDFKit keyboard focus.
+/// Keep this single action in the same layout as the word and its adjustment.
+struct ReaderWindowMoreMenu: View {
+    let adjust: () -> Void
+
+    var body: some View {
+        ScrollView {
+            Button(action: adjust) {
+                Label("窗口不透明度…", systemImage: "circle.lefthalf.filled")
+                    .font(.body)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("word-window-menu-opacity")
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .accessibilityAddTraits(.isModal)
     }
 }

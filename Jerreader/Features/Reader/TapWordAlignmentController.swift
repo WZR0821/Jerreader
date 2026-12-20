@@ -34,7 +34,10 @@ final class TapWordAlignmentController {
     private(set) var lastUserMessage = ""
     private(set) var lastSource = ""
     /// 修订 of the 原文 area: taps do nothing.
-    var isRevisionState = false
+    var isRevisionState = false {
+        didSet { if isRevisionState && !oldValue { tapEmpty() } }
+    }
+    @ObservationIgnored private var generation = 0
 
     @ObservationIgnored private var state: JerreaderWordAlignmentCard
     @ObservationIgnored private let ai: AlignmentAIPort?
@@ -72,10 +75,11 @@ final class TapWordAlignmentController {
     func reset(card: Card) {
         guard card != self.card else { return }
         timer?.cancel()
+        tapSequence += 1
+        generation += 1
         self.card = card
         state = JerreaderWordAlignmentCard(translation: card.translation)
         clearSelection()
-        noCorrespondenceHint = nil
     }
 
     // MARK: entry points
@@ -108,7 +112,7 @@ final class TapWordAlignmentController {
     /// 对照 from the long-press menu: the selected words are a content request, whatever they are.
     func compare(selection range: NSRange) {
         guard !isRevisionState, range.length > 0, range.location >= 0,
-              range.location + range.length <= card.source.utf16.count else { return }
+              range.location <= card.source.utf16.count - range.length else { return }
         tapSequence += 1
         handle(unit: TapWordUnit(start: range.location, end: range.location + range.length, isFunction: false), kind: .selection)
     }
@@ -126,6 +130,7 @@ final class TapWordAlignmentController {
         timer?.cancel()
         let now = nowMs()
         if decision.showsNoCorrespondenceLine {
+            if sourceRange == range { tapEmpty(); return }
             // A function word: highlight it, say there is nothing, send nothing.
             _ = state.tapEmpty(atMs: now)
             sourceRange = range
@@ -155,9 +160,9 @@ final class TapWordAlignmentController {
             show(cached, for: range)
             return
         }
-        if decision.usesFallback || !mayAsk() {
+        if !card.translationIsAI || decision.usesFallback || !mayAsk() {
             drop(range)
-            Task { @MainActor [weak self] in await self?.answerFromDictionary(range) }
+            requestGloss(range)
             return
         }
         isWaiting = true
@@ -190,18 +195,19 @@ final class TapWordAlignmentController {
             translation: card.translation, source: card.source, start: range.start, end: range.end
         ) else {
             state.requestFailed(range: range)
-            Task { @MainActor [weak self] in await self?.answerFromDictionary(range) }
+            requestGloss(range)
             return
         }
         requestCount += 1
         lastUserMessage = user
         lastSource = card.source
+        let issued = generation
         Task { @MainActor [weak self] in
             let reply = await ai.run(
                 system: JerreaderWordAlignmentPrompt.system, user: user,
                 maxOutputTokens: JerreaderWordAlignment.maxOutputTokens, temperature: JerreaderWordAlignment.temperature
             )
-            guard let self else { return }
+            guard let self, issued == self.generation else { return }
             if let reply {
                 _ = self.state.receive(range: range, reply: reply, atMs: self.nowMs())
                 if self.activeRange == range, let result = self.state.cached(range) { self.show(result, for: range) }
@@ -212,11 +218,21 @@ final class TapWordAlignmentController {
         }
     }
 
+    private func requestGloss(_ range: JerreaderUTF16Range) {
+        let issued = generation
+        Task { @MainActor [weak self] in
+            guard let self, self.generation == issued else { return }
+            await self.answerFromDictionary(range)
+        }
+    }
+
     private func answerFromDictionary(_ range: JerreaderUTF16Range) async {
+        let issued = generation
         let u = Array(card.source.utf16)
         guard range.start >= 0, range.start < range.end, range.end <= u.count else { return }
         let surface = String(decoding: u[range.start ..< range.end], as: UTF16.self)
         let gloss = await glossProvider(surface, card.sourceLanguage)
+        guard issued == generation else { return }
         var result = JerreaderAlignmentResult.none
         if let gloss {
             let match = JerreaderWordAlignmentFallback.match(
@@ -241,6 +257,7 @@ final class TapWordAlignmentController {
         sourceRange = nil
         activeRange = nil
         translationRanges = []
+        noCorrespondenceHint = nil
         isWaiting = false
     }
 

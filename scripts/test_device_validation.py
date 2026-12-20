@@ -18,6 +18,17 @@ import validation_report as reports
 
 
 class DevicePlans(unittest.TestCase):
+    def test_full_photo_books_are_scheduled_as_real_material_without_fake_history(self):
+        for key in devices.FULL_BOOK_ESTIMATES:
+            lane = "ios" if key.startswith("Jerreader") else "android"
+            plan = devices.batches(lane, [key], {})[0]
+            self.assertTrue(plan["isolated"])
+            self.assertFalse(plan["items"][0]["measured"])
+            self.assertIn(plan["group"], ("photos", "JerreaderUITests-local-review"))
+            measured = devices.batches(lane, [key], {key: [(500, "passed")]})[0]
+            self.assertEqual(measured["seconds"], 500)
+
+
     def test_every_selector_once_isolated_timeouts_private_and_fonts(self):
         slow = devices.PHOTO + "verifyReturnPosition"
         big = "learning.LearningUiParityTest#contextualLargeFont"

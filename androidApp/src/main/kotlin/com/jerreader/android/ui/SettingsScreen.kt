@@ -568,7 +568,7 @@ private fun ReaderDefaultsSections(
             onSelect = { onChange(appearance.copy(scroll = it)) }
         )
         SettingsFootnote(
-            if (appearance.scroll) "上下连续滚动阅读" else "每次只显示一页，点击两侧或使用按钮翻页"
+            if (appearance.scroll) "沿书籍的排版方向连续滚动阅读" else "每次只显示一页，点击两侧或使用按钮翻页"
         )
         SettingsToggleRow(
             "显示可拖动阅读进度",

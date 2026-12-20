@@ -18,7 +18,6 @@ import com.jerreader.shared.scan.ScanOptions
 import com.jerreader.shared.scan.ScanResult
 import com.jerreader.shared.scan.TextRecognizer
 import com.jerreader.shared.scan.UprightTransform
-import com.jerreader.shared.scan.estimatePageAspect
 import com.jerreader.shared.scan.reviewQuad
 import com.jerreader.shared.scan.scanPhoto
 import java.io.File
@@ -44,7 +43,7 @@ import kotlinx.coroutines.withContext
  * Cloud suggestion for the page box (2.10.0 R5, design section 4); the settings and the request live elsewhere (R5 A2).
  * [suggest] gets the photo turned upright and cut to at most 1024 on the long side (JPEG) and returns the four corners it
  * sees, normalised to 0–1 of that picture, in the order top-left, top-right, bottom-right, bottom-left; null when there is
- * no suggestion or the request failed (failures are silent). The session checks the corners (convex, at least 10 % of the
+ * no suggestion or the request failed (the review keeps its previous frame). The session checks the corners (convex, at least 10 % of the
  * picture, no corner more than 2 % outside) and turns them back into photo coordinates itself.
  */
 fun interface PhotoScanCloudAssist {
@@ -106,10 +105,19 @@ class PhotoScanSession(
     private val progressState = MutableStateFlow(PhotoScanProgress())
     private val unreadableState = MutableStateFlow(0)
 
+    // Includes queued picks. Replacing a reservation with a photo must never expose a free slot.
+    private var pendingPhotos = 0
+    private val occupiedState = MutableStateFlow(0)
+    internal val occupiedPhotos: StateFlow<Int> get() = occupiedState
+
+    private fun updateCountLocked() {
+        occupiedState.value = if (discarded.get()) 0 else batch.photos.size + pendingPhotos
+    }
+
     /** The pages in reading order (capture time, then pick order, then the order the core gave inside a photo). */
     val pages: StateFlow<List<PhotoScanPage>> get() = pagesState
 
-    /** "正在处理 3/31" and the bar (the count and the bar only go up, as on iOS); [PhotoScanProgress.running] is false when no addPhotos is under way. */
+    /** The two stages each display their completed count; [PhotoScanProgress.running] is false when no addPhotos is under way. */
     val progress: StateFlow<PhotoScanProgress> get() = progressState
 
     /** How many picked files could not be read or made at all (not images, too big to decode, a scan that failed); they are skipped, no card. Cumulative. */
@@ -131,7 +139,34 @@ class PhotoScanSession(
     /** Adds photos (content or file URIs) and processes them; the returned job completes when the batch is done. */
     fun addPhotos(uris: List<Uri>): Job {
         if (uris.isEmpty() || discarded.get()) return completedJob()
-        return scope.launch { gate.withLock { runAdd(uris) } }
+        synchronized(batch) {
+            pendingPhotos += uris.size
+            updateCountLocked()
+        }
+        var remaining = uris.size
+        return scope.launch {
+            gate.withLock {
+                runAdd(uris) { photo ->
+                    synchronized(batch) {
+                        remaining--
+                        pendingPhotos--
+                        if (photo != null && !discarded.get()) {
+                            batch.addPhoto(photo)
+                            batch.setPhotoPages(photo.id, listOf(PhotoScanRules.processingPlaceholder(photo)))
+                        }
+                        updateCountLocked()
+                    }
+                }
+            }
+        }.also { task ->
+            task.invokeOnCompletion {
+                // Also runs on cancellation while waiting for the previous import.
+                synchronized(batch) {
+                    pendingPhotos -= remaining
+                    updateCountLocked()
+                }
+            }
+        }
     }
 
     /**
@@ -159,7 +194,7 @@ class PhotoScanSession(
 
     /** Drops a page now. The photo goes too when this was its last page. A page being scanned is dropped when it finishes. */
     fun delete(pageId: String) {
-        val removed = synchronized(batch) { batch.removePage(pageId) } ?: return
+        val removed = synchronized(batch) { batch.removePage(pageId).also { updateCountLocked() } } ?: return
         removed.page.outputFile?.delete()
         removed.photo?.file?.delete()
         publish()
@@ -187,6 +222,7 @@ class PhotoScanSession(
         if (!discarded.compareAndSet(false, true)) return
         job.cancel()
         synchronized(batch) { batch.orderedPages().forEach { batch.removePage(it.id) } }
+        occupiedState.value = 0
         pagesState.value = emptyList()
         progressState.value = PhotoScanProgress()
         // The worker may still be inside native code for a moment; the folder goes once it has let go.
@@ -200,7 +236,17 @@ class PhotoScanSession(
 
     // MARK: Operations (run one at a time under the gate)
 
-    private suspend fun runAdd(uris: List<Uri>) {
+    private fun traceStep(photo: PhotoScanPhoto, step: String, started: Long) {
+        if (!com.jerreader.android.BuildConfig.DEBUG) return
+        val seconds = (System.nanoTime() - started) / 1e9
+        val pages = synchronized(batch) {
+            batch.orderedPages().withIndex().filter { it.value.photoId == photo.id }
+                .joinToString(",") { "${it.index + 1}/${it.value.uprightQuarters}/${if (it.value.needsAttention) 1 else 0}" }
+        }
+        Log.d(LOG_TAG, "ScanTiming pick=${photo.pickIndex} step=$step seconds=$seconds pages=$pages")
+    }
+
+    private suspend fun runAdd(uris: List<Uri>, prepared: (PhotoScanPhoto?) -> Unit) {
         val total = uris.size
         progressState.value = PhotoScanProgress.analyzing(0, total)
         try {
@@ -209,16 +255,15 @@ class PhotoScanSession(
             // 1. Copy, read the capture time, find the box, estimate the proportions. (processed stays 0 here, as on iOS.)
             for ((i, uri) in uris.withIndex()) {
                 currentCoroutineContext().ensureActive()
+                val started = System.nanoTime()
                 val photo = prepare(uri)
+                prepared(photo)
                 if (photo == null) {
                     unreadable += 1
                     unreadableState.value = unreadableState.value + 1
                 } else {
-                    synchronized(batch) {
-                        batch.addPhoto(photo)
-                        batch.setPhotoPages(photo.id, listOf(PhotoScanRules.processingPlaceholder(photo)))
-                    }
                     added.add(photo)
+                    traceStep(photo, "analyze", started)
                     publish()
                 }
                 progressState.value = PhotoScanProgress.analyzing(i + 1, total)
@@ -234,25 +279,33 @@ class PhotoScanSession(
             for (id in order) {
                 currentCoroutineContext().ensureActive()
                 val photo = synchronized(batch) { batch.photo(id) }
-                if (photo != null) processPhoto(photo, aspect, override = null, rerun = false)
+                if (photo != null) {
+                    val started = System.nanoTime()
+                    processPhoto(photo, aspect, override = null, rerun = false)
+                    traceStep(photo, "scan", started)
+                }
                 processed += 1
                 progressState.value = PhotoScanProgress.scanning(processed, total)
             }
             // 4. Photos with no text evidence take the batch's majority orientation (new photos only).
             val targets = synchronized(batch) { batch.backfillTargets(order) }
             val majority = synchronized(batch) { batch.majorityOrientation() }
-            if (majority != null) {
+            if (majority != null && targets.isNotEmpty()) {
+                progressState.value = progressState.value.copy(check = PhotoScanProgress.Check.ORIENTATION)
                 for (id in targets) {
                     currentCoroutineContext().ensureActive()
                     val photo = synchronized(batch) { batch.photo(id) } ?: continue
                     synchronized(batch) { batch.pagesOf(id).forEach { p -> batch.updatePage(p.id) { it.copy(isProcessing = true) } } }
                     publish()
+                    val started = System.nanoTime()
                     processPhoto(photo, aspect, override = majority, rerun = true)
+                    traceStep(photo, "fallback", started)
                 }
             }
             // 5. Cloud box suggestions for the pages that need a look.
             val assist = cloudAssist()
             if (assist != null) {
+                progressState.value = progressState.value.copy(check = PhotoScanProgress.Check.SUGGESTIONS)
                 for (id in order) {
                     currentCoroutineContext().ensureActive()
                     suggestBox(id, assist)
@@ -287,8 +340,7 @@ class PhotoScanSession(
                     bitmap.recycle()
                     val options = PhotoScanMemory.fit(ScanOptions(), long)
                     val guess = reviewQuad(image, options, PhotoScanMemory.alternateLong(image.width, image.height, options.workLong))
-                    guess.chosenWorkLong?.let { options.workLong = it }
-                    val aspect = estimatePageAspect(image, options)
+                    val aspect = guess.aspectEstimate
                     val pick = synchronized(batch) { batch.takePickIndex() }
                     made = PhotoScanPhoto(id, file.path, meta.captureTime, pick, meta.focal35, image.width, image.height, guess, aspect)
                 } catch (error: OutOfMemoryError) {
@@ -332,7 +384,10 @@ class PhotoScanSession(
             val bitmap = PhotoImageIO.decode(photo.file, photo.longSide()) ?: throw IllegalStateException("photo ${photo.id} cannot be decoded")
             val image = PhotoImageIO.toImage(bitmap)
             bitmap.recycle()
-            val options = scanOptions(photo, aspect).apply { orientationOverride = override }
+            val options = scanOptions(photo, aspect).apply {
+                orientationOverride = override
+                preservePrintedEdges = true
+            }
             val result = scan(image, options)
             val version = versionCounter.incrementAndGet()
             val files = result.pages.indices.map { File(directory, "${PhotoScanRules.pageId(photo.id, it)}-v$version.png") }
@@ -364,7 +419,9 @@ class PhotoScanSession(
                 synchronized(batch) { batch.pagesOf(photo.id).forEach { p -> batch.updatePage(p.id) { it.copy(isProcessing = false) } } }
             } else {
                 // No card for a photo that cannot be made: it is dropped and counted ("有 N 张图片打不开，已跳过", as on iOS).
-                val dropped = synchronized(batch) { batch.pagesOf(photo.id).mapNotNull { batch.removePage(it.id) } }
+                val dropped = synchronized(batch) {
+                    batch.pagesOf(photo.id).mapNotNull { batch.removePage(it.id) }.also { updateCountLocked() }
+                }
                 if (dropped.isNotEmpty()) {
                     photo.file.delete()
                     unreadableState.value = unreadableState.value + 1
@@ -443,23 +500,33 @@ class PhotoScanSession(
 
     /** One cloud suggestion for a photo with a single page that needs a look; every failure is silent. */
     private suspend fun suggestBox(photoId: String, assist: PhotoScanCloudAssist) {
-        try {
-            val (photo, page) = synchronized(batch) {
-                val ph = batch.photo(photoId)
-                Pair(ph, batch.pagesOf(photoId).singleOrNull())
+        val (photo, page) = synchronized(batch) {
+            batch.photo(photoId) to batch.pagesOf(photoId).singleOrNull()
+        }
+        if (photo == null || page == null || !page.needsAttention ||
+            page.userQuad != null || page.aiQuad != null || page.isProcessing) return
+        val q = page.uprightQuarters
+        val box = try {
+            PhotoImageIO.uprightJpeg(photo.file, q, PhotoScanRules.CLOUD_LONG)?.let { jpeg ->
+                assist.suggest(jpeg.first, jpeg.second, jpeg.third)?.let { points ->
+                    PhotoScanRules.validatedAiQuad(points, UprightTransform(photo.width, photo.height, q))
+                }
             }
-            if (photo == null || page == null || !page.needsAttention || page.aiQuad != null || page.isProcessing) return
-            val q = page.uprightQuarters
-            val jpeg = PhotoImageIO.uprightJpeg(photo.file, q, PhotoScanRules.CLOUD_LONG) ?: return
-            val points = assist.suggest(jpeg.first, jpeg.second, jpeg.third) ?: return
-            val box = PhotoScanRules.validatedAiQuad(points, UprightTransform(photo.width, photo.height, q)) ?: return
-            synchronized(batch) { batch.updatePage(page.id) { it.copy(aiQuad = box) } }
-            publish()
         } catch (error: CancellationException) {
             throw error
-        } catch (error: Throwable) {
-            Log.w(LOG_TAG, "cloud suggestion for $photoId failed", error)
+        } catch (error: Exception) {
+            Log.w(LOG_TAG, "Cloud suggestion unavailable")
+            null
         }
+        synchronized(batch) {
+            // A rotation, a new crop or a split replaces this immutable page.
+            if (discarded.get() || batch.pagesOf(photoId).singleOrNull() !== page) return
+            batch.updatePage(page.id) {
+                if (box != null) it.copy(aiQuad = box)
+                else it.copy(hints = (listOf("建议无效，已保留原框") + it.hints).distinct())
+            }
+        }
+        publish()
     }
 
     private fun publish() {

@@ -15,6 +15,9 @@ import com.jerreader.shared.library.ReaderAppearance
 import com.jerreader.shared.library.ReaderLayoutMode
 import com.jerreader.shared.library.ReaderTextOrientation
 import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -95,6 +98,119 @@ class ReadiumPublicationIntegrityTest {
         } finally {
             publicationFile.setWritable(true)
             publicationFile.delete()
+        }
+    }
+
+    @Test
+    @OptIn(ExperimentalReadiumApi::class)
+    fun wholeBodyTocLinkLandsOnFirstColumnOfChapter() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val graph = (context.applicationContext as JerreaderApplication).graph
+        val file = File.createTempFile("body-link-", ".epub", context.cacheDir)
+        try {
+            val assets = InstrumentationRegistry.getInstrumentation().context.assets
+            ZipInputStream(assets.open("calibre-visual.epub")).use { input ->
+                ZipOutputStream(file.outputStream()).use { output ->
+                    while (true) {
+                        val entry = input.nextEntry ?: break
+                        val bytes = input.readBytes()
+                        val data = when (entry.name) {
+                            // A, B, A forces a forward turn to track the spine
+                            // position rather than finding the first matching URL.
+                            "EPUB/package.opf" -> bytes.decodeToString()
+                                .replace("</manifest>", """
+                                    <item id="landmarks" href="landmarks.xhtml" media-type="application/xhtml+xml"/>
+                                    <item id="hidden" href="hidden.xhtml" media-type="application/xhtml+xml"/>
+                                    </manifest>""")
+                                .replace("""<itemref idref="c2"/>""", """
+                                    <itemref idref="landmarks"/><itemref idref="hidden"/>
+                                    <itemref idref="landmarks"/><itemref idref="c2"/>""")
+                                .encodeToByteArray()
+                            "EPUB/nav.xhtml" -> bytes.decodeToString()
+                                .replace("two.xhtml", "two.xhtml#chapter-body").encodeToByteArray()
+                            "EPUB/two.xhtml" -> bytes.decodeToString()
+                                .replace("<body>", """<body id="chapter-body">""").encodeToByteArray()
+                            else -> bytes
+                        }
+                        output.putNextEntry(if (entry.name == "mimetype") entry else ZipEntry(entry.name))
+                        output.write(data)
+                        output.closeEntry()
+                    }
+                    for (name in listOf("landmarks", "hidden")) {
+                        output.putNextEntry(ZipEntry("EPUB/$name.xhtml"))
+                        output.write("""<html xmlns="http://www.w3.org/1999/xhtml" style="writing-mode:vertical-rl"><head><title>Landmarks</title></head>
+                            <body><nav hidden=""><a href="two.xhtml">本文</a></nav></body></html>""".encodeToByteArray())
+                        output.closeEntry()
+                    }
+                }
+            }
+            val original = PublicationIntegrity.capture(file)
+            val book = graph.importService.importEpub(Uri.fromFile(file)).book
+            try {
+                val stored = PublicationIntegrity.capture(graph.publicationStore.resolvePublication(book.publicationFileName))
+                val intent = Intent(context, ReaderActivity::class.java).putExtra(ReaderActivity.EXTRA_BOOK_ID, book.id)
+                ActivityScenario.launch<ReaderActivity>(intent).use { scenario ->
+                    awaitChapter(scenario, "第一章", ReaderTextOrientation.PUBLICATION, "open")
+                    scenario.onActivity { assertTrue(it.navigateToChapter("toc-1")) }
+                    val nav = awaitChapter(scenario, "第二章", ReaderTextOrientation.PUBLICATION, "contents link")
+                    // Wait for the app's fragment alignment, not just DOM load.
+                    val deadline = SystemClock.elapsedRealtime() + 12_000
+                    var result: String?
+                    do {
+                        delay(100)
+                        result = withContext(Dispatchers.Main) {
+                            nav.evaluateJavascript("""
+                                (() => {
+                                   if (document.body.id !== 'chapter-body') return false;
+                                   const p=window.__jrPages, r=document.querySelector('h1').getBoundingClientRect();
+                                   return !!p && p.cuts.length>2 && p.index===0 && r.left>=0 && r.right<=innerWidth+1;
+                                })()
+                            """.trimIndent())
+                        }
+                        var finished = false
+                        scenario.onActivity {
+                            finished = !it.findViewById<android.view.View>(com.jerreader.android.R.id.reader_loading).isShown
+                        }
+                        if (finished && result == "true") break
+                        check(SystemClock.elapsedRealtime() < deadline) { "Body fragment missed the chapter heading: $result" }
+                    } while (true)
+                    scenario.onActivity { it.turnPageForTesting(forward = false) }
+                    awaitChapter(scenario, "第一章", ReaderTextOrientation.PUBLICATION, "previous page")
+                    val endDeadline = SystemClock.elapsedRealtime() + 12_000
+                    while (withContext(Dispatchers.Main) {
+                            nav.evaluateJavascript("window.__jrPages?.index === window.__jrPages?.cuts.length - 1") != "true"
+                        }) {
+                        check(SystemClock.elapsedRealtime() < endDeadline) { "Previous chapter did not reach its last page" }
+                        delay(100)
+                    }
+                    scenario.onActivity { it.turnPageForTesting(forward = true) }
+                    awaitChapter(scenario, "第二章", ReaderTextOrientation.PUBLICATION, "next page")
+                    // Unlike a backwards page turn, the previous-chapter
+                    // command must skip hidden documents and land at the start.
+                    for ((step, title) in listOf(-1 to "第一章", 1 to "第二章")) {
+                        scenario.onActivity { it.goToAdjacentChapter(step) }
+                        awaitChapter(scenario, title, ReaderTextOrientation.PUBLICATION, "chapter button $step")
+                        val limit = SystemClock.elapsedRealtime() + 12_000
+                        while (true) {
+                            var ready = false
+                            scenario.onActivity {
+                                ready = !it.findViewById<android.view.View>(com.jerreader.android.R.id.reader_loading).isShown
+                            }
+                            if (ready && withContext(Dispatchers.Main) {
+                                    nav.evaluateJavascript("window.__jrPages?.index === 0") == "true"
+                                }) break
+                            check(SystemClock.elapsedRealtime() < limit) { "Chapter button missed start of $title" }
+                            delay(100)
+                        }
+                    }
+                }
+                assertTrue("Source changed", PublicationIntegrity.isUnchanged(original))
+                assertTrue("Copy changed", PublicationIntegrity.isUnchanged(stored))
+            } finally {
+                graph.bookService.delete(book.id)
+            }
+        } finally {
+            file.delete()
         }
     }
 
@@ -187,7 +303,8 @@ class ReadiumPublicationIntegrityTest {
     private suspend fun awaitChapter(
         scenario: ActivityScenario<ReaderActivity>,
         title: String,
-        orientation: ReaderTextOrientation
+        orientation: ReaderTextOrientation,
+        action: String = "render"
     ): EpubNavigatorFragment {
         val mode = if (orientation == ReaderTextOrientation.HORIZONTAL) "horizontal-tb" else "vertical-rl"
         val overrides = if (orientation == ReaderTextOrientation.PUBLICATION) 0 else 1
@@ -197,7 +314,7 @@ class ReadiumPublicationIntegrityTest {
                 if (document.readyState !== 'complete' || !document.body) return 'loading';
                 const root = getComputedStyle(document.documentElement);
                 const h = document.querySelector('h1');
-                if (!h || h.textContent !== '$title' || !h.getClientRects().length) return 'wrong chapter';
+                if (!h || h.textContent !== '$title' || !h.getClientRects().length) return 'wrong chapter: '+(h?.textContent || 'no heading')+' page '+window.__jrPages?.index;
                 if (root.getPropertyValue('--book-marker').trim() !== 'calibre') return 'missing publisher style';
                 if (!Array.from(document.querySelectorAll('head style')).some(s => s.textContent.includes('1.136rem')))
                     return 'missing publisher font size';
@@ -221,6 +338,6 @@ class ReadiumPublicationIntegrityTest {
             }
             delay(100)
         }
-        throw AssertionError("$title ($orientation) did not render correctly: $result")
+        throw AssertionError("$action: $title ($orientation) did not render correctly: $result")
     }
 }

@@ -19,49 +19,41 @@ struct ReaderSettingsView: View {
     private var verticalMargins = 1.0
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     /// 窗口不透明度 (2.10.0): nil until the slider is moved.
-    @AppStorage(ReaderWindowSettings.opacityKey)
-    private var windowOpacity: Double?
+
     @AppStorage(ReaderWindowSettings.outsideTapKey)
     private var outsideTapRawValue = ReaderWindowSettings.OutsideTap.closeOnly.rawValue
 
-    init(model: EPUBReaderViewModel) {
+    @State private var choosingFont = false
+    private let translationOnly: Bool
+
+    init(model: EPUBReaderViewModel, translationOnly: Bool = false) {
+        self.translationOnly = translationOnly
         self.model = model
         _translationSettings = ObservedObject(
             wrappedValue: model.translationSettings
         )
     }
 
+    private var translationDetails: some View {
+        TranslationSettingsDetailView(
+            settings: translationSettings,
+            quickSentenceEnabled: quickSentenceTranslationBinding,
+            disablesTapPageTurnsDuringQuickTranslation:
+                disablesTapPageTurnsDuringQuickTranslationBinding,
+            showsQuickSentenceToggle: false,
+            showsAIActionBarToggle: true
+        )
+    }
+
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: JerreaderSpacing.xl) {
-                    if model.isComicBook {
-                        comicBookSection
-                        comicDefaultsSection
-                    } else {
-                        paginationSection
-                    }
-                    interfaceSection
-                    if !model.isComicBook {
-                        interactionSection
-                    }
-                    if model.isReflowableBook {
-                        typographySection
-                        spacingSection
-                    }
-                    backgroundSection
-                    translationSection
+            Group {
+                if translationOnly {
+                    translationDetails
+                } else {
+                    readingOptions
                 }
-                .padding(.horizontal, JerreaderTheme.pagePadding)
-                .padding(.top, JerreaderSpacing.xs)
-                .padding(.bottom, JerreaderSpacing.xxl)
-                .frame(maxWidth: 680)
-                .frame(maxWidth: .infinity)
             }
-            .scrollDismissesKeyboard(.interactively)
-            .background(JerreaderCanvasBackground())
-            .navigationTitle("阅读与翻译")
-            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { dismiss() }
@@ -69,9 +61,39 @@ struct ReaderSettingsView: View {
             }
         }
         .tint(JerreaderTheme.accent)
-        // The swatches are plain buttons; the pill pickers tick their own
-        // selection haptic, so 文字方向 no longer needs one here.
         .sensoryFeedback(.selection, trigger: model.theme)
+    }
+
+    private var readingOptions: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: JerreaderSpacing.xl) {
+                if model.isComicBook {
+                    comicBookSection
+                    comicDefaultsSection
+                } else {
+                    paginationSection
+                }
+                interfaceSection
+                if !model.isComicBook {
+                    interactionSection
+                }
+                if model.isReflowableBook {
+                    typographySection
+                    spacingSection
+                }
+                backgroundSection
+                translationSection
+            }
+            .padding(.horizontal, JerreaderTheme.pagePadding)
+            .padding(.top, JerreaderSpacing.xs)
+            .padding(.bottom, JerreaderSpacing.xxl)
+            .frame(maxWidth: 680)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .background(JerreaderCanvasBackground())
+        .navigationTitle("阅读与翻译")
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     /// Rows appear and disappear with the cards' own spring (a cross-fade
@@ -296,6 +318,9 @@ struct ReaderSettingsView: View {
             return "长按正文可选词或选句翻译，拖动系统选区手柄可精确调整范围。"
         }
         guard model.isQuickSentenceTranslationEnabled else {
+            if model.book.format == .pdf {
+                return "快速翻译已关闭。轻点可识别的词语查词，轻点页面中间的空白处显示或隐藏工具栏。"
+            }
             return model.isReflowableBook
                 ? "已关闭：轻点词语直接查词并记入学习记录，轻点空白处显示或隐藏阅读界面；长按选词、拖动选区仍可翻译。"
                 : "已关闭：轻点正文只显示或隐藏阅读界面；长按选词、拖动选区仍可翻译。"
@@ -312,13 +337,24 @@ struct ReaderSettingsView: View {
                 Text("字体")
                     .accessibilityHidden(true)
                 Spacer(minLength: JerreaderSpacing.sm)
-                Picker("字体", selection: fontChoiceBinding) {
-                    ForEach(ReaderFontChoice.allCases) { font in
-                        Text(font.title).tag(font)
+                Button {
+                    choosingFont = true
+                } label: {
+                    HStack(spacing: JerreaderSpacing.xs) {
+                        Text(model.fontChoice.title)
+                            .multilineTextAlignment(.trailing)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.caption.weight(.semibold))
                     }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
-                .pickerStyle(.menu)
-                .labelsHidden()
+                .accessibilityLabel("字体")
+                .accessibilityValue(model.fontChoice.title)
+                .popover(isPresented: $choosingFont) {
+                    fontChoices.presentationCompactAdaptation(.popover)
+                }
             }
             .readerSettingsRow()
 
@@ -476,14 +512,7 @@ struct ReaderSettingsView: View {
                 // The interaction toggles now live in this sheet's own
                 // 阅读交互 section, so the detail view is purely about the
                 // translation service itself.
-                TranslationSettingsDetailView(
-                    settings: translationSettings,
-                    quickSentenceEnabled: quickSentenceTranslationBinding,
-                    disablesTapPageTurnsDuringQuickTranslation:
-                        disablesTapPageTurnsDuringQuickTranslationBinding,
-                    showsQuickSentenceToggle: false,
-                    showsAIActionBarToggle: true
-                )
+                translationDetails
             } label: {
                 HStack(spacing: JerreaderSpacing.sm) {
                     JerreaderIconTile(systemImage: "character.bubble", size: 32)
@@ -528,31 +557,7 @@ struct ReaderSettingsView: View {
 
     /// 窗口不透明度: the paper's share over the glass or blur; the text is
     /// always opaque. Default 25% on glass, 92% without it.
-    private var windowOpacityRow: some View {
-        let hasBlur = JerreaderGlassCardSurface<RoundedRectangle>.drawsGlass(
-            reduceTransparency: reduceTransparency
-        )
-        let range = hasBlur ? ReaderWindowSettings.blurRange : ReaderWindowSettings.solidRange
-        let value = ReaderWindowSettings.resolvedOpacity(stored: windowOpacity, hasBlur: hasBlur)
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("窗口不透明度")
-                Spacer()
-                Text(value.formatted(.percent.precision(.fractionLength(0))))
-                    .foregroundStyle(.secondary).monospacedDigit()
-                    .accessibilityIdentifier("reader-window-opacity-value")
-            }
-            Slider(
-                value: Binding(get: { value }, set: { windowOpacity = $0 }),
-                in: range,
-                step: 0.05
-            )
-            .accessibilityLabel("窗口不透明度")
-            .accessibilityIdentifier("reader-window-opacity")
-            .accessibilityValue(value.formatted(.percent.precision(.fractionLength(0))))
-            ReaderBlurControl(opacity: $windowOpacity)
-        }
-    }
+    private var windowOpacityRow: some View { ReaderPaperControls(quick: false) }
 
     private var pageMarginLabel: String {
         switch model.pageMargins {
@@ -569,8 +574,32 @@ struct ReaderSettingsView: View {
         return "\(model.paragraphSpacing.formatted(.number.precision(.fractionLength(1)))) em"
     }
 
-    private var fontChoiceBinding: Binding<ReaderFontChoice> {
-        Binding(get: { model.fontChoice }, set: { model.updateFontChoice($0) })
+    private var fontChoices: some View {
+        VStack(spacing: 0) {
+            ForEach(ReaderFontChoice.allCases) { font in
+                let selected = model.fontChoice == font
+                Button {
+                    choosingFont = false
+                    if !selected { model.updateFontChoice(font) }
+                } label: {
+                    HStack(spacing: JerreaderSpacing.sm) {
+                        Image(systemName: "checkmark")
+                            .opacity(selected ? 1 : 0)
+                            .accessibilityHidden(true)
+                        Text(font.title)
+                            .foregroundStyle(.primary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                    }
+                    .frame(minHeight: 44)
+                    .padding(.horizontal)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .padding(.vertical, JerreaderSpacing.xs)
+        .frame(idealWidth: 260, maxWidth: 300)
     }
 
     private var fontPointSizeBinding: Binding<Double> {

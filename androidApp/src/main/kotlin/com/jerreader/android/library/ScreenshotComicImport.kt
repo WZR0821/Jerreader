@@ -252,16 +252,17 @@ class ScreenshotComicImportViewModel(
     }
 
     internal val edits = EditSession()
-    internal suspend fun commitPages(rows: List<Pair<ScreenshotPick, Boolean>>) {
-        val current = analysis ?: return
+    internal suspend fun commitPages(rows: List<Pair<ScreenshotPick, Boolean>>): Boolean {
+        val current = analysis ?: return false
         val replacement = service.updated(current, rows.map { it.first })
-        if (current !== analysis || stage != Stage.Reviewing) return
+        if (current !== analysis || stage != Stage.Reviewing) return false
         edits.previous.add(EditSnapshot(current, items.toList()))
         if (edits.previous.size > 8) edits.previous.removeAt(0)
         edits.following.clear()
         analysis = replacement
         items.clear()
         items.addAll(rows.mapIndexed { i, row -> ScreenshotReviewItem(i, row.second) })
+        return true
     }
 
     internal fun restoreEdit(undo: Boolean) {

@@ -24,6 +24,8 @@ struct LibraryView: View {
     private var shelfKindRawValue = LibraryShelfKind.books.rawValue
 
     @State private var isShowingImportOptions = false
+    // Wait for both sheets to close before presenting an error or the reader.
+    @State private var pendingBookPick: (Result<[URL], Error>, LibraryImportChoice, LibraryShelfKind)?
     @State private var isShowingBackupRestore = false
     @State private var isImporting = false
     @State private var incomingImportURLInProgress: URL?
@@ -118,6 +120,11 @@ struct LibraryView: View {
     }
 
     // MARK: Sections (2.5.0)
+
+    private var deletionTitle: String {
+        let kind = pendingDeletion.map { LibraryShelfKind(sourceFormat: $0.sourceFormat) } ?? shelfKind
+        return kind == .comics ? "删除这本漫画？" : "删除这本电子书？"
+    }
 
     private var shelfKind: LibraryShelfKind {
         LibraryShelfKind(storageValue: shelfKindRawValue)
@@ -288,7 +295,7 @@ struct LibraryView: View {
                         JerreaderSymbol(name: "plus", size: 22)
                     }
                     .disabled(isImporting)
-                    .accessibilityLabel("导入电子书")
+                    .accessibilityLabel(shelfKind == .books ? "导入电子书" : "导入漫画文件")
                     .accessibilityHint(JerreaderFormatCopy.importHint(for: shelfKind))
 
                     Menu {
@@ -342,6 +349,11 @@ struct LibraryView: View {
         }
         .tint(JerreaderTheme.accent)
         .sheet(isPresented: $isShowingImportOptions, onDismiss: {
+            if let (result, choice, shelf) = pendingBookPick {
+                pendingBookPick = nil
+                handleImporterResult(result, choice: choice, shelf: shelf)
+                return
+            }
             // 截图成册 opens only once the import sheet has gone.
             if let pendingScan = pendingPhotoScan {
                 pendingPhotoScan = nil
@@ -356,7 +368,8 @@ struct LibraryView: View {
                 shelf: shelfKind,
                 isImporting: isImporting,
                 onImporterResult: { result, choice, shelf in
-                    handleImporterResult(result, choice: choice, shelf: shelf)
+                    pendingBookPick = (result, choice, shelf)
+                    isShowingImportOptions = false
                 },
                 onScreenshots: { source in
                     pendingScreenshotImport = ScreenshotImportRequest(source: source)
@@ -430,7 +443,7 @@ struct LibraryView: View {
             .presentationDragIndicator(.visible)
         }
         .confirmationDialog(
-            "删除这本电子书？",
+            deletionTitle,
             isPresented: Binding(
                 get: { pendingDeletion != nil },
                 set: { if !$0 { pendingDeletion = nil } }
@@ -919,7 +932,7 @@ struct LibraryView: View {
 
             VStack(spacing: 14) {
                 JerreaderLoadingGlyph(systemImage: "books.vertical.fill", size: 62)
-                Text("正在整理这本书…")
+                Text("正在导入书籍…")
                     .font(.headline)
                 Text("正在校验格式，并把阅读副本与封面保存到本机")
                     .font(.caption)
@@ -942,10 +955,12 @@ struct LibraryView: View {
         choice: LibraryImportChoice,
         shelf: LibraryShelfKind
     ) {
-        isShowingImportOptions = false
-
         switch result {
         case let .success(urls):
+            if urls.count > 1 {
+                Task { await importBatch(urls, choice: choice, shelf: shelf) }
+                return
+            }
             guard let url = urls.first else { return }
             // The picker already greys other files out; the name is checked
             // all the same, by the rule Android needs for AZW3 and MOBI.
@@ -954,11 +969,11 @@ struct LibraryView: View {
                 choice: choice,
                 on: shelf
             ) else {
+                BookDirectoryAccess.removeStagedCopy(url)
                 showToast(LibraryShelfPolicy.wrongFileMessage(choice, on: shelf))
                 return
             }
             Task {
-                defer { BookDirectoryAccess.removeStagedCopy(url) }
                 await importBook(
                     from: url,
                     opensAfterImport: true,
@@ -1007,30 +1022,30 @@ struct LibraryView: View {
               // harness on the book a tester placed in tmp, which the
               // sample-book hook below imports.
               !arguments.contains("--jerreader-ruby-region-ui-test"),
-              !didStartSelectionUITestImport,
-              let fixtureURL = Bundle.main.url(
-                  forResource: "UITestRubyBook",
-                  withExtension: "epub"
-              )
+              !didStartSelectionUITestImport
         else { return }
 
-        didStartSelectionUITestImport = true
-        // 2.5.0: a book a tester placed in tmp (the one the furigana-region
-        // checks read) comes first, so the real-book checks run on a real
-        // book without one being copied into the app bundle. A copy is
-        // imported so the placed book stays for the next launch.
-        let fileManager = FileManager.default
-        let placedBook = fileManager.temporaryDirectory
-            .appendingPathComponent("JerreaderUITestBook.epub")
-        var url = fixtureURL
-        if fileManager.fileExists(atPath: placedBook.path) {
-            let copy = fileManager.temporaryDirectory
-                .appendingPathComponent("JerreaderUITestBook-import.epub")
-            try? fileManager.removeItem(at: copy)
-            if (try? fileManager.copyItem(at: placedBook, to: copy)) != nil {
+        // Real-book runs provide their own file. They must also work on
+        // builds that have no EPUB bundled with the app.
+        let files = FileManager.default
+        let placed = files.temporaryDirectory.appendingPathComponent("JerreaderUITestBook.epub")
+        let url: URL
+        if files.fileExists(atPath: placed.path) {
+            let copy = files.temporaryDirectory.appendingPathComponent("JerreaderUITestBook-import.epub")
+            do {
+                if files.fileExists(atPath: copy.path) { try files.removeItem(at: copy) }
+                try files.copyItem(at: placed, to: copy)
                 url = copy
+            } catch {
+                assertionFailure("Could not prepare the real-book UI test copy")
+                return
             }
+        } else if let bundled = Bundle.main.url(forResource: "UITestRubyBook", withExtension: "epub") {
+            url = bundled
+        } else {
+            return
         }
+        didStartSelectionUITestImport = true
         Task { @MainActor in
             await importBook(from: url, opensAfterImport: true)
         }
@@ -1086,6 +1101,15 @@ struct LibraryView: View {
             // a placed book usually opens on its cover.
             let wantsWrittenText = ProcessInfo.processInfo.arguments
                 .contains("--jerreader-sample-text-ui-test")
+            #if DEBUG
+            // Compare all four materials at a known paper opacity, regardless of
+            // the preceding UI run. This applies only to the generated test book.
+            if wantsWrittenText && ProcessInfo.processInfo.arguments.contains("--jerreader-paper-comparison") {
+                var paper = ReaderPaperPreference()
+                paper.plain = 25
+                UserDefaults.standard.set(try JSONEncoder().encode(paper), forKey: "reader.paper.novel")
+            }
+            #endif
             if !wantsWrittenText, fileManager.fileExists(atPath: placedBook.path) {
                 // Import a copy so the placed book survives for the next launch.
                 url = temporary.appendingPathComponent("JerreaderUITestBook-import.epub")
@@ -1105,12 +1129,98 @@ struct LibraryView: View {
 #endif
 
     @MainActor
+    private func importAndSave(
+        from url: URL, existing: Set<String>, asComic: Bool, keepsOriginalLayout: Bool
+    ) async throws -> BookRecord {
+        let imported = try await importer.importBook(
+            from: url,
+            existingFingerprints: existing,
+            asComic: asComic,
+            keepsOriginalLayout: keepsOriginalLayout
+        )
+        let appearance = ReaderAppearanceDefaults.current()
+        let record = BookRecord(
+            publicationIdentifier: imported.publicationIdentifier,
+            title: imported.title,
+            author: imported.author,
+            language: imported.language,
+            sourceFormat: imported.sourceFormat.rawValue,
+            localFileName: imported.localFileName,
+            coverFileName: imported.coverFileName,
+            fileFingerprint: imported.fileFingerprint,
+            readerFontSize: appearance.fontSize,
+            readerTheme: appearance.theme.rawValue,
+            readerScrollEnabled: appearance.readingMode.scrollEnabled,
+            readerFontFamily: appearance.fontChoice.rawValue,
+            readerLineHeight: appearance.lineHeight,
+            readerParagraphSpacing: appearance.paragraphSpacing,
+            readerPageMargins: appearance.pageMargins,
+            readerCustomBackgroundHex: appearance.customBackgroundHex,
+            readerCustomSelectionColorHex:
+                appearance.customSelectionColorHex,
+            readerTextOrientation: initialReaderTextOrientation(
+                for: imported.language,
+                appearance: appearance
+            )
+        )
+        // A comic's page direction as its file declared it (2.2.0).
+        if let direction = imported.comicDirection {
+            record.readerDetectedPublicationLayout = direction.rawValue
+        }
+        modelContext.insert(record)
+
+        do {
+            try modelContext.save()
+        } catch {
+            modelContext.rollback()
+            await importer.discardImportedFiles(imported)
+            throw BookImportError.persistenceFailed
+        }
+
+        return record
+    }
+
+    @MainActor
+    private func importBatch(_ urls: [URL], choice: LibraryImportChoice, shelf: LibraryShelfKind) async {
+        guard !isImporting else {
+            urls.forEach(BookDirectoryAccess.removeStagedCopy)
+            return
+        }
+        isImporting = true
+        defer { isImporting = false }
+        var first: BookRecord?
+        let result = await PublicationBatchResult.run(
+            urls, choice: choice, shelf: shelf, existing: Set(books.map(\.fileFingerprint))
+        ) { url, known in
+            let record = try await importAndSave(
+                from: url, existing: known, asComic: LibraryShelfPolicy.importsAsComic(on: shelf),
+                keepsOriginalLayout: false
+            )
+            if first == nil { first = record }
+            return record.fileFingerprint
+        }
+        guard !Task.isCancelled else { return }
+        if let first { showSection(of: first) }
+        alert = LibraryAlert(title: "导入完成", message: result.message)
+    }
+
+    @MainActor
     private func importBook(
         from url: URL,
         opensAfterImport: Bool = false,
         asComic: Bool = false,
         keepsOriginalLayout: Bool = false
     ) async {
+        await importBook(file: BookDirectoryAccess.PickedFile(url), opensAfterImport: opensAfterImport,
+                         asComic: asComic, keepsOriginalLayout: keepsOriginalLayout)
+    }
+
+    @MainActor
+    private func importBook(
+        file: BookDirectoryAccess.PickedFile, opensAfterImport: Bool, asComic: Bool, keepsOriginalLayout: Bool
+    ) async {
+        defer { withExtendedLifetime(file) {} }
+        let url = file.url
         guard !isImporting else { return }
         isImporting = true
         defer { isImporting = false }
@@ -1119,51 +1229,10 @@ struct LibraryView: View {
         let shelfAtImport = shelfKind
 
         do {
-            let imported = try await importer.importBook(
-                from: url,
-                existingFingerprints: Set(books.map(\.fileFingerprint)),
-                asComic: asComic,
+            let record = try await importAndSave(
+                from: url, existing: Set(books.map(\.fileFingerprint)), asComic: asComic,
                 keepsOriginalLayout: keepsOriginalLayout
             )
-            let appearance = ReaderAppearanceDefaults.current()
-            let record = BookRecord(
-                publicationIdentifier: imported.publicationIdentifier,
-                title: imported.title,
-                author: imported.author,
-                language: imported.language,
-                sourceFormat: imported.sourceFormat.rawValue,
-                localFileName: imported.localFileName,
-                coverFileName: imported.coverFileName,
-                fileFingerprint: imported.fileFingerprint,
-                readerFontSize: appearance.fontSize,
-                readerTheme: appearance.theme.rawValue,
-                readerScrollEnabled: appearance.readingMode.scrollEnabled,
-                readerFontFamily: appearance.fontChoice.rawValue,
-                readerLineHeight: appearance.lineHeight,
-                readerParagraphSpacing: appearance.paragraphSpacing,
-                readerPageMargins: appearance.pageMargins,
-                readerCustomBackgroundHex: appearance.customBackgroundHex,
-                readerCustomSelectionColorHex:
-                    appearance.customSelectionColorHex,
-                readerTextOrientation: initialReaderTextOrientation(
-                    for: imported.language,
-                    appearance: appearance
-                )
-            )
-            // A comic's page direction as its file declared it (2.2.0).
-            if let direction = imported.comicDirection {
-                record.readerDetectedPublicationLayout = direction.rawValue
-            }
-            modelContext.insert(record)
-
-            do {
-                try modelContext.save()
-            } catch {
-                modelContext.rollback()
-                await importer.discardImportedFiles(imported)
-                throw BookImportError.persistenceFailed
-            }
-
             // The shelf follows the new book to its section (2.5.0); an EPUB
             // imported on 书籍 that turned out to be pictures says so.
             showSection(of: record)
@@ -1222,7 +1291,7 @@ struct LibraryView: View {
             // say why and offer the book as it is (2.2.2).
             if let layout = error as? ComicEPUBUnsupportedLayoutError {
                 alert = nil
-                libraryPrompt = .originalLayout(url: url, message: layout.errorDescription ?? "")
+                libraryPrompt = .originalLayout(file: file, message: layout.errorDescription ?? "")
                 return
             }
 
@@ -1276,10 +1345,10 @@ struct LibraryView: View {
     @ViewBuilder
     private func libraryPromptActions(_ prompt: LibraryPrompt) -> some View {
         switch prompt {
-        case let .originalLayout(url, _):
+        case let .originalLayout(file, _):
             Button("用原版打开") {
                 libraryPrompt = nil
-                Task { await importBook(from: url, opensAfterImport: true, keepsOriginalLayout: true) }
+                Task { await importBook(file: file, opensAfterImport: true, asComic: false, keepsOriginalLayout: true) }
             }
             Button("取消", role: .cancel) {
                 libraryPrompt = nil
@@ -1459,12 +1528,12 @@ struct LibraryReaderSession: Identifiable {
 
 /// What the shelf asks about a comic import or rebuild (2.2.2).
 private enum LibraryPrompt: Identifiable {
-    case originalLayout(url: URL, message: String)
+    case originalLayout(file: BookDirectoryAccess.PickedFile, message: String)
     case comicRegeneration(PendingComicRegeneration)
 
     var id: String {
         switch self {
-        case let .originalLayout(url, _): return "original:\(url.absoluteString)"
+        case let .originalLayout(file, _): return "original:\(file.url.absoluteString)"
         case let .comicRegeneration(pending): return "regenerate:\(pending.plan.newLocalFileName)"
         }
     }
@@ -1510,11 +1579,11 @@ struct ComicRegenerationPreview: Equatable {
 /// by picture (`ComicPageRemap`).
 @MainActor
 enum ComicRegenerationApplier {
-    /// A comic whose library copy is a CBZ: one Jerreader may have made
-    /// from an EPUB. Whether it was is checked against the picked file.
-    /// Not for a comic made from screenshots (2.6.0): it has no original EPUB.
+    /// Older copies with no source marker need a separate, off-main fingerprint check.
     static func canRegenerate(_ book: BookRecord) -> Bool {
-        book.format == .comic && book.localFileName.lowercased().hasSuffix(".cbz") && !book.isScreenshotComic
+        let name = book.localFileName.lowercased()
+        return book.format == .comic && name.hasSuffix(".cbz") && !book.isScreenshotComic
+            && !name.hasSuffix("-direct.cbz") && !name.hasSuffix("-mobi.cbz")
     }
 
     static func preview(
@@ -2192,31 +2261,57 @@ private struct BookImportOptionsView: View {
     /// 拍照扫描 (2.10.0 R5): the page is opened with the camera or the picked photos.
     let onPhotoScan: (PhotoScanStart) -> Void
 
-    @State private var isShowingFileImporter = false
+    private struct FilePick: Identifiable {
+        let id = UUID()
+        let contentTypes: [UTType]
+    }
+
+    @State private var filePick: FilePick?
     @AppStorage("library.directoryMode") private var lastDirectoryMode = false
     @State private var directoryMode = false
-    @State private var compatibility = false
     @State private var showDirectory = false
     @State private var activePick: UUID?
     @State private var didLoadMode = false
 
     private func chooseFile(compatible: Bool = false) {
-        guard !isImporting else { return }
+        guard !isImporting, filePick == nil, !showDirectory else { return }
         pickProblem = nil
         if directoryMode && !compatible { showDirectory = true; return }
         #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--jerreader-import-batch-ui-test") {
+            do {
+                let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+                defer { try? FileManager.default.removeItem(at: root) }
+                var picks: [URL] = []
+                do {
+                    for (name, text) in [("清晨.txt", "朝の風が吹いた。"), ("冒充.epub", "invalid"),
+                                         ("清晨副本.txt", "朝の風が吹いた。"), ("黄昏.txt", "夕陽が沈んだ。")] {
+                        let source = root.appendingPathComponent(name)
+                        try Data(text.utf8).write(to: source)
+                        picks.append(try BookDirectoryAccess.copy(root: root, file: source))
+                    }
+                } catch {
+                    picks.forEach(BookDirectoryAccess.removeStagedCopy)
+                    throw error
+                }
+                finishPick(.success(picks))
+            } catch { finishPick(.failure(error)) }
+            return
+        }
         if Self.wrongPickFixture {
             if selectedFormat == .pdf { finishPick(.success([URL(fileURLWithPath: "/tmp/wrong-file.txt")])) }
             return
         }
         #endif
-        compatibility = compatible
-        if !compatible && selectedFormat.allowedContentTypes(on: shelf).isEmpty {
+        let types: [UTType] = compatible ? [.data] : selectedFormat.allowedContentTypes(on: shelf)
+        if types.isEmpty {
             pickProblem = "系统无法识别此格式，请使用兼容模式。"
             return
         }
-        activePick = UUID()
-        isShowingFileImporter = true
+        let request = FilePick(contentTypes: types)
+        activePick = request.id
+        filePick = request
     }
     /// 拍照扫描 sits beside the format buttons on 漫画 but is not a file format
     /// (so it is not in `LibraryShelfPolicy.importChoices`, which both apps check).
@@ -2228,20 +2323,21 @@ private struct BookImportOptionsView: View {
     /// 2.10.0 R2 (R1-导入-1): why the last pick was not taken ("这不是 PDF
     /// 文件，请重新选择。"); the page stays open until a good one is picked.
     @State private var pickProblem: String?
+    @State private var pendingDirectoryFile: URL?
 
     /// What the picker handed back. A file whose name is not of the chosen
     /// format keeps this page open and says why, so the next pick is one tap
     /// away (as on Android); anything else ends the page as it always did.
-    private func finishPick(_ result: Result<[URL], Error>) {
+    private func finishPick(_ result: Result<[URL], Error>, fromDirectory: Bool = false) {
         guard case let .success(picked) = result else { pickProblem = "无法读取文件，请重选。"; return }
         guard !picked.isEmpty else { return }
-        if case let .success(urls) = result, let url = urls.first,
+        if picked.count == 1, let url = picked.first,
            !LibraryShelfPolicy.accepts(fileName: url.lastPathComponent, choice: selectedFormat, on: shelf) {
+            BookDirectoryAccess.removeStagedCopy(url)
             pickProblem = LibraryShelfPolicy.wrongFileMessage(selectedFormat, on: shelf)
             return
         }
-        lastDirectoryMode = directoryMode && !compatibility
-        dismiss()
+        lastDirectoryMode = fromDirectory
         onImporterResult(result, selectedFormat, shelf)
     }
 
@@ -2279,6 +2375,11 @@ private struct BookImportOptionsView: View {
                         Text("选到不支持的文件时会提示，不会导入。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                        if !directoryMode && !photoScanSelected && selectedFormat != .screenshots {
+                            Text("可多选文件。多选时逐本导入，完成后显示结果，不自动打开。")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                         if let pickProblem {
                             Text(pickProblem)
                                 .font(.caption.weight(.semibold))
@@ -2376,22 +2477,23 @@ private struct BookImportOptionsView: View {
         .onAppear {
             if !didLoadMode { directoryMode = lastDirectoryMode; didLoadMode = true }
         }
-        .sheet(isPresented: $showDirectory) {
+        .sheet(isPresented: $showDirectory, onDismiss: {
+            guard let url = pendingDirectoryFile else { return }
+            pendingDirectoryFile = nil
+            finishPick(.success([url]), fromDirectory: true)
+        }) {
             BookDirectoryBrowser(shelf: shelf, format: $selectedFormat) { url in
+                pendingDirectoryFile = url
                 showDirectory = false
-                compatibility = false
-                Task { @MainActor in
-                    await Task.yield()
-                    finishPick(.success([url]))
-                }
             }
         }
-        .sheet(isPresented: $isShowingFileImporter, onDismiss: { activePick = nil }) {
-            let token = activePick
-            CopyingDocumentPicker(contentTypes: compatibility ? [.data] : selectedFormat.allowedContentTypes(on: shelf)) { result in
-                guard let token, activePick == token else { return }
+        .sheet(item: $filePick) { request in
+            CopyingDocumentPicker(contentTypes: request.contentTypes, multiple: true) { result in
+                // The system can dismiss its sheet before delivering the copied URLs.
+                // Only a new request or this request's own callback retires its ID.
+                guard activePick == request.id else { return }
                 activePick = nil
-                isShowingFileImporter = false
+                filePick = nil
                 finishPick(result)
             }
             .ignoresSafeArea()
@@ -2548,8 +2650,10 @@ private struct BookImportOptionsView: View {
     private var fileMethods: some View {
         Button { chooseFile() } label: {
             TransferMethodCard(
-                title: "选择\(selectedFormat.filePickerTitle(on: shelf))",
-                description: "从“文件”、iCloud Drive、下载目录或外接存储中选择。系统会交给Jerreader一个只读副本，不会直接打开或写回原文件；当前支持\(selectedFormat.filePickerDescription(on: shelf))；选到不支持的文件时会提示，不会导入。",
+                title: directoryMode ? "浏览文件夹" : "选择\(selectedFormat.filePickerTitle(on: shelf))",
+                description: directoryMode
+                    ? "选择并授权一个文件夹，按格式查找文件。可以包含子文件夹，选中的文件会复制到本机。"
+                    : "从“文件”、iCloud Drive、下载目录或外接存储中选择。系统会交给Jerreader一个只读副本，不会直接打开或写回原文件；当前支持\(selectedFormat.filePickerDescription(on: shelf))；选到不支持的文件时会提示，不会导入。",
                 icon: "FOLDER",
                 showsDisclosure: true
             )
@@ -2594,6 +2698,7 @@ private enum ScreenshotPickerMode: String, Identifiable {
 /// never read, coordinated, or materialised by this app.
 private struct CopyingDocumentPicker: UIViewControllerRepresentable {
     let contentTypes: [UTType]
+    var multiple = false
     let onResult: (Result<[URL], Error>) -> Void
 
     func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
@@ -2601,7 +2706,7 @@ private struct CopyingDocumentPicker: UIViewControllerRepresentable {
             forOpeningContentTypes: contentTypes,
             asCopy: true
         )
-        picker.allowsMultipleSelection = false
+        picker.allowsMultipleSelection = multiple
         picker.shouldShowFileExtensions = true
         picker.delegate = context.coordinator
         return picker
@@ -2833,8 +2938,72 @@ private enum SampleBookUITestText {
 }
 #endif
 
+/// Each file commits independently. Keep a local fingerprint set because SwiftData's
+/// shelf query need not have refreshed by the time the next file is checked.
+struct PublicationBatchResult {
+    private(set) var imported = 0
+    private(set) var duplicates = 0
+    private(set) var failed = 0
+    private(set) var firstIssue: String?
+
+    var message: String {
+        let counts = "成功 \(imported) 本，重复 \(duplicates) 本，失败 \(failed) 本。"
+        return counts + (firstIssue.map { "\n" + $0 } ?? "")
+    }
+
+    private mutating func failure(_ index: Int, _ url: URL, _ reason: String) {
+        failed += 1
+        guard firstIssue == nil else { return }
+        let leaf = url.lastPathComponent.components(separatedBy: "\\").last ?? ""
+        let name = leaf.components(separatedBy: .controlCharacters).joined().trimmingCharacters(in: .whitespacesAndNewlines)
+        let label = name.count > 48 ? "\(name.prefix(30))…\(name.suffix(17))" : name
+        let detail = label.isEmpty ? "" : "（\(label)）"
+        firstIssue = "第 \(index + 1) 项未导入\(detail)，" + reason
+    }
+
+    @MainActor
+    static func run(
+        _ urls: [URL], choice: LibraryImportChoice, shelf: LibraryShelfKind,
+        existing: Set<String>, save: (URL, Set<String>) async throws -> String
+    ) async -> PublicationBatchResult {
+        var summary = PublicationBatchResult()
+        var known = existing
+        defer { urls.forEach(BookDirectoryAccess.removeStagedCopy) }
+        for (index, url) in urls.enumerated() {
+            guard !Task.isCancelled else { break }
+            guard LibraryShelfPolicy.accepts(fileName: url.lastPathComponent, choice: choice, on: shelf) else {
+                summary.failure(index, url, LibraryShelfPolicy.wrongFileMessage(choice, on: shelf))
+                continue
+            }
+            do {
+                let fingerprint = try await save(url, known)
+                known.insert(fingerprint)
+                summary.imported += 1
+            } catch is DuplicateBookImportError {
+                summary.duplicates += 1
+            } catch is ComicEPUBUnsupportedLayoutError {
+                summary.failure(index, url, "请单独选择并用原版打开。")
+            } catch is CancellationError {
+                if Task.isCancelled { break }
+                summary.failure(index, url, "读取中断，请重试。")
+            } catch {
+                summary.failure(index, url, (error as? BookImportError)?.errorDescription ?? "请检查文件和读取权限。")
+            }
+        }
+        return summary
+    }
+}
+
 /// Only enumerates metadata. The selected file is coordinated and copied while the tree grant is held.
 enum BookDirectoryAccess {
+    /// The original-layout alert may outlive the first import attempt. Retain
+    /// the temporary copy until the alert is dismissed or its retry finishes.
+    final class PickedFile: Sendable {
+        let url: URL
+        init(_ url: URL) { self.url = url }
+        deinit { BookDirectoryAccess.removeStagedCopy(url) }
+    }
+
     struct Entry: Identifiable, Sendable {
         let url: URL
         let folder: Bool
@@ -2843,31 +3012,51 @@ enum BookDirectoryAccess {
     }
 
     static func list(root: URL, folder: URL, format: LibraryImportChoice, shelf: LibraryShelfKind, recursive: Bool) throws -> [Entry] {
+        try scan(root: root, folder: folder, format: format, shelf: shelf, recursive: recursive).entries
+    }
+
+    struct Listing: Sendable {
+        let entries: [Entry]
+        let limited: Bool
+    }
+
+    static func scan(root: URL, folder: URL, format: LibraryImportChoice, shelf: LibraryShelfKind,
+                     recursive: Bool, limit: Int = 2000) throws -> Listing {
         let scoped = root.startAccessingSecurityScopedResource()
         defer { if scoped { root.stopAccessingSecurityScopedResource() } }
         let manager = FileManager.default
+        let base = root.resolvingSymlinksInPath().standardizedFileURL.path
+        let current = folder.resolvingSymlinksInPath().standardizedFileURL.path
+        guard current == base || current.hasPrefix(base + "/") else { throw CocoaError(.fileReadNoPermission) }
         var result: [Entry] = []
+        var limited = false
         var pending = [(folder, 0)]
         var seen = 0
         let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey, .isRegularFileKey]
-        while let (dir, depth) = pending.popLast() {
+        walk: while let (dir, depth) = pending.popLast() {
             let children = try manager.contentsOfDirectory(at: dir, includingPropertiesForKeys: Array(keys),
                                                             options: [.skipsHiddenFiles, .skipsPackageDescendants])
             for child in children {
                 try Task.checkCancellation()
                 seen += 1
-                guard seen <= 50_000, result.count < 2000 else { throw CocoaError(.fileReadTooLarge) }
+                if seen > 50_000 { limited = true; break walk }
+                if child.lastPathComponent.hasPrefix("~$") || child.lastPathComponent.hasSuffix("~") { continue }
                 let properties = try child.resourceValues(forKeys: keys)
                 if properties.isSymbolicLink == true { continue }
                 let isDir = properties.isDirectory == true
-                if isDir && recursive && depth < 6 { pending.append((child, depth + 1)) }
+                if isDir && recursive {
+                    if depth < 6 { pending.append((child, depth + 1)) } else { limited = true }
+                }
                 if isDir ? depth == 0 : (properties.isRegularFile == true && LibraryShelfPolicy.accepts(
                     fileName: child.lastPathComponent, choice: format, on: shelf)) {
+                    if result.count >= limit { limited = true; break walk }
                     result.append(Entry(url: child, folder: isDir, path: String(child.path.dropFirst(folder.path.count + 1))))
                 }
             }
         }
-        return result.sorted { $0.folder != $1.folder ? $0.folder : $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+        return Listing(entries: result.sorted {
+            $0.folder != $1.folder ? $0.folder : $0.path.localizedStandardCompare($1.path) == .orderedAscending
+        }, limited: limited)
     }
 
     private static var staging: URL { FileManager.default.temporaryDirectory.appendingPathComponent("JerreaderDirectoryCopies", isDirectory: true) }
@@ -2911,6 +3100,7 @@ private struct BookDirectoryBrowser: View {
     @AppStorage("library.authorizedDirectory") private var bookmark = Data()
     @State private var root: URL?
     @State private var folder: URL?
+    @State private var limited = false
     @State private var entries: [BookDirectoryAccess.Entry] = []
     @State private var recursive = false
     @State private var picking = false
@@ -2942,6 +3132,7 @@ private struct BookDirectoryBrowser: View {
                 }
                 if busy { ProgressView() }
                 if let failure { Text(failure).foregroundStyle(.red); Button("重试") { refresh() } }
+                if limited { Text("已达到扫描上限。可从以下结果选择，或打开子文件夹继续查找。") }
                 if !busy && failure == nil && entries.isEmpty && root != nil { Text("这里没有所选格式的文件") }
                 ForEach(entries) { entry in
                     Button {
@@ -2963,6 +3154,8 @@ private struct BookDirectoryBrowser: View {
             if !bookmark.isEmpty, let url = try? URL(resolvingBookmarkData: bookmark, options: [.withoutUI],
                                                       relativeTo: nil, bookmarkDataIsStale: &stale), !stale {
                 root = url; folder = url; refresh()
+            } else if !bookmark.isEmpty {
+                failure = "原文件夹授权已失效，请重新选择文件夹。"
             } else { picking = true }
         }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { result in
@@ -2975,20 +3168,22 @@ private struct BookDirectoryBrowser: View {
     }
 
     private func refresh() {
-        generation = UUID(); worker?.cancel(); busy = false; entries = []; failure = nil
+        generation = UUID(); worker?.cancel(); busy = false; entries = []; limited = false; failure = nil
         guard let root, let folder else { return }
         let token = generation, choice = format, kind = shelf, deep = recursive
         busy = true
         worker = Task {
             let listing = Task.detached(priority: .userInitiated) {
-                try BookDirectoryAccess.list(root: root, folder: folder, format: choice, shelf: kind, recursive: deep)
+                try BookDirectoryAccess.scan(root: root, folder: folder, format: choice, shelf: kind, recursive: deep)
             }
             let result = await withTaskCancellationHandler(operation: { await listing.result }, onCancel: { listing.cancel() })
             guard generation == token else { return }
             busy = false
             switch result {
-            case .success(let files): entries = files
-            case .failure: failure = "目录过大、没有读取权限或暂不可用，请重新选择文件夹。"
+            case .success(let listing):
+                entries = listing.entries
+                limited = listing.limited
+            case .failure: failure = "没有读取权限或目录暂不可用，请重新选择文件夹。"
             }
         }
     }

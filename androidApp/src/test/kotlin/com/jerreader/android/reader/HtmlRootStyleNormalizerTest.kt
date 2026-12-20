@@ -100,4 +100,17 @@ class HtmlRootStyleNormalizerTest {
             if (mode != null) assertEquals(ReaderWritingModeCss.css(mode), styles.item(0).textContent)
         }
     }
+
+    @Test fun selfClosingHeadAndFakeTagsInCommentsKeepTheirEncoding() {
+        val source = """<html style="color:red"><!-- <head> --><head data-a=">" /><body>日本語</body></html>"""
+        for (encoding in listOf(Charsets.UTF_16LE, Charsets.UTF_16BE, Charsets.UTF_8)) {
+            val bytes = ("\uFEFF" + source).toByteArray(encoding)
+            val served = ReaderWritingModeCss.inject(HtmlRootStyleNormalizer.normalize(bytes), "vertical")
+            val text = String(served, encoding)
+            assertTrue(text.contains("<!-- <head> -->"))
+            assertTrue(text.contains("</style></head><body>日本語"))
+            assertTrue(text.contains("color:red"))
+            assertTrue(text.contains("vertical-rl"))
+        }
+    }
 }

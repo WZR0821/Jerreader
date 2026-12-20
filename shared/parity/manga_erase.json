@@ -1,5 +1,16 @@
 {
   "description": "Erasing the source text of a comic page (2.5.0): MangaPageEraser.swift and MangaPageEraser.kt. Pictures are drawn from rules, all in whole pixels: ops paint in order over a width x height RGB picture. Shapes: rect [x0, y0, x1, y1] (half-open), rects (a list of those), ellipse [x0, y0, x1, y1] (the ellipse inscribed in that rect: pixel (x, y) is in when dx*dx*b*b + dy*dy*a*a <= a*a*b*b with a = x1 - x0, b = y1 - y0, dx = 2x + 1 - x0 - x1, dy = 2y + 1 - y0 - y1), all. Paints: color [r, g, b]; tone {period, dot, on, off}: on where x % period < dot and y % period < dot; gradient {from, to} along x: from + (to - from) * x / max(1, width - 1) a channel, divided truncating; grain {color, amplitude}: n = (x * 131 + y * 197 + x * y * 17) % 1009, every channel plus n % (2 * amplitude + 1) - amplitude, clamped to 0 ... 255. halo (rect and rects only): every rect grown by one pixel is painted that colour first, all of them before the cores. ink: the painted core pixels are also the stroke mask. interior: shapes added in order, subtract: true takes one away; null means no box (erase(interior: nil)). expected.measures: [ink, outside, grown, clipped, intruding, residual]; alphaSum: the patch's alpha channel summed; checksum: FNV-1a 32 of the patch bytes (premultiplied RGBA), lower-case hex. 2.5.0 review: pushPullPixelLimit is MangaPageEraser's limit (1,500,000 pixels); a block with more pixels that would be rebuilt with push-pull is filled flat with its background instead and marked oversized. A case's pixelLimit replaces the limit (erase(..., pixelLimit:)) so a small picture can try it.",
+  "translationInk": [
+    {"ink": [164, 164, 164], "background": [210, 210, 210], "expected": [82, 82, 82]},
+    {"ink": [35, 35, 35], "background": [255, 255, 255], "expected": [35, 35, 35]},
+    {"ink": [228, 228, 228], "background": [15, 15, 15], "expected": [228, 228, 228]},
+    {"ink": [80, 80, 80], "background": [45, 45, 45], "expected": [168, 168, 168]},
+    {"ink": [128, 128, 128], "background": [119, 119, 119], "expected": [0, 0, 0]},
+    {"ink": [118, 118, 118], "background": [115, 115, 115], "expected": [255, 255, 255]},
+    {"ink": [219, 155, 162], "background": [250, 252, 243], "expected": [137, 97, 101]},
+    {"ink": [180, 20, 32], "background": [255, 255, 255], "expected": [180, 20, 32]},
+    {"ink": [199, 189, 151], "background": [233, 225, 194], "expected": [75, 71, 57]}
+  ],
   "pushPullPixelLimit": 1500000,
   "erase": [
     {

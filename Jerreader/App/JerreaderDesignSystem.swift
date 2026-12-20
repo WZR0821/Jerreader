@@ -863,14 +863,6 @@ struct JerreaderEdgeFade: View {
 /// Transparency on, the paper card it was: paper, a hairline, the e3 shadow.
 /// Buttons inside stay filled and tinted and take no glass of their own.
 struct JerreaderGlassCardSurface<S: InsettableShape>: ViewModifier {
-    @AppStorage("reader.window.blur") private var blurLevel = 2
-    private var material: Material {
-        switch blurLevel {
-        case 1: return .ultraThin
-        case 3: return .thick
-        default: return .regular
-        }
-    }
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -883,6 +875,7 @@ struct JerreaderGlassCardSurface<S: InsettableShape>: ViewModifier {
     /// over nothing without it. Nil keeps what 2.9.0 drew (25% on glass, the
     /// whole paper without).
     var paperOpacity: Double?
+    var contribution: Double = 0.68
 
     /// Whether the glass is drawn rather than the paper card.
     static func drawsGlass(reduceTransparency: Bool) -> Bool {
@@ -893,10 +886,24 @@ struct JerreaderGlassCardSurface<S: InsettableShape>: ViewModifier {
     func body(content: Content) -> some View {
         if let paperOpacity {
             let solid = reduceTransparency || contrast == .increased
+            // Keep the page clear at 0%. With no blur, use only a small
+            // rim around foreground ink to separate overlapping lines.
+            let edge = solid || contribution > 0 ? 0.0 : max(0, 1 - paperOpacity / 0.75)
             content
+                .shadow(color: paper.opacity(edge), radius: 1.25, x: 0, y: 0)
                 .background(paper.opacity(solid ? 1 : paperOpacity), in: shape)
                 .background {
-                    if blurLevel > 0 && !solid { shape.fill(material) }
+                    if !solid && contribution > 0 && paperOpacity < 1 {
+                        #if compiler(>=6.2)
+                        if #available(iOS 26.0, *) {
+                            Color.clear.glassEffect(.regular, in: shape).opacity(contribution)
+                        } else {
+                            shape.fill(.regularMaterial).opacity(contribution)
+                        }
+                        #else
+                        shape.fill(.regularMaterial).opacity(contribution)
+                        #endif
+                    }
                 }
                 .clipShape(shape)
                 .overlay { shape.strokeBorder(Color.primary.opacity(solid ? 0.5 : 0.12), lineWidth: 1).allowsHitTesting(false) }
@@ -977,10 +984,11 @@ extension View {
         paper: Color,
         dark: Bool,
         hasShadow: Bool,
-        paperOpacity: Double? = nil
+        paperOpacity: Double? = nil,
+        contribution: Double = 0.68
     ) -> some View {
         modifier(JerreaderGlassCardSurface(
-            shape: shape, paper: paper, dark: dark, hasShadow: hasShadow, paperOpacity: paperOpacity
+            shape: shape, paper: paper, dark: dark, hasShadow: hasShadow, paperOpacity: paperOpacity, contribution: contribution
         ))
     }
 

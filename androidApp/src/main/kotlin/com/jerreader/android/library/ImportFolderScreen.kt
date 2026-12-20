@@ -83,6 +83,21 @@ class ImportFolderViewModel(private val resolver: ContentResolver) : ViewModel()
 
     /** Why the file just tapped cannot be imported; the list stays for another pick. */
     var problem by mutableStateOf<String?>(null)
+    var checking by mutableStateOf(false)
+        private set
+
+    fun beginCheck(file: FolderFile): Uri? {
+        val listed = stage as? Stage.Listed ?: return null
+        if (checking || file !in listed.files) return null
+        val uri = fileUri(file) ?: return null
+        checking = true
+        problem = null
+        return uri
+    }
+
+    fun finishCheck(token: Long) {
+        if (generation == token) checking = false
+    }
 
     private var job: Job? = null
     var generation = 0L
@@ -102,6 +117,7 @@ class ImportFolderViewModel(private val resolver: ContentResolver) : ViewModel()
     /** Lists [tree] for [forRequest]. */
     fun open(tree: Uri, forRequest: LibraryImportRequest) {
         generation++
+        checking = false
         job?.cancel()
         if (tree != treeUri) trail = emptyList()
         val cursor = trail
@@ -114,6 +130,7 @@ class ImportFolderViewModel(private val resolver: ContentResolver) : ViewModel()
         job = viewModelScope.launch {
             val name = withContext(Dispatchers.IO) { ImportFolderScanner.folderName(resolver, tree) }
             folderName = (listOfNotNull(name) + cursor.map { it.name }).joinToString(" / ")
+                .takeIf { it.isNotBlank() }
             val result = withContext(Dispatchers.IO) {
                 val walk = this
                 runCatching {
@@ -135,6 +152,7 @@ class ImportFolderViewModel(private val resolver: ContentResolver) : ViewModel()
 
     fun close() {
         generation++
+        checking = false
         job?.cancel()
         request = null
         treeUri = null
@@ -199,13 +217,18 @@ fun ImportFolderScreen(
                 Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Text(
-                    model.folderName?.let { "文件夹：$it" } ?: "已选的文件夹",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.secondaryText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                // Start at the current folder and let the reader pan back to the root.
+                androidx.compose.runtime.key(model.folderName) {
+                    Text(
+                        model.folderName?.let { "文件夹：$it" } ?: "已选的文件夹",
+                        modifier = Modifier.horizontalScroll(rememberScrollState(), reverseScrolling = true)
+                            .testTag("import-folder-path"),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.secondaryText,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
                 Row(Modifier.horizontalScroll(rememberScrollState())) {
                     if (model.trail.isNotEmpty()) TextButton({ model.enter(null) }) { Text("上一级") }
                     TextButton(onClick = {
@@ -215,12 +238,16 @@ fun ImportFolderScreen(
                     TextButton(onClick = onForget) { Text("忘记授权") }
                 }
                 Row(Modifier.horizontalScroll(rememberScrollState())) {
-                    LibraryShelfPolicy.importChoices(request.shelf).filter { it.isInAll }.forEach { format ->
+                    LibraryShelfPolicy.importChoices(request.shelf).filter { it != com.jerreader.shared.library.LibraryImportChoice.SCREENSHOTS }.forEach { format ->
                         Text(format.title, modifier = Modifier.clickable {
                             model.treeUri?.let { model.open(it, request.copy(choice = format)) }
                         }.padding(12.dp), color = if (format == request.choice) colors.accent else colors.secondaryText)
                     }
                 }
+                if ((model.stage as? ImportFolderViewModel.Stage.Listed)?.reachedLimit == true) {
+                    Text("已达到扫描上限。可从以下结果选择，或打开子文件夹继续查找。", style = MaterialTheme.typography.bodySmall)
+                }
+                if (model.checking) Text("正在核对文件…")
                 model.problem?.let { message ->
                     Text(
                         message,
@@ -241,7 +268,7 @@ fun ImportFolderScreen(
                 }
                 is ImportFolderViewModel.Stage.Listed -> {
                     if (stage.files.isEmpty() && stage.folders.isEmpty()) {
-                        Text(
+                        if (model.problem == null) Text(
                             "这里没有所选格式的文件。支持：" +
                                 LibraryShelfPolicy.acceptedExtensions(request.choice, request.shelf)
                                     .joinToString("、") { it.uppercase() } + "。",
@@ -258,21 +285,17 @@ fun ImportFolderScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             items(stage.folders, key = { "folder:" + it.documentId }) { child ->
-                                TextButton({ model.enter(child) }, modifier = Modifier.fillMaxWidth().testTag("import-folder-child")) {
-                                    Text(child.name, Modifier.weight(1f))
+                                TextButton(
+                                    onClick = { model.enter(child) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth().testTag("import-folder-child")
+                                ) {
+                                    Text(child.name, Modifier.weight(1f).padding(end = 10.dp))
                                     Text("打开文件夹")
                                 }
                             }
                             items(stage.files, key = { it.documentId }) { file -> FolderFileRow(file) { onPick(file) } }
-                            if (stage.reachedLimit) {
-                                item {
-                                    Text(
-                                        "只列出了前 ${ImportFolderScanner.MAX_FILES} 个，其余的请换个更小的文件夹。",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = colors.secondaryText
-                                    )
-                                }
-                            }
+
                         }
                     }
                 }

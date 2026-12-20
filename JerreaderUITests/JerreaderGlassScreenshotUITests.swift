@@ -13,7 +13,7 @@ import XCTest
 ///   用量 page.
 ///
 /// Light and dark each; the card once more with no wash of paper colour under
-/// its text, to compare how readable it is (`--jerreader-glass-card-tint=0`).
+/// its text. Verify actual opacity and blur in the reader settings first.
 /// Every test leaves the standard layout and the light paper on.
 @MainActor
 final class JerreaderGlassScreenshotUITests: XCTestCase {
@@ -50,12 +50,12 @@ final class JerreaderGlassScreenshotUITests: XCTestCase {
     /// paper, next to `*-card-translation` (a wash of 25%).
     func testCardWithoutAWashUnderItsText() {
         executionTimeAllowance = 300
-        launchReader(extra: ["--jerreader-glass-card-tint=0"])
-        choosePaper("浅色")
+        launchReader()
+        choosePaper("浅色", clearPaper: true)
         translateASentence()
         attach("light-card-no-wash")
         closeTranslation()
-        choosePaper("深色")
+        choosePaper("深色", clearPaper: true)
         translateASentence()
         attach("dark-card-no-wash")
         closeTranslation()
@@ -88,6 +88,10 @@ final class JerreaderGlassScreenshotUITests: XCTestCase {
 
         chooseLayout("标准")
         attach("\(prefix)-reader-standard")
+        // Match the unwashed reference in layout as well as paper and text.
+        translateASentence()
+        attach("\(prefix)-card-standard-25")
+        closeTranslation()
 
         // 阅读导航 from the title. In 标准 the bars stay; 沉浸 takes them
         // away 4 s after the last touch, which the screenshots above outlast.
@@ -117,7 +121,9 @@ final class JerreaderGlassScreenshotUITests: XCTestCase {
     }
 
     private func shelfAfterReading(prefix: String) {
-        launchReader()
+        // Exercise the app's explicit mode here. Live system changes are
+        // checked independently by the reader-layout appearance test.
+        launchReader(shelfMode: prefix)
         let close = app.buttons["关闭阅读器"]
         XCTAssertTrue(close.waitForExistence(timeout: 5))
         close.tap()
@@ -126,6 +132,13 @@ final class JerreaderGlassScreenshotUITests: XCTestCase {
         XCTAssertTrue(hero.waitForExistence(timeout: 8), "the shelf shows the book just read")
         Thread.sleep(forTimeInterval: 1.5)
         attach("\(prefix)-shelf")
+        let brightness = app.readerCanvasBrightness()
+        XCTAssertGreaterThanOrEqual(brightness, 0)
+        if prefix == "dark" {
+            XCTAssertLessThan(brightness, 0.3, "Dark shelf screenshot must show a dark canvas")
+        } else {
+            XCTAssertGreaterThan(brightness, 0.7, "Light shelf screenshot must show a light canvas")
+        }
         // 2.10.0: no bar over the tab bar any more; the card on the shelf is
         // the only 继续阅读, and the tab bar is the same on every tab.
         XCTAssertFalse(
@@ -195,14 +208,15 @@ final class JerreaderGlassScreenshotUITests: XCTestCase {
 
     // MARK: Driving the reader (as JerreaderReaderLayoutUITests does)
 
-    private func launchReader(extra: [String] = []) {
+    private func launchReader(shelfMode: String? = nil) {
         app = XCUIApplication()
         app.launchArguments = [
             "--jerreader-sample-book-ui-test", "--jerreader-sample-text-ui-test",
             "--jerreader-mock-translation-ui-test",
             "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
             "-ApplePersistenceIgnoreState", "YES",
-        ] + extra
+        ]
+        if let shelfMode { app.launchArguments += ["-appearance.mode", shelfMode] }
         app.launch()
         XCTAssertTrue(readerSettings.waitForExistence(timeout: 60), "The sample book must open")
         chooseLayout("标准")
@@ -264,7 +278,7 @@ final class JerreaderGlassScreenshotUITests: XCTestCase {
         from.press(forDuration: 0.05, thenDragTo: to)
     }
 
-    private func choosePaper(_ title: String) {
+    private func choosePaper(_ title: String, clearPaper: Bool = false) {
         XCTAssertTrue(readerSettings.waitForExistence(timeout: 10))
         openReaderSettings()
         let sheet = app.navigationBars["阅读与翻译"]
@@ -278,6 +292,31 @@ final class JerreaderGlassScreenshotUITests: XCTestCase {
         XCTAssertTrue(swatch.isHittable, "the \(title) paper must be reachable")
         swatch.tap()
         XCTAssertTrue(swatch.isSelected, "\(title) must become the paper")
+
+        // Glass cards now use a separate, persistent opacity for each reader.
+        // Move the real control instead of assuming the previous test reset it.
+        let slider = app.sliders["reader-window-opacity"]
+        let reset = app.buttons["重置"].firstMatch
+        let medium = app.buttons["中"].firstMatch
+        for _ in 0 ..< 5 {
+            if slider.isHittable && reset.isHittable && medium.isHittable { break }
+            nudgeSheetUp()
+        }
+        XCTAssertTrue(slider.isHittable && reset.isHittable && medium.isHittable)
+        if !medium.isSelected || (slider.value as? String) != (clearPaper ? "0%" : "25%") {
+            reset.tap()
+            XCTAssertEqual(slider.value as? String, "25%")
+            if clearPaper {
+                let width = slider.frame.width
+                let origin = slider.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+                let thumb = origin.withOffset(CGVector(dx: 18 + (width - 36) / 4, dy: 0))
+                let left = origin.withOffset(CGVector(dx: -max(0, slider.frame.minX - 6), dy: 0))
+                thumb.press(forDuration: 0.15, thenDragTo: left, withVelocity: .slow, thenHoldForDuration: 0.2)
+            }
+        }
+        XCTAssertTrue(medium.isSelected)
+        XCTAssertEqual(slider.value as? String, clearPaper ? "0%" : "25%")
+        attach("reader-paper-\(title)-\(clearPaper ? 0 : 25)")
         sheet.buttons["完成"].tap()
         waitUntilGone(sheet, timeout: 5, "the settings sheet closes")
     }

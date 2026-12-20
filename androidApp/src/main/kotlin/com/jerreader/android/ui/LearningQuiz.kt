@@ -1,5 +1,6 @@
 package com.jerreader.android.ui
 
+import com.jerreader.shared.ui.readerAnswerDisplay
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -717,7 +718,7 @@ private fun QuizQuestionPage(
                     if (!right || hinted) {
                         val shown = explanation
                         if (shown != null) {
-                            Text(shown, style = JerreaderLearningType.body, modifier = Modifier.testTag("quiz-explanation"))
+                            Text(readerAnswerDisplay(shown), style = JerreaderLearningType.body, modifier = Modifier.testTag("quiz-explanation"))
                             LearningButton(
                                 onClick = { scope.launch {
                                     try { repository.saveNote(given.id, shown); failure = null }

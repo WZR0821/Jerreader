@@ -594,14 +594,18 @@ class ScreenshotComicService(
                 sourceFormat = BookFormat.COMIC_SOURCE_FORMAT,
                 sourceFingerprint = stored.snapshot.sha256
             )
-            repository.add(book)
+            // Publish the shelf row only after every dependent file is durable.
             // The file says right to left or not; the way chosen on the
             // confirmation page (竖向条漫 too) is this book's own choice.
             val declared = ComicReadingDirection.resolved(direction == ComicReadingDirection.RIGHT_TO_LEFT, language)
-            states.update(id) { it.copy(detectedDirection = declared, directionOverride = direction) }
+            check(states.update(id) { it.copy(detectedDirection = declared, directionOverride = direction) }.isSaved) {
+                "无法保存漫画阅读方向。"
+            }
+            repository.add(book)
             return book
         } catch (error: Throwable) {
-            if (recorded) records.remove(id)
+            runCatching { states.remove(id) }.onFailure(error::addSuppressed)
+            if (recorded) runCatching { records.remove(id) }.onFailure(error::addSuppressed)
             if (stored == null) {
                 store.discard(written.staged)
             } else {

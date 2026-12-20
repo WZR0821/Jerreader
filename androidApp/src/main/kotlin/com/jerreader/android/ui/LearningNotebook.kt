@@ -1,5 +1,6 @@
 package com.jerreader.android.ui
 
+import com.jerreader.shared.ui.readerAnswerDisplay
 import com.jerreader.android.data.toDomain
 import android.content.Context
 import android.content.Intent
@@ -1237,7 +1238,7 @@ private fun QuizNotebook(graph: AppGraph, search: String, setSearch: (String) ->
         items(notes, key = { it.answer.id }) { row ->
             Column(Modifier.fillMaxWidth().clickable { current = row.answer.id }.padding(vertical = 14.dp)) {
                 Text(QuizQuestionView.parse(row.type, row.payloadJson)?.prompt ?: "答题笔记", style = JerreaderLearningType.headline)
-                Text(row.answer.explanationNote.orEmpty(), maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Text(readerAnswerDisplay(row.answer.explanationNote.orEmpty()), maxLines = 3, overflow = TextOverflow.Ellipsis)
             }
         }
     }

@@ -44,15 +44,14 @@ class PhotoScanViewModel(
     var pages by mutableStateOf<List<PhotoScanPage>>(emptyList())
         private set
 
-    /**
-     * "正在处理 3/31" and the bar, as the session counts them (same as iOS: 找边 keeps [processed] at 0, then it counts up
-     * with the photos made or skipped, so neither the number nor the bar goes back); [isRunning] is false when nothing is.
-     */
+    /** The count and bar refer to the visible phase, first analysis and then scanned or skipped photos. */
     var processed by mutableStateOf(0)
         private set
     var total by mutableStateOf(0)
         private set
-    var fraction by mutableStateOf(0f)
+    var progressLabel by mutableStateOf("")
+        private set
+    var fraction by mutableStateOf<Float?>(0f)
         private set
     var isRunning by mutableStateOf(false)
         private set
@@ -61,8 +60,9 @@ class PhotoScanViewModel(
      * Photos were just handed over and the session has not started its first step yet (the copy of the first picture,
      * or the gate still held by an earlier job): the page says "正在读取照片…" instead of showing "还没有照片".
      */
-    var isReading by mutableStateOf(false)
-        private set
+    private var imports by mutableStateOf(0)
+    private var occupied by mutableStateOf(0)
+    val isReading: Boolean get() = imports > 0 && !isRunning
 
     /** Pictures that could not be read or made, over the batch: "有 N 张图片打不开，已跳过。" above the banner. */
     var unreadable by mutableStateOf(0)
@@ -110,7 +110,7 @@ class PhotoScanViewModel(
     val canContinue: Boolean get() = !isProcessing && pages.any { it.outputPath != null }
 
     /** The batch holds the most photos it can: 添加照片 is dimmed (same as iOS). */
-    val isFull: Boolean get() = photoCount() >= MAX_PHOTOS
+    val isFull: Boolean get() = occupied >= MAX_PHOTOS
 
     private fun ensureSession(): PhotoScanSession {
         session?.let { return it }
@@ -118,14 +118,19 @@ class PhotoScanViewModel(
         reviewGrid = androidx.compose.foundation.lazy.grid.LazyGridState()
         session = created
         collecting = viewModelScope.launch {
+            launch { created.occupiedPhotos.collect { occupied = it } }
             launch { created.pages.collect { pages = it } }
             launch {
                 created.progress.collect {
-                    processed = it.processed
+                    processed = if (it.analyzing) it.analyzed else it.processed
                     total = it.total
-                    fraction = it.fraction
+                    progressLabel = it.text
+                    fraction = when {
+                        it.check != null || processed == 0 -> null
+                        it.total == 0 -> 0f
+                        else -> processed.toFloat() / it.total
+                    }
                     isRunning = it.running
-                    if (it.running) isReading = false
                 }
             }
             launch { created.unreadablePhotos.collect { unreadable = it } }
@@ -139,27 +144,28 @@ class PhotoScanViewModel(
             afterwards()
             return
         }
-        val room = MAX_PHOTOS - photoCount()
+        val room = MAX_PHOTOS - (session?.occupiedPhotos?.value ?: 0)
         val taken = if (uris.size > room) uris.take(maxOf(room, 0)) else uris
         notice = if (taken.size < uris.size) "一批最多 $MAX_PHOTOS 张，多出的 ${uris.size - taken.size} 张没有加入。" else null
         if (taken.isEmpty()) {
-            if (route == Route.Idle) return
             afterwards()
             return
         }
         val active = ensureSession()
         isHandedOver = false
         if (route == Route.Idle) route = Route.Review
-        isReading = true
+        imports++
+        val task = active.addPhotos(taken)
+        occupied = active.occupiedPhotos.value
         viewModelScope.launch {
             try {
-                active.addPhotos(taken).join()
+                task.join()
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
                 notice = error.message?.takeIf(String::isNotBlank) ?: "照片没有处理完，请稍后重试。"
             } finally {
-                isReading = false
+                if (session === active) imports--
                 afterwards()
             }
         }
@@ -180,8 +186,6 @@ class PhotoScanViewModel(
     fun addCaptured(file: File) {
         addPhotos(listOf(Uri.fromFile(file))) { file.delete() }
     }
-
-    private fun photoCount(): Int = pages.map { it.photoId }.distinct().size
 
     // 校对照片 -------------------------------------------------------------------------------------
 
@@ -222,7 +226,8 @@ class PhotoScanViewModel(
         total = 0
         fraction = 0f
         isRunning = false
-        isReading = false
+        imports = 0
+        occupied = 0
         unreadable = 0
         notice = null
         isHandedOver = false

@@ -453,6 +453,9 @@ fun ReaderBottomChrome(
                             onSelectBox()
                         }
                     )
+                } else if (pageTranslationToggle != null && !showQuickTranslationToggle) {
+                    // Reserve the original picture's crop slot without a hit target.
+                    Spacer(Modifier.weight(1f))
                 }
                 if (showQuickTranslationToggle) {
                     ReaderTranslateToggle(
@@ -935,7 +938,7 @@ private fun RowScope.ReaderOriginalTranslationSwitch(
     val source = remember { MutableInteractionSource() }
     Box(
         modifier = modifier
-            .weight(1f)
+            .weight(2f)
             .heightIn(min = BarHitSize)
             .testTag("comic-page-translate-toggle")
             .semantics {
@@ -967,9 +970,10 @@ private fun RowScope.ReaderOriginalTranslationSwitch(
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Normal,
                     color = if (chosen) colors.onAccent else colors.accent,
+                    maxLines = 1,
                     modifier = Modifier
                         .background(fill, CircleShape)
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
                 )
             }
         }
@@ -1137,21 +1141,28 @@ private fun ReaderProgressSlider(
                     // A touch that misses the thumb is ignored until it ends.
                     if (abs(down.position.x - center) > thumb / 2 + slop) return@awaitEachGesture
                     val grabOffset = down.position.x - center
+                    var requested = latestPosition
                     down.consume()
                     grabbed = true
                     latestOnEditingChanged(true)
                     try {
                         while (true) {
                             val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                            // UP can carry a final move, even when several moves
+                            // were coalesced between frames. Use the finger's
+                            // release coordinate before committing the seek.
+                            if (change.positionChange() != Offset.Zero) {
+                                change.consume()
+                                val nextPosition = ((change.position.x - grabOffset - thumb / 2) / usable).coerceIn(0f, 1f)
+                                if (nextPosition != requested) {
+                                    requested = nextPosition
+                                    val next = if (latestMirrored) 1f - nextPosition else nextPosition
+                                    latestOnValueChange(next.toDouble())
+                                }
+                            }
                             if (!change.pressed) {
                                 change.consume()
                                 break
-                            }
-                            if (change.positionChange() != Offset.Zero) change.consume()
-                            val nextPosition = ((change.position.x - grabOffset - thumb / 2) / usable).coerceIn(0f, 1f)
-                            if (nextPosition != latestPosition) {
-                                val next = if (latestMirrored) 1f - nextPosition else nextPosition
-                                latestOnValueChange(next.toDouble())
                             }
                         }
                     } finally {

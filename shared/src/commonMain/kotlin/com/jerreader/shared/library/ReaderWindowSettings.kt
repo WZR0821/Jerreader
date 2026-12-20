@@ -33,8 +33,8 @@ object ReaderWindowSettings {
     val blurRange: ClosedFloatingPointRange<Double> = 0.0..1.0
     val solidRange: ClosedFloatingPointRange<Double> = 0.0..1.0
 
-    /** The slider moves in 5% steps. */
-    const val OPACITY_STEP = 0.05
+    /** The slider moves in 1% steps. */
+    const val OPACITY_STEP = 0.01
 
     fun range(hasBlur: Boolean): ClosedFloatingPointRange<Double> = if (hasBlur) blurRange else solidRange
 
@@ -106,5 +106,23 @@ object ReaderWindowDismissal {
         if (abs(dragX) > windowWidth * DISTANCE_FRACTION) return true
         if (abs(dragY) > windowHeight * DISTANCE_FRACTION) return true
         return false
+    }
+}
+
+/** Per reader kind. A legacy value initializes only the material in use. */
+data class ReaderPaper(val level: Int = 2, val blurred: Int = 25, val plain: Int = 92) {
+    fun active(hasSource: Boolean) = hasSource && level > 0
+    fun percent(hasSource: Boolean) = if (active(hasSource)) blurred else plain
+    fun changed(hasSource: Boolean, value: Int): ReaderPaper {
+        val safe = value.coerceIn(0, 100)
+        return if (active(hasSource)) copy(blurred = safe) else copy(plain = safe)
+    }
+
+    companion object {
+        fun initial(hasSource: Boolean, legacyLevel: Int, opacity: Double?): ReaderPaper {
+            val paper = ReaderPaper(legacyLevel.coerceIn(0, 3))
+            return if (opacity == null || !opacity.isFinite()) paper
+            else paper.changed(hasSource, (opacity.coerceIn(0.0, 1.0) * 100).roundToInt())
+        }
     }
 }

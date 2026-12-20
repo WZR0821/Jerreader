@@ -88,6 +88,17 @@ struct PhotoScanFrameTests {
         expect(abs(dx0 * ex + dy0 * ey) < 1e-6, "the move is across the edge, not along it")
         expect(G.isConvex(moved), "a small edge move keeps a tilted frame convex")
 
+        let spanning = [pt(0, 0), pt(1, 0.02), pt(1, 0.9), pt(0, 0.9)]
+        moved = G.movedEdge(start: spanning, edge: 0, translation: CGSize(width: 0, height: 12), size: size)
+        expect(moved[0].x == 0 && moved[1].x == 1 && moved[0].y * size.height > 11,
+               "a sloped edge can slide inward when both ends touch the sides")
+        expect(abs(moved[1].y - moved[0].y - 0.02) < 1e-6 && moved[2] == spanning[2] && moved[3] == spanning[3],
+               "both ends slide together and the opposite edge stays")
+        let side = [pt(0.04, 0), pt(1, 0), pt(1, 1), pt(0, 1)]
+        moved = G.movedEdge(start: side, edge: 3, translation: CGSize(width: 12, height: 0), size: size)
+        expect(moved[0].y == 0 && moved[3].y == 1 && moved[3].x * size.width > 11,
+               "a full-height edge can slide horizontally")
+
         // Four points in screen order.
         let shuffled = [pt(0.8, 0.8), pt(0.2, 0.2), pt(0.2, 0.8), pt(0.8, 0.2)]
         let ordered = G.orderedCorners(shuffled)

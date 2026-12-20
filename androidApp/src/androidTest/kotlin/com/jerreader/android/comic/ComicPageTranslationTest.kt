@@ -1,5 +1,6 @@
 package com.jerreader.android.comic
 
+import com.jerreader.android.test.checkReaderPaper
 import com.jerreader.android.ui.interfaceDensity
 import android.content.Context
 import android.content.Intent
@@ -80,6 +81,21 @@ class ComicPageTranslationTest {
                 val session = waitForSession(scenario)
                 val page = waitForNode("first page") { it.says("第 1 页") }
                 val bounds = android.graphics.Rect().also { page.getBoundsInScreen(it) }
+                // Tap in the blank band above the image, below the toolbar.
+                // In the protected strip this must not act like a middle tap.
+                val margin = 10f * context.interfaceDensity
+                for ((side, x) in listOf("left" to bounds.left + margin, "right" to bounds.right - margin)) {
+                    val down = SystemClock.uptimeMillis()
+                    for (action in listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP)) {
+                        val event = android.view.MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
+                            x, bounds.top + bounds.height() * 0.10f, 0)
+                        try { instrumentation.sendPointerSync(event) } finally { event.recycle() }
+                        delay(60)
+                    }
+                    delay(800)
+                    captureReader("comic-edge-$side")
+                    assertTrue(onMain { session.card == null && session.chromeVisible && session.currentPage == 0 })
+                }
                 click("框选识字")
                 waitForNode("drag hint") { it.says("拖出一个框，只框住要翻的字。") }
                 click("取消")
@@ -121,7 +137,7 @@ class ComicPageTranslationTest {
         val originalInterface = graph.appSettings.preferences.value
         val originalService = graph.pageTranslationService
         val source = File(context.cacheDir, "jerreader-page-translation-${UUID.randomUUID()}.cbz")
-        createCbz(source)
+        createCbz(source, texture = true)
         source.setLastModified(1_700_900_000_000)
         val sourceSnapshot = PublicationIntegrity.capture(source)
         val book = graph.importService.importPublication(Uri.fromFile(source)).book
@@ -177,11 +193,17 @@ class ComicPageTranslationTest {
                 captureReader("android-comic-page-translation")
 
                 // 3. 原图／译文: the picture as it is, then the translation again.
+                suspend fun switchBounds(): android.graphics.Rect {
+                    val node = waitForNode("原图／译文") { it.says("原图／译文") }
+                    return android.graphics.Rect().also { node.getBoundsInScreen(it) }
+                }
+                val translatedBounds = switchBounds()
                 click("原图／译文")
                 waitFor("原图", attempts = 50) { if (onMain { translation.showsTranslation(0) }) null else true }
                 assertTrue(onMain { translation.tiles(0) }.isEmpty())
                 assertTrue("the switch stays while the page has a translation", onMain { translation.hasTranslation(0) })
                 waitForGone("本页译文 on 原图") { it.says("本页译文") }
+                assertEquals("原译切换不应移动点击位置", translatedBounds, switchBounds())
                 click("原图／译文")
                 waitFor("译文", attempts = 50) { if (onMain { translation.showsTranslation(0) }) true else null }
                 waitForNode("本页译文 again") { it.says("本页译文") }
@@ -214,6 +236,10 @@ class ComicPageTranslationTest {
                     frame.left >= 16f * density - 1f && frame.right <= context.resources.displayMetrics.widthPixels - 16f * density + 1f)
                 assertTrue("the card is at most 320 dp wide, was ${frame.width() / density}", frame.width() <= 320f * density + 1f)
                 captureReader("android-comic-page-translation-card")
+                checkReaderPaper("comic") {
+                    assertEquals("A free strip fits the panel without moving the card",
+                        frame, onMain { session.cardFrameForTesting })
+                }
             }
 
             // 5. The comic opened again: the page is kept on this device, so
@@ -392,11 +418,11 @@ class ComicPageTranslationTest {
         }
     }
 
-    private fun createCbz(file: File, count: Int = 1) {
+    private fun createCbz(file: File, count: Int = 1, texture: Boolean = false) {
         ZipOutputStream(file.outputStream()).use { zip ->
             for (index in 1..count) {
                 zip.putNextEntry(ZipEntry("page_0$index.png"))
-                zip.write(balloonPage())
+                zip.write(balloonPage(texture))
                 zip.closeEntry()
             }
             zip.putNextEntry(ZipEntry("ComicInfo.xml"))
@@ -410,10 +436,25 @@ class ComicPageTranslationTest {
         }
     }
 
-    private fun balloonPage(): ByteArray {
+    private fun balloonPage(texture: Boolean): ByteArray {
         val bitmap = Bitmap.createBitmap(900, 1300, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         canvas.drawColor(Color.WHITE)
+        if (texture) {
+            // Printed screentone behind the card only. Different stripe
+            // widths expose both weak and strong blur on the same image.
+            val tone = Paint().apply { color = Color.rgb(65, 79, 94) }
+            var x = 120f
+            for (width in listOf(6f, 14f, 30f, 52f)) {
+                val end = x + 152f
+                while (x + width <= end) {
+                    canvas.drawRect(x, 24f, x + width, 186f, tone)
+                    canvas.drawRect(x, 662f, x + width, 824f, tone)
+                    x += 2 * width
+                }
+                x = end + 12f
+            }
+        }
         val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = 7f

@@ -36,6 +36,8 @@ public struct PageQuadGuess {
     public var detectMs: Double
     public var alternative: Quad? = nil
     public var chosenWorkLong: Int? = nil
+    // Keep the scalar only. Detection masks and resized pixels never enter the batch.
+    public var aspectEstimate: Double? = nil
 }
 
 public struct QuadGuessParams {
@@ -45,7 +47,7 @@ public struct QuadGuessParams {
 }
 
 /// 只找框、不出图。找不到页面时返回整张照片的框并建议调框。
-public func findPageQuad(_ src: RGBImage, options: ScanOptions = ScanOptions(), params: QuadGuessParams = QuadGuessParams()) -> PageQuadGuess {
+public func findPageQuad(_ src: RGBImage, options: ScanOptions = ScanOptions(), params: QuadGuessParams = QuadGuessParams(), estimateAspect: Bool = false) -> PageQuadGuess {
     var t0 = Date()
     let (ww, wh) = fitLongSide(src.width, src.height, options.workLong)
     let work = src.map { areaResize($0, to: ww, wh) }
@@ -86,14 +88,15 @@ public func findPageQuad(_ src: RGBImage, options: ScanOptions = ScanOptions(), 
         if sides[k].border || onFrame { reasons.append("页面没拍全"); break }
     }
     return PageQuadGuess(quad: d.quad.scaled(s), confidence: conf, suggestAdjust: !reasons.isEmpty, reasons: reasons,
-                         resizeMs: resizeMs, detectMs: Date().timeIntervalSince(t0) * 1000)
+                         resizeMs: resizeMs, detectMs: Date().timeIntervalSince(t0) * 1000,
+                         aspectEstimate: estimateAspect ? detectedPageAspect(src, det: d, scale: s, options: options) : nil)
 }
 
 // A page extending far off the sensor or taking most of the frame can be
 // a neighbouring leaf. Compare two independent detections before committing
 // the scale. Re-run that scale for warping, so curved edges stay intact.
 func reviewQuad(_ src: RGBImage, options: ScanOptions) -> PageQuadGuess {
-    let primary = findPageQuad(src, options: options)
+    let primary = findPageQuad(src, options: options, estimateAspect: true)
     let width = Double(src.width), height = Double(src.height)
     func area(_ q: Quad) -> Double { abs(q.signedArea) / (width * height) }
     func excess(_ q: Quad) -> Double {
@@ -107,7 +110,7 @@ func reviewQuad(_ src: RGBImage, options: ScanOptions) -> PageQuadGuess {
     else { return primary }
     var otherOptions = options
     otherOptions.workLong = options.workLong * 19 / 20
-    let other = findPageQuad(src, options: otherOptions)
+    let other = findPageQuad(src, options: otherOptions, estimateAspect: true)
     guard other.quad.isConvex, other.quad.minInteriorAngle >= 28,
           area(other.quad) >= max(0.32, area(primary.quad) * 0.58),
           other.confidence > 0, !other.reasons.contains("没找到页面") else { return primary }

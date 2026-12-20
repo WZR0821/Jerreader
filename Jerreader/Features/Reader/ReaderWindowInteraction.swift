@@ -5,6 +5,43 @@ import Foundation
 /// 2.4). The placement is `ReaderWindowPlacement`; the tap decision is
 /// `ReaderTapArbitration`. Android stores the same two settings under the same
 /// keys.
+/// Local presentation only. Legacy opacity initializes just the active bank.
+struct ReaderPaperPreference: Codable, Equatable, Sendable {
+    var level = 2
+    var blurred = 25
+    var plain = 92
+
+    init(legacyLevel: Int = 2, legacyOpacity: Double? = nil) {
+        level = min(max(legacyLevel, 0), 3)
+        if let value = legacyOpacity, value.isFinite {
+            percent = Int((min(max(value, 0), 1) * 100).rounded())
+        }
+    }
+
+    var percent: Int {
+        get { level == 0 ? plain : blurred }
+        set {
+            let bounded = min(100, max(0, newValue))
+            if level == 0 { plain = bounded } else { blurred = bounded }
+        }
+    }
+
+    static func dragPercent(start: Int, distance: CGFloat, track: CGFloat) -> Int {
+        guard track.isFinite, track > 0, distance.isFinite else { return start }
+        let value = CGFloat(start) + 100 * (distance / track)
+        return Int(min(100, max(0, value)).rounded())
+    }
+
+    var contribution: Double {
+        switch level {
+        case 1: return 0.35
+        case 2: return 0.68
+        case 3: return 1
+        default: return 0
+        }
+    }
+}
+
 enum ReaderWindowSettings {
     /// 窗口不透明度: how much of the window's paper colour lies over the glass
     /// or blur, 0...1. The text is always opaque. A nil stored value is the
@@ -116,9 +153,12 @@ enum ReaderWindowFollow {
     static func keepsManualPosition(
         previousRequestID: UUID?,
         newRequestID: UUID?,
-        newTrigger: ReaderTranslationTrigger?
+        newTrigger: ReaderTranslationTrigger?,
+        sameAnchor: Bool = false
     ) -> Bool {
         guard previousRequestID != nil, newRequestID != nil else { return false }
+        // Retry and language changes renew the request on the same card.
+        if sameAnchor { return true }
         switch newTrigger {
         case .smartSelection, .preciseSelection: return true
         default: return false

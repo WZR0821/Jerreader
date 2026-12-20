@@ -50,12 +50,15 @@ final class JerreaderScreenshotComicUITests: XCTestCase {
         XCTAssertTrue(revise.exists, "原文 offers 修订")
         attach("screenshot-comic-card")
 
-        // Scrolling the strip closes the card rather than leaving it over
-        // another balloon, and the page being read follows the screen. The
-        // drag starts below the card, on the strip, as a finger would. (A
-        // slow XCUITest swipe begins like a long press, which selects text,
-        // and a selection holds the strip still, as it holds a page.)
-        drag(strip, from: 0.93, to: 0.2)
+        // The expanded card can cover the lower end of the strip.
+        // Start above the card, in the visible part of the first balloon.
+        let start = page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+        XCTAssertTrue(strip.frame.contains(start.screenPoint))
+        XCTAssertLessThan(start.screenPoint.y, toggle.frame.minY)
+        let finish = strip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12))
+        XCTAssertGreaterThan(start.screenPoint.y - finish.screenPoint.y, 40)
+        start.press(forDuration: 0.05, thenDragTo: finish, withVelocity: .fast, thenHoldForDuration: 0.05)
+        attach("screenshot-comic-after-drag-gesture")
         XCTAssertTrue(waitGone(source, timeout: 10), "the card closes once the strip scrolls")
         attach("screenshot-comic-after-first-drag")
         drag(strip, from: 0.9, to: 0.1)
@@ -91,12 +94,16 @@ final class JerreaderScreenshotComicUITests: XCTestCase {
         XCTAssertTrue(translation.waitForExistence(timeout: 30), "a tap on a balloon opens the window")
         Thread.sleep(forTimeInterval: 1.0)
         let before = strip.value as? String ?? ""
-        let card = translation.frame.insetBy(dx: -40, dy: -90)
-
-        // A point on the strip clear of the window: below it when there is room, else above.
-        let screen = app.windows.firstMatch.frame
-        let y = card.maxY + 60 < screen.maxY - 40 ? (card.maxY + screen.maxY) / 2 : max(card.minY - 60, 120)
-        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: screen.midX, dy: y)).tap()
+        // Tap the visible balloon above the translation, not the bottom
+        // toolbar. If this event leaks through it will reopen the card.
+        let outside = page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+        let header = app.descendants(matching: .any).matching(identifier: "translation-card-source-toggle").firstMatch
+        XCTAssertTrue(header.waitForExistence(timeout: 5))
+        XCTAssertTrue(strip.frame.contains(outside.screenPoint))
+        XCTAssertLessThan(outside.screenPoint.y, header.frame.minY)
+        attach("screenshot-comic-before-outside-tap")
+        outside.tap()
+        attach("screenshot-comic-after-tap-gesture")
 
         XCTAssertTrue(waitGone(translation, timeout: 6), "a tap outside closes the window")
         Thread.sleep(forTimeInterval: 1.5)

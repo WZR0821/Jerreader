@@ -1,5 +1,6 @@
 package com.jerreader.android.reader
 
+import com.jerreader.android.test.checkReaderPaper
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -67,11 +68,145 @@ import org.readium.r2.shared.ExperimentalReadiumApi
  * is checked separately against a screenshot.
  */
 @OptIn(ExperimentalReadiumApi::class)
-class ReaderPdfTapTranslationTest {
+class ReaderPdfTapTranslationTest : PdfDeviceScenario() {
     private val notes = StringBuilder()
 
     /** Every step runs; what went wrong is listed together at the end. */
     private val problems = mutableListOf<String>()
+
+    /** Real taps on the left, middle and right words of each of three widely spaced lines. */
+    @Test
+    fun ninePdfTapsKeepThePaintedSentenceClearAndOnPage() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val graph = (context.applicationContext as JerreaderApplication).graph
+        val service = graph.translationService
+        val previous = graph.translationSettings.preferences.value
+        val layout = graph.appSettings.preferences.value.layoutMode
+        val ui = com.jerreader.android.test.AccessibilityDriver(
+            InstrumentationRegistry.getInstrumentation(), "pdf-grid"
+        )
+        val file = File(context.cacheDir, "grid-${UUID.randomUUID()}.pdf")
+        val sentences = listOf(
+            "Spring brings fresh flowers to the garden.",
+            "Summer brings warm days to the valley.",
+            "Winter brings cold winds to the village."
+        )
+        val targets = mutableListOf<PointF>()
+        val document = PdfDocument()
+        try {
+            val page = document.startPage(PdfDocument.PageInfo.Builder(595, 842, 1).create())
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK }
+            sentences.forEachIndexed { i, line ->
+                paint.textSize = 24f
+                paint.textSize *= 505f / paint.measureText(line)
+                val baseline = 75f + 350f * i
+                page.canvas.drawText(line, 45f, baseline, paint)
+                val words = Regex("[A-Za-z]+").findAll(line).toList()
+                for (word in listOf(words.first(), words[words.size / 2], words.last())) {
+                    val x = 45f + paint.measureText(line, 0, word.range.first) + paint.measureText(word.value) / 2
+                    targets += PointF(x / 595f, (baseline - 0.34f * paint.textSize) / 842f)
+                }
+            }
+            document.finishPage(page)
+            file.outputStream().use(document::writeTo)
+        } finally {
+            document.close()
+        }
+        val book = try {
+            graph.importService.importPublication(Uri.fromFile(file)).book
+        } finally {
+            file.delete()
+        }
+        val results = JSONArray()
+        val failures = mutableListOf<String>()
+        try {
+            graph.appSettings.updateLayoutMode(ReaderLayoutMode.STANDARD)
+            graph.translationService = MockTranslationService()
+            graph.translationSettings.updateQuickTranslationEnabled(true)
+            graph.translationSettings.updateQuickTranslationUnit(QuickTranslationUnit.SENTENCE)
+            val intent = Intent(context, ReaderActivity::class.java).putExtra(ReaderActivity.EXTRA_BOOK_ID, book.id)
+            ActivityScenario.launch<ReaderActivity>(intent).use { scenario ->
+                val activity = waitForPdf(scenario, 1)
+                delay(SETTLE_MILLIS)
+                capture("pdf-grid-before")
+                val initial = withContext(Dispatchers.Main) { checkNotNull(currentPage(activity)) }
+                for ((i, target) in targets.withIndex()) {
+                    val label = "pdf-grid-$i"
+                    val (point, screen, origin) = withContext(Dispatchers.Main) {
+                        val root = checkNotNull(navigator(activity)).publicationView
+                        val page = pageRect(activity, 0)
+                        Triple(
+                            PointF(page.left + target.x * page.width(), page.top + target.y * page.height()),
+                            IntArray(2).also(root::getLocationOnScreen), IntArray(2).also(root::getLocationInWindow)
+                        )
+                    }
+                    assertTrue("$label must be on text", hasInkNear(activity, point))
+                    tapAt(screen[0] + point.x, screen[1] + point.y)
+                    with(ui) { waitForNode("close $label") { it.says("关闭翻译") } }
+                    kotlinx.coroutines.withTimeout(20000) {
+                        while (withContext(Dispatchers.Main) {
+                            activity.currentTranslationState !is TranslationCardState.Success
+                        }) delay(100)
+                    }
+                    capture(label)
+                    val (actual, selected, card) = withContext(Dispatchers.Main) {
+                        val lines = activity.pdfSelectionRectsForTesting
+                        val bounds = RectF()
+                        lines.forEach { bounds.union(it) }
+                        bounds.offset(origin[0].toFloat(), origin[1].toFloat())
+                        Triple(
+                            (activity.currentTranslationState as TranslationCardState.Success).sourceText,
+                            bounds,
+                            RectF(checkNotNull(activity.translationCardFrameForTesting))
+                        )
+                    }
+                    if (i == 0) {
+                        val language = com.jerreader.shared.domain.LanguageCode.JAPANESE
+                        withContext(Dispatchers.Main) {
+                            activity.changeTranslationSourceLanguage(checkNotNull(activity.currentTranslationState), language)
+                        }
+                        kotlinx.coroutines.withTimeout(20_000) {
+                            while (withContext(Dispatchers.Main) {
+                                activity.pdfTranslationControllerForTesting?.activeRequest?.sourceLanguage != language ||
+                                    activity.currentTranslationState !is TranslationCardState.Success
+                            }) delay(100)
+                        }
+                        withContext(Dispatchers.Main) {
+                            val retained = RectF()
+                            activity.pdfSelectionRectsForTesting.forEach { retained.union(it) }
+                            retained.offset(origin[0].toFloat(), origin[1].toFloat())
+                            assertEquals(selected, retained)
+                            assertEquals(actual, activity.currentTranslationState?.sourceText)
+                        }
+                        capture("pdf-grid-language-change")
+                    }
+                    with(ui) {
+                        click("关闭翻译")
+                        waitForGone(label) { it.says("关闭翻译") }
+                    }
+                    val after = withContext(Dispatchers.Main) { checkNotNull(currentPage(activity)) }
+                    val x = point.x + origin[0]
+                    val y = point.y + origin[1]
+                    val expected = sentences[i / 3].substringBefore(' ')
+                    fun rect(r: RectF) = JSONArray(listOf(r.left, r.top, r.right, r.bottom))
+                    results.put(JSONObject().put("label", label).put("tapX", x).put("tapY", y)
+                        .put("before", initial).put("after", after).put("selection", rect(selected))
+                        .put("card", rect(card)).put("expected", expected).put("actual", actual))
+                    File(screenshotDirectory(), "pdf-grid.json").writeText(results.toString())
+                    if (initial != after || !selected.contains(x, y) || RectF.intersects(selected, card) ||
+                        !actual.contains(expected, ignoreCase = true)) failures += "$label: $actual $selected $card"
+                }
+                capture("pdf-grid-after")
+            }
+            assertTrue(failures.joinToString("\n"), failures.isEmpty())
+        } finally {
+            graph.appSettings.updateLayoutMode(layout)
+            graph.translationService = service
+            graph.translationSettings.updateQuickTranslationEnabled(previous.quickTranslationEnabled)
+            graph.translationSettings.updateQuickTranslationUnit(previous.quickTranslationUnit)
+            graph.bookService.delete(book.id)
+        }
+    }
 
     @Test
     fun textPdfTranslatesOnEveryVisiblePageAndTheSelectionFollowsTheView() = runBlocking {
@@ -94,13 +229,18 @@ class ReaderPdfTapTranslationTest {
                 .putExtra(ReaderActivity.EXTRA_BOOK_ID, book.id)
 
             ActivityScenario.launch<ReaderActivity>(intent).use { scenario ->
-                val activity = waitForPdf(scenario)
+                val activity = waitForPdf(scenario, PAGE_WORDS.size)
                 SystemClock.sleep(SETTLE_MILLIS)
                 capture("android-pdf-opened")
 
                 // A text PDF with no background: OCR must find the words.
                 step("page 1 top") { translate(activity, page = 0, top = true, expectedPage = 0) }
                 capture("android-pdf-text-page-translated")
+                val paperBounds = withContext(Dispatchers.Main) {
+                    RectF(checkNotNull(activity.translationCardFrameForTesting))
+                }
+                checkReaderPaper("pdf")
+                step("clear paper") { verifyClearPaper(paperBounds) }
 
                 // The end of page one in the upper third, page two below it:
                 // page two is Readium's current page.
@@ -150,6 +290,23 @@ class ReaderPdfTapTranslationTest {
                 capture("android-pdf-next-page-translated")
 
                 step("pinch") { checkSelectionFollows(activity, "pinch") { pinch(activity) } }
+                step("zoomed page offsets") {
+                    withContext(Dispatchers.Main) {
+                        val view = checkNotNull(pdfView(activity))
+                        val controller = checkNotNull(activity.pdfTranslationControllerForTesting)
+                        assertTrue("pinch must magnify the PDF", view.zoom > 1.05f)
+                        assertTrue("need a gap between pages", view.spacingPx > 0)
+                        for (page in 1 until view.pageCount) {
+                            val target = pageRect(activity, page)
+                            val actual = checkNotNull(controller.mapPageGeometryToView(
+                                RectF(0f, 0f, 1f, 1f), page, view.width, view.height
+                            ))
+                            notes.append("zoom ${view.zoom} page $page: viewer $target, mapped $actual\n")
+                            assertEquals("zoomed page $page top", target.top, actual.top, 0.5f)
+                            assertEquals("zoomed page $page bottom", target.bottom, actual.bottom, 0.5f)
+                        }
+                    }
+                }
                 capture("android-pdf-after-pinch")
 
                 step("system bars") { checkSystemBars(activity) }
@@ -280,6 +437,11 @@ class ReaderPdfTapTranslationTest {
             activity.pdfAnnotationLocatorForTesting()?.locations?.position
         }
         assertEquals("$label: 加批注 from the card goes on the tapped page", expectedPage + 1, notePage)
+        val favoriteLocations = withContext(Dispatchers.Main) {
+            JSONObject(checkNotNull(activity.translationLocatorForTesting)).getJSONObject("locations")
+        }
+        assertEquals("$label: favorite page", expectedPage + 1, favoriteLocations.getInt("position"))
+        assertEquals(PdfLocatorFormat.CURRENT, favoriteLocations.getString(PdfLocatorFormat.MARKER_KEY))
         val current = withContext(Dispatchers.Main) { currentPage(activity) }
         notes.append("$label: \"${state.sourceText}\" on page index $selectionPage, Readium current $current\n")
     }
@@ -353,6 +515,26 @@ class ReaderPdfTapTranslationTest {
         val target = checkNotNull(expected) { "$name: the selection's page is no longer laid out" }
         assertEquals("$name: one painted selection", 1, painted.size)
         assertTrue("$name: painted ${painted[0]}, the sentence is at $target", painted[0].near(target))
+        // After layout settles, compare the automatic card and the actual
+        // painted text in the same window coordinates, not in PDF page units.
+        var last = ""
+        repeat(20) {
+            delay(100)
+            val clear = withContext(Dispatchers.Main) {
+                val root = checkNotNull(navigator(activity)).publicationView
+                val origin = IntArray(2).also(root::getLocationInWindow)
+                val card = activity.translationCardFrameForTesting ?: return@withContext false
+                val line = activity.pdfSelectionRectsForTesting.singleOrNull() ?: return@withContext false
+                line.offset(origin[0].toFloat(), origin[1].toFloat())
+                last = "$name: text $line, window $card"
+                !RectF.intersects(card, line)
+            }
+            if (clear) {
+                notes.append(last + "\n")
+                return
+            }
+        }
+        error("$name: no clear card placement after moving the PDF. $last")
     }
 
     private suspend fun expectedSelection(activity: ReaderActivity): RectF? {
@@ -452,19 +634,6 @@ class ReaderPdfTapTranslationTest {
         notes.append("closed the reader 40 ms into OCR of page 4: no crash\n")
     }
 
-    /** One real touch, down and up at a screen point. */
-    private fun tapAt(x: Float, y: Float) {
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val down = SystemClock.uptimeMillis()
-        for ((i, action) in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP).withIndex()) {
-            val event = MotionEvent.obtain(down, down + i * 60L, action, x, y, 0)
-            event.source = InputDevice.SOURCE_TOUCHSCREEN
-            try { check(instrumentation.uiAutomation.injectInputEvent(event, true)) } finally { event.recycle() }
-            SystemClock.sleep(60)
-        }
-        instrumentation.waitForIdleSync()
-    }
-
     /** A slow drag, so the page does not fling on after the finger lifts. */
     private suspend fun drag(activity: ReaderActivity, distance: Float) {
         val (x, y) = withContext(Dispatchers.Main) { screenPoint(activity, 0.5f, 0.75f) }
@@ -542,50 +711,6 @@ class ReaderPdfTapTranslationTest {
         return (at[0] + fx * view.width) to (at[1] + fy * view.height)
     }
 
-    /**
-     * Where a page sits in the navigator's view, from AndroidPdfViewer's own
-     * offsets and zoom (the reader works it out the same way).
-     */
-    private fun pageRect(activity: ReaderActivity, index: Int): RectF {
-        val root = checkNotNull(navigator(activity)).publicationView
-        val pdfView = checkNotNull(findPdfView(root))
-        val zoom = pdfView.zoom
-        val size = pdfView.getPageSize(index)
-        val widest = (0 until pdfView.pageCount).maxOf { pdfView.getPageSize(it).width }
-        val before = (0 until index).sumOf { pdfView.getPageSize(it).height.toDouble() }.toFloat() * zoom +
-            index * pdfView.spacingPx
-        val left = pdfView.currentXOffset + (widest - size.width) * zoom / 2f
-        val top = pdfView.currentYOffset + before
-        val rect = RectF(left, top, left + size.width * zoom, top + size.height * zoom)
-        val rootAt = IntArray(2).also(root::getLocationInWindow)
-        val pdfAt = IntArray(2).also(pdfView::getLocationInWindow)
-        rect.offset((pdfAt[0] - rootAt[0]).toFloat(), (pdfAt[1] - rootAt[1]).toFloat())
-        return rect
-    }
-
-    /** Dark pixels on the screen near a point of the navigator's view. */
-    private suspend fun hasInkNear(activity: ReaderActivity, point: PointF): Boolean {
-        val (x, y) = withContext(Dispatchers.Main) {
-            val view = checkNotNull(navigator(activity)).publicationView
-            val at = IntArray(2).also(view::getLocationOnScreen)
-            (at[0] + point.x).toInt() to (at[1] + point.y).toInt()
-        }
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        instrumentation.waitForIdleSync()
-        val bitmap = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
-        try {
-            for (dx in -INK_RADIUS..INK_RADIUS step 2) for (dy in -INK_RADIUS / 2..INK_RADIUS / 2 step 2) {
-                val px = (x + dx).coerceIn(0, bitmap.width - 1)
-                val py = (y + dy).coerceIn(0, bitmap.height - 1)
-                val color = bitmap.getPixel(px, py)
-                if (Color.red(color) < 90 && Color.green(color) < 90 && Color.blue(color) < 90) return true
-            }
-            return false
-        } finally {
-            bitmap.recycle()
-        }
-    }
-
     private fun statusBarBrightness(statusBarHeight: Int): Float {
         val bitmap = checkNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
         try {
@@ -606,43 +731,32 @@ class ReaderPdfTapTranslationTest {
         }
     }
 
-    private fun currentPage(activity: ReaderActivity): Int? =
-        navigator(activity)?.currentLocator?.value?.locations?.position?.minus(1)
-
-    private fun navigator(activity: ReaderActivity): PdfNavigatorFragment<*, *>? =
-        activity.supportFragmentManager.fragments
-            .filterIsInstance<PdfNavigatorFragment<*, *>>()
-            .firstOrNull { it.view != null }
-
-    private fun pdfView(activity: ReaderActivity): PDFView? =
-        navigator(activity)?.publicationView?.let(::findPdfView)
-
-    private fun findPdfView(view: View): PDFView? {
-        if (view is PDFView) return view
-        if (view !is ViewGroup) return null
-        for (index in 0 until view.childCount) findPdfView(view.getChildAt(index))?.let { return it }
-        return null
-    }
-
-    private fun waitForPdf(
-        scenario: ActivityScenario<ReaderActivity>,
-        pages: Int = PAGE_WORDS.size
-    ): ReaderActivity {
-        var ready: ReaderActivity? = null
-        repeat(200) {
-            scenario.onActivity { activity ->
-                val view = pdfView(activity)
-                if (view != null && view.pageCount == pages && view.zoom > 0f &&
-                    view.getPageSize(0).width > 0f && view.height > 0 &&
-                    activity.pdfTranslationControllerForTesting != null
-                ) {
-                    ready = activity
+    // Compare with the page before the card opens, not with another
+    // opacity level. A shadow drawn through the whole card fails this check.
+    private fun verifyClearPaper(bounds: RectF) {
+        fun load(name: String) = checkNotNull(android.graphics.BitmapFactory.decodeFile(
+            File(screenshotDirectory(), "$name.png").path
+        ))
+        val page = load("android-pdf-opened")
+        try {
+            val clear = load("android-pdf-paper-closed-0")
+            try {
+                var white = 0
+                var unchanged = 0
+                val inset = (minOf(bounds.width(), bounds.height()) * 0.15f).toInt()
+                for (y in bounds.top.toInt() + inset until bounds.bottom.toInt() - inset step 2) {
+                    for (x in bounds.left.toInt() + inset until bounds.right.toInt() - inset step 2) {
+                        if (page.getPixel(x, y) == Color.WHITE) {
+                            white++
+                            if (clear.getPixel(x, y) == Color.WHITE) unchanged++
+                        }
+                    }
                 }
-            }
-            ready?.let { return it }
-            SystemClock.sleep(100)
-        }
-        error("ReaderActivity did not lay out the PDF")
+                check(white > 100 && unchanged > white / 4) {
+                    "Zero opacity left only $unchanged of $white white page samples unchanged inside $bounds"
+                }
+            } finally { clear.recycle() }
+        } finally { page.recycle() }
     }
 
     private fun createPdf(file: File) {
@@ -656,6 +770,15 @@ class ReaderPdfTapTranslationTest {
             }
             PAGE_WORDS.forEachIndexed { index, word ->
                 val page = document.startPage(PdfDocument.PageInfo.Builder(595, 842, index + 1).create())
+                // Two neutral swatches below the first sentence let the
+                // opacity checks distinguish nearby percentages. Keep the
+                // rest transparent for the text and theme regressions.
+                if (index == 0) {
+                    val swatch = Paint().apply { color = Color.DKGRAY }
+                    page.canvas.drawRect(85f, 135f, 145f, 192f, swatch)
+                    swatch.color = Color.GRAY
+                    page.canvas.drawRect(145f, 135f, 205f, 192f, swatch)
+                }
                 page.canvas.drawText("Page $word opens here.", 60f, 80f, paint)
                 page.canvas.drawText("Page $word ends here.", 60f, 790f, paint)
                 document.finishPage(page)
@@ -691,7 +814,129 @@ class ReaderPdfTapTranslationTest {
         }
     }
 
-    private fun capture(name: String) {
+    private fun writeNotes() {
+        File(screenshotDirectory(), "android-pdf-notes.txt").writeText(notes.toString())
+    }
+
+    private companion object {
+        val PAGE_WORDS = listOf("one", "two", "three", "four")
+
+        /** Over "Page two opens here." (x 60…300, baseline 80 of 595 × 842). */
+        val SAVED_HIGHLIGHT = RectF(0.10f, 0.066f, 0.50f, 0.104f)
+        const val SETTLE_MILLIS = 800L
+        const val STEP_MILLIS = 16L
+
+        /** Inside the word "Page" that starts every sentence (x 60…125 of 595). */
+        const val SENTENCE_X = 0.16f
+
+        /** The middle of the glyphs drawn on the 80 and 790 baselines of 842. */
+        const val TOP_SENTENCE_Y = 0.084f
+        const val BOTTOM_SENTENCE_Y = 0.928f
+    }
+}
+
+/** Geometry and device input shared by the generated and external PDF scenarios. */
+@OptIn(ExperimentalReadiumApi::class)
+abstract class PdfDeviceScenario {
+    private val inkRadius = 18
+
+    /** One real touch, down and up at a screen point. */
+    protected fun tapAt(x: Float, y: Float) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val down = SystemClock.uptimeMillis()
+        for ((i, action) in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP).withIndex()) {
+            val event = MotionEvent.obtain(down, down + i * 60L, action, x, y, 0)
+            event.source = InputDevice.SOURCE_TOUCHSCREEN
+            try { check(instrumentation.uiAutomation.injectInputEvent(event, true)) } finally { event.recycle() }
+            SystemClock.sleep(60)
+        }
+        instrumentation.waitForIdleSync()
+    }
+
+    /** Use the viewer's actual offsets independently of the reader's geometry. */
+    protected fun pageRect(activity: ReaderActivity, index: Int): RectF {
+        val root = checkNotNull(navigator(activity)).publicationView
+        val pdfView = checkNotNull(findPdfView(root))
+        val zoom = pdfView.zoom
+        val size = pdfView.getPageSize(index)
+        val widest = (0 until pdfView.pageCount).maxOf { pdfView.getPageSize(it).width }
+        val file = checkNotNull(PDFView::class.java.getDeclaredField("pdfFile")
+            .apply { isAccessible = true }.get(pdfView))
+        val before = file.javaClass.getDeclaredMethod(
+            "getPageOffset", Int::class.javaPrimitiveType, Float::class.javaPrimitiveType
+        ).apply { isAccessible = true }.invoke(file, index, zoom) as Float
+        val left = pdfView.currentXOffset + (widest - size.width) * zoom / 2f
+        val top = pdfView.currentYOffset + before
+        val rect = RectF(left, top, left + size.width * zoom, top + size.height * zoom)
+        val rootAt = IntArray(2).also(root::getLocationInWindow)
+        val pdfAt = IntArray(2).also(pdfView::getLocationInWindow)
+        rect.offset((pdfAt[0] - rootAt[0]).toFloat(), (pdfAt[1] - rootAt[1]).toFloat())
+        return rect
+    }
+
+    /** Dark pixels on the screen near a point of the navigator's view. */
+    protected suspend fun hasInkNear(activity: ReaderActivity, point: PointF): Boolean {
+        val (x, y) = withContext(Dispatchers.Main) {
+            val view = checkNotNull(navigator(activity)).publicationView
+            val at = IntArray(2).also(view::getLocationOnScreen)
+            (at[0] + point.x).toInt() to (at[1] + point.y).toInt()
+        }
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.waitForIdleSync()
+        val bitmap = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
+        try {
+            for (dx in -inkRadius..inkRadius step 2) for (dy in -inkRadius / 2..inkRadius / 2 step 2) {
+                val px = (x + dx).coerceIn(0, bitmap.width - 1)
+                val py = (y + dy).coerceIn(0, bitmap.height - 1)
+                val color = bitmap.getPixel(px, py)
+                if (Color.red(color) < 90 && Color.green(color) < 90 && Color.blue(color) < 90) return true
+            }
+            return false
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    protected fun currentPage(activity: ReaderActivity): Int? =
+        navigator(activity)?.currentLocator?.value?.locations?.position?.minus(1)
+
+    protected fun navigator(activity: ReaderActivity): PdfNavigatorFragment<*, *>? =
+        activity.supportFragmentManager.fragments
+            .filterIsInstance<PdfNavigatorFragment<*, *>>()
+            .firstOrNull { it.view != null }
+
+    protected fun pdfView(activity: ReaderActivity): PDFView? =
+        navigator(activity)?.publicationView?.let(::findPdfView)
+
+    private fun findPdfView(view: View): PDFView? {
+        if (view is PDFView) return view
+        if (view !is ViewGroup) return null
+        for (index in 0 until view.childCount) findPdfView(view.getChildAt(index))?.let { return it }
+        return null
+    }
+
+    protected fun waitForPdf(
+        scenario: ActivityScenario<ReaderActivity>,
+        pages: Int
+    ): ReaderActivity {
+        var ready: ReaderActivity? = null
+        repeat(200) {
+            scenario.onActivity { activity ->
+                val view = pdfView(activity)
+                if (view != null && view.pageCount == pages && view.zoom > 0f &&
+                    view.getPageSize(0).width > 0f && view.height > 0 &&
+                    activity.pdfTranslationControllerForTesting != null
+                ) {
+                    ready = activity
+                }
+            }
+            ready?.let { return it }
+            SystemClock.sleep(100)
+        }
+        error("ReaderActivity did not lay out the PDF")
+    }
+
+    protected fun capture(name: String) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         instrumentation.waitForIdleSync()
         SystemClock.sleep(400)
@@ -705,29 +950,8 @@ class ReaderPdfTapTranslationTest {
         }
     }
 
-    private fun writeNotes() {
-        File(screenshotDirectory(), "android-pdf-notes.txt").writeText(notes.toString())
-    }
-
-    private fun screenshotDirectory(): File {
+    protected fun screenshotDirectory(): File {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         return File(context.getExternalFilesDir(null), "learning-ui").apply { mkdirs() }
-    }
-
-    private companion object {
-        val PAGE_WORDS = listOf("one", "two", "three", "four")
-
-        /** Over "Page two opens here." (x 60…300, baseline 80 of 595 × 842). */
-        val SAVED_HIGHLIGHT = RectF(0.10f, 0.066f, 0.50f, 0.104f)
-        const val SETTLE_MILLIS = 800L
-        const val STEP_MILLIS = 16L
-        const val INK_RADIUS = 18
-
-        /** Inside the word "Page" that starts every sentence (x 60…125 of 595). */
-        const val SENTENCE_X = 0.16f
-
-        /** The middle of the glyphs drawn on the 80 and 790 baselines of 842. */
-        const val TOP_SENTENCE_Y = 0.084f
-        const val BOTTOM_SENTENCE_Y = 0.928f
     }
 }

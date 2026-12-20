@@ -26,6 +26,7 @@ class ScanOptions {
     var cropMargin = 0.05
     var maskCropBackground = false
     var growCutOff = false
+    var preservePrintedEdges = false
     var postTrim = true
     var trimInsets = false
     var gutterTrim = false

@@ -202,7 +202,7 @@ struct QuizSessionView: View {
             }
             if !correct || usedHint {
                 if let explanation {
-                    Text(explanation).font(.subheadline).accessibilityIdentifier("quiz-explanation")
+                    Text(readerAnswerDisplay(explanation)).font(.subheadline).accessibilityIdentifier("quiz-explanation")
                     Button(noteSaved ? "已存成笔记" : "存成笔记") {
                         if let question = currentQuestion {
                             noteSaved = answering.storeExplanation(for: question, text: explanation, note: true)
@@ -376,7 +376,7 @@ struct QuizAnswerSheet: View {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(payload.sentence ?? payload.prompt)
                             Text(row.answer.correct ? "答对" : "答错").foregroundStyle(row.answer.correct ? JerreaderTheme.jade : JerreaderTheme.vermilion)
-                            if let note = row.answer.explanationNote { Text(note).lineLimit(2).foregroundStyle(.secondary) }
+                            if let note = row.answer.explanationNote { Text(readerAnswerDisplay(note)).lineLimit(2).foregroundStyle(.secondary) }
                         }
                     }
                 } else if let pair = try? JSONDecoder().decode([String].self, from: Data(row.question.payloadJson.utf8)), pair.count == 2 {

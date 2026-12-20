@@ -1227,6 +1227,7 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
     private let pageController: UIPageViewController
     private let instantTurn: Bool
     private var pageSwipes: [UISwipeGestureRecognizer] = []
+    private var pageTurningEnabled = true
     private var warmPages: Task<Void, Never>?
     private var discardFolds = false
     /// 竖向条漫 (2.6.0): the pages as one strip scrolled up and down, in
@@ -1255,6 +1256,8 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
     /// page scan's and the taps'), so an edge tap can tell at once whether
     /// it is on text or turns the page.
     private var knownBlockBounds: [Int: [CGRect]] = [:]
+    // Only geometric outlines, never earlier crops from unrelated selections.
+    private var manualEnclosures: (page: Int, bounds: [CGRect])?
     /// Where taps during a running animated turn have taken the reader; it
     /// is shown when that turn lands.
     private var queuedTurn: Int?
@@ -1468,7 +1471,13 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         pageController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(pageController.view)
         pageController.didMove(toParent: self)
-        if instantTurn && pageSwipes.isEmpty {
+        installInstantSwipesIfNeeded()
+        pageController.setViewControllers([makePage(currentIndex)], direction: .forward, animated: false)
+        setPageTurning(enabled: true)
+    }
+
+    private func installInstantSwipesIfNeeded() {
+        if (instantTurn || (discardFolds && pageController.transitionStyle == .pageCurl)) && pageSwipes.isEmpty {
             for edge in [UISwipeGestureRecognizer.Direction.left, .right] {
                 let gesture = UISwipeGestureRecognizer(target: self, action: #selector(instantSwipe(_:)))
                 gesture.direction = edge
@@ -1476,8 +1485,6 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
                 pageSwipes.append(gesture)
             }
         }
-        pageController.setViewControllers([makePage(currentIndex)], direction: .forward, animated: false)
-        setPageTurning(enabled: true)
     }
 
     @objc private func instantSwipe(_ gesture: UISwipeGestureRecognizer) {
@@ -1489,6 +1496,10 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         super.didReceiveMemoryWarning()
         warmPages?.cancel()
         discardFolds = true
+        if isViewLoaded, strip == nil, pageController.transitionStyle == .pageCurl {
+            installInstantSwipesIfNeeded()
+            setPageTurning(enabled: pageTurningEnabled)
+        }
         images = images.filter { $0.key == currentIndex }
         imageOrder.removeAll { $0 != currentIndex }
     }
@@ -1740,13 +1751,14 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
     }
 
     private func setPageTurning(enabled: Bool) {
+        pageTurningEnabled = enabled
         if let strip {
             strip.isScrollEnabled = enabled
             return
         }
         if pageController.transitionStyle == .pageCurl {
             for gesture in pageController.gestureRecognizers {
-                gesture.isEnabled = enabled && !(gesture is UITapGestureRecognizer)
+                gesture.isEnabled = enabled && !discardFolds && !(gesture is UITapGestureRecognizer)
             }
         }
         for case let scrollView as UIScrollView in pageController.view.subviews {
@@ -1759,7 +1771,8 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         _ pageViewController: UIPageViewController,
         viewControllerBefore viewController: UIViewController
     ) -> UIViewController? {
-        guard let page = viewController as? ComicPageViewController else { return nil }
+        guard !(discardFolds && pageViewController.transitionStyle == .pageCurl),
+              let page = viewController as? ComicPageViewController else { return nil }
         // The page that comes from the left: the next one in a right-to-left book.
         let target = direction == .rightToLeft ? page.index + 1 : page.index - 1
         return (0 ..< pageCount).contains(target) ? makePage(target) : nil
@@ -1769,7 +1782,8 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         _ pageViewController: UIPageViewController,
         viewControllerAfter viewController: UIViewController
     ) -> UIViewController? {
-        guard let page = viewController as? ComicPageViewController else { return nil }
+        guard !(discardFolds && pageViewController.transitionStyle == .pageCurl),
+              let page = viewController as? ComicPageViewController else { return nil }
         let target = direction == .rightToLeft ? page.index - 1 : page.index + 1
         return (0 ..< pageCount).contains(target) ? makePage(target) : nil
     }
@@ -2025,6 +2039,7 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
     }
 
     private func handleTap(page: Int, unitPoint: CGPoint?, pointInPage: CGPoint) {
+        guard !ReaderTapArbitration.isSystemEdge(x: pointInPage.x, width: view.bounds.width) else { return }
         // 2.10.0: a window is open (or just closed): the tap goes through the
         // shared arbitration. Away from the window it only closes it, and the
         // same touch neither reads a balloon, turns the page nor toggles the
@@ -2127,6 +2142,10 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
             let image = await self.pageImage(page)?.cgImage
             let outcome = await self.textReader.read(page: page, in: unitRect, original: image)
             guard !Task.isCancelled, self.isCurrent(request) else { return }
+            let outlines = await self.textReader.enclosedBounds(page: page) ?? []
+            guard !Task.isCancelled, self.isCurrent(request) else { return }
+            let state = self.stateStore.state(for: self.bookID)
+            self.manualEnclosures = (page, outlines.filter { !state.isNotText(page: page, bounds: $0) })
             self.pageView(for: page)?.overlay.selection = nil
             self.finishRead(request)
             self.handle(outcome, page: page, zone: .middle, manual: true)
@@ -2462,8 +2481,7 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
     // MARK: Translation
 
     /// Shows `block` on the card: its lines highlighted on the page (2.2.3).
-    /// `context` is given for a selection (its block's reading); a block's
-    /// own context is its neighbours in reading order.
+    /// Only a partial selection may carry context from its own block.
     private func present(_ block: MangaReadBlock, page: Int, context given: String? = nil) {
         presented = (page, block)
         locatedForRead = nil
@@ -2473,25 +2491,8 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         }
         let frame = frameInWindow(for: block, page: page)
         onSelectionFrameChange?(frame)
-        let rightToLeft = readsBlocksRightToLeft
-        let bookState = stateStore.state(for: bookID)
-        Task { [weak self] in
-            guard let self else { return }
-            let context: String?
-            if let given {
-                context = given
-            } else {
-                context = await self.textReader.context(
-                    page: page,
-                    for: block,
-                    rightToLeft: rightToLeft
-                ) { bounds in
-                    bookState.isNotText(page: page, bounds: bounds)
-                }
-            }
-            guard let current = self.presented, current.page == page, current.block == block else { return }
-            self.onSelectedText?(self.payload(for: block, page: page, context: context))
-        }
+        let context = given.flatMap { $0.isEmpty || $0 == block.text ? nil : $0 }
+        onSelectedText?(payload(for: block, page: page, context: context))
     }
 
     private func payload(for block: MangaReadBlock, page: Int, context: String?) -> ReaderSelectionPayload {
@@ -2506,10 +2507,11 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
         )
     }
 
-    /// Where the card keeps clear of: the text's own lines (2.2.3), not
-    /// the whole balloon.
+    /// Keep the highlight tight, but reserve the balloon or manual crop for comparison.
     private func frameInWindow(for block: MangaReadBlock, page: Int) -> CGRect? {
-        pageView(for: page)?.frameInWindow(unitRect: block.highlightBounds)
+        let enclosures = manualEnclosures.flatMap { $0.page == page ? $0.bounds : nil } ?? []
+        let area = block.comparisonBounds(enclosures: enclosures)
+        return pageView(for: page)?.frameInWindow(unitRect: area)
     }
 
     private func reportPresentedFrame() {
@@ -2702,13 +2704,7 @@ final class ComicReaderViewController: UIViewController, PublicationReaderContro
             pageView.overlay.highlight = highlightShape(for: found, page: page)
         }
         onSelectionFrameChange?(frameInWindow(for: found, page: page))
-        let rightToLeft = readsBlocksRightToLeft
-        let bookState = stateStore.state(for: bookID)
-        let context = await textReader.context(page: page, for: found, rightToLeft: rightToLeft) { bounds in
-            bookState.isNotText(page: page, bounds: bounds)
-        }
-        guard let after = presented, after.page == page, after.block == found else { return .kept }
-        return .read(payload(for: found, page: page, context: context))
+        return .read(payload(for: found, page: page, context: nil))
     }
 
     private static func languageTag(for language: MangaTextLanguage) -> String {
@@ -3138,7 +3134,7 @@ extension ComicReaderViewController {
             return hasKept ? .kept : .sameLanguage
         }
         guard provider.name != nil else { return .plan(nil) }
-        let input = pageTranslationInput(page: page, items: batch.items, source: batch.source, provider: provider)
+        let input = pageTranslationInput(items: batch.items, source: batch.source, provider: provider)
         return .plan(provider.service.pageTranslationPlan(for: input))
     }
 
@@ -3566,23 +3562,16 @@ extension ComicReaderViewController {
     }
 
     fileprivate func pageTranslationInput(
-        page: Int,
         items: [ComicPageTranslationItem],
         source: LanguageCode,
         provider: ComicPageTranslationProvider
     ) -> MangaPageTranslationInput {
-        var tail: [MangaPageContextLine] = []
-        if let previous = pageRecords[page - 1] {
-            tail = ComicPageTranslationPolicy.tail(previous.items, translations: previous.texts)
-        }
         return MangaPageTranslationInput(
             blocks: items.map {
                 MangaPageTextBlock(number: $0.number, text: $0.text, isVertical: $0.isVertical, isCaption: $0.isCaption)
             },
             sourceLanguage: source,
-            targetLanguage: provider.targetLanguage,
-            bookTitle: provider.bookTitle,
-            previousPageTail: tail
+            targetLanguage: provider.targetLanguage
         )
     }
 
@@ -3677,7 +3666,7 @@ extension ComicReaderViewController {
         provider: ComicPageTranslationProvider
     ) async -> PageBatchOutcome {
         guard let key = record.source else { return .cancelled }
-        let input = pageTranslationInput(page: page, items: batch.items, source: batch.source, provider: provider)
+        let input = pageTranslationInput(items: batch.items, source: batch.source, provider: provider)
         pageTranslationProgress = ComicPageTranslationPolicy.translatingLabel
         publishPageTranslationStatus()
         var byNumber: [Int: String] = [:]

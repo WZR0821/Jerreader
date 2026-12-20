@@ -81,8 +81,30 @@ struct QuizSetupView: View {
     }
 
     var body: some View {
+        ScrollViewReader { proxy in
+            setupForm
+                .onChange(of: statusText) { _, status in
+                    guard queuedAt != nil, status != nil else { return }
+                    Task { @MainActor in
+                        await Task.yield()
+                        guard statusText == status else { return }
+                        proxy.scrollTo("quiz-status", anchor: .bottom)
+                    }
+                }
+                .onChange(of: generated?.id) { _, id in
+                    guard let id, showingResult else { return }
+                    Task { @MainActor in
+                        await Task.yield()
+                        guard showingResult, generated?.id == id else { return }
+                        proxy.scrollTo("quiz-open-generated", anchor: .bottom)
+                    }
+                }
+        }
+    }
+
+    private var setupForm: some View {
         Form {
-            if let openSet, Self.isOpen(openSet) {
+            if let openSet, Self.isOpen(openSet), !showingResult || openSet.id != generated?.id {
                 Section {
                     NavigationLink { QuizSessionView(set: openSet) } label: {
                         Label("继续未完成的题组（\(openSet.questionCount) 题）", systemImage: "play.fill")
@@ -175,6 +197,7 @@ struct QuizSetupView: View {
                     .buttonStyle(JerreaderPrimaryButtonStyle())
                     .listRowBackground(Color.clear)
                     .accessibilityIdentifier("quiz-open-generated")
+                    .id("quiz-open-generated")
                 } else {
                     Button(action: make) { Text(aiConfigured ? "确认发送并出题" : "配置 AI").frame(maxWidth: .infinity) }
                         .buttonStyle(JerreaderPrimaryButtonStyle())
@@ -196,6 +219,7 @@ struct QuizSetupView: View {
                 if cancelError { Text("取消未保存，请重试。").foregroundStyle(.red) }
                 if let status = statusText {
                     Text(status).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("quiz-status")
+                        .id("quiz-status")
                 }
             }
         }

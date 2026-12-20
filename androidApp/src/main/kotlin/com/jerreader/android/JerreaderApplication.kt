@@ -29,14 +29,7 @@ import kotlinx.coroutines.launch
 import com.jerreader.shared.translation.TranslationService
 
 class JerreaderApplication : Application() {
-    // Restore the reader surface on the graph warm-up path. Initializing
-    // Compose and loading preferences in Application.onCreate delayed the
-    // system's process-start acknowledgement on a cold device. A reader
-    // cannot see the graph until the persisted value is ready.
     val graph: AppGraph by lazy {
-        val surface = getSharedPreferences("reader.surface", MODE_PRIVATE)
-        val blur = (surface.all["blur"] as? Int ?: 2).coerceIn(0, 3)
-        com.jerreader.shared.ui.readerBlurLevel.value = blur
         AppGraph(this)
     }
 

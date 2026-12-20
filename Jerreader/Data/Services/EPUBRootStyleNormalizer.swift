@@ -10,6 +10,15 @@ enum EPUBRootStyleNormalizer {
     )
 
     static func normalize(_ data: Data) -> Data {
+        if data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]) {
+            let encoding: String.Encoding = data.first == 0xFF ? .utf16LittleEndian : .utf16BigEndian
+            guard let text = String(data: data.dropFirst(2), encoding: encoding) else { return data }
+            let utf8 = Data(text.utf8)
+            let normalized = normalize(utf8)
+            guard normalized != utf8,
+                  let encoded = String(decoding: normalized, as: UTF8.self).data(using: encoding) else { return data }
+            return data.prefix(2) + encoded
+        }
         guard let root = nextTag(in: data, from: data.startIndex),
               isTag("html", in: data, at: root),
               let tag = String(data: data[root], encoding: .utf8),
@@ -37,14 +46,19 @@ enum EPUBRootStyleNormalizer {
         clean += text.substring(from: kept)
 
         var at = root.upperBound
+        var expandHead = false
         if let head = nextTag(in: data, from: at), isTag("head", in: data, at: head) {
             at = head.upperBound
+            expandHead = data[at - 2] == 0x2F
         }
         var result = Data()
         result.reserveCapacity(data.count + 64)
         result.append(data[..<root.lowerBound])
         result.append(contentsOf: clean.utf8)
-        result.append(data[root.upperBound..<at])
+        if expandHead {
+            result.append(data[root.upperBound..<(at - 2)])
+            result.append(0x3E)
+        } else { result.append(data[root.upperBound..<at]) }
         if !declarations.isEmpty {
             // Keep XML references intact and never emit a literal closing tag from an attribute.
             let css = declarations.joined(separator: ";")
@@ -52,6 +66,7 @@ enum EPUBRootStyleNormalizer {
                 .replacingOccurrences(of: "]]>", with: "]]\\3e ")
             result.append(contentsOf: "<style type=\"text/css\">:root { \(css) }</style>".utf8)
         }
+        if expandHead { result.append(contentsOf: "</head>".utf8) }
         result.append(data[at...])
         return result
     }

@@ -60,6 +60,44 @@ struct PhotoScanTests {
 
     // MARK: - image IO
 
+    static func testPrintedEdges() {
+        let cols = UVDoc.gridW, rows = UVDoc.gridH
+        var mesh = [Float](repeating: 0, count: 2 * cols * rows)
+        for i in 0..<(cols * rows) {
+            mesh[i] = Float(i % cols) / Float(cols - 1) * 1.4 - 0.7
+            mesh[i + cols * rows] = Float(i / cols) / Float(rows - 1) * 1.4 - 0.7
+        }
+        for q in 0...3 {
+            let (w, h) = q % 2 == 0 ? (400, 600) : (600, 400)
+            let rect = IntRect(x0: 0, y0: 0, w: w, h: h)
+            let grid = GridMap(grid: mesh, rect: rect, quarters: q)
+            func image(_ tone: Float) -> RGBImage {
+                let p = Plane(width: w, height: h, fill: tone)
+                return RGBImage(r: p, g: p, b: p)
+            }
+            let gutter = (5 - q) % 4
+            let paper = image(220)
+            let recovered = retainingPaper(grid, source: paper, gutter: gutter)
+            expect(recovered.grid[0] < -0.90 && recovered.grid[cols - 1] == mesh[cols - 1], "extend only opposite binding")
+            expect(recovered.grid[cols * rows] < -0.80 && recovered.grid.last! > 0.80, "restore head and foot")
+            expect(retainingPaper(grid, source: paper, gutter: -1).grid[0] == mesh[0], "unknown binding")
+            expect(retainingPaper(grid, source: image(50), gutter: gutter).grid == mesh, "dark background")
+            var folded = mesh
+            folded[cols + 1] = 0.2
+            let bad = GridMap(grid: folded, rect: rect, quarters: q)
+            expect(retainingPaper(bad, source: paper, gutter: gutter).grid == folded, "reject folded result")
+            expect(grid.grid == mesh, "original mesh unchanged")
+            if q == 0 {
+                var strokes = paper
+                for y in stride(from: 105, to: 180, by: 8) {
+                    for dy in 0...3 { for x in 338...340 { strokes.g[x, y + dy] = 10 } }
+                }
+                let safe = retainingPaper(grid, source: strokes, gutter: gutter)
+                expect(safe.grid[cols - 1] > 0.73 && safe.grid[cols - 1] < 0.75, "narrow recovery for clipped type")
+            }
+        }
+    }
+
     static func testImageIO() {
         let url = URL(fileURLWithPath: root + "manual-flat.png")
         guard let src = PhotoScanImageIO.loadRGB(url, maxLong: 3200) else { expect(false, "loadRGB failed"); return }
@@ -90,6 +128,35 @@ struct PhotoScanTests {
                 expect(r.width == g.height && r.height == g.width && r.colorSpace?.model == .monochrome, "grey rotate stays grey")
             } else { expect(false, "grey rotate failed") }
             let dir = tempDir("io")
+            // Non-square gray output with row padding. Include the three corner
+            // pixels that differed after rotating a real 1168 x 1674 page.
+            let width = 1168, height = 1674, stride = width + 16
+            var pixels = Data(repeating: 0, count: stride * height)
+            for i in 0..<pixels.count { pixels[i] = UInt8(truncatingIfNeeded: i &* 37) }
+            if let provider = CGDataProvider(data: pixels as CFData),
+               let source = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 8,
+                                    bytesPerRow: stride, space: CGColorSpaceCreateDeviceGray(),
+                                    bitmapInfo: CGBitmapInfo(rawValue: 0), provider: provider, decode: nil,
+                                    shouldInterpolate: false, intent: .defaultIntent) {
+                for q in [1, 2, -1] {
+                    guard let rotated = PhotoScanImageIO.rotate(source, quarters: q),
+                          let data = rotated.dataProvider?.data else { expect(false, "gray rotation failed"); continue }
+                    let halfTurn = q == 2
+                    guard rotated.width == (halfTurn ? width : height), rotated.height == (halfTurn ? height : width),
+                          rotated.bitsPerPixel == 8, CFDataGetLength(data) >= rotated.height * rotated.bytesPerRow
+                    else { expect(false, "gray rotation dimensions"); continue }
+                    let result = data as Data
+                    var matches = true
+                    for y in 0..<height {
+                        for x in 0..<width {
+                            let dx = q == 1 ? height - 1 - y : q == 2 ? width - 1 - x : y
+                            let dy = q == 1 ? x : q == 2 ? height - 1 - y : width - 1 - x
+                            if result[dy * rotated.bytesPerRow + dx] != pixels[y * stride + x] { matches = false }
+                        }
+                    }
+                    expect(matches, "every gray sample survives rotation q=\(q)")
+                }
+            } else { expect(false, "padded gray source") }
             let png = dir.appendingPathComponent("g.png")
             expect(PhotoScanImageIO.writePNG(g, to: png), "write grey PNG")
             if let back = PhotoScanImageIO.loadFullCGImage(png) {
@@ -115,14 +182,20 @@ struct PhotoScanTests {
         let base = tempDir("session")
         let session = PhotoScanSession(recognizer: StubRecognizer(), model: nil, deepFlatten: false, baseDirectory: base)
         session.quadSuggester = StubSuggester()
+        var previews: [URL] = []
+        let previewToken = session.$analysisPreview.sink { if let url = $0 { previews.append(url) } }
         var seen: [PhotoScanProgress] = []
         let cancellable = session.$progress.sink { if let p = $0 { seen.append(p) } }
         expect(session.addPhotos(urls) == 7, "addPhotos takes 7")
         expect(session.isBusy && !session.canContinue, "busy right after adding")
+        expect(session.pendingPhotoCount == 7, "queued photos reserve slots")
         expect(session.addPhotos([URL(fileURLWithPath: "/nonexistent/none.jpg")]) == 0 && session.failedPhotoCount == 1, "an unreadable file is counted, not added")
         await session.waitUntilIdle()
         cancellable.cancel()
         expect(!session.isBusy && session.progress == nil && session.canContinue, "idle afterwards")
+        previewToken.cancel()
+        expect(previews.count == 1 && previews.first == session.photos.first?.fileURL, "one staged original during analysis")
+        expect(session.analysisPreview == nil, "no stale preview when scans finish")
         expect(session.photos.count == 7, "7 photos kept (\(session.photos.count)), failed \(session.failedPhotoCount)")
         expect(session.pages.count >= 7 && session.pages.allSatisfy { !$0.isProcessing }, "pages done: \(session.pages.count)")
         expect(seen.contains { $0.phase == .analyzing } && seen.contains { $0.phase == .scanning }, "progress went through both phases")
@@ -229,6 +302,12 @@ struct PhotoScanTests {
         expect(Array(session.pages.prefix(kept.count)).map(\.outputFile) == kept && session.pages.count > kept.count, "earlier pages are not redone")
         expect(session.pages.allSatisfy { fileExists($0.outputFile) }, "all page files exist after adding more")
 
+        expect(session.pendingPhotoCount == 0, "complete photos no longer counted as pending")
+        for id in session.pages.map(\.id) { session.delete(pageId: id) }
+        expect(session.photos.isEmpty && session.pages.isEmpty && !session.canContinue, "deleting the last page releases the source")
+        expect(session.addPhotos([urls[0]]) == 1, "can add again after clearing")
+        await session.waitUntilIdle()
+        expect(session.photos.count == 1 && session.canContinue, "new photo usable after clearing")
         // discard removes the batch directory
         let dir = session.directory
         expect(fileExists(dir), "batch directory exists")
@@ -242,12 +321,66 @@ struct PhotoScanTests {
 
     // MARK: - Core ML model
 
+    // Optional local photo regression. Each TSV line is a filename and its
+    // previously checked clockwise turn. Normal host tests need no private data.
+    @MainActor
+    static func checkLocalSamples(model: PhotoScanFlattenModel) async throws {
+        guard let path = ProcessInfo.processInfo.environment["JERREADER_SCAN_SAMPLE_DIR"] else { return }
+        let folder = URL(fileURLWithPath: path, isDirectory: true)
+        let input = folder.appendingPathComponent("samples.tsv")
+        let output = folder.appendingPathComponent("results", isDirectory: true)
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: false)
+        let rows = try String(contentsOf: input, encoding: .utf8).split(separator: "\n")
+        expect((1...31).contains(rows.count), "local input count")
+        guard (1...31).contains(rows.count) else { return }
+        for (index, row) in rows.enumerated() {
+            let columns = row.split(separator: "\t").map(String.init)
+            guard columns.count == 2, let turns = Int(columns[1]), (0...3).contains(turns),
+                  !columns[0].contains("/"), columns[0].lowercased().hasSuffix(".jpg")
+            else { expect(false, "invalid sample row"); return }
+            let url = folder.appendingPathComponent(columns[0])
+            let label = "sample-\(index + 1)"
+            guard let src = PhotoScanImageIO.loadRGB(url, maxLong: PhotoScanBatch.workLongSide) else {
+                expect(false, "unreadable \(label)"); continue
+            }
+            var options = ScanOptions()
+            options.focal35 = PhotoScanImageIO.metadata(of: url)?.focal35
+            options.orientationOverride = turns
+            options.preservePrintedEdges = true
+            let guess = reviewQuad(src, options: options)
+            if let side = guess.chosenWorkLong { options.workLong = side }
+            let run = await scanPhoto(src, options: options, model: { input in await model.run(input) }) { _ in [] }
+            expect(run.pages.count == 1 && run.pageMaps.count == 1, "one output for \(label)")
+            guard let page = run.pages.first, let map = run.pageMaps.first,
+                  let image = PhotoScanImageIO.cgImage(page: page.image, gray: page.isGray) else { continue }
+            let dest = output.appendingPathComponent(label + ".png")
+            expect(PhotoScanImageIO.writePNG(image, to: dest), "write \(label)")
+            func upright(_ pt: Pt) -> [Double] {
+                let p = rotatePoint90(pt, w: Double(src.width), h: Double(src.height), quarters: turns)
+                return [p.x, p.y]
+            }
+            var points: [[[Double]]] = []
+            for y in 0...20 {
+                points.append((0...20).map { x in upright(map.point(Double(x) / 20, Double(y) / 20)) })
+            }
+            let record: [String: Any] = ["deep": run.deep, "origin": [src.width, src.height],
+                "turns": turns, "quad": guess.quad.corners.map(upright), "grid": points,
+                "confidence": guess.confidence, "gutter": run.detection?.gutterSide ?? -1,
+                "workLong": options.workLong, "width": image.width, "height": image.height]
+            try JSONSerialization.data(withJSONObject: record).write(to: output.appendingPathComponent(label + ".json"))
+            print("edge fill", run.junkLines, run.fillLog?.mask.filter { $0 }.count ?? 0)
+            print("local \(label) deep=\(run.deep), size=\(image.width)x\(image.height)")
+        }
+    }
+
     @MainActor
     static func testModel() async {
         let package = URL(fileURLWithPath: "Jerreader/Resources/Models/UVDocFlatten.mlpackage")
         guard let model = PhotoScanFlattenModel.compileAndLoad(packageURL: package) else {
             expect(false, "the Core ML model did not compile or load on this Mac"); return
         }
+        do { try await checkLocalSamples(model: model) }
+        catch { expect(false, "local sample check failed: \(error)") }
         let w = UVDoc.inputW, h = UVDoc.inputH
         // a flat white page picture: the grid must be sane (finite, the right size)
         let input = [Float](repeating: 0.9, count: 3 * w * h)
@@ -296,6 +429,7 @@ struct PhotoScanTests {
 
     static func main() async {
         testImageIO()
+        testPrintedEdges()
         await testSession()
         await testModel()
         print("photo-scan: \(checks - failures)/\(checks) checks passed")
