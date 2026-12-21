@@ -29,8 +29,8 @@ android {
         applicationId = "com.jerreader.android"
         minSdk = 24
         targetSdk = 36
-        versionCode = 93
-        versionName = "2.11.1"
+        versionCode = 94
+        versionName = "3.0.0"
         // Prints JERREADER_TEST_STAMP (see JerreaderTestRunner) so the safe entry can tell a stale test package.
         testInstrumentationRunner = "com.jerreader.android.test.JerreaderTestRunner"
         // 2.10.0 R2 build stamp: scripts/safe_ios_validation.py passes -Pjerreader.buildStamp; a build run by hand says "dev".
