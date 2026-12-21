@@ -957,27 +957,53 @@ enum AIProviderFailureKind: String, Equatable, Sendable {
 
     /// The error of a refused request whose body is `body`.
     static func error(statusCode: Int, body: Data) -> any Error {
-        error(statusCode: statusCode, code: errorCode(fromBody: body))
+        let code = errorCode(fromBody: body)
+        if classify(statusCode: statusCode, code: code) == .configuration,
+           let object = errorObject(body) {
+            // Only local copy reaches the UI. Provider text can echo book
+            // contents, credentials, request URLs or local file names.
+            let message = (object["message"] as? String ?? "").lowercased()
+            if message.contains("thinking") || message.contains("reasoning_effort") {
+                let level = message.contains("minimal") ? " MINIMAL" : ""
+                let label = code == "INVALID_ARGUMENT" ? "INVALID_ARGUMENT" : "HTTP \(statusCode)"
+                return AIProviderConfigurationError(reason: "\(label) · 当前模型拒绝了\(level) 推理档位。请检查模型和推理设置。")
+            }
+            if code == "model_not_found" || code == "NOT_FOUND" {
+                return AIProviderConfigurationError(reason: "HTTP \(statusCode) · 找不到所选模型，请检查模型 ID 和接口地址。")
+            }
+        }
+        return error(statusCode: statusCode, code: code)
     }
 
-    /// The code a JSON error body names: `error.code` when it is a word (not a
-    /// number), else `error.type`, `error.status`, or a top-level `code`.
+    private static func errorObject(_ body: Data) -> [String: Any]? {
+        guard !body.isEmpty, body.count <= 262_144, var value = try? JSONSerialization.jsonObject(with: body) else { return nil }
+        for _ in 0..<6 {
+            if let first = (value as? [Any])?.first { value = first; continue }
+            guard let object = value as? [String: Any] else { return nil }
+            if let nested = object["error"], nested is [String: Any] || nested is [Any] {
+                value = nested
+            } else {
+                return object
+            }
+        }
+        return nil
+    }
+
     static func errorCode(fromBody body: Data) -> String? {
-        guard !body.isEmpty,
-              let object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
-        else { return nil }
-        func word(_ value: Any?) -> String? {
-            guard let text = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !text.isEmpty, !text.unicodeScalars.allSatisfy({ CharacterSet.decimalDigits.contains($0) })
-            else { return nil }
+        guard let object = errorObject(body) else { return nil }
+        for key in ["code", "type", "status"] {
+            guard let text = (object[key] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  text.range(of: #"^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$"#, options: .regularExpression) != nil
+            else { continue }
             return text
         }
-        if let error = object["error"] as? [String: Any],
-           let code = word(error["code"]) ?? word(error["type"]) ?? word(error["status"]) {
-            return code
-        }
-        return word(object["code"])
+        return nil
     }
+}
+
+struct AIProviderConfigurationError: LocalizedError, Equatable, Sendable {
+    let reason: String
+    var errorDescription: String? { reason }
 }
 
 /// A model provider's balance, quota or rate is used up (HTTP 402 or 429,
@@ -1004,7 +1030,7 @@ enum MangaPageTranslationPolicy {
     /// translator that cannot be used. A passing failure, a cut answer or one
     /// that ignored the numbering only fails its page.
     static func stopsContinuousTranslation(_ error: any Error) -> Bool {
-        if error is AIProviderLimitError { return true }
+        if error is AIProviderLimitError || error is AIProviderConfigurationError { return true }
         guard let error = error as? ServiceError else { return false }
         switch error {
         case .planUsageLimitReached, .planSignInRequired, .planRequestRejected,
@@ -1023,6 +1049,7 @@ enum MangaPageTranslationPolicy {
     /// may carry a time, a status or a request id. Android has the same words
     /// for the same failures.
     static func failureCategory(_ error: any Error) -> String {
+        if error is AIProviderConfigurationError { return "config" }
         if error is AIProviderLimitError { return "quota" }
         if error is MangaPageTranslationError { return "format" }
         if let error = error as? ServiceError {

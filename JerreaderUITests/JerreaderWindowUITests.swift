@@ -10,6 +10,7 @@ import XCTest
 ///
 /// Uses generated text, PDF and comic fixtures with Mock translation.
 /// The multi-step opacity tests include settling and reopening each panel.
+@MainActor
 final class JerreaderWindowUITests: XCTestCase {
     private var app: XCUIApplication!
 
@@ -731,12 +732,12 @@ final class JerreaderWindowUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 1.2)
     }
 
-    private func openPaperSample(_ kind: String, theme: String) throws {
+    private func openPaperSample(_ kind: String, theme: String, reuseNovel: Bool = false) throws {
         switch kind {
         case "comic": openPaperComic(theme: theme)
         case "pdf": try openPaperPDF(theme: theme)
         default:
-            launch(quickTranslation: true)
+            if !reuseNovel { launch(quickTranslation: true) }
             choosePaperTheme(theme)
             translateASentence()
         }
@@ -753,8 +754,8 @@ final class JerreaderWindowUITests: XCTestCase {
         XCTAssertEqual(settledFrame(of: mockTranslation), card)
     }
 
-    // Each test seeds its own reader in light mode, then checks two cold
-    // launches before resetting. No method depends on XCTest execution order.
+    // Every format gets a genuine cold relaunch. For the slower EPUB fixture,
+    // exercise the final theme change in the same reader after persistence is verified.
     func testPaperPreferenceAcrossThemesAndRelaunch() throws {
         try checkPaperRelaunch("novel", target: 50)
     }
@@ -769,9 +770,22 @@ final class JerreaderWindowUITests: XCTestCase {
 
     private func checkPaperRelaunch(_ kind: String, target: Int) throws {
         executionTimeAllowance = 660
+        defer { app?.terminate() }
         for theme in ["light", "dark", "sepia"] {
-            try openPaperSample(kind, theme: theme)
-            defer { app.terminate() }
+            let reuse = kind == "novel" && theme == "sepia"
+            if reuse {
+                let panel = element("window-opacity-popover")
+                let screen = app.windows.firstMatch.frame
+                let y = panel.frame.midY > screen.midY ? screen.height * 0.16 : screen.height * 0.84
+                tapScreen(at: CGPoint(x: 12, y: y))
+                waitUntilGone(panel, timeout: 5, "close the opacity panel")
+                let card = settledFrame(of: element("translation-card-diagnostic"))
+                tapScreen(at: pointClear(of: card, edge: true))
+                waitUntilGone(mockTranslation, timeout: 5, "close the translation before changing theme")
+            } else if theme != "light" {
+                app.terminate()
+            }
+            try openPaperSample(kind, theme: theme, reuseNovel: reuse)
             let slider = app.sliders["window-opacity-popover-slider"].firstMatch
             XCTAssertTrue(slider.waitForExistence(timeout: 5))
             let reset = app.buttons["重置"].firstMatch

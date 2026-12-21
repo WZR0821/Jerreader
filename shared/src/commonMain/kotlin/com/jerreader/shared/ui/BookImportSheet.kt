@@ -297,7 +297,7 @@ fun BookImportOptionsSheet(
                     )
                 }
 
-                if (isPhotoScan && photoScan != null) {
+                if (isPhotoScan) {
                     // 拍照扫描 (2.10.0 R5): the camera and the album; what comes back is checked on 校对照片.
                     if (photoScan.canTakePhoto) {
                         TransferMethodCard(

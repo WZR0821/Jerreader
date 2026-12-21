@@ -175,7 +175,12 @@ final class PhotoScanSession: ObservableObject {
             let scanStart = ProcessInfo.processInfo.systemUptime
             defer { traceStep("scan", pick: photo.pickIndex, since: scanStart) }
 #endif
-            let out = await engine.scan(photo: photo, request: .auto(fallback: 0, orientationOverride: nil),
+            // Use the votes already known only for a page with no OCR evidence.
+            // The final batch vote below still corrects an early or changed majority.
+            let votesSoFar = photos.compactMap { orientationRecords[$0.id] }
+                .map { (quarters: $0.quarters, confident: $0.confident) }
+            let fallback = PhotoScanBatch.majorityOrientation(votes: votesSoFar) ?? 0
+            let out = await engine.scan(photo: photo, request: .auto(fallback: fallback, orientationOverride: nil),
                                         aspect: batchAspect, dir: pagesDir, stem: nextStem())
             guard !discarded else { return }
             if let out {

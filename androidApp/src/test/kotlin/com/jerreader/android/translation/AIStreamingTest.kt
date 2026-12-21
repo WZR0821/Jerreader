@@ -253,7 +253,7 @@ class AIStreamingTest {
         assertEquals(listOf("吾輩は", "吾輩は猫"), shown)
         assertEquals(AIStreamOutcome.Completed, decoder.finish())
         assertEquals("吾輩は猫", decoder.answer)
-        assertEquals(AIUsage(30, 4), decoder.usage)
+        assertEquals(AIUsage(30, 4, providerTotalTokens = 34), decoder.usage)
     }
 
     @Test fun geminiEndings() {

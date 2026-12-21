@@ -79,6 +79,16 @@ class DirectAIRequestsTest {
         )
     }
 
+    @Test fun geminiResourcePrefixIsAppliedOnceAndCustomNamesArePreserved() {
+        val prefixed = direct(AIProviderKind.GEMINI, AIAPIStyle.GEMINI_NATIVE, endpoint = "https://example.test/v1")
+            .copy(model = "models/gemini-3.8-flash")
+        val prepared = DirectAIRequests.prepared(prefixed, conversation, quick = true, stream = true)
+        assertEquals("https://example.test/v1/models/gemini-3.8-flash:streamGenerateContent?alt=sse", prepared.url)
+        assertEquals("models/gemini-3.8-flash", prefixed.model)
+        val custom = prefixed.copy(kind = AIProviderKind.OPENAI_COMPATIBLE, style = AIAPIStyle.CHAT_COMPLETIONS)
+        assertEquals(prefixed.model, custom.wireModel)
+    }
+
     @Test fun geminiStreamsFromItsOwnAddressAndCallsTheModelModel() {
         val gemini = direct(AIProviderKind.GEMINI, AIAPIStyle.GEMINI_NATIVE, endpoint = "https://generativelanguage.googleapis.com/v1beta/")
         val prepared = DirectAIRequests.prepared(gemini, conversation, quick = false, stream = true)

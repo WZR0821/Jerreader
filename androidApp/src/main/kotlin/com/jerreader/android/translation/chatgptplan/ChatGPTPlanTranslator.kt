@@ -38,19 +38,27 @@ class ChatGPTPlanCompletion(
     ): String {
         val timeout = if (quick) QUICK_TIMEOUT_MILLIS else EXPLANATION_TIMEOUT_MILLIS
         val extra = AIRequestTuning.extraFields(direct.kind, AIAPIStyle.RESPONSES, direct.model, direct.reasoning, quick)
+        attempt?.awaitingCredentials()
         var token = accessToken(rejected = null)
-        var response = send(ChatGPTPlanRequests.responses(token, direct.model, instructions, input, extra, timeout))
+        suspend fun sendRequest(): ChatGPTPlanHttpResponse {
+            val request = ChatGPTPlanRequests.responses(token, direct.model, instructions, input, extra, timeout)
+            attempt?.sending()
+            return send(request)
+        }
+        var response = sendRequest()
         if (allowAuthReplay && response.status == 401) {
             // The refused request was sent: it is a record of its own (2.9.0).
             attempt?.recordRefusedRequest()
+            attempt?.awaitingCredentials()
             token = accessToken(rejected = token)
-            response = send(ChatGPTPlanRequests.responses(token, direct.model, instructions, input, extra, timeout))
+            response = sendRequest()
         }
         if (response.status !in 200..299) {
             attempt?.refused()
             if (ChatGPTPlanErrorBody.parse(response.body).needsConsent) onConsentNeeded()
             throw failure(ChatGPTPlanRefusal.classify(response.status, response.body, response.requestID))
         }
+        attempt?.transportSucceeded = true
         attempt?.usage = ChatGPTPlanStream.usage(response.body)
         return when (val outcome = ChatGPTPlanStream.parse(response.body)) {
             is ChatGPTPlanStreamOutcome.Completed -> {
@@ -96,17 +104,20 @@ class ChatGPTPlanCompletion(
             attempt?.received = { decoder.text }
             val request = ChatGPTPlanRequests.responses(token, direct.model, instructions, input, extra, timeout)
             try {
+                attempt?.sending()
                 val response = sendStreaming(request) { line -> if (decoder.feed(line)) onPartial(decoder.text) }
                 return response to decoder
             } finally {
                 attempt?.usage = decoder.usage
             }
         }
+        attempt?.awaitingCredentials()
         var token = accessToken(rejected = null)
         var (response, decoder) = stream(token)
         if (response.status == 401) {
             // The refused request was sent: it is a record of its own (2.9.0).
             attempt?.recordRefusedRequest()
+            attempt?.awaitingCredentials()
             token = accessToken(rejected = token)
             val again = stream(token)
             response = again.first
@@ -117,6 +128,7 @@ class ChatGPTPlanCompletion(
             if (ChatGPTPlanErrorBody.parse(response.body).needsConsent) onConsentNeeded()
             throw failure(ChatGPTPlanRefusal.classify(response.status, response.body, response.requestID))
         }
+        attempt?.transportSucceeded = true
         return when (val outcome = decoder.finish()) {
             AIStreamOutcome.Completed -> {
                 val answer = decoder.answer.trim()

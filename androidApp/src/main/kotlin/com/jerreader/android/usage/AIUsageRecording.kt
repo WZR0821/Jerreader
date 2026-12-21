@@ -6,6 +6,8 @@ import com.jerreader.shared.translation.AIUsageRules
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /*
@@ -39,7 +41,10 @@ data class AIUsageRecord(
     val feature: AIFeature,
     val usage: AIUsage,
     val estimated: Boolean,
-    val success: Boolean
+    val success: Boolean,
+    val cancelled: Boolean = false,
+    val transportSucceeded: Boolean = success,
+    val contentReceived: Boolean = success
 )
 
 fun interface AIUsageSink {
@@ -49,6 +54,13 @@ fun interface AIUsageSink {
 
 /** What one request left behind while it ran, for the record written when it ends. */
 class AIUsageAttempt {
+    var transportSucceeded = false
+    internal var sent = true
+
+    /** Plan authentication can fail before a model request is sent. */
+    fun awaitingCredentials() { sent = false }
+    fun sending() { sent = true }
+
     /** What the provider said the answer cost; null while it has said nothing. */
     var usage: AIUsage? = null
 
@@ -98,11 +110,14 @@ class AIUsageMeter(
     suspend fun <T> track(target: AIUsageTarget, inputText: String, block: suspend (AIUsageAttempt) -> T): T {
         val feature = currentCoroutineContext()[AIUsageFeature]?.feature ?: AIFeature.OTHER
         val attempt = AIUsageAttempt()
+        currentCoroutineContext().ensureActive()
+        var cancelled = false
+        val started = clock()
         attempt.onEarlierRefusal = {
             try {
                 sink()?.record(
                     AIUsageRecord(
-                        clock(), target, feature, AIUsage(inputTokens = 0, outputTokens = 0),
+                        started, target, feature, AIUsage(inputTokens = 0, outputTokens = 0),
                         estimated = false, success = false
                     )
                 )
@@ -112,12 +127,19 @@ class AIUsageMeter(
         }
         try {
             return block(attempt)
+        } catch (error: CancellationException) {
+            cancelled = true
+            throw error
         } finally {
             try {
-                sink()?.let { receiver ->
-                    val completion = AIUsageRules.complete(attempt.usage, inputText, attempt.received())
+                if (attempt.sent) sink()?.let { receiver ->
+                    val text = runCatching { attempt.received() }.getOrDefault("")
+                    val completion = AIUsageRules.complete(attempt.usage, inputText, text)
                     receiver.record(
-                        AIUsageRecord(clock(), target, feature, completion.usage, completion.estimated, attempt.succeeded)
+                        AIUsageRecord(
+                            started, target, feature, completion.usage, completion.estimated, attempt.succeeded && !cancelled,
+                            cancelled, attempt.transportSucceeded || attempt.succeeded, text.isNotBlank()
+                        )
                     )
                 }
             } catch (_: Exception) {

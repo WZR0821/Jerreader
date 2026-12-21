@@ -4307,6 +4307,9 @@ final class EPUBReaderViewModel {
             return .userCancelled
         }
         // 2.5.0: a balance, quota or rate used up says so, not 暂时无法连接.
+        if let configuration = error as? AIProviderConfigurationError {
+            return .providerPlanRejected(configuration.reason)
+        }
         if let limit = error as? AIProviderLimitError {
             return .providerPlanRejected(limit.errorDescription ?? "")
         }
@@ -4346,6 +4349,9 @@ final class EPUBReaderViewModel {
     private static func contextExplanationError(
         for error: Error
     ) -> ReaderContextExplanationError {
+        if let configuration = error as? AIProviderConfigurationError {
+            return .planRejected(configuration.reason)
+        }
         if let limit = error as? AIProviderLimitError {
             return .planRejected(limit.errorDescription ?? "")
         }
@@ -4690,6 +4696,9 @@ extension EPUBReaderViewModel {
     /// Nil for a cancellation, which shows nothing.
     static func cardAIFailure(for error: Error) -> (message: String, canRetry: Bool)? {
         if error is CancellationError { return nil }
+        if let configuration = error as? AIProviderConfigurationError {
+            return (configuration.reason, false)
+        }
         if let limit = error as? AIProviderLimitError {
             return (limit.errorDescription ?? ReaderCardAICopy.unavailable, true)
         }

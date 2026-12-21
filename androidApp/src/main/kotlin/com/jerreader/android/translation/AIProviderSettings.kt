@@ -218,7 +218,7 @@ enum class AIProviderKind(
             KIMI -> "K3 系列始终思考，无法关闭：自动和“关闭”都用最低档。"
             ZHIPU -> "GLM-5.3 系列无法关闭思考，自动和“关闭”都用最低档；GLM-5.2 可以关闭。"
             MINIMAX -> "M3.1 Flash 无法关闭思考，自动和“关闭”都用最低档；M3 只能开或关，不分强度。"
-            GEMINI -> "自动：翻译时对 Flash 系列用最低档（2.5 Flash 关闭思考）。Gemini 3 等无法完全关闭思考的模型，“关闭”会用最低档。"
+            GEMINI -> "自动翻译时对已知 Flash 型号使用最低档。Gemini 3 无法完全关闭思考，选“关闭”时也使用最低档。未知型号跟随服务默认值。"
             OPENAI_COMPATIBLE -> "自动不发送任何推理参数；其他档位按所选接口格式发送标准字段。"
             CHATGPT_PLAN -> "自动：翻译时对已知模型降低推理强度，语法解释用模型默认的强度。"
         }
@@ -630,6 +630,14 @@ object AIEndpoint {
  * service gets nothing it did not ask for.
  */
 object AIRequestTuning {
+    // Exact IDs only. Keep the request tied to the effective model, including routed aliases.
+    fun geminiMinimum(model: String): String? = when (model.lowercase().removePrefix("models/")) {
+        "gemini-3.8-flash", "gemini-3.7-flash" -> "low"
+        "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3-flash-preview",
+        "gemini-3.1-flash-lite", "gemini-2.5-flash" -> "minimal"
+        else -> null
+    }
+
     /** The translation's own room in a Messages request, as sent without thinking. */
     const val ANTHROPIC_OUTPUT_TOKENS = 1_200
 
@@ -643,6 +651,13 @@ object AIRequestTuning {
     ): JSONObject {
         val body = JSONObject()
         applyOutputLimits(body, kind, style, model)
+        if (kind == AIProviderKind.GEMINI && style == AIAPIStyle.GEMINI_NATIVE &&
+            (reasoning == AIReasoningEffort.OFF || reasoning == AIReasoningEffort.LOW || (reasoning == null && quick))) {
+            geminiMinimum(model)?.let { minimum ->
+                val level = if (reasoning == AIReasoningEffort.LOW) "LOW" else minimum.uppercase()
+                body.put("generationConfig", JSONObject().put("thinkingConfig", JSONObject().put("thinkingLevel", level)))
+            }
+        }
         if (!style.supportsReasoning) return body
         if (reasoning != null && reasoning in kind.reasoningOptions) {
             applyReasoning(reasoning, body, kind, style, model)
@@ -692,11 +707,9 @@ object AIRequestTuning {
                     body.put("thinking", thinkingType(if (off) "disabled" else "enabled"))
                     if (!off) body.put("reasoning_effort", level)
                 }
-                // Gemini 2.x Flash can turn thinking off; later models only go down to minimal.
-                AIProviderKind.GEMINI -> body.put(
-                    "reasoning_effort",
-                    if (off) (if (model.startsWith("gemini-2")) "none" else "minimal") else level
-                )
+                AIProviderKind.GEMINI -> (if (off) geminiMinimum(model) else level)?.let {
+                    body.put("reasoning_effort", it)
+                }
                 // K3 always thinks and takes low, high or max.
                 AIProviderKind.KIMI -> body.put("reasoning_effort", threeStepEffort(effort))
                 AIProviderKind.ZHIPU -> {
@@ -812,13 +825,8 @@ object AIRequestTuning {
         // slow for a translation. Only model families whose fields are documented.
         if (style != AIAPIStyle.CHAT_COMPLETIONS) return
         when {
-            // 2.5 Flash and Flash-Lite can turn thinking off.
-            kind == AIProviderKind.GEMINI && quick && id.startsWith("gemini-2.5-flash") ->
-                body.put("reasoning_effort", "none")
-            // Thinking cannot be turned off on later models; minimal is their lowest level.
-            kind == AIProviderKind.GEMINI && quick && id.contains("flash") &&
-                (id.startsWith("gemini-3") || id.startsWith("gemini-4")) ->
-                body.put("reasoning_effort", "minimal")
+            kind == AIProviderKind.GEMINI && quick ->
+                geminiMinimum(model)?.let { body.put("reasoning_effort", it) }
             (kind == AIProviderKind.DOUBAO && id.startsWith("doubao-seed-2-1")) ||
                 (kind == AIProviderKind.ZHIPU && id.startsWith("glm-5.2")) -> {
                 body.put("thinking", thinkingType(if (quick) "disabled" else "enabled"))

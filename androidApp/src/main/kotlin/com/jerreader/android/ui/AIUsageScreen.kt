@@ -25,8 +25,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.jerreader.android.data.AIUsageDailyEntity
-import com.jerreader.android.data.AIUsageEventEntity
+import com.jerreader.android.data.AIUsageDayView
+import com.jerreader.android.data.AIUsageEventView
 import com.jerreader.android.usage.AIUsagePeriods
 import com.jerreader.android.usage.AIUsageRange
 import com.jerreader.android.usage.AIUsageRecording
@@ -53,9 +53,9 @@ import kotlinx.coroutines.launch
 
 /** The daily rows since [fromDay] (all of them for the empty string), live. */
 @Composable
-private fun usageRows(repository: AIUsageRepository?, fromDay: String): List<AIUsageDailyEntity> {
+private fun usageRows(repository: AIUsageRepository?, fromDay: String): List<AIUsageDayView> {
     val flow = remember(repository, fromDay) {
-        repository?.observeDaily(fromDay) ?: MutableStateFlow<List<AIUsageDailyEntity>>(emptyList())
+        repository?.accountedDays(fromDay) ?: MutableStateFlow<List<AIUsageDayView>>(emptyList())
     }
     val rows by flow.collectAsState(initial = emptyList())
     return rows
@@ -71,7 +71,7 @@ internal fun rememberBalanceLine(entryID: String, baseURL: String, apiKey: Strin
     val available = service != null && service.isAvailable(baseURL, apiKey)
     val results by (service?.results ?: remember { MutableStateFlow<Map<String, DeepSeekBalanceResult>>(emptyMap()) }).collectAsState()
     LaunchedEffect(entryID, baseURL, apiKey, available) {
-        if (available) service?.refresh(entryID, baseURL, apiKey)
+        if (available) service.refresh(entryID, baseURL, apiKey)
     }
     if (!available) return null
     return when (val result = results[entryID]) {
@@ -87,9 +87,11 @@ internal fun rememberBalanceLine(entryID: String, baseURL: String, apiKey: Strin
 internal fun AIUsageSummaryRow(entryID: String, baseURL: String, apiKey: String, onOpen: () -> Unit) {
     val repository = AIUsageRecording.repository ?: return
     val today = remember { repository.today() }
-    val rows = usageRows(repository, AIUsagePeriods.thisMonth(today))
-    val todayTokens = AIUsageSummary.total(rows.filter { it.day == today.toString() }).totalTokens
-    val monthTokens = AIUsageSummary.total(rows).totalTokens
+    val ledger = usageRows(repository, AIUsagePeriods.thisMonth(today))
+    val rows = ledger.map { it.row }
+    val extras = ledger.associate { it.row to it.counts }
+    val todayTokens = AIUsageSummary.total(rows.filter { it.day == today.toString() }, extras).totalTokens
+    val monthTokens = AIUsageSummary.total(rows, extras).totalTokens
     val balance = rememberBalanceLine(entryID, baseURL, apiKey)
     AIRow(modifier = Modifier.testTag("usage-summary-row"), onClick = onOpen) {
         // iOS: the first line is body-size primary text, the balance under it subheadline grey, 3 apart.
@@ -119,7 +121,9 @@ internal fun AIProviderUsageSection(entryID: String, baseURL: String, apiKey: St
     val today = remember { repository.today() }
     val monthStart = AIUsagePeriods.thisMonth(today)
     val weekStart = AIUsagePeriods.lastSevenDays(today)
-    val rows = AIUsageSummary.forProvider(usageRows(repository, minOf(monthStart, weekStart)), entryID)
+    val ledger = usageRows(repository, minOf(monthStart, weekStart))
+    val rows = AIUsageSummary.forProvider(ledger.map { it.row }, entryID)
+    val extras = ledger.associate { it.row to it.counts }
     val balance = rememberBalanceLine(entryID, baseURL, apiKey)
     val scope = rememberCoroutineScope()
     AISection(title = "用量与余额", footer = "只记在本机，不进备份。") {
@@ -137,13 +141,13 @@ internal fun AIProviderUsageSection(entryID: String, baseURL: String, apiKey: St
             }
         }
         row {
-            UsagePeriodRow("今天", AIUsageSummary.total(rows.filter { it.day == today.toString() }))
+            UsagePeriodRow("今天", AIUsageSummary.total(rows.filter { it.day == today.toString() }, extras))
         }
         row {
-            UsagePeriodRow("近 7 天", AIUsageSummary.total(rows.filter { it.day >= weekStart }))
+            UsagePeriodRow("近 7 天", AIUsageSummary.total(rows.filter { it.day >= weekStart }, extras))
         }
         row {
-            UsagePeriodRow("本月", AIUsageSummary.total(rows.filter { it.day >= monthStart }))
+            UsagePeriodRow("本月", AIUsageSummary.total(rows.filter { it.day >= monthStart }, extras))
         }
         row {
             AIRow(modifier = Modifier.testTag("open-usage-page"), onClick = openUsage) {
@@ -187,13 +191,15 @@ internal fun AIUsagePage(backTitle: String, onBack: () -> Unit, bottomBar: @Comp
     val range = AIUsageRange.entries.firstOrNull { it.name == rangeName } ?: AIUsageRange.TODAY
     val today = remember(repository) { repository?.today() ?: java.time.LocalDate.now() }
     val fromDay = range.fromDay(today)
-    val rows = usageRows(repository, fromDay)
+    val ledger = usageRows(repository, fromDay)
+    val rows = ledger.map { it.row }
+    val extras = ledger.associate { it.row to it.counts }
     val fromMillis = repository?.startOfDayMillis(fromDay) ?: 0L
     val eventFlow = remember(repository, fromMillis) {
-        repository?.observeEvents(fromMillis) ?: MutableStateFlow<List<AIUsageEventEntity>>(emptyList())
+        repository?.accountedEvents(fromMillis) ?: MutableStateFlow<List<AIUsageEventView>>(emptyList())
     }
     val events by eventFlow.collectAsState(initial = emptyList())
-    val total = AIUsageSummary.total(rows)
+    val total = AIUsageSummary.total(rows, extras)
     val scope = rememberCoroutineScope()
     AIPageFrame(title = "用量", backTitle = backTitle, onBack = onBack, bottomBar = bottomBar) { padding ->
         AIListContent(Modifier.padding(padding).consumeWindowInsets(padding)) {
@@ -219,7 +225,7 @@ internal fun AIUsagePage(backTitle: String, onBack: () -> Unit, bottomBar: @Comp
                     }
                 }
             }
-            val models = AIUsageSummary.byModel(rows)
+            val models = AIUsageSummary.byModel(rows, extras)
             if (models.isNotEmpty()) {
                 AISection(title = "按供应商和模型") {
                     models.forEach { group ->
@@ -239,7 +245,7 @@ internal fun AIUsagePage(backTitle: String, onBack: () -> Unit, bottomBar: @Comp
                     }
                 }
             }
-            val features = AIUsageSummary.byFeature(rows)
+            val features = AIUsageSummary.byFeature(rows, extras)
             if (features.isNotEmpty()) {
                 AISection(title = "按功能") {
                     features.forEach { group ->
@@ -256,7 +262,7 @@ internal fun AIUsagePage(backTitle: String, onBack: () -> Unit, bottomBar: @Comp
             }
             if (events.isNotEmpty()) {
                 AISection(title = "最近明细", footer = "明细只留 30 天。") {
-                    events.forEach { event ->
+                    events.forEach { (event, extra) ->
                         row(key = event.id) {
                             AIRow(modifier = Modifier.testTag("usage-event")) {
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -268,7 +274,7 @@ internal fun AIUsagePage(backTitle: String, onBack: () -> Unit, bottomBar: @Comp
                                     )
                                     UsageLineText(
                                         EVENT_TIME.format(Instant.ofEpochMilli(event.timeMillis).atZone(ZoneId.systemDefault())) +
-                                            " · " + AIUsageSummary.eventTokens(event)
+                                            " · " + AIUsageSummary.eventTokens(event, extra)
                                     )
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {

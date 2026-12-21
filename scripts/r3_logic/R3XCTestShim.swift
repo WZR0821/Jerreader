@@ -61,7 +61,9 @@ func XCTAssertFalse(_ a: @autoclosure () throws -> Bool, _ message: @autoclosure
 
 func XCTAssertNil<T>(_ a: @autoclosure () throws -> T?, _ message: @autoclosure () -> String = "", file: StaticString = #file, line: UInt = #line) {
     R3Shim.checks += 1
-    if let value = try? a(), value != nil { R3Shim.fail("\(message()): not nil", file, line) }
+    do {
+        if try a() != nil { R3Shim.fail("\(message()): not nil", file, line) }
+    } catch { R3Shim.fail("\(message()): threw \(error)", file, line) }
 }
 
 func XCTAssertGreaterThanOrEqual<T: Comparable>(

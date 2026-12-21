@@ -2,6 +2,7 @@ package com.jerreader.android.library.photoscan
 
 import android.net.Uri
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
@@ -45,9 +46,9 @@ class PhotoScanViewModel(
         private set
 
     /** The count and bar refer to the visible phase, first analysis and then scanned or skipped photos. */
-    var processed by mutableStateOf(0)
+    var processed by mutableIntStateOf(0)
         private set
-    var total by mutableStateOf(0)
+    var total by mutableIntStateOf(0)
         private set
     var progressLabel by mutableStateOf("")
         private set
@@ -60,12 +61,12 @@ class PhotoScanViewModel(
      * Photos were just handed over and the session has not started its first step yet (the copy of the first picture,
      * or the gate still held by an earlier job): the page says "正在读取照片…" instead of showing "还没有照片".
      */
-    private var imports by mutableStateOf(0)
-    private var occupied by mutableStateOf(0)
+    private var imports by mutableIntStateOf(0)
+    private var occupied by mutableIntStateOf(0)
     val isReading: Boolean get() = imports > 0 && !isRunning
 
     /** Pictures that could not be read or made, over the batch: "有 N 张图片打不开，已跳过。" above the banner. */
-    var unreadable by mutableStateOf(0)
+    var unreadable by mutableIntStateOf(0)
         private set
 
     /** 添加照片 asks where from. */
@@ -304,7 +305,6 @@ class PhotoScanViewModel(
         collecting?.cancel()
         frameJob?.cancel()
         session?.discard()
-        super.onCleared()
     }
 
     companion object {

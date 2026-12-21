@@ -26,6 +26,13 @@ private actor MockHTTP: AIModelCatalogHTTPClient {
         let result = try await RemoteAIModelCatalogService(client: mock).fetch(config)
         precondition(result.models.map(\.id) == ["future-text-v99", "legacy"])
         precondition(result.source == "api.example.test" && !result.truncated)
+        let google = AIModelCatalogConfiguration(api: .standard,
+            endpoint: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", key: "fixture")
+        let sample = #"{"data":[{"id":"models/gemini-3.8-flash"},{"id":"gemini-3.8-flash"},{"id":"models/gemini-embedding-001"},{"id":"models/imagen-4"},{"id":"models/gemini-live-1"},{"id":"models/gemini-test","deprecated":true},{"id":"models/new-text"}]}"#
+        let clean = try await RemoteAIModelCatalogService(client: MockHTTP([(sample, 200)])).fetch(google)
+        precondition(clean.models.map(\.id) == ["gemini-3.8-flash", "new-text"])
+        let other = try RemoteAIModelCatalogService.parse(Data(sample.utf8), api: .standard)
+        precondition(other.0.first?.id == "models/gemini-3.8-flash")
         let claude = AIModelCatalogConfiguration(api: .anthropic, endpoint: "https://example.test/v1/messages", key: "fixture")
         let pages = MockHTTP([
             (#"{"data":[{"id":"first","display_name":"Readable name","created_at":"2026-01-01T00:00:00Z"}],"has_more":true,"last_id":"first"}"#, 200),

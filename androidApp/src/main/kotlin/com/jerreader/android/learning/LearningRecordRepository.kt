@@ -678,7 +678,7 @@ class LearningRecordRepository(
             releaseCrops(listOf(cropFileName))
         }
         if (database != null && existing == null) reconcileIndependent(database, key)
-        if (saved != null) database?.sessionDao()?.remove("paused:$key")
+        if (saved != null) database.sessionDao().remove("paused:$key")
         key
     }
 

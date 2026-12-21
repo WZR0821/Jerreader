@@ -23,7 +23,7 @@ internal object DirectAIRequests {
         val turns = messages.filter { it.role != AIChatRole.SYSTEM }
         val body = when (direct.style) {
             AIAPIStyle.RESPONSES -> JSONObject()
-                .put("model", direct.model)
+                .put("model", direct.wireModel)
                 .put("instructions", instructions)
                 .put(
                     "input",
@@ -35,7 +35,7 @@ internal object DirectAIRequests {
                 .apply { if (stream) put("stream", true) }
 
             AIAPIStyle.CHAT_COMPLETIONS -> JSONObject()
-                .put("model", direct.model)
+                .put("model", direct.wireModel)
                 .put(
                     "messages",
                     JSONArray().apply {
@@ -71,7 +71,7 @@ internal object DirectAIRequests {
                 )
 
             AIAPIStyle.ANTHROPIC_MESSAGES -> JSONObject()
-                .put("model", direct.model)
+                .put("model", direct.wireModel)
                 .put("max_tokens", AIRequestTuning.ANTHROPIC_OUTPUT_TOKENS)
                 .put("system", instructions)
                 .put(
@@ -99,7 +99,7 @@ internal object DirectAIRequests {
             }
         }
         val url = if (direct.style == AIAPIStyle.GEMINI_NATIVE) {
-            geminiURL(direct.endpoint, direct.model, stream)
+            geminiURL(direct.endpoint, direct.wireModel, stream)
         } else {
             direct.endpoint
         }

@@ -554,7 +554,7 @@ class ReaderTapTranslationController(
         // 2.10.0: the tile of the tapped line or column (the nearest one to the finger),
         // so a window clears that column and not just the sentence's frame.
         focusRect = merged.map(::toDeviceRect).let { tiles ->
-            val density = navigator.publicationView?.resources?.displayMetrics?.density ?: 1f
+            val density = navigator.publicationView.resources.displayMetrics.density
             val px = point.x * density
             val py = point.y * density
             tiles.minByOrNull { tile ->

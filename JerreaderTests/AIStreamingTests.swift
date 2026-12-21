@@ -205,7 +205,7 @@ private struct FormatCase {
         FormatCase(
             name: "chat", style: .chatCompletions, provider: .deepSeek,
             endpoint: "https://api.deepseek.test/v1/chat/completions", body: SampleStream.chat,
-            usage: AIUsage(inputTokens: 30, outputTokens: 7), piece: Piece.chat,
+            usage: AIUsage(inputTokens: 30, outputTokens: 7, providerTotalTokens: 37), piece: Piece.chat,
             cutShort: Ending.chatLength, errorEvent: Ending.chatModelNotFound,
             errorEventMeans: .invalidConfiguration
         )
@@ -225,7 +225,7 @@ private struct FormatCase {
         FormatCase(
             name: "gemini", style: .geminiNative, provider: .gemini,
             endpoint: "https://generativelanguage.test/v1beta", body: SampleStream.gemini,
-            usage: AIUsage(inputTokens: 18, outputTokens: 6), piece: Piece.gemini,
+            usage: AIUsage(inputTokens: 18, outputTokens: 6, providerTotalTokens: 24), piece: Piece.gemini,
             cutShort: Ending.geminiMaxTokens, errorEvent: Ending.geminiDenied,
             errorEventMeans: .authenticationFailed
         )

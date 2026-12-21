@@ -101,27 +101,29 @@ struct RemoteAIModelCatalogService: AIModelCatalogService {
         var seen = Set<String>()
         var truncated = false
         let first = try configuration.request()
+        guard let host = first.url?.host, !host.isEmpty else { throw AIModelCatalogError.configuration }
         for page in 0..<10 {
             try Task.checkCancellation()
             let (data, status) = try await client.get(configuration.request(cursor: cursor))
             try Task.checkCancellation()
             if status == 401 || status == 403 { throw AIModelCatalogError.authentication }
             guard (200..<300).contains(status) else { throw AIModelCatalogError.unavailable }
-            let parsed = try Self.parse(data, api: configuration.api)
+            let parsed = try Self.parse(data, api: configuration.api,
+                                        google: host.lowercased() == "generativelanguage.googleapis.com")
             for option in parsed.0 where options[option.id] == nil {
                 if options.count < 5000 { options[option.id] = option }
                 else { truncated = true }
             }
             cursor = parsed.1
-            if cursor == nil { break }
-            guard seen.insert(cursor!).inserted else { throw AIModelCatalogError.invalidResponse }
+            guard let next = cursor else { break }
+            guard seen.insert(next).inserted else { throw AIModelCatalogError.invalidResponse }
             if page == 9 || options.count >= 5000 { truncated = true; break }
         }
         return AIModelCatalog(models: options.values.sorted {
             $0.created == $1.created ? $0.id < $1.id : $0.created > $1.created
-        }, source: first.url!.host!, refreshedAt: Date(), truncated: truncated)
+        }, source: host, refreshedAt: Date(), truncated: truncated)
     }
-    static func parse(_ data: Data, api: AIModelCatalogAPI) throws -> ([AIModelOption], String?) {
+    static func parse(_ data: Data, api: AIModelCatalogAPI, google: Bool = false) throws -> ([AIModelOption], String?) {
         guard data.count <= 2_097_152,
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let rows = object[api == .gemini ? "models" : "data"] as? [[String: Any]] else {
@@ -131,11 +133,20 @@ struct RemoteAIModelCatalogService: AIModelCatalogService {
         let models = rows.compactMap { row -> AIModelOption? in
             if api == .gemini && !(row["supportedGenerationMethods"] as? [String] ?? []).contains("generateContent") { return nil }
             guard var id = row[api == .gemini ? "name" : "id"] as? String else { return nil }
-            if api == .gemini && id.hasPrefix("models/") { id.removeFirst(7) }
+            if api == .gemini || google {
+                if id.hasPrefix("models/") { id.removeFirst(7) }
+                let lower = id.lowercased()
+                let nonText = ["embedding", "imagen-", "veo-", "-tts", "-live", "-audio", "-image", "lyria-", "aqa", "robotics-", "nano-banana"]
+                guard !nonText.contains(where: { lower.contains($0) }), !lower.hasPrefix("models/"),
+                      row["deprecated"] as? Bool != true,
+                      !["retired", "disabled", "deprecated", "unavailable"].contains((row["status"] as? String)?.lowercased() ?? "")
+                else { return nil }
+            }
             guard !id.isEmpty, id.count <= 256, !id.contains(where: { $0.isWhitespace || $0.isNewline }) else { return nil }
             let name = row[api == .gemini ? "displayName" : "display_name"] as? String
             let created = (row["created"] as? Double) ?? (row["created_at"] as? String).flatMap { formatter.date(from: $0)?.timeIntervalSince1970 } ?? 0
-            return AIModelOption(id: id, displayName: name?.isEmpty == false ? String(name!.prefix(256)) : id, created: created)
+            let display = name.flatMap { $0.isEmpty ? nil : String($0.prefix(256)) } ?? id
+            return AIModelOption(id: id, displayName: display, created: created)
         }
         var cursor: String?
         if api == .gemini { cursor = object["nextPageToken"] as? String }

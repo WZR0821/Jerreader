@@ -67,7 +67,13 @@ public enum JerreaderStructuredRequestBuilder {
             if let t = temperature { gc["temperature"] = .double(t) }
             if !gc.isEmpty { o["generationConfig"] = .object(gc) }
         }
-        for (k, v) in extraFields { o[k] = v }
+        for (k, v) in extraFields {
+            if k == "generationConfig", case .object(let fields) = v, case .object(let limits)? = o[k] {
+                o[k] = .object(fields.merging(limits) { _, limit in limit })
+            } else {
+                o[k] = v
+            }
+        }
         return .object(o)
     }
 

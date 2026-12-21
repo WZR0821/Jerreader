@@ -594,6 +594,45 @@ def named_device_tests(opts, env):
     return []
 
 
+def is_generated_scan_pair(folder, selectors):
+    """A fixture label alone must never turn private photos into synthetic evidence."""
+    import device_regression
+    allowed = set(device_regression.SMOKE["ios"]["scan"])
+    if not selectors or not set(selectors).issubset(allowed):
+        return False
+    try:
+        path = Path(folder)
+        if path.is_symlink() or {item.name for item in path.iterdir()} != {"01.png", "02.png"}:
+            return False
+        approved = json.loads((ROOT / "scripts/ci_assets.json").read_text())
+        for index, label in enumerate(("fx01-stripe-perspective", "fx02-dark-curved"), 1):
+            photo = path / ("%02d.png" % index)
+            name = "shared/parity/scan/" + label + "/input.png"
+            if photo.is_symlink() or not photo.is_file() or inputs.file_sha(photo) != approved[name]:
+                return False
+        return True
+    except (KeyError, OSError, ValueError):
+        return False
+
+
+def private_inputs(env, selectors):
+    """Classify local inputs without serializing paths, fixture bytes or book queries."""
+    fields = ("ANDROID_REAL_RUBY_EPUB", "ANDROID_PHOTO_DIR", "MANGA_REAL_PAGES", "PHOTO_IMPORT_DIR",
+              "RUN_REAL_RUBY_UI_TESTS", "RUBY_BOOK_HREF", "LAYOUT_EPUB_PATH", "LAYOUT_PDF_PATH",
+              "LAYOUT_SEARCH", "RUBY_EPUB_CHAPTER", "BOX_FIXTURES", "RUBY_EPUB_PATH", "RUBY_EPUB_RESOURCE", "RUBY_FIXTURE_PATH", "RUBY_FIXTURE_BASE64")
+    for prefix in ("", "TEST_RUNNER_", "SIMCTL_CHILD_"):
+        for field in fields:
+            key = prefix + "JERREADER_" + field
+            if (key == "TEST_RUNNER_JERREADER_PHOTO_IMPORT_DIR" and env.get(key)
+                    and env.get("JERREADER_DEVICE_FIXTURE") == "scan-generated-pair"
+                    and is_generated_scan_pair(env[key], selectors)):
+                continue
+            if env.get(key):
+                return True
+    return any(s.endswith(("/testTwoPhotosFromTheSystemLibraryReachTheReviewPage", "/JerreaderPhotoScanUITests"))
+               for s in selectors)
+
+
 def verify_device_names(root, names):
     """Reject missing static selectors before waiting hours. Runtime evidence is still required."""
     if len(names) != len(set(names)) or any(n.startswith((m + "/", m + "#")) for n in names for m in names):
@@ -1851,12 +1890,7 @@ def main(argv):
                            android_scope=opts["android_scope"] if opts["mode"] == "android-test" else None,
                            android_classes=env.get("JERREADER_ANDROID_TEST_CLASSES", "").split(",") if opts["android_scope"] == "classes" else [],
                            fixture=env.get("JERREADER_DEVICE_FIXTURE"),
-                           private_inputs=any(env.get(k) for k in ("JERREADER_ANDROID_REAL_RUBY_EPUB",
-                               "JERREADER_ANDROID_PHOTO_DIR", "JERREADER_MANGA_REAL_PAGES", "JERREADER_PHOTO_IMPORT_DIR",
-                               "JERREADER_RUN_REAL_RUBY_UI_TESTS", "JERREADER_RUBY_BOOK_HREF",
-                               "TEST_RUNNER_JERREADER_LAYOUT_EPUB_PATH", "TEST_RUNNER_JERREADER_RUN_REAL_RUBY_UI_TESTS"))
-                               or bool(env.get("TEST_RUNNER_JERREADER_PHOTO_IMPORT_DIR") and
-                                       env.get("JERREADER_DEVICE_FIXTURE") != "scan-generated-pair"),
+                           private_inputs=private_inputs(env, named_device_tests(opts, env)),
                            data_root=str(supervisor.data), capacity=supervisor.capacity,
                            ios_inputs=inputs.digest(supervisor.ios_inputs) if supervisor.ios_inputs else None)
             inputs.atomic_json(supervisor.logdir / "summary.json", summary)

@@ -195,6 +195,21 @@ class AIProviderSettingsTest {
         assertEquals(0, fields(AIProviderKind.OPENAI, AIAPIStyle.RESPONSES, "gpt-test").length())
         assertEquals(0, fields(AIProviderKind.GEMINI, AIAPIStyle.GEMINI_NATIVE, "gemini-3.5-flash", AIReasoningEffort.HIGH).length())
 
+        val levels = mapOf("3.8-flash" to "low", "3.7-flash" to "low", "3.6-flash" to "minimal",
+            "3.5-flash" to "minimal", "3.5-flash-lite" to "minimal", "3-flash-preview" to "minimal")
+        for ((version, minimum) in levels) for (option in listOf(null, AIReasoningEffort.OFF, AIReasoningEffort.LOW)) {
+            val expected = if (option == AIReasoningEffort.LOW) "low" else minimum
+            val chat = fields(AIProviderKind.GEMINI, AIAPIStyle.CHAT_COMPLETIONS, "gemini-$version", option)
+            assertEquals(expected, chat.getString("reasoning_effort"))
+            assertFalse(chat.has("generationConfig"))
+            val native = fields(AIProviderKind.GEMINI, AIAPIStyle.GEMINI_NATIVE, "gemini-$version", option)
+            assertFalse(native.has("reasoning_effort"))
+            assertEquals(expected.uppercase(), native.getJSONObject("generationConfig")
+                .getJSONObject("thinkingConfig").getString("thinkingLevel"))
+        }
+        assertEquals(0, fields(AIProviderKind.GEMINI, AIAPIStyle.CHAT_COMPLETIONS, "gemini-3.99-flash", AIReasoningEffort.OFF).length())
+        assertEquals(0, fields(AIProviderKind.OPENAI_COMPATIBLE, AIAPIStyle.CHAT_COMPLETIONS, "gemini-3.8-flash").length())
+
         val flash = fields(AIProviderKind.DEEPSEEK, AIAPIStyle.CHAT_COMPLETIONS, "deepseek-flash")
         assertEquals("disabled", flash.getJSONObject("thinking").getString("type"))
         assertFalse(flash.has("reasoning_effort"))

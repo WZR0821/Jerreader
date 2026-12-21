@@ -1,6 +1,7 @@
 package com.jerreader.android.usage
 
 import com.jerreader.android.data.AIUsageDailyEntity
+import com.jerreader.android.data.AIUsageCounters
 import com.jerreader.android.data.AIUsageEventEntity
 import java.time.LocalDate
 import org.junit.Assert.assertEquals
@@ -9,6 +10,21 @@ import org.junit.Test
 
 /** 2.9.0 AI 用量: how the daily rows add up and read on the pages. */
 class AIUsageSummaryTest {
+    @Test fun totalsKeepReportedCountsWithoutOffsettingUnknownTokens() {
+        val first = AIUsageCounters.request(0, 0, 87, 0, true, true, false)
+        val second = AIUsageCounters.request(9, 8, 15, 4, false, true, true)
+        val today = row("2026-12-08", requests = 2, failures = 1, input = 9, output = 8)
+        val extras = mapOf(today to first + second)
+        val totals = AIUsageSummary.total(listOf(today), extras)
+        assertEquals(102L, totals.totalTokens)
+        assertEquals(87L, totals.counts.unknownTokens)
+        assertEquals(1L, totals.counts.conflicts)
+        assertEquals(4L, totals.counts.tools)
+        assertEquals(1L, totals.counts.cancelled)
+        assertEquals(totals, AIUsageSummary.byModel(listOf(today), extras).single().totals)
+        assertEquals(totals, AIUsageSummary.byFeature(listOf(today), extras).single().totals)
+    }
+
     private fun row(
         day: String,
         provider: String = "deepSeek",

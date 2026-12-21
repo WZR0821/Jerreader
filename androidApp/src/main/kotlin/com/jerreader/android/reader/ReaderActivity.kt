@@ -80,6 +80,7 @@ import androidx.fragment.app.FragmentFactory
 import androidx.fragment.app.commitNow
 import androidx.core.content.edit
 import androidx.core.graphics.drawable.toDrawable
+import androidx.core.net.toUri
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updateLayoutParams
@@ -296,7 +297,7 @@ class ReaderActivity : AppCompatActivity() {
                     epub.currentLocator.value.href.toString().substringBefore('#') == target ||
                     readingOrder.none { it.url().toString().substringBefore('#') == target }) return@runOnUiThread
                 pageContainer?.beginNavigation()
-                val fragment = android.net.Uri.parse(url).fragment?.takeIf { it.isNotBlank() }
+                val fragment = url.toUri().fragment?.takeIf { it.isNotBlank() }
                 waitForEpubFrame(target, outlineFragment = fragment)
             }
             return true
@@ -1434,8 +1435,8 @@ class ReaderActivity : AppCompatActivity() {
         val page = visibleEpubWebView() as? android.webkit.WebView ?: return
         val url = page.url ?: return
         val href = epub.currentLocator.value.href.toString().substringBefore('#')
-        val path = android.net.Uri.parse(href).path?.trimStart('/') ?: return
-        if (path.isBlank() || !android.net.Uri.parse(url).path.orEmpty().endsWith("/$path")) return
+        val path = href.toUri().path?.trimStart('/') ?: return
+        if (path.isBlank() || !url.toUri().path.orEmpty().endsWith("/$path")) return
         val bookId = book?.id ?: return
         val script = ReaderLayoutAnchor.script(bookId, href, page === verticalPage())
         page.evaluateJavascript(script) { raw ->
@@ -1858,7 +1859,7 @@ class ReaderActivity : AppCompatActivity() {
         val container = readerContainerView ?: return
         rotatingPage = rotating
         loadingChapter = resource != null
-        val target = resource?.let { android.net.Uri.parse(it).path?.trimStart('/') }
+        val target = resource?.let { it.toUri().path?.trimStart('/') }
         val quote = locator?.text?.takeIf { !it.highlight.isNullOrBlank() }
         if (resource != null) {
             chapterFrame = kotlinx.coroutines.CompletableDeferred()
@@ -1877,7 +1878,7 @@ class ReaderActivity : AppCompatActivity() {
                 val url = page.url
                 if (page === pending || url.isNullOrEmpty() || url == "about:blank" || page.progress < 100) return true
                 if (!target.isNullOrBlank()) {
-                    val path = android.net.Uri.parse(url).path.orEmpty()
+                    val path = url.toUri().path.orEmpty()
                     if (path != target && !path.endsWith("/$target")) return true
                 }
                 pending = page
@@ -2141,8 +2142,8 @@ class ReaderActivity : AppCompatActivity() {
         val current = latestLocator ?: return
         if (web !== verticalPage() || pendingJump() != null || isFinishing || isDestroyed) return
         val href = current.href.toString().substringBefore('#')
-        val path = android.net.Uri.parse(href).path?.trimStart('/') ?: return
-        if (path.isBlank() || !android.net.Uri.parse(web.url ?: return).path.orEmpty().endsWith("/$path")) return
+        val path = href.toUri().path?.trimStart('/') ?: return
+        if (path.isBlank() || !(web.url ?: return).toUri().path.orEmpty().endsWith("/$path")) return
         val loc = current.locations
         if (loc.progression == fraction) return
         val start = positions.firstOrNull { it.href == current.href }?.locations?.totalProgression
@@ -2309,7 +2310,7 @@ class ReaderActivity : AppCompatActivity() {
         val link = tableOfContentsLinks[chapterId] ?: return false
         lastChapterJump = chapterId
         if (navigator == null) return pdfNavigator?.go(link, animated = false) ?: false
-        val fragment = android.net.Uri.parse(link.url().toString()).fragment?.takeIf { it.isNotBlank() }
+        val fragment = link.url().toString().toUri().fragment?.takeIf { it.isNotBlank() }
         return navigateToLocator(publication?.locatorFromLink(link) ?: return false, fragment)
     }
 
@@ -2602,7 +2603,7 @@ class ReaderActivity : AppCompatActivity() {
                 if (writingModeConvergeRequested) continue
                 pageContainer?.alignSoon()
                 mismatched.filter { reloaded.add(it) }.forEach { page ->
-                    Log.w(WRITING_MODE_LOG_TAG, "writing mode still differs after $WRITING_MODE_CONVERGE_ATTEMPTS rounds; reloading ${page.url}")
+                    Log.w(WRITING_MODE_LOG_TAG, "writing mode still differs after $WRITING_MODE_CONVERGE_ATTEMPTS rounds; reloading current page")
                     page.reload()
                 }
             }

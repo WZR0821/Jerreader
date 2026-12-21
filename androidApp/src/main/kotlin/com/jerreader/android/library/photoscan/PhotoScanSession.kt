@@ -236,14 +236,17 @@ class PhotoScanSession(
 
     // MARK: Operations (run one at a time under the gate)
 
-    private fun traceStep(photo: PhotoScanPhoto, step: String, started: Long) {
-        if (!com.jerreader.android.BuildConfig.DEBUG) return
+    private inline fun traceTiming(message: () -> String) {
+        if (com.jerreader.android.BuildConfig.DEBUG) Log.d(LOG_TAG, message())
+    }
+
+    private fun traceStep(photo: PhotoScanPhoto, step: String, started: Long) = traceTiming {
         val seconds = (System.nanoTime() - started) / 1e9
         val pages = synchronized(batch) {
             batch.orderedPages().withIndex().filter { it.value.photoId == photo.id }
                 .joinToString(",") { "${it.index + 1}/${it.value.uprightQuarters}/${if (it.value.needsAttention) 1 else 0}" }
         }
-        Log.d(LOG_TAG, "ScanTiming pick=${photo.pickIndex} step=$step seconds=$seconds pages=$pages")
+        "ScanTiming pick=${photo.pickIndex} step=$step seconds=$seconds pages=$pages"
     }
 
     private suspend fun runAdd(uris: List<Uri>, prepared: (PhotoScanPhoto?) -> Unit) {
@@ -336,17 +339,19 @@ class PhotoScanSession(
                         file.delete()
                         return null
                     }
-                    val image = PhotoImageIO.toImage(bitmap)
-                    bitmap.recycle()
+                    val image = try { PhotoImageIO.toImage(bitmap) } finally { bitmap.recycle() }
                     val options = PhotoScanMemory.fit(ScanOptions(), long)
-                    val guess = reviewQuad(image, options, PhotoScanMemory.alternateLong(image.width, image.height, options.workLong))
+                    val guess = reviewQuad(
+                        image, options, PhotoScanMemory.alternateLong(image.width, image.height, options.workLong),
+                        prepareNext = true
+                    )
                     val aspect = guess.aspectEstimate
                     val pick = synchronized(batch) { batch.takePickIndex() }
                     made = PhotoScanPhoto(id, file.path, meta.captureTime, pick, meta.focal35, image.width, image.height, guess, aspect)
                 } catch (error: OutOfMemoryError) {
                     // The page search of this photo does not fit: try a smaller picture, and keep to it for the rest of the batch.
                     val next = PhotoScanMemory.smaller(long) ?: throw error
-                    Log.w(LOG_TAG, "photo $uri ran out of memory at $long px, trying $next", error)
+                    Log.w(LOG_TAG, "photo $id ran out of memory at $long px, trying $next", error)
                     long = next
                     if (long < decodeLong) decodeLong = long
                 }
@@ -355,7 +360,7 @@ class PhotoScanSession(
         } catch (error: CancellationException) {
             throw error
         } catch (error: Throwable) {
-            Log.w(LOG_TAG, "photo $uri could not be prepared", error)
+            Log.w(LOG_TAG, "photo $id could not be prepared", error)
             file.delete()
             null
         }
@@ -374,21 +379,30 @@ class PhotoScanSession(
         photo.autoGuess.chosenWorkLong?.let { workLong = it }
     }
 
-    private suspend fun scan(image: RGBImage, options: ScanOptions): ScanResult =
-        scanPhoto(image, options, 0, if (options.deepFlatten) flattenModel else null, recognizer)
+    private suspend fun scan(image: RGBImage, options: ScanOptions): ScanResult {
+        // This is only the no-evidence default. OCR and a manual override
+        // still win. The final vote can still replace an early default.
+        val fallback = synchronized(batch) { batch.majorityOrientation() } ?: 0
+        return scanPhoto(image, options, fallback, if (options.deepFlatten) flattenModel else null, recognizer)
+    }
 
     /** Scans one photo and commits its pages. A failure drops the photo (no card) and counts it in [unreadablePhotos]. */
     private suspend fun processPhoto(photo: PhotoScanPhoto, aspect: Double?, override: Int?, rerun: Boolean) {
         var written: List<File> = emptyList()
         try {
             val bitmap = PhotoImageIO.decode(photo.file, photo.longSide()) ?: throw IllegalStateException("photo ${photo.id} cannot be decoded")
-            val image = PhotoImageIO.toImage(bitmap)
-            bitmap.recycle()
+            val image = try { PhotoImageIO.toImage(bitmap) } finally { bitmap.recycle() }
             val options = scanOptions(photo, aspect).apply {
                 orientationOverride = override
                 preservePrintedEdges = true
+                if (!rerun) preparedDetection = photo.autoGuess.prepared
             }
             val result = scan(image, options)
+            traceTiming {
+                val stages = result.timings.entries.joinToString(",") { it.key + "=" + it.value.toLong() }
+                "ScanStageMs pick=" + photo.pickIndex + " " + stages +
+                    " confident=" + result.orientation.confident + " split=" + (result.spreadSplitX != null)
+            }
             val version = versionCounter.incrementAndGet()
             val files = result.pages.indices.map { File(directory, "${PhotoScanRules.pageId(photo.id, it)}-v$version.png") }
             written = files
@@ -441,8 +455,7 @@ class PhotoScanSession(
             }
             if (page == null || photo == null) return
             val bitmap = PhotoImageIO.decode(photo.file, photo.longSide()) ?: throw IllegalStateException("photo ${photo.id} cannot be decoded")
-            val image = PhotoImageIO.toImage(bitmap)
-            bitmap.recycle()
+            val image = try { PhotoImageIO.toImage(bitmap) } finally { bitmap.recycle() }
             val options = scanOptions(photo, aspect).apply {
                 userQuad = quad
                 orientationOverride = ((orientation % 4) + 4) % 4

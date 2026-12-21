@@ -17,12 +17,12 @@ final class JerreaderPhotoScanUITests: XCTestCase {
     private var app: XCUIApplication!
     private var misses: [String] = []
 
-    override func setUp() {
+    override func setUp() async throws {
         continueAfterFailure = false
         misses = []
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         let attachment = XCTAttachment(string: "misses \(misses.count)\n" + misses.joined(separator: "\n"))
         attachment.name = "photo-scan-misses"
         attachment.lifetime = .keepAlways
@@ -292,7 +292,7 @@ final class JerreaderPhotoScanUITests: XCTestCase {
                 XCTAssertTrue(waitUntil(timeout: 150) { ready() && anchor.isEnabled })
                 Thread.sleep(forTimeInterval: 0.6)
                 try measure("settled")
-                shot("return-\(target)", "\(action)-\(round)")
+                if round == 3 { shot("return-\(target)", "\(action)-\(round)") }
             }
         }
         app.terminate()
@@ -603,8 +603,16 @@ final class JerreaderPhotoScanUITests: XCTestCase {
         app.buttons["取消"].firstMatch.tap()
     }
 
+    func testEditorToneCurveAndUndo() throws {
+        try exerciseEditor(merge: false)
+    }
+
     func testEditorMergeAdjustUndoAndSplit() throws {
-        executionTimeAllowance = 900
+        try exerciseEditor(merge: true)
+    }
+
+    private func exerciseEditor(merge: Bool) throws {
+        executionTimeAllowance = 480
         let folder = try twoPhotoFolder()
         defer { try? FileManager.default.removeItem(atPath: folder) }
         launch(folder: folder, extraArguments: [])
@@ -653,16 +661,22 @@ final class JerreaderPhotoScanUITests: XCTestCase {
             item.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
         }
         open(2)
-        for label in ["邻色", "恢复", "消除"] { app.buttons[label].firstMatch.tap() }
-        adjust("笔宽", 0.35)
-        adjust("亮度", 0.72, verifyUndo: true)
-        adjust("对比度", 0.60)
-        toggle("扫描处理")
-        control(app.buttons["曲面展平"].firstMatch).tap()
-        adjust("纸边", 0.70)
-        adjust("书沟", 0.28)
-        adjust("书脊位置", 0.32)
-        shot("page-editor", "curve")
+        if !merge {
+            for label in ["邻色", "恢复", "消除"] { app.buttons[label].firstMatch.tap() }
+            adjust("笔宽", 0.35)
+            adjust("亮度", 0.72, verifyUndo: true)
+            adjust("对比度", 0.60)
+            toggle("扫描处理")
+            control(app.buttons["曲面展平"].firstMatch).tap()
+            adjust("纸边", 0.70)
+            adjust("书沟", 0.28)
+            adjust("书脊位置", 0.32)
+            shot("page-editor", "curve")
+            app.buttons["应用"].firstMatch.tap()
+            XCTAssertTrue(editor.waitForExistence(timeout: 90))
+            app.terminate()
+            return
+        }
         toggle("和下一页拼合")
         control(app.buttons["交换左右"]).tap()
         adjust("重叠 / 留缝", 0.62)

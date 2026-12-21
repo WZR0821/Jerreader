@@ -94,6 +94,7 @@ internal class ModelRequestRunner(
                         if (response.statusCode !in 500..599 || isLastAttempt) throw failure
                         return@track TextAttempt.Again(failure)
                     }
+                    counted.transportSucceeded = true
                     counted.usage = wire?.let { AIUsageAccumulator.ofBody(it, response.body) }
                     val translated = parseTranslation(configuration, response.body, isExplanation).trim()
                     counted.received = { translated }
@@ -155,10 +156,12 @@ internal class ModelRequestRunner(
                         providerFailure(response)
                     )
                 }
+                counted.transportSucceeded = true
                 counted.usage = wire?.let { AIUsageAccumulator.ofBody(it, response.body) }
                 val body = if (configuration.isProxy) proxyBody(response.body) else response.body
-                counted.received = { StructuredText.extract(format, StrictJson.parse(body)) }
-                counted.succeeded = true
+                val text = runCatching { StructuredText.extract(format, StrictJson.parse(body)) }.getOrDefault("")
+                counted.received = { text }
+                counted.succeeded = text.isNotBlank()
                 StructuredSend(StructuredTransportResult.Response(response.statusCode, body), null)
             }
         } catch (error: CancellationException) {
@@ -212,6 +215,7 @@ internal class ModelRequestRunner(
                             if (response.statusCode !in 500..599 || isLastAttempt) throw failure
                             return@track StreamAttempt.Again
                         }
+                        counted.transportSucceeded = true
                         reader.plainResponse?.let { body ->
                             counted.usage = AIUsageAccumulator.ofBody(style.usageWire, body)
                             val text = parseTranslation(configuration, body, isExplanation).trim()
@@ -270,9 +274,16 @@ internal class ModelRequestRunner(
         direct ?: throw TranslationFailure.AIModelNotReady
 
     private fun streamFailureMessage(failure: AIStreamOutcome.Failed): String {
-        val reason = failure.message?.trim()?.takeIf(String::isNotEmpty)
-            ?: failure.code?.trim()?.takeIf(String::isNotEmpty)
-        return reason?.let { "翻译服务返回错误：$it" } ?: "翻译服务返回错误。"
+        // Streaming errors may contain the same arbitrary echoes as HTTP errors.
+        val message = failure.message.orEmpty().lowercase()
+        if ("thinking" in message || "reasoning_effort" in message) {
+            return "服务商拒绝了当前推理档位，请检查模型和推理设置。"
+        }
+        return when (failure.code) {
+            "INVALID_ARGUMENT" -> "翻译服务返回 INVALID_ARGUMENT，请检查模型和参数。"
+            "model_not_found", "NOT_FOUND" -> "找不到所选模型，请检查模型 ID。"
+            else -> "翻译服务返回错误。"
+        }
     }
 
     private fun parseTranslation(
@@ -342,35 +353,41 @@ internal class ModelRequestRunner(
      * or a used-up balance, quota or rate (402, 429, `insufficient_quota`,
      * `rate_limit_…`, `billing_…`) stop 「本次阅读一直开着」 as on iOS.
      */
-    internal fun providerFailure(response: TranslationHttpResponse): TranslationFailure.ProviderRejected =
-        TranslationFailure.ProviderRejected(providerErrorMessage(response))
-            .withDetails(ProviderFailureDetails.of(response.statusCode, providerErrorCode(response.body)))
-
-    /**
-     * The code a JSON error body names, iOS `AIProviderFailureKind.errorCode(fromBody:)`:
-     * `error.code` when it is a word (not a number), else `error.type`,
-     * `error.status`, or a top-level `code`.
-     */
-    private fun providerErrorCode(body: String): String? = runCatching {
-        val root = JSONObject(body)
-        fun word(value: Any?): String? = (value as? String)?.trim()?.takeIf { text ->
-            text.isNotEmpty() && !text.all(Char::isDigit)
+    internal fun providerFailure(response: TranslationHttpResponse): TranslationFailure.ProviderRejected {
+        val error = providerErrorObject(response.body)
+        val code = listOf("code", "type", "status").firstNotNullOfOrNull { key ->
+            (error?.opt(key) as? String)?.trim()?.takeIf { it.matches(Regex("[A-Za-z][A-Za-z0-9_.-]{0,63}")) }
         }
-        val error = root.optJSONObject("error")
-        error?.let { word(it.opt("code")) ?: word(it.opt("type")) ?: word(it.opt("status")) } ?: word(root.opt("code"))
-    }.getOrNull()
-
-    private fun providerErrorMessage(response: TranslationHttpResponse): String {
-        val providerMessage = runCatching {
-            val error = JSONObject(response.body).opt("error")
-            when (error) {
-                is JSONObject -> error.optString("message")
-                is String -> error
-                else -> ""
+        val message = error?.optString("message").orEmpty().lowercase()
+        // Never display an arbitrary provider echo of a passage, key or URL.
+        val label = if (code == "INVALID_ARGUMENT") code else "HTTP " + response.statusCode
+        val detail = when {
+            response.statusCode in listOf(400, 422) && ("thinking" in message || "reasoning_effort" in message) -> {
+                val level = if ("minimal" in message) " MINIMAL" else ""
+                "$label · 当前模型拒绝了$level 推理档位。请检查模型和推理设置。"
             }
-        }.getOrDefault("")
-        return providerMessage.takeIf(String::isNotBlank)
-            ?.let { "翻译服务返回错误：$it" }
-            ?: "翻译服务返回 HTTP ${response.statusCode}。"
+            code == "model_not_found" || code == "NOT_FOUND" ->
+                "$label · 找不到所选模型，请检查模型 ID 和接口地址。"
+            else -> "翻译服务返回 $label。"
+        }
+        return TranslationFailure.ProviderRejected(detail)
+            .withDetails(ProviderFailureDetails.of(response.statusCode, code))
+    }
+
+    private fun providerErrorObject(body: String): JSONObject? {
+        if (body.length > 262_144) return null
+        var value: Any? = runCatching { org.json.JSONTokener(body).nextValue() }.getOrNull()
+        repeat(6) {
+            when (val current = value) {
+                is JSONArray -> value = current.opt(0)
+                is JSONObject -> {
+                    val nested = current.opt("error")
+                    if (nested !is JSONObject && nested !is JSONArray) return current
+                    value = nested
+                }
+                else -> return null
+            }
+        }
+        return null
     }
 }

@@ -72,8 +72,10 @@ enum PhotoScanImageIO {
 
     /// 读成核心要的 RGBImage（长边 ≤ maxLong，已转正）。
     static func loadRGB(_ url: URL, maxLong: Int = PhotoScanBatch.workLongSide) -> RGBImage? {
-        guard let cg = loadCGImage(url, maxLong: maxLong) else { return nil }
-        return rgbImage(from: cg)
+        autoreleasepool {
+            guard let cg = loadCGImage(url, maxLong: maxLong) else { return nil }
+            return rgbImage(from: cg)
+        }
     }
 
     /// 画进 sRGB 的 8 位缓冲再拆成三个 Float 平面（不做色彩管理、不插值）。

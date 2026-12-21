@@ -48,6 +48,48 @@ public func uvModelInput(_ img: RGBImage) -> [Float] {
     return out
 }
 
+/// Crop, rotate and mask directly into a single reusable plane. The full
+/// resolution RGB crop and its rotated/masked copies never overlap inference.
+func uvCroppedInput(_ src: RGBImage, rect: IntRect, quarters: Int, mask: [UInt8], maskW: Int, maskH: Int,
+                    dilate: Int) -> [Float] {
+    // uvCropRect has a 16-pixel minimum. At the extreme edge crop()
+    // extends the last pixel and uvMaskBlock treats the exterior as background.
+    if rect.x0 < 0 || rect.y0 < 0 || rect.x0 + rect.w > src.width || rect.y0 + rect.h > src.height {
+        let cropImage = src.map { crop($0, x0: rect.x0, y0: rect.y0, w: rect.w, h: rect.h) }
+        let block = rotate90(cropImage, quarters: quarters)
+        if mask.isEmpty { return uvModelInput(block) }
+        return uvModelInput(uvMaskBlock(block, rect: rect, quarters: quarters, mask: mask, maskW: maskW,
+                                         maskH: maskH, srcW: src.width, srcH: src.height, dilate: dilate))
+    }
+    let q = quarters & 3
+    let w = q % 2 == 0 ? rect.w : rect.h, h = q % 2 == 0 ? rect.h : rect.w
+    let dm = mask.isEmpty ? [] : dilateMask(mask, w: maskW, h: maskH, radius: dilate)
+    let sx = Double(maskW) / Double(src.width), sy = Double(maskH) / Double(src.height)
+    let mx = (0..<rect.w).map { Int((Double(rect.x0 + $0) + 0.5) * sx) }
+    var plane = Plane(width: w, height: h)
+    var result = [Float]()
+    result.reserveCapacity(3 * UVDoc.inputW * UVDoc.inputH)
+    for channel in [src.r, src.g, src.b] {
+        for y in 0..<rect.h {
+            let offset = (rect.y0 + y) * src.width + rect.x0
+            let my = Int((Double(rect.y0 + y) + 0.5) * sy) * maskW
+            let start: Int, step: Int
+            switch q {
+            case 1: start = w - 1 - y; step = w
+            case 2: start = (h - y) * w - 1; step = -1
+            case 3: start = (h - 1) * w + y; step = -w
+            default: start = y * w; step = 1
+            }
+            for x in 0..<rect.w {
+                plane.data[start + step * x] = dm.isEmpty || dm[my + mx[x]] != 0 ? channel.data[offset + x] : 40
+            }
+        }
+        let scaled = areaResize(plane, to: UVDoc.inputW, UVDoc.inputH)
+        for value in scaled.data { result.append(value / 255) }
+    }
+    return result
+}
+
 /// UVDoc 网格映射：页面 (u, v) → 原图连续坐标。
 public struct GridMap: PageMap {
     public let grid: [Float]          // 2 × gridH × gridW

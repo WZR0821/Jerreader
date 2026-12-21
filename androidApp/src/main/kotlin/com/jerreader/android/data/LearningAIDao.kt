@@ -7,6 +7,10 @@ import androidx.room.Query
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
+// A null book ID is a real group. A nullable scalar list can lose that
+// group with Room adapters that omit null elements.
+data class SentenceBookGroup(val bookId: String?)
+
 /** The tables of Room 12 (2.10.0 R3 地基). Batch 1 reads and writes the sentences, the queue and the backup; the rest of the screens come in batch 2. */
 @Dao
 interface LearningAIDao {
@@ -97,7 +101,9 @@ interface LearningAIDao {
     suspend fun sentencesByKeys(keys: List<String>): List<ReadSentenceEntity>
 
     @Query("SELECT DISTINCT bookId FROM read_sentences")
-    suspend fun sentenceBookIds(): List<String?>
+    suspend fun sentenceBookGroups(): List<SentenceBookGroup>
+
+    suspend fun sentenceBookIds(): List<String?> = sentenceBookGroups().map { it.bookId }
 
     @Query("SELECT COUNT(*) FROM read_sentences WHERE (bookId = :bookId OR (:bookId IS NULL AND bookId IS NULL))")
     suspend fun sentenceCountOfBook(bookId: String?): Int

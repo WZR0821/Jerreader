@@ -104,7 +104,7 @@ class RemoteAIModelCatalogService(private val transport: AIModelCatalogTransport
                 throw AIModelCatalogException("模型列表验证失败，请检查此服务商的 API Key 和权限。")
             if (response.statusCode !in 200..299)
                 throw AIModelCatalogException("无法获取模型列表；可稍后刷新或手动填写模型 ID。")
-            val parsed = parse(response.body, configuration.api)
+            val parsed = parse(response.body, configuration.api, source.equals("generativelanguage.googleapis.com", true))
             parsed.first.forEach {
                 if (it.id !in options) {
                     if (options.size < 5000) options[it.id] = it else truncated = true
@@ -119,7 +119,7 @@ class RemoteAIModelCatalogService(private val transport: AIModelCatalogTransport
             source, System.currentTimeMillis(), truncated)
     }
     companion object {
-        internal fun parse(body: String, api: AIModelCatalogAPI): Pair<List<AIModelOption>, String?> {
+        internal fun parse(body: String, api: AIModelCatalogAPI, google: Boolean = false): Pair<List<AIModelOption>, String?> {
             if (body.toByteArray(Charsets.UTF_8).size > 2_097_152) throw AIModelCatalogException.invalid()
             val json = runCatching { JSONObject(body) }.getOrElse { throw AIModelCatalogException.invalid() }
             val gemini = api == AIModelCatalogAPI.GEMINI
@@ -131,8 +131,15 @@ class RemoteAIModelCatalogService(private val transport: AIModelCatalogTransport
                     if (methods == null || (0 until methods.length()).none { methods.optString(it) == "generateContent" }) return@mapNotNull null
                 }
                 val id = (row.opt(if (gemini) "name" else "id") as? String)?.let {
-                    if (gemini) it.removePrefix("models/") else it
+                    if (gemini || google) it.removePrefix("models/") else it
                 } ?: return@mapNotNull null
+                if (gemini || google) {
+                    val lower = id.lowercase()
+                    val nonText = listOf("embedding", "imagen-", "veo-", "-tts", "-live", "-audio", "-image", "lyria-", "aqa", "robotics-", "nano-banana")
+                    if (nonText.any { lower.contains(it) } || lower.startsWith("models/") ||
+                        row.optBoolean("deprecated") || row.optString("status").lowercase() in
+                            setOf("retired", "disabled", "deprecated", "unavailable")) return@mapNotNull null
+                }
                 if (id.isEmpty() || id.length > 256 || id.any { it.isWhitespace() }) return@mapNotNull null
                 val name = (row.opt(if (gemini) "displayName" else "display_name") as? String)?.takeIf { it.isNotEmpty() }?.take(256) ?: id
                 val created = (row.opt("created") as? Number)?.toLong()

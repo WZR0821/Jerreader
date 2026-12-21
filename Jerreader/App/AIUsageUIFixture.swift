@@ -3,7 +3,7 @@ import Foundation
 
 /// `--jerreader-usage-ui-fixture` (UI tests, 2.9.0): one request goes through
 /// the real service and the real counting with a scripted answer, so the 用量
-/// page has numbers a test knows: 9000 in (4000 of them cached), 3000 out, one
+/// page has numbers a test knows: 9000 in (4000 of them cached), 3000 out, 87 unclassified, one
 /// request, under 翻译. Nothing goes over the network.
 enum AIUsageUIFixture {
     static let argument = "--jerreader-usage-ui-fixture"
@@ -38,7 +38,7 @@ private struct ScriptedUsageClient: BackendTranslationHTTPClient {
     private static let lines = [
         #"data: {"choices":[{"index":0,"delta":{"content":"你好。"},"finish_reason":"stop"}]}"#,
         "",
-        #"data: {"choices":[],"usage":{"prompt_tokens":9000,"completion_tokens":3000,"total_tokens":12000,"prompt_tokens_details":{"cached_tokens":4000}}}"#,
+        #"data: {"choices":[],"usage":{"prompt_tokens":9000,"completion_tokens":3000,"total_tokens":12087,"prompt_tokens_details":{"cached_tokens":4000}}}"#,
         "",
         "data: [DONE]",
     ]

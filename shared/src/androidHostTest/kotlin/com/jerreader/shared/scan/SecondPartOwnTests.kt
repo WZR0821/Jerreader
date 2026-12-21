@@ -220,6 +220,20 @@ class SecondPartOwnTests {
         assertFalse(uvGridSane(GridMap(tiny, rect, 0)))
     }
 
+    @Test fun croppedInputMatchesTheThreeImagePathExactly() {
+        val src = solid(43, 53, 0f, 153f, 85f)
+        for (i in src.r.data.indices) src.r.data[i] = (i % 251).toFloat()
+        val mask = ByteArray(99) { if (it % 9 < 4) 1 else 0 }
+        for (rect in listOf(IntRect(3, 5, 35, 39), IntRect(34, 44, 16, 16))) {
+            for (q in 0..3) {
+                val block = rotate90(src.map { crop(it, rect.x0, rect.y0, rect.w, rect.h) }, q)
+                val ref = uvMaskBlock(block, rect, q, mask, 9, 11, src.width, src.height, 1)
+                assertTrue(uvCroppedInput(src, rect, q, mask, 9, 11, 1).contentEquals(uvModelInput(ref)))
+                assertTrue(uvCroppedInput(src, rect, q, ByteArray(0), 0, 0, 1).contentEquals(uvModelInput(block)))
+            }
+        }
+    }
+
     @Test fun uvMaskBlock_paintsOutsideMask() {
         val block = solid(40, 60, 200f, 200f, 200f)
         val mask = ByteArray(10 * 15)
@@ -308,6 +322,31 @@ class SecondPartOwnTests {
         photo.rect(694, 100, 706, 900, floatArrayOf(150f, 150f, 150f))
         photo.rect(150, 200, 500, 210, floatArrayOf(20f, 20f, 20f)); photo.rect(900, 300, 1250, 310, floatArrayOf(20f, 20f, 20f))
         return Pair(photo, Quad(Pt(100.0, 100.0), Pt(1300.0, 100.0), Pt(1300.0, 900.0), Pt(100.0, 900.0)))
+    }
+
+    @Test fun preparedDetectionRetainsTheExactPagesAndIsConsumedOnce() {
+        val (photo, _) = spreadPhoto()
+        val options = ScanOptions().apply { orientationOverride = 0; workLong = 800 }
+        val guess = reviewQuad(photo, options, alternateLong = 800, prepareNext = true)
+        val prepared = assertNotNull(guess.prepared)
+        val fresh = runSuspend { scanPhoto(photo, options) }
+        options.preparedDetection = prepared
+        val cached = runSuspend { scanPhoto(photo, options) }
+        val d1 = assertNotNull(fresh.detection)
+        val d2 = assertNotNull(cached.detection)
+        assertTrue(d1.mainMask.contentEquals(d2.mainMask))
+        assertTrue(d1.skinMask.contentEquals(d2.skinMask))
+        assertEquals(fresh.spreadSplitX, cached.spreadSplitX)
+        assertEquals(fresh.pages.size, cached.pages.size)
+        for ((a, b) in fresh.pages.zip(cached.pages)) {
+            assertTrue(a.image.r.data.contentEquals(b.image.r.data))
+            assertTrue(a.image.g.data.contentEquals(b.image.g.data))
+            assertTrue(a.image.b.data.contentEquals(b.image.b.data))
+        }
+        val (ww, wh) = fitLongSide(photo.width, photo.height, options.workLong)
+        assertNull(prepared.take(photo, ww, wh))
+        val resized = assertNotNull(reviewQuad(photo, options, alternateLong = 800, prepareNext = true).prepared)
+        assertNull(resized.take(photo, ww - 1, wh))
     }
 
     @Test fun scanPhoto_spreadSplitOrder() {

@@ -157,13 +157,16 @@ enum ExplanationResultStore {
 // MARK: - Learning usage today
 
 enum LearningUsageToday {
-    /// Input plus output tokens all features used on `now`'s local day.
+    /// The same local-day total as the usage page across all features.
     static func tokens(in context: ModelContext, now: Date = Date(), calendar: Calendar = .current) -> Int {
         let day = AIUsageDay.key(for: now, calendar: calendar)
         let descriptor = FetchDescriptor<AIUsageDayRecord>(predicate: #Predicate { $0.day == day })
         let rows = (try? context.fetch(descriptor)) ?? []
-        return rows
-            .reduce(0) { $0 + $1.inputTokens + $1.outputTokens }
+        let legacy = rows.reduce(0) { $0 + $1.inputTokens + $1.outputTokens }
+        let keys = rows.map(\.key)
+        guard !keys.isEmpty else { return legacy }
+        let extras = FetchDescriptor<AIUsageDaySupplement>(predicate: #Predicate { keys.contains($0.key) })
+        return ((try? context.fetch(extras)) ?? []).reduce(legacy) { $0 + $1.adjustment }
     }
 }
 

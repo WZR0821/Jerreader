@@ -52,6 +52,7 @@ import com.jerreader.shared.ui.JerreaderPillPicker
 import com.jerreader.shared.ui.jerreaderPalette
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 /*
@@ -595,7 +596,10 @@ private fun ProviderSetupForm(
         busy = true
         job = scope.launch {
             try {
-                fetched = requests.models(value.baseURL, style, apiKey)
+                val format = style
+                val result = requests.models(value.baseURL, format, apiKey)
+                ensureActive()
+                if (draft().baseURL == value.baseURL && format == style && key.trim() == apiKey) fetched = result
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (failure: Exception) {
@@ -966,7 +970,11 @@ private fun AddModelSheet(
         busy = true
         job = scope.launch {
             try {
-                fetched = requests.models(entry.baseURL, entry.styleForNewModel, apiKey)
+                val result = requests.models(entry.baseURL, entry.styleForNewModel, apiKey)
+                ensureActive()
+                val current = store.aiProviders.value.entry(entry.id)
+                if (current?.baseURL == entry.baseURL && current.styleForNewModel == entry.styleForNewModel &&
+                    apiKey == store.apiKey(entry.id)) fetched = result
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (failure: Exception) {

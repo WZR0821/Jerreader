@@ -501,7 +501,7 @@ final class AIUsageStoreTests: XCTestCase {
     private var held: [ModelContainer] = []
 
     private func makeContainer() throws -> ModelContainer {
-        let schema = Schema(versionedSchema: JerreaderSchemaV6.self)
+        let schema = Schema(versionedSchema: JerreaderSchemaV7.self)
         let container = try ModelContainer(
             for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)]
         )
@@ -600,6 +600,51 @@ final class AIUsageStoreTests: XCTestCase {
 
     // MARK: Schema
 
+    func testVersion6UsageSurvivesMigrationAndSupplementPruning() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("v6.store")
+        let now = Date()
+        let dateKey = AIUsageDay.key(for: now)
+        do {
+            let old = Schema(versionedSchema: JerreaderSchemaV6.self)
+            let container = try ModelContainer(for: old, configurations: [ModelConfiguration(schema: old, url: url)])
+            let day = AIUsageDayRecord(day: dateKey, providerID: "deepSeek", model: "m", feature: "translate")
+            day.requests = 1
+            day.inputTokens = 100
+            day.outputTokens = 20
+            container.mainContext.insert(day)
+            container.mainContext.insert(AIUsageDetailRecord(record(at: now)))
+            container.mainContext.insert(LearningLink("kept", "unchanged"))
+            try container.mainContext.save()
+        }
+        let schema = Schema(versionedSchema: JerreaderSchemaV7.self)
+        let db = try ModelContainer(for: schema, migrationPlan: JerreaderMigrationPlan.self,
+                                    configurations: [ModelConfiguration(schema: schema, url: url)])
+        held.append(db)
+        XCTAssertEqual(try db.mainContext.fetch(FetchDescriptor<LearningLink>()).first?.value, "unchanged")
+        XCTAssertEqual(AIUsageReading.details(in: db.mainContext).first?.accounting.measured, 0)
+        let store = AIUsageStore(modelContainer: db)
+        var next = record(input: 10, cached: 0, output: 3, reasoning: 0, succeeded: false, at: now)
+        next.cancelled = true
+        next.providerTotalTokens = 100
+        try await store.apply([next])
+        let rows = AIUsageReading.dayRows(in: ModelContext(db))
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertEqual(rows.first?.accounting.unknown, 87)
+        XCTAssertEqual(rows.first?.accounting.cancelled, 1)
+        var totals = AIUsageTotals()
+        totals.add(try XCTUnwrap(rows.first))
+        XCTAssertEqual(totals.totalTokens, 220)
+        XCTAssertEqual(LearningUsageToday.tokens(in: ModelContext(db), now: now), 220)
+        try await store.pruneDetails(before: now.addingTimeInterval(1))
+        XCTAssertEqual(try ModelContext(db).fetchCount(FetchDescriptor<AIUsageEventSupplement>()), 0)
+        XCTAssertEqual(try ModelContext(db).fetchCount(FetchDescriptor<AIUsageDaySupplement>()), 1)
+        try await store.clear()
+        XCTAssertEqual(try ModelContext(db).fetchCount(FetchDescriptor<AIUsageDaySupplement>()), 0)
+    }
+
     func testVersion3StoreMigratesToVersion4KeepingItsDataAndGainsTheUsageTables() async throws {
         let workspace = FileManager.default.temporaryDirectory
             .appendingPathComponent("AIUsageMigration-\(UUID().uuidString)", isDirectory: true)
@@ -620,7 +665,7 @@ final class AIUsageStoreTests: XCTestCase {
             container.mainContext.insert(word)
             try container.mainContext.save()
         }
-        let schema = Schema(versionedSchema: JerreaderSchemaV6.self)
+        let schema = Schema(versionedSchema: JerreaderSchemaV7.self)
         let upgraded = try ModelContainer(
             for: schema, migrationPlan: JerreaderMigrationPlan.self,
             configurations: [ModelConfiguration(schema: schema, url: url)]
@@ -640,7 +685,7 @@ final class AIUsageStoreTests: XCTestCase {
     }
 
     func testTheUsageTablesAreNotPartOfTheBackup() throws {
-        let sources = try ["LibraryBackupRecords.swift", "LibraryBackupService.swift", "LibraryBackupPolicy.swift"]
+        let sources = ["LibraryBackupRecords.swift", "LibraryBackupService.swift", "LibraryBackupPolicy.swift"]
             .compactMap { name -> String? in
                 let url = URL(fileURLWithPath: #filePath)
                     .deletingLastPathComponent().deletingLastPathComponent()

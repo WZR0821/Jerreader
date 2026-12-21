@@ -24,11 +24,14 @@ internal class OnnxFlattenModel(private val context: Context) : FlattenModel, Au
     private val lock = Any()
     private var environment: OrtEnvironment? = null
     private var session: OrtSession? = null
+    private var inputBuffer: java.nio.FloatBuffer? = null
     private var broken = false
 
     override suspend fun infer(input: FloatArray): FloatArray? = withContext(Dispatchers.Default) {
         try {
-            run(input)
+            // An inference owns the reusable native buffer and the session
+            // until both tensor handles have closed. close() uses the same lock.
+            synchronized(lock) { run(input) }
         } catch (error: Throwable) {
             Log.w(LOG_TAG, "UVDoc inference failed; the page is flattened locally", error)
             if (error is OutOfMemoryError || error is UnsatisfiedLinkError) synchronized(lock) { broken = true }
@@ -39,7 +42,9 @@ internal class OnnxFlattenModel(private val context: Context) : FlattenModel, Au
     private fun run(input: FloatArray): FloatArray? {
         if (input.size != 3 * UVDoc.inputH * UVDoc.inputW) return null
         val (env, ort) = ensureSession() ?: return null
-        val buffer = ByteBuffer.allocateDirect(input.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
+        val buffer = inputBuffer ?: ByteBuffer.allocateDirect(input.size * 4)
+            .order(ByteOrder.nativeOrder()).asFloatBuffer().also { inputBuffer = it }
+        buffer.clear()
         buffer.put(input)
         buffer.rewind()
         val shape = longArrayOf(1, 3, UVDoc.inputH.toLong(), UVDoc.inputW.toLong())
@@ -89,6 +94,7 @@ internal class OnnxFlattenModel(private val context: Context) : FlattenModel, Au
         synchronized(lock) {
             runCatching { session?.close() }
             session = null
+            inputBuffer = null
             // The environment is shared by the process; it stays.
             environment = null
         }

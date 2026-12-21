@@ -141,6 +141,8 @@ class AIUsageParityTest {
         assertEquals(int(fields, "cachedInputTokens"), actual.cachedInputTokens, "$name: cachedInputTokens")
         assertEquals(int(fields, "outputTokens"), actual.outputTokens, "$name: outputTokens")
         assertEquals(int(fields, "reasoningTokens"), actual.reasoningTokens, "$name: reasoningTokens")
+        assertEquals(int(fields, "providerTotalTokens"), actual.providerTotalTokens, "$name: total")
+        assertEquals(int(fields, "toolInputTokens"), actual.toolInputTokens, "$name: tools")
     }
 
     private fun int(fields: JSONObject, name: String): Int? = if (fields.isNull(name)) null else fields.getInt(name)

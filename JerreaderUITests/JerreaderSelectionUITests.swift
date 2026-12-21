@@ -2640,8 +2640,8 @@ final class JerreaderOneScreenUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["用量"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["1.2 万 tokens"].waitForExistence(timeout: 5), "合计")
         XCTAssertTrue(
-            app.staticTexts["1 次请求 · 输入 9000 · 输出 3000 · 缓存命中 4000"].exists,
-            "请求数、输入、输出和缓存命中"
+            app.staticTexts["1 次请求 · 输入 9000 · 输出 3000 · 缓存命中 4000 · 调用成功 1 · 传输成功 1/1 · 有正文 1/1 · 未归类 87"].exists,
+            "请求数、输入、输出、缓存命中、传输、正文和未知差额"
         )
         XCTAssertTrue(
             app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "翻译")).firstMatch.exists, "按功能"

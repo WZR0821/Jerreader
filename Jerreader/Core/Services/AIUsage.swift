@@ -1,4 +1,5 @@
 import Foundation
+import CoreFoundation
 
 // 2.9.0 (docs/SPEC_2.9.0.md section 5): what a model's answer cost, read from
 // the service's own report, and the estimate used when it reports nothing.
@@ -14,21 +15,28 @@ struct AIUsage: Equatable, Sendable {
     var cachedInputTokens: Int?
     var outputTokens: Int?
     var reasoningTokens: Int?
+    var providerTotalTokens: Int?
+    var toolInputTokens: Int?
 
     init(
         inputTokens: Int? = nil,
         cachedInputTokens: Int? = nil,
         outputTokens: Int? = nil,
-        reasoningTokens: Int? = nil
+        reasoningTokens: Int? = nil,
+        providerTotalTokens: Int? = nil,
+        toolInputTokens: Int? = nil
     ) {
         self.inputTokens = inputTokens
         self.cachedInputTokens = cachedInputTokens
         self.outputTokens = outputTokens
         self.reasoningTokens = reasoningTokens
+        self.providerTotalTokens = providerTotalTokens
+        self.toolInputTokens = toolInputTokens
     }
 
     var isEmpty: Bool {
         inputTokens == nil && cachedInputTokens == nil && outputTokens == nil && reasoningTokens == nil
+            && providerTotalTokens == nil && toolInputTokens == nil
     }
 }
 
@@ -51,6 +59,7 @@ struct AIUsageAccumulator: Equatable, Sendable {
     private var anthropicInput: Int?
     private var anthropicCacheWrite: Int?
     private var anthropicCacheRead: Int?
+    private var geminiCandidates: Int?
 
     init() {}
 
@@ -58,6 +67,9 @@ struct AIUsageAccumulator: Equatable, Sendable {
     /// three, `usageMetadata` for Gemini.
     mutating func add(_ value: Any?, format: AIStreamFormat) {
         guard let fields = value as? [String: Any] else { return }
+        if format == .chatCompletions || format == .responses {
+            set(\.providerTotalTokens, Self.int(fields["total_tokens"]))
+        }
         switch format {
         case .chatCompletions:
             set(\.inputTokens, Self.int(fields["prompt_tokens"]))
@@ -76,20 +88,22 @@ struct AIUsageAccumulator: Equatable, Sendable {
             if let tokens = Self.int(fields["cache_creation_input_tokens"]) { anthropicCacheWrite = tokens }
             if let tokens = Self.int(fields["cache_read_input_tokens"]) { anthropicCacheRead = tokens }
             if anthropicInput != nil || anthropicCacheWrite != nil || anthropicCacheRead != nil {
-                usage.inputTokens = (anthropicInput ?? 0) + (anthropicCacheWrite ?? 0) + (anthropicCacheRead ?? 0)
+                let sum = (anthropicInput ?? 0) + (anthropicCacheWrite ?? 0) + (anthropicCacheRead ?? 0)
+                usage.inputTokens = sum <= Int(Int32.max) ? sum : nil
             }
             set(\.cachedInputTokens, anthropicCacheRead)
             set(\.outputTokens, Self.int(fields["output_tokens"]))
         case .gemini:
             set(\.inputTokens, Self.int(fields["promptTokenCount"]))
             set(\.cachedInputTokens, Self.int(fields["cachedContentTokenCount"]))
-            let candidates = Self.int(fields["candidatesTokenCount"])
-            let thoughts = Self.int(fields["thoughtsTokenCount"])
-            // Gemini reports the candidates without the thoughts.
-            if candidates != nil || thoughts != nil {
-                usage.outputTokens = (candidates ?? 0) + (thoughts ?? 0)
+            set(\.providerTotalTokens, Self.int(fields["totalTokenCount"]))
+            set(\.toolInputTokens, Self.int(fields["toolUsePromptTokenCount"]))
+            if let count = Self.int(fields["candidatesTokenCount"]) { geminiCandidates = count }
+            set(\.reasoningTokens, Self.int(fields["thoughtsTokenCount"]))
+            if geminiCandidates != nil || usage.reasoningTokens != nil {
+                let sum = (geminiCandidates ?? 0) + (usage.reasoningTokens ?? 0)
+                usage.outputTokens = sum <= Int(Int32.max) ? sum : nil
             }
-            set(\.reasoningTokens, thoughts)
         }
     }
 
@@ -110,9 +124,9 @@ struct AIUsageAccumulator: Equatable, Sendable {
     }
 
     private static func int(_ value: Any?) -> Int? {
-        if let number = value as? Int { return number }
-        if let number = value as? Double, number == number.rounded(), abs(number) < 1e15 { return Int(number) }
-        return nil
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+              let tokens = Int(exactly: number.doubleValue), (0...Int(Int32.max)).contains(tokens) else { return nil }
+        return tokens
     }
 }
 

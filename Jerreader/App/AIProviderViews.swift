@@ -290,8 +290,10 @@ struct ProviderSetupForm: View {
         job = Task {
             defer { busy = false }
             do {
-                fetched = try await AIProviderRequests.models(baseURL: value.baseURL, style: format, key: apiKey)
+                let result = try await AIProviderRequests.models(baseURL: value.baseURL, style: format, key: apiKey)
                 try Task.checkCancellation()
+                guard value.baseURL == draft.baseURL, format == style, apiKey == key else { return }
+                fetched = result
                 showFetched = true
             } catch is CancellationError {
             } catch {
@@ -608,10 +610,12 @@ struct AddModelView: View {
         job = Task {
             defer { busy = false }
             do {
-                fetched = try await AIProviderRequests.models(
+                let result = try await AIProviderRequests.models(
                     baseURL: entry.baseURL, style: entry.styleForNewModel, key: apiKey
                 )
                 try Task.checkCancellation()
+                guard self.entry?.baseURL == entry.baseURL, self.entry?.styleForNewModel == entry.styleForNewModel, apiKey == store.apiKey(for: entryID) else { return }
+                fetched = result
                 showFetched = true
             } catch is CancellationError {
             } catch {

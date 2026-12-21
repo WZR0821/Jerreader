@@ -38,9 +38,21 @@ enum AIUsageNaming {
         ]
         if totals.cachedInputTokens > 0 { parts.append("缓存命中 " + AIUsageNumber.text(totals.cachedInputTokens)) }
         if totals.reasoningTokens > 0 { parts.append("思考 " + AIUsageNumber.text(totals.reasoningTokens)) }
+        if totals.accounting.measured > 0 { parts.append("调用成功 \(totals.requests - totals.failures)") }
         if totals.failures > 0 { parts.append("失败 \(totals.failures)") }
+        parts += accountingParts(totals.accounting)
         if totals.estimates > 0 { parts.append("含估算") }
         return parts.joined(separator: " · ")
+    }
+
+    private static func accountingParts(_ value: AIUsageAccounting) -> [String] {
+        guard value.measured > 0 else { return [] }
+        var parts = ["传输成功 \(value.responses)/\(value.measured)", "有正文 \(value.answers)/\(value.measured)"]
+        if value.tools > 0 { parts.append("工具输入 " + AIUsageNumber.text(value.tools)) }
+        if value.unknown > 0 { parts.append("未归类 " + AIUsageNumber.text(value.unknown)) }
+        if value.conflicts > 0 { parts.append("总量冲突 \(value.conflicts)") }
+        if value.cancelled > 0 { parts.append("其中取消 \(value.cancelled)") }
+        return parts
     }
 
     /// A line as drawn: it breaks only between its parts, so "缓存命中 4000"
@@ -63,6 +75,8 @@ enum AIUsageNaming {
         ]
         if detail.cachedInputTokens > 0 { parts.append("缓存命中 " + AIUsageNumber.text(detail.cachedInputTokens)) }
         if detail.reasoningTokens > 0 { parts.append("思考 " + AIUsageNumber.text(detail.reasoningTokens)) }
+        if let total = detail.providerTotalTokens { parts.append("服务商总量 " + AIUsageNumber.text(total)) }
+        parts += accountingParts(detail.accounting)
         return parts.joined(separator: " · ")
     }
 

@@ -44,6 +44,22 @@ class PhotoCloudAssistTest {
 {"rotation":0,"corners":{"tl":[50,40],"tr":[950,60],"br":[930,980],"bl":[70,1000]},"spread":false}
 ```"""
 
+    @Test fun explicitlyTaggedCoordinatesAreMappedBeforeGeometryChecks() {
+        val ranges = listOf(
+            """{"unit":"0-1000","corners":{"tl":[100,100],"tr":[900,100],"br":[900,900],"bl":[100,900]}}""",
+            """{"coordinate_space":"0-1","corners":{"tl":[0.1,0.1],"tr":[0.9,0.1],"br":[0.9,0.9],"bl":[0.1,0.9]}}"""
+        )
+        for (text in ranges) {
+            val answer = checkNotNull(PhotoCloudAssistProtocol.parse(text, 800, 600))
+            assertEquals(listOf(Pt(80.0,60.0), Pt(720.0,60.0), Pt(720.0,540.0), Pt(80.0,540.0)), answer.corners)
+            assertNotNull(PhotoCloudAssistProtocol.accept(answer, 800, 600) { it })
+            assertNull(PhotoCloudAssistProtocol.parse(text, 0, 600))
+        }
+        for (tag in listOf("\"rotation\":false", "\"coordinate_space\":\"px\"", "\"width\":400", "\"rotation\":90")) {
+            assertNull(PhotoCloudAssistProtocol.parse(ranges.first().replace("\"corners\"", "$tag,\"corners\""), 800, 600))
+        }
+    }
+
     @Test
     fun theReplyIsReadFromFencedOrPlainJson() {
         val parsed = PhotoCloudAssistProtocol.parse(goodAnswer)
@@ -105,7 +121,7 @@ class PhotoCloudAssistTest {
         val system = PhotoCloudAssistProtocol.SYSTEM_PROMPT
         val question = PhotoCloudAssistProtocol.prompt(640, 480)
         assertTrue(system.startsWith("你是文档扫描助手。图里是一张用手机拍的书页照片，已经摆正"))
-        assertTrue(system.contains("""{"corners":{"tl":[x,y],"tr":[x,y],"br":[x,y],"bl":[x,y]}}"""))
+        assertTrue(system.endsWith("""{"unit":"px","corners":{"tl":[x,y],"tr":[x,y],"br":[x,y],"bl":[x,y]}}"""))
         assertTrue(question.startsWith("这张图宽 640、高 480 像素"))
         for (text in listOf(system, question)) {
             assertFalse(text.contains("rotation"))

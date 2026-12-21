@@ -167,6 +167,20 @@ class StructuredAIServiceTest {
         assertEquals("Return JSON.", body.getJSONObject("systemInstruction").getJSONArray("parts").getJSONObject(0).getString("text"))
     }
 
+    @Test fun emptyContentKeepsTheReportedTotalWithoutClaimingSuccess() = runBlocking<Unit> {
+        val transport = Scripted(ok("""{"choices":[],"usage":{"total_tokens":87}}"""))
+        val response = service(configuration(direct(AIProviderKind.DEEPSEEK, AIAPIStyle.CHAT_COMPLETIONS)), transport).run(request())
+        assertEquals(StructuredOutcome.Degraded, response.result!!.outcome)
+        val record = sink.records.single()
+        assertFalse(record.success)
+        assertTrue(record.transportSucceeded)
+        assertFalse(record.contentReceived)
+        assertFalse(record.estimated)
+        assertEquals(87, record.usage.providerTotalTokens)
+        assertEquals(0, record.usage.inputTokens)
+        assertEquals(0, record.usage.outputTokens)
+    }
+
     @Test fun learningDoesNotResendAnInvalidResponse() = runBlocking<Unit> {
         val transport = Scripted(ok(chat("not json at all")), ok(chat(goodAnswer)))
         val response = service(configuration(direct(AIProviderKind.DEEPSEEK, AIAPIStyle.CHAT_COMPLETIONS)), transport).run(request())

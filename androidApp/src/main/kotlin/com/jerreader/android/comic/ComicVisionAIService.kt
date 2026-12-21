@@ -89,6 +89,7 @@ class ComicVisionAIService(
                     else -> throw ComicVisionException.Failed
                 }
                 val body = connection.inputStream.use { it.readBytes() }.decodeToString()
+                counted.transportSucceeded = true
                 counted.usage = AIUsageAccumulator.ofBody(configuration.style.usageWire, body)
                 val text = answerText(body, configuration.style) ?: throw ComicVisionException.UnreadableAnswer
                 counted.received = { text }
@@ -148,7 +149,7 @@ class ComicVisionAIService(
                 AIAPIStyle.RESPONSES -> {
                     headers["Authorization"] = "Bearer ${configuration.apiKey}"
                     JSONObject()
-                        .put("model", configuration.model)
+                        .put("model", configuration.wireModel)
                         .put("instructions", system)
                         .put("input", JSONArray().put(JSONObject()
                             .put("role", "user")
@@ -159,7 +160,7 @@ class ComicVisionAIService(
                 AIAPIStyle.CHAT_COMPLETIONS -> {
                     headers["Authorization"] = "Bearer ${configuration.apiKey}"
                     JSONObject()
-                        .put("model", configuration.model)
+                        .put("model", configuration.wireModel)
                         .put("messages", JSONArray()
                             .put(JSONObject().put("role", "system").put("content", system))
                             .put(JSONObject().put("role", "user").put("content", JSONArray()
@@ -170,7 +171,7 @@ class ComicVisionAIService(
                     headers["x-api-key"] = configuration.apiKey
                     headers["anthropic-version"] = "2023-06-01"
                     JSONObject()
-                        .put("model", configuration.model)
+                        .put("model", configuration.wireModel)
                         .put("max_tokens", AIRequestTuning.ANTHROPIC_OUTPUT_TOKENS)
                         .put("system", system)
                         .put("messages", JSONArray().put(JSONObject()
@@ -196,7 +197,7 @@ class ComicVisionAIService(
                 val queryStart = endpoint.indexOf('?')
                 val base = (if (queryStart >= 0) endpoint.substring(0, queryStart) else endpoint).trimEnd('/')
                 val query = if (queryStart >= 0) endpoint.substring(queryStart) else ""
-                "$base/models/${configuration.model}:generateContent$query"
+                "$base/models/${configuration.wireModel}:generateContent$query"
             } else {
                 configuration.endpoint
             }

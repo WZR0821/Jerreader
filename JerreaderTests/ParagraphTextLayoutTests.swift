@@ -183,9 +183,9 @@ final class ParagraphTextLayoutTests: XCTestCase {
         add(attachment)
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         windows.forEach { $0.isHidden = true }
         windows.removeAll()
-        super.tearDown()
+        try await super.tearDown()
     }
 }

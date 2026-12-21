@@ -7,6 +7,7 @@
 package com.jerreader.shared.scan
 
 import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 
@@ -129,6 +130,14 @@ internal fun interpolate(ts: List<Double>, ds: List<Pt>, t: Double): Pt {
  * 按映射重采样出 outW×outH 的页面。sourceScale 是照片里页面像素尺寸 / 输出尺寸（估计值），
  * 大于 1.25 时每个输出像素取 k×k（k = ceil(sourceScale)）个子样本平均。全程 Float。
  */
+private fun bilinearChannel(
+    data: FloatArray, a: Int, b: Int, c: Int, d: Int, ax: Float, ay: Float
+): Float {
+    val top = data[a] + (data[b] - data[a]) * ax
+    val bottom = data[c] + (data[d] - data[c]) * ax
+    return top + (bottom - top) * ay
+}
+
 fun warpPage(img: RGBImage, map: PageMap, outW: Int, outH: Int, sourceScale: Double, meshStep: Int = 8): RGBImage {
     val k = if (sourceScale > 1.25) ceil(sourceScale).toInt() else 1
     val gw = outW / meshStep + 2
@@ -166,9 +175,23 @@ fun warpPage(img: RGBImage, map: PageMap, outW: Int, outH: Int, sourceScale: Dou
                     val i00 = j * gw + i
                     val px = (gx[i00] * (1f - ax) + gx[i00 + 1] * ax) * (1f - ay) + (gx[i00 + gw] * (1f - ax) + gx[i00 + gw + 1] * ax) * ay
                     val py = (gy[i00] * (1f - ax) + gy[i00 + 1] * ax) * (1f - ay) + (gy[i00 + gw] * (1f - ax) + gy[i00 + gw + 1] * ax) * ay
-                    ar += img.r.sample(px, py)
-                    ag += img.g.sample(px, py)
-                    ab += img.b.sample(px, py)
+                    // Plane.sample uses the same four clamped indices for R, G
+                    // and B. Compute them once per subpixel, in the same order.
+                    val u = px - 0.5f
+                    val v = py - 0.5f
+                    val x0 = floor(u)
+                    val y0 = floor(v)
+                    val left = x0.toInt().coerceIn(0, img.width - 1)
+                    val right = (x0.toInt() + 1).coerceIn(0, img.width - 1)
+                    val top = y0.toInt().coerceIn(0, img.height - 1) * img.width
+                    val bottom = (y0.toInt() + 1).coerceIn(0, img.height - 1) * img.width
+                    val a = top + left
+                    val bIndex = top + right
+                    val c = bottom + left
+                    val d = bottom + right
+                    ar += bilinearChannel(img.r.data, a, bIndex, c, d, u - x0, v - y0)
+                    ag += bilinearChannel(img.g.data, a, bIndex, c, d, u - x0, v - y0)
+                    ab += bilinearChannel(img.b.data, a, bIndex, c, d, u - x0, v - y0)
                 }
             }
             val o = y * outW + x

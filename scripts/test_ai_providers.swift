@@ -170,6 +170,24 @@ import Foundation
         precondition(fields(.openAI, .responses, "gpt-test").isEmpty)
         precondition(fields(.gemini, .geminiNative, "gemini-3.5-flash", .high).isEmpty)
 
+        let levels = ["3.8-flash": "low", "3.7-flash": "low", "3.6-flash": "minimal",
+                      "3.5-flash": "minimal", "3.5-flash-lite": "minimal", "3-flash-preview": "minimal"]
+        for (version, expected) in levels {
+            for option: AIReasoningEffort? in [nil, .off, .low] {
+                let model = "gemini-" + version
+                let chat = fields(.gemini, .chatCompletions, model, option)
+                precondition(chat["reasoning_effort"] as? String == (option == .low ? "low" : expected))
+                precondition(chat["generationConfig"] == nil)
+                let native = fields(.gemini, .geminiNative, model, option)
+                precondition(native["reasoning_effort"] == nil)
+                let config = native["generationConfig"] as? [String: Any]
+                precondition(text(config?["thinkingConfig"], "thinkingLevel") == (option == .low ? "LOW" : expected.uppercased()))
+            }
+        }
+        precondition(fields(.gemini, .chatCompletions, "gemini-3.99-flash", .off).isEmpty)
+        precondition(fields(.openAICompatible, .chatCompletions, "gemini-3.8-flash").isEmpty)
+        precondition(fields(.gemini, .chatCompletions, "gemini-3.8-flash", quick: false).isEmpty)
+
         let flash = fields(.deepSeek, .chatCompletions, "deepseek-flash")
         precondition(text(flash["thinking"], "type") == "disabled" && flash["reasoning_effort"] == nil)
         let explained = fields(.deepSeek, .chatCompletions, "deepseek-flash", quick: false)

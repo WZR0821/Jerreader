@@ -1,6 +1,62 @@
 import Foundation
 @preconcurrency import SwiftData
 
+// V7 extends the ledger without modifying either historical model. The day
+// supplement survives pruning. No fields are inferred for pre-V7 events.
+@Model
+final class AIUsageEventSupplement {
+    @Attribute(.unique) var eventID: UUID
+    var date: Date
+    var providerTotalTokens: Int?
+    var tools: Int
+    var cancelled: Bool
+    var transportSucceeded: Bool
+    var contentReceived: Bool
+
+    init(id: UUID, record: AIUsageRecord) {
+        eventID = id
+        date = record.date
+        providerTotalTokens = record.providerTotalTokens
+        tools = record.toolInputTokens
+        cancelled = record.cancelled
+        transportSucceeded = record.transportSucceeded
+        contentReceived = record.contentReceived
+    }
+}
+
+@Model
+final class AIUsageDaySupplement {
+    @Attribute(.unique) var key: String
+    var adjustment = 0
+    var tools = 0
+    var unknown = 0
+    var conflicts = 0
+    var cancelled = 0
+    var responses = 0
+    var answers = 0
+    var measured = 0
+
+    init(key: String) { self.key = key }
+
+    func add(_ value: AIUsageAccounting) {
+        adjustment += value.adjustment
+        tools += value.tools
+        unknown += value.unknown
+        conflicts += value.conflicts
+        cancelled += value.cancelled
+        responses += value.responses
+        answers += value.answers
+        measured += value.measured
+    }
+
+    var accounting: AIUsageAccounting {
+        AIUsageAccounting(
+            adjustment: adjustment, tools: tools, unknown: unknown, conflicts: conflicts,
+            cancelled: cancelled, responses: responses, answers: answers, measured: measured
+        )
+    }
+}
+
 extension Notification.Name {
     /// Posted after usage records were written or cleared (2.9.0), from any thread.
     static let aiUsageDidChange = Notification.Name("JerreaderAIUsageDidChange")
@@ -14,6 +70,7 @@ actor AIUsageStore {
     /// Adds `records` to their days and keeps each as a detail row.
     func apply(_ records: [AIUsageRecord], calendar: Calendar = .current) throws {
         guard !records.isEmpty else { return }
+        defer { if modelContext.hasChanges { modelContext.rollback() } }
         for record in records {
             let day = AIUsageDay.key(for: record.date, calendar: calendar)
             let key = AIUsageDayRecord.key(
@@ -36,22 +93,37 @@ actor AIUsageStore {
             total.cachedInputTokens += record.cachedInputTokens
             total.outputTokens += record.outputTokens
             total.reasoningTokens += record.reasoningTokens
-            modelContext.insert(AIUsageDetailRecord(record))
+            let detail = AIUsageDetailRecord(record)
+            modelContext.insert(detail)
+            modelContext.insert(AIUsageEventSupplement(id: detail.id, record: record))
+            let query = FetchDescriptor<AIUsageDaySupplement>(predicate: #Predicate { $0.key == key })
+            if let row = try modelContext.fetch(query).first {
+                row.add(record.accounting)
+            } else {
+                let row = AIUsageDaySupplement(key: key)
+                row.add(record.accounting)
+                modelContext.insert(row)
+            }
         }
         try modelContext.save()
     }
 
     /// Drops the requests older than `cutoff`; the day totals stay.
     func pruneDetails(before cutoff: Date) throws {
-        try modelContext.delete(model: AIUsageDetailRecord.self, where: #Predicate { $0.date < cutoff })
-        try modelContext.save()
+        try modelContext.transaction {
+            try modelContext.delete(model: AIUsageEventSupplement.self, where: #Predicate { $0.date < cutoff })
+            try modelContext.delete(model: AIUsageDetailRecord.self, where: #Predicate { $0.date < cutoff })
+        }
     }
 
     /// 清空用量记录: the totals and the requests.
     func clear() throws {
-        try modelContext.delete(model: AIUsageDayRecord.self)
-        try modelContext.delete(model: AIUsageDetailRecord.self)
-        try modelContext.save()
+        try modelContext.transaction {
+            try modelContext.delete(model: AIUsageDaySupplement.self)
+            try modelContext.delete(model: AIUsageEventSupplement.self)
+            try modelContext.delete(model: AIUsageDayRecord.self)
+            try modelContext.delete(model: AIUsageDetailRecord.self)
+        }
     }
 }
 
@@ -120,7 +192,13 @@ final class AIUsageRecorder: AIUsageRecording, @unchecked Sendable {
 /// Reads what was stored, as plain values, on a context of the caller's own.
 enum AIUsageReading {
     static func dayRows(in context: ModelContext) -> [AIUsageDayRow] {
-        ((try? context.fetch(FetchDescriptor<AIUsageDayRecord>())) ?? []).map(\.row)
+        let values = (try? context.fetch(FetchDescriptor<AIUsageDaySupplement>())) ?? []
+        let byKey = Dictionary(values.map { ($0.key, $0.accounting) }, uniquingKeysWith: { _, new in new })
+        return ((try? context.fetch(FetchDescriptor<AIUsageDayRecord>())) ?? []).map { day in
+            var row = day.row
+            if let extra = byKey[day.key] { row.accounting = extra }
+            return row
+        }
     }
 
     /// The newest requests first.
@@ -132,6 +210,23 @@ enum AIUsageReading {
             descriptor = FetchDescriptor(sortBy: [SortDescriptor(\.date, order: .reverse)])
         }
         descriptor.fetchLimit = limit
-        return ((try? context.fetch(descriptor)) ?? []).map(\.row)
+        let details = (try? context.fetch(descriptor)) ?? []
+        let ids = details.map(\.id)
+        guard !ids.isEmpty else { return [] }
+        let query = FetchDescriptor<AIUsageEventSupplement>(predicate: #Predicate { ids.contains($0.eventID) })
+        let extras = (try? context.fetch(query)) ?? []
+        let byID = Dictionary(extras.map { ($0.eventID, $0) }, uniquingKeysWith: { _, new in new })
+        return details.map { detail in
+            var row = detail.row
+            if let extra = byID[detail.id] {
+                row.providerTotalTokens = extra.providerTotalTokens
+                row.accounting = .request(
+                    input: row.inputTokens, output: row.outputTokens, tools: extra.tools,
+                    total: extra.providerTotalTokens, cancelled: extra.cancelled,
+                    response: extra.transportSucceeded, content: extra.contentReceived
+                )
+            }
+            return row
+        }
     }
 }

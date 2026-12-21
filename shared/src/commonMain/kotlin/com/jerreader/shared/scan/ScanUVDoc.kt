@@ -51,6 +51,47 @@ fun uvModelInput(img: RGBImage): FloatArray {
     return out
 }
 
+/** Keep only one full-sized temporary plane. Mask indices are shared across channels. */
+internal fun uvCroppedInput(
+    src: RGBImage, rect: IntRect, quarters: Int, mask: ByteArray, maskW: Int, maskH: Int, dilate: Int
+): FloatArray {
+    if (rect.x0 < 0 || rect.y0 < 0 || rect.x0 + rect.w > src.width || rect.y0 + rect.h > src.height) {
+        val block = rotate90(src.map { crop(it, rect.x0, rect.y0, rect.w, rect.h) }, quarters)
+        if (mask.isEmpty()) return uvModelInput(block)
+        return uvModelInput(uvMaskBlock(block, rect, quarters, mask, maskW, maskH, src.width, src.height, dilate))
+    }
+    val q = quarters and 3
+    val w = if (q % 2 == 0) rect.w else rect.h
+    val h = if (q % 2 == 0) rect.h else rect.w
+    val dm = if (mask.isEmpty()) mask else dilateMask(mask, maskW, maskH, dilate)
+    val sx = maskW.toDouble() / src.width
+    val sy = maskH.toDouble() / src.height
+    val mx = IntArray(rect.w) { ((rect.x0 + it + 0.5) * sx).toInt() }
+    val plane = Plane(w, h)
+    val data = plane.data
+    val out = FloatArray(3 * UVDoc.inputW * UVDoc.inputH)
+    var index = 0
+    val step = when (q) { 1 -> w; 2 -> -1; 3 -> -w; else -> 1 }
+    for (channel in listOf(src.r.data, src.g.data, src.b.data)) {
+        for (y in 0 until rect.h) {
+            val offset = (rect.y0 + y) * src.width + rect.x0
+            val my = ((rect.y0 + y + 0.5) * sy).toInt() * maskW
+            var dest = when (q) {
+                1 -> w - 1 - y
+                2 -> (h - y) * w - 1
+                3 -> (h - 1) * w + y
+                else -> y * w
+            }
+            for (x in 0 until rect.w) {
+                data[dest] = if (dm.isEmpty() || dm[my + mx[x]].toInt() != 0) channel[offset + x] else 40f
+                dest += step
+            }
+        }
+        for (value in areaResize(plane, UVDoc.inputW, UVDoc.inputH).data) out[index++] = value / 255f
+    }
+    return out
+}
+
 /** UVDoc 网格映射：页面 (u, v) → 原图连续坐标。 */
 class GridMap(val grid: FloatArray, val rect: IntRect, quarters: Int) : PageMap {
     /** 裁块顺时针转了几个 90° 再进模型（0–3）。 */

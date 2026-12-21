@@ -128,7 +128,7 @@ def job_definition(job):
     # launchd does not inherit the submitting shell. Forward only this job's
     # explicit build flags, never shell secrets or device flags.
     environment = dict(LANG="en_US.UTF-8")
-    for key in ("JERREADER_SESSION_ALLOW_EXTERNAL_ACTIVITY", "JERREADER_XCODE_CACHE"):
+    for key in ("JERREADER_SESSION_ALLOW_EXTERNAL_ACTIVITY", "JERREADER_XCODE_CACHE", "JERREADER_KEEP_EVIDENCE"):
         if os.environ.get(key) == "1":
             environment[key] = "1"
     return dict(

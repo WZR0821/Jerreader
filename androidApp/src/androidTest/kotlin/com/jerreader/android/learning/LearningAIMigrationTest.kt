@@ -76,14 +76,14 @@ class LearningAIMigrationTest {
         check(snapshot.setReadOnly())
         try {
             val database = Room.databaseBuilder(context, JerreaderDatabase::class.java, name)
-                .addMigrations(JerreaderDatabase.MIGRATION_12_13).allowMainThreadQueries().build()
+                .addMigrations(JerreaderDatabase.MIGRATION_12_13, JerreaderDatabase.MIGRATION_13_14).allowMainThreadQueries().build()
             try {
                 assertEquals(3, database.learningDao().word("ja|食べる")!!.lookupCount)
                 val dao = database.sessionDao()
                 dao.remember(com.jerreader.android.data.LearningReceipt("event", 3))
                 dao.remember(com.jerreader.android.data.LearningReceipt("event", 3))
                 assertEquals(3, dao.receipt("event")!!.applied)
-                assertEquals(13, database.openHelper.readableDatabase.version)
+                assertEquals(14, database.openHelper.readableDatabase.version)
             } finally { database.close() }
             context.deleteDatabase(name)
             snapshot.copyTo(file)
@@ -102,7 +102,7 @@ class LearningAIMigrationTest {
     @Test fun version9RowsSurviveAndTheNineNewTablesWork() = runBlocking {
         createVersion9()
         val database = Room.databaseBuilder(context, JerreaderDatabase::class.java, name)
-            .addMigrations(JerreaderDatabase.MIGRATION_9_10, JerreaderDatabase.MIGRATION_10_11, JerreaderDatabase.MIGRATION_11_12, JerreaderDatabase.MIGRATION_12_13)
+            .addMigrations(JerreaderDatabase.MIGRATION_9_10, JerreaderDatabase.MIGRATION_10_11, JerreaderDatabase.MIGRATION_11_12, JerreaderDatabase.MIGRATION_12_13, JerreaderDatabase.MIGRATION_13_14)
             .allowMainThreadQueries().build()
         try {
             // What was there before is still there.

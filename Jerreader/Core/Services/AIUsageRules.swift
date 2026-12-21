@@ -77,6 +77,19 @@ struct AIUsageRecord: Equatable, Sendable {
     var estimated: Bool
     var succeeded: Bool
 
+    var providerTotalTokens: Int?
+    var toolInputTokens = 0
+    var cancelled = false
+    var transportSucceeded = false
+    var contentReceived = false
+
+    var accounting: AIUsageAccounting {
+        AIUsageAccounting.request(
+            input: inputTokens, output: outputTokens, tools: toolInputTokens, total: providerTotalTokens,
+            cancelled: cancelled, response: transportSucceeded, content: contentReceived
+        )
+    }
+
     static let proxyID = "ai-backend-proxy"
 
     /// A request's record. A side the service reported nothing for is
@@ -93,12 +106,16 @@ struct AIUsageRecord: Equatable, Sendable {
         inputText: String,
         outputText: String,
         succeeded: Bool,
+        cancelled: Bool = false,
+        transportSucceeded: Bool? = nil,
         at date: Date = Date()
     ) -> AIUsageRecord {
         var estimated = false
         let input: Int
         if let tokens = reported?.inputTokens {
             input = tokens
+        } else if reported?.providerTotalTokens != nil {
+            input = 0
         } else {
             input = AIUsageEstimate.tokens(for: inputText)
             estimated = true
@@ -106,6 +123,8 @@ struct AIUsageRecord: Equatable, Sendable {
         let output: Int
         if let tokens = reported?.outputTokens {
             output = tokens
+        } else if reported?.providerTotalTokens != nil {
+            output = 0
         } else {
             output = AIUsageEstimate.tokens(for: outputText)
             estimated = true
@@ -116,7 +135,11 @@ struct AIUsageRecord: Equatable, Sendable {
             cachedInputTokens: reported?.cachedInputTokens ?? 0,
             outputTokens: output,
             reasoningTokens: reported?.reasoningTokens ?? 0,
-            estimated: estimated, succeeded: succeeded
+            estimated: estimated, succeeded: succeeded && !cancelled,
+            providerTotalTokens: reported?.providerTotalTokens, toolInputTokens: reported?.toolInputTokens ?? 0,
+            cancelled: cancelled || (!succeeded && Task.isCancelled),
+            transportSucceeded: transportSucceeded ?? (succeeded || reported != nil),
+            contentReceived: !outputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         )
     }
 }
@@ -290,6 +313,43 @@ enum AIUsageNumber {
 // MARK: - Adding the days up
 
 /// One stored day of one provider entry, model and feature.
+struct AIUsageAccounting: Equatable, Sendable {
+    // Signed correction to the legacy input + output sum. Unknowns and conflicts
+    // are computed per request before aggregation, so they never cancel out.
+    var adjustment = 0
+    var tools = 0
+    var unknown = 0
+    var conflicts = 0
+    var cancelled = 0
+    var responses = 0
+    var answers = 0
+    var measured = 0
+
+    static func request(
+        input: Int, output: Int, tools: Int, total: Int?,
+        cancelled: Bool, response: Bool, content: Bool
+    ) -> Self {
+        let known = input + output + tools
+        let difference = (total ?? known) - known
+        return Self(
+            adjustment: tools + difference, tools: tools, unknown: max(0, difference),
+            conflicts: difference < 0 ? 1 : 0, cancelled: cancelled ? 1 : 0,
+            responses: response ? 1 : 0, answers: content ? 1 : 0, measured: 1
+        )
+    }
+
+    mutating func add(_ other: Self) {
+        adjustment += other.adjustment
+        tools += other.tools
+        unknown += other.unknown
+        conflicts += other.conflicts
+        cancelled += other.cancelled
+        responses += other.responses
+        answers += other.answers
+        measured += other.measured
+    }
+}
+
 struct AIUsageDayRow: Equatable, Sendable {
     var day: String
     var providerID: String
@@ -298,6 +358,7 @@ struct AIUsageDayRow: Equatable, Sendable {
     var requests: Int
     var failures: Int
     var estimates: Int
+    var accounting = AIUsageAccounting()
     var inputTokens: Int
     var cachedInputTokens: Int
     var outputTokens: Int
@@ -317,6 +378,8 @@ struct AIUsageDetailRow: Equatable, Sendable, Identifiable {
     var reasoningTokens: Int
     var estimated: Bool
     var succeeded: Bool
+    var providerTotalTokens: Int?
+    var accounting = AIUsageAccounting()
 }
 
 /// What a set of requests came to.
@@ -328,15 +391,17 @@ struct AIUsageTotals: Equatable, Sendable {
     var cachedInputTokens = 0
     var outputTokens = 0
     var reasoningTokens = 0
+    var accounting = AIUsageAccounting()
 
     /// Input and output: the number a line shows. The cached and the
     /// reasoning tokens are parts of those two and are not added again.
-    var totalTokens: Int { inputTokens + outputTokens }
+    var totalTokens: Int { inputTokens + outputTokens + accounting.adjustment }
 
     var isEmpty: Bool { requests == 0 }
 
     mutating func add(_ row: AIUsageDayRow) {
         requests += row.requests
+        accounting.add(row.accounting)
         failures += row.failures
         estimates += row.estimates
         inputTokens += row.inputTokens

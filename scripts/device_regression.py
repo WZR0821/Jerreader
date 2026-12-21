@@ -34,7 +34,8 @@ PATTERNS = {
 }
 PHOTO = "library.PhotoScanFlowTest#"
 PRIVATE_PHOTOS = {PHOTO + key for key in ("realPhotosThroughReviewFrameRotateDeleteAndConfirm",
-                                         "comparePhotoScales", "verifyReturnPosition")}
+                                         "comparePhotoScales", "verifyReturnPosition",
+                                         "reviewPortraitAndLandscapePair")}
 
 
 def kind(name):
@@ -42,7 +43,8 @@ def kind(name):
                               "reader.ReaderRealBookWritingModeTest", "reader.ReaderRealBookSelectionMatrixTest"):
         return "book"
     if name in PRIVATE_PHOTOS or name.split("#")[0] in (
-            "library.PhotoBatchBookTest", "library.ComicBoxSampleTest", "reader.ReaderOutlineRecoveryTest"):
+            "library.PhotoBatchBookTest", "library.ComicBoxSampleTest", "reader.ReaderOutlineRecoveryTest",
+            "library.LocalBalloonTest", "reader.ReaderExternalPdfTest", "reader.ReaderLocalPublicationTest"):
         return "photos"
     if name == "library.PhotoScanFlowTest":
         return "mixed"
@@ -185,7 +187,7 @@ def command(platform, items, env):
     for key in list(env):
         if key.startswith(("JERREADER_", "TEST_RUNNER_JERREADER_", "SIMCTL_CHILD_JERREADER_")) and key not in {
             "JERREADER_ALLOW_SIMULATOR", "JERREADER_SIMULATOR_DESTINATION", "JERREADER_SIMULATOR_KEEP_SECONDS",
-            "JERREADER_QUEUE_TIMEOUT_SECONDS", "JERREADER_BUILD_ROOT", "JERREADER_BUILD_JOBS", "JERREADER_XCODE_CACHE",
+            "JERREADER_QUEUE_TIMEOUT_SECONDS", "JERREADER_BUILD_ROOT", "JERREADER_BUILD_JOBS", "JERREADER_XCODE_CACHE", "JERREADER_KEEP_EVIDENCE",
         }:
             del env[key]
     names = [x["id"] for x in items]

@@ -16,6 +16,7 @@ private final class ScriptClient: BackendTranslationHTTPClient, @unchecked Senda
             requests.append(request)
             guard !replies.isEmpty else { throw URLError(.notConnectedToInternet) }
             let reply = replies.removeFirst()
+            if reply.0 == -1 { throw URLError(.cancelled) }
             return (Data(reply.1.utf8), HTTPURLResponse(url: request.url!, statusCode: reply.0, httpVersion: "HTTP/1.1", headerFields: nil)!)
         }
     }
@@ -24,6 +25,9 @@ private final class ScriptClient: BackendTranslationHTTPClient, @unchecked Senda
 private final class Counter: @unchecked Sendable {
     private let lock = NSLock()
     private var items: [(String, Bool)] = []
+    private var records: [PhotoScanCloudUsage] = []
+    func record(_ value: PhotoScanCloudUsage) { lock.withLock { records.append(value) } }
+    var ledger: [PhotoScanCloudUsage] { lock.withLock { records } }
     func add(_ id: String, _ ok: Bool) { lock.withLock { items.append((id, ok)) } }
     var all: [(String, Bool)] { lock.withLock { items } }
 }
@@ -102,6 +106,17 @@ struct PhotoScanCloudTests {
         expect(PhotoScanCloudAssist.parseCorners("{\"corners\":{\"tl\":[1,2]}}") == nil, "missing corners")
         expect(PhotoScanCloudAssist.parseCorners(text.replacingOccurrences(of: "[1,2]", with: "[true,2]")) == nil, "reject booleans")
         expect(PhotoScanCloudAssist.parseCorners(text.replacingOccurrences(of: "{\"corners\"", with: "{\"unit\":\"normalized\",\"corners\"")) == nil, "unsupported units are not pixels")
+        let normalized = #"{"unit":"0-1000","corners":{"tl":[100,100],"tr":[900,100],"br":[900,900],"bl":[100,900]}}"#
+        let unit = #"{"coordinate_space":"0-1","corners":{"tl":[0.1,0.1],"tr":[0.9,0.1],"br":[0.9,0.9],"bl":[0.1,0.9]}}"#
+        for source in [normalized, unit] {
+            let points = PhotoScanCloudAssist.parseCorners(source, width: 800, height: 600)
+            expect(points == [p(80,60), p(720,60), p(720,540), p(80,540)], "explicit range scales per axis")
+            expect(PhotoScanCloudAssist.parseCorners(source, width: 0, height: 600) == nil, "no dimensions")
+        }
+        for tag in [#""rotation":false"#, #""coordinate_space":"px""#, #""width":400"#, #""rotation":90"#] {
+            let conflict = normalized.replacingOccurrences(of: #""corners":"#, with: tag + #","corners":"#)
+            expect(PhotoScanCloudAssist.parseCorners(conflict, width: 800, height: 600) == nil, "conflicting units or orientation")
+        }
         expect(PhotoScanCloudAssist.parseCorners("no frame") == nil, "plain words")
     }
 
@@ -162,6 +177,18 @@ struct PhotoScanCloudTests {
         let noKey = await PhotoScanCloudAssist(configuration: configuration(key: ""), client: idle, usageHook: counter3.add)
             .suggestFrame(imageJPEG: Data([1]), width: 10, height: 10)
         expect(noKey == nil && idle.requests.isEmpty && counter3.all.isEmpty, "no key: nothing sent, nothing counted")
+        let cancelled = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await PhotoScanCloudAssist(configuration: configuration(), client: idle, usageRecord: counter3.record)
+                .suggestFrame(imageJPEG: Data([1]), width: 10, height: 10)
+        }
+        _ = await cancelled.value
+        expect(idle.requests.isEmpty && counter3.ledger.isEmpty, "cancelled before send: no request or usage")
+        let interrupted = ScriptClient([(-1, "")])
+        _ = await PhotoScanCloudAssist(configuration: configuration(), client: interrupted, usageRecord: counter3.record)
+            .suggestFrame(imageJPEG: Data([1]), width: 10, height: 10)
+        expect(interrupted.requests.count == 1 && counter3.ledger.count == 1 &&
+               counter3.ledger.first?.cancelled == true, "cancelled after send: one cancelled request")
         let upright = await PhotoScanCloudAssist(configuration: configuration(), client: ScriptClient([(200, reply)]))
             .suggestFrame(upright: image(2000, 1500))
         // 2000x1500 is shrunk to 1024x768 before sending; the answer (1000x750 style coordinates) is scaled back up.

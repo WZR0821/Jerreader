@@ -444,6 +444,21 @@ struct ScanCoreTests {
     // MARK: -
 
     static func main() async {
+        let plane = Plane(width: 43, height: 53, data: (0..<(43 * 53)).map { Float($0 % 251) })
+        let src = RGBImage(r: plane, g: Plane(width: 43, height: 53, fill: 153), b: plane)
+        let mask: [UInt8] = (0..<99).map { $0 % 9 < 4 ? 1 : 0 }
+        for rect in [IntRect(x0: 3, y0: 5, w: 35, h: 39), IntRect(x0: 34, y0: 44, w: 16, h: 16)] {
+            for q in 0..<4 {
+                let raw = src.map { crop($0, x0: rect.x0, y0: rect.y0, w: rect.w, h: rect.h) }
+                let block = rotate90(raw, quarters: q)
+                let ref = uvMaskBlock(block, rect: rect, quarters: q, mask: mask, maskW: 9, maskH: 11,
+                                      srcW: src.width, srcH: src.height, dilate: 1)
+                let input = uvCroppedInput(src, rect: rect, quarters: q, mask: mask, maskW: 9, maskH: 11, dilate: 1)
+                expect(input == uvModelInput(ref), "exact rotated flatten input \(q), \(rect)")
+                expect(uvCroppedInput(src, rect: rect, quarters: q, mask: [], maskW: 0, maskH: 0, dilate: 1)
+                       == uvModelInput(block), "unmasked flatten input \(q)")
+            }
+        }
         testFunctions()
         testR5Functions()
         await testFixtures()

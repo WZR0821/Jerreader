@@ -250,7 +250,7 @@ extension DirectAIProviderChoice {
         case .minimax:
             return "M3.1 Flash 无法关闭思考，自动和“关闭”都用最低档；M3 只能开或关，不分强度。"
         case .gemini:
-            return "自动：翻译时对 Flash 系列用最低档（2.5 Flash 关闭思考）。Gemini 3 等无法完全关闭思考的模型，“关闭”会用最低档。"
+            return "自动翻译时对已知 Flash 型号使用最低档。Gemini 3 无法完全关闭思考，选“关闭”时也使用最低档。未知型号跟随服务默认值。"
         case .openAICompatible:
             return "自动不发送任何推理参数；其他档位按所选接口格式发送标准字段。"
         case .chatGPTPlan:
@@ -578,6 +578,16 @@ enum AIEndpoint {
 /// 自动 sends only fields documented for known model families; a custom
 /// service gets nothing it did not ask for.
 enum AIRequestTuning {
+    // Exact IDs only. 3.7 routes to 3.8, 3.5 to 3.6 and 2.5 Flash to 3.5 Flash-Lite.
+    static func geminiMinimum(_ model: String) -> String? {
+        switch model.lowercased().replacingOccurrences(of: "^models/", with: "", options: .regularExpression) {
+        case "gemini-3.8-flash", "gemini-3.7-flash": return "low"
+        case "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3-flash-preview",
+             "gemini-3.1-flash-lite", "gemini-2.5-flash": return "minimal"
+        default: return nil
+        }
+    }
+
     /// - Parameter quick: a translation, as opposed to a grammar explanation.
     static func extraFields(
         kind: DirectAIProviderChoice,
@@ -588,6 +598,11 @@ enum AIRequestTuning {
     ) -> [String: Any] {
         var body: [String: Any] = [:]
         applyOutputLimits(to: &body, kind: kind, style: style, model: model)
+        if kind == .gemini, style == .geminiNative, let minimum = geminiMinimum(model),
+           reasoning == .off || reasoning == .low || (reasoning == nil && quick) {
+            let level = reasoning == .low ? "LOW" : minimum.uppercased()
+            body["generationConfig"] = ["thinkingConfig": ["thinkingLevel": level]]
+        }
         guard style.supportsReasoning else { return body }
         if let effort = reasoning, kind.reasoningOptions.contains(effort) {
             applyReasoning(effort, to: &body, kind: kind, style: style, model: model)
@@ -638,8 +653,7 @@ enum AIRequestTuning {
                 body["thinking"] = ["type": off ? "disabled" : "enabled"]
                 if !off { body["reasoning_effort"] = level }
             case .gemini:
-                // Gemini 2.x Flash can turn thinking off; later models only go down to minimal.
-                body["reasoning_effort"] = off ? (model.hasPrefix("gemini-2") ? "none" : "minimal") : level
+                body["reasoning_effort"] = off ? geminiMinimum(model) : level
             case .kimi:
                 // K3 always thinks and takes low, high or max.
                 body["reasoning_effort"] = threeStepEffort(effort)
@@ -768,12 +782,8 @@ enum AIRequestTuning {
         // slow for a translation. Only model families whose fields are documented.
         guard style == .chatCompletions else { return }
         switch kind {
-        case .gemini where quick && id.hasPrefix("gemini-2.5-flash"):
-            // 2.5 Flash and Flash-Lite can turn thinking off.
-            body["reasoning_effort"] = "none"
-        case .gemini where quick && id.contains("flash") && (id.hasPrefix("gemini-3") || id.hasPrefix("gemini-4")):
-            // Thinking cannot be turned off on later models; minimal is their lowest level.
-            body["reasoning_effort"] = "minimal"
+        case .gemini where quick:
+            body["reasoning_effort"] = geminiMinimum(model)
         case .doubao where id.hasPrefix("doubao-seed-2-1"), .zhipu where id.hasPrefix("glm-5.2"):
             body["thinking"] = ["type": quick ? "disabled" : "enabled"]
             if !quick { body["reasoning_effort"] = "low" }

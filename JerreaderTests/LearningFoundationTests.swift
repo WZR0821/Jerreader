@@ -28,6 +28,7 @@ private final class FoundationScriptedClient: BackendTranslationHTTPClient, Chat
     struct Reply {
         var status = 200
         var body: String
+        var cancelled = false
     }
     private let lock = NSLock()
     private var replies: [Reply]
@@ -40,6 +41,7 @@ private final class FoundationScriptedClient: BackendTranslationHTTPClient, Chat
             sent.append(request)
             return replies.count > 1 ? replies.removeFirst() : replies[0]
         }
+        if reply.cancelled { throw CancellationError() }
         let http = HTTPURLResponse(url: request.url!, statusCode: reply.status, httpVersion: "HTTP/1.1", headerFields: nil)!
         return (Data(reply.body.utf8), http)
     }
@@ -50,7 +52,7 @@ final class LearningFoundationStoreTests: XCTestCase {
     private var held: [ModelContainer] = []
 
     private func makeContext() throws -> ModelContext {
-        let schema = Schema(versionedSchema: JerreaderSchemaV6.self)
+        let schema = Schema(versionedSchema: JerreaderSchemaV7.self)
         let container = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
         held.append(container)
         return container.mainContext
@@ -84,10 +86,12 @@ final class LearningFoundationStoreTests: XCTestCase {
             .filter { !$0.hasDirectoryPath }
         let bytes = try snapshot.map { try Data(contentsOf: $0) }
         try fm.copyItem(at: original, to: copy)
-        let v6 = Schema(versionedSchema: JerreaderSchemaV6.self)
-        let upgraded = try ModelContainer(for: v6, migrationPlan: JerreaderMigrationPlan.self,
-            configurations: [ModelConfiguration(schema: v6, url: copy.appendingPathComponent("test.store"))])
+        let v7 = Schema(versionedSchema: JerreaderSchemaV7.self)
+        let upgraded = try ModelContainer(for: v7, migrationPlan: JerreaderMigrationPlan.self,
+            configurations: [ModelConfiguration(schema: v7, url: copy.appendingPathComponent("test.store"))])
         let context = upgraded.mainContext
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<AIUsageEventSupplement>()), 0)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<AIUsageDaySupplement>()), 0)
         try LearningUpgrade.run(in: context)
         try LearningUpgrade.run(in: context)
         XCTAssertEqual(try LearningUpgrade.link("cache:x:s", in: context)?.value, "s")
@@ -102,7 +106,7 @@ final class LearningFoundationStoreTests: XCTestCase {
         XCTAssertEqual(try snapshot.map { try Data(contentsOf: $0) }, bytes)
     }
 
-    func testV4StoreOpensAsV6WithTheNewTablesEmpty() throws {
+    func testV4StoreOpensAsV7WithTheNewTablesEmpty() throws {
         let workspace = FileManager.default.temporaryDirectory
             .appendingPathComponent("LearningFoundationMigration-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
@@ -118,7 +122,7 @@ final class LearningFoundationStoreTests: XCTestCase {
             container.mainContext.insert(AIUsageDayRecord(day: "2026-12-09", providerID: "deepSeek", model: "m", feature: "translate"))
             try container.mainContext.save()
         }
-        let schema = Schema(versionedSchema: JerreaderSchemaV6.self)
+        let schema = Schema(versionedSchema: JerreaderSchemaV7.self)
         let upgraded = try ModelContainer(
             for: schema, migrationPlan: JerreaderMigrationPlan.self,
             configurations: [ModelConfiguration(schema: schema, url: url)]
@@ -364,6 +368,26 @@ final class LearningFoundationStoreTests: XCTestCase {
         XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer test-key")
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(request.httpBody)) as? [String: Any])
         XCTAssertEqual(body["stream"] as? Bool, false)
+    }
+
+    func testStructuredCallCountsCancellationAndEmptyContentIndependently() async throws {
+        let spy = FoundationUsageSpy()
+        let empty = #"{"choices":[],"usage":{"total_tokens":87}}"#
+        let (service, client) = caller(.chatCompletions, replies: [
+            .init(body: empty), .init(body: "", cancelled: true)
+        ], spy: spy)
+        for _ in 0..<2 {
+            let answer = await service.run(
+                feature: .organize, system: "s", user: "u", validator: JerreaderTermsValidator(sentences: ["猫。"])
+            )
+            XCTAssertNotEqual(answer.outcome, .parsed)
+        }
+        XCTAssertEqual(client.requests.count, 2)
+        XCTAssertEqual(spy.records.map(\.cancelled), [false, true])
+        XCTAssertEqual(spy.records.map(\.transportSucceeded), [true, false])
+        XCTAssertEqual(spy.records.map(\.succeeded), [false, false])
+        XCTAssertEqual(spy.records.first?.accounting.unknown, 87)
+        XCTAssertEqual(spy.records.first?.estimated, false)
     }
 
     func testLearningStopsAtFirstPlanRefusal() async throws {

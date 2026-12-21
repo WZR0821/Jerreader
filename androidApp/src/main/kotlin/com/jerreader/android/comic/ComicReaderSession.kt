@@ -2278,7 +2278,7 @@ class ComicReaderSession(
                         sourceBookTitle = title.ifEmpty { null },
                         favorite = true,
                         counted = false,
-                        encounter = comicEncounter(current, sentence, cardTranslation(current), current.soundLookup != null, word, collect = true)
+                        encounter = comicEncounter(current, sentence, cardTranslation(current), soundEffect = true, surface = word, collect = true)
                     )
                 }
                 if (card?.id == current.id) vocabularyCardId = current.id

@@ -18,6 +18,30 @@ import validation_report as reports
 
 
 class DevicePlans(unittest.TestCase):
+    def test_private_fixture_identity_covers_direct_runner_and_album(self):
+        for field in ("LAYOUT_PDF_PATH", "BOX_FIXTURES", "RUBY_EPUB_PATH", "RUBY_EPUB_RESOURCE",
+                      "RUBY_FIXTURE_PATH", "RUBY_FIXTURE_BASE64", "LAYOUT_EPUB_PATH",
+                      "LAYOUT_SEARCH", "RUBY_EPUB_CHAPTER"):
+            for prefix in ("", "TEST_RUNNER_", "SIMCTL_CHILD_"):
+                self.assertTrue(guard.private_inputs({prefix + "JERREADER_" + field: "set"}, []))
+        self.assertTrue(guard.private_inputs({}, ["JerreaderUITests/JerreaderPhotoScanUITests/testTwoPhotosFromTheSystemLibraryReachTheReviewPage"]))
+        pair = {"JERREADER_DEVICE_FIXTURE": "scan-generated-pair", "TEST_RUNNER_JERREADER_PHOTO_IMPORT_DIR": "/scratch"}
+        self.assertTrue(guard.private_inputs(pair, devices.SMOKE["ios"]["scan"]))
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            pair["TEST_RUNNER_JERREADER_PHOTO_IMPORT_DIR"] = tmp
+            devices.staged_pair(folder)
+            self.assertFalse(guard.private_inputs(pair, devices.SMOKE["ios"]["scan"]))
+            self.assertTrue(guard.private_inputs(pair, []))
+            self.assertTrue(guard.private_inputs(pair, ["JerreaderUITests/JerreaderPhotoScanUITests/testAll31PhotosAreEditedPublishedAndReopenedInOrder"]))
+            (folder / "01.png").write_bytes(b"unverified")
+            self.assertTrue(guard.private_inputs(pair, devices.SMOKE["ios"]["scan"]))
+        self.assertTrue(guard.private_inputs(dict(pair, TEST_RUNNER_JERREADER_LAYOUT_PDF_PATH="set"), []))
+        for selector in ("library.LocalBalloonTest", "reader.ReaderLocalPublicationTest",
+                         "reader.ReaderExternalPdfTest", devices.PHOTO + "reviewPortraitAndLandscapePair"):
+            self.assertEqual(devices.kind(selector), "photos")
+        self.assertEqual(devices.kind(devices.PHOTO + "systemAlbumPickOfTwoPhotos"), "standard")
+
     def test_full_photo_books_are_scheduled_as_real_material_without_fake_history(self):
         for key in devices.FULL_BOOK_ESTIMATES:
             lane = "ios" if key.startswith("Jerreader") else "android"

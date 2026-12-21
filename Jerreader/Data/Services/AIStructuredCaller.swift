@@ -78,7 +78,7 @@ struct AIStructuredCaller: Sendable {
             reasoning: configuration.reasoning, quick: true
         ))
         return await JerreaderStructuredCall.run(
-            format: format, model: configuration.model, system: system, user: user, validator: validator,
+            format: format, model: configuration.wireModel, system: system, user: user, validator: validator,
             maxOutputTokens: maxOutputTokens, temperature: temperature, extraFields: extra,
             allowFormatRetry: ![AIUsageFeature.quiz, .quizExplain, .organize, .grading].contains(feature)
         ) { request in
@@ -99,6 +99,7 @@ struct AIStructuredCaller: Sendable {
         }
         let urlRequest = try makeRequest(request)
         let sent = request.system + request.user
+        try Task.checkCancellation()
         do {
             let (data, response) = try await client.data(for: urlRequest)
             guard (200 ..< 300).contains(response.statusCode) else {
@@ -114,15 +115,18 @@ struct AIStructuredCaller: Sendable {
             )
             return JerreaderHTTPResult(status: response.statusCode, body: data)
         } catch {
-            if Task.isCancelled || error is CancellationError { throw CancellationError() }
+            let cancelled = Task.isCancelled || error is CancellationError
             // Sent, and nothing came back: one failed request, estimated from what went out.
-            record(refused: false, usage: nil, inputText: sent, outputText: "", succeeded: false, feature: feature)
+            record(refused: false, usage: nil, inputText: sent, outputText: "", succeeded: false,
+                   feature: feature, cancelled: cancelled, transportSucceeded: false)
+            if cancelled { throw CancellationError() }
             throw error
         }
     }
 
     private func record(
-        refused: Bool, usage: AIUsage?, inputText: String, outputText: String, succeeded: Bool, feature: AIUsageFeature
+        refused: Bool, usage: AIUsage?, inputText: String, outputText: String, succeeded: Bool, feature: AIUsageFeature,
+        cancelled: Bool = false, transportSucceeded: Bool = true
     ) {
         if refused {
             usageRecorder.record(AIUsageRecord.refused(
@@ -131,7 +135,8 @@ struct AIStructuredCaller: Sendable {
         } else {
             usageRecorder.record(AIUsageRecord.make(
                 feature: feature, providerID: configuration.usageProviderID, model: configuration.model,
-                reported: usage, inputText: inputText, outputText: outputText, succeeded: succeeded
+                reported: usage, inputText: inputText, outputText: outputText, succeeded: succeeded,
+                cancelled: cancelled, transportSucceeded: transportSucceeded
             ))
         }
     }
@@ -147,7 +152,7 @@ struct AIStructuredCaller: Sendable {
     func makeRequest(_ request: JerreaderStructuredRequest) throws -> URLRequest {
         var url = configuration.endpoint
         if request.format == .geminiNative {
-            url = url.appendingPathComponent("models").appendingPathComponent("\(configuration.model):generateContent")
+            url = url.appendingPathComponent("models").appendingPathComponent("\(configuration.wireModel):generateContent")
         }
         var urlRequest = URLRequest(url: url)
         urlRequest.httpMethod = "POST"
@@ -203,6 +208,7 @@ struct AIStructuredCaller: Sendable {
         var refusal: [String] = []
         var decoder = ChatGPTPlanStreamDecoder()
         let sent = request.system + request.user
+        try Task.checkCancellation()
         do {
             try await client.lines(for: urlRequest, response: { status = $0.statusCode }) { line in
                 guard (200 ..< 300).contains(status) else {
@@ -213,12 +219,14 @@ struct AIStructuredCaller: Sendable {
                 return decoder.outcome == nil
             }
         } catch {
-            if Task.isCancelled || error is CancellationError { throw CancellationError() }
+            let cancelled = Task.isCancelled || error is CancellationError
             if status != 0, !(200 ..< 300).contains(status) {
                 record(refused: true, usage: nil, inputText: sent, outputText: "", succeeded: false, feature: feature)
             } else {
-                record(refused: false, usage: decoder.usage, inputText: sent, outputText: decoder.text, succeeded: false, feature: feature)
+                record(refused: false, usage: decoder.usage, inputText: sent, outputText: decoder.text,
+                       succeeded: false, feature: feature, cancelled: cancelled, transportSucceeded: false)
             }
+            if cancelled { throw CancellationError() }
             throw error
         }
         guard (200 ..< 300).contains(status) else {
@@ -331,12 +339,14 @@ struct AIStructuredProxyCaller: Sendable {
         }
         let urlRequest = try makeRequest(request, feature: feature)
         let sent = request.system + request.user
-        func count(_ text: String, _ succeeded: Bool) {
+        func count(_ text: String, _ succeeded: Bool, response: Bool = true, cancelled: Bool = false) {
             usageRecorder.record(AIUsageRecord.make(
                 feature: feature, providerID: AIUsageRecord.proxyID, model: configuration.model ?? "",
-                reported: nil, inputText: sent, outputText: text, succeeded: succeeded
+                reported: nil, inputText: sent, outputText: text, succeeded: succeeded,
+                cancelled: cancelled, transportSucceeded: response
             ))
         }
+        try Task.checkCancellation()
         do {
             let (data, response) = try await client.data(for: urlRequest)
             guard (200 ..< 300).contains(response.statusCode) else {
@@ -356,8 +366,9 @@ struct AIStructuredProxyCaller: Sendable {
             ])
             return JerreaderHTTPResult(status: response.statusCode, body: Data(wrapped.serialized().utf8))
         } catch {
-            if Task.isCancelled || error is CancellationError { throw CancellationError() }
-            count("", false)
+            let cancelled = Task.isCancelled || error is CancellationError
+            count("", false, response: false, cancelled: cancelled)
+            if cancelled { throw CancellationError() }
             throw error
         }
     }

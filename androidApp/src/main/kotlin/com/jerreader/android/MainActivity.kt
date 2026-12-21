@@ -258,7 +258,7 @@ class MainActivity : ComponentActivity() {
     private fun requestLearningWord(intent: Intent?) {
         val key = intent?.getStringExtra(EXTRA_OPEN_LEARNING_WORD)?.takeIf { it.isNotBlank() } ?: return
         // Taken once: a rebuilt activity reads the same intent again.
-        intent?.removeExtra(EXTRA_OPEN_LEARNING_WORD)
+        intent.removeExtra(EXTRA_OPEN_LEARNING_WORD)
         learningWordKey = key
         learningWordRequests++
     }

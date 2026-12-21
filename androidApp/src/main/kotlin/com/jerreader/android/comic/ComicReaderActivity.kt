@@ -460,7 +460,7 @@ private fun ComicReaderScreen(
         }
 
         // Immersive edge reveal zones (aligned with ReaderActivity & iOS)
-        if (!isStandardLayout && !chromeShown && load is ComicLoadState.Ready) {
+        if (!chromeShown) {
             Box(
                 Modifier
                     .align(Alignment.TopCenter)

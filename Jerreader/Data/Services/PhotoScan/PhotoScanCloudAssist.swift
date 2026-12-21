@@ -81,18 +81,21 @@ struct PhotoScanCloudAssist: Sendable {
         Self.disableThinking(&request, configuration: configuration)
         let data: Data
         let response: HTTPURLResponse
+        guard !Task.isCancelled else { return nil }
         do {
             (data, response) = try await client.data(for: request)
         } catch {
             usageHook(Self.photoAssistUsageFeatureID, false)
             usageRecord?(PhotoScanCloudUsage(refused: false, body: nil, inputText: prompt.system + prompt.question,
-                                             outputText: "", succeeded: false))
+                                             outputText: "", succeeded: false,
+                                             cancelled: Task.isCancelled || error is CancellationError ||
+                                                 (error as? URLError)?.code == .cancelled))
             return nil
         }
         // 记法照 ComicVisionAIService：非 2xx 是拒绝；2xx 读回应里的用量，读出合格四角才算成功。
         let refused = !(200 ..< 300).contains(response.statusCode)
         let text = refused ? nil : ComicVisionAIService.answerText(from: data, style: configuration.style)
-        let corners = text.flatMap(Self.parseCorners).flatMap { Self.validated($0, width: width, height: height) }
+        let corners = text.flatMap { Self.parseCorners($0, width: width, height: height) }.flatMap { Self.validated($0, width: width, height: height) }
         usageHook(Self.photoAssistUsageFeatureID, corners != nil)
         usageRecord?(PhotoScanCloudUsage(refused: refused, body: refused ? nil : data,
                                          inputText: prompt.system + prompt.question,
@@ -107,7 +110,7 @@ struct PhotoScanCloudAssist: Sendable {
         你是文档扫描助手。图里是一张用手机拍的书页照片，已经摆正（文字方向正确）。\
         照片里可能有桌布、手指、旁边的书页。请找出主体书页（占画面最大、内容最完整的那一页；完整的左右跨页算一整张）。\
         沿着主体书页的纸边（纸和桌布、纸和旁边书页的交界，不是画格的黑框）给出四个角的像素坐标。\
-        只输出一个 JSON，不要别的文字：{"corners":{"tl":[x,y],"tr":[x,y],"br":[x,y],"bl":[x,y]}}
+        只输出一个 JSON，不要别的文字：{"unit":"px","corners":{"tl":[x,y],"tr":[x,y],"br":[x,y],"bl":[x,y]}}
         """
         let question = """
         这张图宽 \(width)、高 \(height) 像素，坐标原点在左上角，x 向右、y 向下。\
@@ -119,6 +122,14 @@ struct PhotoScanCloudAssist: Sendable {
     /// DeepSeek（和豆包）默认会先长时间思考，看图定位用不着；评测里不关就把输出额度全花在思考上。
     /// 别的服务商不认这个字段，不加。
     private static func disableThinking(_ request: inout URLRequest, configuration: DirectAITranslationConfiguration) {
+        if configuration.provider == .gemini, let data = request.httpBody,
+           var body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+            let fields = AIRequestTuning.extraFields(kind: .gemini, style: configuration.style,
+                                                      model: configuration.model, reasoning: nil, quick: true)
+            body.merge(fields) { _, value in value }
+            request.httpBody = try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
+            return
+        }
         guard configuration.style == .chatCompletions,
               configuration.provider == .deepSeek || configuration.provider == .doubao,
               let body = request.httpBody,
@@ -131,16 +142,35 @@ struct PhotoScanCloudAssist: Sendable {
     // MARK: Answer
 
     /// The four corners (tl, tr, br, bl) of the JSON object the prompt asks for, fenced or not.
-    static func parseCorners(_ answer: String) -> [CGPoint]? {
+    static func parseCorners(_ answer: String, width: Int? = nil, height: Int? = nil) -> [CGPoint]? {
         guard let start = answer.firstIndex(of: "{"), let end = answer.lastIndex(of: "}"), start < end,
               let data = String(answer[start ... end]).data(using: .utf8),
               let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let corners = object["corners"] as? [String: Any]
         else { return nil }
-        // Only upright pixels are specified by the current request.
-        if let rotation = object["rotation"], (rotation as? NSNumber)?.doubleValue != 0 { return nil }
-        for name in ["unit", "units", "coordinateUnit"] where object[name] != nil {
-            guard let unit = object[name] as? String, ["px", "pixel", "pixels"].contains(unit.lowercased()) else { return nil }
+        // The prompt specifies upright pixels. Never infer units from magnitudes.
+        for (field, expected) in [("rotation", 0 as Int?), ("width", width), ("height", height)] where object[field] != nil {
+            guard let value = object[field] as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID(),
+                  let expected, value.doubleValue == Double(expected) else { return nil }
+        }
+        var range: Double?
+        for key in ["unit", "units", "coordinateUnit", "coordinate_space", "coordinateSpace"] where object[key] != nil {
+            guard let label = object[key] as? String else { return nil }
+            let next: Double
+            switch label.lowercased() {
+            case "px", "pixel", "pixels": next = 0
+            case "0-1", "0–1", "normalized_0_1", "normalized_1", "[0,1]": next = 1
+            case "0-1000", "0–1000", "normalized_0_1000", "normalized_1000", "[0,1000]": next = 1000
+            default: return nil
+            }
+            if let range, range != next { return nil }
+            range = next
+        }
+        var sx = 1.0, sy = 1.0
+        if let range, range > 0 {
+            guard let width, let height, width > 0, height > 0 else { return nil }
+            sx = Double(width) / range
+            sy = Double(height) / range
         }
         var points: [CGPoint] = []
         for key in ["tl", "tr", "br", "bl"] {
@@ -149,7 +179,7 @@ struct PhotoScanCloudAssist: Sendable {
                   CFGetTypeID(x) != CFBooleanGetTypeID(), CFGetTypeID(y) != CFBooleanGetTypeID(),
                   x.doubleValue.isFinite, y.doubleValue.isFinite
             else { return nil }
-            points.append(CGPoint(x: x.doubleValue, y: y.doubleValue))
+            points.append(CGPoint(x: x.doubleValue * sx, y: y.doubleValue * sy))
         }
         return points
     }
@@ -225,4 +255,5 @@ struct PhotoScanCloudUsage: Sendable {
     let inputText: String
     let outputText: String
     let succeeded: Bool
+    var cancelled = false
 }

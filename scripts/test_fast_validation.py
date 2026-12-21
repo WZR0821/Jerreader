@@ -73,6 +73,20 @@ class Isolated(unittest.TestCase):
         (self.root / "local.properties").unlink()
         self.assertEqual(inputs.device_tools(self.root, {"ANDROID_SDK_ROOT": str(sdk)}), sdk)
 
+    def test_sdk_resolution_preserves_explicit_priority_and_escaped_spaces(self):
+        home = self.base / "home sdk"
+        alternate = self.base / "alternate"
+        env = {"ANDROID_HOME": str(home), "ANDROID_SDK_ROOT": str(alternate)}
+        self.assertEqual(inputs.android_sdk(self.root, env), home)
+        self.write("local.properties", "sdk.dir=../local\\ sdk\n")
+        self.assertEqual(inputs.android_sdk(self.root, env), self.base / "local sdk")
+        # The device preflight must not silently choose a different SDK from Gradle.
+        with self.assertRaises(ValueError):
+            inputs.device_tools(self.root, env)
+        self.write("local.properties", "sdk.dir=\n")
+        self.assertEqual(inputs.android_sdk(self.root, env), home)
+        self.assertEqual(inputs.android_sdk(self.root, {}), (Path.home() / "Library/Android/sdk").resolve())
+
     def test_legacy_and_per_checkout_roots(self):
         a = self.command("build", JERREADER_BUILD_ROOT="legacy")
         a.prepare_ios_project()

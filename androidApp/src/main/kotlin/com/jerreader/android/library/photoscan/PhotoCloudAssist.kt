@@ -5,6 +5,7 @@ import android.graphics.Matrix
 import com.jerreader.android.comic.ComicVisionAIService
 import com.jerreader.android.translation.AIAPIStyle
 import com.jerreader.android.translation.AIProviderKind
+import com.jerreader.android.translation.AIRequestTuning
 import com.jerreader.android.translation.AndroidTranslationSettingsStore
 import com.jerreader.android.translation.DirectAIConfiguration
 import com.jerreader.android.translation.usageTarget
@@ -51,7 +52,7 @@ object PhotoCloudAssistProtocol {
         "你是文档扫描助手。图里是一张用手机拍的书页照片，已经摆正（文字方向正确）。" +
             "照片里可能有桌布、手指、旁边的书页。请找出主体书页（占画面最大、内容最完整的那一页；完整的左右跨页算一整张）。" +
             "沿着主体书页的纸边（纸和桌布、纸和旁边书页的交界，不是画格的黑框）给出四个角的像素坐标。" +
-            """只输出一个 JSON，不要别的文字：{"corners":{"tl":[x,y],"tr":[x,y],"br":[x,y],"bl":[x,y]}}"""
+            """只输出一个 JSON，不要别的文字：{"unit":"px","corners":{"tl":[x,y],"tr":[x,y],"br":[x,y],"bl":[x,y]}}"""
 
     /** 问题：图的宽高和坐标约定（照 iOS）。 */
     fun prompt(width: Int, height: Int): String =
@@ -59,16 +60,33 @@ object PhotoCloudAssistProtocol {
             "corners 按图里看到的左上 tl、右上 tr、右下 br、左下 bl 给出；被画面裁掉的角，给出画面边上的估计位置。"
 
     /** 回答里的 JSON（可带 ``` 围栏或前后的话）；读不出四个有限数的角就是 null。 */
-    fun parse(text: String): PhotoCloudAssistAnswer? {
+    fun parse(text: String, width: Int? = null, height: Int? = null): PhotoCloudAssistAnswer? {
         val start = text.indexOf('{')
         val end = text.lastIndexOf('}')
         if (start < 0 || end <= start) return null
         val json = runCatching { JSONObject(text.substring(start, end + 1)) }.getOrNull() ?: return null
-        // The current request specifies upright image pixels. Never infer a
-        // different unit from the magnitudes, or silently rotate a reply.
-        if (json.has("rotation") && (json.opt("rotation") as? Number)?.toDouble() != 0.0) return null
-        for (key in listOf("unit", "units", "coordinateUnit")) {
-            if (json.has(key) && json.optString(key).lowercase() !in listOf("px", "pixel", "pixels")) return null
+        // The prompt specifies upright pixels. Never infer units from magnitudes.
+        for ((key, expected) in listOf("rotation" to 0, "width" to width, "height" to height)) {
+            if (json.has(key) && (expected == null || (json.opt(key) as? Number)?.toDouble() != expected.toDouble())) return null
+        }
+        var range: Int? = null
+        for (key in listOf("unit", "units", "coordinateUnit", "coordinate_space", "coordinateSpace")) {
+            if (!json.has(key)) continue
+            val next = when ((json.opt(key) as? String)?.lowercase()) {
+                "px", "pixel", "pixels" -> 0
+                "0-1", "0–1", "normalized_0_1", "normalized_1", "[0,1]" -> 1
+                "0-1000", "0–1000", "normalized_0_1000", "normalized_1000", "[0,1000]" -> 1000
+                else -> return null
+            }
+            if (range != null && range != next) return null
+            range = next
+        }
+        var sx = 1.0
+        var sy = 1.0
+        if (range != null && range > 0) {
+            if (width == null || height == null || width <= 0 || height <= 0) return null
+            sx = width.toDouble() / range
+            sy = height.toDouble() / range
         }
         val corners = json.optJSONObject("corners") ?: return null
         val points = listOf("tl", "tr", "br", "bl").map { name ->
@@ -77,7 +95,7 @@ object PhotoCloudAssistProtocol {
             val x = (pair.opt(0) as? Number)?.toDouble() ?: return null
             val y = (pair.opt(1) as? Number)?.toDouble() ?: return null
             if (!x.isFinite() || !y.isFinite()) return null
-            Pt(x, y)
+            Pt(x * sx, y * sy)
         }
         return PhotoCloudAssistAnswer(points)
     }
@@ -172,11 +190,7 @@ class PhotoCloudAssistService(
             val question = PhotoCloudAssistProtocol.prompt(image.width, image.height)
             val (url, headers, rawBody) = ComicVisionAIService.request(configuration, system, question, image.jpeg)
             val body = withoutThinking(configuration, rawBody)
-            val (status, answerBody) = counted(system + question) { transport.post(url, headers, body) }
-            if (status !in 200..299) return null
-            val text = ComicVisionAIService.answerText(answerBody, configuration.style) ?: return null
-            val answer = PhotoCloudAssistProtocol.parse(text) ?: return null
-            PhotoCloudAssistProtocol.accept(answer, image.width, image.height, image.toPhoto)
+            counted(system + question, image) { transport.post(url, headers, body) }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -186,25 +200,27 @@ class PhotoCloudAssistService(
 
     /**
      * 一次 send 记一次用量（功能“拍照辅助”，[AIFeature.PHOTO_ASSIST]），也是整个服务里唯一发请求的地方。
-     * 记法照 ComicVisionAIService：非 2xx 记成拒绝（没有 token、不估算）；2xx 读回应里的用量，读出正文才算成功。
-     * 图片不是文字：估算只算提示词和问题。
+     * 收到正文和识别出有效建议分开计数。只检查一次四角，使用者是否采纳由校对界面决定。
      */
-    private suspend fun counted(inputText: String, send: suspend () -> Pair<Int, String>): Pair<Int, String> =
-        declaringAIFeature(AIFeature.PHOTO_ASSIST) {
-            meter.track(usageTarget(configuration), inputText) { counted ->
-                val (status, body) = send()
-                if (status !in 200..299) {
-                    counted.refused()
-                } else {
-                    counted.usage = AIUsageAccumulator.ofBody(configuration.style.usageWire, body)
-                    ComicVisionAIService.answerText(body, configuration.style)?.let { text ->
-                        counted.received = { text }
-                        counted.succeeded = true
-                    }
-                }
-                status to body
+    private suspend fun counted(
+        inputText: String, image: PhotoCloudAssistImage, send: suspend () -> Pair<Int, String>
+    ): Quad? = declaringAIFeature(AIFeature.PHOTO_ASSIST) {
+        meter.track(usageTarget(configuration), inputText) { counted ->
+            val (status, body) = send()
+            if (status !in 200..299) {
+                counted.refused()
+                return@track null
             }
+            counted.transportSucceeded = true
+            counted.usage = AIUsageAccumulator.ofBody(configuration.style.usageWire, body)
+            val text = ComicVisionAIService.answerText(body, configuration.style) ?: return@track null
+            counted.received = { text }
+            val answer = PhotoCloudAssistProtocol.parse(text, image.width, image.height) ?: return@track null
+            val valid = PhotoCloudAssistProtocol.accept(answer, image.width, image.height, image.toPhoto)
+            counted.succeeded = valid != null
+            valid
         }
+    }
 
     companion object {
         /** 能把图片发出去的配置：不是账号登录型、地址是 https、模型和密钥齐全。 */
@@ -219,6 +235,12 @@ class PhotoCloudAssistService(
 
         /** DeepSeek 和豆包要关思考（默认思考会把输出额度都花掉、正文为空，同 iOS）；别的服务商不认这个字段，原样。 */
         fun withoutThinking(configuration: DirectAIConfiguration, body: String): String {
+            if (configuration.kind == AIProviderKind.GEMINI) {
+                val extra = AIRequestTuning.extraFields(configuration.kind, configuration.style, configuration.model, null, quick = true)
+                val json = JSONObject(body)
+                extra.keys().forEach { json.put(it, extra.get(it)) }
+                return json.toString()
+            }
             val thinks = configuration.kind == AIProviderKind.DEEPSEEK || configuration.kind == AIProviderKind.DOUBAO
             if (!thinks || configuration.style != AIAPIStyle.CHAT_COMPLETIONS) return body
             return runCatching {

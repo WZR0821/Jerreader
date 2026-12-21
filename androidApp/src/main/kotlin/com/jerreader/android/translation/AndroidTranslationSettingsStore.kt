@@ -41,7 +41,10 @@ data class DirectAIConfiguration(
     val reasoning: AIReasoningEffort?,
     /** The provider entry's id, which usage is counted under (2.9.0); empty in tests that name none. */
     val providerId: String = ""
-)
+) {
+    val wireModel: String
+        get() = if (kind == AIProviderKind.GEMINI || style == AIAPIStyle.GEMINI_NATIVE) model.removePrefix("models/") else model
+}
 
 data class TranslationServiceConfiguration(
     val preferences: TranslationPreferences,

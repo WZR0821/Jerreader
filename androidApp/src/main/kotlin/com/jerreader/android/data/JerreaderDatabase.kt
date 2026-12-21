@@ -19,6 +19,8 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         TranslationCacheEntity::class,
         AIUsageDailyEntity::class,
         AIUsageEventEntity::class,
+        AIUsageEventExtra::class,
+        AIUsageDayExtra::class,
         ReadSentenceEntity::class,
         LearningItemEntity::class,
         LearningItemSourceEntity::class,
@@ -30,7 +32,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         LearningReceipt::class, LearningLink::class,
         LearningTaskEntity::class
     ],
-    version = 13,
+    version = 14,
     exportSchema = true
 )
 abstract class JerreaderDatabase : RoomDatabase() {
@@ -58,8 +60,25 @@ abstract class JerreaderDatabase : RoomDatabase() {
             MIGRATION_8_9,
             MIGRATION_9_10,
             MIGRATION_10_11,
-            MIGRATION_11_12, MIGRATION_12_13
+            MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14
         ).build()
+
+        internal val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val counters = "adjustment INTEGER NOT NULL, tools INTEGER NOT NULL, unknownTokens INTEGER NOT NULL, " +
+                    "conflicts INTEGER NOT NULL, cancelled INTEGER NOT NULL, responses INTEGER NOT NULL, " +
+                    "answers INTEGER NOT NULL, measured INTEGER NOT NULL"
+                db.execSQL(
+                    "CREATE TABLE ai_usage_event_extra (eventId INTEGER NOT NULL PRIMARY KEY, " +
+                        "providerTotalTokens INTEGER, " + counters + ")"
+                )
+                db.execSQL(
+                    "CREATE TABLE ai_usage_day_extra (day TEXT NOT NULL, providerId TEXT NOT NULL, " +
+                        "model TEXT NOT NULL, feature TEXT NOT NULL, " + counters +
+                        ", PRIMARY KEY(day, providerId, model, feature))"
+                )
+            }
+        }
 
         internal val MIGRATION_12_13 = object : Migration(12, 13) {
             override fun migrate(db: SupportSQLiteDatabase) {

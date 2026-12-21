@@ -591,7 +591,7 @@ class PageTranslationProtocolParityTest {
         mock.failure = MockPageTranslationService.Failure.USAGE_LIMIT
         val limit = runCatching { mock.translatePage(input, null) }.exceptionOrNull()
         assertTrue(limit is TranslationFailure.ProviderRejected, "usage limit: $limit")
-        assertTrue(mock.stopsContinuousTranslation(limit!!))
+        assertTrue(mock.stopsContinuousTranslation(limit))
 
         mock.failure = MockPageTranslationService.Failure.UNAVAILABLE
         val unavailable = runCatching { mock.translatePage(input, null) }.exceptionOrNull()

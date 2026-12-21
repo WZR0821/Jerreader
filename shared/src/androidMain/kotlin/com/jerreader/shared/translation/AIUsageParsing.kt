@@ -26,6 +26,8 @@ class AIUsageAccumulator(private val wire: AIUsageWire) {
     private var cached: Int? = null
     private var output: Int? = null
     private var reasoning: Int? = null
+    private var total: Int? = null
+    private var tools: Int? = null
 
     // Anthropic reports the input in three parts, Gemini the output in two.
     private var anthropicInput: Int? = null
@@ -37,7 +39,7 @@ class AIUsageAccumulator(private val wire: AIUsageWire) {
     /** What was reported so far; null when nothing was. */
     val usage: AIUsage?
         get() {
-            val result = AIUsage(input, output, cached, reasoning)
+            val result = AIUsage(input, output, cached, reasoning, total, tools)
             return result.takeUnless(AIUsage::isEmpty)
         }
 
@@ -63,6 +65,7 @@ class AIUsageAccumulator(private val wire: AIUsageWire) {
 
     private fun chat(value: Any?) {
         val fields = value as? JSONObject ?: return
+        number(fields, "total_tokens")?.let { total = it }
         number(fields, "prompt_tokens")?.let { input = it }
         number(fields, "completion_tokens")?.let { output = it }
         val cacheRead = number(fields.opt("prompt_tokens_details") as? JSONObject, "cached_tokens")
@@ -73,6 +76,7 @@ class AIUsageAccumulator(private val wire: AIUsageWire) {
 
     private fun responses(value: Any?) {
         val fields = value as? JSONObject ?: return
+        number(fields, "total_tokens")?.let { total = it }
         number(fields, "input_tokens")?.let { input = it }
         number(fields, "output_tokens")?.let { output = it }
         number(fields.opt("input_tokens_details") as? JSONObject, "cached_tokens")?.let { cached = it }
@@ -86,24 +90,28 @@ class AIUsageAccumulator(private val wire: AIUsageWire) {
         number(fields, "cache_read_input_tokens")?.let { anthropicCacheRead = it }
         number(fields, "output_tokens")?.let { output = it }
         val parts = listOfNotNull(anthropicInput, anthropicCacheWrite, anthropicCacheRead)
-        if (parts.isNotEmpty()) input = parts.sum()
+        if (parts.isNotEmpty()) input = parts.sumOf { it.toLong() }.takeIf { it <= Int.MAX_VALUE }?.toInt()
         anthropicCacheRead?.let { cached = it }
     }
 
     private fun gemini(value: Any?) {
         val fields = value as? JSONObject ?: return
+        number(fields, "totalTokenCount")?.let { total = it }
+        number(fields, "toolUsePromptTokenCount")?.let { tools = it }
         number(fields, "promptTokenCount")?.let { input = it }
         number(fields, "cachedContentTokenCount")?.let { cached = it }
         number(fields, "candidatesTokenCount")?.let { geminiCandidates = it }
         number(fields, "thoughtsTokenCount")?.let { geminiThoughts = it }
         if (geminiCandidates != null || geminiThoughts != null) {
-            output = (geminiCandidates ?: 0) + (geminiThoughts ?: 0)
+            output = ((geminiCandidates ?: 0).toLong() + (geminiThoughts ?: 0))
+                .takeIf { it <= Int.MAX_VALUE }?.toInt()
         }
         geminiThoughts?.let { reasoning = it }
     }
 
     private fun number(fields: JSONObject?, name: String): Int? =
-        (fields?.opt(name) as? Number)?.toLong()?.coerceIn(0L, Int.MAX_VALUE.toLong())?.toInt()
+        (fields?.opt(name) as? Number)?.toDouble()
+            ?.takeIf { it >= 0 && it <= Int.MAX_VALUE && it % 1.0 == 0.0 }?.toInt()
 
     companion object {
         /** The usage of one whole (not streamed) answer; null when it names none. */

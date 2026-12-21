@@ -6,9 +6,9 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Rect
-import android.media.ExifInterface
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.exifinterface.media.ExifInterface
 import com.jerreader.android.comic.ComicArchive
 import com.jerreader.android.comic.ComicBookStateStore
 import com.jerreader.android.comic.ComicReadingDirection

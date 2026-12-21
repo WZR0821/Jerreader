@@ -95,7 +95,9 @@ struct AIUsageTests {
             inputTokens: fields["inputTokens"] as? Int,
             cachedInputTokens: fields["cachedInputTokens"] as? Int,
             outputTokens: fields["outputTokens"] as? Int,
-            reasoningTokens: fields["reasoningTokens"] as? Int
+            reasoningTokens: fields["reasoningTokens"] as? Int,
+            providerTotalTokens: fields["providerTotalTokens"] as? Int,
+            toolInputTokens: fields["toolInputTokens"] as? Int
         )
     }
 
@@ -264,6 +266,21 @@ struct AIUsageTests {
     }
 
     static func checkRecords() {
+        let totalOnly = AIUsageRecord.make(
+            feature: .quiz, providerID: "p", model: "m", reported: AIUsage(providerTotalTokens: 87),
+            inputText: "未报告分项", outputText: "", succeeded: false, cancelled: true
+        )
+        expect(!totalOnly.estimated && totalOnly.inputTokens == 0 && totalOnly.outputTokens == 0, "total without sides")
+        expect(totalOnly.accounting.unknown == 87 && totalOnly.accounting.cancelled == 1, "cancelled with known total")
+        var accounting = totalOnly.accounting
+        let conflict = AIUsageRecord.make(
+            feature: .quiz, providerID: "p", model: "m",
+            reported: AIUsage(inputTokens: 9, outputTokens: 8, providerTotalTokens: 15, toolInputTokens: 4),
+            inputText: "", outputText: "ok", succeeded: true
+        )
+        accounting.add(conflict.accounting)
+        expect(accounting.unknown == 87 && accounting.conflicts == 1 && accounting.tools == 4 &&
+               accounting.adjustment + 17 == 102, "negative gap never consumes another request's unknown tokens")
         let date = Date(timeIntervalSince1970: 1_800_000_000)
         // Reported: taken as it is, not marked estimated.
         let reported = AIUsageRecord.make(

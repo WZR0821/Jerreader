@@ -43,9 +43,61 @@ class PageQuadGuess(
     val detectMs: Double,
     val alternative: Quad? = null,
     val chosenWorkLong: Int? = null,
-    // Only retain the scalar, not the working image or detector masks.
     val aspectEstimate: Double? = null,
+    // Requested only for the first automatic pass, consumed once.
+    val prepared: PreparedPageDetection? = null,
 )
+
+/** Reuse the chosen scale's geometry on the same immutable batch photo.
+ * Masks contain one bit per pixel. No working image or full-size mask survives
+ * the analysis phase. The normal detector remains the fallback after a resize.
+ */
+class PreparedPageDetection internal constructor(
+    private val width: Int, private val height: Int,
+    private val workWidth: Int, private val workHeight: Int, detection: PageDetection
+) {
+    private class Bits(mask: ByteArray) {
+        private val size = mask.size
+        private val bytes = ByteArray((size + 7) / 8)
+        init {
+            for (i in mask.indices) if (mask[i].toInt() != 0) {
+                val p = i shr 3
+                bytes[p] = (bytes[p].toInt() or (1 shl (i and 7))).toByte()
+            }
+        }
+        fun expand() = ByteArray(size) { ((bytes[it shr 3].toInt() ushr (it and 7)) and 1).toByte() }
+    }
+
+    private val geometry = PageDetection(
+        detection.quad, detection.top, detection.right, detection.bottom, detection.left,
+        detection.score, detection.coarse, detection.sideScores, detection.extensionPenalty
+    ).also {
+        it.method = detection.method
+        it.gutterSide = detection.gutterSide
+        it.analysisSize = detection.analysisSize
+    }
+    private var main: Bits? = Bits(detection.mainMask)
+    private var skin: Bits? = Bits(detection.skinMask)
+
+    internal fun take(src: RGBImage, ww: Int, wh: Int): PageDetection? {
+        val paper = main ?: return null
+        val fingers = skin ?: return null
+        main = null
+        skin = null
+        if (src.width != width || src.height != height || ww != workWidth || wh != workHeight) return null
+        // Do not attach expanded masks to the cached object held by the UI.
+        return PageDetection(
+            geometry.quad, geometry.top, geometry.right, geometry.bottom, geometry.left,
+            geometry.score, geometry.coarse, geometry.sideScores, geometry.extensionPenalty
+        ).also {
+            it.method = geometry.method
+            it.gutterSide = geometry.gutterSide
+            it.analysisSize = geometry.analysisSize
+            it.mainMask = paper.expand()
+            it.skinMask = fingers.expand()
+        }
+    }
+}
 
 class QuadGuessParams {
     var minConfidence = 0.15
@@ -56,7 +108,7 @@ class QuadGuessParams {
 private fun msSince(m: TimeSource.Monotonic.ValueTimeMark): Double = m.elapsedNow().inWholeNanoseconds / 1.0e6
 
 /** 只找框、不出图。找不到页面时返回整张照片的框并建议调框。 */
-fun findPageQuad(src: RGBImage, options: ScanOptions = ScanOptions(), params: QuadGuessParams = QuadGuessParams(), aspectOptions: ScanOptions? = null): PageQuadGuess {
+fun findPageQuad(src: RGBImage, options: ScanOptions = ScanOptions(), params: QuadGuessParams = QuadGuessParams(), aspectOptions: ScanOptions? = null, prepareNext: Boolean = false): PageQuadGuess {
     var t0 = TimeSource.Monotonic.markNow()
     val (ww, wh) = fitLongSide(src.width, src.height, options.workLong)
     val work = src.map { areaResize(it, ww, wh) }
@@ -114,12 +166,13 @@ fun findPageQuad(src: RGBImage, options: ScanOptions = ScanOptions(), params: Qu
         if (sides[k].border || onFrame) { reasons.add("页面没拍全"); break }
     }
     return PageQuadGuess(d.quad.scaled(s), conf, reasons.isNotEmpty(), reasons, resizeMs, msSince(t0),
-        aspectEstimate = aspectOptions?.let { detectedPageAspect(src, d, s, it) })
+        aspectEstimate = aspectOptions?.let { detectedPageAspect(src, d, s, it) },
+        prepared = if (prepareNext) PreparedPageDetection(src.width, src.height, ww, wh, d) else null)
 }
 
 /** Compare scales sequentially, retaining only geometry. The caller enforces the heap budget. */
-fun reviewQuad(src: RGBImage, options: ScanOptions, alternateLong: Int): PageQuadGuess {
-    val primary = findPageQuad(src, options, aspectOptions = options)
+fun reviewQuad(src: RGBImage, options: ScanOptions, alternateLong: Int, prepareNext: Boolean = false): PageQuadGuess {
+    val primary = findPageQuad(src, options, aspectOptions = options, prepareNext = prepareNext)
     val w = src.width.toDouble()
     val h = src.height.toDouble()
     fun area(q: Quad) = kotlin.math.abs(q.signedArea) / (w * h)
@@ -135,7 +188,7 @@ fun reviewQuad(src: RGBImage, options: ScanOptions, alternateLong: Int): PageQua
         it.detector = options.detector
         it.workLong = secondLong
     }
-    val other = findPageQuad(src, alternate, aspectOptions = options)
+    val other = findPageQuad(src, alternate, aspectOptions = options, prepareNext = prepareNext)
     if (!other.quad.isConvex || other.quad.minInteriorAngle < 28 ||
         area(other.quad) < max(0.32, area(primary.quad) * 0.58) ||
         (other.confidence <= 0 && (!severe || excess(other.quad) > 0.01)) ||
@@ -150,5 +203,5 @@ fun reviewQuad(src: RGBImage, options: ScanOptions, alternateLong: Int): PageQua
     val best = if (switchScale) other else primary
     return PageQuadGuess(best.quad, best.confidence, true, best.reasons + "有两个可能的边框，请确认",
         primary.resizeMs + other.resizeMs, primary.detectMs + other.detectMs,
-        if (switchScale) primary.quad else other.quad, if (switchScale) secondLong else options.workLong, best.aspectEstimate)
+        if (switchScale) primary.quad else other.quad, if (switchScale) secondLong else options.workLong, best.aspectEstimate, best.prepared)
 }

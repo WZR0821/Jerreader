@@ -94,6 +94,7 @@ internal class RubberBandOverscrollEffect : OverscrollEffect {
         pull = Offset.Zero
     }
 
+    @Deprecated("Legacy Compose overscroll hook. New implementations should use OverscrollEffect.node.")
     override val effectModifier: Modifier = Modifier
         .onSizeChanged { viewport = it }
         .graphicsLayer {

@@ -511,10 +511,17 @@ enum JerreaderSchemaV6: VersionedSchema {
     ]
 }
 
+enum JerreaderSchemaV7: VersionedSchema {
+    static let versionIdentifier = Schema.Version(7, 0, 0)
+    static let models: [any PersistentModel.Type] = JerreaderSchemaV6.models + [
+        AIUsageEventSupplement.self, AIUsageDaySupplement.self
+    ]
+}
+
 enum JerreaderMigrationPlan: SchemaMigrationPlan {
     static let schemas: [any VersionedSchema.Type] = [
         JerreaderSchemaV1.self, JerreaderSchemaV2.self, JerreaderSchemaV3.self, JerreaderSchemaV4.self,
-        JerreaderSchemaV5.self, JerreaderSchemaV6.self,
+        JerreaderSchemaV5.self, JerreaderSchemaV6.self, JerreaderSchemaV7.self,
     ]
     static let stages: [MigrationStage] = [
         .lightweight(fromVersion: JerreaderSchemaV1.self, toVersion: JerreaderSchemaV2.self),
@@ -522,5 +529,6 @@ enum JerreaderMigrationPlan: SchemaMigrationPlan {
         .lightweight(fromVersion: JerreaderSchemaV3.self, toVersion: JerreaderSchemaV4.self),
         .lightweight(fromVersion: JerreaderSchemaV4.self, toVersion: JerreaderSchemaV5.self),
         .lightweight(fromVersion: JerreaderSchemaV5.self, toVersion: JerreaderSchemaV6.self),
+        .lightweight(fromVersion: JerreaderSchemaV6.self, toVersion: JerreaderSchemaV7.self),
     ]
 }

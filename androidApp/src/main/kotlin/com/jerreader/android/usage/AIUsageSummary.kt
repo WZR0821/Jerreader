@@ -1,6 +1,8 @@
 package com.jerreader.android.usage
 
 import com.jerreader.android.data.AIUsageDailyEntity
+import com.jerreader.android.data.AIUsageCounters
+import com.jerreader.android.data.AIUsageEventExtra
 import com.jerreader.android.data.AIUsageEventEntity
 import com.jerreader.shared.translation.AIFeature
 import com.jerreader.shared.translation.AIUsageNumberFormat
@@ -34,9 +36,10 @@ data class AIUsageTotals(
     val inputTokens: Long = 0,
     val cachedInputTokens: Long = 0,
     val outputTokens: Long = 0,
-    val reasoningTokens: Long = 0
+    val reasoningTokens: Long = 0,
+    val counts: AIUsageCounters = AIUsageCounters()
 ) {
-    val totalTokens: Long get() = inputTokens + outputTokens
+    val totalTokens: Long get() = inputTokens + outputTokens + counts.adjustment
 
     operator fun plus(other: AIUsageTotals) = AIUsageTotals(
         requests + other.requests,
@@ -45,7 +48,8 @@ data class AIUsageTotals(
         inputTokens + other.inputTokens,
         cachedInputTokens + other.cachedInputTokens,
         outputTokens + other.outputTokens,
-        reasoningTokens + other.reasoningTokens
+        reasoningTokens + other.reasoningTokens,
+        counts + other.counts
     )
 
     /**
@@ -60,10 +64,22 @@ data class AIUsageTotals(
             parts += "输出 ${AIUsageNumberFormat.tokens(outputTokens)}"
             if (cachedInputTokens > 0) parts += "缓存命中 ${AIUsageNumberFormat.tokens(cachedInputTokens)}"
             if (reasoningTokens > 0) parts += "思考 ${AIUsageNumberFormat.tokens(reasoningTokens)}"
+            if (counts.measured > 0) parts += "调用成功 ${requests - failures}"
             if (failures > 0) parts += "失败 $failures"
+            parts += counts.descriptions()
             if (estimatedRequests > 0) parts += "含估算"
             return parts.joinToString(" · ")
         }
+}
+
+private fun AIUsageCounters.descriptions(): List<String> = buildList {
+    if (measured == 0L) return@buildList
+    add("传输成功 $responses/$measured")
+    add("有正文 $answers/$measured")
+    if (tools > 0) add("工具输入 $tools")
+    if (unknownTokens > 0) add("未归类 $unknownTokens")
+    if (conflicts > 0) add("总量冲突 $conflicts")
+    if (cancelled > 0) add("其中取消 $cancelled")
 }
 
 /** A group of the 用量 page: [title] is what its row is called, [detail] the second line, if any. */
@@ -82,43 +98,55 @@ object AIUsageSummary {
             part.map { if (it == ' ') "\u00A0" else it.toString() }.joinToString("\u2060")
         }
 
-    private fun AIUsageDailyEntity.totals() = AIUsageTotals(
-        requests, failures, estimatedRequests, inputTokens, cachedInputTokens, outputTokens, reasoningTokens
+    private fun AIUsageDailyEntity.totals(extra: AIUsageCounters?) = AIUsageTotals(
+        requests, failures, estimatedRequests, inputTokens, cachedInputTokens, outputTokens, reasoningTokens,
+        extra ?: AIUsageCounters()
     )
 
-    fun total(rows: List<AIUsageDailyEntity>): AIUsageTotals =
-        rows.fold(AIUsageTotals()) { sum, row -> sum + row.totals() }
+    fun total(
+        rows: List<AIUsageDailyEntity>,
+        extras: Map<AIUsageDailyEntity, AIUsageCounters?> = emptyMap()
+    ): AIUsageTotals =
+        rows.fold(AIUsageTotals()) { sum, row -> sum + row.totals(extras[row]) }
 
     /** The rows of one provider entry. */
     fun forProvider(rows: List<AIUsageDailyEntity>, providerId: String): List<AIUsageDailyEntity> =
         rows.filter { it.providerId == providerId }
 
     /** By provider and model, the busiest first. */
-    fun byModel(rows: List<AIUsageDailyEntity>): List<AIUsageGroup> =
+    fun byModel(
+        rows: List<AIUsageDailyEntity>,
+        extras: Map<AIUsageDailyEntity, AIUsageCounters?> = emptyMap()
+    ): List<AIUsageGroup> =
         rows.groupBy { it.providerId to it.model }.map { (key, group) ->
             AIUsageGroup(
                 key = key.first + "\u001F" + key.second,
                 title = key.second,
                 // The name last used for it; a provider removed since still reads.
                 detail = group.maxByOrNull { it.day }?.providerName,
-                totals = total(group)
+                totals = total(group, extras)
             )
         }.sortedWith(compareByDescending<AIUsageGroup> { it.totals.totalTokens }.thenBy { it.key })
 
     /** By feature, in the fixture's order, only those with requests. */
-    fun byFeature(rows: List<AIUsageDailyEntity>): List<AIUsageGroup> {
+    fun byFeature(
+        rows: List<AIUsageDailyEntity>,
+        extras: Map<AIUsageDailyEntity, AIUsageCounters?> = emptyMap()
+    ): List<AIUsageGroup> {
         val grouped = rows.groupBy { AIFeature.fromId(it.feature) }
         return AIFeature.entries.mapNotNull { feature ->
-            grouped[feature]?.let { AIUsageGroup(feature.id, feature.title, null, total(it)) }
+            grouped[feature]?.let { AIUsageGroup(feature.id, feature.title, null, total(it, extras)) }
         }
     }
 
     /** One line of 最近明细: “输入 120 · 输出 30”, with 估 and 失败 when they apply. */
-    fun eventTokens(event: AIUsageEventEntity): String {
+    fun eventTokens(event: AIUsageEventEntity, extra: AIUsageEventExtra? = null): String {
         val parts = mutableListOf("输入 ${AIUsageNumberFormat.tokens(event.inputTokens)}")
         parts += "输出 ${AIUsageNumberFormat.tokens(event.outputTokens)}"
         event.cachedInputTokens?.takeIf { it > 0 }?.let { parts += "缓存命中 ${AIUsageNumberFormat.tokens(it)}" }
         event.reasoningTokens?.takeIf { it > 0 }?.let { parts += "思考 ${AIUsageNumberFormat.tokens(it)}" }
+        extra?.providerTotalTokens?.let { parts += "服务商总量 $it" }
+        extra?.counts?.let { parts += it.descriptions() }
         return parts.joinToString(" · ")
     }
 }

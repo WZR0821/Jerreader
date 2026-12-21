@@ -5,9 +5,9 @@ import android.graphics.BitmapFactory
 import android.graphics.ColorSpace
 import android.graphics.ImageDecoder
 import android.graphics.Matrix
-import android.media.ExifInterface
 import android.os.Build
 import androidx.annotation.RequiresApi
+import androidx.exifinterface.media.ExifInterface
 import com.jerreader.shared.scan.PhotoScanRules
 import com.jerreader.shared.scan.RGBImage
 import java.io.BufferedOutputStream
@@ -135,7 +135,11 @@ internal object PhotoImageIO {
         try {
             bitmap.setPixels(image.toArgbInts(), 0, image.width, 0, 0, image.width, image.height)
             file.parentFile?.mkdirs()
-            BufferedOutputStream(FileOutputStream(file)).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            BufferedOutputStream(FileOutputStream(file)).use {
+                if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) {
+                    throw java.io.IOException("Could not write the corrected page")
+                }
+            }
         } finally {
             bitmap.recycle()
         }

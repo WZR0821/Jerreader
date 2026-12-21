@@ -12,10 +12,13 @@ data class AIUsage(
     val inputTokens: Int? = null,
     val outputTokens: Int? = null,
     val cachedInputTokens: Int? = null,
-    val reasoningTokens: Int? = null
+    val reasoningTokens: Int? = null,
+    val providerTotalTokens: Int? = null,
+    val toolInputTokens: Int? = null
 ) {
     val isEmpty: Boolean
-        get() = inputTokens == null && outputTokens == null && cachedInputTokens == null && reasoningTokens == null
+        get() = inputTokens == null && outputTokens == null && cachedInputTokens == null && reasoningTokens == null &&
+            providerTotalTokens == null && toolInputTokens == null
 }
 
 /**

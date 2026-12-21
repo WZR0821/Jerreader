@@ -404,14 +404,12 @@ public func scanPhoto(_ src: RGBImage, options: ScanOptions = ScanOptions(), ori
     var deepMap: GridMap?
     if let model = model, options.deepFlatten, let d = det {
         let rect = uvCropRect(quad: d.quad.scaled(s), imageWidth: src.width, imageHeight: src.height, margin: options.cropMargin)
-        var block = rotate90(src.map { crop($0, x0: rect.x0, y0: rect.y0, w: rect.w, h: rect.h) }, quarters: orient.quarters)
-        if options.maskCropBackground && !d.mainMask.isEmpty {
-            let (aw, ah) = d.analysisSize
-            block = uvMaskBlock(block, rect: rect, quarters: orient.quarters, mask: d.mainMask, maskW: aw, maskH: ah,
-                                srcW: src.width, srcH: src.height, dilate: max(1, Int(0.015 * Double(max(aw, ah)))))
-        }
+        let (aw, ah) = d.analysisSize
+        let input = uvCroppedInput(src, rect: rect, quarters: orient.quarters,
+                                   mask: options.maskCropBackground ? d.mainMask : [], maskW: aw, maskH: ah,
+                                   dilate: max(1, Int(0.015 * Double(max(aw, ah)))))
         lap("crop")
-        if let g = await model(uvModelInput(block)), g.count == 2 * UVDoc.gridW * UVDoc.gridH {
+        if let g = await model(input), g.count == 2 * UVDoc.gridW * UVDoc.gridH {
             let gm = GridMap(grid: g, rect: rect, quarters: orient.quarters)
             if uvGridSane(gm) {
                 deepMap = options.preservePrintedEdges && options.userQuad == nil && !options.growCutOff
@@ -437,7 +435,7 @@ public func scanPhoto(_ src: RGBImage, options: ScanOptions = ScanOptions(), ori
             // 只在本地找边认为贴着画面边框的边上长（第 5 轮试过不加这条：08、30 的主块带着邻页，长进了背景 12%）
             var allowed = [false, false, false, false]
             let sides = [d.top, d.right, d.bottom, d.left]
-            let Wd = Double(work.width), Hd = Double(work.height), tol = 0.02 * max(Wd, Hd)
+            let Wd = Double(ww), Hd = Double(wh), tol = 0.02 * max(Wd, Hd)
             let qc = d.quad.corners
             for k in 0..<4 {
                 let a = qc[k], b = qc[(k + 1) % 4]
@@ -511,7 +509,7 @@ public func scanPhoto(_ src: RGBImage, options: ScanOptions = ScanOptions(), ori
             if !d.skinMask.isEmpty {
                 // 第 7 轮：手指是从画面外伸进来的——只留和照片边框连通的肤色块（15 号泛黄页上画里的肤色误检成手指）
                 // 改：肤色块有一部分在检出的页面四边形以外（拿书的手指都伸到页外）；只连边框太严，28 号真手指会丢
-                let qs = d.quad.corners.map { Pt($0.x * Double(aw) / Double(work.width), $0.y * Double(ah) / Double(work.height)) }
+                let qs = d.quad.corners.map { Pt($0.x * Double(aw) / Double(ww), $0.y * Double(ah) / Double(wh)) }
                 let sm = options.skinBorderOnly ? componentsOutside(d.skinMask, w: aw, h: ah, polygon: qs) : d.skinMask
                 skin = projectMask(map: upright, outW: tw, outH: th, mask: sm, maskW: aw, maskH: ah, srcW: src.width, srcH: src.height)
                 // 手指不作为裁边依据（不为去手指裁内容），只填白边上的
@@ -549,7 +547,7 @@ public func scanPhoto(_ src: RGBImage, options: ScanOptions = ScanOptions(), ori
             // 第 9 轮：被画面裁掉的边上不许“外框当垃圾条”（18 右边 2.5% 深的真外框被填掉，缺墨 +2.05%）
             var cutPage = [false, false, false, false]
             if let d = det {
-                let Wd = Double(work.width), Hd = Double(work.height), tol = 0.01 * max(Wd, Hd)
+                let Wd = Double(ww), Hd = Double(wh), tol = 0.01 * max(Wd, Hd)
                 let qc = d.quad.corners
                 let sd = [d.top, d.right, d.bottom, d.left]
                 for k in 0..<4 {
@@ -610,7 +608,7 @@ public func scanPhoto(_ src: RGBImage, options: ScanOptions = ScanOptions(), ori
     }
     // 第 7 轮：页面贴着画面边框（被裁掉）就提示重拍
     if let d = det {
-        let Wd = Double(work.width), Hd = Double(work.height), tol = 0.01 * max(Wd, Hd)
+        let Wd = Double(ww), Hd = Double(wh), tol = 0.01 * max(Wd, Hd)
         let qc = d.quad.corners
         let sides = [d.top, d.right, d.bottom, d.left]
         for k in 0..<4 {

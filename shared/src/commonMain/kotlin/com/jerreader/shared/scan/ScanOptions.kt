@@ -41,6 +41,7 @@ class ScanOptions {
     var skinBorderOnly = true
     /** 手动调框：用户四角，原图连续坐标、照片方位（左上、右上、右下、左下）。 */
     var userQuad: Quad? = null
+    var preparedDetection: PreparedPageDetection? = null
     var keepDebug = false
     var npMaxInk = 0.03
     var gutterClipTol = 0.004

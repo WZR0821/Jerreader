@@ -84,19 +84,35 @@ struct PhotoScanEngine: Sendable {
             opts.splitSpreads = false
         }
         let recognizer = self.recognizer
-        let model = self.model
-        let flatten: FlattenModel? = (opts.deepFlatten && model != nil) ? { input in await model!.run(input) } : nil
+        let flatten: FlattenModel?
+        if opts.deepFlatten, let model {
+            flatten = { input in await model.run(input) }
+        } else {
+            flatten = nil
+        }
         let result = await scanPhoto(src, options: opts, orientationFallback: fallback, model: flatten) { plane in
             await recognizer.read(plane)
         }
         guard !result.pages.isEmpty else { return nil }
         var outputs: [PageOutput] = []
         for (k, page) in result.pages.enumerated() {
-            guard let cg = PhotoScanImageIO.cgImage(page: page.image, gray: page.isGray) else { return nil }
             let png = dir.appendingPathComponent("\(stem)-\(k + 1).png")
             let thumb = dir.appendingPathComponent("\(stem)-\(k + 1)-t.jpg")
-            guard PhotoScanImageIO.writePNG(cg, to: png) else { return nil }
-            if let t = PhotoScanImageIO.thumbnail(cg, maxLong: thumbnailLongSide) { PhotoScanImageIO.writeJPEG(t, to: thumb, quality: 0.8) }
+            let written = autoreleasepool {
+                guard !Task.isCancelled,
+                      let cg = PhotoScanImageIO.cgImage(page: page.image, gray: page.isGray),
+                      PhotoScanImageIO.writePNG(cg, to: png) else { return false }
+                if let t = PhotoScanImageIO.thumbnail(cg, maxLong: thumbnailLongSide) {
+                    PhotoScanImageIO.writeJPEG(t, to: thumb, quality: 0.8)
+                }
+                return true
+            }
+            guard written else {
+                for url in outputs.flatMap({ [$0.outputURL, $0.thumbnailURL] }) + [png, thumb] {
+                    try? FileManager.default.removeItem(at: url)
+                }
+                return nil
+            }
             let quad = k < result.pageMaps.count ? PhotoScanBatch.quad(fromPageMap: result.pageMaps[k]) : photo.autoGuess.quad
             outputs.append(PageOutput(outputURL: png, thumbnailURL: thumb, width: page.image.width, height: page.image.height,
                                       isGray: page.isGray, mappedQuad: quad))

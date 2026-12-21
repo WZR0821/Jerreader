@@ -12,7 +12,7 @@ struct JerreaderApp: App {
             if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil &&
                 !ProcessInfo.processInfo.arguments.contains("--jerreader-learning-ui-fixture") {
                 // The unit test host must never migrate a previously installed library or drain its queue.
-                let schema = Schema(versionedSchema: JerreaderSchemaV6.self)
+                let schema = Schema(versionedSchema: JerreaderSchemaV7.self)
                 modelContainer = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
                 storeErrorDescription = nil
                 return
@@ -20,7 +20,7 @@ struct JerreaderApp: App {
             if ProcessInfo.processInfo.arguments.contains("--jerreader-learning-ui-fixture") {
                 // 2.10.0 (R3): every fixture launch starts without the demo flag, so 看演示 is offered again.
                 UserDefaults.standard.removeObject(forKey: DemoLearningData.flagKey)
-                let schema = Schema(versionedSchema: JerreaderSchemaV6.self)
+                let schema = Schema(versionedSchema: JerreaderSchemaV7.self)
                 let container = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
                 if !ProcessInfo.processInfo.arguments.contains("--jerreader-learning-ui-empty") {
                     try LearningUIFixture.seed(container.mainContext)
@@ -51,7 +51,7 @@ struct JerreaderApp: App {
             }
 #endif
             let container = try ModelContainer(
-                for: Schema(versionedSchema: JerreaderSchemaV6.self),
+                for: Schema(versionedSchema: JerreaderSchemaV7.self),
                 migrationPlan: JerreaderMigrationPlan.self
             )
             try LearningUpgrade.run(in: container.mainContext)

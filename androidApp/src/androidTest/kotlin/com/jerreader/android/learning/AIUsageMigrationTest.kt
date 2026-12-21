@@ -33,9 +33,9 @@ class AIUsageMigrationTest {
     @Before fun setUp() { context.deleteDatabase(name) }
     @After fun tearDown() { context.deleteDatabase(name) }
 
-    private fun createVersion10() {
+    private fun createOldDatabase(version: Int = 10) {
         val schema = InstrumentationRegistry.getInstrumentation().context.assets
-            .open("com.jerreader.android.data.JerreaderDatabase/10.json").bufferedReader().use { JSONObject(it.readText()) }
+            .open("com.jerreader.android.data.JerreaderDatabase/$version.json").bufferedReader().use { JSONObject(it.readText()) }
             .getJSONObject("database")
         val db = context.openOrCreateDatabase(name, Context.MODE_PRIVATE, null)
         try {
@@ -56,16 +56,58 @@ class AIUsageMigrationTest {
                     "lookupCount, createdAtEpochMillis, lastLookedUpAtEpochMillis, isFavorite, isInHistory) " +
                     "VALUES ('ja|食べる', '食べる', 'ja', '吃', 'mock', 3, 10, 20, 1, 1)"
             )
-            db.version = 10
+            if (version == 13) {
+                db.execSQL(
+                    "INSERT INTO ai_usage_daily (day,providerId,providerName,model,feature,requests,failures," +
+                        "estimatedRequests,inputTokens,cachedInputTokens,outputTokens,reasoningTokens) " +
+                        "VALUES ('2026-12-08','p','Provider','m','translate',1,0,0,100,5,20,2)"
+                )
+            }
+            db.version = version
         } finally {
             db.close()
         }
     }
 
-    @Test fun version10RowsSurviveAndTheUsageTablesWork() = runBlocking {
-        createVersion10()
+    @Test fun version13KeepsLegacyTotalsAndAddsOnlyNewAccounting() = runBlocking {
+        createOldDatabase(13)
         val database = Room.databaseBuilder(context, JerreaderDatabase::class.java, name)
-            .addMigrations(JerreaderDatabase.MIGRATION_10_11, JerreaderDatabase.MIGRATION_11_12, JerreaderDatabase.MIGRATION_12_13).allowMainThreadQueries().build()
+            .addMigrations(JerreaderDatabase.MIGRATION_13_14).allowMainThreadQueries().build()
+        try {
+            val dao = database.aiUsageDao()
+            assertEquals(14, database.openHelper.readableDatabase.version)
+            assertTrue(dao.accountedDays("").single().counts == null)
+            val repository = AIUsageRepository(database, zone = { ZoneId.of("UTC") })
+            val time = java.time.Instant.parse("2026-12-08T12:00:00Z").toEpochMilli()
+            repository.write(
+                AIUsageRecord(time, AIUsageTarget("p", "Provider", "m"), AIFeature.TRANSLATE,
+                    AIUsage(10, 3, providerTotalTokens = 100), estimated = false, success = false, cancelled = true)
+            )
+            val updated = dao.accountedDays("").single()
+            assertEquals(110L, updated.row.inputTokens)
+            assertEquals(23L, updated.row.outputTokens)
+            assertEquals(87L, updated.counts?.unknownTokens)
+            assertEquals(220L, repository.tokensOn(java.time.LocalDate.parse("2026-12-08")))
+            assertEquals(1L, updated.counts?.cancelled)
+            assertEquals(1, repository.pruneOldEvents(time + 31L * 86400000))
+            assertEquals(1, dao.accountedDays("").size)
+            database.openHelper.readableDatabase.query("SELECT COUNT(*) FROM ai_usage_event_extra").use {
+                assertTrue(it.moveToFirst())
+                assertEquals(0, it.getInt(0))
+            }
+            repository.clear()
+            assertTrue(dao.accountedDays("").isEmpty())
+            assertTrue(dao.dayExtra("2026-12-08", "p", "m", "translate") == null)
+            assertEquals(3, database.learningDao().word("ja|食べる")!!.lookupCount)
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test fun version10RowsSurviveAndTheUsageTablesWork() = runBlocking {
+        createOldDatabase()
+        val database = Room.databaseBuilder(context, JerreaderDatabase::class.java, name)
+            .addMigrations(JerreaderDatabase.MIGRATION_10_11, JerreaderDatabase.MIGRATION_11_12, JerreaderDatabase.MIGRATION_12_13, JerreaderDatabase.MIGRATION_13_14).allowMainThreadQueries().build()
         try {
             assertEquals(3, database.learningDao().word("ja|食べる")!!.lookupCount)
             val utc = ZoneId.of("UTC")

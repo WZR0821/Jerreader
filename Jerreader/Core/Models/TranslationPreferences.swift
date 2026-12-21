@@ -301,6 +301,13 @@ struct DirectAITranslationConfiguration: Equatable, Sendable {
         self.entryID = entryID
     }
 
+    /// Google's resource name may already include the route prefix. Keep
+    /// the saved ID (also used for accounting and cache identity) untouched.
+    var wireModel: String {
+        guard provider == .gemini || style == .geminiNative, model.hasPrefix("models/") else { return model }
+        return String(model.dropFirst("models/".count))
+    }
+
     /// What the usage records of this configuration are counted under.
     var usageProviderID: String { entryID ?? provider.rawValue }
 }

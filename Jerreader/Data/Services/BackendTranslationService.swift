@@ -111,7 +111,8 @@ struct BackendTranslationService: TranslationService, ContextExplanationService,
 
     /// Counts one request the proxy was sent (2.9.0). The proxy reports no
     /// usage, so both sides are estimated from the text.
-    private func recordRequest(sent: [String?], received: String, succeeded: Bool) {
+    private func recordRequest(sent: [String?], received: String, succeeded: Bool,
+                               cancelled: Bool = false, transportSucceeded: Bool = true) {
         usageRecorder.record(AIUsageRecord.make(
             feature: AIUsageContext.feature,
             providerID: AIUsageRecord.proxyID,
@@ -119,7 +120,7 @@ struct BackendTranslationService: TranslationService, ContextExplanationService,
             reported: nil,
             inputText: sent.compactMap { $0 }.joined(),
             outputText: received,
-            succeeded: succeeded
+            succeeded: succeeded, cancelled: cancelled, transportSucceeded: transportSucceeded
         ))
     }
 
@@ -224,16 +225,17 @@ struct BackendTranslationService: TranslationService, ContextExplanationService,
         let sent = [body.prompt, body.text, body.context]
         let data: Data
         let response: HTTPURLResponse
+        try Task.checkCancellation()
         do {
             (data, response) = try await client.data(for: request)
         } catch is CancellationError {
-            recordRequest(sent: sent, received: "", succeeded: false)
+            recordRequest(sent: sent, received: "", succeeded: false, cancelled: true, transportSucceeded: false)
             throw CancellationError()
         } catch let error as ServiceError {
-            recordRequest(sent: sent, received: "", succeeded: false)
+            recordRequest(sent: sent, received: "", succeeded: false, transportSucceeded: false)
             throw error
         } catch {
-            recordRequest(sent: sent, received: "", succeeded: false)
+            recordRequest(sent: sent, received: "", succeeded: false, transportSucceeded: false)
             throw ServiceError.temporarilyUnavailable
         }
 
@@ -324,16 +326,17 @@ struct BackendTranslationService: TranslationService, ContextExplanationService,
 
         let data: Data
         let response: HTTPURLResponse
+        try Task.checkCancellation()
         do {
             (data, response) = try await client.data(for: request)
         } catch is CancellationError {
-            recordRequest(sent: sent, received: "", succeeded: false)
+            recordRequest(sent: sent, received: "", succeeded: false, cancelled: true, transportSucceeded: false)
             throw CancellationError()
         } catch let error as ServiceError {
-            recordRequest(sent: sent, received: "", succeeded: false)
+            recordRequest(sent: sent, received: "", succeeded: false, transportSucceeded: false)
             throw error
         } catch {
-            recordRequest(sent: sent, received: "", succeeded: false)
+            recordRequest(sent: sent, received: "", succeeded: false, transportSucceeded: false)
             throw ServiceError.temporarilyUnavailable
         }
 
@@ -408,16 +411,17 @@ struct BackendTranslationService: TranslationService, ContextExplanationService,
 
         let data: Data
         let response: HTTPURLResponse
+        try Task.checkCancellation()
         do {
             (data, response) = try await client.data(for: request)
         } catch is CancellationError {
-            recordRequest(sent: sent, received: "", succeeded: false)
+            recordRequest(sent: sent, received: "", succeeded: false, cancelled: true, transportSucceeded: false)
             throw CancellationError()
         } catch let error as ServiceError {
-            recordRequest(sent: sent, received: "", succeeded: false)
+            recordRequest(sent: sent, received: "", succeeded: false, transportSucceeded: false)
             throw error
         } catch {
-            recordRequest(sent: sent, received: "", succeeded: false)
+            recordRequest(sent: sent, received: "", succeeded: false, transportSucceeded: false)
             throw ServiceError.temporarilyUnavailable
         }
         // 401/403 a key, 400/404/405/415/422 the settings, 402/429 or a
@@ -517,7 +521,9 @@ struct DirectAITranslationService: StreamingTranslationService, StreamingContext
         systemInstruction: String,
         conversation: [AIChatMessage],
         received: String,
-        succeeded: Bool
+        succeeded: Bool,
+        cancelled: Bool = false,
+        transportSucceeded: Bool = true
     ) {
         let sent = systemInstruction + conversation.filter { $0.role != .system }.map(\.text).joined()
         usageRecorder.record(AIUsageRecord.make(
@@ -527,7 +533,7 @@ struct DirectAITranslationService: StreamingTranslationService, StreamingContext
             reported: reported,
             inputText: sent,
             outputText: received,
-            succeeded: succeeded
+            succeeded: succeeded, cancelled: cancelled, transportSucceeded: transportSucceeded
         ))
     }
 
@@ -787,12 +793,13 @@ struct DirectAITranslationService: StreamingTranslationService, StreamingContext
         var refusedStatus: Int?
         var refusedBody = ""
         // From here the request is sent, and whatever happens is counted (2.9.0).
-        func count(_ usage: AIUsage?, received: String, succeeded: Bool) {
+        func count(_ usage: AIUsage?, received: String, succeeded: Bool, cancelled: Bool = false, completed: Bool = true) {
             recordRequest(
                 reported: usage, systemInstruction: systemInstruction, conversation: conversation,
-                received: received, succeeded: succeeded
+                received: received, succeeded: succeeded, cancelled: cancelled, transportSucceeded: completed
             )
         }
+        try Task.checkCancellation()
         do {
             try await streamLines(for: request) { response in
                 if !(200 ..< 300).contains(response.statusCode) { refusedStatus = response.statusCode }
@@ -813,7 +820,8 @@ struct DirectAITranslationService: StreamingTranslationService, StreamingContext
             } else {
                 // 2xx, then cancelled, dropped or timed out: the usage that
                 // came and the text so far are counted, the rest estimated.
-                count(reader.decoder.usage, received: reader.decoder.answer, succeeded: false)
+                count(reader.decoder.usage, received: reader.decoder.answer, succeeded: false,
+                      cancelled: error is CancellationError || Task.isCancelled, completed: false)
             }
             throw error
         }
@@ -953,12 +961,13 @@ struct DirectAITranslationService: StreamingTranslationService, StreamingContext
         var refusal: [String] = []
         var refusalBytes = 0
         var decoder = ChatGPTPlanStreamDecoder()
-        func count(succeeded: Bool) {
+        func count(succeeded: Bool, cancelled: Bool = false, completed: Bool = true) {
             recordRequest(
                 reported: decoder.usage, systemInstruction: systemInstruction, conversation: conversation,
-                received: decoder.text, succeeded: succeeded
+                received: decoder.text, succeeded: succeeded, cancelled: cancelled, transportSucceeded: completed
             )
         }
+        try Task.checkCancellation()
         do {
             try await streamLines(for: request) { response in
                 status = response.statusCode
@@ -979,7 +988,7 @@ struct DirectAITranslationService: StreamingTranslationService, StreamingContext
             if status != 0, !(200 ..< 300).contains(status) {
                 recordRefused()
             } else {
-                count(succeeded: false)
+                count(succeeded: false, cancelled: error is CancellationError || Task.isCancelled, completed: false)
             }
             throw error
         }
@@ -1071,7 +1080,7 @@ struct DirectAITranslationService: StreamingTranslationService, StreamingContext
                 forHTTPHeaderField: "Authorization"
             )
             body = [
-                "model": configuration.model,
+                "model": configuration.wireModel,
                 "instructions": systemInstruction,
                 "stream": true,
             ]
@@ -1089,7 +1098,7 @@ struct DirectAITranslationService: StreamingTranslationService, StreamingContext
             )
             let system: [String: String] = ["role": "system", "content": systemInstruction]
             body = [
-                "model": configuration.model,
+                "model": configuration.wireModel,
                 "messages": [system] + messages,
                 "stream": true,
             ]
@@ -1116,7 +1125,7 @@ struct DirectAITranslationService: StreamingTranslationService, StreamingContext
             request.setValue(configuration.apiKey, forHTTPHeaderField: "x-api-key")
             request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
             body = [
-                "model": configuration.model,
+                "model": configuration.wireModel,
                 "max_tokens": AIRequestTuning.anthropicOutputTokens,
                 "system": systemInstruction,
                 "messages": messages,
@@ -1146,7 +1155,7 @@ struct DirectAITranslationService: StreamingTranslationService, StreamingContext
         }
         let url = configuration.endpoint
             .appendingPathComponent("models")
-            .appendingPathComponent("\(configuration.model):streamGenerateContent")
+            .appendingPathComponent("\(configuration.wireModel):streamGenerateContent")
         guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
         var items = (components.queryItems ?? []).filter { $0.name != "alt" }
         items.append(URLQueryItem(name: "alt", value: "sse"))

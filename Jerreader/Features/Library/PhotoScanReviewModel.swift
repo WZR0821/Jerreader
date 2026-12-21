@@ -43,6 +43,7 @@ final class PhotoScanReviewModel: ObservableObject {
     @Published private(set) var readingCount = 0
 
     private var thumbnails: [URL: UIImage] = [:]
+    private var visibleCards: Set<UUID> = []
     private var loadingThumbnails: Set<URL> = []
     private var observation: AnyCancellable?
     /// What the open 调整边框 page was made from (to turn its frame back).
@@ -112,7 +113,7 @@ final class PhotoScanReviewModel: ObservableObject {
                         },
                         inputText: usage.inputText,
                         outputText: usage.outputText,
-                        succeeded: usage.succeeded
+                        succeeded: usage.succeeded, cancelled: usage.cancelled, transportSucceeded: usage.body != nil
                     )
                 }
                 AIUsageRecorder.shared.record(record)
@@ -169,6 +170,11 @@ final class PhotoScanReviewModel: ObservableObject {
         finished = true
         session.discard()
         cards = []
+        thumbnails.removeAll()
+        visibleCards.removeAll()
+        loadingThumbnails.removeAll()
+        uprightForFrame = nil
+        observation?.cancel()
     }
 
     // MARK: 调整边框
@@ -225,6 +231,18 @@ final class PhotoScanReviewModel: ObservableObject {
 
     // MARK: Cards
 
+    // LazyVGrid owns visibility. Releasing both the lookup entry and Card's
+    // image prevents an entire 100-photo batch of decoded previews accumulating.
+    func setVisible(_ id: UUID, _ visible: Bool) {
+        guard !finished else { return }
+        if visible {
+            guard visibleCards.insert(id).inserted else { return }
+        } else {
+            guard visibleCards.remove(id) != nil else { return }
+        }
+        Task { @MainActor [weak self] in self?.refresh() }
+    }
+
     private func refresh() {
         guard !finished else { return }
         var made: [Card] = []
@@ -239,17 +257,18 @@ final class PhotoScanReviewModel: ObservableObject {
             let source = index < 2 && page.isProcessing && page.outputWidth == 0
                 ? session.photo(page.photoId)?.fileURL : nil
             let url = source ?? page.thumbnailFile
-            live.insert(url)
+            let visible = visibleCards.contains(page.id)
+            if visible { live.insert(url) }
             made.append(Card(
                 id: page.id,
                 number: index + 1,
-                thumbnail: thumbnails[url],
+                thumbnail: visible ? thumbnails[url] : nil,
                 hint: source != nil && thumbnails[url] != nil ? "原图预览 · 正在处理…" :
                     (page.isProcessing ? "正在处理…" : page.displayHint),
                 needsAttention: page.needsAttention && !page.isProcessing,
                 isProcessing: page.isProcessing
             ))
-            if !page.isProcessing || source != nil { loadThumbnail(url) }
+            if visible && (!page.isProcessing || source != nil) { loadThumbnail(url) }
         }
         cards = made
         for url in thumbnails.keys where !live.contains(url) { thumbnails[url] = nil }
@@ -262,7 +281,7 @@ final class PhotoScanReviewModel: ObservableObject {
             let image = await Task.detached(priority: .userInitiated) { Self.readThumbnail(url) }.value
             guard let self else { return }
             self.loadingThumbnails.remove(url)
-            if let image {
+            if let image, !self.finished {
                 self.thumbnails[url] = image
                 self.refresh()
             }
@@ -274,7 +293,10 @@ final class PhotoScanReviewModel: ObservableObject {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
+            // Only the review grid uses this cache. Frame editing and export
+            // still load the original and the full corrected page respectively.
             kCGImageSourceThumbnailMaxPixelSize: 640,
+            kCGImageSourceShouldCacheImmediately: true,
         ]
         guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
         return UIImage(cgImage: cg)

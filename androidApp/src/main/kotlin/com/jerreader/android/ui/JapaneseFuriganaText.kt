@@ -74,12 +74,14 @@ fun JapaneseFuriganaText(text: String, store: OfflineDictionaryPackageStore, mod
         view.setLineSpacing(0f, 1f)
         val applied = view.tag as? AppliedFurigana
         if (applied?.cjk != cjk) {
-            if (cjk) {
-                view.breakStrategy = LineBreaker.BREAK_STRATEGY_SIMPLE
-                if (Build.VERSION.SDK_INT >= 35) view.justificationMode = LineBreaker.JUSTIFICATION_MODE_INTER_CHARACTER
-            } else {
-                view.breakStrategy = LineBreaker.BREAK_STRATEGY_HIGH_QUALITY
-                if (Build.VERSION.SDK_INT >= 26) view.justificationMode = LineBreaker.JUSTIFICATION_MODE_NONE
+            val policy = furiganaLinePolicy(cjk, Build.VERSION.SDK_INT)
+            view.breakStrategy = policy.breakStrategy
+            if (Build.VERSION.SDK_INT >= 35) {
+                view.justificationMode = if (policy.interCharacter) {
+                    LineBreaker.JUSTIFICATION_MODE_INTER_CHARACTER
+                } else {
+                    LineBreaker.JUSTIFICATION_MODE_NONE
+                }
             }
         }
         if (applied?.annotated !== annotated) view.text = annotated
@@ -87,6 +89,17 @@ fun JapaneseFuriganaText(text: String, store: OfflineDictionaryPackageStore, mod
         view.contentDescription = text
     })
 }
+
+// TextView accepts Layout's API 23 break strategies on every supported
+// version. Its current IntDef names the equivalent API 29 LineBreaker constants.
+// A fresh TextView defaults to no justification. Only API 35+ can turn on
+// inter-character justification, and only those views need it reset on reuse.
+internal data class FuriganaLinePolicy(val breakStrategy: Int, val interCharacter: Boolean)
+
+internal fun furiganaLinePolicy(cjk: Boolean, sdk: Int): FuriganaLinePolicy = FuriganaLinePolicy(
+    breakStrategy = if (cjk) Layout.BREAK_STRATEGY_SIMPLE else Layout.BREAK_STRATEGY_HIGH_QUALITY,
+    interCharacter = cjk && sdk >= 35
+)
 
 private class AppliedFurigana(val annotated: CharSequence, val cjk: Boolean)
 

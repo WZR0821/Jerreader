@@ -2143,7 +2143,7 @@ final class ReaderServicesTests: XCTestCase {
         // alter the programmatic annotation Range used to simulate the
         // defensive fallback path.
         let decoded = try XCTUnwrap(
-            EPUBSelectionSnapshot(javaScriptValue: annotationRaw)
+            EPUBSelectionSnapshot(javaScriptValue: try XCTUnwrap(annotationRaw))
         )
         let bridge = EPUBSelectionBridge()
         bridge.attach(to: host.view)
@@ -2209,7 +2209,7 @@ final class ReaderServicesTests: XCTestCase {
             width: CGFloat(truncating: try XCTUnwrap(readingRectJSON["width"] as? NSNumber)),
             height: CGFloat(truncating: try XCTUnwrap(readingRectJSON["height"] as? NSNumber))
         )
-        let baseDecoded = try XCTUnwrap(EPUBSelectionSnapshot(javaScriptValue: baseRaw))
+        let baseDecoded = try XCTUnwrap(EPUBSelectionSnapshot(javaScriptValue: try XCTUnwrap(baseRaw)))
         let baseUnion = baseDecoded.localRects.dropFirst().reduce(
             baseDecoded.localRects[0]
         ) { $0.union($1) }
@@ -2293,7 +2293,7 @@ final class ReaderServicesTests: XCTestCase {
         XCTAssertEqual(multi["recoveredFromRuby"] as? Bool, false)
         // Each reading joins the tile of its own kanji, and the tiles of a
         // multi-ruby selection never overlap one another.
-        let multiDecoded = try XCTUnwrap(EPUBSelectionSnapshot(javaScriptValue: multiRaw))
+        let multiDecoded = try XCTUnwrap(EPUBSelectionSnapshot(javaScriptValue: try XCTUnwrap(multiRaw)))
         for readingID in ["reading2", "reading3"] {
             let kana = try await Self.clientRect(
                 of: "document.getElementById('\(readingID)')",
@@ -2394,7 +2394,7 @@ final class ReaderServicesTests: XCTestCase {
         // conversion is most likely to drop everything, so assert the drawn
         // result, not just the geometry that feeds it.
         let verticalDecoded = try XCTUnwrap(
-            EPUBSelectionSnapshot(javaScriptValue: verticalRaw)
+            EPUBSelectionSnapshot(javaScriptValue: try XCTUnwrap(verticalRaw))
         )
         let verticalFrame = bridge.display(
             snapshot: verticalDecoded,

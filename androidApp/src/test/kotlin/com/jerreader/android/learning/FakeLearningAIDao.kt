@@ -10,6 +10,7 @@ import com.jerreader.android.data.QuizAnswerEntity
 import com.jerreader.android.data.QuizQuestionEntity
 import com.jerreader.android.data.QuizSetEntity
 import com.jerreader.android.data.ReadSentenceEntity
+import com.jerreader.android.data.SentenceBookGroup
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 
@@ -134,7 +135,7 @@ internal class FakeLearningAIDao : LearningAIDao {
     }
 
     override suspend fun sentencesByKeys(keys: List<String>) = sentences.values.filter { it.sentenceKey in keys }
-    override suspend fun sentenceBookIds() = sentences.values.map { it.bookId }.distinct()
+    override suspend fun sentenceBookGroups() = sentences.values.map { SentenceBookGroup(it.bookId) }.distinct()
     override suspend fun sentenceCountOfBook(bookId: String?) = sentences.values.count { it.bookId == bookId }
 
     override suspend fun oldestUnreferencedSentenceKeys(bookId: String?, limit: Int) = sentences.values

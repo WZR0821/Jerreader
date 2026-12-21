@@ -48,16 +48,32 @@ final class PhotoScanFlattenModel: PhotoScanFlattenModeling, @unchecked Sendable
         return PhotoScanFlattenModel(modelURL: compiled)
     }
 
+    // In an async context the iOS SDK also offers an async overload with
+    // default options. Keep the older macOS fallback unambiguously synchronous.
+    private func synchronousPrediction(from provider: MLFeatureProvider) throws -> any MLFeatureProvider {
+        try model.prediction(from: provider)
+    }
+
     func run(_ input: [Float]) async -> [Float]? {
         let w = UVDoc.inputW, h = UVDoc.inputH
         guard input.count == 3 * w * h,
               let array = try? MLMultiArray(shape: [1, 3, NSNumber(value: h), NSNumber(value: w)], dataType: .float32) else { return nil }
-        input.withUnsafeBufferPointer { src in
-            array.dataPointer.copyMemory(from: src.baseAddress!, byteCount: src.count * MemoryLayout<Float>.size)
+        let copied = input.withUnsafeBufferPointer { src in
+            guard let base = src.baseAddress else { return false }
+            array.dataPointer.copyMemory(from: base, byteCount: src.count * MemoryLayout<Float>.size)
+            return true
         }
-        guard let provider = try? MLDictionaryFeatureProvider(dictionary: [inputName: MLFeatureValue(multiArray: array)]),
-              let out = try? await model.prediction(from: provider),
-              let grid = out.featureValue(for: outputName)?.multiArrayValue else { return nil }
+        guard copied, !Task.isCancelled,
+              let provider = try? MLDictionaryFeatureProvider(dictionary: [inputName: MLFeatureValue(multiArray: array)])
+        else { return nil }
+        // The host suite also targets macOS 13, where prediction is synchronous.
+        let out: (any MLFeatureProvider)?
+        if #available(macOS 14.0, iOS 17.0, *) {
+            out = try? await model.prediction(from: provider, options: MLPredictionOptions())
+        } else {
+            out = try? synchronousPrediction(from: provider)
+        }
+        guard !Task.isCancelled, let grid = out?.featureValue(for: outputName)?.multiArrayValue else { return nil }
         return Self.flatten(grid)
     }
 

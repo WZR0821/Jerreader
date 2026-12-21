@@ -380,7 +380,7 @@ class ChatGPTPlanProtocolTest {
         assertTrue(rejected(classify(400, "bad request")).contains("OpenAI 的说明：bad request"))
         val long = ChatGPTPlanErrorBody.parse("""{"error":{"message":"""" + "x".repeat(500) + """"}}""")
         assertEquals(301, long.message!!.length)
-        assertTrue(long.message!!.endsWith("…"))
+        assertTrue(long.message.endsWith("…"))
         // A code found anywhere in the body counts.
         assertEquals(
             "subscription_sharing_usage_unavailable",

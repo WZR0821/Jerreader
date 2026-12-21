@@ -49,7 +49,7 @@ class AIUsagePageTest {
                 addProvider(AIProviderEntry.preset(AIProviderKind.DEEPSEEK), "ds-key")
                 changeProviders { it.activating("deepSeek") }
             }
-            val answered = """{"choices":[{"message":{"role":"assistant","content":"你好"}}],"usage":{"prompt_tokens":1200,"completion_tokens":300}}"""
+            val answered = """{"choices":[{"message":{"role":"assistant","content":"你好"}}],"usage":{"prompt_tokens":1200,"completion_tokens":300,"total_tokens":1587}}"""
             val transport = Scripted(
                 TranslationHttpResponse(200, answered),
                 TranslationHttpResponse(401, """{"error":{"message":"Authentication Fails"}}""")
@@ -68,7 +68,7 @@ class AIUsagePageTest {
             }
 
             with(driver) {
-                // 设置 › AI 大模型: the top card shows today's and the month's tokens, 1200 in and 300 out.
+                // 设置 › AI 大模型: the top card shows today's and the month's tokens, 1200 in, 300 out, 87 unclassified.
                 // The refused request is a failure with no tokens and no estimate: providers do not
                 // bill a rejected request (shared/parity/ai_usage.json `recording`, 12-08).
                 val rows = repository.daily("")
@@ -77,7 +77,8 @@ class AIUsagePageTest {
                 assertEquals(0L, rows.sumOf { it.estimatedRequests })
                 assertEquals(1200L, rows.sumOf { it.inputTokens })
                 assertEquals(300L, rows.sumOf { it.outputTokens })
-                val total = com.jerreader.android.usage.AIUsageSummary.total(rows).totalTokens
+                val total = repository.tokensOn()
+                assertEquals(1587L, total)
                 val shown = com.jerreader.shared.translation.AIUsageNumberFormat.tokens(total)
                 waitForNode("the usage line of the top card") { it.mentions("今天 $shown tokens · 本月 $shown") }
                 capture("android-ai-usage-top-card")
@@ -87,6 +88,7 @@ class AIUsagePageTest {
                 waitForNode("the 用量 page") { it.says("用量") }
                 waitForNode("the total") { it.mentions("$shown tokens") }
                 waitForNode("2 次请求") { it.mentions("2 次请求") }
+                waitForNode("unclassified tokens") { it.mentions("未归类 87") }
                 waitForNode("the model") { it.says("deepseek-flash") }
                 waitForNode("the feature 翻译") { it.says("翻译") }
                 waitForNode("the failed request") { it.says("失败") }
@@ -99,6 +101,7 @@ class AIUsagePageTest {
                 waitForNode("an empty page") { it.mentions("这段时间还没有用量记录。") }
                 assertTrue(repository.daily("").isEmpty())
                 assertTrue(repository.events().isEmpty())
+                assertEquals(0L, repository.tokensOn())
             }
         }
     }

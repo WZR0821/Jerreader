@@ -32,7 +32,7 @@ class LearningAISettingsStore(
     fun allowsAutomatic(quiz: Boolean): Boolean = current().let { s ->
         com.jerreader.shared.learning.LearningSessionRules.allowsAutomatic(s.sentencesConsent, s.savesHistory,
             s.queuePaused, s.proactivity == LearningProactivity.Quiet, s.autoQuiz, quiz) && (!s.wifiOnly || runCatching {
-                network?.activeNetwork != null && network?.isActiveNetworkMetered == false
+                network?.activeNetwork != null && !network.isActiveNetworkMetered
             }.getOrDefault(false))
     }
     val settings: StateFlow<LearningAISettings> = mutable.asStateFlow()

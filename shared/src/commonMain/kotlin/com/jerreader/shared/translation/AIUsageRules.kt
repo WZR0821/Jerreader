@@ -39,14 +39,17 @@ object AIUsageRules {
     fun complete(reported: AIUsage?, inputText: String, outputText: String): AIUsageCompletion {
         val input = reported?.inputTokens
         val output = reported?.outputTokens
+        val estimate = reported?.providerTotalTokens == null
         return AIUsageCompletion(
             AIUsage(
-                inputTokens = input ?: AIUsageEstimator.tokens(inputText),
-                outputTokens = output ?: AIUsageEstimator.tokens(outputText),
+                inputTokens = input ?: if (estimate) AIUsageEstimator.tokens(inputText) else 0,
+                outputTokens = output ?: if (estimate) AIUsageEstimator.tokens(outputText) else 0,
                 cachedInputTokens = reported?.cachedInputTokens,
-                reasoningTokens = reported?.reasoningTokens
+                reasoningTokens = reported?.reasoningTokens,
+                providerTotalTokens = reported?.providerTotalTokens,
+                toolInputTokens = reported?.toolInputTokens
             ),
-            estimated = input == null || output == null
+            estimated = estimate && (input == null || output == null)
         )
     }
 }

@@ -1,6 +1,9 @@
 package com.jerreader.android.usage
 
 import androidx.room.withTransaction
+import com.jerreader.android.data.AIUsageCounters
+import com.jerreader.android.data.AIUsageDayExtra
+import com.jerreader.android.data.AIUsageEventExtra
 import com.jerreader.android.data.AIUsageDailyEntity
 import com.jerreader.android.data.AIUsageDao
 import com.jerreader.android.data.AIUsageEventEntity
@@ -45,7 +48,7 @@ class AIUsageRepository(
         val reasoning = usage.reasoningTokens?.toLong()
         val target = record.target
         database.withTransaction {
-            dao.insertEvent(
+            val eventId = dao.insertEvent(
                 AIUsageEventEntity(
                     timeMillis = record.timeMillis,
                     day = day,
@@ -59,6 +62,19 @@ class AIUsageRepository(
                     reasoningTokens = reasoning,
                     estimated = record.estimated,
                     success = record.success
+                )
+            )
+            val total = usage.providerTotalTokens?.toLong()
+            val counts = AIUsageCounters.request(
+                input, output, total, usage.toolInputTokens?.toLong() ?: 0L,
+                record.cancelled, record.transportSucceeded, record.contentReceived
+            )
+            dao.insertExtra(AIUsageEventExtra(eventId, total, counts))
+            val previous = dao.dayExtra(day, target.providerId, target.model, record.feature.id)
+            dao.saveExtra(
+                AIUsageDayExtra(
+                    day, target.providerId, target.model, record.feature.id,
+                    (previous?.counts ?: AIUsageCounters()) + counts
                 )
             )
             dao.insertDailyIfMissing(
@@ -81,20 +97,29 @@ class AIUsageRepository(
     }
 
     /**
-     * What the local day [day] (default today) counts toward the 每日用量上限 (2.10.0): input plus output tokens of
-     * the five learning features ([AIDailyLimitPolicy.countedFeatureIds]). Records are written in the background,
-     * so a request just finished may not be in yet.
+     * Use exactly the total displayed for this local day. Keep the previous
+     * feature policy and the original input + output sum for historical rows.
      */
     suspend fun tokensOn(day: LocalDate = today()): Long {
         val key = day.toString()
-        return dao.daily(key)
-            .filter { it.day == key && it.feature in AIDailyLimitPolicy.countedFeatureIds }
-            .sumOf { AIDailyLimitPolicy.countedTokens(it.inputTokens, it.outputTokens) }
+        return dao.accountedDays(key)
+            .filter { it.row.day == key && it.row.feature in AIDailyLimitPolicy.countedFeatureIds }
+            .sumOf {
+                AIDailyLimitPolicy.countedTokens(it.row.inputTokens, it.row.outputTokens) +
+                    (it.counts?.adjustment ?: 0L)
+            }
     }
 
     /** Removes the lines older than 30 days; the daily totals stay. Called as the app starts. */
     suspend fun pruneOldEvents(nowMillis: Long = System.currentTimeMillis()): Int =
-        dao.pruneEvents(nowMillis - EVENT_RETENTION_MILLIS)
+        database.withTransaction {
+            val before = nowMillis - EVENT_RETENTION_MILLIS
+            dao.pruneExtra(before)
+            dao.pruneEvents(before)
+        }
+
+    fun accountedDays(fromDay: String) = dao.observeAccountedDays(fromDay)
+    fun accountedEvents(fromMillis: Long) = dao.observeAccountedEvents(fromMillis, EVENT_LIST_LIMIT)
 
     fun observeDaily(fromDay: String): Flow<List<AIUsageDailyEntity>> = dao.observeDaily(fromDay)
 
@@ -109,6 +134,8 @@ class AIUsageRepository(
     /** 清空用量记录: the daily totals and the lines. */
     suspend fun clear() {
         database.withTransaction {
+            dao.clearDayExtra()
+            dao.clearEventExtra()
             dao.clearDaily()
             dao.clearEvents()
         }

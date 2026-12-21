@@ -607,6 +607,11 @@ struct PageTranslationProtocolTests {
             let got = AIProviderFailureKind.errorCode(fromBody: Data(body.utf8))
             expect(got == code, "body code of \(body): \(got ?? "nil")")
         }
+        let rejected = Data(#"[{"error":{"code":400,"status":"INVALID_ARGUMENT","message":"Thinking level MINIMAL unsupported, Bearer private_echo"}}]"#.utf8)
+        let detail = AIProviderFailureKind.error(statusCode: 400, body: rejected)
+        expect(AIProviderFailureKind.errorCode(fromBody: rejected) == "INVALID_ARGUMENT", "array refusal")
+        expect(detail.localizedDescription.contains("MINIMAL") && !detail.localizedDescription.contains("private_echo"), "redacted reason")
+        expect(MangaPageTranslationPolicy.failureCategory(detail) == "config", "reason retains classification")
         // A refused request becomes the error its kind says.
         expect(AIProviderFailureKind.error(statusCode: 401, body: Data()) as? ServiceError == .authenticationFailed, "401 error")
         expect(AIProviderFailureKind.error(statusCode: 404, body: Data()) as? ServiceError == .invalidConfiguration, "404 error")

@@ -71,7 +71,9 @@ struct ComicVisionAIService: Sendable {
         reported: AIUsage?,
         prompt: (system: String, question: String),
         received: String,
-        succeeded: Bool
+        succeeded: Bool,
+        cancelled: Bool = false,
+        transportSucceeded: Bool = true
     ) {
         usageRecorder.record(AIUsageRecord.make(
             feature: .vision,
@@ -80,7 +82,7 @@ struct ComicVisionAIService: Sendable {
             reported: reported,
             inputText: prompt.system + prompt.question,
             outputText: received,
-            succeeded: succeeded
+            succeeded: succeeded, cancelled: cancelled, transportSucceeded: transportSucceeded
         ))
     }
 
@@ -115,13 +117,14 @@ struct ComicVisionAIService: Sendable {
         )
         let data: Data
         let response: HTTPURLResponse
+        try Task.checkCancellation()
         do {
             (data, response) = try await client.data(for: request)
-        } catch is CancellationError {
-            recordRequest(reported: nil, prompt: prompt, received: "", succeeded: false)
-            throw CancellationError()
         } catch {
-            recordRequest(reported: nil, prompt: prompt, received: "", succeeded: false)
+            let cancelled = Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled
+            recordRequest(reported: nil, prompt: prompt, received: "", succeeded: false,
+                          cancelled: cancelled, transportSucceeded: false)
+            if cancelled { throw CancellationError() }
             throw ComicVisionError.failed
         }
         guard (200 ..< 300).contains(response.statusCode) else {
@@ -189,7 +192,7 @@ struct ComicVisionAIService: Sendable {
         var url = configuration.endpoint
         if configuration.style == .geminiNative {
             url = url.appendingPathComponent("models")
-                .appendingPathComponent("\(configuration.model):generateContent")
+                .appendingPathComponent("\(configuration.wireModel):generateContent")
         }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -201,7 +204,7 @@ struct ComicVisionAIService: Sendable {
         case .responses:
             request.setValue("Bearer \(configuration.apiKey)", forHTTPHeaderField: "Authorization")
             body = [
-                "model": configuration.model,
+                "model": configuration.wireModel,
                 "instructions": system,
                 "input": [[
                     "role": "user",
@@ -214,7 +217,7 @@ struct ComicVisionAIService: Sendable {
         case .chatCompletions:
             request.setValue("Bearer \(configuration.apiKey)", forHTTPHeaderField: "Authorization")
             body = [
-                "model": configuration.model,
+                "model": configuration.wireModel,
                 "messages": [
                     ["role": "system", "content": system],
                     [
@@ -230,7 +233,7 @@ struct ComicVisionAIService: Sendable {
             request.setValue(configuration.apiKey, forHTTPHeaderField: "x-api-key")
             request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
             body = [
-                "model": configuration.model,
+                "model": configuration.wireModel,
                 "max_tokens": AIRequestTuning.anthropicOutputTokens,
                 "system": system,
                 "messages": [[

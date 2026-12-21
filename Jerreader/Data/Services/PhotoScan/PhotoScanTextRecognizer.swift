@@ -15,6 +15,11 @@ struct PhotoScanVisionRecognizer: PhotoScanTextRecognizing {
     init() {}
 
     func read(_ page: Plane) async -> [TextObservation] {
+        guard !Task.isCancelled else { return [] }
+        return autoreleasepool { observations(page) }
+    }
+
+    private func observations(_ page: Plane) -> [TextObservation] {
         guard let cg = PhotoScanImageIO.cgImage(gray: page) else { return [] }
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate

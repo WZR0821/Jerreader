@@ -15,6 +15,13 @@ class AIModelCatalogServiceTest {
         "fixture"
     )
 
+    @Test fun googleCompatibleNamesAreScopedToGoogle() {
+        val data = """{"data":[{"id":"models/gemini-3.8-flash"},{"id":"gemini-3.8-flash"},{"id":"models/gemini-embedding-001"},{"id":"models/imagen-4"},{"id":"models/gemini-live-1"},{"id":"models/gemini-test","deprecated":true},{"id":"models/new-text"}]}"""
+        val clean = RemoteAIModelCatalogService.parse(data, AIModelCatalogAPI.STANDARD, google = true)
+        assertEquals(setOf("gemini-3.8-flash", "new-text"), clean.first.map { it.id }.toSet())
+        assertEquals("models/gemini-3.8-flash", RemoteAIModelCatalogService.parse(data, AIModelCatalogAPI.STANDARD).first.first().id)
+    }
+
     @Test fun endpointsAndCredentialsStayWithConfiguredProvider() {
         AIModelCatalogAPI.entries.forEach { api ->
             val (url, headers) = config(api).request()

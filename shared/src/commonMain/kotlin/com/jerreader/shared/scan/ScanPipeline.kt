@@ -364,7 +364,8 @@ suspend fun scanPhoto(
     val (ww, wh) = fitLongSide(src.width, src.height, options.workLong)
     val work = src.map { areaResize(it, ww, wh) }
     lap("work")
-    var detA = detectPage(work, options.detector)
+    val prepared = if (options.userQuad == null) options.preparedDetection?.take(src, ww, wh) else null
+    var detA = prepared ?: detectPage(work, options.detector)
     val s = src.width.toDouble() / ww.toDouble()
     val uq0 = options.userQuad
     if (uq0 != null) detA = userDetection(uq0.scaled(1 / s), detA, ww, wh)
@@ -395,14 +396,13 @@ suspend fun scanPhoto(
     var deepMap: GridMap? = null
     if (model != null && options.deepFlatten && det != null) {
         val rect = uvCropRect(det.quad.scaled(s), src.width, src.height, options.cropMargin)
-        var block = rotate90(src.map { crop(it, rect.x0, rect.y0, rect.w, rect.h) }, orient.quarters)
-        if (options.maskCropBackground && det.mainMask.isNotEmpty()) {
-            val (aw, ah) = det.analysisSize
-            block = uvMaskBlock(block, rect, orient.quarters, det.mainMask, aw, ah, src.width, src.height,
-                max(1, (0.015 * max(aw, ah).toDouble()).toInt()))
-        }
+        val (aw, ah) = det.analysisSize
+        val input = uvCroppedInput(
+            src, rect, orient.quarters, if (options.maskCropBackground) det.mainMask else ByteArray(0),
+            aw, ah, max(1, (0.015 * max(aw, ah).toDouble()).toInt())
+        )
         lap("crop")
-        val g = model.infer(uvModelInput(block))
+        val g = model.infer(input)
         if (g != null && g.size == 2 * UVDoc.gridW * UVDoc.gridH) {
             val gm = GridMap(g, rect, orient.quarters)
             if (uvGridSane(gm)) {
@@ -428,8 +428,8 @@ suspend fun scanPhoto(
             val (aw, ah) = det.analysisSize
             val allowed = BooleanArray(4)
             val sides = listOf(det.top, det.right, det.bottom, det.left)
-            val Wd = work.width.toDouble()
-            val Hd = work.height.toDouble()
+            val Wd = ww.toDouble()
+            val Hd = wh.toDouble()
             val tol = 0.02 * max(Wd, Hd)
             val qc = det.quad.corners
             for (k in 0 until 4) {
@@ -509,7 +509,7 @@ suspend fun scanPhoto(
             np = npm
             if (det.skinMask.isNotEmpty()) {
                 // 手指是从画面外伸进来的：肤色块有一部分在检出的页面四边形以外
-                val qs = det.quad.corners.map { Pt(it.x * aw.toDouble() / work.width.toDouble(), it.y * ah.toDouble() / work.height.toDouble()) }
+                val qs = det.quad.corners.map { Pt(it.x * aw.toDouble() / ww.toDouble(), it.y * ah.toDouble() / wh.toDouble()) }
                 val sm = if (options.skinBorderOnly) componentsOutside(det.skinMask, aw, ah, qs) else det.skinMask
                 val sk = projectMask(upright, tw, th, sm, aw, ah, src.width, src.height, false)
                 skin = sk
@@ -554,8 +554,8 @@ suspend fun scanPhoto(
             // 被画面裁掉的边上不许“外框当垃圾条”
             val cutPage = BooleanArray(4)
             if (det != null) {
-                val Wd = work.width.toDouble()
-                val Hd = work.height.toDouble()
+                val Wd = ww.toDouble()
+                val Hd = wh.toDouble()
                 val tol = 0.01 * max(Wd, Hd)
                 val qc = det.quad.corners
                 val sd = listOf(det.top, det.right, det.bottom, det.left)
@@ -611,8 +611,8 @@ suspend fun scanPhoto(
     }
     // 页面贴着画面边框（被裁掉）就提示重拍
     if (det != null) {
-        val Wd = work.width.toDouble()
-        val Hd = work.height.toDouble()
+        val Wd = ww.toDouble()
+        val Hd = wh.toDouble()
         val tol = 0.01 * max(Wd, Hd)
         val qc = det.quad.corners
         val sides = listOf(det.top, det.right, det.bottom, det.left)

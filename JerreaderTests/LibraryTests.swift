@@ -1210,7 +1210,7 @@ final class LibraryTests: XCTestCase {
             controller.view.layoutIfNeeded()
         }
         let horizontalSnapshot = try XCTUnwrap(
-            EPUBSelectionSnapshot(javaScriptValue: horizontalRaw)
+            EPUBSelectionSnapshot(javaScriptValue: try XCTUnwrap(horizontalRaw))
         )
         let horizontalFrame = bridge.display(
             snapshot: horizontalSnapshot,
@@ -1306,7 +1306,7 @@ final class LibraryTests: XCTestCase {
             "ruby=\(verticalFixture["geometry"] as? String ?? "?")"
         )
         let verticalSnapshot = try XCTUnwrap(
-            EPUBSelectionSnapshot(javaScriptValue: verticalRaw)
+            EPUBSelectionSnapshot(javaScriptValue: try XCTUnwrap(verticalRaw))
         )
         let verticalFrame = bridge.display(
             snapshot: verticalSnapshot,

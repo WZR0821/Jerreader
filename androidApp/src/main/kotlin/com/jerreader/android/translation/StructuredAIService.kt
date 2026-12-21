@@ -287,8 +287,15 @@ class StructuredAIService internal constructor(
         /** The fixture's body for the format, plus the model's own reasoning and output fields (least thinking, as a translation). */
         private fun directPrepared(direct: DirectAIConfiguration, request: StructuredRequest): PreparedRequest {
             val body = JSONObject(request.body().toJson())
+            if (body.has("model")) body.put("model", direct.wireModel)
             val extra = AIRequestTuning.extraFields(direct.kind, direct.style, direct.model, direct.reasoning, quick = true)
-            extra.keys().forEach { key -> body.put(key, extra.get(key)) }
+            extra.keys().forEach { key ->
+                val limits = body.optJSONObject("generationConfig")
+                if (key == "generationConfig" && limits != null) {
+                    val fields = extra.getJSONObject(key)
+                    fields.keys().forEach { if (!limits.has(it)) limits.put(it, fields.get(it)) }
+                } else body.put(key, extra.get(key))
+            }
             val headers = buildMap {
                 put("Content-Type", "application/json; charset=utf-8")
                 put("Accept", "application/json")
@@ -302,7 +309,7 @@ class StructuredAIService internal constructor(
                 }
             }
             val url = if (direct.style == AIAPIStyle.GEMINI_NATIVE) {
-                DirectAIRequests.geminiURL(direct.endpoint, direct.model, stream = false)
+                DirectAIRequests.geminiURL(direct.endpoint, direct.wireModel, stream = false)
             } else {
                 direct.endpoint
             }

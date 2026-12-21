@@ -87,6 +87,14 @@ class AIUsageRecordingTest {
 
     private fun runner(vararg answers: Any) = ModelRequestRunner(ScriptedTransport(*answers), meter)
 
+    @Test fun googleArrayRefusalRetainsTheReasonButNeverEchoesTheInput() {
+        val body = """[{"error":{"code":400,"status":"INVALID_ARGUMENT","message":"Thinking level MINIMAL unsupported, Bearer private_echo"}}]"""
+        val error = runner().providerFailure(TranslationHttpResponse(400, body))
+        assertTrue(error.detail.contains("INVALID_ARGUMENT"))
+        assertTrue(error.detail.contains("MINIMAL"))
+        assertFalse(error.detail.contains("private_echo"))
+    }
+
     @Test fun aStreamThatReportsUsageIsCountedAsReported() = runBlocking<Unit> {
         val body = stream(
             """{"choices":[{"index":0,"delta":{"content":"你好"}}]}""",
@@ -191,6 +199,29 @@ class AIUsageRecordingTest {
         }.exceptionOrNull()
         assertTrue(failure is CancellationException)
         assertFalse(sink.records.single().success)
+        assertTrue(sink.records.single().cancelled)
+    }
+
+    @Test fun aCancelledCredentialLookupCannotCreateAnUnsentRequest() = runBlocking<Unit> {
+        val target = AIUsageTarget("plan", "Plan", "m")
+        val failure = runCatching {
+            meter.track<Unit>(target, "synthetic") {
+                it.awaitingCredentials()
+                throw CancellationException("cancelled before send")
+            }
+        }.exceptionOrNull()
+        assertTrue(failure is CancellationException)
+        assertTrue(sink.records.isEmpty())
+        runCatching {
+            meter.track<Unit>(target, "synthetic") {
+                it.recordRefusedRequest()
+                it.awaitingCredentials()
+                throw IOException("refresh rejected")
+            }
+        }
+        assertEquals(1, sink.records.size)
+        assertFalse(sink.records.single().success)
+        assertEquals(0, sink.records.single().usage.inputTokens)
     }
 
     @Test fun aFailingSinkNeverBreaksTheRequest() = runBlocking<Unit> {

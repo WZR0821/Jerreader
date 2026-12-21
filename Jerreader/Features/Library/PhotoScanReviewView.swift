@@ -231,6 +231,8 @@ struct PhotoScanReviewView: View {
                     LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
                         ForEach(model.cards) { card in
                             cardView(card)
+                                .onAppear { model.setVisible(card.id, true) }
+                                .onDisappear { model.setVisible(card.id, false) }
                         }
                     }
                 }

@@ -1,6 +1,6 @@
 {
   "description": "AI usage counting (2.9.0): how a response's token usage is read for each wire format, which chat-completions providers are asked for usage in a stream, the estimate used when a provider reports nothing, the feature ids (2.10.0 adds organize, quiz, quizExplain, grading, photoAssist), and the DeepSeek balance. The DeepSeek shapes were checked against the live API on 2026-12-08 (stream with and without stream_options, and /user/balance); the other formats follow the providers' documentation and are not checked live.",
-  "normalization": "inputTokens counts every input token, cached ones included; cachedInputTokens is the cache-read part of it; outputTokens counts every output token, reasoning included; reasoningTokens is that part. A field the provider does not report is null. In a stream each field takes the last value reported, never a sum. Anthropic reports input_tokens without the cache, so input = input_tokens + cache_creation_input_tokens + cache_read_input_tokens. Gemini reports candidates without thoughts, so output = candidatesTokenCount + thoughtsTokenCount. Chat completions: cached = prompt_tokens_details.cached_tokens, else prompt_cache_hit_tokens (DeepSeek).",
+  "normalization": "inputTokens counts every input token, cached ones included; cachedInputTokens is the cache-read part of it; outputTokens counts every output token, reasoning included; reasoningTokens is that part. A field the provider does not report is null. In a stream each field takes the last value reported, never a sum. Anthropic reports input_tokens without the cache, so input = input_tokens + cache_creation_input_tokens + cache_read_input_tokens. Gemini reports candidates without thoughts, so output = candidatesTokenCount + thoughtsTokenCount. Chat completions: cached = prompt_tokens_details.cached_tokens, else prompt_cache_hit_tokens (DeepSeek). Preserve providerTotalTokens from total_tokens or totalTokenCount. toolUsePromptTokenCount is separate. A positive remainder belongs to unknown, a negative remainder flags a conflict for this request. Never infer reasoning from it. Only estimate missing sides when there is no reported total. Individual counters and additive input or output subtotals must be integers from 0 to 2147483647. Discard invalid subtotals without dropping other valid fields.",
   "features": [
     {
       "id": "translate",
@@ -80,7 +80,8 @@
         "inputTokens": 120,
         "cachedInputTokens": 64,
         "outputTokens": 30,
-        "reasoningTokens": 10
+        "reasoningTokens": 10,
+        "providerTotalTokens": 150
       }
     },
     {
@@ -107,7 +108,8 @@
         "inputTokens": 100,
         "cachedInputTokens": 80,
         "outputTokens": 20,
-        "reasoningTokens": null
+        "reasoningTokens": null,
+        "providerTotalTokens": 120
       }
     },
     {
@@ -146,7 +148,8 @@
         "inputTokens": 200,
         "cachedInputTokens": 128,
         "outputTokens": 50,
-        "reasoningTokens": 20
+        "reasoningTokens": 20,
+        "providerTotalTokens": 250
       }
     },
     {
@@ -190,7 +193,110 @@
         "inputTokens": 300,
         "cachedInputTokens": 100,
         "outputTokens": 100,
-        "reasoningTokens": 40
+        "reasoningTokens": 40,
+        "providerTotalTokens": 400
+      }
+    },
+    {
+      "name": "unattributed 87 tokens are not reasoning",
+      "format": "chatCompletions",
+      "body": {
+        "usage": {
+          "prompt_tokens": 10,
+          "completion_tokens": 3,
+          "total_tokens": 100
+        }
+      },
+      "expected": {
+        "inputTokens": 10,
+        "outputTokens": 3,
+        "providerTotalTokens": 100
+      }
+    },
+    {
+      "name": "preserve an inconsistent total",
+      "format": "responses",
+      "body": {
+        "usage": {
+          "input_tokens": 20,
+          "output_tokens": 10,
+          "total_tokens": 25
+        }
+      },
+      "expected": {
+        "inputTokens": 20,
+        "outputTokens": 10,
+        "providerTotalTokens": 25
+      }
+    },
+    {
+      "name": "total only",
+      "format": "chatCompletions",
+      "body": {
+        "usage": {
+          "total_tokens": 18
+        }
+      },
+      "expected": {
+        "providerTotalTokens": 18
+      }
+    },
+    {
+      "name": "partial usage with tool input",
+      "format": "geminiNative",
+      "body": {
+        "usageMetadata": {
+          "promptTokenCount": 2,
+          "toolUsePromptTokenCount": 4,
+          "totalTokenCount": 6
+        }
+      },
+      "expected": {
+        "inputTokens": 2,
+        "toolInputTokens": 4,
+        "providerTotalTokens": 6
+      }
+    },
+    {
+      "name": "reject malformed counts",
+      "format": "chatCompletions",
+      "body": {
+        "usage": {
+          "prompt_tokens": true,
+          "completion_tokens": 2.3,
+          "total_tokens": -1
+        }
+      },
+      "expected": null
+    },
+    {
+      "name": "gemini output sum exceeds the counter range",
+      "format": "geminiNative",
+      "body": {
+        "usageMetadata": {
+          "promptTokenCount": 7,
+          "candidatesTokenCount": 2147483647,
+          "thoughtsTokenCount": 12
+        }
+      },
+      "expected": {
+        "inputTokens": 7,
+        "reasoningTokens": 12
+      }
+    },
+    {
+      "name": "anthropic input sum exceeds the counter range",
+      "format": "anthropicMessages",
+      "body": {
+        "usage": {
+          "input_tokens": 2147483647,
+          "cache_read_input_tokens": 1,
+          "output_tokens": 8
+        }
+      },
+      "expected": {
+        "cachedInputTokens": 1,
+        "outputTokens": 8
       }
     }
   ],
@@ -251,7 +357,8 @@
         "inputTokens": 10,
         "cachedInputTokens": 0,
         "outputTokens": 8,
-        "reasoningTokens": 0
+        "reasoningTokens": 0,
+        "providerTotalTokens": 18
       }
     },
     {
@@ -292,7 +399,8 @@
         "inputTokens": 40,
         "cachedInputTokens": null,
         "outputTokens": 2,
-        "reasoningTokens": null
+        "reasoningTokens": null,
+        "providerTotalTokens": 42
       }
     },
     {
@@ -335,7 +443,8 @@
         "inputTokens": 8,
         "cachedInputTokens": null,
         "outputTokens": 2,
-        "reasoningTokens": null
+        "reasoningTokens": null,
+        "providerTotalTokens": 10
       }
     },
     {
@@ -394,7 +503,8 @@
         "inputTokens": 30,
         "cachedInputTokens": 0,
         "outputTokens": 5,
-        "reasoningTokens": 0
+        "reasoningTokens": 0,
+        "providerTotalTokens": 35
       }
     },
     {
@@ -425,7 +535,8 @@
         "inputTokens": 30,
         "cachedInputTokens": null,
         "outputTokens": 64,
-        "reasoningTokens": 60
+        "reasoningTokens": 60,
+        "providerTotalTokens": 94
       }
     },
     {
@@ -530,7 +641,39 @@
         "inputTokens": 12,
         "cachedInputTokens": null,
         "outputTokens": 7,
-        "reasoningTokens": 5
+        "reasoningTokens": 5,
+        "providerTotalTokens": 19
+      }
+    },
+    {
+      "name": "independent cumulative Gemini counters",
+      "format": "geminiNative",
+      "events": [
+        {
+          "usageMetadata": {
+            "promptTokenCount": 9,
+            "candidatesTokenCount": 3
+          }
+        },
+        {
+          "usageMetadata": {
+            "candidatesTokenCount": 6,
+            "toolUsePromptTokenCount": 4
+          }
+        },
+        {
+          "usageMetadata": {
+            "thoughtsTokenCount": 12,
+            "totalTokenCount": 31
+          }
+        }
+      ],
+      "expected": {
+        "inputTokens": 9,
+        "outputTokens": 18,
+        "reasoningTokens": 12,
+        "toolInputTokens": 4,
+        "providerTotalTokens": 31
       }
     }
   ],
@@ -729,7 +872,8 @@
     ]
   },
   "recording": {
-    "description": "Decided 2026-12-08 after both sides were built. One record for every HTTP request actually sent, retries and the ChatGPT plan's resend after a token refresh included; a request answered from the local cache is not sent and not recorded. A response with a non-2xx status records zero tokens, not estimated, and counts as a failure (providers do not bill a rejected request). A 2xx response that ends normally is a success, a length cut-off included (Responses response.incomplete, finish_reason length, Anthropic max_tokens): the text was received and used. A 2xx stream that breaks, times out or is cancelled counts as a failure and keeps whatever usage it parsed; a side it did not report is estimated from the text sent and the text received so far, and the record is marked estimated. tokens shown = inputTokens + outputTokens (input already holds the cache, output the reasoning). A 2xx response that ends for a content filter (finish_reason content_filter, Gemini SAFETY) is also a success: tokens were spent. A 2xx response whose answer text is empty counts as a failure but keeps its usage."
+    "description": "Decided 2026-12-08 after both sides were built. One record for every HTTP request actually sent, retries and the ChatGPT plan's resend after a token refresh included; a request answered from the local cache is not sent and not recorded. A response with a non-2xx status records zero tokens, not estimated, and counts as a failure (providers do not bill a rejected request). A 2xx response that ends normally is a success, a length cut-off included (Responses response.incomplete, finish_reason length, Anthropic max_tokens): the text was received and used. A 2xx stream that breaks, times out or is cancelled counts as a failure and keeps whatever usage it parsed; a side it did not report is estimated from the text sent and the text received so far, and the record is marked estimated. tokens shown = inputTokens + outputTokens (input already holds the cache, output the reasoning). A 2xx response that ends for a content filter (finish_reason content_filter, Gemini SAFETY) is also a success: tokens were spent. A 2xx response whose answer text is empty counts as a failure but keeps its usage.",
+    "dailyTotal": "Use the reported total per attempt for the daily display and the existing daily limit. Otherwise use input + output + distinct tool input. Historical records keep input + output. All previously counted features and automatic/manual decisions stay unchanged."
   },
   "numberFormat": {
     "description": "Token counts on screen: below 10000 as is; from 10000 the count in 万 with one decimal rounded half up, a trailing .0 dropped, then a space and 万; a value that rounds to 10000 万 shows in 亿; from 100000000 the same in 亿.",
