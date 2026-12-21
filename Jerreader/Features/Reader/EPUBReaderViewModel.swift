@@ -226,7 +226,7 @@ final class EPUBReaderViewModel {
         // the resolver's own rule, the same as Android's.
         let touches = ReaderCrossPageTranslationResolver.offersExpansion(
             sourceText: request.sourceText,
-            contextText: request.contextText,
+            contextText: expansionContext(for: request),
             language: judged
         )
         crossPageEdgeCache = (key, touches)
@@ -2529,6 +2529,13 @@ final class EPUBReaderViewModel {
         refreshPreviousEncounter(key: key)
     }
 
+    /// Neighbouring PDF pages are local evidence for a cut sentence. Keep
+    /// them out of both the provider request and the translation cache key.
+    private func expansionContext(for request: ReaderTranslationRequest) -> String? {
+        guard let pdf = controller as? PDFReaderViewController else { return request.contextText }
+        return pdf.expansionContext(for: request.sourceText, localContext: request.contextText)
+    }
+
     func expandTranslationAcrossPage() {
         guard let current = translationState.request,
               current.trigger != .crossPageExpansion,
@@ -2537,13 +2544,13 @@ final class EPUBReaderViewModel {
 
         if let expansion = crossPageExpansion(
             for: current,
-            contextText: current.contextText
+            contextText: expansionContext(for: current)
         ) {
             requestTranslation(for: crossPagePayload(expansion, request: current))
             return
         }
 
-        guard let controller else {
+        guard let controller, !(controller is PDFReaderViewController) else {
             readerAlertMessage = "当前选区附近没有更多可扩展的完整句段。"
             return
         }
@@ -3508,7 +3515,7 @@ final class EPUBReaderViewModel {
     ) -> ReaderSelectionPayload {
         ReaderSelectionPayload(
             text: expansion.text,
-            contextText: expansion.contextText,
+            contextText: book.format == .pdf ? nil : expansion.contextText,
             locatorJSON: request.locatorJSON,
             annotationLocatorJSON: nil,
             annotationAnchorJSON: nil,

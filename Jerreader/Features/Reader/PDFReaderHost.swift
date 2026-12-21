@@ -513,13 +513,7 @@ final class PDFReaderViewController: UIViewController, PDFNavigatorDelegate,
     }
 
     func crossPageContext(for sourceText: String) async -> String? {
-        crossPageContext(
-            for: sourceText,
-            localContext: currentTextSelectionContext(
-                expectedText: sourceText
-            ),
-            anchor: translationHighlightAnchor
-        )
+        expansionContext(for: sourceText, localContext: currentTextSelectionContext(expectedText: sourceText))
     }
 
     func clearSelection() {
@@ -659,16 +653,8 @@ final class PDFReaderViewController: UIViewController, PDFNavigatorDelegate,
         let frame = pdfSelection
             .flatMap(currentTextSelectionFrameInWindow)
             ?? selectionFrameInWindow(readiumSelection?.frame)
-        let readiumContext = readiumSelection.map {
-            ReaderTranslationContext.window(
-                highlight: sourceText,
-                before: $0.locator.text.before,
-                after: $0.locator.text.after
-            )
-        } ?? nil
-        let localContext = currentTextSelectionContext(
-            expectedText: sourceText
-        ) ?? readiumContext
+        // Locator neighbours are not guaranteed to be on the selected page.
+        let localContext = currentTextSelectionContext(expectedText: sourceText)
         let anchor = currentTextSelectionHighlightAnchor(
             expectedText: sourceText
         )
@@ -682,11 +668,7 @@ final class PDFReaderViewController: UIViewController, PDFNavigatorDelegate,
         onSelectedText?(
             ReaderSelectionPayload(
                 text: sourceText,
-                contextText: crossPageContext(
-                    for: sourceText,
-                    localContext: localContext,
-                    anchor: anchor
-                ),
+                contextText: PDFTranslationMenuPolicy.requestContext(for: sourceText, onPage: localContext),
                 locatorJSON: readiumSelection?.locator.readerJSONString
                     ?? navigator.currentLocation?.readerJSONString,
                 annotationAnchorJSON: annotationAnchorJSON(for: anchor),
@@ -1299,11 +1281,7 @@ final class PDFReaderViewController: UIViewController, PDFNavigatorDelegate,
         onSelectedText?(
             ReaderSelectionPayload(
                 text: text,
-                contextText: crossPageContext(
-                    for: text,
-                    localContext: contextText,
-                    anchor: translationHighlightAnchor
-                ),
+                contextText: PDFTranslationMenuPolicy.requestContext(for: text, onPage: contextText),
                 locatorJSON: navigator.currentLocation?.readerJSONString,
                 annotationAnchorJSON: annotationAnchorJSON(
                     for: translationHighlightAnchor
@@ -1384,6 +1362,7 @@ final class PDFReaderViewController: UIViewController, PDFNavigatorDelegate,
         expectedText: String
     ) -> String? {
         guard let selection = pdfView?.currentSelection,
+              selection.pages.count == 1,
               let page = selection.pages.first,
               let pageText = page.string
         else { return nil }
@@ -1397,26 +1376,21 @@ final class PDFReaderViewController: UIViewController, PDFNavigatorDelegate,
         let beforeLength = min(range.location, 600)
         let afterStart = min(NSMaxRange(range), source.length)
         let afterLength = min(source.length - afterStart, 600)
+        let before = source.substring(
+            with: NSRange(location: range.location - beforeLength, length: beforeLength)
+        )
+        let after = source.substring(with: NSRange(location: afterStart, length: afterLength))
         return ReaderTranslationContext.window(
             highlight: expectedText,
-            before: source.substring(
-                with: NSRange(
-                    location: range.location - beforeLength,
-                    length: beforeLength
-                )
-            ),
-            after: source.substring(
-                with: NSRange(location: afterStart, length: afterLength)
-            )
+            before: before.components(separatedBy: .newlines).last,
+            after: after.components(separatedBy: .newlines).first
         )
     }
 
-    private func crossPageContext(
-        for text: String,
-        localContext: String?,
-        anchor: PDFTranslationHighlightAnchor?
-    ) -> String? {
-        guard let anchor,
+    // Only the local expansion menu and its resolver may consult neighbouring pages.
+    // PDFKit has already cleared currentSelection by the time the menu opens.
+    func expansionContext(for text: String, localContext: String?) -> String? {
+        guard let anchor = translationHighlightAnchor,
               let document = pdfView?.document
         else { return localContext }
         let pageIndex = anchor.pageIndex

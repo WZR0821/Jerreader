@@ -1,15 +1,29 @@
 package com.jerreader.android.reader
 
 import com.jerreader.shared.pdf.PdfOcrRecognizedLine
+import com.jerreader.shared.pdf.PdfOcrSelection
 import com.jerreader.shared.pdf.PdfOcrSymbol
 import com.jerreader.shared.pdf.PdfOcrTextSelector
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 /** ML Kit lines to the shared selector's input (2.7.0 SPEC 3.1). */
 class PdfOcrLinesTest {
     private val delta = 1e-9
+
+    @Test
+    fun translationOnlyUsesTheParagraphOfTheSelectedOccurrence() {
+        val heading = "Religion, Tradition, and Art"
+        val selection = PdfOcrSelection(heading, null, listOf(1), emptyList())
+        assertNull(selection.translationContext(heading))
+        assertNull(selection.copy(contextText = heading).translationContext(heading))
+        assertNull(selection.copy(contextText = "Other column").translationContext(heading))
+        val local = "He opened the door."
+        val word = selection.copy(text = "door", contextText = local)
+        assertEquals(local, word.translationContext("door"))
+    }
 
     @Test
     fun boxesAreNormalizedToTheBitmapWithATopLeftOrigin() {

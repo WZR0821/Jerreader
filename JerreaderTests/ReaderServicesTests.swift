@@ -7640,6 +7640,30 @@ final class ReaderServicesTests: XCTestCase {
         )
     }
 
+    func testPDFOrdinaryTranslationKeepsPageNeighboursOutOfTheRequest() throws {
+        let heading = "Religion, Tradition, and Art"
+        XCTAssertNil(PDFTranslationMenuPolicy.requestContext(for: heading, onPage: nil))
+        XCTAssertNil(PDFTranslationMenuPolicy.requestContext(for: heading, onPage: heading))
+        XCTAssertNil(PDFTranslationMenuPolicy.requestContext(for: heading, onPage: "Other page"))
+        XCTAssertNil(PDFTranslationMenuPolicy.requestContext(
+            for: heading, onPage: heading + String(repeating: "x", count: 2_000)
+        ))
+        let local = "He opened the door."
+        XCTAssertEqual(PDFTranslationMenuPolicy.requestContext(for: "door", onPage: local), local)
+        let fragment = "door, but stopped when he heard a voice."
+        let context = try XCTUnwrap(ReaderCrossPageContextBuilder.context(
+            sourceText: fragment, previousPageText: "Previous. He reached for the",
+            localContext: nil, nextPageText: "Next page."
+        ))
+        XCTAssertTrue(ReaderCrossPageTranslationResolver.offersExpansion(
+            sourceText: fragment, contextText: context, language: .english
+        ))
+        let repaired = try XCTUnwrap(ReaderCrossPageTranslationResolver.expansion(
+            sourceText: fragment, contextText: context, language: .english
+        ))
+        XCTAssertEqual(repaired.text, "He reached for the " + fragment)
+    }
+
     func testCrossPageContextAlwaysRetainsASelectionNearBottomOfLongPDFPage() throws {
         let source = "The selected sentence is near the page bottom."
         let local = String(repeating: "Earlier local context. ", count: 90)

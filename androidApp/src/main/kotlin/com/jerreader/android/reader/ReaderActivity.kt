@@ -4966,9 +4966,12 @@ class ReaderActivity : AppCompatActivity() {
                     text = expansion.text,
                     sourceLanguage = preferences.sourceChoice.language ?: translationSourceLanguage(state),
                     targetLanguage = preferences.targetLanguage,
-                    context = com.jerreader.shared.translation.ReaderTranslationContext.around(
-                        expansion.text, expansion.contextText
-                    )
+                    // A PDF expansion uses nearby pages locally. Send just the resolved sentence.
+                    context = if (pdfController != null) null else {
+                        com.jerreader.shared.translation.ReaderTranslationContext.around(
+                            expansion.text, expansion.contextText
+                        )
+                    }
                 )
                 if (pdfController != null) {
                     pdfController.translateExpanded(request)

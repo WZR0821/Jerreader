@@ -505,6 +505,18 @@ enum PDFTranslationMenuPolicy {
         return normalized.isEmpty ? nil : normalized
     }
 
+    /// Only retain a matching, bounded fragment of the selected page. The
+    /// output of the cross-page resolver is already a complete selection.
+    static func requestContext(for source: String, onPage context: String?) -> String? {
+        let text = TranslationCacheStore.normalizedText(source)
+        guard !text.isEmpty, let context else { return nil }
+        let local = TranslationCacheStore.normalizedText(context)
+        guard local != text, local.contains(text),
+              local.count <= ReaderSentenceSegmenter.maximumContextCharacterCount
+        else { return nil }
+        return local
+    }
+
     static func canTranslate(_ text: String?) -> Bool {
         normalizedText(text) != nil
     }

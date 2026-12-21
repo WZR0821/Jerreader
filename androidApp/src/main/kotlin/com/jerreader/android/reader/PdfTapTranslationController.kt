@@ -27,6 +27,7 @@ import com.jerreader.shared.library.ReaderSelectionRect
 import com.jerreader.shared.manga.MangaTextLanguage
 import com.jerreader.shared.manga.MangaTextPolicy
 import com.jerreader.shared.pdf.PdfOcrBox
+import com.jerreader.shared.pdf.PdfOcrSelection
 import com.jerreader.shared.pdf.PdfOcrWordProbe
 import com.jerreader.shared.pdf.PdfOcrTextSelector
 import com.jerreader.shared.translation.QuickTranslationUnit
@@ -54,6 +55,11 @@ import org.readium.r2.shared.ExperimentalReadiumApi
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.math.min
+
+// Use the tapped paragraph. Searching the whole page for the first matching
+// text can bring in another column or a different occurrence of a short line.
+internal fun PdfOcrSelection.translationContext(source: String): String? =
+    ReaderTranslationContext.around(source, contextText)
 
 /** 2.7.0 SPEC 3.2 on Android: vertical scans by columns, see [PdfTapTranslationController.withVerticalColumns]. */
 internal val VERTICAL_COLUMN_READING = true
@@ -798,22 +804,7 @@ class PdfTapTranslationController(
         val lineBoxes = selection.boxes.map(::inBitmap)
         val bounds = RectF().also { result -> lineBoxes.forEach { result.union(it) } }
         if (bounds.isEmpty) return null
-        // Like iOS, up to 600 characters of the page on either side of the
-        // sentence, cut to the shared window. A sentence that wraps over lines
-        // is not in the page text as one run (its lines are joined without
-        // the line break), then the selector's paragraph is the context.
-        val pageText = repairedOcrText(recognized.fullText, recognized)
-        val start = pageText.indexOf(selection.text).takeIf { it >= 0 }
-        val context = if (start != null) {
-            val end = start + selection.text.length
-            ReaderTranslationContext.window(
-                highlight = validated,
-                before = pageText.substring(maxOf(0, start - PAGE_CONTEXT_LENGTH), start),
-                after = pageText.substring(end, minOf(pageText.length, end + PAGE_CONTEXT_LENGTH))
-            )
-        } else {
-            ReaderTranslationContext.meaningfulContext(selection.contextText, validated)
-        }
+        val context = selection.translationContext(validated)
         // The page's first and last line (of the column read, in 论文双栏模式):
         // a passage on either may be half a sentence cut by the page.
         val pageBoxes = pdfLines.map { line -> inBitmap(PdfOcrBox(line.left, line.top, line.width, line.height)) }
@@ -1011,8 +1002,6 @@ class PdfTapTranslationController(
     }
 
     private companion object {
-        /** Page text taken on each side of the sentence for its context, as on iOS. */
-        const val PAGE_CONTEXT_LENGTH = 600
         const val RETRY_COOLDOWN_MILLIS = 5_000L
         const val RETRY_KEY_LIMIT = 128
         const val OCR_CACHE_LIMIT = 8
