@@ -48,6 +48,7 @@ struct QuizSessionView: View {
         }
         .background(JerreaderCanvasBackground())
         .learningReaderCover($reader)
+        .jerreaderFocusPage()
         .navigationTitle(index < questions.count ? "第 \(index + 1) / \(questions.count) 题" : "做完了")
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("quiz-session")

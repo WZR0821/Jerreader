@@ -1815,7 +1815,7 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
     /// 窗口不透明度 (2.10.0): nil until the slider is moved.
     @Environment(\.readerPaper) private var preference
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    var surface = JerreaderSurfacePolicy()
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let model: EPUBReaderViewModel
@@ -1963,7 +1963,7 @@ private struct ReaderTranslationOverlay<HandleGesture: Gesture>: View {
 
     /// The card is glass (iOS 26, Reduce Transparency off) and not paper.
     private var cardIsGlass: Bool {
-        JerreaderGlassCardSurface<RoundedRectangle>.drawsGlass(reduceTransparency: reduceTransparency)
+        surface.drawsGlass
     }
 
     /// Paper in light mode; in dark mode the raised paper of floating

@@ -79,6 +79,7 @@ struct ContentView: View {
                 .tag(AppTab.settings)
         }
         .tabViewStyle(.sidebarAdaptable)
+        .stableTabBar()
         // 2.10.0: the tab bar is fixed and the same on all three tabs: it no
         // longer shrinks while the shelf scrolls and carries no 继续阅读 bar
         // (that card is the first thing on the shelf).
@@ -143,6 +144,20 @@ extension ContentView {
 }
 
 private extension View {
+    // Preserve the system's safe-area insets across scroll and search.
+    @ViewBuilder
+    func stableTabBar() -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            tabBarMinimizeBehavior(.never)
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
+
     /// The same surface on every tab: the canvas behind the page and, before
     /// iOS 26, a canvas-coloured tab bar; from iOS 26 the system's floating
     /// glass bar. A tab bar background only takes effect when it is set on a

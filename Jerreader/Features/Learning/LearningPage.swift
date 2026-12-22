@@ -63,6 +63,7 @@ struct LearningActionStyle: ButtonStyle {
     /// the main button of 今天, 开始复习). Before iOS 26 it is the filled
     /// capsule; the size is the same either way.
     var glass = false
+    var surface = JerreaderSurfacePolicy()
     @Environment(\.isEnabled) private var enabled
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -71,7 +72,7 @@ struct LearningActionStyle: ButtonStyle {
         let destructive = configuration.role == .destructive
         let tint = destructive ? JerreaderTheme.vermilion : JerreaderTheme.accent
         let pressed = configuration.isPressed
-        let drawsGlass = glass && kind == .filled && JerreaderGlass.isActive
+        let drawsGlass = glass && kind == .filled && surface.drawsGlass
         return configuration.label
             .font(font)
             .foregroundStyle(kind == .filled ? JerreaderTheme.onPrimaryAction : tint)

@@ -101,6 +101,7 @@ struct ReviewSessionView: View {
                 manageSection
             }
         }
+        .jerreaderFocusPage()
         .navigationTitle(bookTitle == nil ? mode.title : "练这本")
         .learningReaderCover($reader)
         .alert("重置复习进度？", isPresented: Binding(get: { resetWord != nil }, set: { if !$0 { resetWord = nil } }),

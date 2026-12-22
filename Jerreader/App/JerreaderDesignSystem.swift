@@ -363,6 +363,7 @@ struct JerreaderPillPicker<Value: Hashable>: View {
     /// The track is glass from iOS 26 (2.8.0). Only for a picker that floats
     /// above a page as its bar; a picker inside a card keeps the muted track.
     var glassTrack = false
+    var surface = JerreaderSurfacePolicy()
 
     var body: some View {
         HStack(spacing: 4) {
@@ -371,7 +372,7 @@ struct JerreaderPillPicker<Value: Hashable>: View {
             }
         }
         .padding(4)
-        .jerreaderCapsuleTrack(glass: glassTrack, fallback: JerreaderTheme.mutedSurface)
+        .jerreaderCapsuleTrack(glass: glassTrack && surface.drawsGlass, fallback: JerreaderTheme.mutedSurface)
         .sensoryFeedback(.selection, trigger: selection)
     }
 
@@ -674,6 +675,63 @@ enum JerreaderGlass {
     }
 }
 
+/// App-drawn surfaces share the same accessibility decision. System bars
+/// and sheets retain their native accessibility and scroll-edge behaviour.
+struct JerreaderSurfacePolicy: DynamicProperty {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var solid: Bool { reduceTransparency || contrast == .increased || typeSize.isAccessibilitySize }
+    var drawsGlass: Bool { JerreaderGlass.isActive && !solid }
+}
+
+private struct FloatingGlass<S: Shape>: ViewModifier {
+    var shape: S
+    var interactive: Bool
+    var page: Color?
+    var policy = JerreaderSurfacePolicy()
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if policy.solid {
+            content
+                .background(page ?? JerreaderTheme.raisedPaper, in: shape)
+                .overlay { shape.stroke(Color.primary.opacity(0.5), lineWidth: 1).allowsHitTesting(false) }
+        } else {
+            #if compiler(>=6.2)
+            if #available(iOS 26.0, *), JerreaderGlass.isActive {
+                if let page {
+                    content.glassEffect(.regular.tint(page.opacity(0.10)).interactive(), in: shape)
+                        .overlay { shape.stroke(Color.primary.opacity(0.14), lineWidth: 0.5).allowsHitTesting(false) }
+                } else {
+                    content.glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+                }
+            } else {
+                content.background(page ?? JerreaderTheme.raisedPaper, in: shape)
+            }
+            #else
+            content.background(page ?? JerreaderTheme.raisedPaper, in: shape)
+            #endif
+        }
+    }
+}
+
+extension View {
+    /// Compact iPad windows use the same bottom tabs as a phone. Leave
+    /// the regular-width sidebar available while working through a quiz.
+    func jerreaderFocusPage() -> some View {
+        modifier(FocusPageTabs())
+    }
+}
+
+private struct FocusPageTabs: ViewModifier {
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    func body(content: Content) -> some View {
+        content.toolbarVisibility(sizeClass == .compact ? .hidden : .automatic, for: .tabBar)
+    }
+}
+
 extension View {
     /// The tab bar's background: `color` before iOS 26. From iOS 26 the bar is
     /// the system's floating glass, and a background would only cover it.
@@ -710,15 +768,11 @@ extension View {
         interactive: Bool = false,
         @ViewBuilder otherwise: (Self) -> Fallback
     ) -> some View {
-        #if compiler(>=6.2)
-        if #available(iOS 26.0, *), JerreaderGlass.isActive {
-            glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+        if JerreaderGlass.isActive {
+            modifier(FloatingGlass(shape: shape, interactive: interactive))
         } else {
             otherwise(self)
         }
-        #else
-        otherwise(self)
-        #endif
     }
 
     /// Glass in `shape` from iOS 26; before iOS 26 nothing is drawn.
@@ -732,20 +786,11 @@ extension View {
     /// glass over the page is nearly invisible. Nothing before iOS 26.
     @ViewBuilder
     func jerreaderReaderBarGlass<S: InsettableShape>(in shape: S, page: Color) -> some View {
-        #if compiler(>=6.2)
-        if #available(iOS 26.0, *), JerreaderGlass.isActive {
-            glassEffect(.regular.tint(page.opacity(0.10)).interactive(), in: shape)
-                .overlay {
-                    shape
-                        .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.5)
-                        .allowsHitTesting(false)
-                }
+        if JerreaderGlass.isActive {
+            modifier(FloatingGlass(shape: shape, interactive: true, page: page))
         } else {
-            self
+            background(page, in: shape)
         }
-        #else
-        self
-        #endif
     }
 
     /// Draws the glass shapes inside as one group from iOS 26, as Apple asks
@@ -863,8 +908,7 @@ struct JerreaderEdgeFade: View {
 /// Transparency on, the paper card it was: paper, a hairline, the e3 shadow.
 /// Buttons inside stay filled and tinted and take no glass of their own.
 struct JerreaderGlassCardSurface<S: InsettableShape>: ViewModifier {
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorSchemeContrast) private var contrast
+    var surface = JerreaderSurfacePolicy()
 
     let shape: S
     /// Paper in light mode, the raised paper of floating things in dark mode.
@@ -877,15 +921,10 @@ struct JerreaderGlassCardSurface<S: InsettableShape>: ViewModifier {
     var paperOpacity: Double?
     var contribution: Double = 0.68
 
-    /// Whether the glass is drawn rather than the paper card.
-    static func drawsGlass(reduceTransparency: Bool) -> Bool {
-        JerreaderGlass.isActive && !reduceTransparency
-    }
-
     @ViewBuilder
     func body(content: Content) -> some View {
         if let paperOpacity {
-            let solid = reduceTransparency || contrast == .increased
+            let solid = surface.solid
             // Keep the page clear at 0%. With no blur, use only a small
             // rim around foreground ink to separate overlapping lines.
             let edge = solid || contribution > 0 ? 0.0 : max(0, 1 - paperOpacity / 0.75)
@@ -895,7 +934,7 @@ struct JerreaderGlassCardSurface<S: InsettableShape>: ViewModifier {
                 .background {
                     if !solid && contribution > 0 && paperOpacity < 1 {
                         #if compiler(>=6.2)
-                        if #available(iOS 26.0, *) {
+                        if #available(iOS 26.0, *), surface.drawsGlass {
                             Color.clear.glassEffect(.regular, in: shape).opacity(contribution)
                         } else {
                             shape.fill(.regularMaterial).opacity(contribution)
@@ -913,19 +952,11 @@ struct JerreaderGlassCardSurface<S: InsettableShape>: ViewModifier {
     @ViewBuilder
     private func defaultCard(_ content: Content) -> some View {
         #if compiler(>=6.2)
-        if #available(iOS 26.0, *), Self.drawsGlass(reduceTransparency: reduceTransparency) {
+        if #available(iOS 26.0, *), surface.drawsGlass {
             content
                 .background(paper.opacity(paperOpacity ?? JerreaderGlass.cardReadability), in: shape)
                 .clipShape(shape)
                 .glassEffect(.regular, in: shape)
-                .overlay {
-                    // Increase Contrast: an edge you can see.
-                    if contrast == .increased {
-                        shape
-                            .strokeBorder(Color.primary.opacity(0.5), lineWidth: 1)
-                            .allowsHitTesting(false)
-                    }
-                }
         } else {
             paperCard(content)
         }
@@ -942,7 +973,7 @@ struct JerreaderGlassCardSurface<S: InsettableShape>: ViewModifier {
                 // Dark: a white 8% edge instead of the shadow (DESIGN_2.0 §4).
                 shape
                     .strokeBorder(
-                        dark ? Color.white.opacity(0.08) : JerreaderTheme.line,
+                        surface.solid ? Color.primary.opacity(0.5) : (dark ? Color.white.opacity(0.08) : JerreaderTheme.line),
                         lineWidth: dark ? 1 : 0.75
                     )
                     .allowsHitTesting(false)
@@ -961,11 +992,11 @@ struct JerreaderGlassCardSurface<S: InsettableShape>: ViewModifier {
 /// A list row's background in glass: for the top card of a settings page. A
 /// row of a grouped list is clipped to the group's corners by the list.
 private struct JerreaderGlassListRow: ViewModifier {
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    var surface = JerreaderSurfacePolicy()
 
     func body(content: Content) -> some View {
         #if compiler(>=6.2)
-        if #available(iOS 26.0, *), JerreaderGlass.isActive, !reduceTransparency {
+        if #available(iOS 26.0, *), surface.drawsGlass {
             content.listRowBackground(Color.clear.glassEffect(.regular, in: Rectangle()))
         } else {
             content

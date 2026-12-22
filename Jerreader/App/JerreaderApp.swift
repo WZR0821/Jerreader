@@ -99,7 +99,6 @@ struct JerreaderApp: App {
         if let modelContainer {
             ContentView()
                 .modelContainer(modelContainer)
-                .dynamicTypeSize(...DynamicTypeSize.xLarge)
 #if DEBUG
                 .modifier(LearningFixtureColorScheme(scheme: learningFixtureColorScheme))
 #endif
@@ -107,7 +106,6 @@ struct JerreaderApp: App {
             DataStoreRecoveryView(
                 detail: storeErrorDescription ?? "未知错误"
             )
-            .dynamicTypeSize(...DynamicTypeSize.xLarge)
         }
     }
 }
