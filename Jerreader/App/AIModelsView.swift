@@ -69,7 +69,10 @@ struct AIModelsView: View {
                     .accessibilityLabel("说明").accessibilityIdentifier("aiHelpButton")
             }
         }
-        .sheet(isPresented: $showSwitcher) { ModelSwitcherView(store: store) { notice = $0; error = nil } }
+        .sheet(isPresented: $showSwitcher) {
+            ModelSwitcherView(store: store) { notice = $0; error = nil }
+                .jerreaderPageSheet()
+        }
         .sheet(isPresented: $showAdd) { AddProviderView(store: store) { notice = $0; error = nil } }
         .sheet(isPresented: $showHelp) { AIHelpView() }
         .task { await ChatGPTPlanActions.sync(store: store) }

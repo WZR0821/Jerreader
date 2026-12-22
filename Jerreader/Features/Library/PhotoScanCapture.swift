@@ -182,31 +182,33 @@ struct PhotoScanSourceSheet: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: JerreaderSpacing.sm) {
-                if PhotoScanLimits.cameraAvailable {
-                    Button {
-                        dismiss()
-                        onCamera()
-                    } label: {
-                        PhotoScanSourceRow(title: "拍照", detail: "用系统相机拍一张，回到这一页后可以继续拍。", icon: "camera")
+            ScrollView {
+                VStack(spacing: JerreaderSpacing.sm) {
+                    if PhotoScanLimits.cameraAvailable {
+                        Button {
+                            dismiss()
+                            onCamera()
+                        } label: {
+                            PhotoScanSourceRow(title: "拍照", detail: "用系统相机拍一张，回到这一页后可以继续拍。", icon: "camera")
+                        }
+                        .buttonStyle(JerreaderPressButtonStyle(pressedScale: 0.985))
+                        .accessibilityIdentifier("photoScan.source.camera")
+                    }
+                    PhotosPicker(
+                        selection: $items,
+                        maxSelectionCount: max(remaining, 1),
+                        selectionBehavior: .ordered,
+                        matching: .images,
+                        preferredItemEncoding: .current
+                    ) {
+                        PhotoScanSourceRow(title: "从相册选择", detail: "一次选多张，不需要相册权限。", icon: "photo.on.rectangle")
                     }
                     .buttonStyle(JerreaderPressButtonStyle(pressedScale: 0.985))
-                    .accessibilityIdentifier("photoScan.source.camera")
+                    .accessibilityIdentifier("photoScan.source.library")
                 }
-                PhotosPicker(
-                    selection: $items,
-                    maxSelectionCount: max(remaining, 1),
-                    selectionBehavior: .ordered,
-                    matching: .images,
-                    preferredItemEncoding: .current
-                ) {
-                    PhotoScanSourceRow(title: "从相册选择", detail: "一次选多张，不需要相册权限。", icon: "photo.on.rectangle")
-                }
-                .buttonStyle(JerreaderPressButtonStyle(pressedScale: 0.985))
-                .accessibilityIdentifier("photoScan.source.library")
-                Spacer(minLength: 0)
+                .padding(JerreaderTheme.pagePadding)
             }
-            .padding(JerreaderTheme.pagePadding)
+            .scrollBounceBehavior(.basedOnSize)
             .background(JerreaderTheme.canvas)
             .navigationTitle("添加照片")
             .navigationBarTitleDisplayMode(.inline)

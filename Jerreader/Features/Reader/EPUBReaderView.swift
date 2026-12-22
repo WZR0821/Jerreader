@@ -13,7 +13,6 @@ struct EPUBReaderScreen: View {
     // `@State` owns the observable model for the life of the screen.
     @State private var model: EPUBReaderViewModel
     @State private var isShowingNavigation = false
-    @State private var navigationHeight: PresentationDetent = .medium
     @State private var foldedChapters: Set<UUID> = []
     @State private var lastSearchHit: UUID?
     /// Source of the zoom from the title button into 阅读导航 (iOS 26).
@@ -275,12 +274,7 @@ struct EPUBReaderScreen: View {
                 isShowingNavigation = false
             }
             .readerNavigationZoomTransition(id: Self.navigationTransitionID, in: navigationTransitionNamespace)
-            .presentationDetents([.medium, .large], selection: $navigationHeight)
-            .presentationContentInteraction(.scrolls)
-            .presentationDragIndicator(.visible)
-        }
-        .onChange(of: isShowingNavigation) { _, visible in
-            if !visible { navigationHeight = .medium }
+            .jerreaderPageSheet(expandable: true)
         }
         .sheet(
             isPresented: $isShowingSettings,
@@ -290,8 +284,7 @@ struct EPUBReaderScreen: View {
         ) {
             ReaderSettingsView(model: model, translationOnly: opensTranslationSettings)
                 .modifier(ReaderPaperProvider(kind: readerPaperKind))
-                .presentationDetents([.large])
-                .presentationDragIndicator(.visible)
+                .jerreaderPageSheet()
         }
         .sheet(item: $model.presentedAnnotationEditor) { draft in
             ReaderAnnotationEditor(
@@ -303,8 +296,7 @@ struct EPUBReaderScreen: View {
                     ? nil
                     : { model.deletePresentedAnnotation() }
             )
-            .presentationDetents([.medium, .large])
-            .presentationDragIndicator(.visible)
+            .jerreaderPageSheet(expandable: true)
         }
         .sheet(
             isPresented: $model.isShowingContextualLookup,
@@ -328,11 +320,11 @@ struct EPUBReaderScreen: View {
                         Button("关闭") { model.isShowingContextualLookup = false }
                     } }
             }
+            .jerreaderPageSheet()
         }
         .sheet(isPresented: $model.isShowingContextExplanation) {
             ReaderContextExplanationSheet(model: model)
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
+                .jerreaderPageSheet(expandable: true)
         }
         .modifier(ReaderCompanionSheets(companion: model.companion) { term in
             model.search(term)
@@ -3069,7 +3061,7 @@ private struct ReaderAnnotationEditor: View {
                 }
 
                 Section("划线颜色") {
-                    HStack(spacing: 18) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 44))]) {
                         ForEach(ReadingAnnotationColor.allCases) { option in
                             Button {
                                 withAnimation(reduceMotion ? nil : JerreaderMotion.stateChange) {
@@ -3097,6 +3089,7 @@ private struct ReaderAnnotationEditor: View {
                                     }
                             }
                             .buttonStyle(JerreaderPressButtonStyle(pressedScale: 0.90))
+                            .frame(minWidth: 44, minHeight: 44)
                             .accessibilityLabel(option.title)
                             .accessibilityAddTraits(color == option ? .isSelected : [])
                         }
@@ -3479,8 +3472,7 @@ private struct ReaderNavigationSheet: View {
                     model.deleteAnnotation(annotation)
                 }
             )
-            .presentationDetents([.medium, .large])
-            .presentationDragIndicator(.visible)
+            .jerreaderPageSheet(expandable: true)
         }
     }
 
@@ -3855,8 +3847,19 @@ private struct ComicPageTranslationConfirmationSheet: View {
     @State private var lastShown: ReaderComicPageTranslationConfirmation?
 
     var body: some View {
+        ScrollView {
+            confirmationContent
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .jerreaderShortSheet(height: height)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("comic-page-translate-confirm")
+    }
+
+    private var confirmationContent: some View {
         let confirmation = model.comicPageTranslationConfirmation ?? lastShown
-        VStack(alignment: .leading, spacing: JerreaderSpacing.sm) {
+        return VStack(alignment: .leading, spacing: JerreaderSpacing.sm) {
             Text(ComicPageTranslationPolicy.title)
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
@@ -3924,12 +3927,8 @@ private struct ComicPageTranslationConfirmationSheet: View {
         }
         // As tall as what it says, so it grows as the plan comes in.
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measured in
-            if abs(measured - height) > 0.5 { height = measured }
+            if measured > 0, abs(measured - height) > 0.5 { height = measured }
         }
-        .presentationDetents([.height(height)])
-        .presentationDragIndicator(.visible)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("comic-page-translate-confirm")
     }
 }
 

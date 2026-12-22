@@ -66,8 +66,7 @@ struct PhotoScanReviewView: View {
                     onCamera: { pendingCamera = true },
                     onPhotos: { items in Task { await add(items: items) } }
                 )
-                .presentationDetents([.height(PhotoScanLimits.cameraAvailable ? 270 : 200)])
-                .presentationDragIndicator(.visible)
+                .jerreaderShortSheet(height: PhotoScanLimits.cameraAvailable ? 270 : 200)
             }
             .fullScreenCover(isPresented: $showingCamera) {
                 PhotoScanCameraPicker { url in
@@ -124,8 +123,7 @@ struct PhotoScanReviewView: View {
                     dismiss()
                 }
             )
-            .presentationDetents([.large])
-            .presentationDragIndicator(.visible)
+            .jerreaderPageSheet()
         }
     }
 

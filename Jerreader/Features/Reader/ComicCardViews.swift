@@ -155,7 +155,7 @@ struct ReaderComicBlockImageSheet: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityLabel("这一块的原图")
         }
-        .presentationDetents([.medium, .large])
+        .jerreaderPageSheet(expandable: true)
         .accessibilityIdentifier("comic-card-block-image")
     }
 }

@@ -162,6 +162,7 @@ struct ProviderSetupForm: View {
         }
         .sheet(isPresented: $showFetched) {
             FetchedModelPicker(models: fetched) { modelID = $0 }
+                .jerreaderPageSheet()
         }
         .onAppear {
             guard !loaded else { return }
@@ -585,6 +586,7 @@ struct AddModelView: View {
             }
             .sheet(isPresented: $showFetched) {
                 FetchedModelPicker(models: fetched, kept: kept) { add($0) }
+                    .jerreaderPageSheet()
             }
         }
         .onDisappear { job?.cancel() }

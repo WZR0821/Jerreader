@@ -1037,18 +1037,15 @@ struct ReaderCardAISheets: ViewModifier {
                 onDismiss: { model.cardAISetupDismissed() }
             ) {
                 ReaderAISetupSheet(model: model)
-                    .presentationDetents([.medium, .large])
-                    .presentationDragIndicator(.visible)
+                    .jerreaderPageSheet(expandable: true)
             }
             .sheet(item: $cardAI.presentedSource) { source in
                 ReaderAISentContentSheet(source: source)
-                    .presentationDetents([.medium, .large])
-                    .presentationDragIndicator(.visible)
+                    .jerreaderPageSheet(expandable: true)
             }
             .sheet(item: $cardAI.presentedFullText) { content in
                 ReaderAIFullTextSheet(content: content)
-                    .presentationDetents([.medium, .large])
-                    .presentationDragIndicator(.visible)
+                    .jerreaderPageSheet(expandable: true)
             }
             .sheet(item: $cardAI.presentedGrammarDraft) { draft in
                 GrammarNoteEditor(draft: draft)

@@ -68,8 +68,7 @@ struct ReaderCompanionSheets: ViewModifier {
                 onDismiss: sheetDismissed
             ) {
                 ReaderCompanionSheet(companion: companion)
-                    .presentationDetents([.medium, .large])
-                    .presentationDragIndicator(.visible)
+                    .jerreaderPageSheet(expandable: true)
             }
             .sheet(
                 isPresented: Binding(
@@ -79,8 +78,7 @@ struct ReaderCompanionSheets: ViewModifier {
                 onDismiss: sheetDismissed
             ) {
                 ReaderChapterClosureSheet(companion: companion)
-                    .presentationDetents([.medium, .large])
-                    .presentationDragIndicator(.visible)
+                    .jerreaderPageSheet(expandable: true)
             }
     }
 

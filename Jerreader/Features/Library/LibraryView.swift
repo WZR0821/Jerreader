@@ -382,8 +382,7 @@ struct LibraryView: View {
             )
             // Full height from the start: the format grid comes first, and at
             // the medium detent it pushed the "选择文档" button below the fold.
-            .presentationDetents([.large])
-            .presentationDragIndicator(.visible)
+            .jerreaderPageSheet()
         }
         .sheet(item: $screenshotImport, onDismiss: { showScreenshotOutcome() }) { request in
             ScreenshotComicImportView(
@@ -391,8 +390,7 @@ struct LibraryView: View {
                 screenshotBooks: books.filter(\.isScreenshotComic),
                 onFinish: { outcome in screenshotOutcome = outcome }
             )
-            .presentationDetents([.large])
-            .presentationDragIndicator(.visible)
+            .jerreaderPageSheet()
         }
         .fullScreenCover(item: $photoScan, onDismiss: { showScreenshotOutcome() }) { request in
             PhotoScanReviewView(
@@ -430,8 +428,7 @@ struct LibraryView: View {
                 existingFolders: categories,
                 onMoved: { notice in showToast(notice) }
             )
-            .presentationDetents([.large])
-            .presentationDragIndicator(.visible)
+            .jerreaderPageSheet()
         }
         .sheet(isPresented: $isShowingBatchManagement) {
             BatchBookManagementView(
@@ -439,8 +436,7 @@ struct LibraryView: View {
                 books: shelfBooks,
                 existingFolders: categories
             )
-            .presentationDetents([.large])
-            .presentationDragIndicator(.visible)
+            .jerreaderPageSheet()
         }
         .confirmationDialog(
             deletionTitle,
@@ -1703,6 +1699,7 @@ enum LibraryBookDeletion {
 }
 
 private struct BookManagementView: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
 
@@ -1742,7 +1739,10 @@ private struct BookManagementView: View {
         NavigationStack {
             Form {
                 Section("书籍") {
-                    HStack(alignment: .top, spacing: 16) {
+                    let coverLayout = typeSize.isAccessibilitySize
+                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+                        : AnyLayout(HStackLayout(alignment: .top, spacing: 16))
+                    coverLayout {
                         coverPreview
 
                         VStack(alignment: .leading, spacing: 10) {
@@ -1764,7 +1764,7 @@ private struct BookManagementView: View {
                         }
                     }
 
-                    TextField("书名", text: $title)
+                    TextField("书名", text: $title, axis: .vertical).lineLimit(1...4)
                     TextField("作者", text: $author)
                     Picker("语言", selection: $languageCode) {
                         Text("未指定").tag("")
@@ -1950,6 +1950,7 @@ private struct BookManagementView: View {
 }
 
 private struct BatchBookManagementView: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
 
@@ -1975,9 +1976,12 @@ private struct BatchBookManagementView: View {
         NavigationStack {
             Form {
                 Section {
-                    HStack {
+                    let countLayout = typeSize.isAccessibilitySize
+                        ? AnyLayout(VStackLayout(alignment: .leading))
+                        : AnyLayout(HStackLayout())
+                    countLayout {
                         Text("已选择 \(selectedBookIDs.count) 本")
-                        Spacer()
+                        if !typeSize.isAccessibilitySize { Spacer() }
                         Button(
                             selectedBookIDs.count == books.count ? "取消全选" : "全选"
                         ) {
@@ -2245,6 +2249,7 @@ private actor BookCoverThumbnailStore {
 /// "+" on the shelf (2.5.0): the formats of the section it was pressed on,
 /// then the system picker limited to the chosen one.
 private struct BookImportOptionsView: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -2369,7 +2374,7 @@ private struct BookImportOptionsView: View {
                         Picker("选择方式", selection: $directoryMode) {
                             Text("系统文件").tag(false)
                             Text("只看指定格式").tag(true)
-                        }.pickerStyle(.segmented)
+                        }.jerreaderAdaptivePicker()
                         Text("先选择文件格式")
                             .font(.headline)
                         Text("选到不支持的文件时会提示，不会导入。")
@@ -2389,11 +2394,7 @@ private struct BookImportOptionsView: View {
                         }
 
                         LazyVGrid(
-                            columns: [
-                                GridItem(.flexible()),
-                                GridItem(.flexible()),
-                                GridItem(.flexible()),
-                            ],
+                            columns: Array(repeating: GridItem(.flexible()), count: typeSize.isAccessibilitySize ? 1 : 3),
                             spacing: 10
                         ) {
                             ForEach(LibraryShelfPolicy.importChoices(for: shelf)) { format in
@@ -2414,7 +2415,7 @@ private struct BookImportOptionsView: View {
                                         isChosen(format) ? JerreaderTheme.onPrimaryAction : JerreaderTheme.accent
                                     )
                                     .frame(maxWidth: .infinity)
-                                    .frame(height: 66)
+                                    .frame(minHeight: 66)
                                     .background(
                                         isChosen(format)
                                             ? JerreaderTheme.accent
@@ -2545,7 +2546,7 @@ private struct BookImportOptionsView: View {
             }
             .foregroundStyle(photoScanSelected ? JerreaderTheme.onPrimaryAction : JerreaderTheme.accent)
             .frame(maxWidth: .infinity)
-            .frame(height: 66)
+            .frame(minHeight: 66)
             .background(
                 photoScanSelected ? JerreaderTheme.accent : JerreaderTheme.accentFill,
                 in: RoundedRectangle(cornerRadius: 13)

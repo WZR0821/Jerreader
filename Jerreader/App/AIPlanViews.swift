@@ -349,7 +349,7 @@ struct ChatGPTPlanWelcomeView: View {
             .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 20)
         }
         .background(JerreaderCanvasBackground())
-        .presentationDetents([.large])
+        .jerreaderPageSheet()
         .interactiveDismissDisabled()
         .sensoryFeedback(.success, trigger: appeared)
         .onAppear {

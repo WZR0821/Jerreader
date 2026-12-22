@@ -280,7 +280,7 @@ struct LookupView: View {
         .sensoryFeedback(.success, trigger: resultID)
         .sheet(item: $referenceDictionaryTerm) { item in
             SystemDictionaryView(term: item.term)
-                .ignoresSafeArea()
+                .presentationSizing(.page)
         }
         .alert(item: $alert) { item in
             Alert(

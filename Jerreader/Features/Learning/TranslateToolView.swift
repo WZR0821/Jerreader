@@ -481,7 +481,7 @@ struct TranslateToolView: View {
         }
         .sheet(item: $referenceDictionaryTerm) { item in
             SystemDictionaryView(term: item.term)
-                .ignoresSafeArea()
+                .presentationSizing(.page)
         }
         .alert(item: $learningAlert) { item in
             Alert(

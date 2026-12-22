@@ -366,13 +366,23 @@ struct JerreaderPillPicker<Value: Hashable>: View {
     var surface = JerreaderSurfacePolicy()
 
     var body: some View {
-        HStack(spacing: 4) {
-            ForEach(options) { option in
-                optionButton(option)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 4) {
+                ForEach(options) { option in
+                    optionButton(option)
+                }
             }
+            .padding(4)
+            .jerreaderCapsuleTrack(glass: glassTrack && surface.drawsGlass, fallback: JerreaderTheme.mutedSurface)
+
+            Picker("切换栏目", selection: $selection) {
+                ForEach(options) { option in
+                    Text(option.title).tag(option.value)
+                }
+            }
+            .pickerStyle(.menu)
+            .frame(minHeight: 44)
         }
-        .padding(4)
-        .jerreaderCapsuleTrack(glass: glassTrack && surface.drawsGlass, fallback: JerreaderTheme.mutedSurface)
         .sensoryFeedback(.selection, trigger: selection)
     }
 
@@ -1057,6 +1067,66 @@ extension View {
             scrollContentBackground(.hidden)
         } else {
             self
+        }
+    }
+}
+
+// MARK: - Adaptive sheets
+
+extension View {
+    /// Use the system page width on iPad. Keep the grabber available when
+    /// scrolling takes priority and only offer medium when it is usable.
+    func jerreaderPageSheet(expandable: Bool = false) -> some View {
+        modifier(JerreaderPageSheet(expandable: expandable))
+    }
+
+    /// Phone-sized initial stop, with an escape to full height for long text.
+    func jerreaderShortSheet(height: CGFloat) -> some View {
+        modifier(JerreaderShortSheet(height: height))
+    }
+}
+
+private struct JerreaderPageSheet: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.verticalSizeClass) private var verticalSize
+    let expandable: Bool
+
+    func body(content: Content) -> some View {
+        let medium = expandable && verticalSize != .compact && !typeSize.isAccessibilitySize
+        content
+            .presentationSizing(.page)
+            .presentationDetents(medium ? [.medium, .large] : [.large])
+            .presentationDragIndicator(.visible)
+            .presentationContentInteraction(.scrolls)
+            .scrollDismissesKeyboard(.interactively)
+    }
+}
+
+private struct JerreaderShortSheet: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let height: CGFloat
+
+    func body(content: Content) -> some View {
+        content
+            .presentationSizing(.form)
+            .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(height), .large])
+            .presentationDragIndicator(.visible)
+            .presentationContentInteraction(.scrolls)
+    }
+}
+
+extension View {
+    func jerreaderAdaptivePicker() -> some View { modifier(AdaptivePickerStyle()) }
+}
+
+private struct AdaptivePickerStyle: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if typeSize.isAccessibilitySize {
+            content.pickerStyle(.menu)
+        } else {
+            content.pickerStyle(.segmented)
         }
     }
 }
