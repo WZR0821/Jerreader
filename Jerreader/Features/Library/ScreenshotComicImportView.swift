@@ -752,6 +752,8 @@ struct ScreenshotComicImportView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var gridWidth: CGFloat = 360
     @State private var model = ScreenshotComicImportModel()
     @State private var editingPages = false
     @State private var dragging: UUID?
@@ -962,7 +964,7 @@ struct ScreenshotComicImportView: View {
             VStack(alignment: .leading, spacing: JerreaderSpacing.lg) {
                 summary
                 if !model.entries.isEmpty || !model.previous.isEmpty {
-                    HStack {
+                    LearningActions {
                         Button("编辑页面") { editingPages = true }.disabled(model.entries.isEmpty)
                             .accessibilityIdentifier("picture-editor")
                         Button("撤销编辑") {
@@ -975,7 +977,8 @@ struct ScreenshotComicImportView: View {
                 }
                 notices
                 LazyVGrid(
-                    columns: Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: 3),
+                    columns: Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top),
+                                   count: typeSize.isAccessibilitySize ? 1 : (gridWidth < 310 ? 2 : 3)),
                     alignment: .leading,
                     spacing: 12
                 ) {
@@ -989,6 +992,9 @@ struct ScreenshotComicImportView: View {
                     newBookSettings
                 }
             }
+            .frame(maxWidth: 720)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
+            .frame(maxWidth: .infinity)
             .padding(.horizontal, JerreaderTheme.pagePadding)
             .padding(.top, JerreaderSpacing.sm)
             .padding(.bottom, JerreaderSpacing.xl)
@@ -1193,7 +1199,7 @@ struct ScreenshotComicImportView: View {
                     Text("中文").tag("zh")
                     Text("英语").tag("en")
                 }
-                .pickerStyle(.segmented)
+                .jerreaderAdaptivePicker()
             }
         }
         .jerreaderPaperCard(padding: 16)
@@ -1218,7 +1224,7 @@ struct ScreenshotComicImportView: View {
                     Text("加到末尾").tag(false)
                     Text("插到当前页之后").tag(true)
                 }
-                .pickerStyle(.segmented)
+                .jerreaderAdaptivePicker()
                 .accessibilityIdentifier("screenshot-insert-position")
             }
         }

@@ -29,6 +29,26 @@ struct PhotoScanFrameTests {
         let full = G.fullFrame()
         let square = [pt(0.25, 0.25), pt(0.75, 0.25), pt(0.75, 0.75), pt(0.25, 0.75)]
 
+        let wide = CGRect(x: 80, y: 32, width: 640, height: 800)
+        let narrow = CGRect(x: 24, y: 72, width: 240, height: 300)
+        for index in 0..<4 {
+            for edge in [false, true] {
+                var drag = G.Drag(quad: square, frame: wide)
+                func move(_ quad: [CGPoint], _ frame: CGRect, _ delta: CGSize) -> [CGPoint] {
+                    let step = drag.update(quad: quad, frame: frame, translation: delta)
+                    return edge
+                        ? G.movedEdge(start: step.start, edge: index, translation: step.delta, size: frame.size)
+                        : G.movedCorner(start: step.start, corner: index, translation: step.delta, size: frame.size)
+                }
+                let moved = move(square, wide, CGSize(width: 32, height: 40))
+                let resized = move(moved, narrow, CGSize(width: 10, height: 18))
+                expect(resized == moved && moved != square, "resize preserves the accepted normalized position")
+                let continued = move(resized, narrow, CGSize(width: 22, height: 33))
+                expect(continued != resized, "drag continues in new coordinates")
+                expect(move(continued, wide, .zero) == continued && drag.original == square, "resize back and undo")
+            }
+        }
+
         // Area and convexity.
         expect(abs(G.area(full) - 1) < 1e-9, "the full frame is the whole photo")
         expect(abs(G.area(square) - 0.25) < 1e-9, "a centred half-size square is a quarter")

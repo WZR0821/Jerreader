@@ -42,9 +42,10 @@ struct QuizSessionView: View {
                 } else if failure == nil { ProgressView() }
             }
             .padding(.horizontal, JerreaderTheme.pagePadding)
-            .padding(.vertical, JerreaderSpacing.md)
+            .padding(.top, JerreaderSpacing.md)
+            .padding(.bottom, JerreaderSpacing.xl)
             .frame(maxWidth: 720)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity)
         }
         .background(JerreaderCanvasBackground())
         .learningReaderCover($reader)
@@ -131,7 +132,10 @@ struct QuizSessionView: View {
             ForEach(Array(payload.options.enumerated()).filter { !hiddenOptions.contains($0.offset) }, id: \.offset) { offset, option in
                 Button { choose(offset, payload: payload) } label: {
                     HStack {
-                        Text(option).frame(maxWidth: .infinity, alignment: .leading).multilineTextAlignment(.leading)
+                        Text(option)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .multilineTextAlignment(.leading)
                         if answered != nil, offset == payload.answer { Image(systemName: "checkmark.circle.fill").foregroundStyle(JerreaderTheme.jade) }
                         else if answered != nil, picks.first == offset { Image(systemName: "xmark.circle.fill").foregroundStyle(JerreaderTheme.vermilion) }
                     }

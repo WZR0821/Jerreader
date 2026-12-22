@@ -367,8 +367,6 @@ struct LookupView: View {
             selection: $selectedLanguage,
             minHeight: 40
         )
-        // One row of pills: 自动识别 still fits whole at this size.
-        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("查询语言")
     }

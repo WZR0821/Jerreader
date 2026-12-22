@@ -25,7 +25,8 @@ struct PhotoScanFrameEditor: View {
     let onDone: ([CGPoint]) -> Void
 
     @State private var quad: [CGPoint]
-    @State private var dragStart: [CGPoint]?
+    @State private var drag: PhotoScanFrameGeometry.Drag?
+    @GestureState private var touchingHandle = false
     @State private var activeHandle: Handle?
     /// The touch, in the photo area's own coordinates.
     @State private var finger: CGPoint = .zero
@@ -76,17 +77,22 @@ struct PhotoScanFrameEditor: View {
     }
 
     var body: some View {
-        GeometryReader { _ in
+        GeometryReader { window in
             ZStack {
                 Color.black.ignoresSafeArea()
                 VStack(spacing: 0) {
-                    Text(hintText)
-                        .font(.footnote)
-                        .foregroundStyle(.white.opacity(0.88))
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: .infinity, minHeight: 40)
-                        .padding(.horizontal, 16)
-                        .accessibilityIdentifier("photoFrame.hint")
+                    ScrollView {
+                        Text(hintText)
+                            .font(.footnote)
+                            .foregroundStyle(.white.opacity(0.88))
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: .infinity, minHeight: 40)
+                            .padding(.horizontal, 16)
+                            .accessibilityIdentifier("photoFrame.hint")
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .frame(maxHeight: max(40, min(100, window.size.height * 0.16)))
+                    .fixedSize(horizontal: false, vertical: true)
                     canvas
                     controls
                     bottomBar
@@ -99,6 +105,10 @@ struct PhotoScanFrameEditor: View {
                       abs(value.translation.height) < 40, activeHandle == nil else { return }
                 onCancel()
             })
+            .onChange(of: touchingHandle) { _, touching in
+                // Rotation can cancel the recognizer without calling onEnded.
+                if !touching { finishDrag() }
+            }
             .accessibilityAction(.escape, onCancel)
         }
         .background(Color.black.ignoresSafeArea())
@@ -230,34 +240,43 @@ struct PhotoScanFrameEditor: View {
 
     private func dragGesture(_ handle: Handle, rect: CGRect) -> some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .named("photoFrameRoot"))
+            .updating($touchingHandle) { _, state, _ in state = true }
             .onChanged { value in
-                if dragStart == nil {
-                    dragStart = quad
+                let frame = rect.offsetBy(dx: areaOrigin.x, dy: areaOrigin.y)
+                if drag == nil {
+                    drag = PhotoScanFrameGeometry.Drag(quad: quad, frame: frame)
                     activeHandle = handle
                     selected = handle
                 }
-                guard activeHandle == handle, let start = dragStart else { return }
+                guard activeHandle == handle,
+                      let segment = drag?.update(quad: quad, frame: frame, translation: value.translation)
+                else { return }
                 let candidate: [CGPoint]
                 finger = CGPoint(x: value.location.x - areaOrigin.x, y: value.location.y - areaOrigin.y)
                 switch handle {
                 case let .corner(index):
                     candidate = PhotoScanFrameGeometry.movedCorner(
-                        start: start, corner: index, translation: value.translation, size: rect.size
+                        start: segment.start, corner: index, translation: segment.delta, size: rect.size
                     )
                 case let .edge(index):
                     candidate = PhotoScanFrameGeometry.movedEdge(
-                        start: start, edge: index, translation: value.translation, size: rect.size
+                        start: segment.start, edge: index, translation: segment.delta, size: rect.size
                     )
                 }
                 if PhotoScanFrameGeometry.isAcceptable(candidate) { quad = candidate }
             }
             .onEnded { _ in
                 guard activeHandle == handle else { return }
-                if let start = dragStart, start != quad { remember(start) }
-                fittedPoints = quad
-                dragStart = nil
-                activeHandle = nil
+                finishDrag()
             }
+    }
+
+    private func finishDrag() {
+        guard let original = drag?.original else { return }
+        if original != quad { remember(original) }
+        fittedPoints = quad
+        drag = nil
+        activeHandle = nil
     }
 
     /// VoiceOver: move a handle a little (1 % of the photo).
@@ -384,22 +403,15 @@ struct PhotoScanFrameEditor: View {
             Button("取消", action: onCancel)
                 .foregroundStyle(.white)
                 .accessibilityIdentifier("photoFrame.cancel")
-            Spacer(minLength: 4)
-            Button("自动") { set(autoQuad) }
-                .buttonStyle(.bordered)
-                .tint(.white)
-                .accessibilityIdentifier("photoFrame.auto")
-            Button("整张") { set(PhotoScanFrameGeometry.fullFrame()) }
-                .buttonStyle(.bordered)
-                .tint(.white)
-                .accessibilityIdentifier("photoFrame.full")
-            if let aiQuad {
-                Button("AI 建议") { set(aiQuad) }
-                    .buttonStyle(.bordered)
-                    .tint(JerreaderTheme.accent)
-                    .accessibilityIdentifier("photoFrame.ai")
+            Spacer(minLength: 0)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { framePresets }
+                    .fixedSize(horizontal: true, vertical: false)
+                Menu("调框") { framePresets }
+                    .tint(.white)
+                    .accessibilityIdentifier("photoFrame.presets")
             }
-            Spacer(minLength: 4)
+            Spacer(minLength: 0)
             Button("完成") { onDone(quad) }
                 .fontWeight(.semibold)
                 .buttonStyle(.borderedProminent)
@@ -409,7 +421,26 @@ struct PhotoScanFrameEditor: View {
         }
         .font(.body)
         .padding(.horizontal, 16)
-        .frame(height: 60)
+        .frame(minHeight: 60)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+    }
+
+    @ViewBuilder
+    private var framePresets: some View {
+        Button("自动") { set(autoQuad) }
+            .buttonStyle(.bordered)
+            .tint(.white)
+            .accessibilityIdentifier("photoFrame.auto")
+        Button("整张") { set(PhotoScanFrameGeometry.fullFrame()) }
+            .buttonStyle(.bordered)
+            .tint(.white)
+            .accessibilityIdentifier("photoFrame.full")
+        if let aiQuad {
+            Button("AI 建议") { set(aiQuad) }
+                .buttonStyle(.bordered)
+                .tint(JerreaderTheme.accent)
+                .accessibilityIdentifier("photoFrame.ai")
+        }
     }
 
     private func set(_ newQuad: [CGPoint]) {

@@ -216,14 +216,30 @@ final class JerreaderPhotoScanUITests: XCTestCase {
         let folder = try XCTUnwrap(ProcessInfo.processInfo.environment["JERREADER_PHOTO_IMPORT_DIR"])
         launch(folder: folder, extraArguments: [])
         let next = app.buttons["photoScan.continue"]
-        func ready() -> Bool {
-            next.exists && next.isEnabled && !self.element("photoScan.progress").exists
+        // Read readiness from one tree. Each independent query requests a
+        // fresh snapshot of all 31 cards and competes with the scanner.
+        func ready(checkAnchor: Bool) -> Bool {
+            guard let snapshot = try? app.windows.firstMatch.snapshot() else { return false }
+            var pending = snapshot.children
+            var canContinue = false
+            var anchorEnabled = !checkAnchor
+            while let item = pending.popLast() {
+                if item.identifier == "photoScan.progress" { return false }
+                if item.identifier == "photoScan.continue" { canContinue = item.isEnabled }
+                if item.identifier == "photoScan.frame.\(target)" { anchorEnabled = item.isEnabled }
+                pending.append(contentsOf: item.children)
+            }
+            return canContinue && anchorEnabled
         }
         let preview = element("photoScan.preview")
         XCTAssertTrue(preview.waitForExistence(timeout: 60))
         shot("return-preview", "first")
         XCTAssertFalse(next.isEnabled)
-        XCTAssertTrue(waitUntil(timeout: 1200) { ready() && self.pageCount() >= 25 })
+        XCTAssertTrue(waitUntil(timeout: 1200) {
+            if ready(checkAnchor: false) && self.pageCount() >= 25 { return true }
+            Thread.sleep(forTimeInterval: 3)
+            return false
+        })
         XCTAssertEqual(pageCount(), 31)
         XCTAssertFalse(preview.exists)
         // Read both values from one accessibility tree. Querying live frames one
@@ -272,7 +288,9 @@ final class JerreaderPhotoScanUITests: XCTestCase {
                 start.press(forDuration: 0.2, thenDragTo: start.withOffset(CGVector(dx: -10, dy: -10)))
                 XCTAssertTrue(app.buttons["撤销调框"].isEnabled)
                 if action == "返回" {
-                    let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.022, dy: 0.27))
+                    // The editor reserves the first 16 points on every window size.
+                    let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.27))
+                        .withOffset(CGVector(dx: 10, dy: 0))
                     edge.press(forDuration: 0.1, thenDragTo: edge.withOffset(CGVector(dx: 160, dy: 0)))
                 } else {
                     app.buttons[action == "完成" ? "photoFrame.done" : "photoFrame.cancel"].tap()
@@ -289,7 +307,7 @@ final class JerreaderPhotoScanUITests: XCTestCase {
                     XCTAssertLessThanOrEqual(drift, 2)
                 }
                 try measure("immediate")
-                XCTAssertTrue(waitUntil(timeout: 150) { ready() && anchor.isEnabled })
+                XCTAssertTrue(waitUntil(timeout: 150) { ready(checkAnchor: true) })
                 Thread.sleep(forTimeInterval: 0.6)
                 try measure("settled")
                 if round == 3 { shot("return-\(target)", "\(action)-\(round)") }
@@ -347,6 +365,41 @@ final class JerreaderPhotoScanUITests: XCTestCase {
         app.buttons["photoFrame.cancel"].tap()
         XCTAssertTrue(waitUntil(timeout: 30) { !self.element("library-photo-frame").exists })
         app.terminate()
+    }
+
+    func testIPadPhotoSourceAndComicConfirmation() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+        executionTimeAllowance = 360
+        let folder = try XCTUnwrap(ProcessInfo.processInfo.environment["JERREADER_PHOTO_IMPORT_DIR"])
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        launch(folder: folder, extraArguments: [])
+        defer { app.terminate() }
+        let next = app.buttons["photoScan.continue"]
+        XCTAssertTrue(waitUntil(timeout: 180) { next.exists && next.isEnabled && !self.element("photoScan.progress").exists })
+        app.buttons["photoScan.addMore"].tap()
+        let library = app.buttons["photoScan.source.library"]
+        XCTAssertTrue(library.waitForExistence(timeout: 8))
+        XCTAssertTrue(library.isHittable)
+        shot("S05", "source")
+        app.navigationBars["添加照片"].buttons["取消"].tap()
+        XCTAssertTrue(library.waitForNonExistence(timeout: 5))
+        next.tap()
+        let confirm = app.buttons["screenshot-import-confirm"]
+        let target = app.buttons["screenshot-target-new"]
+        XCTAssertTrue(waitUntil(timeout: 30) { confirm.exists || target.exists })
+        if target.exists { target.tap() }
+        XCTAssertTrue(confirm.waitForExistence(timeout: 30))
+        let title = app.textFields["screenshot-title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 10))
+        if !title.isHittable { app.scrollViews.firstMatch.swipeUp() }
+        title.tap()
+        title.typeText("iPad long local title 0123456789 abcdefghijklmnopqrstuvwxyz")
+        XCTAssertTrue(confirm.isEnabled && confirm.isHittable)
+        shot("S06", "title")
+        app.buttons["screenshot-import-cancel"].tap()
+        XCTAssertTrue(confirm.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(next.isHittable)
     }
 
     func testFullPhotoBatchFreesOneSlotAfterDeletion() throws {
@@ -822,7 +875,8 @@ final class JerreaderPhotoScanUITests: XCTestCase {
 
     private func shot(_ page: String, _ state: String) {
         Thread.sleep(forTimeInterval: 0.8)
-        let attachment = XCTAttachment(screenshot: app.screenshot())
+        let attachment = XCTAttachment(screenshot: UIDevice.current.userInterfaceIdiom == .pad
+            ? XCUIScreen.main.screenshot() : app.screenshot())
         attachment.name = "\(page)__\(state)__ios"
         attachment.lifetime = .keepAlways
         add(attachment)

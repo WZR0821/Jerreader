@@ -129,8 +129,6 @@ struct LearningHubView: View {
             minHeight: 44,
             glassTrack: glass
         )
-        // The bar stays one height: its labels stop growing at xLarge.
-        .dynamicTypeSize(...DynamicTypeSize.xLarge)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("切换今天、词句本、练习或翻译")
     }

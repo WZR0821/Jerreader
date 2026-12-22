@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// 2.10.0 R3 (iOS 界面, writer B): the learning screens with the fixture store and the mock model
@@ -31,7 +32,10 @@ final class JerreaderLearningUIUITests: XCTestCase {
     }
 
     private func openLearningTab() {
-        let tab = app.tabBars.buttons["学习"]
+        let sidebar = app.cells["学习"].firstMatch
+        let tab = UIDevice.current.userInterfaceIdiom == .pad
+            ? (sidebar.exists ? sidebar : app.buttons["学习"].firstMatch)
+            : app.tabBars.buttons["学习"]
         XCTAssertTrue(tab.waitForExistence(timeout: 20))
         tab.tap()
     }
@@ -154,6 +158,7 @@ final class JerreaderLearningUIUITests: XCTestCase {
 
     /// 演示 → 整理结果 → 加入一个词 → 做一组演示题（选择、填空、排序）→ 结果页。
     func testQuizSessionFinalOptionAndFeedbackAtLargeSize() {
+        executionTimeAllowance = 480
         launch(["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityM"])
         openLearningTab()
         let demo = element("today-demo")

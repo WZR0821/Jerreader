@@ -152,12 +152,15 @@ struct AIUsageSummaryRow: View {
 
 /// A usage line in footnote grey that wraps only between its parts.
 struct AIUsageLineText: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let line: String
 
     init(_ line: String) { self.line = line }
 
     var body: some View {
-        Text(AIUsageNaming.drawn(line))
+        Text(typeSize.isAccessibilitySize ? line : AIUsageNaming.drawn(line))
+            .lineLimit(nil)
+            .fixedSize(horizontal: false, vertical: true)
             .font(.footnote).foregroundStyle(.secondary)
             .accessibilityLabel(line)
     }
@@ -287,7 +290,7 @@ struct AIUsagePageView: View {
                 Picker("时间范围", selection: $range) {
                     ForEach(AIUsageRange.pageRanges) { Text($0.title).tag($0) }
                 }
-                .pickerStyle(.segmented)
+                .jerreaderAdaptivePicker()
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets())
                 .accessibilityIdentifier("usageRangePicker")
@@ -296,6 +299,8 @@ struct AIUsagePageView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(AIUsageNumber.tokens(totals.totalTokens))
                         .font(.title3.weight(.semibold))
+                        .monospacedDigit()
+                        .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("usageTotalTokens")
                     if !totals.isEmpty {
                         AIUsageLineText(AIUsageNaming.line(totals))
@@ -355,7 +360,7 @@ struct AIUsagePageView: View {
 
     private func groupRow(title: String, subtitle: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(title)
+            Text(title).fixedSize(horizontal: false, vertical: true)
             AIUsageLineText(subtitle)
         }
         .accessibilityElement(children: .combine)

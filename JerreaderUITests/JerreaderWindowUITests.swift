@@ -166,7 +166,8 @@ final class JerreaderWindowUITests: XCTestCase {
 
     private func attach(_ name: String) {
         Thread.sleep(forTimeInterval: 0.6)
-        let attachment = XCTAttachment(screenshot: app.screenshot())
+        let attachment = XCTAttachment(screenshot: UIDevice.current.userInterfaceIdiom == .pad
+            ? XCUIScreen.main.screenshot() : app.screenshot())
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
@@ -262,6 +263,52 @@ final class JerreaderWindowUITests: XCTestCase {
         lookupPanel.buttons["关闭"].tap()
         waitUntilGone(lookupPanel, timeout: 5, "关闭 puts the panel away")
         app.terminate()
+    }
+
+    func testIPadDraggedReaderWindowsSurviveRotation() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+        executionTimeAllowance = 360
+        defer { XCUIDevice.shared.orientation = .portrait }
+        for word in [true, false] {
+            XCUIDevice.shared.orientation = .portrait
+            launch(quickTranslation: !word)
+            if word { tapWord() } else { translateASentence() }
+            let handle = element(word ? "word-window-drag-handle" : "translation-card-drag-handle")
+            XCTAssertTrue(handle.waitForExistence(timeout: 8))
+            let card = element(word ? "word-window" : "translation-card-diagnostic")
+            let before = settledFrame(of: card)
+            // Stay below the dismissal threshold even on a short answer.
+            let offset = CGVector(dx: 0, dy: min(40, before.height * 0.32))
+            let grip = settledFrame(of: handle)
+            let window = app.windows.firstMatch
+            let start = window.coordinate(withNormalizedOffset: .zero).withOffset(
+                CGVector(dx: grip.midX - window.frame.minX, dy: grip.midY - window.frame.minY))
+            attach(word ? "ipad-word-before" : "ipad-translation-before")
+            start.press(forDuration: 0.2, thenDragTo: start.withOffset(offset),
+                        withVelocity: .slow, thenHoldForDuration: 0.35)
+            XCTAssertTrue(card.exists)
+            attach(word ? "ipad-word-drag" : "ipad-translation-drag")
+            XCTAssertNotEqual(settledFrame(of: handle).origin, grip.origin)
+            XCUIDevice.shared.orientation = .landscapeLeft
+            let bounds = app.windows.firstMatch
+            let rotated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                bounds.frame.width > bounds.frame.height
+            }, object: bounds)
+            XCTAssertEqual(XCTWaiter.wait(for: [rotated], timeout: 10), .completed)
+            // The new window can precede Readium's re-pagination. Keep a
+            // final frame with the text visible, not the loading spinner.
+            XCTAssertTrue(page.waitForExistence(timeout: 20))
+            Thread.sleep(forTimeInterval: 2)
+            let rect = settledFrame(of: card)
+            XCTAssertFalse(rect.isEmpty)
+            XCTAssertTrue(bounds.frame.insetBy(dx: -1, dy: -1).contains(rect))
+            let close = app.buttons[word ? "word-window-close" : "关闭翻译"].firstMatch
+            XCTAssertTrue(close.isHittable)
+            attach(word ? "ipad-word-landscape" : "ipad-translation-landscape")
+            close.tap()
+            waitUntilGone(card, timeout: 6, "The rotated card should close")
+            app.terminate()
+        }
     }
 
     func testWordWindowCloseButtonHasA44PointHitArea() {
@@ -437,6 +484,31 @@ final class JerreaderWindowUITests: XCTestCase {
         XCTAssertFalse(lookupPanel.exists, "the same tap must not open the panel")
         XCTAssertEqual(progress(), before, "the page turned with the tap that closed the window")
         app.terminate()
+    }
+
+    func testIPadDismissMenuThenDismissTranslationWithoutTurningPage() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+        launch(quickTranslation: true)
+        defer { app.terminate() }
+        translateASentence()
+        let before = progress()
+        let card = element("translation-card-diagnostic")
+        let point = pointClear(of: settledFrame(of: card), edge: true)
+        element("translation-card-more").tap()
+        let secondary = app.buttons["其他操作"].firstMatch
+        XCTAssertTrue(secondary.waitForExistence(timeout: 5))
+        secondary.tap()
+        let retry = app.buttons["重新翻译"].firstMatch
+        XCTAssertTrue(retry.waitForExistence(timeout: 5))
+        tapScreen(at: point)
+        XCTAssertTrue(retry.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(secondary.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(card.exists)
+        XCTAssertEqual(progress(), before)
+        attach("ipad-menu-dismissed")
+        tapScreen(at: point)
+        XCTAssertTrue(card.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(progress(), before)
     }
 
     func testTapAwayFromTheTranslationWindowOnlyClosesAndKeepsThePage() {

@@ -128,7 +128,26 @@ enum SettingsTint {
     static var guide: Color { JerreaderTheme.dynamic(light: 0x5F6B7A, dark: 0xA4AEBB) }
 }
 
-/// Icon, name and one line of detail: the row used for providers.
+/// Let a long model identifier take the full row before moving its
+/// status badge to the next line. Keep the distinguishing suffix visible.
+private struct ModelTitle: View {
+    let title: String
+    let tag: String?
+    var color: Color = .primary
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 7) { label }.fixedSize(horizontal: true, vertical: false)
+            VStack(alignment: .leading, spacing: 4) { label }
+        }
+    }
+
+    @ViewBuilder private var label: some View {
+        Text(title).foregroundStyle(color).lineLimit(nil).fixedSize(horizontal: false, vertical: true)
+        if let tag { TagLabel(text: tag) }
+    }
+}
+
 struct ProviderRowLabel: View {
     var provider: DirectAIProviderChoice
     var name: String?
@@ -142,11 +161,8 @@ struct ProviderRowLabel: View {
         HStack(spacing: 13) {
             ProviderIcon(provider: provider, name: name, size: iconSize)
             VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 7) {
-                    Text(title).foregroundStyle(Color.primary).lineLimit(1)
-                    if let tag { TagLabel(text: tag) }
-                }
-                Text(detail).font(.footnote).foregroundStyle(detailColor).lineLimit(2)
+                ModelTitle(title: title, tag: tag)
+                Text(detail).font(.footnote).foregroundStyle(detailColor).fixedSize(horizontal: false, vertical: true)
             }
             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
         }
@@ -163,11 +179,8 @@ struct ModelLabel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 7) {
-                Text(id).foregroundStyle(dimmed ? Color.secondary : Color.primary).lineLimit(1)
-                if let tag { TagLabel(text: tag) }
-            }
-            if let detail { Text(detail).font(.footnote).foregroundStyle(Color.secondary).lineLimit(1) }
+            ModelTitle(title: id, tag: tag, color: dimmed ? .secondary : .primary)
+            if let detail { Text(detail).font(.footnote).foregroundStyle(Color.secondary).fixedSize(horizontal: false, vertical: true) }
         }
         .padding(.vertical, ListMetrics.twoLinePadding)
     }
@@ -181,9 +194,10 @@ struct ValueRow: View {
 
     var body: some View {
         HStack {
-            Text(title).foregroundStyle(Color.primary)
-            Spacer()
-            Text(value).lineLimit(1).foregroundStyle(warn ? Color.orange : Color.secondary)
+            LabeledContent {
+                Text(value).foregroundStyle(warn ? Color.orange : Color.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } label: { Text(title).foregroundStyle(Color.primary) }
             JerreaderSymbol(name: "chevron.right", size: 16)
                 .foregroundStyle(Color(uiColor: .tertiaryLabel))
         }
@@ -266,8 +280,8 @@ struct ProviderHeader: View {
             ProviderIcon(provider: provider, name: name, size: 48)
             VStack(alignment: .leading, spacing: 3) {
                 if let caption { JerreaderEyebrow(text: caption) }
-                Text(title).font(.title3.weight(.bold)).lineLimit(2).minimumScaleFactor(0.7)
-                Text(detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                Text(title).font(.title3.weight(.bold)).fixedSize(horizontal: false, vertical: true)
+                Text(detail).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
         }
@@ -493,6 +507,9 @@ private struct SettingsListStyle: ViewModifier {
     func body(content: Content) -> some View {
         content
             .listStyle(.insetGrouped)
+            .scrollDismissesKeyboard(.interactively)
+            .frame(maxWidth: 720)
+            .frame(maxWidth: .infinity)
             .scrollContentBackground(.hidden)
             .background(JerreaderCanvasBackground())
             .environment(\.defaultMinListRowHeight, rowHeight)

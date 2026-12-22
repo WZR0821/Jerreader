@@ -169,7 +169,9 @@ struct AppSettingsView: View {
                     Text(title).foregroundStyle(Color.primary).layoutPriority(1)
                     if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
                     if let value {
-                        Text(value).foregroundStyle(warn ? Color.orange : Color.secondary).lineLimit(1)
+                        Text(value).foregroundStyle(warn ? Color.orange : Color.secondary)
+                            .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                            .truncationMode(.middle)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1424,7 +1426,7 @@ struct TranslationPreferencesSection: View {
                     AIModelsView(store: settings)
                 } label: {
                     LabeledContent("AI 大模型") {
-                        Text(activeModelSummary).lineLimit(1)
+                        Text(activeModelSummary).fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .accessibilityIdentifier("aiModelsLink")

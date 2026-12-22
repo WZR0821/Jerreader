@@ -42,7 +42,7 @@ struct GrammarNotebookView: View {
                     HStack(alignment: .firstTextBaseline, spacing: JerreaderSpacing.xs) {
                         JerreaderSymbol(name: "note.text", size: 15)
                             .foregroundStyle(JerreaderTheme.vermilion)
-                        Text(note.title).font(.headline)
+                        Text(note.title).font(.headline).fixedSize(horizontal: false, vertical: true)
                     }
                     Text(note.sentence).textSelection(.enabled)
                         .font(.system(.body, design: .serif))
@@ -129,22 +129,21 @@ struct GrammarNoteEditor: View {
             LearningPage {
                 if let error { Text(error).font(.subheadline).foregroundStyle(JerreaderTheme.vermilion) }
                 LearningCard {
-                LearningTextField(title: "标题", text: $draft.title)
-                HStack {
-                    // The picker carries the label for VoiceOver.
-                    Text("语言").font(.subheadline.weight(.semibold))
-                        .accessibilityHidden(true)
-                    Spacer(minLength: JerreaderSpacing.xs)
-                    Picker("语言", selection: $draft.language) {
-                        Text("日语").tag("ja")
-                        Text("中文").tag("zh-Hans")
-                        Text("英语").tag("en")
-                        if !["ja", "zh-Hans", "en"].contains(draft.language) {
-                            Text(learningLanguageName(draft.language)).tag(draft.language)
+                    LearningTextField(title: "标题", text: $draft.title)
+                    LabeledContent {
+                        // The picker carries the label for VoiceOver.
+                        Picker("语言", selection: $draft.language) {
+                            Text("日语").tag("ja")
+                            Text("中文").tag("zh-Hans")
+                            Text("英语").tag("en")
+                            if !["ja", "zh-Hans", "en"].contains(draft.language) {
+                                Text(learningLanguageName(draft.language)).tag(draft.language)
+                            }
                         }
+                    } label: {
+                        Text("语言").font(.subheadline.weight(.semibold)).accessibilityHidden(true)
                     }
-                }
-                LearningTextField(title: "标签，用逗号分隔", text: $draft.tags)
+                    LearningTextField(title: "标签，用逗号分隔", text: $draft.tags)
                 }
                 LearningCard {
                     JerreaderEyebrow(text: "原句")

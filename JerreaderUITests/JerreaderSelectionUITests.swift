@@ -1399,6 +1399,29 @@ final class JerreaderSelectionUITests: XCTestCase {
         let window = app.windows.firstMatch
         let action = app.buttons["导入电子书"].firstMatch
         XCTAssertTrue(action.waitForExistence(timeout: 15))
+        let original = window.frame
+        // On iPadOS 26 a full-screen window can expose a system resize
+        // handle. Drag that handle, never an in-app stand-in for a window.
+        func resize(to point: CGPoint) {
+            let origin = window.coordinate(withNormalizedOffset: .zero)
+            let start = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
+                .withOffset(CGVector(dx: -9, dy: -9))
+            let frame = window.frame
+            let end = origin.withOffset(CGVector(dx: point.x - frame.minX, dy: point.y - frame.minY))
+            start.press(forDuration: 0.25, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.4)
+            Thread.sleep(forTimeInterval: 1)
+        }
+        let wasFull = abs(original.minX) <= 1 && abs(original.minY) <= 1 && original.width >= 800
+        if #available(iOS 26.0, *), wasFull {
+            resize(to: CGPoint(x: compact ? 410 : 650, y: original.maxY - (compact ? 12 : 265)))
+            captureIPad(app, name: compact ? "resize-compact" : "resize-free")
+        }
+        defer {
+            if wasFull, window.exists, window.frame != original {
+                resize(to: CGPoint(x: original.maxX - 3, y: original.maxY - 3))
+                captureIPad(app, name: "resize-restored")
+            }
+        }
         let frame = window.frame
         if compact {
             try XCTSkipUnless(window.horizontalSizeClass == .compact, "需要系统窄分屏")
@@ -1417,7 +1440,106 @@ final class JerreaderSelectionUITests: XCTestCase {
         add(image)
         action.tap()
         XCTAssertTrue(app.navigationBars["导入书籍"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["取消"].firstMatch.isHittable)
+        let cancel = app.navigationBars["导入书籍"].buttons["取消"].firstMatch
+        XCTAssertTrue(cancel.isHittable)
+        captureIPad(app, name: compact ? "compact-import" : "offset-import")
+        cancel.tap()
+        XCTAssertTrue(app.navigationBars["导入书籍"].waitForNonExistence(timeout: 6))
+    }
+
+    func testIPadLibrarySheetsAndTabs() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--jerreader-learning-ui-fixture", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        defer { app.terminate() }
+
+        func tap(_ label: String) {
+            let sidebar = app.cells[label].firstMatch
+            let button = ["学习", "设置"].contains(label) && sidebar.exists
+                ? sidebar : app.buttons[label].firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 12), label)
+            XCTAssertTrue(button.isHittable, label)
+            button.tap()
+        }
+        func checkSheet(_ title: String, _ name: String) {
+            let bar = app.navigationBars[title].firstMatch
+            XCTAssertTrue(bar.waitForExistence(timeout: 8))
+            let cancel = bar.buttons["取消"].firstMatch
+            XCTAssertTrue(cancel.isHittable)
+            captureIPad(app, name: name)
+            cancel.tap()
+            XCTAssertTrue(bar.waitForNonExistence(timeout: 6))
+        }
+
+        tap("导入电子书")
+        let choose = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "选择文档")).firstMatch
+        XCTAssertTrue(choose.waitForExistence(timeout: 8))
+        if !choose.isHittable { app.scrollViews.firstMatch.swipeUp() }
+        XCTAssertTrue(choose.isHittable)
+        checkSheet("导入书籍", "S01-import")
+
+        let cover = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "中日阅读练习，作者 Jerreader")).firstMatch
+        XCTAssertTrue(cover.waitForExistence(timeout: 8))
+        if !cover.isHittable { app.swipeUp() }
+        cover.press(forDuration: 1.1)
+        tap("编辑书籍信息")
+        checkSheet("管理书籍", "S03-book")
+        tap("书架更多操作")
+        tap("批量整理书籍")
+        tap("全选")
+        XCTAssertTrue(app.staticTexts["已选择 1 本"].waitForExistence(timeout: 5))
+        checkSheet("批量整理", "S04-batch")
+
+        tap("学习")
+        XCTAssertTrue(app.navigationBars["学习"].waitForExistence(timeout: 8))
+        captureIPad(app, name: "learning")
+        tap("设置")
+        XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 8))
+        captureIPad(app, name: "settings")
+        tap("aiModelsSettingsLink")
+        tap("switchModelButton")
+        XCTAssertTrue(app.navigationBars["换模型"].waitForExistence(timeout: 8))
+        captureIPad(app, name: "model-picker")
+        tap("closeModelSwitcher")
+        XCTAssertTrue(app.navigationBars["AI 大模型"].waitForExistence(timeout: 8))
+    }
+
+    func testIPadLargeTextInDarkLandscape() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchArguments = ["--jerreader-learning-ui-fixture", "--jerreader-learning-ui-dark",
+            "--jerreader-learning-ui-open", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityM"]
+        app.launch()
+        defer { app.terminate() }
+        XCTAssertTrue(app.navigationBars["学习"].waitForExistence(timeout: 20))
+        XCTAssertGreaterThan(app.windows.firstMatch.frame.width, app.windows.firstMatch.frame.height)
+        captureIPad(app, name: "learning-dark-AX")
+        app.swipeUp()
+        captureIPad(app, name: "learning-dark-AX-scroll")
+        let sidebar = app.cells["设置"].firstMatch
+        let settings = sidebar.exists ? sidebar : app.buttons["设置"].firstMatch
+        XCTAssertTrue(settings.isHittable)
+        settings.tap()
+        let link = app.buttons["aiModelsSettingsLink"].firstMatch
+        XCTAssertTrue(link.waitForExistence(timeout: 8))
+        if !link.isHittable { app.swipeUp() }
+        link.tap()
+        XCTAssertTrue(app.navigationBars["AI 大模型"].waitForExistence(timeout: 8))
+        captureIPad(app, name: "models-dark-AX")
+    }
+
+    private func captureIPad(_ app: XCUIApplication, name: String) {
+        Thread.sleep(forTimeInterval: 0.6)
+        let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        image.name = "ipad-" + name
+        image.lifetime = .keepAlways
+        add(image)
+        print("iPad \(name) window \(app.windows.firstMatch.frame)")
     }
 
     func testPrimaryTabsKeepAConsistentFullScreenShell() throws {
@@ -3130,7 +3252,7 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
     /// keeps clear of the selection. Android's `ReaderAIActionBarTest`
     /// walks the same.
     func testCardMenuIsShortAndAIReadingOpensTheExplanationPage() {
-        executionTimeAllowance = 180
+        executionTimeAllowance = UIDevice.current.userInterfaceIdiom == .pad ? 480 : 180
         launchSampleTextWithMockTranslation(cardAI: true)
         translateASentence()
         attach("card-menu-translation")
@@ -3183,6 +3305,7 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.12)).tap()
         }
         waitUntilGone(secondary, timeout: 5, "更多 closes")
+        attach("card-menu-after-dismissal")
         XCTAssertTrue(sourceSection.exists)
         sourceToggle.tap()
         waitUntilGone(sourceSection, timeout: 5, "原文 closes")
@@ -3250,8 +3373,20 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
     /// edits the passage in the card, saying it is not kept in the book, and
     /// 重新翻译 translates the corrected passage with 原文 still open on it.
     func testBookCardRevisesItsPassageInTheCard() {
+        checkBookRevision(largeLandscape: false)
+    }
+
+    func testIPadRevisionInLandscapeWithLargeText() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        checkBookRevision(largeLandscape: true)
+    }
+
+    private func checkBookRevision(largeLandscape: Bool) {
         executionTimeAllowance = 180
-        launchSampleTextWithMockTranslation()
+        launchSampleTextWithMockTranslation(cardAI: largeLandscape, extraArguments: largeLandscape
+            ? ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityM"] : [])
         translateASentence()
 
         let toggle = cardElement("translation-card-source-toggle")
@@ -3267,17 +3402,46 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
         let revise = cardElement("translation-card-source-revise")
         XCTAssertTrue(revise.waitForExistence(timeout: 5), "the section offers 修订")
         revise.tap()
-        let editor = cardElement("translation-card-source-editor")
-        XCTAssertTrue(editor.waitForExistence(timeout: 5), "修订 edits the passage in the card")
+        // At accessibility sizes the editor moves to the system dialog.
+        let alert = app.alerts["原文修订"]
+        if largeLandscape {
+            XCTAssertTrue(alert.waitForExistence(timeout: 8))
+            XCTAssertTrue(alert.buttons["取消"].isHittable)
+            alert.buttons["取消"].tap()
+            XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
+            XCTAssertEqual(reading.label, original)
+            revise.tap()
+            XCTAssertTrue(alert.waitForExistence(timeout: 8))
+        }
+        let editor = largeLandscape ? alert.textFields.firstMatch : cardElement("translation-card-source-editor")
+        XCTAssertTrue(editor.waitForExistence(timeout: 5), "修订 opens the passage editor")
         let note = app.staticTexts["只翻译这次输入的文字，不会记在这本书里。"]
         XCTAssertTrue(note.waitForExistence(timeout: 3), "修订 on a book says the text is not kept")
         editor.tap()
         editor.typeText("XYZ")
         attach("book-card-source-editing")
-        let commit = cardElement("translation-card-source-commit")
+        let commit = largeLandscape ? alert.buttons["重新翻译"] : cardElement("translation-card-source-commit")
         XCTAssertTrue(commit.waitForExistence(timeout: 3), "修订 offers 重新翻译")
         XCTAssertTrue(commit.isEnabled, "重新翻译 is offered once the passage differs")
+        if largeLandscape {
+            let bounds = app.windows.firstMatch.frame
+            XCTAssertGreaterThan(bounds.width, bounds.height)
+            let cancel = alert.buttons["取消"]
+            let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            shot.name = "ipad-revision-actions"
+            shot.lifetime = .keepAlways
+            add(shot)
+            XCTAssertTrue(commit.isHittable)
+            XCTAssertTrue(cancel.isHittable)
+            XCTAssertFalse(commit.frame.intersects(cancel.frame))
+            XCTAssertTrue(bounds.insetBy(dx: -1, dy: -1).contains(alert.frame))
+            if let keyboard = app.keyboards.allElementsBoundByIndex.first {
+                XCTAssertFalse(keyboard.frame.intersects(commit.frame))
+                XCTAssertFalse(keyboard.frame.intersects(cancel.frame))
+            }
+        }
         commit.tap()
+        if largeLandscape { XCTAssertTrue(alert.waitForNonExistence(timeout: 8)) }
 
         let revised = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "translation-card-source-text", "XYZ"))

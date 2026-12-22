@@ -11,6 +11,7 @@ struct LearningTodayView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.learningOpenLibrary) private var openLibrary
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var overview = LearningOverview()
     @State private var loaded = false
     @State private var reader: LearningReaderRequest?
@@ -357,38 +358,44 @@ struct LearningTodayView: View {
 
     private func bookRow(_ row: ReadingBookRow) -> some View {
         let book = row.book
-        return HStack(spacing: 10) {
-            LibraryBookCoverView(book: book)
-                .frame(width: 34, height: 48)
-                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-            VStack(alignment: .leading, spacing: 3) {
-                Text(book.title)
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                HStack(spacing: 6) {
-                    LearningChip(text: book.format == .comic ? "漫画" : "书", tint: .secondary)
-                    Text("\(Int((book.lastReadProgress * 100).rounded()))%")
+        let layout = typeSize >= .xxLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+            : AnyLayout(HStackLayout(spacing: 10))
+        return layout {
+            HStack(spacing: 10) {
+                LibraryBookCoverView(book: book)
+                    .frame(width: 34, height: 48)
+                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(book.title)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                    HStack(spacing: 6) {
+                        LearningChip(text: book.format == .comic ? "漫画" : "书", tint: .secondary)
+                        Text("\(Int((book.lastReadProgress * 100).rounded()))%")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Text("待复习 \(row.due) · 词句 \(row.total)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Text("待复习 \(row.due) · 词句 \(row.total)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Button("继续读") { reader = LearningReaderRequest(bookID: book.id) }
+            LearningActions {
+                Button("继续读") { reader = LearningReaderRequest(bookID: book.id) }
+                    .buttonStyle(LearningOutlineButtonStyle(compact: true))
+                    .accessibilityIdentifier("continue-\(book.title)")
+                NavigationLink {
+                    ReviewSessionView(mode: .mixed, bookID: book.id, bookTitle: book.title, showsIntro: false)
+                } label: {
+                    Text("练这本")
+                }
                 .buttonStyle(LearningOutlineButtonStyle(compact: true))
-                .accessibilityIdentifier("continue-\(book.title)")
-            NavigationLink {
-                ReviewSessionView(mode: .mixed, bookID: book.id, bookTitle: book.title, showsIntro: false)
-            } label: {
-                Text("练这本")
+                .disabled(!row.canPractice)
+                .accessibilityIdentifier("practice-\(book.title)")
             }
-            .buttonStyle(LearningOutlineButtonStyle(compact: true))
-            .disabled(!row.canPractice)
-            .accessibilityIdentifier("practice-\(book.title)")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)

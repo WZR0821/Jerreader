@@ -26,7 +26,13 @@ struct PhotoScanReviewView: View {
     /// The camera was opened first and given up with nothing taken.
     @State private var startedWithCamera = false
 
-    private let columns = [GridItem(.flexible(), spacing: 12, alignment: .top), GridItem(.flexible(), spacing: 12, alignment: .top)]
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var gridWidth: CGFloat = 360
+
+    private var columns: [GridItem] {
+        let single = typeSize.isAccessibilitySize || gridWidth < 2 * 3 * 44 + 12
+        return Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: single ? 1 : 2)
+    }
 
     var body: some View {
         NavigationStack {
@@ -235,6 +241,9 @@ struct PhotoScanReviewView: View {
                     }
                 }
             }
+            .frame(maxWidth: 720)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
+            .frame(maxWidth: .infinity)
             .padding(.horizontal, JerreaderTheme.pagePadding)
             .padding(.top, JerreaderSpacing.sm)
             .padding(.bottom, JerreaderSpacing.xl)
@@ -316,7 +325,7 @@ struct PhotoScanReviewView: View {
             Label("添加照片", systemImage: "plus")
                 .font(.headline)
                 .frame(maxWidth: .infinity)
-                .frame(height: 48)
+                .frame(minHeight: 48)
         }
         .buttonStyle(.borderedProminent)
         .disabled(model.photoCount >= PhotoScanLimits.maximumPhotos)
@@ -368,7 +377,7 @@ struct PhotoScanReviewView: View {
             Text(card.hint)
                 .font(.caption2)
                 .foregroundStyle(card.needsAttention ? JerreaderTheme.vermilion : Color.secondary)
-                .lineLimit(2)
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, minHeight: 28, alignment: .topLeading)
 

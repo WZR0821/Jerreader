@@ -6,6 +6,30 @@ import Foundation
 // 点一律是摆正照片里的归一化坐标（0–1，左上为原点），顺序左上、右上、右下、左下。
 
 enum PhotoScanFrameGeometry {
+    /// A gesture reports translation from touch-down. After a resize,
+    /// start a new segment at the last accepted quad, with one undo record.
+    struct Drag {
+        let original: [CGPoint]
+        private var start: [CGPoint]
+        private var frame: CGRect
+        private var baseline = CGSize.zero
+
+        init(quad: [CGPoint], frame: CGRect) {
+            original = quad
+            start = quad
+            self.frame = frame
+        }
+
+        mutating func update(quad: [CGPoint], frame: CGRect, translation: CGSize) -> (start: [CGPoint], delta: CGSize) {
+            if self.frame != frame {
+                self.frame = frame
+                start = quad
+                baseline = translation
+            }
+            return (start, CGSize(width: translation.width - baseline.width, height: translation.height - baseline.height))
+        }
+    }
+
     /// A frame under this share of the photo cannot be accepted (设计第 6 节).
     static let minimumArea: CGFloat = 0.05
 
