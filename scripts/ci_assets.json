@@ -1,6 +1,10 @@
 {
-  "Jerreader/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png": "4b6fbbee8053157ae6d9dd80485b0bb06044db25a6d0d636d6d5c596b522e932",
-  "Jerreader/Resources/Assets.xcassets/BrandMark.imageset/BrandMark.png": "d7031b9fa787d6f4cc28befa077709522011d0c465dc8e43abe0e47ef3fa7c48",
+  "Jerreader/Resources/AppIcon.icon/Assets/01-Floor.png": "5f67584c25374e623cf18530bd63e06ca29ff023d9d44053632b1fa00e23861c",
+  "Jerreader/Resources/AppIcon.icon/Assets/02-Shelf.png": "28de50ebc00113454634fc41aa316f5264a516ba816e9131c179211256760fde",
+  "Jerreader/Resources/AppIcon.icon/Assets/03-Reader.png": "cf7bb32930d7a1b1a6945b4c9a0f038c0b22bdc88d24cd9c90c543f946a5a946",
+  "Jerreader/Resources/AppIcon.icon/Assets/04-Translate.png": "ec187ed581b0fbc8e676e10e180fa00244424123d62c0b3481e65eb0dba6892c",
+  "Jerreader/Resources/AppIcon.icon/Assets/05-Version.png": "83aa55887c0295710e504996d96a96d58b5fc93c4108260454f9cb5337b93168",
+  "Jerreader/Resources/Assets.xcassets/BrandMark.imageset/BrandMark.png": "7ffd30e515b75eb72295e9dc9d5058871f0d8965909f43d32a900164e22b0e65",
   "Jerreader/Resources/Models/UVDocFlatten.mlpackage/Data/com.apple.CoreML/model.mlmodel": "03079b1d2496d00ef0d6747114999f91274c9299798ea0bfb334fdca12fa2bc3",
   "Jerreader/Resources/Models/UVDocFlatten.mlpackage/Data/com.apple.CoreML/weights/weight.bin": "81be4cd2ddfc1497353ec663fa008fdde61035d6ec0ee1ecfbb00299bb0908ab",
   "androidApp/src/androidTest/assets/calibre-visual.epub": "d71771725a34685dc8bf9a860ef2a2f1bf97582d4b9c44878224f0cd5b510703",

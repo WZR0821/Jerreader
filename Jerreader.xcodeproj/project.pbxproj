@@ -89,6 +89,7 @@
 		A0000000000000000000000B /* MockLexicalLookupService.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000000B /* MockLexicalLookupService.swift */; };
 		A0000000000000000000000C /* SystemSpeechService.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000000C /* SystemSpeechService.swift */; };
 		A0000000000000000000000D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000000D /* Assets.xcassets */; };
+		3AAC10000000000000000002 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 3AAC10000000000000000001 /* AppIcon.icon */; };
 		A0000000000000000000000E /* ReadiumShared in Frameworks */ = {isa = PBXBuildFile; productRef = D00000000000000000000001 /* ReadiumShared */; };
 		A0000000000000000000000F /* ReadiumStreamer in Frameworks */ = {isa = PBXBuildFile; productRef = D00000000000000000000002 /* ReadiumStreamer */; };
 		A00000000000000000000010 /* ReadiumNavigator in Frameworks */ = {isa = PBXBuildFile; productRef = D00000000000000000000003 /* ReadiumNavigator */; };
@@ -379,6 +380,7 @@
 		B0000000000000000000000B /* MockLexicalLookupService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockLexicalLookupService.swift; sourceTree = "<group>"; };
 		B0000000000000000000000C /* SystemSpeechService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemSpeechService.swift; sourceTree = "<group>"; };
 		B0000000000000000000000D /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		3AAC10000000000000000001 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		B0000000000000000000000E /* MockServicesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockServicesTests.swift; sourceTree = "<group>"; };
 		B00000000000000000002801 /* ParagraphTextLayoutTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParagraphTextLayoutTests.swift; sourceTree = "<group>"; };
 		B0000000000000000000000F /* Jerreader.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Jerreader.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -894,6 +896,7 @@
 			children = (
 				F51C00000000000000000003 /* Models */,
 				B0000000000000000000000D /* Assets.xcassets */,
+				3AAC10000000000000000001 /* AppIcon.icon */,
 				B00000000000000000000029 /* Localizable.xcstrings */,
 				B00000000000000000000108 /* ja-zh-core.tsv */,
 				B00000000000000000000110 /* ja-zh-NOTICE.txt */,
@@ -1134,6 +1137,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A0000000000000000000000D /* Assets.xcassets in Resources */,
+				3AAC10000000000000000002 /* AppIcon.icon in Resources */,
 				A00000000000000000000029 /* Localizable.xcstrings in Resources */,
 				A00000000000000000000108 /* ja-zh-core.tsv in Resources */,
 				A00000000000000000000110 /* ja-zh-NOTICE.txt in Resources */,
