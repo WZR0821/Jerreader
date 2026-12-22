@@ -19,6 +19,7 @@ struct ReaderWordWindowLayer: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// Where the reader dragged the window (top left in this layer); nil until
     /// they do, and gone with the window.
+    @State private var keyboardFrame: CGRect?
     @State private var manualOrigin: CGPoint?
     @GestureState private var dragState = ReaderWordWindowDragState.inactive
     @State private var layoutState = ReaderWindowLayoutState()
@@ -36,6 +37,8 @@ struct ReaderWordWindowLayer: View {
                 isJapaneseBook: model.isJapaneseBook,
                 selectionFrame: selection
             )
+            let canvas = placementInput(in: geometry, selection: selection, focus: focus, vertical: vertical)
+            let base = ReaderWindowSpace.avoiding(keyboardFrame, in: canvas)
             ZStack {
                 if panel != nil {
                     Color.clear.contentShape(Rectangle()).onTapGesture { panel = nil }
@@ -43,14 +46,12 @@ struct ReaderWordWindowLayer: View {
                         .accessibilityAddTraits(.isButton)
                 }
                 ReaderWindowLayout(
-                    base: placementInput(
-                        in: geometry, selection: selection, focus: focus, vertical: vertical
-                    ),
+                    base: base,
                     state: layoutState,
-                    lockKey: window.id.uuidString,
+                    requestID: window.id,
                     manualOrigin: manualOrigin,
                     dragOffset: dragState.translation,
-                    keyboardTop: nil,
+                    avoidsKeyboard: base.safe != canvas.safe,
                     maximumHeightOverride: nil,
                     prefersTop: false,
                     compactMenu: panel == .menu
@@ -81,7 +82,9 @@ struct ReaderWordWindowLayer: View {
                     }
                 }
             }
+            .onChange(of: base.safe) { manualOrigin = nil }
         }
+        .background(ReaderKeyboardGuide(frame: $keyboardFrame))
     }
 
     /// The width the card would like (placement keeps it within 200–280):
@@ -131,9 +134,9 @@ struct ReaderWordWindowLayer: View {
             screenWidth: geometry.size.width,
             screenHeight: geometry.size.height,
             safe: ReaderWindowPlacement.Rect(
-                x: 0,
+                x: geometry.safeAreaInsets.leading,
                 y: top,
-                width: geometry.size.width,
+                width: max(1, geometry.size.width - geometry.safeAreaInsets.leading - geometry.safeAreaInsets.trailing),
                 height: max(geometry.size.height - top - bottom, 1)
             ),
             focus: rect(focus ?? selection),

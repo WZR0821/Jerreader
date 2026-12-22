@@ -1,4 +1,163 @@
 import SwiftUI
+import UIKit
+
+/// Remember whether a touch started while a compact, nonmodal iPad
+/// menu was up. UIKit can dismiss it before Readium reports the tap.
+/// Never claim a gesture or place a hit target over the reader.
+struct ReaderMenuTouchMonitor: UIViewRepresentable {
+    let update: (Bool) -> Void
+
+    func makeUIView(context: Context) -> Monitor {
+        let view = Monitor()
+        view.isUserInteractionEnabled = false
+        view.accessibilityElementsHidden = true
+        return view
+    }
+
+    func updateUIView(_ view: Monitor, context: Context) {
+        view.report = update
+    }
+
+    final class Monitor: UIView, UIGestureRecognizerDelegate {
+        var report: ((Bool) -> Void)?
+        private let observer = UITapGestureRecognizer()
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            observer.view?.removeGestureRecognizer(observer)
+            guard let window else {
+                report?(false)
+                return
+            }
+            observer.delegate = self
+            observer.cancelsTouchesInView = false
+            window.addGestureRecognizer(observer)
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            if let window { report?(hasActiveMenu(in: window)) }
+            return false
+        }
+
+        private func hasActiveMenu(in view: UIView) -> Bool {
+            guard !view.isHidden, view.isUserInteractionEnabled else { return false }
+            for case let interaction as UIContextMenuInteraction in view.interactions {
+                // SwiftUI buttons can report .compact even at rest. An
+                // open menu also has a location inside its source view.
+                if interaction.menuAppearance == .compact,
+                   view.bounds.contains(interaction.location(in: view)) { return true }
+            }
+            return view.subviews.reversed().contains { hasActiveMenu(in: $0) }
+        }
+    }
+}
+
+/// The guide reports the intersection in this layer's coordinates, even
+/// when the window moves on screen or an undocked keyboard crosses its edge.
+struct ReaderKeyboardGuide: UIViewRepresentable {
+    @Binding var frame: CGRect?
+
+    func makeUIView(context: Context) -> Probe {
+        let view = Probe()
+        view.isUserInteractionEnabled = false
+        view.accessibilityElementsHidden = true
+        let guide = view.keyboardLayoutGuide
+        guide.followsUndockedKeyboard = true
+        guide.usesBottomSafeArea = false
+        // A constrained child ensures a layout pass as the guide moves.
+        let marker = UIView()
+        marker.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(marker)
+        NSLayoutConstraint.activate([
+            marker.leadingAnchor.constraint(equalTo: guide.leadingAnchor),
+            marker.trailingAnchor.constraint(equalTo: guide.trailingAnchor),
+            marker.topAnchor.constraint(equalTo: guide.topAnchor),
+            marker.bottomAnchor.constraint(equalTo: guide.bottomAnchor)
+        ])
+        return view
+    }
+
+    func updateUIView(_ view: Probe, context: Context) {
+        view.report = { frame = $0 }
+    }
+
+    final class Probe: UIView {
+        var report: ((CGRect?) -> Void)?
+        private var previous: CGRect?
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            let overlap = bounds.intersection(keyboardLayoutGuide.layoutFrame)
+            let current = overlap.isEmpty ? nil : overlap
+            guard current != previous else { return }
+            previous = current
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.window != nil, self.previous == current else { return }
+                self.report?(current)
+            }
+        }
+    }
+}
+
+/// Only restrict the usable canvas. The shared placement algorithm still
+/// decides the anchor, side, line count and final position within it.
+enum ReaderWindowSpace {
+    static func avoiding(_ keyboard: CGRect?, in original: ReaderWindowPlacement.Input) -> ReaderWindowPlacement.Input {
+        guard let keyboard, !keyboard.isEmpty, !keyboard.isInfinite else { return original }
+        let safe = original.safe
+        let canvas = CGRect(x: safe.x, y: safe.y, width: safe.width, height: safe.height)
+        let obstacle = keyboard.intersection(canvas)
+        guard !obstacle.isEmpty else { return original }
+
+        let gap: CGFloat = 12
+        let choices = [
+            CGRect(x: canvas.minX, y: canvas.minY, width: canvas.width,
+                   height: max(0, obstacle.minY - canvas.minY - gap)),
+            CGRect(x: canvas.minX, y: obstacle.maxY + gap, width: canvas.width,
+                   height: max(0, canvas.maxY - obstacle.maxY - gap)),
+            CGRect(x: canvas.minX, y: canvas.minY, width: max(0, obstacle.minX - canvas.minX - gap),
+                   height: canvas.height),
+            CGRect(x: obstacle.maxX + gap, y: canvas.minY, width: max(0, canvas.maxX - obstacle.maxX - gap),
+                   height: canvas.height)
+        ]
+        // Prefer a usable editor over a thin strip. A side region may
+        // keep all of the original's vertical space beside a floating board.
+        func score(_ rect: CGRect) -> CGFloat {
+            min(rect.width, 352) * min(rect.height, 360)
+        }
+        guard let region = choices.filter({ $0.width >= 176 && $0.height >= 88 })
+            .max(by: { score($0) < score($1) }) else { return original }
+        var adjusted = original
+        adjusted.safe = .init(x: region.minX, y: region.minY, width: region.width, height: region.height)
+        return adjusted
+    }
+}
+
+/// Re-measure after a geometry or anchor change, never for each token of
+/// a streaming answer. Ignore sub-point noise from the navigator.
+struct ReaderWindowLock: Equatable {
+    let request: UUID?
+    let size: CGSize
+    let safe: ReaderWindowPlacement.Rect
+    let selection: CGRect
+    let focus: CGRect
+    let vertical: Bool
+    let lineHeight: Double
+
+    init(request: UUID?, input: ReaderWindowPlacement.Input) {
+        func anchor(_ r: ReaderWindowPlacement.Rect) -> CGRect {
+            guard r.isUsable else { return .zero }
+            return CGRect(x: r.x.rounded(), y: r.y.rounded(), width: r.width.rounded(), height: r.height.rounded())
+        }
+        self.request = request
+        size = CGSize(width: input.screenWidth, height: input.screenHeight)
+        safe = input.safe
+        selection = anchor(input.selection)
+        focus = anchor(input.focus)
+        vertical = input.vertical
+        lineHeight = input.lineHeight
+    }
+}
 
 /// What the window layout remembers between two passes (2.10.0 SPEC 2.3): the
 /// side it settled on when its content first showed, which rectangle that side
@@ -7,16 +166,17 @@ import SwiftUI
 final class ReaderWindowLayoutState: @unchecked Sendable {
     /// What the lock belongs to (the request and where it is anchored); a
     /// different key starts the window over.
-    private(set) var lockKey: String?
+    private(set) var lockKey: ReaderWindowLock?
     private(set) var lockedSide: ReaderWindowPlacement.Edge?
     private(set) var lockedAnchor: ReaderWindowPlacement.Anchor?
     /// Where the window sat in the layer after the latest pass.
     private(set) var lastFrame: CGRect = .zero
     var panelReference: CGRect?
 
-    func prepare(key: String) {
+    func prepare(key: ReaderWindowLock) {
         guard lockKey != key else { return }
         lockKey = key
+        panelReference = nil
         lockedSide = nil
         lockedAnchor = nil
     }
@@ -45,13 +205,12 @@ struct ReaderWindowLayout: Layout {
     /// Everything but the content height and the settled side.
     let base: ReaderWindowPlacement.Input
     let state: ReaderWindowLayoutState
-    let lockKey: String
+    let requestID: UUID?
     /// Where the reader left the window after dragging it (top left).
     let manualOrigin: CGPoint?
     /// The drag in progress.
     let dragOffset: CGSize
-    /// The keyboard's top edge in this layer while a follow-up is typed.
-    let keyboardTop: CGFloat?
+    let avoidsKeyboard: Bool
     /// A taller cap than the standard one: what 让 AI 看图 brings back on a
     /// comic's card and 原文修订 may take half the height. The existing
     /// comic exception, kept outside the shared rules.
@@ -78,6 +237,7 @@ struct ReaderWindowLayout: Layout {
         cache: inout ()
     ) {
         guard let window = subviews.first else { return }
+        state.prepare(key: ReaderWindowLock(request: requestID, input: base))
         var input = base
         if subviews.count > 1 {
             let panel = subviews[1]
@@ -138,16 +298,10 @@ struct ReaderWindowLayout: Layout {
     }
 
     private func solve(_ window: LayoutSubview, input original: ReaderWindowPlacement.Input) -> CGRect {
-        state.prepare(key: lockKey)
         var input = original
         input.lockedSide = state.lockedSide
         input.lockedAnchor = state.lockedAnchor
         input.userOrigin = nil
-        if let keyboardTop {
-            input.safe.height = max(1, min(input.safe.height, Double(keyboardTop) - 12 - input.safe.minY))
-            input.lockedSide = nil
-            input.lockedAnchor = nil
-        }
 
         // The width first (a side window beside a vertical column may be
         // narrowed), then the window measured at that width.
@@ -156,12 +310,12 @@ struct ReaderWindowLayout: Layout {
         let measured = window.sizeThatFits(ProposedViewSize(width: width, height: nil)).height
         input.contentHeight = Double(max(measured, 0))
         var output = ReaderWindowPlacement.place(input)
-        if keyboardTop == nil { state.lock(output) }
+        if !avoidsKeyboard { state.lock(output) }
 
         if let override = maximumHeightOverride {
             output = Self.raiseCap(output, to: Double(override), input: input)
         }
-        if keyboardTop == nil, prefersTop, !input.vertical {
+        if !avoidsKeyboard, prefersTop, !input.vertical {
             // 顶部悬浮 is a preference, not permission to cover the sentence being
             // translated (the rule of the old placement): the top of the safe
             // area when that is clear of the selection, else wherever the
@@ -180,7 +334,7 @@ struct ReaderWindowLayout: Layout {
 
         // A window the reader dragged stays where it was put; a drag in
         // progress moves it from there. Neither while the keyboard is up.
-        if keyboardTop == nil, manualOrigin != nil || dragOffset != .zero {
+        if !avoidsKeyboard, manualOrigin != nil || dragOffset != .zero {
             let from = manualOrigin ?? CGPoint(x: output.frame.x, y: output.frame.y)
             input.userOrigin = ReaderWindowPlacement.Point(
                 x: Double(from.x + dragOffset.width),

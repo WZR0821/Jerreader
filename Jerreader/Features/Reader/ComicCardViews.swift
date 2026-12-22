@@ -730,19 +730,11 @@ struct ReaderComicSourceEditor: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 12) {
-                Spacer(minLength: 0)
-                Button("取消", action: onCancelRevision)
-                    .buttonStyle(ReaderCardTextButtonStyle())
-                    .accessibilityLabel("取消修订")
-                    .accessibilityIdentifier("translation-card-source-cancel")
-                Button(revision.commitTitle) {
-                    commit()
-                }
-                .buttonStyle(ReaderCardProminentButtonStyle())
-                .disabled(!canCommit)
-                .accessibilityIdentifier("translation-card-source-commit")
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 16) { revisionActions }.fixedSize(horizontal: true, vertical: false)
+                VStack(alignment: .trailing, spacing: 12) { revisionActions }
             }
+            .frame(maxWidth: .infinity, alignment: .trailing)
             .frame(minHeight: 32)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -753,6 +745,20 @@ struct ReaderComicSourceEditor: View {
             guard !Task.isCancelled else { return }
             isFocused = true
         }
+    }
+
+    @ViewBuilder
+    private var revisionActions: some View {
+        Button("取消", action: onCancelRevision)
+            .buttonStyle(ReaderCardTextButtonStyle())
+            .accessibilityLabel("取消修订")
+            .accessibilityIdentifier("translation-card-source-cancel")
+        Button(revision.commitTitle) {
+            commit()
+        }
+        .buttonStyle(ReaderCardProminentButtonStyle())
+        .disabled(!canCommit)
+        .accessibilityIdentifier("translation-card-source-commit")
     }
 
     private var canCommit: Bool {

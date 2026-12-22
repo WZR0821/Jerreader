@@ -2775,17 +2775,25 @@ final class EPUBReaderViewModel {
         return ReaderWindowSettings.OutsideTap.resolved(raw) == .lookupNew ? .lookupNew : .closeOnly
     }
 
+    @ObservationIgnored var touchBeganInReaderMenu = false
+
     /// Hands a reader surface what it needs to tell a tap away from an open
     /// window (2.10.0 SPEC 2.4).
     func wireWindowTapGate(on controller: AnyObject) {
         guard let gated = controller as? any ReaderWindowTapGated else { return }
         gated.isWindowOpen = { [weak self] in self?.isWindowOpen ?? false }
-        gated.windowOutsideTapSetting = { [weak self] in self?.windowOutsideTapSetting ?? .closeOnly }
+        gated.windowOutsideTapSetting = { [weak self] in
+            guard let self, !self.touchBeganInReaderMenu else { return .closeOnly }
+            return self.windowOutsideTapSetting
+        }
         gated.millisecondsSinceWindowClosed = { [weak self] in
             guard let at = self?.windowClosedAtUptime else { return nil }
             return (ProcessInfo.processInfo.systemUptime - at) * 1000
         }
-        gated.onOutsideTapClose = { [weak self] in self?.dismissTranslation() }
+        gated.onOutsideTapClose = { [weak self] in
+            guard let self, !self.touchBeganInReaderMenu else { return }
+            self.dismissTranslation()
+        }
     }
 
     func dismissTranslation() {

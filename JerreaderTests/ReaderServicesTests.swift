@@ -9,6 +9,55 @@ import XCTest
 
 @MainActor
 final class ReaderServicesTests: XCTestCase {
+    func testReaderWindowResizesAndAvoidsLocalKeyboard() throws {
+        let layer = CGRect(x: 72, y: 40, width: 834, height: 900)
+        let local = try XCTUnwrap(ReaderTranslationOverlayPlacement.localSelectionFrame(
+            CGRect(x: 124, y: 345, width: 100, height: 24), relativeTo: layer
+        ))
+        XCTAssertEqual(local, CGRect(x: 52, y: 305, width: 100, height: 24))
+        let focus = ReaderWindowPlacement.Rect(x: local.minX, y: local.minY, width: local.width, height: local.height)
+        let id = UUID()
+        for kind in [ReaderWindowPlacement.Kind.word, .translation] {
+            var input = ReaderWindowPlacement.Input(
+                screenWidth: layer.width, screenHeight: layer.height,
+                safe: .init(x: 0, y: 64, width: layer.width, height: 760),
+                focus: focus, selection: focus, kind: kind, contentHeight: 500, headerHeight: 44, lineHeight: 23
+            )
+            let state = ReaderWindowLayoutState()
+            let first = ReaderWindowLock(request: id, input: input)
+            state.prepare(key: first)
+            state.lock(ReaderWindowPlacement.place(input))
+            input.contentHeight = 680
+            state.prepare(key: ReaderWindowLock(request: id, input: input))
+            XCTAssertNotNil(state.lockedSide, "Streaming must not change sides")
+            for keyboard in [
+                CGRect(x: 0, y: 540, width: 834, height: 360),
+                CGRect(x: 210, y: 200, width: 320, height: 470),
+                CGRect(x: -80, y: 100, width: 380, height: 300)
+            ] {
+                let adjusted = ReaderWindowSpace.avoiding(keyboard, in: input)
+                XCTAssertNotEqual(ReaderWindowLock(request: id, input: adjusted), first)
+                let result = ReaderWindowPlacement.place(adjusted).frame
+                let rect = CGRect(x: result.x, y: result.y, width: result.width, height: result.height)
+                XCTAssertFalse(rect.intersects(keyboard))
+                XCTAssertFalse(rect.intersects(local))
+                XCTAssertTrue(CGRect(origin: .zero, size: layer.size).contains(rect))
+            }
+            XCTAssertEqual(ReaderWindowSpace.avoiding(nil, in: input).safe, input.safe)
+            XCTAssertEqual(ReaderWindowSpace.avoiding(layer.offsetBy(dx: 1000, dy: 0), in: input).safe, input.safe)
+            input.screenWidth = 340
+            input.safe.width = 340
+            state.prepare(key: ReaderWindowLock(request: id, input: input))
+            XCTAssertNil(state.lockedSide)
+            let narrow = ReaderWindowPlacement.place(input)
+            XCTAssertLessThanOrEqual(narrow.frame.maxX, 340)
+            state.lock(narrow)
+            input.focus.y += 100
+            state.prepare(key: ReaderWindowLock(request: id, input: input))
+            XCTAssertNil(state.lockedAnchor)
+        }
+    }
+
     /// 2.0.1: closing the navigation panel before a book search answered
     /// left “无结果” behind on reopening. `EPUBReaderViewModel` reruns the
     /// search when `wasInterrupted` is set (`resumeInterruptedSearch`).

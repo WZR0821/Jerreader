@@ -1286,7 +1286,7 @@ private struct ReaderTranslationLayer: View {
     @State private var latestSelectionMovementAt = Date.distantPast
     @State private var selectionSettleTask: Task<Void, Never>?
     @GestureState private var dragState = TranslationOverlayDragState.inactive
-    /// Where the keyboard is on screen while it shows, for the follow-up field.
+    /// Intersection with this overlay, including undocked keyboards.
     @State private var keyboardFrame: CGRect?
     /// The side the window settled on and where it sits (`ReaderWindowLayout`).
     @State private var layoutState = ReaderWindowLayoutState()
@@ -1308,7 +1308,6 @@ private struct ReaderTranslationLayer: View {
     var body: some View {
         GeometryReader { geometry in
             let vertical = usesVerticalSideAvoidance(in: geometry)
-            let keyboardTop = composingKeyboardTop(in: geometry)
             let standardCap = CGFloat(ReaderWindowPlacement.maximumHeight(
                 kind: .translation,
                 screenHeight: geometry.size.height
@@ -1326,14 +1325,14 @@ private struct ReaderTranslationLayer: View {
                     - geometry.safeAreaInsets.bottom
                 return max(available / 2, standardCap)
             }()
-            let base = placementInput(in: geometry, vertical: vertical)
+            let canvas = placementInput(in: geometry, vertical: vertical)
+            let base = ReaderWindowSpace.avoiding(keyboardFrame, in: canvas)
+            let avoidsKeyboard = base.safe != canvas.safe
             // The layout measures both texts together. A cap is not a requested height.
             let safeHeight = CGFloat(base.safe.height)
             let extended = model.isComicSourceExpanded || comicOverride != nil
             let cap: CGFloat? = min(safeHeight, max(comicOverride ?? 0, safeHeight * (extended ? 0.82 : 0.55)))
-            let maximumCardHeight = keyboardTop.map {
-                max(min(cap ?? standardCap, $0 - 12 - topInset(in: geometry)), 108)
-            } ?? cap ?? standardCap
+            let maximumCardHeight = cap ?? standardCap
             // The narrow side card (beside a vertical column) has no room for
             // 原文 in its header.
             let cardWidth = CGFloat(ReaderWindowPlacement.place({
@@ -1342,10 +1341,14 @@ private struct ReaderTranslationLayer: View {
                 return probe
             }()).frame.width)
             ZStack {
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                ReaderMenuTouchMonitor { [weak model] in model?.touchBeganInReaderMenu = $0 }
+                    .allowsHitTesting(false)
+            }
             // 原文修订 with the keyboard up (2.6.0): a tap on the page only
             // puts the keyboard away; the card keeps what was typed (HIG,
             // popovers). Once it is down, taps reach the page again.
-            if model.isRevisingComicSource, keyboardTop != nil {
+            if model.isRevisingComicSource, keyboardFrame != nil {
                 Color.clear
                     .contentShape(Rectangle())
                     .onTapGesture {
@@ -1365,10 +1368,10 @@ private struct ReaderTranslationLayer: View {
             ReaderWindowLayout(
                 base: base,
                 state: layoutState,
-                lockKey: layoutLockKey(in: geometry),
+                requestID: model.presentedTranslationRequest?.id,
                 manualOrigin: manualOrigin,
                 dragOffset: dragState.translation,
-                keyboardTop: keyboardTop,
+                avoidsKeyboard: avoidsKeyboard,
                 maximumHeightOverride: cap,
                 prefersTop: settings.displayMode == .topBanner
             ) {
@@ -1423,7 +1426,9 @@ private struct ReaderTranslationLayer: View {
                 }
             }
             }
+            .onChange(of: base.safe) { manualOrigin = nil }
         }
+        .background(ReaderKeyboardGuide(frame: $keyboardFrame))
 #if DEBUG
         .onPreferenceChange(TranslationCardFrameKey.self) { frame in
             guard !frame.isNull, !frame.isEmpty else { return }
@@ -1456,18 +1461,6 @@ private struct ReaderTranslationLayer: View {
             isSelectionMoving = false
             selectionSettleTask?.cancel()
             selectionSettleTask = nil
-        }
-        // The screen ignores the keyboard's safe area so the page never
-        // re-paginates; the card follows the keyboard from its frame instead.
-        .onReceive(
-            NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)
-        ) { notification in
-            keyboardFrame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
-        }
-        .onReceive(
-            NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)
-        ) { _ in
-            keyboardFrame = nil
         }
         .onChange(of: model.cardAI.isComposing) { _, isComposing in
             // Back from typing, the card keeps clear of the selection again.
@@ -1511,9 +1504,9 @@ private struct ReaderTranslationLayer: View {
             screenWidth: geometry.size.width,
             screenHeight: geometry.size.height,
             safe: ReaderWindowPlacement.Rect(
-                x: 0,
+                x: geometry.safeAreaInsets.leading,
                 y: top,
-                width: geometry.size.width,
+                width: max(1, geometry.size.width - geometry.safeAreaInsets.leading - geometry.safeAreaInsets.trailing),
                 height: max(geometry.size.height - top - bottom, 1)
             ),
             focus: rect(localFocusFrame(in: geometry) ?? selection),
@@ -1525,35 +1518,6 @@ private struct ReaderTranslationLayer: View {
             lineHeight: bodyLineHeight,
             paragraph: isQuickParagraphTranslation
         )
-    }
-
-    /// What a settled side belongs to: the request and where it is anchored.
-    /// A streamed answer keeps its side; a new request or a moved selection
-    /// settles again.
-    private func layoutLockKey(in geometry: GeometryProxy) -> String {
-        let id = model.presentedTranslationRequest?.id.uuidString ?? "none"
-        let frame = localSelectionFrame(in: geometry)
-        let anchor = frame.map {
-            "\(Int($0.minX.rounded()))x\(Int($0.minY.rounded()))x\(Int($0.width.rounded()))x\(Int($0.height.rounded()))"
-        } ?? "-"
-        return "\(id)|\(anchor)|\(geometry.size)|\(geometry.safeAreaInsets)|\(localFocusFrame(in: geometry).debugDescription)"
-    }
-
-    /// The keyboard's top edge in this layer while a follow-up or a comic's
-    /// 原文修订 (2.6.0) is being typed; nil while neither is, or the
-    /// keyboard is away.
-    private func composingKeyboardTop(in geometry: GeometryProxy) -> CGFloat? {
-        guard model.cardAI.isComposing || model.isRevisingComicSource,
-              let keyboardFrame,
-              !keyboardFrame.isNull,
-              !keyboardFrame.isEmpty
-        else { return nil }
-        let top = keyboardFrame.minY - geometry.frame(in: .global).minY
-        guard top.isFinite, top < geometry.size.height - 1 else { return nil }
-        // A hardware keyboard leaves only its small bar: then the bottom bar
-        // still limits the card. Leave room for the card's smallest height.
-        let line = min(top, geometry.size.height - bottomInset(in: geometry) + 12)
-        return max(line, topInset(in: geometry) + 120)
     }
 
     private func localSelectionFrame(in geometry: GeometryProxy) -> CGRect? {
