@@ -728,8 +728,12 @@ class ReaderActivity : AppCompatActivity() {
         super.onConfigurationChanged(newConfig)
         // A configuration update for night mode or the keyboard must not
         // start navigation. A chapter jump already owns its visual callback.
-        if (rotated && navigator != null && frameListener == null && !isReaderWindowOpen()) {
-            waitForEpubFrame(rotating = true)
+        if (rotated && navigator != null && frameListener == null) {
+            // A selection belongs to the old columns. Leaving its window open
+            // blocks both alignNow and the delayed layout pass, so Readium
+            // can persist the old pixel offset as a different page.
+            if (isReaderWindowOpen() && verticalPage() != null) closeReaderWindow()
+            if (!isReaderWindowOpen()) waitForEpubFrame(rotating = true)
         }
     }
 

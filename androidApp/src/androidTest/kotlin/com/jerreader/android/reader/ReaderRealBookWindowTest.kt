@@ -322,6 +322,85 @@ class ReaderRealBookWindowTest {
     }
 
     @Test
+    fun rotatingWithATranslationKeepsTheVerticalChapterStartOnReopen() = withBook { activity ->
+        if (!setOrientation(activity, ReaderTextOrientation.PUBLICATION)) {
+            check(setOrientation(activity, ReaderTextOrientation.VERTICAL))
+        }
+        // Skip front matter. Locate the same first body glyph after each
+        // layout without putting any of the private text in the report.
+        val firstGlyph = """
+            (() => {
+              const pages = window.__jrPages;
+              if (!pages || pages.cuts.length < 5 || pages.index !== 0 ||
+                  pages.nearest() !== 0 || Math.abs(scrollX) > 1) return null;
+              const p = Array.from(document.querySelectorAll('p')).find(
+                  p => !p.closest('nav') && p.textContent.trim().length >= 15);
+              if (!p) return null;
+              const walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+              while (walker.nextNode()) {
+                const node = walker.currentNode;
+                if (!node.data.trim() || node.parentElement.closest('rt,rp,a')) continue;
+                const offset = node.data.length - node.data.trimStart().length;
+                const range = document.createRange();
+                range.setStart(node, offset);
+                range.setEnd(node, offset + (node.data.codePointAt(offset) > 65535 ? 2 : 1));
+                const r = range.getBoundingClientRect();
+                if (r.width && r.height && r.left >= 0 && r.right <= innerWidth &&
+                    r.top >= 0 && r.bottom <= innerHeight) return r.toJSON();
+                return null;
+              }
+              return null;
+            })()
+        """.trimIndent()
+        suspend fun ready(reader: ReaderActivity) = withContext(Dispatchers.Main) {
+            reader.findViewById<View>(com.jerreader.android.R.id.reader_loading)?.visibility == View.GONE
+        } && pageReady(reader)
+        for (chapter in 0..8) {
+            check(waitFor(15_000) { ready(activity) })
+            delay(SETTLE_MILLIS)
+            if (findRubyOrNull(activity, firstGlyph) != null) break
+            check(chapter < 8) { "No long chapter with visible opening text" }
+            val previous = navigator(activity)?.currentLocator?.value?.href
+            withContext(Dispatchers.Main) { activity.goToAdjacentChapter(1) }
+            check(waitFor(15_000) { navigator(activity)?.currentLocator?.value?.href != previous })
+        }
+        val chapterHref = checkNotNull(navigator(activity)).currentLocator.value.href
+        suspend fun verifyOpening(reader: ReaderActivity, label: String) {
+            check(waitFor(15_000) { ready(reader) && !reader.isReaderWindowOpen() }) { label }
+            capture("vertical-rotation-$label")
+            val locator = checkNotNull(navigator(reader)).currentLocator.value
+            val glyph = findRubyOrNull(reader, firstGlyph)
+            summary.put(JSONObject().put("step", label).put("sameChapter", locator.href == chapterHref)
+                .put("openingVisible", glyph != null).put("progression", locator.locations.progression))
+            check(locator.href == chapterHref && glyph != null) { "Chapter opening lost at $label" }
+        }
+        try {
+            for ((label, orientation) in listOf(
+                "landscape" to android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE,
+                "portrait" to android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            )) {
+                val glyph = checkNotNull(findRubyOrNull(activity, firstGlyph))
+                checkNotNull(tapUntilWindow(activity, glyph.kanjiRect, label))
+                capture("vertical-rotation-before-$label")
+                withContext(Dispatchers.Main) {
+                    check(activity.isReaderWindowOpen())
+                    activity.requestedOrientation = orientation
+                }
+                check(waitFor(10_000) {
+                    val dm = activity.resources.displayMetrics
+                    (dm.widthPixels > dm.heightPixels) == (label == "landscape")
+                })
+                verifyOpening(activity, label)
+            }
+        } finally {
+            withContext(Dispatchers.Main) {
+                activity.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+        }
+        afterReopen = { verifyOpening(it, "reopened") }
+    }
+
+    @Test
     fun aVerticalTapWindowKeepsClearOfTheTappedColumnAndShowsItsLastRow() = withBook { activity ->
         val vertical = setOrientation(activity, ReaderTextOrientation.PUBLICATION)
         if (!vertical) setOrientation(activity, ReaderTextOrientation.VERTICAL)
