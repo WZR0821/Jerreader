@@ -43,7 +43,7 @@
 
 ## 4. 漫画短日文漏识（先 iOS 规则、Mac 评测，再移植 Kotlin）
 
-现场：`/Users/Shared/JerreaderBuilds/3.0.0/manga-diag`（重编的评测程序、点按坐标、日志）；评测工具和 126 页真值在 `/Users/Shared/JerreaderBuilds/2.6.0/eval`。
+现场：`JerreaderBuilds/3.0.0/manga-diag`（重编的评测程序、点按坐标、日志）；评测工具和 126 页真值在 `JerreaderBuilds/2.6.0/eval`。
 
 - 主修（用户指的问题）：
   1. 整页扫描和点按用同一套可信规则。封闭气泡里“一个假名＋省略号或破折号”（「あ…」「え…」「あの——」这类）放行（现在 `MangaTextPolicy.swift` 约 983 行要求至少 2 个）。
@@ -135,4 +135,4 @@
 - 每个平台同一时间只有一个改代码的代理；顺序：iOS「1＋2＋3」→「5」→「6.1」→「4 并入＋3 的已是中文」；Android「1＋2＋3」→「5」→「4 移植＋已是中文」→「6.2」。漫画规则（第 4 节）由单独的代理在仓库外的副本里做，只交补丁，由主会话并入。
 - 只走安全入口（`scripts/safe_xcodebuild.sh`、`scripts/safe_android_build.sh`）；一次一个构建；失败先读错误，不自动重跑；**构建进行中不改源码**；不开模拟器；不改阈值和期限。
 - 新 Swift 文件要登记进 pbxproj（照以前的 `add_to_pbxproj.py` 做法，或交给主会话）。
-- 每段的交接笔记写在 `/Users/Shared/JerreaderBuilds/2.9.0/notes/<平台>-<段>.md`：改了哪些文件、怎么验证的、没做的、风险。
+- 每段的交接笔记写在 `JerreaderBuilds/2.9.0/notes/<平台>-<段>.md`：改了哪些文件、怎么验证的、没做的、风险。
