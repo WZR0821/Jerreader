@@ -9,7 +9,7 @@ import Foundation
 /// Units are points (dp on Android) in screen coordinates, y down. The rules
 /// follow `ReaderTranslationOverlayPlacement` (ReaderModels.swift) except where
 /// SPEC 2.3 says otherwise; the notes in
-/// /Users/Shared/JerreaderBuilds/2.10.0/notes/R1-w2-window-rules.md list which
+/// R1-w2-window-rules.md list which
 /// value comes from which line there.
 enum ReaderWindowPlacement {
     struct Rect: Equatable, Sendable {
