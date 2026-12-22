@@ -1380,6 +1380,46 @@ final class JerreaderSelectionUITests: XCTestCase {
         app.terminate()
     }
 
+    // Keep the system's existing window arrangement. A full-screen launch
+    // cannot provide evidence for either of these two window modes.
+    func testIPadShellInCompactSplitWindow() throws {
+        try checkIPadWindow(compact: true)
+    }
+
+    func testIPadShellInOffsetWindow() throws {
+        try checkIPadWindow(compact: false)
+    }
+
+    private func checkIPadWindow(compact: Bool) throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+        let app = XCUIApplication()
+        app.launchArguments = ["--jerreader-learning-ui-fixture", "-AppleLanguages", "(zh-Hans)"]
+        app.launch()
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        let action = app.buttons["导入电子书"].firstMatch
+        XCTAssertTrue(action.waitForExistence(timeout: 15))
+        let frame = window.frame
+        if compact {
+            try XCTSkipUnless(window.horizontalSizeClass == .compact, "需要系统窄分屏")
+        } else {
+            try XCTSkipUnless(abs(frame.minX) > 1 || abs(frame.minY) > 1, "需要非零原点的系统窗口")
+        }
+        let localBounds = CGRect(origin: .zero, size: frame.size).insetBy(dx: -1, dy: -1)
+        for control in [action, app.buttons["library.shelfKind.books"].firstMatch] {
+            XCTAssertTrue(control.isHittable)
+            let relative = control.frame.offsetBy(dx: -frame.minX, dy: -frame.minY)
+            XCTAssertTrue(localBounds.contains(relative), "window \(frame), control \(relative)")
+        }
+        let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        image.name = "ipad-\(compact ? "compact" : "offset")-\(frame)"
+        image.lifetime = .keepAlways
+        add(image)
+        action.tap()
+        XCTAssertTrue(app.navigationBars["导入书籍"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["取消"].firstMatch.isHittable)
+    }
+
     func testPrimaryTabsKeepAConsistentFullScreenShell() throws {
         executionTimeAllowance = 300
         let device = XCUIDevice.shared

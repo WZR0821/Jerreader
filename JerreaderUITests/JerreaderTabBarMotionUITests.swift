@@ -16,7 +16,7 @@ final class JerreaderTabBarMotionUITests: XCTestCase {
         continueAfterFailure = false
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         XCUIDevice.shared.appearance = .light
     }
 

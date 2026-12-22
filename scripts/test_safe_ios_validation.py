@@ -553,6 +553,9 @@ class SupervisorTests(unittest.TestCase):
     def isolate_simulated_build(self):
         # The order tests never produce bundles or boot a simulator. Isolate the
         # synthetic run from the machine's last real Xcode products and simctl.
+        toolchain = patch.object(guard.inputs, "toolchain", return_value={"developer": "/fixture/Xcode"})
+        toolchain.start()
+        self.addCleanup(toolchain.stop)
         for obj, method in ((guard.Supervisor, "prepare_ios_project"), (guard.Supervisor, "check_built_stamps"), (guard.Supervisor, "check_test_stamps"),
                             (guard.Supervisor, "latest_xctestrun"), (guard.subprocess, "run")):
             stub = patch.object(obj, method, return_value=None)

@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import subprocess
 import tempfile
 
 SHARED = ("shared/data", "shared/dictionaries", "shared/parity")
@@ -137,7 +138,21 @@ def toolchain(root, env, platform_name):
         identity["java"] = str(java.resolve())
         identity["sdk"] = str(sdk.resolve())
     else:
-        dev = Path(env.get("DEVELOPER_DIR", "/Applications/Xcode.app/Contents/Developer"))
+        selected = env.get("DEVELOPER_DIR")
+        source = "DEVELOPER_DIR"
+        if not selected:
+            source = "xcode-select -p"
+            try:
+                selected = subprocess.check_output(
+                    ["/usr/bin/xcode-select", "-p"], text=True, stderr=subprocess.PIPE, timeout=30
+                ).strip()
+            except (OSError, subprocess.SubprocessError) as error:
+                raise ValueError("xcode-select -p failed; set DEVELOPER_DIR to Xcode Contents/Developer") from error
+        dev = Path(selected)
+        if (not dev.is_absolute() or not (dev / "usr/bin/xcodebuild").is_file()
+                or not os.access(dev / "usr/bin/xcodebuild", os.X_OK)
+                or not (dev / "Platforms/iPhoneOS.platform").is_dir()):
+            raise ValueError(f"Invalid Xcode Contents/Developer from {source}: {selected!r}")
         identity["developer"] = str(dev.resolve())
         if env.get("TOOLCHAINS"):
             identity["toolchains"] = env["TOOLCHAINS"]
@@ -228,7 +243,6 @@ def seed_packages(root, data, candidates):
     """Bootstrap an empty package cache only from a matching local checkout.
     No DerivedData database, build products, Git alternates or links to old outputs are reused.
     """
-    import subprocess
     dest = data / "SafeDerivedData/SourcePackages"
     lock = root / "Jerreader.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
     if dest.exists() or dest.is_symlink() or not lock.is_file():

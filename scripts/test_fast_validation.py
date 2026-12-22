@@ -22,7 +22,11 @@ class Isolated(unittest.TestCase):
         self.root = self.base / "source"
         self.root.mkdir()
         self.data = self.base / "data"
-        self.env = {"JERREADER_BUILD_ROOT": str(self.data)}
+        self.dev = self.base / "Xcode.app/Contents/Developer"
+        (self.dev / "Platforms/iPhoneOS.platform").mkdir(parents=True)
+        (self.dev / "usr/bin").mkdir(parents=True)
+        (self.dev / "usr/bin/xcodebuild").touch(mode=0o755)
+        self.env = {"JERREADER_BUILD_ROOT": str(self.data), "DEVELOPER_DIR": str(self.dev)}
         stub = patch.object(guard, "ROOT", self.root)
         stub.start()
         self.addCleanup(stub.stop)
@@ -36,6 +40,22 @@ class Isolated(unittest.TestCase):
     def command(self, *args, **env):
         settings = {**self.env, **env}
         return guard.Supervisor(guard.options(list(args), settings), Path("/fixture/Xcode"), settings)
+
+    def test_apple_identity_uses_selected_full_xcode(self):
+        with patch.object(inputs.subprocess, "check_output", return_value=str(self.dev) + "\n") as select:
+            identity = inputs.toolchain(self.root, self.env, "ios")
+            self.assertEqual(identity["developer"], str(self.dev))
+            with self.assertRaisesRegex(ValueError, "DEVELOPER_DIR"):
+                inputs.toolchain(self.root, {"DEVELOPER_DIR": str(self.base)}, "ios")
+            select.assert_not_called()
+            self.assertEqual(inputs.toolchain(self.root, {}, "ios"), identity)
+            self.assertEqual(select.call_args.args[0], ["/usr/bin/xcode-select", "-p"])
+            select.return_value = ""
+            with self.assertRaisesRegex(ValueError, "xcode-select"):
+                inputs.toolchain(self.root, {}, "ios")
+            select.side_effect = OSError()
+            with self.assertRaisesRegex(ValueError, "xcode-select"):
+                inputs.toolchain(self.root, {}, "host")
 
     def test_actual_xcode_command_points_to_the_verified_copy(self):
         source = self.write("Jerreader.xcodeproj/project.pbxproj", "fixture")

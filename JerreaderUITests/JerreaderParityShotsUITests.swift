@@ -18,13 +18,13 @@ final class JerreaderParityShotsUITests: XCTestCase {
     private var misses: [String] = []
     private var taken = 0
 
-    override func setUpWithError() throws {
+    override func setUp() async throws {
         continueAfterFailure = true
         misses = []
         taken = 0
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         let note = "frames \(taken); misses \(misses.count)\n" + misses.joined(separator: "\n")
         let attachment = XCTAttachment(string: note)
         attachment.name = "shot-misses"

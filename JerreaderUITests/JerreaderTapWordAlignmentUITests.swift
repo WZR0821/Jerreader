@@ -14,6 +14,7 @@ import XCTest
 /// The app answers a UI test of this kind through two debug elements: the
 /// 原文 text view's value lists where each character is (screen points), and
 /// `alignment-diagnostic` says what was highlighted and what the mock was sent.
+@MainActor
 final class JerreaderTapWordAlignmentUITests: XCTestCase {
     private var app: XCUIApplication!
 
