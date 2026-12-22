@@ -142,7 +142,8 @@ struct PhotoScanCloudTests {
         let reply = answer("{\"corners\":{\"tl\":[40,60],\"tr\":[790,200],\"br\":[960,700],\"bl\":[40,700]}}")
         let client = ScriptClient([(200, reply)])
         let counter = Counter()
-        let assist = PhotoScanCloudAssist(configuration: configuration(), client: client, usageHook: counter.add)
+        let assist = PhotoScanCloudAssist(configuration: configuration(), client: client,
+                                          usageHook: { counter.add($0, $1) })
         let corners = await assist.suggestFrame(imageJPEG: Data([0xFF, 0xD8, 0xFF, 0xD9]), width: 1000, height: 750)
         expect(corners == [CGPoint(x: 40, y: 60), CGPoint(x: 790, y: 200), CGPoint(x: 960, y: 700), CGPoint(x: 40, y: 700)], "good answer")
         expect(client.requests.count == 1 && counter.all.count == 1 && counter.all[0].0 == "photoAssist" && counter.all[0].1, "one send, one count")
@@ -166,7 +167,8 @@ struct PhotoScanCloudTests {
         let bad = ScriptClient([(200, answer("没有框")), (500, "{}"),
                                 (200, answer("{\"corners\":{\"tl\":[0,0],\"tr\":[10,0],\"br\":[10,10],\"bl\":[0,10]}}"))])
         let counter2 = Counter()
-        let silent = PhotoScanCloudAssist(configuration: configuration(), client: bad, usageHook: counter2.add)
+        let silent = PhotoScanCloudAssist(configuration: configuration(), client: bad,
+                                          usageHook: { counter2.add($0, $1) })
         var gave: [[CGPoint]?] = []
         for _ in 0 ..< 4 { gave.append(await silent.suggestFrame(imageJPEG: Data([1]), width: 100, height: 100)) }
         expect(gave.allSatisfy { $0 == nil }, "bad answers and failures are silent")
@@ -174,18 +176,21 @@ struct PhotoScanCloudTests {
 
         let idle = ScriptClient([])
         let counter3 = Counter()
-        let noKey = await PhotoScanCloudAssist(configuration: configuration(key: ""), client: idle, usageHook: counter3.add)
+        let noKey = await PhotoScanCloudAssist(configuration: configuration(key: ""), client: idle,
+                                               usageHook: { counter3.add($0, $1) })
             .suggestFrame(imageJPEG: Data([1]), width: 10, height: 10)
         expect(noKey == nil && idle.requests.isEmpty && counter3.all.isEmpty, "no key: nothing sent, nothing counted")
         let cancelled = Task {
             withUnsafeCurrentTask { $0?.cancel() }
-            return await PhotoScanCloudAssist(configuration: configuration(), client: idle, usageRecord: counter3.record)
+            return await PhotoScanCloudAssist(configuration: configuration(), client: idle,
+                                              usageRecord: { counter3.record($0) })
                 .suggestFrame(imageJPEG: Data([1]), width: 10, height: 10)
         }
         _ = await cancelled.value
         expect(idle.requests.isEmpty && counter3.ledger.isEmpty, "cancelled before send: no request or usage")
         let interrupted = ScriptClient([(-1, "")])
-        _ = await PhotoScanCloudAssist(configuration: configuration(), client: interrupted, usageRecord: counter3.record)
+        _ = await PhotoScanCloudAssist(configuration: configuration(), client: interrupted,
+                                      usageRecord: { counter3.record($0) })
             .suggestFrame(imageJPEG: Data([1]), width: 10, height: 10)
         expect(interrupted.requests.count == 1 && counter3.ledger.count == 1 &&
                counter3.ledger.first?.cancelled == true, "cancelled after send: one cancelled request")
