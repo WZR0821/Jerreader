@@ -94,12 +94,6 @@ struct JerreaderApp: App {
             } else if ProcessInfo.processInfo.arguments.contains("--jerreader-store-background-page") {
                 JerreaderCanvasBackground()
                     .modifier(LearningFixtureColorScheme(scheme: learningFixtureColorScheme))
-            } else if ProcessInfo.processInfo.arguments.contains("--jerreader-store-short") {
-                // Keep the real header at the top while constraining the scroll viewport.
-                VStack(spacing: 0) {
-                    mainContent.frame(height: 426)
-                    Spacer(minLength: 0)
-                }
             } else if ProcessInfo.processInfo.arguments.contains("--jerreader-store-narrow") {
                 // A constrained pane exercises the same fallback on iPad without
                 // manipulating the host window manager or any neighbouring app.

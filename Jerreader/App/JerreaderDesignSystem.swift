@@ -941,15 +941,23 @@ struct JerreaderGlassCardSurface<S: InsettableShape>: ViewModifier {
                 .background(paper.opacity(solid ? 1 : paperOpacity), in: shape)
                 .background {
                     if !solid && contribution > 0 && paperOpacity < 1 {
-                        #if compiler(>=6.2)
-                        if #available(iOS 26.0, *), surface.drawsGlass {
-                            Color.clear.glassEffect(.regular, in: shape).opacity(contribution)
-                        } else {
+                        // Fading a blur against unfiltered text leaves a second,
+                        // sharp line behind the translation. At the middle stop
+                        // mix the glass with a thin blur instead of raw glyphs.
+                        ZStack {
+                            if contribution >= 0.68 && contribution < 1 {
+                                shape.fill(.ultraThinMaterial)
+                            }
+                            #if compiler(>=6.2)
+                            if #available(iOS 26.0, *), surface.drawsGlass {
+                                Color.clear.glassEffect(.regular, in: shape).opacity(contribution)
+                            } else {
+                                shape.fill(.regularMaterial).opacity(contribution)
+                            }
+                            #else
                             shape.fill(.regularMaterial).opacity(contribution)
-                        }
-                        #else
-                        shape.fill(.regularMaterial).opacity(contribution)
-                        #endif
+                            #endif
+                        }.allowsHitTesting(false)
                     }
                 }
                 .clipShape(shape)

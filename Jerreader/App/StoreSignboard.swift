@@ -297,7 +297,7 @@ private struct StorefrontPage: ViewModifier {
                         .padding(.leading, pad ? 64 : 20)
                         .padding(.top, height - (p.sign == .curtain ? 54 : p.sign == .inlay ? 53 : p.sign == .stand ? 48 : 43))
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                        .ignoresSafeArea()
+                        .ignoresSafeArea(.container, edges: .top)
                 }
         }
         .navigationTitle(title.rawValue)
@@ -306,7 +306,8 @@ private struct StorefrontPage: ViewModifier {
         // A clear bar lets the walnut underlay show through the navigation and status bars.
         .toolbarBackground(Color.clear, for: .navigationBar)
         .toolbarBackground(walnut ? .visible : .hidden, for: .navigationBar)
-        .toolbarColorScheme(walnut ? .dark : nil, for: .navigationBar)
+        .toolbarColorScheme(walnut ? .dark : nil, for: .navigationBar, .tabBar)
+        .toolbarBackground(walnut ? .visible : .automatic, for: .tabBar)
         .toolbar { ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) } }
     }
 }

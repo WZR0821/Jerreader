@@ -64,7 +64,17 @@ struct LearningHubView: View {
                             .frame(height: 0.5)
                     }
                 }
+#if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("--jerreader-store-scroll-room") {
+                // Restrict only the scrolling content. A short root TabView also
+                // resizes UIKit's navigation and tab controllers during a drag.
+                sections.frame(height: 262).frame(maxHeight: .infinity, alignment: .top)
+            } else {
+                sections
+            }
+#else
             sections
+#endif
         }
     }
 

@@ -44,6 +44,7 @@ final class JerreaderParityShotsUITests: XCTestCase {
     // use the same background view with the foreground removed for sampling.
     private func storeLaunch(_ raw: String, _ page: String, many: Bool = false,
                              empty: Bool = false, texture: Bool = true, narrow: Bool = false, opaque: Bool = false, short: Bool = false) {
+        let reduction = short && page == "settings" ? max(0, Int(app.frame.height.rounded()) - 432) : 0
         app?.terminate()
         app = XCUIApplication()
         var args = ["--jerreader-learning-ui-fixture", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
@@ -53,7 +54,9 @@ final class JerreaderParityShotsUITests: XCTestCase {
         if page == "settings" { args.append("--jerreader-store-settings") }
         if page.hasPrefix("background-") { args.append("--jerreader-store-" + page) }
         if dark { args.append("--jerreader-learning-ui-dark") }
-        if short { args.append("--jerreader-store-short") }
+        if short {
+            args.append(page == "settings" ? "--jerreader-fixture-shorter=\(reduction)" : "--jerreader-store-scroll-room")
+        }
         if narrow { args.append("--jerreader-store-narrow") }
         if opaque { args.append("--jerreader-store-opaque") }
         if many { args.append("--jerreader-store-many") }
@@ -121,8 +124,22 @@ final class JerreaderParityShotsUITests: XCTestCase {
             storeLaunch("ocean", page, many: page == "home", texture: false)
             frame("flat-" + page)
         }
-        // A full-height screen fits some complete pages. Capture an actual
-        // before/after pair at the same short height for each header.
+        app.terminate()
+    }
+
+    private func storeHeaders(_ night: Bool) {
+        executionTimeAllowance = 360
+        setAppearance(dark: night)
+        let prefix = "u1-glass-" + (night ? "dark-" : "light-")
+        func frame(_ key: String) { attach(prefix + key) }
+        storeLaunch("ocean", "today", opaque: true)
+        frame("opaque-today")
+        for page in ["background-home", "background-page"] {
+            storeLaunch("ocean", page, empty: true)
+            frame(page)
+        }
+        // Keep the whole window stable and use the existing short-page
+        // fixtures. The two screenshots of each pair have identical insets.
         func checkHeader(_ key: String) {
             let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.56, dy: 0))
             frame(key + "-scroll-start")
@@ -138,17 +155,14 @@ final class JerreaderParityShotsUITests: XCTestCase {
         }
         storeLaunch("ocean", "settings", short: true)
         checkHeader("settings")
-        storeLaunch("ocean", "today", opaque: true)
-        frame("opaque-today")
-        for page in ["background-home", "background-page"] {
-            storeLaunch("ocean", page, empty: true)
-            frame(page)
-        }
         app.terminate()
     }
 
     func testStoreGlassLight() { storeGlass(false) }
     func testStoreGlassDark() { storeGlass(true) }
+
+    func testStoreHeadersLight() { storeHeaders(false) }
+    func testStoreHeadersDark() { storeHeaders(true) }
 
     private func storeOther(_ night: Bool) {
         executionTimeAllowance = 660
@@ -171,15 +185,30 @@ final class JerreaderParityShotsUITests: XCTestCase {
         defer { XCUIDevice.shared.orientation = .portrait }
         XCUIDevice.shared.orientation = .landscapeLeft
         storeLaunch("ocean", "home", many: true)
-        attach("u1-ipad-landscape")
-        let toggle = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ OR label CONTAINS[c] %@", "侧边栏", "sidebar")).firstMatch
-        if toggle.isHittable {
-            toggle.tap()
-            attach("u1-ipad-sidebar")
-        } else { miss("iPad sidebar", "no sidebar control") }
-        for page in ["today", "settings"] {
-            storeLaunch("ocean", page)
-            attach("u1-ipad-landscape-" + page)
+        let window = app.windows.firstMatch
+        XCTAssertGreaterThan(window.frame.width, window.frame.height)
+        attach("u1-ipad-landscape", wholeScreen: true)
+        let learning = app.cells["学习"].firstMatch
+        if !learning.isHittable {
+            let toggle = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ OR label CONTAINS %@ OR label CONTAINS[c] %@", "侧边栏", "边栏", "sidebar")).firstMatch
+            if toggle.isHittable { toggle.tap() }
+        }
+        func sidebarItem(_ name: String) -> XCUIElement {
+            let cell = app.cells[name].firstMatch
+            return cell.exists ? cell : app.buttons[name].firstMatch
+        }
+        let link = sidebarItem("学习")
+        if link.waitForExistence(timeout: 6), link.isHittable, link.frame.midX < window.frame.width * 0.30 {
+            attach("u1-ipad-sidebar", wholeScreen: true)
+            link.tap()
+            XCTAssertTrue(element("today-start-review").waitForExistence(timeout: 10))
+            attach("u1-ipad-landscape-today", wholeScreen: true)
+        } else {
+            miss("iPad sidebar", "no visible learning item in the leading column")
+        }
+        if tapIfThere(sidebarItem("设置"), "iPad sidebar 设置") {
+            XCTAssertTrue(element("themeSettingsLink").waitForExistence(timeout: 10))
+            attach("u1-ipad-landscape-settings", wholeScreen: true)
         }
         XCUIDevice.shared.orientation = .portrait
         for page in ["home", "today", "settings"] {
@@ -1080,9 +1109,9 @@ final class JerreaderParityShotsUITests: XCTestCase {
         attach("\(page)__\(state)\(dark ? "-dark" : "")__ios")
     }
 
-    private func attach(_ name: String) {
+    private func attach(_ name: String, wholeScreen: Bool = false) {
         Thread.sleep(forTimeInterval: 0.8)
-        let attachment = XCTAttachment(screenshot: app.screenshot())
+        let attachment = XCTAttachment(screenshot: wholeScreen ? XCUIScreen.main.screenshot() : app.screenshot())
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
