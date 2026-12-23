@@ -46,6 +46,15 @@ class U0ProbeTest {
                     val ms = sample.getLong(0)
                     val x = sample.getInt(1)
                     contact.update(ms, x + dx)
+                    trace.optJSONArray("checkpoints")?.let { checks ->
+                        repeat(checks.length()) { k ->
+                            val checkpoint = checks.getJSONArray(k)
+                            if (ms == checkpoint.getLong(0)) {
+                                assertEquals(checkpoint.getInt(1), contact.slot)
+                                assertEquals(U0ShelfContact.Phase.Choosing, contact.phase)
+                            }
+                        }
+                    }
                     if (ms == 200L) assertEquals(U0ShelfContact.Phase.Lifting, contact.phase)
                     if (up) {
                         val inside = x in 0..359 && sample.getInt(2) in 0..159

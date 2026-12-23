@@ -9,6 +9,7 @@ final class U0ProbeTests: XCTestCase {
         struct Trace: Decodable {
             let name, expect: String
             let start, raised: Int?
+            let checkpoints: [[Int]]?
             let samples: [[Int]]
         }
         let columns: [String]
@@ -29,6 +30,10 @@ final class U0ProbeTests: XCTestCase {
                 var contact = ProbeShelfContact(x: CGFloat(trace.start ?? 54) + dx, pitch: 36, longPress: 500)
                 for sample in trace.samples.dropLast() {
                     contact.update(ms: sample[0], x: CGFloat(sample[1]) + dx)
+                    for check in trace.checkpoints ?? [] where check[0] == sample[0] {
+                        XCTAssertEqual(contact.slot, check[1], trace.name)
+                        XCTAssertEqual(contact.phase, .choosing)
+                    }
                     if sample[0] == 200 { XCTAssertEqual(contact.phase, .lifting) }
                 }
                 if let raised = trace.raised { XCTAssertEqual(contact.slot, raised, trace.name) }
@@ -41,12 +46,24 @@ final class U0ProbeTests: XCTestCase {
         }
     }
 
-    func testBindingProjectionAtDisplayIntervals() throws {
-        let renderer = ImageRenderer(content: ProbeBinding(angle: 0).frame(width: 128, height: 160))
-        renderer.scale = 3
+    func testBindingProjectionAtDisplayIntervals() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.windowLevel = .alert + 1
+        let host = UIHostingController(rootView: ProbeBinding(angle: 0))
+        host.safeAreaRegions = []
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.rootViewController = nil; window.isHidden = true }
+        let bounds = window.bounds
+        let region = CGRect(x: bounds.midX - 64, y: bounds.midY - 80, width: 128, height: 160)
+        let renderer = UIGraphicsImageRenderer(bounds: region)
         for i in 0...28 {
-            renderer.content = ProbeBinding(angle: .pi * Double(i) / 56).frame(width: 128, height: 160)
-            let frame = try XCTUnwrap(renderer.uiImage)
+            host.rootView = ProbeBinding(angle: .pi * Double(i) / 56)
+            host.view.setNeedsLayout()
+            host.view.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(45))
+            let frame = renderer.image { _ in window.drawHierarchy(in: bounds, afterScreenUpdates: true) }
             let attachment = XCTAttachment(image: frame)
             attachment.name = String(format: "binding-%02d", i)
             attachment.lifetime = .keepAlways
