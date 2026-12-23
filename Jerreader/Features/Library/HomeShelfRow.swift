@@ -33,6 +33,33 @@ struct HomeBookActions {
     }
 }
 
+#if DEBUG
+/// No Observation or SwiftUI state. Counting must not invalidate the tree.
+/// Bound the interval by recognizer contact and the end of inertial motion,
+/// before a queued change of book thickness is allowed to update the model.
+@MainActor private enum ShelfRenderProbe {
+    static let enabled = ProcessInfo.processInfo.arguments.contains("--jerreader-check-viewport")
+    private static var row = 0
+    private static var viewport = 0
+    private static var start: (Int, Int)?
+    private(set) static var report = ""
+    static func record(_ count: Int, outer: Bool) {
+        guard enabled, count == 300 else { return }
+        if outer { row += 1 } else { viewport += 1 }
+    }
+    static func begin(_ count: Int) {
+        guard enabled, count == 300 else { return }
+        start = (row, viewport)
+        report = ""
+    }
+    static func finish(_ count: Int) {
+        guard count == 300, let start else { return }
+        report = "rows:\(start.0):\(row):viewport:\(start.1):\(viewport)"
+        self.start = nil
+    }
+}
+#endif
+
 struct HomeShelfRow: View {
     let kind: LibraryShelfKind
     let books: [BookRecord]
@@ -50,6 +77,9 @@ struct HomeShelfRow: View {
     @State private var art: [UUID: SpineArt] = [:]
 
     var body: some View {
+        #if DEBUG
+        let _ = ShelfRenderProbe.record(books.count, outer: true)
+        #endif
         let inputs = books.map { ShelfInput(id: $0.id, source: SpineCache.Source($0)) }
         let slots = ShelfSlot.line(books, height: height, covers: enlarged || books.count < 8, art: art)
         return ShelfViewport(kind: kind, books: books, height: height, enlarged: enlarged,
@@ -103,6 +133,9 @@ private struct ShelfViewport: View {
     private var titleSpace: CGFloat { enlarged ? ceil(captionLine) * 2 + 6 : 0 }
 
     var body: some View {
+        #if DEBUG
+        let _ = ShelfRenderProbe.record(books.count, outer: false)
+        #endif
         let floor = 34 + height
         ZStack(alignment: .topLeading) {
             StoreShelf().overlay { if flash { appearance.palette.ribbon.storeColor.opacity(0.32) } }
@@ -160,6 +193,9 @@ private struct ShelfViewport: View {
                     .gesture(ShelfRecognizerBridge(desk: active, position: x,
                         size: CGSize(width: w, height: floor + titleSpace), ends: ends,
                         beginDrag: {
+                            #if DEBUG
+                            ShelfRenderProbe.begin(books.count)
+                            #endif
                             transfer.pending = nil
                             moving = true
                             let caught = glide.stop()
@@ -236,6 +272,9 @@ private struct ShelfViewport: View {
                     .contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityLabel("\(kind.title)，\(books.count) 本")
                 .accessibilityIdentifier(kind.allItemsTitle)
+                #if DEBUG
+                .accessibilityValue(Text(books.count == 300 ? ShelfRenderProbe.report : ""))
+                #endif
                 .padding(.leading, 22).offset(y: floor + titleSpace - 5)
         }.frame(height: height + 64 + titleSpace, alignment: .topLeading)
         .opacity(reduced ? 1 : 1 - min(1, transfer.push) * 0.64)
@@ -314,7 +353,12 @@ private struct ShelfViewport: View {
         glide.start(position, speed: lower < 0 ? velocity : 0, lower: lower) { x, speed, done in
             position = x
             setTilt(done ? 0 : -speed / 190)
-            if done { moving = false }
+            if done {
+                #if DEBUG
+                ShelfRenderProbe.finish(books.count)
+                #endif
+                moving = false
+            }
         }
     }
 

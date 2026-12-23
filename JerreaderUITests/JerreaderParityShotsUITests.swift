@@ -92,7 +92,7 @@ final class JerreaderParityShotsUITests: XCTestCase {
     func testHomeDockLeavesContentGesturesIntact() {
         executionTimeAllowance = 190
         defer { app.terminate() }
-        shelfLaunch(motionFixture: ["--jerreader-store-300"])
+        shelfLaunch(motionFixture: ["--jerreader-store-300", "--jerreader-check-viewport"])
         let title = element("home-title").label
         let first = app.buttons.matching(NSPredicate(format: "label == %@", "银河铁道之夜，还没读")).firstMatch
         guard first.waitForExistence(timeout: 8) else { return XCTFail("Missing first spine") }
@@ -102,6 +102,19 @@ final class JerreaderParityShotsUITests: XCTestCase {
         start.press(forDuration: 0.09, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
         XCTAssertTrue(first.waitForNonExistence(timeout: 6))
         XCTAssertEqual(element("home-title").label, title)
+        let count = element("全部小说")
+        let complete = NSPredicate(format: "value BEGINSWITH %@", "rows:")
+        guard XCTWaiter.wait(for: [expectation(for: complete, evaluatedWith: count)], timeout: 14) == .completed,
+              let report = count.value as? String else { return XCTFail("No completed shelf glide") }
+        let samples = report.split(separator: ":").compactMap { Int($0) }
+        print("SHELF-300 " + report)
+        let sample = XCTAttachment(string: report)
+        sample.name = "shelf-body-counts"
+        sample.lifetime = .keepAlways
+        add(sample)
+        guard samples.count == 4 else { return XCTFail(report) }
+        XCTAssertEqual(samples[0], samples[1], report)
+        XCTAssertGreaterThan(samples[3], samples[2], report)
         attach("u3-shelf-fling")
 
         storeLaunch("ocean", "today")

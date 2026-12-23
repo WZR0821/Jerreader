@@ -264,7 +264,7 @@ private struct TransferOverlay: View {
         let scale = 1 + (destination.width / 2 / face - 1) * amount
         let side: CGFloat = rtl ? -1 : 1
         let target = destination.midX + side * destination.width / 4
-        return BookBinding(slot: slot, angle: turn * .pi / 2)
+        return BookBinding(slot: slot, angle: Double(turn) * Double.pi / 2)
             .scaleEffect(scale)
             .frame(width: face * scale, height: slot.height * scale)
             .rotation3DEffect(.degrees(-side * 178 * unfold), axis: (x: 0, y: 1, z: 0),

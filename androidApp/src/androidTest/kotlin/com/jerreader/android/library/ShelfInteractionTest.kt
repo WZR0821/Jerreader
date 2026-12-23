@@ -45,35 +45,37 @@ class ShelfInteractionTest {
                 with(driver) {
                     waitForNode("home book") { it.says("开始读") }
                     capture("u3-before-reader")
-                    val movie = com.jerreader.android.test.U0Movie("u3-opening", 36)
-                    try {
-                        delay(1500)
-                        click("开始读")
-                        val reader = runner.waitForMonitorWithTimeout(monitor, 12000)
-                            as? com.jerreader.android.reader.ReaderActivity ?: fail("ReaderActivity never opened")
+                    for (phase in listOf("opening", "reopening")) {
+                        val movie = com.jerreader.android.test.U0Movie("u3-" + phase, if (phase == "opening") 36 else 20)
                         try {
-                            runner.runOnMainSync {
-                                val decor = reader.window.decorView as android.view.ViewGroup
-                                check((0 until decor.childCount).any {
-                                    decor.getChildAt(it) is com.jerreader.android.ui.DeskTransition
-                                }) { "Cold entry did not attach the desk page" }
+                            delay(1500)
+                            click("open the desk book") { it.says("接着读") || it.says("开始读") || it.says("打开") }
+                            val reader = runner.waitForMonitorWithTimeout(monitor, 12000)
+                                as? com.jerreader.android.reader.ReaderActivity ?: fail("ReaderActivity never opened")
+                            try {
+                                runner.runOnMainSync {
+                                    val decor = reader.window.decorView as android.view.ViewGroup
+                                    check((0 until decor.childCount).any {
+                                        decor.getChildAt(it) is com.jerreader.android.ui.DeskTransition
+                                    }) { "Missing desk overlay during $phase" }
+                                }
+                                kotlinx.coroutines.withTimeout(35000) {
+                                    while (!kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                        reader.supportFragmentManager.fragments.any { fragment ->
+                                            fragment is org.readium.r2.navigator.epub.EpubNavigatorFragment && fragment.view != null
+                                        } && reader.findViewById<android.view.View>(com.jerreader.android.R.id.reader_loading)?.visibility ==
+                                            android.view.View.GONE
+                                    }) delay(100)
+                                }
+                                delay(900)
+                                capture(if (phase == "opening") "u3-reader-ready" else "u3-reopen-ready")
+                            } finally {
+                                runner.runOnMainSync { reader.finish() }
                             }
-                            kotlinx.coroutines.withTimeout(35000) {
-                                while (!kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                                    reader.supportFragmentManager.fragments.any { fragment ->
-                                        fragment is org.readium.r2.navigator.epub.EpubNavigatorFragment && fragment.view != null
-                                    } && reader.findViewById<android.view.View>(com.jerreader.android.R.id.reader_loading)?.visibility ==
-                                        android.view.View.GONE
-                                }) delay(100)
-                            }
-                            delay(900)
-                            capture("u3-reader-ready")
-                        } finally {
-                            runner.runOnMainSync { reader.finish() }
-                        }
-                        waitForNode("desk restored") { it.says("接着读") || it.says("开始读") || it.says("打开") }
-                        capture("u3-reader-closed")
-                    } finally { movie.finish() }
+                            waitForNode("desk restored") { it.says("接着读") || it.says("开始读") || it.says("打开") }
+                            capture(if (phase == "opening") "u3-reader-closed" else "u3-reopen-closed")
+                        } finally { movie.finish() }
+                    }
                     exerciseEarlyReturns()
                 }
             }
