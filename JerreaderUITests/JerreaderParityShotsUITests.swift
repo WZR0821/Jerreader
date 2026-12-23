@@ -214,6 +214,17 @@ final class JerreaderParityShotsUITests: XCTestCase {
         shelfLaunch(manyResults: true)
         defer { app.terminate() }
         XCTAssertLessThanOrEqual(app.frame.width, 375)
+        let quote = element("home-quote")
+        XCTAssertTrue(quote.waitForExistence(timeout: 6))
+        XCTAssertEqual(quote.label, "雨がやんだ。")
+        let y = quote.frame.minY
+        let dock = element("dock-学习")
+        XCTAssertLessThan(quote.frame.maxY, dock.frame.minY)
+        XCTAssertLessThan(element("home-primary").frame.maxY, dock.frame.minY)
+        XCTAssertTrue(element("home-primary").isHittable)
+        attach("u2-se-home", wholeScreen: true)
+        app.swipeUp()
+        XCTAssertEqual(quote.frame.minY, y, accuracy: 2)
         element("dock-搜索").tap()
         let field = element("home-search")
         guard field.waitForExistence(timeout: 6) else { return XCTFail("Search field missing") }
