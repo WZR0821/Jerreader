@@ -425,6 +425,23 @@ class LearningUiParityTest {
         }
     }
 
+    @Test fun homeTotalsRemainWhenGrowthIsOff() {
+        val preferences = (instrumentation.targetContext.applicationContext as
+            com.jerreader.android.JerreaderApplication).graph.appSettings
+        val initial = preferences.preferences.value.growthEnabled
+        try {
+            preferences.updateGrowthEnabled(false)
+            launch().use {
+                tap("练习")
+                tap("阅读成长报告")
+                waitFor("记录并显示成长报告")
+                assertFalse(preferences.preferences.value.growthEnabled)
+                for (title in listOf("累计阅读", "已开始", "平均进度")) waitForContaining(title)
+                capture("u2-totals")
+            }
+        } finally { preferences.updateGrowthEnabled(initial) }
+    }
+
     @Test fun homeDarkHeaderAndSingleBook() {
         for (theme in JerreaderAccent.visible) {
             ActivityScenario.launch<LearningUiFixtureActivity>(homeIntent(theme).putExtra("dark", true)).use {

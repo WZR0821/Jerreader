@@ -43,14 +43,15 @@ final class JerreaderParityShotsUITests: XCTestCase {
     // U1. All pages use the app's navigation stacks. The two blank plates
     // use the same background view with the foreground removed for sampling.
     private func shelfLaunch(_ raw: String = "ocean", width: Int? = nil,
-                             history: Bool = true, empty: Bool = false, large: Bool = false) {
+                             history: Bool = true, empty: Bool = false, large: Bool = false, manyResults: Bool = false) {
         app?.terminate()
         app = XCUIApplication()
         app.launchArguments = ["--jerreader-learning-ui-fixture", "-AppleLanguages", "(zh-Hans)",
             "-AppleLocale", "zh_CN", "-ApplePersistenceIgnoreState", "YES",
             "-appearance.theme-color", raw, "-appearance.backdrop-glow", "YES",
             "-learning.disableHistory", history ? "NO" : "YES"]
-        if UIScreen.main.bounds.width <= 375 { app.launchArguments.append("--jerreader-search-rows") }
+        if manyResults { app.launchArguments.append("--jerreader-search-rows") }
+        if dark { app.launchArguments.append("--jerreader-learning-ui-dark") }
         if empty { app.launchArguments.append("--jerreader-learning-ui-empty") }
         else { app.launchArguments += ["--jerreader-store-many", "--jerreader-learning-locations"] }
         if large { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"] }
@@ -156,20 +157,8 @@ final class JerreaderParityShotsUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 6))
         attach("u2-search-keyboard")
         field.typeText("Jerreader")
-        if app.frame.width <= 375 {
-            let results = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Jerreader"))
-            XCTAssertTrue(results.element(boundBy: 2).waitForExistence(timeout: 5))
-            let keyboard = app.keyboards.firstMatch
-            XCTAssertTrue(keyboard.exists)
-            if results.count >= 3 && keyboard.exists {
-                let third = results.element(boundBy: 2)
-                XCTAssertTrue(third.isHittable)
-                XCTAssertLessThanOrEqual(third.frame.maxY, field.frame.minY)
-                XCTAssertLessThanOrEqual(field.frame.maxY, keyboard.frame.minY + 2)
-            }
-        } else {
-            XCTAssertTrue(app.staticTexts["漫画"].waitForExistence(timeout: 5))
-        }
+        XCTAssertTrue(app.staticTexts["小说"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["漫画"].waitForExistence(timeout: 5))
         attach("u2-search-groups")
         app.buttons["取消"].tap()
         XCTAssertTrue(element("home-title").waitForExistence(timeout: 6))
@@ -197,6 +186,48 @@ final class JerreaderParityShotsUITests: XCTestCase {
             XCTAssertTrue(element("home-primary").waitForExistence(timeout: 6))
         }
         app.terminate()
+    }
+
+    func testHomeTotalsRemainWhenGrowthIsOff() {
+        app = XCUIApplication()
+        app.launchArguments = ["--jerreader-learning-ui-fixture", "--jerreader-learning-ui-open",
+            "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-ApplePersistenceIgnoreState", "YES",
+            "-jerreader.growth.enabled", "NO"]
+        app.launch()
+        defer { app.terminate() }
+        XCTAssertTrue(app.navigationBars["学习"].waitForExistence(timeout: 20))
+        tab("练习")
+        let report = element("practice-growth")
+        guard report.waitForExistence(timeout: 10) else { return XCTFail("Missing reading report") }
+        report.tap()
+        let toggle = app.switches.matching(NSPredicate(format: "label CONTAINS %@", "记录并显示成长报告")).firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 6))
+        XCTAssertEqual(toggle.value as? String, "0")
+        for label in ["累计阅读", "已开始", "平均进度"] {
+            let value = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", label))
+            XCTAssertTrue(value.firstMatch.waitForExistence(timeout: 5), label)
+        }
+        attach("u2-totals")
+    }
+
+    func testHomeSEKeyboardRows() {
+        shelfLaunch(manyResults: true)
+        defer { app.terminate() }
+        XCTAssertLessThanOrEqual(app.frame.width, 375)
+        element("dock-搜索").tap()
+        let field = element("home-search")
+        guard field.waitForExistence(timeout: 6) else { return XCTFail("Search field missing") }
+        field.typeText("Jerreader")
+        let results = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Jerreader"))
+        let keyboard = app.keyboards.firstMatch
+        guard results.element(boundBy: 2).waitForExistence(timeout: 5), keyboard.exists else {
+            return XCTFail("Expected at least three matching books with the keyboard up")
+        }
+        let third = results.element(boundBy: 2)
+        XCTAssertTrue(third.isHittable)
+        XCTAssertLessThanOrEqual(third.frame.maxY, field.frame.minY)
+        XCTAssertLessThanOrEqual(field.frame.maxY, keyboard.frame.minY + 2)
+        attach("u2-se-keyboard-three")
     }
 
     func testHomeDarkHeaderControls() {
