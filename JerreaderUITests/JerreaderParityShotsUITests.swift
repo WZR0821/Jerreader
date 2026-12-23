@@ -44,13 +44,16 @@ final class JerreaderParityShotsUITests: XCTestCase {
     // use the same background view with the foreground removed for sampling.
     private func shelfLaunch(_ raw: String = "ocean", width: Int? = nil,
                              history: Bool = true, empty: Bool = false, large: Bool = false, manyResults: Bool = false,
-                             motionFixture: [String] = []) {
+                             motionFixture: [String] = [], mutableTheme: Bool = false) {
         app?.terminate()
         app = XCUIApplication()
         app.launchArguments = ["--jerreader-learning-ui-fixture", "-AppleLanguages", "(zh-Hans)",
             "-AppleLocale", "zh_CN", "-ApplePersistenceIgnoreState", "YES",
-            "-appearance.theme-color", raw, "-appearance.backdrop-glow", "YES",
+            "-appearance.backdrop-glow", "YES",
             "-learning.disableHistory", history ? "NO" : "YES"]
+        // NSArgumentDomain wins over AppStorage. Pin the colour only in
+        // screenshot fixtures, never in a test that changes this preference.
+        if !mutableTheme { app.launchArguments += ["-appearance.theme-color", raw] }
         if manyResults { app.launchArguments.append("--jerreader-search-rows") }
         if dark { app.launchArguments.append("--jerreader-learning-ui-dark") }
         app.launchArguments += motionFixture
@@ -144,7 +147,7 @@ final class JerreaderParityShotsUITests: XCTestCase {
 
     func testHomeBeadAndThemeBook() {
         executionTimeAllowance = 160
-        shelfLaunch(motionFixture: ["--jerreader-touch-only"])
+        shelfLaunch(motionFixture: ["--jerreader-touch-only"], mutableTheme: true)
         defer { app.terminate() }
         let title = element("home-title").label
         print("DOCK-INPUT", element("home-tabs").value as? String ?? "unavailable")
@@ -157,13 +160,15 @@ final class JerreaderParityShotsUITests: XCTestCase {
         element("dock-设置").tap()
         let library = element("window-theme-amber")
         guard library.waitForExistence(timeout: 8) else { return XCTFail("No theme books") }
-        library.tap()
+        let target = library.isSelected ? "wisteria" : "amber"
+        let book = element("window-theme-" + target)
+        book.tap()
         let picked = NSPredicate(format: "isSelected == true")
-        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: picked, evaluatedWith: library)], timeout: 8), .completed)
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: picked, evaluatedWith: book)], timeout: 8), .completed)
         attach("u3-window-selected")
         element("themeSettingsLink").tap()
-        XCTAssertTrue(element("themeSwatch-amber").waitForExistence(timeout: 8))
-        XCTAssertTrue(element("themeSwatch-amber").isSelected)
+        XCTAssertTrue(element("themeSwatch-" + target).waitForExistence(timeout: 8))
+        XCTAssertTrue(element("themeSwatch-" + target).isSelected)
         let ocean = element("themeSwatch-ocean")
         ocean.tap()
         XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: picked, evaluatedWith: ocean)], timeout: 8), .completed)
