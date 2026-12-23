@@ -109,6 +109,8 @@
 		A0000000000000000000C0A1 /* ComicStateStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000C0A1 /* ComicStateStoreTests.swift */; };
 		A00000000000000000000015 /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000014 /* LibraryView.swift */; };
 		A00000000000000000000016 /* LibraryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000015 /* LibraryTests.swift */; };
+		DD4B76C9661B5BC21A01734F /* U0ScrollTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 038C602416C0A26B6E300A98 /* U0ScrollTests.swift */; };
+		82E22F536F8F516356F0DA37 /* U0ReadingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57C8E91E25F50415CB670C39 /* U0ReadingTests.swift */; };
 		E427F7F03F42016E95A233B3 /* U0ProbeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18FC331115BDB426D2B4F1B1 /* U0ProbeTests.swift */; };
 		A00000000000000000000017 /* WordLookupRecord.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000016 /* WordLookupRecord.swift */; };
 		A00000000000000000000018 /* WordLookupStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000017 /* WordLookupStore.swift */; };
@@ -403,6 +405,8 @@
 		B0000000000000000000C0A1 /* ComicStateStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComicStateStoreTests.swift; sourceTree = "<group>"; };
 		B00000000000000000000014 /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryView.swift; sourceTree = "<group>"; };
 		B00000000000000000000015 /* LibraryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryTests.swift; sourceTree = "<group>"; };
+		038C602416C0A26B6E300A98 /* U0ScrollTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = U0ScrollTests.swift; sourceTree = "<group>"; };
+		57C8E91E25F50415CB670C39 /* U0ReadingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = U0ReadingTests.swift; sourceTree = "<group>"; };
 		18FC331115BDB426D2B4F1B1 /* U0ProbeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = U0ProbeTests.swift; sourceTree = "<group>"; };
 		B00000000000000000000016 /* WordLookupRecord.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WordLookupRecord.swift; sourceTree = "<group>"; };
 		B00000000000000000000017 /* WordLookupStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WordLookupStore.swift; sourceTree = "<group>"; };
@@ -944,6 +948,8 @@
 				B00000000000000000002801 /* ParagraphTextLayoutTests.swift */,
 				ED2100000000000000000005 /* AIStreamingTests.swift */,
 				B00000000000000000000015 /* LibraryTests.swift */,
+				038C602416C0A26B6E300A98 /* U0ScrollTests.swift */,
+				57C8E91E25F50415CB670C39 /* U0ReadingTests.swift */,
 				18FC331115BDB426D2B4F1B1 /* U0ProbeTests.swift */,
 				B000000000000000000000F6 /* LibraryBackupServiceTests.swift */,
 				B0000000000000000000C0A1 /* ComicStateStoreTests.swift */,
@@ -1429,6 +1435,8 @@
 				A00000000000000000002801 /* ParagraphTextLayoutTests.swift in Sources */,
 				EC2100000000000000000005 /* AIStreamingTests.swift in Sources */,
 				A00000000000000000000016 /* LibraryTests.swift in Sources */,
+				DD4B76C9661B5BC21A01734F /* U0ScrollTests.swift in Sources */,
+				82E22F536F8F516356F0DA37 /* U0ReadingTests.swift in Sources */,
 				E427F7F03F42016E95A233B3 /* U0ProbeTests.swift in Sources */,
 				A000000000000000000000F6 /* LibraryBackupServiceTests.swift in Sources */,
 				A0000000000000000000C0A1 /* ComicStateStoreTests.swift in Sources */,
