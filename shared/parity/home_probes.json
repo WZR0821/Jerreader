@@ -12,7 +12,7 @@
     {"name":"pick","samples":[[230,54,70],[260,101,70],[390,151,70]],"expect":"draw:4","raised":2},
     {"name":"outside","samples":[[280,94,70],[330,102,165]],"expect":"cancel","raised":2},
     {"name":"menu","samples":[[200,54,70],[500,54,70],[560,54,70]],"expect":"menu:1","raised":1},
-    {"name":"suppressMenu","samples":[[201,54,70],[258,69,70],[600,104,70],[775,104,70]],"expect":"draw:2","raised":1},
+    {"name":"suppressMenu","samples":[[201,54,70],[258,69,70],[600,104,70],[775,104,70]],"expect":"draw:2","raised":2,"checkpoints":[[258,1],[600,2]]},
     {"name":"gap","samples":[[135,71,70]],"start":71,"expect":"draw:1"},
     {"name":"slop","samples":[[160,60,71],[199,60,71]],"expect":"draw:1"}
   ]
