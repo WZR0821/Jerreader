@@ -3401,7 +3401,17 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
         // Set the same initial preference used by the window tests before opening the book.
         if compactLandscape { arguments += ["-reader.layoutMode", "standard"] }
         launchSampleTextWithMockTranslation(cardAI: largeLandscape, extraArguments: arguments)
-        translateASentence()
+        if compactLandscape {
+            // On the short page the upper third is the chapter heading and
+            // white space. Tap the first line of the fixture's first paragraph.
+            let paragraph = app.webViews.firstMatch.staticTexts
+                .matching(NSPredicate(format: "label BEGINSWITH %@", "春の朝、ミナ")).firstMatch
+            XCTAssertTrue(paragraph.waitForExistence(timeout: 10))
+            paragraph.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.22)).tap()
+            XCTAssertTrue(mockTranslation.waitForExistence(timeout: 12))
+        } else {
+            translateASentence()
+        }
 
         let toggle = cardElement("translation-card-source-toggle")
         XCTAssertTrue(toggle.waitForExistence(timeout: 5), "a book's card offers 原文")
@@ -3415,6 +3425,9 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
 
         let revise = cardElement("translation-card-source-revise")
         XCTAssertTrue(revise.waitForExistence(timeout: 5), "the section offers 修订")
+        if compactLandscape && !revise.isHittable {
+            reading.swipeUp(velocity: .slow)
+        }
         revise.tap()
         // At accessibility sizes the editor moves to the system dialog.
         let alert = app.alerts["原文修订"]
