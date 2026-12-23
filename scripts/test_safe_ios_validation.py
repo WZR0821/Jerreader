@@ -346,23 +346,38 @@ class SupervisorTests(unittest.TestCase):
             self.assertIn("memory", supervisor.admission("fixture"))
             with self.assertRaises(guard.SafetyError): supervisor.check("fixture", group=123)
 
-    def test_external_exception_does_not_claim_selected_active_device(self):
+    def test_external_exception_refused_for_apple_devices_even_without_pairing(self):
+        for mode in ("test", "ui-test"):
+            with self.subTest(mode=mode):
+                with self.assertRaisesRegex(guard.SafetyError, "external activity"):
+                    test_options(mode, JERREADER_SESSION_ALLOW_EXTERNAL_ACTIVITY="1")
+                self.assertFalse(test_options(mode, JERREADER_SESSION_ALLOW_EXTERNAL_ACTIVITY="0")["allow_external_activity"])
+
+    def test_apple_inventory_still_blocks_other_devices_if_options_were_mutated(self):
         supervisor = self.make_supervisor()
         supervisor.opts["allow_external_activity"] = True
         other = dict(udid="AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA", state="Booted")
         for state in ("Shutdown", "Booted"):
             with patch.object(guard, "health", return_value=good_sample()), \
                  patch.object(supervisor, "devices", return_value=[other, dict(udid=UDID, state=state)]):
-                if state == "Shutdown":
-                    self.assertIsNone(supervisor.admission("fixture"))
-                    supervisor.preflight()
-                else:
-                    self.assertIn("active", supervisor.admission("fixture"))
-                    with self.assertRaises(guard.SafetyError): supervisor.preflight()
+                self.assertIn("active", supervisor.admission("fixture") or "")
+                with self.assertRaises(guard.SafetyError): supervisor.preflight()
                 self.assertIsNone(supervisor.owned_simulator)
+        with patch.object(guard, "health", return_value=good_sample()), \
+             patch.object(supervisor, "devices", return_value=[dict(udid=UDID, state="Booted")]):
+            self.assertIn("active", supervisor.admission("fixture"))
+            with self.assertRaises(guard.SafetyError): supervisor.preflight()
+            self.assertIsNone(supervisor.owned_simulator)
         with patch.object(guard, "health", return_value=good_sample()), \
              patch.object(supervisor, "devices", return_value=[other]):
             with self.assertRaises(guard.SafetyError): supervisor.admission("fixture")
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.object(guard, "health", return_value=good_sample()), \
+             patch.object(supervisor, "devices", return_value=[other, dict(udid=UDID, state="Booted")]):
+            supervisor.owned_simulator = UDID
+            supervisor.logdir = Path(directory)
+            with self.assertRaisesRegex(guard.SafetyError, "another simulator"):
+                supervisor.check("runtime")
 
     def test_ownership_tracks_descendants_without_global_process_query(self):
         children = {100: [101], 101: [102], 102: [103], 103: [], 200: [201]}

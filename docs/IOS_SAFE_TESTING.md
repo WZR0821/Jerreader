@@ -10,6 +10,8 @@
 
 ## 2026-12-23 用户指定的单台苹果设备与安卓配对例外
 
+2026-12-24 起，无论是否配对，苹果设备 `test` 和 `ui-test` 都拒绝 `JERREADER_SESSION_ALLOW_EXTERNAL_ACTIVITY=1`。即使用户允许其他工程的编译继续，也必须等其他苹果模拟器关闭。排队、开机和运行中都要核对完整设备清单。下文曾给设备测试使用此开关的记录只供追溯。
+
 默认串行。只有当前任务已授权并预告目标、代码已提交，两条命令各自临时设 `JERREADER_PAIRED_DEVICES=1` 时，`scripts/safe_android_build.sh test` 可与同仓库一次 `test`、`ui-test`、`build`、`analyze` 或 `host-test` 同跑。不要写进工程或 shell 配置。两个构建始终互斥。现行例外优先于下文历史记录。
 
 - 安卓先串行打包，测试只用核验通过的 APK。配对只拿安卓设备锁，固定 JerreaderQA_API35_20261007、emulator-5580、`JERREADER_ANDROID_GUEST_CORES=2`、无窗口 SwiftShader、关闭 Vulkan。苹果持主机锁。普通任务还要排除安卓设备锁，防止在开机前的空档误入。

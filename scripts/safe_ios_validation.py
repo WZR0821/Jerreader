@@ -779,6 +779,8 @@ def options(argv, env):
     external_exception = env.get("JERREADER_SESSION_ALLOW_EXTERNAL_ACTIVITY", "0")
     if external_exception not in ("0", "1"):
         raise SafetyError("session external activity exception must be 0 or 1")
+    if external_exception == "1" and mode in ("test", "ui-test"):
+        raise SafetyError("external activity exception is forbidden for Apple simulator tests; only one iOS device may run")
     pairing = env.get("JERREADER_PAIRED_DEVICES", "0")
     if pairing not in ("0", "1"):
         raise SafetyError("JERREADER_PAIRED_DEVICES must be 0 or 1")
@@ -944,8 +946,8 @@ class Supervisor:
                 lease = read_simulator_lease()
                 if lease and lease.get("pair_root") == str(ROOT) and time.time() <= lease["expires"] + SIMULATOR_KEEP_GRACE:
                     allowed = lease["udid"]
-        return [d for d in devices if d["state"] != "Shutdown" and d["udid"].upper() != allowed
-                and (not self.opts["allow_external_activity"] or d["udid"].upper() == self.opts["udid"])]
+        # Never filter the Apple inventory down to just the destination.
+        return [d for d in devices if d["state"] != "Shutdown" and d["udid"].upper() != allowed]
 
     def validate_destination(self, devices):
         if self.opts["udid"]:
@@ -1111,7 +1113,8 @@ class Supervisor:
         else:
             cache = str(self.data / "SafeDerivedData") if group and not self.paired_android else None
             self.owned_groups.update(check_foreign(group, cache, self.peer()))
-        if not self.opts["allow_external_activity"] and self.logdir and time.monotonic() >= self.next_inventory_check:
+        check_devices = self.opts["udid"] or not self.opts["allow_external_activity"]
+        if check_devices and self.logdir and time.monotonic() >= self.next_inventory_check:
             unexpected = self.unexpected_devices(self.devices())
             if unexpected:
                 raise SafetyError("another simulator became active during validation")
