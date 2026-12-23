@@ -1107,6 +1107,29 @@ class MainFlowTests(unittest.TestCase):
 
 
 class AndroidDeviceSafetyTests(unittest.TestCase):
+    def test_upgrade_requires_the_previous_apks_to_match_their_build_and_signer(self):
+        import hashlib
+        from android_device_validation import upgrade_inputs
+        with tempfile.TemporaryDirectory() as tmp, patch("package_release_apk.certificate") as cert:
+            folder = Path(tmp)
+            proof = dict(profile="release", run="old", artifacts={})
+            files = []
+            for variant in ("debug", "release"):
+                apk = folder / ("androidApp-x86_64-" + variant + ".apk")
+                apk.write_bytes(variant.encode())
+                proof["artifacts"]["apk/" + variant + "/" + apk.name] = hashlib.sha256(apk.read_bytes()).hexdigest()
+                files.append(apk)
+            (folder / "build-stamp.json").write_text(json.dumps(proof))
+            cert.return_value = ["signed"]
+            self.assertEqual(upgrade_inputs(folder, "new", "signer"), files)
+            cert.side_effect = [["signed"], ["signed"], ["other"]]
+            with self.assertRaisesRegex(RuntimeError, "identity mismatch"):
+                upgrade_inputs(folder, "new", "signer")
+            cert.side_effect = None
+            files[0].write_bytes(b"stale")
+            with self.assertRaisesRegex(RuntimeError, "identity mismatch"):
+                upgrade_inputs(folder, "new", "signer")
+
     def test_completed_ui_evidence_survives_a_later_interrupted_pull(self):
         from android_device_validation import preserve_screenshots
         with tempfile.TemporaryDirectory() as directory:

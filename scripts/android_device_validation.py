@@ -482,6 +482,24 @@ def verify_release_components(logcat):
         raise RuntimeError("Release APK could not create an ML Kit component registrar")
 
 
+def upgrade_inputs(folder, candidate, apksigner):
+    """Accept only the two x86_64 artifacts of one previous signed build."""
+    from package_release_apk import certificate
+    proof = json.loads((folder / "build-stamp.json").read_text())
+    if proof.get("profile") != "release" or not proof.get("run"):
+        raise RuntimeError("Missing previous release provenance")
+    signer = certificate(apksigner, candidate)
+    pair = []
+    for variant in ("debug", "release"):
+        apk = folder / ("androidApp-x86_64-" + variant + ".apk")
+        expected = proof["artifacts"]["apk/" + variant + "/" + apk.name]
+        if (apk.is_symlink() or not apk.is_file() or hashlib.sha256(apk.read_bytes()).hexdigest() != expected
+                or certificate(apksigner, apk) != signer):
+            raise RuntimeError("Previous APK identity mismatch: " + variant)
+        pair.append(apk)
+    return pair
+
+
 def dexopt_state(command):
     """The package's compiler filter lines from `dumpsys package` (recorded with each measured group)."""
     lines = command(["shell", "dumpsys", "package", PACKAGE], timeout=60).splitlines()
@@ -615,6 +633,13 @@ def main():
     test = ROOT / "androidApp/build/outputs/apk/androidTest/debug/androidApp-debug-androidTest.apk"
     release_smoke = os.environ.get("JERREADER_ANDROID_RELEASE_SMOKE") == "1"
     release_app = ROOT / RELEASE_APK
+    upgrade = os.environ.get("JERREADER_ANDROID_UPGRADE_FROM")
+    if upgrade:
+        if not release_smoke or scope != "classes":
+            raise RuntimeError("Upgrade verification requires classes and the Release smoke")
+        signer = next(p / "apksigner" for p in sorted((sdk / "build-tools").iterdir(), reverse=True)
+                      if (p / "apksigner").is_file())
+        previous_debug, previous_release = upgrade_inputs(Path(upgrade), release_app, signer)
     startup = scope == "startup"
     expected_stamp = os.environ.get("JERREADER_EXPECTED_BUILD_STAMP", "")
     if not startup and not expected_stamp: raise RuntimeError("STALE_TEST_BINARY: no expected build stamp from the entry")
@@ -881,6 +906,12 @@ def main():
                     except (RuntimeError, subprocess.TimeoutExpired): pass
                 preserve_screenshots(command, output, "real-writing-mode")
             if release_smoke:
+                if upgrade:
+                    # Only in this disposable offline guest. Prepare the fixtures before
+                    # opening the previous release, never downgrade a populated library.
+                    clean_temporary_test_apps(command)
+                    if "Success" not in command(["install", "-t", str(previous_debug)], timeout=120):
+                        raise RuntimeError("Could not prepare the previous version")
                 # Same owned disposable guest; use the actual deliverable after the
                 # instrumented Debug suite. An in-place upgrade also verifies that
                 # the deliverable retains the established signing identity.
@@ -902,6 +933,26 @@ def main():
                 home = command(["shell", "run-as", PACKAGE, "pwd"]).strip()
                 if not re.fullmatch(r"/data/(?:user/0|data)/" + re.escape(PACKAGE), home):
                     raise RuntimeError("Unexpected app data directory for the release smoke")
+                if upgrade:
+                    if "Success" not in command(["install", "-r", str(previous_release)], timeout=120):
+                        raise RuntimeError("Could not install the previous release")
+                    name, mime = books[0]
+                    command(["shell", "am", "start", "-W", "-a", "android.intent.action.VIEW",
+                             "-d", "file://%s/files/release-smoke/%s" % (home, name), "-t", mime,
+                             "-n", PACKAGE + "/.MainActivity"])
+                    deadline = time.monotonic() + 90
+                    while resumed_activity(command(["shell", "dumpsys", "activity", "activities"])) != ".reader.ReaderActivity":
+                        if time.monotonic() > deadline:
+                            raise RuntimeError("Previous release did not import the fixture")
+                        time.sleep(2)
+                    time.sleep(8)
+                    command(["shell", "input", "keyevent", "4"])
+                    time.sleep(3)
+                    command(["shell", "uiautomator", "dump", "/data/local/tmp/jerreader-before-upgrade.xml"])
+                    before = command(["shell", "cat", "/data/local/tmp/jerreader-before-upgrade.xml"])
+                    (output / "before-upgrade.xml").write_text(before)
+                    if SMOKE_TITLE not in before:
+                        raise RuntimeError("No book on the previous shelf before the upgrade")
                 command(["logcat", "-b", "crash", "-c"])
                 installed = command(["install", "-r", str(release_app)], timeout=120)
                 if "Success" not in installed: raise RuntimeError("Release APK installation was not confirmed")
@@ -910,6 +961,8 @@ def main():
                 hierarchy = command(["shell", "cat", "/data/local/tmp/jerreader-release-ui.xml"])
                 pid = command(["shell", "pidof", "com.jerreader.android"])
                 verify_release_launch(start, hierarchy, pid)
+                if upgrade and SMOKE_TITLE not in hierarchy:
+                    raise RuntimeError("Upgraded shelf did not retain the previous book")
                 (output / "release-launch.txt").write_text(installed + start + "pid=" + pid)
                 sha = hashlib.sha256()
                 with release_app.open("rb") as stream:
@@ -946,7 +999,7 @@ def main():
                 def still_healthy():
                     verify_no_release_crash(command(["logcat", "-b", "crash", "-d"]), pid,
                                             command(["shell", "pidof", PACKAGE]))
-                smoke = []
+                smoke = ["retained previous Release book before reopening"] if upgrade else []
                 for name, mime in books:
                     label = name.rsplit(".", 1)[1]
                     command(["shell", "am", "start", "-W", "-a", "android.intent.action.VIEW",
@@ -975,6 +1028,11 @@ def main():
                     smoke.append("opened the " + tab + " tab")
                 if SMOKE_TITLE not in dump("final-library"):
                     raise RuntimeError("Imported smoke EPUB is not on the Release library shelf")
+                if upgrade:
+                    command(["shell", "am", "start", "-W", "-a", "android.settings.APPLICATION_DETAILS_SETTINGS",
+                             "-d", "package:" + PACKAGE])
+                    time.sleep(2)
+                    screenshot("system-app-icon")
                 (output / "release-smoke.txt").write_text("\n".join(smoke) + "\n")
                 print("Release smoke passed: " + "; ".join(smoke), flush=True)
 
