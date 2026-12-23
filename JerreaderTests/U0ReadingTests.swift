@@ -54,9 +54,13 @@ final class U0ReadingTests: XCTestCase {
                 let rect = web.convert(web.bounds, to: root).intersection(root.bounds)
                 guard rect.width > root.bounds.width * 0.5, rect.height > 100 else { continue }
                 if (try? await web.evaluateJavaScript("""
-                    document.readyState === 'complete' && !!document.body &&
-                    !document.querySelector('parsererror') &&
-                    (!!document.body.innerText.trim() || [...document.images].some(i=>i.naturalWidth>0) || !!document.querySelector('svg image'))
+                    (() => {
+                      // Readium fixed-layout spreads put the actual resource in an iframe.
+                      const loaded = d => d && d.readyState === 'complete' && !!d.body &&
+                        !d.querySelector('parsererror') && (d.body.innerText.trim().length > 0 ||
+                        [...d.images].some(i => i.naturalWidth > 0) || !!d.querySelector('svg image'));
+                      return !!(loaded(document) || [...document.querySelectorAll('iframe')].some(f=>loaded(f.contentDocument)));
+                    })()
                     """) as? Bool) == true { return web }
             }
             try await Task.sleep(for: .milliseconds(100))
@@ -215,7 +219,24 @@ final class U0ReadingTests: XCTestCase {
                 finished = true
             }
             display.add(to: .main, forMode: .common)
-            let advance = Task { @MainActor in await reader.navigator.goForward(options: .none) }
+            // In a vertical spread Readium uses scroll mode. Its goForward goes
+            // to the next spine resource. Use the same one-viewport step as the
+            // reader's stepVerticalPage, without a second animation under the curl.
+            let advance = Task { @MainActor in
+                if rtl {
+                    let scroll = web.scrollView
+                    let width = scroll.bounds.width
+                    let maximum = max(0, scroll.contentSize.width - width)
+                    let from = scroll.contentOffset.x
+                    let page = floor((maximum - from) / width + 0.001)
+                    let to = max(0, maximum - (page + 1) * width)
+                    if width > 1, from - to > 0.5 {
+                        scroll.setContentOffset(CGPoint(x: to, y: scroll.contentOffset.y), animated: false)
+                        return true
+                    }
+                }
+                return await reader.navigator.goForward(options: .none)
+            }
             for step in 0..<120 {
                 try await Task.sleep(for: .milliseconds(16))
                 if index == 0 && [2, 5, 9, 15, 22].contains(step) {
