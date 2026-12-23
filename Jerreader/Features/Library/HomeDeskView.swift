@@ -45,7 +45,6 @@ struct HomeDeskView: View {
     let open: () -> Void
     let menu: HomeBookActions
     let revision: UInt64
-    @State private var quoteFrame = CGRect.zero
     @State private var menuPage: Bool?
     let add: () -> Void
     let restore: () -> Void
@@ -164,15 +163,12 @@ struct HomeDeskView: View {
                     HomeQuotation(text: entry.sourceText, vertical: layout.verticalText && !showImage,
                                   pad: pad, highlight: p.highlight.storeColor, ink: p.paperText.storeColor)
                 }
-                .accessibilityElement(children: .ignore)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { quoteFrame = $0 }
-                .accessibilityLabel(entry.sourceText)
-                .accessibilityIdentifier("home-quote")
-                .accessibilityFrame(quoteFrame)
-                .accessibilityAddTraits(.isButton)
-                .accessibilityAction { open() }
-                .accessibilityAction(named: "上一本") { swap(-1) }
-                .accessibilityAction(named: "下一本") { swap(1) }
+                .accessibilityRepresentation {
+                    Button(entry.sourceText, action: open)
+                        .accessibilityIdentifier("home-quote")
+                        .accessibilityAction(named: "上一本") { swap(-1) }
+                        .accessibilityAction(named: "下一本") { swap(1) }
+                }
             } else {
                 Text(book.title).font(.system(size: pad ? 25 : 18, design: .serif)).multilineTextAlignment(.center)
                     .lineLimit(5).minimumScaleFactor(0.8)
