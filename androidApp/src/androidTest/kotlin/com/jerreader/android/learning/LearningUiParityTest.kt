@@ -377,6 +377,37 @@ class LearningUiParityTest {
             if (background != null) intent.putExtra("storeBackgroundOnly", background)
             return ActivityScenario.launch(intent)
         }
+        val invalidScrolls = mutableListOf<String>()
+        fun scrollMoved(key: String, fraction: Float): Boolean {
+            // Use exactly the two saved frames. Ignore the clock, the fixed
+            // header and the dock. The finer header check uses the originals.
+            val dir = File(context.getExternalFilesDir(null), "learning-ui")
+            fun sample(suffix: String): Bitmap {
+                val file = File(dir, name + key + suffix + ".png")
+                val options = android.graphics.BitmapFactory.Options().apply { inSampleSize = 4 }
+                return checkNotNull(android.graphics.BitmapFactory.decodeFile(file.path, options))
+            }
+            val first = sample("-scroll-start")
+            val second = sample("-scroll")
+            try {
+                require(first.width == second.width && first.height == second.height)
+                val height = first.height * fraction
+                var moved = 0
+                var count = 0
+                for (y in (height * .39f).toInt() until (height * .69f).toInt()) {
+                    for (x in first.width / 20 until first.width * 19 / 20) {
+                        val a = first.getPixel(x, y)
+                        val b = second.getPixel(x, y)
+                        if (kotlin.math.abs(android.graphics.Color.green(a) - android.graphics.Color.green(b)) >= 18) moved++
+                        count++
+                    }
+                }
+                return count > 0 && moved > count / 100
+            } finally {
+                first.recycle()
+                second.recycle()
+            }
+        }
         // Only resize the test Activity's content. Keep the physical guest, font
         // scale, status bar and actual screen composables unchanged.
         fun <T : android.app.Activity> checkHeader(scenario: ActivityScenario<T>, key: String) {
@@ -392,8 +423,13 @@ class LearningUiParityTest {
             try {
                 settleScreen()
                 capture(name + key + "-scroll-start")
-                drag(.78f * fraction, .45f * fraction)
+                // The floating dock sits at 72–89% of this shorter content
+                // area. Starting there activates a tab instead of a list.
+                drag(.63f * fraction, .38f * fraction)
                 capture(name + key + "-scroll")
+                val learning = find("今天") != null && find("词句本") != null
+                if (learning != (key != "settings")) invalidScrolls += "$key changed page"
+                if (!scrollMoved(key, fraction)) invalidScrolls += "$key did not scroll"
             } finally {
                 scenario.onActivity { activity ->
                     val content = activity.findViewById<android.view.View>(android.R.id.content)
@@ -468,6 +504,7 @@ class LearningUiParityTest {
                 fixture(texture = false).use { waitFor("开始复习 · 5"); capture(name + "flat-today") }
                 settingsPage(false)
                 fixture(opaque = true).use { waitFor("开始复习 · 5"); capture(name + "opaque-today") }
+                assertTrue("Invalid scroll evidence: $invalidScrolls", invalidScrolls.isEmpty())
             }
         } finally {
             settings.updateTheme(original.theme)
