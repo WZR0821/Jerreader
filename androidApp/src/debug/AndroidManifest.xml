@@ -1,6 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
     <application>
+        <activity android:name="com.jerreader.android.ui.U0ProbeActivity" android:exported="false" />
         <activity android:name="com.jerreader.android.learning.LearningUiFixtureActivity" android:exported="false" />
         <activity android:name="com.jerreader.android.ui.GlassFixtureActivity" android:exported="false" />
         <activity android:name="com.jerreader.android.ui.IconGalleryActivity" android:exported="false" />

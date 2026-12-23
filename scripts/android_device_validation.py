@@ -73,6 +73,12 @@ REGRESSION_CLASSES = [
     "reader.ReaderPdfTapTranslationTest",
 ]
 UI_CLASSES = [
+    # 3.0 U0. Keep the rendering probes out of the Release application.
+    "ui.U0ProbeTest#shelfAndColumns",
+    "ui.U0ProbeTest#lensDockAndReveal",
+    "ui.U0ProbeTest#shelfTouchAndMenu",
+    "ui.U0ProbeTest#projection",
+    "ui.U0ProbeTest#learningScroll",
     # (First in the list so a failure shows at once.) 2026-12-10, 2.10.0 SPEC 2.3 and 2.4: the reading window on the synthetic book (8 tests, real
     # touches): a tap on a word opens the word window and only 详细 opens the panel; a tap away
     # only closes (the page stays); the back gesture closes the window first; a long press opens
@@ -194,6 +200,8 @@ STARTUP_ACTIVITY = "com.jerreader.android/.MainActivity"
 # copy, kept outside the repository (safe_ios_validation.py checks the path).
 # The book is pushed into the disposable guest for that one class and removed
 # right after it.
+# The probe methods require different local books, selected one per classes run.
+U0_BOOK_PROBES = ("reader.U0BookProbeTest#japanese", "reader.U0BookProbeTest#english", "reader.U0BookProbeTest#cold")
 REAL_RUBY_CLASS = "reader.ReaderRealRubyBookTest"
 REAL_RUBY_DEVICE_PATH = "/data/local/tmp/JerreaderRealRubyBook.epub"
 # 2.10.0: the writing-direction checks on the same book (cold starts, chapter
@@ -856,6 +864,8 @@ def main():
             named = os.environ.get("JERREADER_ANDROID_TEST_CLASSES", "").split(",") if scope == "classes" else []
             ui_classes = SCREEN_CLASSES if scope == "screens" else UI_CLASSES if scope in ("full", "ui") else named
             if scope == "classes" and not all(named): raise RuntimeError("Scope classes needs JERREADER_ANDROID_TEST_CLASSES")
+            if any(test in U0_BOOK_PROBES for test in named) and not real_ruby_book:
+                raise RuntimeError("U0 reading probes need their staged EPUB")
             named_book = scope == "classes" and real_ruby_book
             if named_book:
                 command(["push", str(real_ruby_book), REAL_RUBY_DEVICE_PATH], timeout=180)
