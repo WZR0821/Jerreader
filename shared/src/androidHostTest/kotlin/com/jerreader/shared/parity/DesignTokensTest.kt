@@ -5,6 +5,9 @@ import androidx.compose.animation.core.TweenSpec
 import androidx.compose.ui.graphics.toArgb
 import com.jerreader.shared.ui.JerreaderAccent
 import com.jerreader.shared.ui.JerreaderMotion
+import com.jerreader.shared.ui.StoreLayout
+import com.jerreader.shared.ui.StoreTheme
+import com.jerreader.shared.ui.StoreTokens
 import com.jerreader.shared.ui.TabBarMetrics
 import com.jerreader.shared.ui.jerreaderColors
 import java.io.File
@@ -21,16 +24,59 @@ import org.json.JSONObject
  * numbers are filled in by the A-甲 batch's own work).
  */
 class DesignTokensTest {
-    private val tokens: JSONObject = run {
-        var dir: File? = File("").absoluteFile
-        var found: JSONObject? = null
-        while (dir != null && found == null) {
-            for (candidate in listOf(File(dir, "parity/design_tokens.json"), File(dir, "shared/parity/design_tokens.json"))) {
-                if (candidate.isFile) found = JSONObject(candidate.readText())
-            }
-            dir = dir.parentFile
+    private fun fixture(name: String): JSONObject {
+        val file = generateSequence(File("").absoluteFile) { it.parentFile }
+            .flatMap { sequenceOf(File(it, "parity/$name.json"), File(it, "shared/parity/$name.json")) }
+            .first { it.isFile }
+        return JSONObject(file.readText())
+    }
+
+    private val tokens = fixture("design_tokens")
+
+    @Test
+    fun homeLayoutMatchesAllWindowsAndBoundaries() {
+        val cases = fixture("home_layout").getJSONArray("cases")
+        assertEquals(19, cases.length())
+        for (i in 0 until cases.length()) {
+            val c = cases.getJSONObject(i)
+            val name = c.getString("name")
+            val layout = StoreLayout(c.getInt("height"), c.getInt("safeTop"), c.getInt("bottom"),
+                c.getDouble("pageWidth"), c.getBoolean("isPad"))
+            val e = c.getJSONObject("expect")
+            assertEquals(e.getInt("R"), layout.remaining, name)
+            assertEquals(e.getInt("shelf"), layout.shelf, name)
+            assertEquals(e.getDouble("desk"), layout.desk, 0.001, name)
+            assertEquals(e.getBoolean("compact"), layout.compact, name)
+            assertEquals(e.getBoolean("scrolls"), layout.scrolls, name)
         }
-        checkNotNull(found) { "design_tokens.json not found" }
+    }
+
+    @Test
+    fun storefrontTokensMatchTheTable() {
+        assertEquals(2, tokens.getInt("version"))
+        for (theme in StoreTheme.entries) {
+            val entry = tokens.getJSONObject("themes").getJSONObject(theme.name.lowercase())
+            for (dark in listOf(false, true)) {
+                val palette = StoreTokens.palette(theme, dark)
+                val source = entry.getJSONObject(if (dark) "dark" else "light")
+                assertEquals(entry.getString("storedAs"), palette.storedAs)
+                assertEquals(entry.getString("title"), palette.title)
+                assertEquals(entry.getJSONObject("radii").getDouble("panel"), palette.radii.panel.toDouble(), 0.001)
+                val values = mapOf("canvas" to palette.canvas, "text" to palette.text,
+                    "secondaryText" to palette.secondaryText, "accent" to palette.accent,
+                    "homePaper" to palette.homePaper, "paperText" to palette.paperText,
+                    "paperSecondary" to palette.paperSecondary, "ribbon" to palette.ribbon,
+                    "success" to palette.success, "gold" to palette.gold, "danger" to palette.danger)
+                for ((key, value) in values) {
+                    assertEquals(hexOf(source.getJSONObject(key)), value.toArgb().toLong() and 0xFFFFFF, "$theme $key")
+                }
+                val stops = source.getJSONObject("primaryButton").getJSONArray("stops")
+                assertEquals(stops.length(), palette.button.size)
+                palette.button.forEachIndexed { index, color ->
+                    assertEquals(hexOf(stops.getJSONObject(index).getJSONObject("color")), color.toArgb().toLong() and 0xFFFFFF)
+                }
+            }
+        }
     }
 
     private fun hexOf(o: JSONObject): Long = o.getString("hex").removePrefix("#").toLong(16)

@@ -15,31 +15,11 @@ enum JerreaderThemeColorChoice: String, CaseIterable, Identifiable, Sendable {
 
     var id: Self { self }
 
-    var title: String {
-        switch self {
-        case .ocean: return "海蓝"
-        case .forest: return "森林"
-        case .wisteria: return "紫藤"
-        case .amber: return "琥珀"
-        case .berry: return "莓红"
-        case .teal: return "松石"
-        case .terracotta: return "赤陶"
-        case .graphite: return "石墨"
-        }
-    }
-
-    var detail: String {
-        switch self {
-        case .ocean: return "沉静的蓝灰色系"
-        case .forest: return "柔和的青绿色系"
-        case .wisteria: return "克制的紫罗兰色系"
-        case .amber: return "温暖的黄金与棕色系"
-        case .berry: return "清晰的玫红色系"
-        case .teal: return "清透的青碧色系"
-        case .terracotta: return "沉稳的陶土红色系"
-        case .graphite: return "中性的墨灰色系"
-        }
-    }
+    var storefront: StoreTheme { StoreTheme.resolve(rawValue) }
+    var canonical: Self { Self(rawValue: storefront.palette(dark: false).storedAs) ?? .ocean }
+    var title: String { storefront.palette(dark: false).title }
+    var detail: String { storefront.palette(dark: false).detail }
+    static let visible: [Self] = StoreTheme.allCases.compactMap { Self(rawValue: $0.palette(dark: false).storedAs) }
 }
 
 /// 外观模式 (2.0.1): whether the app's own pages follow the system's light or
@@ -76,7 +56,7 @@ enum JerreaderThemePreferences {
     static let storageKey = "appearance.theme-color"
 
     static let appearanceModeKey = "appearance.mode"
-    /// 背景光晕: the faint accent wash at the top of every page. On by default.
+    /// 背景质感. The stored key remains compatible with old backups. On by default.
     static let backdropGlowKey = "appearance.backdrop-glow"
 
     static func current(defaults: UserDefaults = .standard) -> JerreaderThemeColorChoice {
@@ -119,142 +99,50 @@ enum JerreaderThemePreferences {
 }
 
 enum JerreaderTheme {
-    private struct RGB {
-        let red: CGFloat
-        let green: CGFloat
-        let blue: CGFloat
-
-        init(red: CGFloat, green: CGFloat, blue: CGFloat) {
-            self.red = red
-            self.green = green
-            self.blue = blue
-        }
-
-        /// `0xRRGGBB`, as written in docs/DESIGN_2.0.md.
-        init(hex: UInt32) {
-            red = CGFloat((hex >> 16) & 0xFF) / 255
-            green = CGFloat((hex >> 8) & 0xFF) / 255
-            blue = CGFloat(hex & 0xFF) / 255
-        }
-
-        func color(alpha: CGFloat = 1) -> UIColor {
-            UIColor(red: red, green: green, blue: blue, alpha: alpha)
-        }
-    }
-
-    private static func accentRGB(
-        for choice: JerreaderThemeColorChoice,
-        dark: Bool
-    ) -> RGB {
-        switch (choice, dark) {
-        case (.ocean, false): return RGB(hex: 0x2C5D8F)
-        case (.ocean, true): return RGB(hex: 0x8DBCE8)
-        case (.forest, false): return RGB(hex: 0x2E6B53)
-        case (.forest, true): return RGB(hex: 0x7FC8A6)
-        case (.wisteria, false): return RGB(hex: 0x5B4C9C)
-        case (.wisteria, true): return RGB(hex: 0xB7A9F0)
-        case (.amber, false): return RGB(hex: 0x89591A)
-        case (.amber, true): return RGB(hex: 0xEBB56A)
-        case (.berry, false): return RGB(hex: 0x9A3A62)
-        case (.berry, true): return RGB(hex: 0xEE91B6)
-        case (.teal, false): return RGB(hex: 0x1E6C78)
-        case (.teal, true): return RGB(hex: 0x7CCAD6)
-        case (.terracotta, false): return RGB(hex: 0x9C4A32)
-        case (.terracotta, true): return RGB(hex: 0xEFA088)
-        case (.graphite, false): return RGB(hex: 0x47505E)
-        case (.graphite, true): return RGB(hex: 0xB9C2D0)
-        }
-    }
-
-    private static func color(
-        choice: JerreaderThemeColorChoice,
-        light: @escaping (RGB) -> UIColor,
-        dark: @escaping (RGB) -> UIColor
-    ) -> Color {
-        Color(uiColor: UIColor { traits in
-            let isDark = traits.userInterfaceStyle == .dark
-            let rgb = accentRGB(for: choice, dark: isDark)
-            return isDark ? dark(rgb) : light(rgb)
+    static func color(_ key: KeyPath<StorePalette, UInt32>,
+                      for choice: JerreaderThemeColorChoice = JerreaderThemePreferences.current()) -> Color {
+        let theme = choice.storefront
+        let light = theme.palette(dark: false)[keyPath: key]
+        let dark = theme.palette(dark: true)[keyPath: key]
+        let secondary = key == \StorePalette.secondaryText
+        let separator = key == \StorePalette.separator
+        return Color(uiColor: UIColor { traits in
+            let night = traits.userInterfaceStyle == .dark
+            let high = traits.accessibilityContrast == .high || UIAccessibility.isReduceTransparencyEnabled
+            let value = secondary && high ? theme.palette(dark: night).text : night ? dark : light
+            let alpha = CGFloat(value >> 24) / 255
+            return UIColor(jerreaderHex: value, alpha: high && separator ? min(1, 2 * alpha) : alpha)
         })
     }
 
     static var accent: Color { accent(for: JerreaderThemePreferences.current()) }
-    static func accent(for choice: JerreaderThemeColorChoice) -> Color {
-        color(choice: choice, light: { $0.color() }, dark: { $0.color() })
-    }
+    static func accent(for choice: JerreaderThemeColorChoice) -> Color { color(\.accent, for: choice) }
 
     static var accentFill: Color { accentFill(for: JerreaderThemePreferences.current()) }
     static func accentFill(for choice: JerreaderThemeColorChoice) -> Color {
-        color(
-            choice: choice,
-            light: { $0.color(alpha: 0.12) },
-            dark: { $0.color(alpha: 0.22) }
-        )
+        Color(uiColor: UIColor { traits in
+            let dark = traits.userInterfaceStyle == .dark
+            return UIColor(jerreaderHex: choice.storefront.palette(dark: dark).accent, alpha: dark ? 0.22 : 0.12)
+        })
     }
 
-    /// The light-mode accent in both appearances: the deep end of a hero
-    /// card's gradient, which stays dark enough for white text.
     static var accentDeep: Color { accentDeep(for: JerreaderThemePreferences.current()) }
     static func accentDeep(for choice: JerreaderThemeColorChoice) -> Color {
-        Color(uiColor: accentRGB(for: choice, dark: false).color())
+        choice.storefront.palette(dark: false).accent.storeColor
     }
 
     static var canvas: Color { canvas(for: JerreaderThemePreferences.current()) }
-    static func canvas(for choice: JerreaderThemeColorChoice) -> Color {
-        color(
-            choice: choice,
-            light: { _ in RGB(hex: 0xF4F1EA).color() },
-            dark: { _ in RGB(hex: 0x101215).color() }
-        )
-    }
+    static func canvas(for choice: JerreaderThemeColorChoice) -> Color { color(\.canvas, for: choice) }
+    static var text: Color { color(\.text) }
+    static var secondaryText: Color { color(\.secondaryText) }
+    static var paper: Color { color(\.homePaper) }
+    static var raisedPaper: Color { paper }
+    static var mutedSurface: Color { canvas }
+    static var line: Color { color(\.separator) }
 
-    static var paper: Color { surface(level: 0) }
-    static var raisedPaper: Color { surface(level: 1) }
-    static var mutedSurface: Color { surface(level: -1) }
-
-    private static func surface(level: Int) -> Color {
-        let choice = JerreaderThemePreferences.current()
-        return color(
-            choice: choice,
-            light: { _ in
-                switch level {
-                case let value where value > 0:
-                    return RGB(hex: 0xFFFFFF).color()
-                case let value where value < 0:
-                    return RGB(hex: 0xEBE6DB).color()
-                default:
-                    return RGB(hex: 0xFFFDF8).color()
-                }
-            },
-            dark: { _ in
-                switch level {
-                case let value where value > 0:
-                    return RGB(hex: 0x20242A).color()
-                case let value where value < 0:
-                    return RGB(hex: 0x0B0D10).color()
-                default:
-                    return RGB(hex: 0x181B20).color()
-                }
-            }
-        )
-    }
-
-    static var line: Color {
-        color(
-            choice: JerreaderThemePreferences.current(),
-            light: { _ in RGB(hex: 0xE3DCCD).color() },
-            dark: { _ in RGB(hex: 0x2B3038).color() }
-        )
-    }
-
+    // Existing accent controls are independent of a storefront's primary button.
     static var primaryAction: Color { accent }
-    static var onPrimaryAction: Color {
-        Color(uiColor: UIColor { traits in
-            traits.userInterfaceStyle == .dark
-                ? RGB(hex: 0x0B0F14).color()
-                : .white
-        })
-    }
+    static var onPrimaryAction: Color { dynamic(light: 0xFFFFFF, dark: 0x0B0F14) }
 
     static let shadow = Color.black.opacity(0.07)
     static let deepShadow = Color.black.opacity(0.10)
@@ -268,71 +156,14 @@ enum JerreaderMotion {
     static let reveal = Animation.spring(duration: 0.50, bounce: 0.14)
 }
 
-/// A quiet ambient background gives the app depth without competing with
-/// book covers or reader content. It is intentionally static, so the primary
-/// app surfaces do not spend energy on decorative continuous animation.
-struct JerreaderCanvasBackground: View {
-    @AppStorage(JerreaderThemePreferences.storageKey)
-    private var themeColorRawValue = JerreaderThemeColorChoice.ocean.rawValue
-
-    @AppStorage(JerreaderThemePreferences.backdropGlowKey)
-    private var backdropGlow = true
-
-    private var themeColor: JerreaderThemeColorChoice {
-        JerreaderThemeColorChoice(rawValue: themeColorRawValue) ?? .ocean
-    }
-
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        GeometryReader { proxy in
-            ZStack {
-                JerreaderTheme.canvas(for: themeColor)
-                // A faint, static wash of the accent at the top left, so the
-                // paper colour does not read as flat grey. 界面主题 → 背景光晕
-                // turns it off.
-                if backdropGlow { RadialGradient(
-                    colors: [
-                        JerreaderTheme.accent(for: themeColor)
-                            .opacity(colorScheme == .dark ? 0.10 : 0.06),
-                        JerreaderTheme.accent(for: themeColor).opacity(0),
-                    ],
-                    center: UnitPoint(x: 0.2, y: 0),
-                    startRadius: 0,
-                    endRadius: max(proxy.size.width * 1.1, 1)
-                ) }
-            }
-        }
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-}
-
 private struct JerreaderPaperCardModifier: ViewModifier {
     let padding: CGFloat
     let radius: CGFloat
     let hasShadow: Bool
 
-    @Environment(\.colorScheme) private var colorScheme
-
     func body(content: Content) -> some View {
-        let dark = colorScheme == .dark
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        content
-            .padding(padding)
-            .background(JerreaderTheme.paper, in: shape)
-            .overlay {
-                shape
-                    .strokeBorder(JerreaderTheme.line.opacity(dark ? 1 : 0.9), lineWidth: 0.75)
-                    .allowsHitTesting(false)
-            }
-            // e1 in light mode (e2 when raised); no shadow on dark paper.
-            .shadow(
-                color: dark ? .clear : JerreaderTheme.shadowTint.opacity(hasShadow ? 0.12 : 0.06),
-                radius: dark ? 0 : (hasShadow ? 16 : 8),
-                y: dark ? 0 : (hasShadow ? 8 : 4)
-            )
+        content.padding(padding)
+            .background(StorePanel(raised: hasShadow, radius: radius == JerreaderTheme.cardRadius ? nil : radius))
     }
 }
 
@@ -420,7 +251,7 @@ struct JerreaderSectionTitle: View {
             if let detail {
                 Text(detail)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
             }
         }
         .accessibilityElement(children: .combine)
@@ -505,7 +336,7 @@ struct JerreaderEmptyState: View {
 
                 Text(message)
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }

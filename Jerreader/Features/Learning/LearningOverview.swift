@@ -26,8 +26,8 @@ extension VocabularyStatus {
         case .known: return JerreaderTheme.jade
         case .learning: return JerreaderTheme.accent
         case .familiar: return JerreaderTheme.gold
-        case .new: return Color.primary.opacity(0.62)
-        case .ignored: return Color.secondary.opacity(0.7)
+        case .new: return JerreaderTheme.text.opacity(0.62)
+        case .ignored: return JerreaderTheme.secondaryText.opacity(0.7)
         }
     }
 

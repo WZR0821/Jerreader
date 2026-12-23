@@ -66,6 +66,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -124,6 +125,8 @@ import com.jerreader.shared.ui.SettingsMenuRow
 import com.jerreader.shared.ui.SettingsPage
 import com.jerreader.shared.ui.SettingsToggleRow
 import com.jerreader.shared.ui.SettingsWarningNote
+import com.jerreader.shared.ui.StoreLintel
+import com.jerreader.shared.ui.StoreTitle
 import com.jerreader.shared.ui.jerreaderCanvasBackground
 import com.jerreader.shared.ui.jerreaderColors
 import com.jerreader.shared.ui.jerreaderPalette
@@ -285,7 +288,7 @@ fun SettingsScreen(
         )
 
         // 界面主题 (2.0.1), the same five blocks as iOS `AppThemeColorSettingsView`:
-        // a live preview, 外观模式, the eight colours, 背景光晕, and a way to
+        // a live preview, 外观模式, the four storefronts, 背景质感, and a way to
         // the reader's paper. The paper is a link rather than a control so
         // that 默认阅读排版's 同步应用到现有书籍 rule stays the only way a
         // paper reaches the books.
@@ -310,19 +313,20 @@ fun SettingsScreen(
                 )
             }
             SettingsGroup(
-                title = "主题色系",
+                title = "主题风格",
                 icon = JerreaderIcon.PALETTE,
-                footer = "色系会同时调整强调色、按钮和卡片上的点缀。"
+                footer = "切换主题会同时改变场景、按钮和卡片的样式。"
             ) {
-                ThemeSwatches(selected = appPreferences.theme, onSelect = onThemeChanged)
+                ThemeSwatches(selected = appPreferences.theme.canonical, onSelect = onThemeChanged)
             }
             SettingsGroup(
                 title = "背景",
                 icon = JerreaderIcon.PALETTE,
-                footer = "在每页顶部铺一层很淡的主题色。关闭后页面是纯净的纸色。"
+                footer = "显示当前主题的场景和桌面。关闭后使用纯色背景。"
             ) {
+                StoreFontLicenses()
                 SettingsToggleRow(
-                    "背景光晕",
+                    "背景质感",
                     appPreferences.backdropGlow,
                     graph.appSettings::updateBackdropGlow,
                     modifier = Modifier.testTag("themeBackdropGlow"),
@@ -723,7 +727,7 @@ private fun ThemeSwatches(
             // iOS (measured 2.10.0 A2): 90 from one swatch row to the next; 14 here made it 94.
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            AppThemeChoice.entries.chunked(THEME_SWATCH_COLUMNS).forEach { rowChoices ->
+            AppThemeChoice.visible.chunked(THEME_SWATCH_COLUMNS).forEach { rowChoices ->
                 Row(Modifier.fillMaxWidth()) {
                     rowChoices.forEach { choice ->
                         ThemeSwatch(
@@ -811,17 +815,19 @@ private fun ThemeSwatch(
                     .background(tint, CircleShape)
                     .border(0.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), CircleShape)
             )
+            com.jerreader.shared.ui.StoreThumbnail(choice, Modifier.size(44.dp).clip(CircleShape))
             JerreaderGlyph(
                 JerreaderIcon.CHECK,
                 check,
                 Modifier
-                    .size(20.dp)
+                    .size(28.dp)
                     .graphicsLayer {
                         val scale = 0.5f + 0.5f * shown
                         scaleX = scale
                         scaleY = scale
                         alpha = shown.coerceIn(0f, 1f)
                     }
+                    .background(tint, CircleShape).padding(4.dp)
             )
         }
         Text(
@@ -1021,7 +1027,7 @@ private fun SettingsHome(
         modifier = Modifier.jerreaderCanvasBackground(),
         containerColor = Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onBackground,
-        topBar = { SettingsLargeTitle("设置", margin) },
+        topBar = { StoreLintel(StoreTitle.SETTINGS) },
         bottomBar = bottomBar
     ) { padding ->
         OneScreenPage(
@@ -1154,19 +1160,6 @@ private fun PhotoScanSettingsGroups(
     }
 }
 
-/** The large title of a root page, as `SettingsPage` draws it, at the page margin. */
-@Composable
-private fun SettingsLargeTitle(title: String, margin: Dp) {
-    Column(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = margin)) {
-        Spacer(Modifier.heightIn(min = 44.dp))
-        Text(
-            title,
-            style = MaterialTheme.typography.displaySmall,
-            modifier = Modifier.padding(bottom = 8.dp).semantics { heading() }
-        )
-    }
-}
-
 /**
  * The app's own card: its mark, name and what it does, on paper with a faint
  * wash of the theme colour from the top-leading corner. Its natural height
@@ -1222,16 +1215,10 @@ private fun HomeBrand(modifier: Modifier = Modifier) {
  */
 @Composable
 private fun HomeGroupTitle(title: String, modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.BottomStart) {
-        Text(
-            title,
-            modifier = Modifier
-                .padding(start = 16.dp, end = 16.dp, top = 21.dp, bottom = 5.dp)
-                .semantics { heading() },
-            style = settingsHeaderStyle,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
+    com.jerreader.shared.ui.StoreGroupLabel(
+        title,
+        modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 5.dp).semantics { heading() }
+    )
 }
 
 /**
@@ -1354,20 +1341,12 @@ private fun HomeCredit(versionName: String) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        Text(
-            "Jerry Wong",
-            modifier = Modifier.testTag("developerCredit"),
-            style = MaterialTheme.typography.bodySmall,
-            fontFamily = FontFamily.Serif,
-            fontWeight = FontWeight.SemiBold,
-            // iOS draws the name in the label colour (2.10.0 A2); the data credits live on 离线资源.
-            color = MaterialTheme.colorScheme.onSurface
-        )
+        com.jerreader.shared.ui.StoreGroupLabel("Jerry Wong", Modifier.testTag("developerCredit"))
         Text(
             "Jerreader $versionName 测试版",
             modifier = Modifier.testTag("appVersionLabel"),
             style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = MaterialTheme.colorScheme.onSurface
         )
     }
 }
@@ -1988,4 +1967,30 @@ private fun SettingsNote(text: String) {
         style = MaterialTheme.typography.labelMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
+}
+
+@Composable
+private fun StoreFontLicenses() {
+    var show by remember { mutableStateOf(false) }
+    SettingsLinkRow("招牌字体开源许可", "", { show = true })
+    if (show) {
+        val assets = LocalContext.current.assets
+        val text = remember(assets) {
+            listOf("lxgw", "notosanssc", "notoserifsc").joinToString("\n\n") {
+                assets.open("Storefront/OFL_$it.txt").bufferedReader().use { file -> file.readText() }
+            }
+        }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { show = false },
+            title = { Text("招牌字体开源许可") },
+            text = {
+                androidx.compose.foundation.text.selection.SelectionContainer {
+                    Text(text, Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()))
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { show = false }) { Text("完成") }
+            }
+        )
+    }
 }

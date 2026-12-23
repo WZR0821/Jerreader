@@ -90,7 +90,7 @@ fun <T> JerreaderSegmentedPicker(
                             .background(
                                 if (isSelected) {
                                     // Light: white. Dark: iOS's mid grey block (about #656871 on the dark ground), a 33% white wash.
-                                    if (MaterialTheme.colorScheme.onSurface == Color.Black) Color.White else Color.White.copy(alpha = 0.33f)
+                                    if (!jerreaderPalette.isDark) Color.White else Color.White.copy(alpha = 0.33f)
                                 } else {
                                     Color.Transparent
                                 }
@@ -408,7 +408,7 @@ fun JerreaderInlineAction(
         Text(
             text = text,
             style = JerreaderLearningType.subheadline.copy(fontWeight = FontWeight.SemiBold),
-            color = tint,
+            color = if (enabled) colors.store.text else colors.secondaryText,
             maxLines = 1
         )
     }
@@ -440,7 +440,7 @@ fun JerreaderTranslationResultHeader(
             Text(
                 text = languageLabel,
                 style = JerreaderLearningType.caption.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.6.sp),
-                color = accent,
+                color = jerreaderPalette.store.text,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

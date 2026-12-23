@@ -132,21 +132,21 @@ import java.util.Locale
 // MARK: Colours and metrics
 
 @Composable
-internal fun aiIsDark(): Boolean = MaterialTheme.colorScheme.onSurface != Color.Black
+internal fun aiIsDark(): Boolean = jerreaderPalette.isDark
 
 /** `secondarySystemGroupedBackground`: the card behind a group of rows. */
 @Composable
-internal fun aiGroupedColor(): Color = if (aiIsDark()) Color(0xFF1C1C1E) else Color.White
+internal fun aiGroupedColor(): Color = jerreaderPalette.paper
 
 /** `tertiaryLabel`: chevrons, unchecked circles and placeholders. */
 @Composable
 internal fun aiTertiary(): Color = if (aiIsDark()) Color(0x4DEBEBF5) else Color(0x4D3C3C43)
 
 @Composable
-internal fun aiWarning(): Color = if (aiIsDark()) Color(0xFFFF9F0A) else Color(0xFFFF9500)
+internal fun aiWarning(): Color = jerreaderPalette.gold
 
 @Composable
-internal fun aiRed(): Color = if (aiIsDark()) Color(0xFFFF453A) else Color(0xFFFF3B30)
+internal fun aiRed(): Color = jerreaderPalette.vermilion
 
 /**
  * The inset-grouped margin: iOS keeps 20 on every phone (2.10.0 A2 F4: the 16 this gave on a window under 400

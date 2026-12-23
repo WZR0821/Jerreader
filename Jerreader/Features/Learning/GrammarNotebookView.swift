@@ -30,7 +30,7 @@ struct GrammarNotebookView: View {
                 || LearningItemActions(context: context).sentences(of: item).contains { $0.sourceText.localizedCaseInsensitiveContains(search) }
         }
         let bookIDs = Set(books.map(\.id))
-        LearningPage {
+        LearningPage(embedded: embedded) {
             LearningHint(text: "在解析结果中保存已有解释，可在这里编辑标题、语言、解释和标签。")
             LearningTextField(title: "搜索标题、原句、解释或标签", text: $search, systemImage: "magnifyingglass")
                 .accessibilityIdentifier("grammar-search")
@@ -58,9 +58,9 @@ struct GrammarNotebookView: View {
                         .font(.subheadline)
                         .fixedSize(horizontal: false, vertical: true)
                     Text([learningLanguageName(note.language), note.tags, note.bookTitle ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.caption).foregroundStyle(JerreaderTheme.secondaryText)
                     if !canOpenBook {
-                        Text("无可用原书位置；已保存的内容仍可阅读。").font(.caption).foregroundStyle(.secondary)
+                        Text("无可用原书位置；已保存的内容仍可阅读。").font(.caption).foregroundStyle(JerreaderTheme.secondaryText)
                     }
                     LearningActions {
                         Button("编辑") { editor = note.draft }
@@ -80,7 +80,7 @@ struct GrammarNotebookView: View {
                     HStack(spacing: JerreaderSpacing.sm) {
                         JerreaderIconTile(systemImage: notes.isEmpty ? "note.text" : "magnifyingglass")
                         Text(search.isEmpty ? "还没有语法点或收藏。" : "没有找到匹配的语法。")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(JerreaderTheme.secondaryText)
                     }
                 }
             }

@@ -87,7 +87,7 @@ final class DesignTokenTests: XCTestCase {
     }
 
     func testTheTableIsReadable() {
-        XCTAssertEqual((Self.tokens["version"] as? NSNumber)?.intValue, 1)
+        XCTAssertEqual((Self.tokens["version"] as? NSNumber)?.intValue, 2)
         XCTAssertFalse(need("accents").isEmpty)
     }
 
@@ -107,15 +107,47 @@ final class DesignTokenTests: XCTestCase {
         )
     }
 
+    func testStorefrontChoicesAndPalettes() {
+        XCTAssertEqual(JerreaderThemeColorChoice.visible, [.ocean, .amber, .wisteria, .graphite])
+        XCTAssertEqual(JerreaderThemeColorChoice.allCases.map(\.canonical),
+                       [.ocean, .amber, .wisteria, .amber, .wisteria, .ocean, .amber, .graphite])
+        for choice in JerreaderThemeColorChoice.visible {
+            let name = choice.storefront.rawValue
+            let entry = need("themes", name)
+            XCTAssertEqual(choice.rawValue, entry["storedAs"] as? String)
+            XCTAssertEqual(choice.title, entry["title"] as? String)
+            for dark in [false, true] {
+                let mode = dark ? "dark" : "light"
+                let palette = choice.storefront.palette(dark: dark)
+                let colors = need("themes", name, mode)
+                let keys: [String: KeyPath<StorePalette, UInt32>] = [
+                    "text": \.text, "secondaryText": \.secondaryText, "accent": \.accent, "canvas": \.canvas,
+                    "homePaper": \.homePaper, "paperText": \.paperText, "paperSecondary": \.paperSecondary,
+                    "ribbon": \.ribbon, "danger": \.danger, "gold": \.gold, "success": \.success
+                ]
+                for (key, path) in keys {
+                    assertColor(rgba(JerreaderTheme.color(path, for: choice), dark: dark), colors[key], "\(name) \(mode) \(key)")
+                }
+                let panel = need("themes", name, "radii")["panel"] as? NSNumber
+                XCTAssertEqual(Double(palette.radii.panel), panel?.doubleValue ?? -1, accuracy: 0.001)
+                let stops = need("themes", name, mode, "primaryButton")["stops"] as? [[String: Any]] ?? []
+                XCTAssertEqual(stops.count, palette.button.count)
+                for (stop, value) in zip(stops, palette.button) {
+                    assertColor(rgba(value.storeColor, dark: dark), stop["color"], "\(name) button")
+                }
+            }
+        }
+    }
+
     func testTheAppSurfacesOfBothAppearances() {
         let app = need("appColors")
         for (mode, dark) in [("light", false), ("dark", true)] {
             let colors = app[mode] as? [String: Any] ?? [:]
             assertColor(rgba(JerreaderTheme.canvas(for: .ocean), dark: dark), colors["canvas"], "canvas \(mode)")
-            assertColor(rgba(JerreaderTheme.paper, dark: dark), colors["card"], "card \(mode)")
-            assertColor(rgba(JerreaderTheme.raisedPaper, dark: dark), colors["raisedCard"], "raisedCard \(mode)")
-            assertColor(rgba(JerreaderTheme.mutedSurface, dark: dark), colors["mutedSurface"], "mutedSurface \(mode)")
-            assertColor(rgba(JerreaderTheme.line, dark: dark), colors["line"], "line \(mode)")
+            assertColor(rgba(JerreaderTheme.color(\.homePaper, for: .ocean), dark: dark), colors["card"], "card \(mode)")
+            assertColor(rgba(JerreaderTheme.color(\.homePaper, for: .ocean), dark: dark), colors["raisedCard"], "raisedCard \(mode)")
+            assertColor(rgba(JerreaderTheme.color(\.canvas, for: .ocean), dark: dark), colors["mutedSurface"], "mutedSurface \(mode)")
+            assertColor(rgba(JerreaderTheme.color(\.separator, for: .ocean), dark: dark), colors["line"], "line \(mode)")
             assertColor(rgba(JerreaderTheme.shadowTint, dark: dark), colors["shadowTint"], "shadowTint \(mode)")
             assertColor(rgba(JerreaderTheme.onPrimaryAction, dark: dark), colors["onAccent"], "onAccent \(mode)")
         }

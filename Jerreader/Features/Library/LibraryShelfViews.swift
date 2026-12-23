@@ -79,7 +79,7 @@ struct LibraryShelfDateLine: View {
         TimelineView(.everyMinute) { context in
             Text(LibraryShelfDate.string(from: context.date))
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(JerreaderTheme.secondaryText)
         }
     }
 }
@@ -204,11 +204,11 @@ struct LibraryContinueReadingCard: View {
 
     private var details: some View {
         VStack(alignment: .leading, spacing: 0) {
-            JerreaderEyebrow(text: "继续阅读", tint: Color.white.opacity(0.72))
+            JerreaderEyebrow(text: "继续阅读", tint: JerreaderTheme.secondaryText)
 
             Text(book.title)
                 .font(.title2.weight(.bold))
-                .foregroundStyle(Color.white)
+                .foregroundStyle(JerreaderTheme.text)
                 .lineLimit(isLargeType ? 4 : 2)
                 .multilineTextAlignment(.leading)
                 .padding(.top, 6)
@@ -216,7 +216,7 @@ struct LibraryContinueReadingCard: View {
             if !book.author.isEmpty {
                 Text(book.author)
                     .font(.subheadline)
-                    .foregroundStyle(Color.white.opacity(0.75))
+                    .foregroundStyle(JerreaderTheme.secondaryText)
                     .lineLimit(isLargeType ? 2 : 1)
                     .padding(.top, JerreaderSpacing.xxs)
             }
@@ -225,8 +225,8 @@ struct LibraryContinueReadingCard: View {
 
             JerreaderProgressBar(
                 progress: book.lastReadProgress,
-                tint: Color.white,
-                track: Color.white.opacity(0.25)
+                tint: JerreaderTheme.accent,
+                track: JerreaderTheme.line
             )
 
             HStack(alignment: .center, spacing: JerreaderSpacing.xs) {
@@ -239,7 +239,7 @@ struct LibraryContinueReadingCard: View {
             if let chapterEstimate {
                 Text(chapterEstimate)
                     .font(.footnote)
-                    .foregroundStyle(Color.white.opacity(0.75))
+                    .foregroundStyle(JerreaderTheme.secondaryText)
                     .lineLimit(1)
                     .padding(.top, 6)
                     .accessibilityIdentifier("shelf-chapter-time-estimate")
@@ -273,7 +273,7 @@ struct LibraryContinueReadingCard: View {
             }
         }
         .font(.footnote)
-        .foregroundStyle(Color.white.opacity(0.75))
+        .foregroundStyle(JerreaderTheme.secondaryText)
         .lineLimit(1)
     }
 
@@ -352,7 +352,7 @@ struct LibraryReadingStatsCard: View {
                 Spacer(minLength: JerreaderSpacing.xs)
                 Text(summary.startedCount == 0 ? "从一本喜欢的书开始" : "只记录本机阅读进度")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
                     .lineLimit(1)
             }
 
@@ -413,7 +413,7 @@ struct LibraryReadingStatsCard: View {
 
 // MARK: - Section header
 
-/// 所有书籍 with its count, and an accessory (the sort menu) on the right.
+/// 全部小说 with its count, and an accessory (the sort menu) on the right.
 struct LibraryShelfSectionHeader<Accessory: View>: View {
     let title: String
     let detail: String
@@ -432,7 +432,7 @@ struct LibraryShelfSectionHeader<Accessory: View>: View {
                     .font(.title3.weight(.bold))
                 Text(detail)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
                     .monospacedDigit()
             }
             .accessibilityElement(children: .combine)
@@ -529,7 +529,7 @@ struct LibraryFolderChips: View {
                     .monospacedDigit()
                     .opacity(0.72)
             }
-            .foregroundStyle(isSelected ? JerreaderTheme.onPrimaryAction : Color.primary)
+            .foregroundStyle(isSelected ? JerreaderTheme.onPrimaryAction : JerreaderTheme.text)
             .padding(.horizontal, 14)
             .frame(minHeight: 36)
             .background {
@@ -682,14 +682,14 @@ struct LibraryBookTile: View {
     private var titleText: some View {
         Text(book.title)
             .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.primary)
+            .foregroundStyle(JerreaderTheme.text)
             .multilineTextAlignment(.leading)
     }
 
     private var authorText: some View {
         Text(book.author)
             .font(.footnote)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(JerreaderTheme.secondaryText)
     }
 
     /// 截图 (2.6.0) for a comic made from screenshots, 拍照 (2.10.0) from photos.
@@ -707,7 +707,7 @@ struct LibraryBookTile: View {
             menuItems
         } label: {
             JerreaderSymbol(name: "ellipsis", size: 16)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(JerreaderTheme.secondaryText)
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
@@ -794,7 +794,7 @@ struct LibraryNoMatchView: View {
                     .font(.headline)
                 Text("请清除搜索文字，或切换文件夹、格式。")
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
             }
             .multilineTextAlignment(.center)
         }
@@ -806,7 +806,7 @@ struct LibraryNoMatchView: View {
 
 // MARK: - Empty shelf
 
-/// The empty library: the date line, the 书籍｜漫画 switch (`header`), then an
+/// The empty library: the date line, the 小说｜漫画 switch (`header`), then an
 /// icon block, a title, import and restore for the section on show. The
 /// block sits a third of the way down the screen, and the page scrolls
 /// instead when large text makes it taller than the screen.
@@ -909,7 +909,7 @@ struct LibraryEmptyShelfContent: View {
                     .font(.title2.weight(.bold))
                 Text(kind.emptyMessage)
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
             }
             .multilineTextAlignment(.center)
             .padding(.top, JerreaderSpacing.lg)
@@ -941,13 +941,13 @@ struct LibraryEmptyShelfContent: View {
                 if onRestore != nil {
                     Text("装过 Jerreader 的话，选择以前的备份文件夹即可恢复书架、进度和备份计划。")
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(JerreaderTheme.secondaryText)
                         .multilineTextAlignment(.center)
                 }
 
                 JerreaderLabel(title: "本机保存，不会上传", icon: "lock.fill", size: 13)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
             }
             .padding(.top, JerreaderSpacing.md)
             .libraryShelfReveal(order: 3, isEnabled: revealsOnAppear)
@@ -1014,7 +1014,7 @@ enum LibraryShelfMotion {
     }
 }
 
-/// 书籍｜漫画 (2.5.0): the shelf's two sections, under the date line.
+/// 小说｜漫画 (2.5.0): the shelf's two sections, under the date line.
 struct LibraryShelfKindPicker: View {
     @Binding var selection: LibraryShelfKind
 

@@ -5,6 +5,7 @@ import UIKit
 /// Shared layout for the five learning tools: page margins of 20, paper
 /// cards, bounded reading width, lazy rows, on the canvas with its wash.
 struct LearningPage<Content: View>: View {
+    var embedded = false
     @ViewBuilder var content: Content
     var body: some View {
         ScrollView {
@@ -15,7 +16,7 @@ struct LearningPage<Content: View>: View {
                 .frame(maxWidth: 720)
                 .frame(maxWidth: .infinity)
         }
-        .background(JerreaderCanvasBackground())
+        .background { if !embedded { JerreaderCanvasBackground() } }
         .scrollDismissesKeyboard(.interactively)
         .navigationBarTitleDisplayMode(.inline)
         .buttonStyle(LearningActionStyle())
@@ -38,7 +39,7 @@ struct LearningHint: View {
     var body: some View {
         Text(text)
             .font(.subheadline)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(JerreaderTheme.secondaryText)
             .fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -53,56 +54,37 @@ struct LearningActions<Content: View>: View {
     }
 }
 
-/// The buttons of the learning tools. `filled` is the page's one accent
-/// capsule, `tinted` an accent-tinted capsule, `plain` accent text. A
-/// destructive role turns them vermilion. Capsules press to 0.97.
+/// Match the shared controls while preserving destructive roles.
 struct LearningActionStyle: ButtonStyle {
     enum Kind { case plain, filled, tinted }
     var kind: Kind = .plain
-    /// A filled button as glass washed with the accent, from iOS 26 (2.9.0:
-    /// the main button of 今天, 开始复习). Before iOS 26 it is the filled
-    /// capsule; the size is the same either way.
-    var glass = false
-    var surface = JerreaderSurfacePolicy()
+    var appearance = StoreAppearance()
     @Environment(\.isEnabled) private var enabled
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         let destructive = configuration.role == .destructive
         let tint = destructive ? JerreaderTheme.vermilion : JerreaderTheme.accent
         let pressed = configuration.isPressed
-        let drawsGlass = glass && kind == .filled && surface.drawsGlass
+        let ink: Color = switch kind {
+        case .filled: destructive ? JerreaderTheme.onPrimaryAction : appearance.palette.buttonText.storeColor
+        case .tinted: destructive ? tint : JerreaderTheme.text
+        case .plain: tint
+        }
         return configuration.label
             .font(font)
-            .foregroundStyle(kind == .filled ? JerreaderTheme.onPrimaryAction : tint)
+            .foregroundStyle(ink)
             .padding(.horizontal, kind == .plain ? 0 : 18)
             .padding(.vertical, 8)
             .frame(minHeight: 44)
-            .jerreaderGlassProminent(in: Capsule(), tint: tint, isEnabled: drawsGlass) { $0 }
             .background {
                 switch kind {
-                case .filled where drawsGlass:
-                    Color.clear
                 case .filled:
-                    Capsule()
-                        .fill(tint)
-                        .overlay {
-                            Capsule().fill(
-                                LinearGradient(
-                                    colors: [Color.white.opacity(0.10), Color.white.opacity(0)],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
-                            )
-                        }
-                        .shadow(
-                            color: colorScheme == .dark || !enabled ? .clear : tint.opacity(0.28),
-                            radius: 12,
-                            y: 6
-                        )
+                    if destructive { Capsule().fill(tint) }
+                    else { StoreButtonFill() }
                 case .tinted:
-                    Capsule().fill(tint.opacity(0.12))
+                    if destructive { Capsule().fill(tint.opacity(0.12)) }
+                    else { StorePanel(kind: .secondary) }
                 case .plain:
                     Color.clear
                 }
@@ -140,7 +122,7 @@ struct LearningTextField: View {
             .background(alignment: .leading) {
                 if let systemImage {
                     JerreaderSymbol(name: systemImage, size: 16)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(JerreaderTheme.secondaryText)
                         .padding(.leading, 14)
                 }
             }

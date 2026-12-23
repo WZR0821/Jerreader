@@ -84,7 +84,7 @@ class SinglePublicationEntryTest {
     }
 
     private suspend fun pick(name: String, comic: Boolean, tag: String, cancel: Boolean = false) = with(ui) {
-        val shelf = if (comic) "漫画" else "书籍"
+        val shelf = if (comic) "漫画" else "小说"
         val tab = waitForNode(shelf) { it.says(shelf) }
         if (generateSequence(tab) { it.parent }.take(3).none { it.isSelected }) click(shelf)
         click(if (comic) "导入漫画文件" else "导入电子书")

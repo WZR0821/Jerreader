@@ -101,7 +101,7 @@ data class LibraryUiState(
     val isLoading: Boolean = true,
     val isImporting: Boolean = false,
     val message: String? = null,
-    /** 书籍 or 漫画, the section on show (2.5.0). */
+    /** 小说 or 漫画, the section on show (2.5.0). */
     val shelfKind: LibraryShelfKind = LibraryShelfKind.BOOKS,
     /** The last time an import moved the shelf to a book's section (2.5.0). */
     val shelfLanding: LibraryShelfLanding? = null,
@@ -151,7 +151,7 @@ fun JerreaderLibraryApp(
     onOpenBook: (String) -> Unit,
     onDeleteBook: (String) -> Unit,
     /**
-     * 书籍｜漫画 chosen (2.5.0); the host remembers it and hands it back in
+     * 小说｜漫画 chosen (2.5.0); the host remembers it and hands it back in
      * [LibraryUiState.shelfKind]. Null keeps the choice here, for hosts
      * without a store.
      */
@@ -237,7 +237,7 @@ fun JerreaderLibraryApp(
     var pendingDeletion by remember { mutableStateOf<LibraryBook?>(null) }
     var editingBook by remember { mutableStateOf<LibraryBook?>(null) }
     var searchQuery by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
-    // 书籍｜漫画 (2.5.0). Hosts without a store keep the choice here.
+    // 小说｜漫画 (2.5.0). Hosts without a store keep the choice here.
     var localShelfKind by rememberSaveable { mutableStateOf(state.shelfKind) }
     val shelfKind = if (onSelectShelf == null) localShelfKind else state.shelfKind
     val selectShelf: (LibraryShelfKind) -> Unit = { kind ->
@@ -388,49 +388,15 @@ fun JerreaderLibraryApp(
         if (pendingDeletion != null) haptics.performHapticFeedback(HapticFeedbackType.Reject)
     }
 
-    // 2.9.0: the shelf scrolls under the title area and the tab bar, which are
-    // glass over it; the scope gives them the shelf to show through.
-    // How far the large title has folded into the bar: 0 at the top, 1 once 36dp is scrolled.
-    val foldPx = with(LocalDensity.current) { 36.dp.toPx() }
-    val titleFold by remember(gridState, foldPx) {
-        derivedStateOf {
-            if (gridState.firstVisibleItemIndex > 0) 1f
-            else (gridState.firstVisibleItemScrollOffset / foldPx).coerceIn(0f, 1f)
-        }
-    }
     JerreaderGlassScope {
     Scaffold(
-        modifier = modifier.fillMaxSize().jerreaderCanvasBackground(),
+        modifier = modifier.fillMaxSize().jerreaderCanvasBackground(home = searchQuery.isBlank()),
         containerColor = Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onBackground,
         bottomBar = bottomBar,
         topBar = {
-            // Match the iOS library's large title and icon-only toolbar actions.
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    // 2.9.0: the title area is glass over the shelf scrolling under it.
-                    // Its touches stop here, so a cover under it is not pressed through it.
-                    .pointerInput(Unit) { detectTapGestures { } }
-                    .glassSurface(RectangleShape, GlassRole.Bar, jerreaderPalette.canvas, edge = GlassEdge.Bottom)
-                    .statusBarsPadding()
-                    .padding(horizontal = 20.dp)
-            ) {
-                Box(Modifier.fillMaxWidth()) {
-                if (titleFold > 0.02f) {
-                    Text(
-                        "书架",
-                        modifier = Modifier.align(Alignment.Center).padding(top = 6.dp).graphicsLayer { alpha = titleFold }
-                            .clearAndSetSemantics { },
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    // 2.10.0: iOS 26 merges the trailing ＋ and ··· into one glass capsule.
+            Column(Modifier.fillMaxWidth()) {
+                StoreLintel(StoreTitle.SHELF, home = searchQuery.isBlank()) {
                     LibraryToolbarCapsule {
                     LibraryToolbarButton(
                         icon = JerreaderIcon.PLUS,
@@ -502,30 +468,18 @@ fun JerreaderLibraryApp(
                     }
                     }
                 }
-                }
-                // 2.10.0: the large title folds into the bar as the shelf scrolls (iOS's
-                // large-title navigation bar). The bar keeps its height, so the shelf's
-                // top padding does not move under the finger; the title fades and rises
-                // while a small centred one (17 semibold) fades in on the toolbar row.
-                Text(
-                    "书架",
-                    modifier = Modifier.padding(bottom = 8.dp).graphicsLayer {
-                        alpha = 1f - titleFold
-                        translationY = -titleFold * 12.dp.toPx()
-                    },
-                    style = MaterialTheme.typography.displaySmall
-                )
-                // iOS pins the search field directly under the large title.
-                LibrarySearchField(searchQuery) { query ->
-                    val wasSearching = searchQuery.isNotBlank()
-                    searchQuery = query
-                    // The dashboard comes back above 所有书籍 when a search is
-                    // cleared; at the top of the grid, scroll so it shows
-                    // instead of staying pinned above the viewport.
-                    if (wasSearching && query.isBlank() &&
-                        gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0
-                    ) {
-                        gridState.requestScrollToItem(0)
+                Column(Modifier.padding(horizontal = 20.dp)) {
+                    LibrarySearchField(searchQuery) { query ->
+                        val wasSearching = searchQuery.isNotBlank()
+                        searchQuery = query
+                        // The dashboard comes back above 全部小说 when a search is
+                        // cleared; at the top of the grid, scroll so it shows
+                        // instead of staying pinned above the viewport.
+                        if (wasSearching && query.isBlank() &&
+                            gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0
+                        ) {
+                            gridState.requestScrollToItem(0)
+                        }
                     }
                 }
                 Spacer(Modifier.padding(bottom = 8.dp))
@@ -1275,7 +1229,7 @@ private fun BatchSectionTitle(text: String, modifier: Modifier = Modifier) {
 /** The card colour `SettingsGroup` gives a plain (not compact) group, for the batch sheet's lazy rows. */
 @Composable
 private fun batchSelectionCardColor(): Color =
-    if (MaterialTheme.colorScheme.onSurface == Color.Black) Color.White else Color(0xFF1C1C1E)
+    jerreaderPalette.paper
 
 /** A text field in a batch-edit row, plain as iOS's `TextField` in a `Form`. */
 @Composable

@@ -1,5 +1,5 @@
 {
-  "note": "2.5.0 shelf sections (书籍 / 漫画), per-section import formats and the file-name check. Android: LibraryShelfParityTest (shared androidHostTest). iOS: LibraryShelfParityTests in JerreaderTests/LibraryTests.swift.",
+  "note": "2.5.0 shelf sections (小说 / 漫画), per-section import formats and the file-name check. Android: LibraryShelfParityTest (shared androidHostTest). iOS: LibraryShelfParityTests in JerreaderTests/LibraryTests.swift.",
   "shelfKinds": [
     { "sourceFormat": "epub", "kind": "books" },
     { "sourceFormat": "pdf", "kind": "books" },
@@ -21,19 +21,19 @@
   ],
   "copy": {
     "books": {
-      "title": "书籍",
-      "allItemsTitle": "所有书籍",
-      "allFolderTitle": "全部书籍",
-      "noMatchTitle": "没有匹配的书籍",
-      "importTitle": "导入书籍",
-      "batchTitle": "批量整理书籍",
-      "batchSelectionTitle": "选择书籍",
+      "title": "小说",
+      "allItemsTitle": "全部小说",
+      "allFolderTitle": "全部小说",
+      "noMatchTitle": "没有匹配的小说",
+      "importTitle": "导入小说",
+      "batchTitle": "批量整理小说",
+      "batchSelectionTitle": "选择小说",
       "emptyTitle": "把下一本书放进来",
       "emptyMessage": "导入 EPUB、PDF、DOCX 或 TXT。"
     },
     "comics": {
       "title": "漫画",
-      "allItemsTitle": "所有漫画",
+      "allItemsTitle": "全部漫画",
       "allFolderTitle": "全部漫画",
       "noMatchTitle": "没有匹配的漫画",
       "importTitle": "导入漫画",
@@ -103,7 +103,7 @@
   ],
   "searchHints": [
     { "shelf": "books", "currentCount": 0, "otherCount": 3, "hint": "漫画里有 3 个结果" },
-    { "shelf": "comics", "currentCount": 0, "otherCount": 1, "hint": "书籍里有 1 个结果" },
+    { "shelf": "comics", "currentCount": 0, "otherCount": 1, "hint": "小说里有 1 个结果" },
     { "shelf": "books", "currentCount": 2, "otherCount": 3, "hint": null },
     { "shelf": "comics", "currentCount": 0, "otherCount": 0, "hint": null }
   ],
@@ -119,7 +119,7 @@
   ],
   "moveNotices": [
     { "from": "pdf", "to": "comic", "notice": "已移到漫画" },
-    { "from": "comic", "to": "pdf", "notice": "已移到书籍" },
+    { "from": "comic", "to": "pdf", "notice": "已移到小说" },
     { "from": "pdf", "to": "pdf", "notice": null },
     { "from": "comic", "to": "comic", "notice": null }
   ]

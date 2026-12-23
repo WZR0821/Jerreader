@@ -423,7 +423,7 @@ class MainActivity : ComponentActivity() {
 
             JerreaderTheme(
                 accent = appPreferences.theme,
-                // 界面主题 → 外观模式 and 背景光晕.
+                // 界面主题 → 外观模式 and 背景质感.
                 dark = appPreferences.appearanceMode.isDark(isSystemInDarkTheme()),
                 backdropGlow = appPreferences.backdropGlow
             ) {

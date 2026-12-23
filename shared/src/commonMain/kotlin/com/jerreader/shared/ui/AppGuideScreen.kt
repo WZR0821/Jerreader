@@ -120,7 +120,7 @@ private object GuideTint {
 @Composable
 private fun QuickStartSection(modifier: Modifier = Modifier) {
     GuideSection("快速开始", modifier) {
-        GuideStepRow(1, "导入书籍", "先在书架上方选“书籍”或“漫画”，再点右上角“＋”、选格式和文件；书籍支持 EPUB、PDF、DOCX、TXT，漫画支持 $JERREADER_COMIC_FORMATS。单选成功后会打开书籍。多选时逐本校验和去重，完成后在书架汇总成功、重复和失败的数量，不自动打开书籍。")
+        GuideStepRow(1, "导入书籍", "先在书架上方选“小说”或“漫画”，再点右上角“＋”、选格式和文件；小说支持 EPUB、PDF、DOCX、TXT，漫画支持 $JERREADER_COMIC_FORMATS。单选成功后会打开书籍。多选时逐本校验和去重，完成后在书架汇总成功、重复和失败的数量，不自动打开书籍。")
         GuideStepRow(2, "打开阅读", "轻点封面进入阅读器；应用会自动保存每本书的阅读位置和排版偏好。")
         GuideStepRow(3, "选择翻译", "在设置的“翻译与 AI”中选择“句子”或“段落”，再轻点正文即可一次翻译一个句子或段落；长按选词或选一段会直接出窗口，拖动手柄可调整范围，窗口跟着更新。")
         GuideStepRow(4, "从翻译缓存出题", "在「学习」里用翻译缓存做本机练习，或选翻译缓存、收藏让 AI 出题。收藏后自动排入复习。自评不改复习时间，在「今天复习」里评级才会调整。", showDivider = true)
@@ -201,7 +201,7 @@ private fun FeatureSection(modifier: Modifier = Modifier) {
     GuideSection("功能介绍", modifier) {
         GuideItem(
             "界面主题",
-            "设置 → 界面主题有八套色系（海蓝、森林、紫藤、琥珀、莓红、松石、赤陶、石墨），轻点即换，页面顶部的预览会马上跟着变。外观模式可以跟随系统，也可以固定为浅色或深色；背景光晕可以关掉，换成纯净的纸色。阅读页的纸张仍在默认阅读排版里单独设置。",
+            "设置 → 界面主题有四个主题（玻璃书店、老图书馆、紫藤花廊、清水展厅），轻点即换，页面顶部的预览会马上跟着变。外观模式可以跟随系统，也可以固定为浅色或深色；背景质感可以关掉，换成纯色背景。阅读页的纸张仍在默认阅读排版里单独设置。",
             JerreaderIcon.PALETTE, GuideTint.accent
         )
         GuideItem(

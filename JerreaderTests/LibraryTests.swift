@@ -3448,7 +3448,7 @@ final class LibraryShelfParityTests: XCTestCase {
         let beforeBook = record.sourceFormat
         record.format = .pdf
         XCTAssertEqual(LibraryShelfKind(sourceFormat: record.sourceFormat), .books)
-        XCTAssertEqual(LibraryShelfPolicy.moveNotice(from: beforeBook, to: record.sourceFormat), "已移到书籍")
+        XCTAssertEqual(LibraryShelfPolicy.moveNotice(from: beforeBook, to: record.sourceFormat), "已移到小说")
         XCTAssertEqual(record.localFileName, fileName)
         try await openAndCloseInPDFReader(record, root: root)
         XCTAssertEqual(try comicTestSnapshot(copy), copyBefore)

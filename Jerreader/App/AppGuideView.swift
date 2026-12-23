@@ -52,7 +52,7 @@ struct AppGuideView: View {
             )
             JerreaderLabel(title: "导入时只复制到 App 的本地沙盒，不会自动上传书籍。", icon: "lock")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(JerreaderTheme.secondaryText)
         } header: {
             Text("如何导入").settingsHeader()
         }
@@ -97,7 +97,7 @@ struct AppGuideView: View {
 
     private var featureSection: some View {
         Section {
-            GuideItem(title: "界面主题", detail: "设置 → 界面主题有八套色系（海蓝、森林、紫藤、琥珀、莓红、松石、赤陶、石墨），轻点即换，页面顶部的预览会马上跟着变。外观模式可以跟随系统，也可以固定为浅色或深色；背景光晕可以关掉，换成纯净的纸色。阅读页的纸张仍在默认阅读排版里单独设置。", systemImage: "paintpalette.fill", tint: JerreaderTheme.accent)
+            GuideItem(title: "界面主题", detail: "设置 → 界面主题有四个主题（玻璃书店、老图书馆、紫藤花廊、清水展厅），轻点即换，页面顶部的预览会马上跟着变。外观模式可以跟随系统，也可以固定为浅色或深色；背景质感可以关掉，换成纯色背景。阅读页的纸张仍在默认阅读排版里单独设置。", systemImage: "paintpalette.fill", tint: JerreaderTheme.accent)
             GuideItem(title: "阅读设置与选区色", detail: "每本书可独立保存字体、字号、背景、左右边距、行距、段距、翻页模式和选区颜色。浅色、护眼、冷灰、深色会自动采用适配的选区色；自定义背景可另选选区色。设置 → 默认阅读排版可决定新书样式，并用开关持续同步或立即应用到现有全部书籍。", systemImage: "textformat.size", tint: SettingsTint.reading)
             GuideItem(title: "目录、进度与书签", detail: "阅读器顶部的目录按钮集中提供章节目录、全文搜索、书签和批注；底部进度条可直接拖到整本书的任意位置。", systemImage: "list.bullet.rectangle", tint: SettingsTint.reading)
             GuideItem(title: "悬浮译文", detail: "译文框会与完整选区留出安全距离，框内则按实际译文收紧，不会为了段落模式强行留出大块空白；长译文达到高度上限后可在框内上下滑动。原版竖排时优先放在原文左侧或右侧；也可拖动顶部手柄手动调整。", systemImage: "rectangle.inset.filled.and.person.filled", tint: SettingsTint.translation)
@@ -128,7 +128,7 @@ struct AppGuideView: View {
             )
             Text("可在“设置 → 默认阅读排版”选择新书初始偏好，也可在某本书的阅读设置中单独覆盖。即使 EPUB 没写语言标签，Jerreader也会检查书内 CSS 来恢复原版竖排。")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(JerreaderTheme.secondaryText)
         } header: {
             Text("日文版式").settingsHeader()
         }
@@ -154,11 +154,11 @@ struct AppGuideView: View {
 
                     Text("原文语言可自动识别，也可固定为中文、英语或日语；目标语言可在三者间自由选择。展开“提示词与 AI 行为”可以分别修改翻译和句子结构分析提示词。")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(JerreaderTheme.secondaryText)
 
                     Text("每个平台的 Key 独立保存在本机钥匙串，不会写入书籍、日志或 IPA。同一句译文命中缓存时不会再次请求；短暂网络失败可自动重试一次，也可在设置中指定备用翻译服务。每个模型可单独设置接口格式和思考强度。AI 大模型会产生服务商费用，建议在平台设置用量上限并定期更换 Key。")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(JerreaderTheme.secondaryText)
                 }
                 .padding(.vertical, 8)
             }
@@ -192,7 +192,7 @@ struct AppGuideView: View {
 
                     Text("如填写了代理访问凭据，客户端会使用 Authorization: Bearer <token>。代理应在 30 秒内返回 2xx 与 JSON。401/403 会显示鉴权失败，其他异常可以在翻译卡片中重试。")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(JerreaderTheme.secondaryText)
                 }
                 .padding(.vertical, 8)
             }
@@ -247,14 +247,14 @@ struct AppGuideView: View {
 
             Text("DOCX 会提取正文、段落和基础元数据后转换为本地可重排电子书；复杂分页、批注、修订、宏和嵌入对象不会原样保留。旧式 .doc 请先在 Word 中另存为 .docx。扫描 PDF 的 OCR 在本机按需执行；倾斜、低清、手写体或复杂多栏版面可能需要重新点击或长按框选。")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(JerreaderTheme.secondaryText)
             Text(JerreaderFormatCopy.comicGuide)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(JerreaderTheme.secondaryText)
                 .accessibilityIdentifier("guide-comic-formats")
             Text(JerreaderFormatCopy.comicPageTranslationGuide)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(JerreaderTheme.secondaryText)
                 .accessibilityIdentifier("guide-comic-page-translation")
         } header: {
             Text("格式说明").settingsHeader()
@@ -285,7 +285,7 @@ struct AppGuideView: View {
             )
             Text("文件夹授权只保存在当前安装中，不进入备份；重装后需要再次选择同一文件夹。API Key 和代理访问凭据也不进入备份。自动备份受 iOS 生命周期限制，App 完全未运行时不能保证准点执行。")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(JerreaderTheme.secondaryText)
         } header: {
             Text("备份与恢复").settingsHeader()
         }
@@ -312,7 +312,7 @@ private struct GuideStepRow: View {
                     .font(.subheadline.weight(.semibold))
                 Text(detail)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -364,7 +364,7 @@ private struct GuideItem: View {
                     .font(.subheadline.weight(.semibold))
                 Text(detail)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -394,7 +394,7 @@ private struct GuideCodeBlock: View {
 private extension View {
     func guideBodyStyle() -> some View {
         font(.caption)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(JerreaderTheme.secondaryText)
             .padding(.vertical, 8)
     }
 }
@@ -406,7 +406,7 @@ enum JerreaderFormatCopy {
     static let comicGuide = "漫画：支持 \(comicFormats)（在书架上切到“漫画”，再点 ＋ 导入）。点对白、旁白或拟声词，就在本机识字并翻译；长按文字选一个词或一行，拖动两端调整范围；长按空白处可以拖出一个框。点译卡上的“原文”可查看识别结果、加注音或修订。窗口较窄时，从“更多”里选“展开原文”。没有识别到文字时可手动输入。对识别出的文字块，点“更多”里的“其他操作”可选“这不是字”或“让 AI 看图”。"
 
     /// Quick start step 1 (2.5.0): imports go by the shelf's section.
-    static let importStep = "先在书架上方选“书籍”或“漫画”，再点右上角“＋”、选格式和文件；书籍支持 EPUB、PDF、DOCX、TXT，漫画支持 \(comicFormats)。单选成功后会打开书籍。多选时逐本校验和去重，完成后在书架汇总成功、重复和失败的数量，不自动打开书籍。"
+    static let importStep = "先在书架上方选“小说”或“漫画”，再点右上角“＋”、选格式和文件；小说支持 EPUB、PDF、DOCX、TXT，漫画支持 \(comicFormats)。单选成功后会打开书籍。多选时逐本校验和去重，完成后在书架汇总成功、重复和失败的数量，不自动打开书籍。"
 
     /// 整页翻译 and 原图／译文 (2.5.0). Android's guide uses the same words.
     static let comicPageTranslationGuide = "整页翻译：点漫画顶栏的“整页翻译”，这一页对白框和旁白框里识别出的文字会一起翻译，译文直接排在原文的位置。本页全部命中本机缓存时可直接显示。需要联网时，每次开启前会提示预计字数和请求次数，确认后只发文字，不发图片。可以选“只翻这一页”，或“本次阅读一直开着”（翻到哪页翻哪页，再点一次按钮就关闭）；翻译中可以点进度条上的“停止”。翻过的页存在本机，回看不再消耗 token。底栏的“原图／译文”随时切换，长按选字时会自动切回原图。"
@@ -426,7 +426,7 @@ enum JerreaderFormatCopy {
         case .books:
             return "支持 EPUB、PDF、DOCX 和 TXT；扫描 PDF 可按需使用本机 OCR。漫画请先切到“漫画”再导入。不支持受 DRM 保护的书籍、旧式 .doc 或整本上传翻译。"
         case .comics:
-            return "支持 \(comicFormats)。在这里导入的 EPUB、PDF 都按漫画阅读；文字书请先切到“书籍”再导入。不支持受 DRM 保护的漫画。"
+            return "支持 \(comicFormats)。在这里导入的 EPUB、PDF 都按漫画阅读；文字书请先切到“小说”再导入。不支持受 DRM 保护的漫画。"
         }
     }
 }

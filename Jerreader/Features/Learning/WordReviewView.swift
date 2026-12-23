@@ -134,7 +134,7 @@ struct ReviewSessionView: View {
                 ? "收藏的原句和漫画台词按 1、3、7、14、30、60 天的间隔复习；每组最多 10 句。"
                 : "每组最多 10 个词。先回忆原句中的意思，再查看释义。")
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(JerreaderTheme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
                 Text("范围").font(.subheadline.weight(.semibold))
@@ -151,7 +151,7 @@ struct ReviewSessionView: View {
             }
             Text(plannedForIntro > 0 ? "本组 \(plannedForIntro) 张" : "现在没有到期的，也没有新的可学。")
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(JerreaderTheme.secondaryText)
                 .accessibilityIdentifier("review-intro-count")
             Button {
                 begin()
@@ -183,7 +183,7 @@ struct ReviewSessionView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("本组已完成 \(completed) / \(planned)")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(JerreaderTheme.secondaryText)
                         .accessibilityIdentifier("review-progress")
                     JerreaderProgressBar(progress: planned > 0 ? Double(completed) / Double(planned) : 0)
                 }
@@ -222,7 +222,7 @@ struct ReviewSessionView: View {
             if revealed {
                 VStack(alignment: .leading, spacing: 12) {
                     if let reading = word.reviewReading, !reading.isEmpty {
-                        Text(reading).font(.title3).foregroundStyle(.secondary)
+                        Text(reading).font(.title3).foregroundStyle(JerreaderTheme.secondaryText)
                     }
                     Text(word.definitions.joined(separator: "；"))
                         .fixedSize(horizontal: false, vertical: true)
@@ -284,12 +284,12 @@ struct ReviewSessionView: View {
             Text(title)
         }
         .font(.caption)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(JerreaderTheme.secondaryText)
     }
 
     private func labelled(_ title: String, _ text: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            Text(title).font(.caption.weight(.semibold)).foregroundStyle(JerreaderTheme.secondaryText)
             Text(text).fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -462,7 +462,7 @@ struct ReviewSessionView: View {
                     HStack(spacing: 6) {
                         LearningKindDot(tint: VocabularyStatus.of(state).tint)
                         Text(manageStatusText(state))
-                            .font(.caption).foregroundStyle(.secondary)
+                            .font(.caption).foregroundStyle(JerreaderTheme.secondaryText)
                     }
                     LearningActions {
                         Button(state.paused ? "恢复" : "暂停") {

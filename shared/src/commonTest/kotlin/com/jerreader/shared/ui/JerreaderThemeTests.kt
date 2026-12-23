@@ -1,5 +1,7 @@
 package com.jerreader.shared.ui
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import kotlin.math.pow
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -21,26 +23,41 @@ class JerreaderThemeTests {
             JerreaderAccent.entries.map { it.name }
         )
         assertEquals(
-            listOf("海蓝", "森林", "紫藤", "琥珀", "莓红", "松石", "赤陶", "石墨"),
+            listOf("玻璃书店", "老图书馆", "紫藤花廊", "老图书馆", "紫藤花廊", "玻璃书店", "老图书馆", "清水展厅"),
             JerreaderAccent.entries.map { it.title }
         )
-        assertEquals(JerreaderAccent.entries.size, JerreaderAccent.entries.map { it.hex(dark = false) }.toSet().size)
-        assertEquals(JerreaderAccent.entries.size, JerreaderAccent.entries.map { it.hex(dark = true) }.toSet().size)
+        assertEquals(listOf("OCEAN", "AMBER", "WISTERIA", "GRAPHITE"), JerreaderAccent.visible.map { it.name })
+        assertEquals(listOf("OCEAN", "AMBER", "WISTERIA", "AMBER", "WISTERIA", "OCEAN", "AMBER", "GRAPHITE"),
+            JerreaderAccent.entries.map { it.canonical.name })
+        assertEquals(StoreTheme.GLASS, StoreTokens.resolve("unknown"))
+        for (dark in listOf(false, true)) {
+            assertEquals(4, JerreaderAccent.entries.map { it.hex(dark) }.toSet().size)
+        }
     }
 
     @Test
     fun everyAccentReadsOnItsPaperAndUnderItsText() {
-        JerreaderAccent.entries.forEach { accent ->
-            val light = accent.hex(dark = false)
-            val dark = accent.hex(dark = true)
-            // Accent text and glyphs on the canvas and on a card.
-            assertTrue(contrast(light, LIGHT_CANVAS) >= 4.5, "${accent.name} on the light canvas")
-            assertTrue(contrast(light, LIGHT_PAPER) >= 4.5, "${accent.name} on light paper")
-            assertTrue(contrast(dark, DARK_CANVAS) >= 4.5, "${accent.name} on the dark canvas")
-            assertTrue(contrast(dark, DARK_PAPER) >= 4.5, "${accent.name} on dark paper")
-            // The label of a filled button: white in light mode, ink in dark.
-            assertTrue(contrast(0xFFFFFF, light) >= 4.5, "white on ${accent.name}")
-            assertTrue(contrast(0x0B0F14, dark) >= 4.5, "ink on ${accent.name} in dark mode")
+        for (accent in JerreaderAccent.entries) for (dark in listOf(false, true)) {
+            val colors = jerreaderColors(accent, dark)
+            val p = colors.store
+            fun check(fg: Color, bg: Color, required: Double = 4.5) {
+                assertEquals(1f, fg.alpha)
+                assertEquals(1f, bg.alpha)
+                val ratio = contrast(fg.toArgb().toLong(), bg.toArgb().toLong())
+                assertTrue(ratio >= required, "$accent dark=$dark $fg on $bg = $ratio")
+            }
+            for (surface in listOf(colors.canvas, colors.paper)) {
+                for (text in listOf(p.text, colors.secondaryText, colors.accent, colors.vermilion, colors.jade, colors.gold)) {
+                    check(text, surface)
+                }
+                check(colors.accent, surface, 3.0)
+            }
+            check(colors.onAccent, colors.accent)
+            check(p.paperText, p.homePaper)
+            check(p.paperSecondary, p.homePaper)
+            p.button.forEach { check(p.buttonText, it) }
+            p.label.forEach { check(p.shelfLabelText, it) }
+            assertEquals(p.text, jerreaderColors(accent, dark, solid = true).secondaryText)
         }
     }
 
@@ -79,15 +96,8 @@ class JerreaderThemeTests {
     private fun luminance(hex: Long): Double {
         fun channel(shift: Int): Double {
             val value = ((hex shr shift) and 0xFF) / 255.0
-            return if (value <= 0.03928) value / 12.92 else ((value + 0.055) / 1.055).pow(2.4)
+            return if (value <= 0.04045) value / 12.92 else ((value + 0.055) / 1.055).pow(2.4)
         }
         return 0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
-    }
-
-    private companion object {
-        const val LIGHT_CANVAS = 0xF4F1EAL
-        const val LIGHT_PAPER = 0xFFFDF8L
-        const val DARK_CANVAS = 0x101215L
-        const val DARK_PAPER = 0x181B20L
     }
 }

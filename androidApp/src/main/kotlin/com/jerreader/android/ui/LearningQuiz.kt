@@ -456,7 +456,7 @@ private fun QuizRow(title: String, content: @Composable () -> Unit) {
 @Composable
 private fun Modifier.quizFormCard(): Modifier {
     val shape = RoundedCornerShape(JerreaderRadius.card)
-    val ground = if (jerreaderPalette.isDark) Color(0xFF1C1C1E) else Color.White
+    val ground = jerreaderPalette.paper
     return this.background(ground, shape)
 }
 

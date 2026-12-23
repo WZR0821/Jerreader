@@ -14,6 +14,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
@@ -22,37 +23,23 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 
-/**
- * Compose port of the iOS `JerreaderTheme` tokens, kept in step with
- * `Jerreader/App/JerreaderTheme.swift` so both platforms render the same
- * hierarchy instead of the stock Material palette.
- *
- * 2.0「纸墨」: every theme sits on the same warm paper (dark: ink) and the
- * chosen accent only shows in controls, marks and hero cards. The values are
- * written as hex in docs/DESIGN_2.0.md and must match the Swift ones.
- */
-enum class JerreaderAccent(val title: String, val detail: String) {
-    OCEAN("海蓝", "沉静的蓝灰色系"),
-    FOREST("森林", "柔和的青绿色系"),
-    WISTERIA("紫藤", "克制的紫罗兰色系"),
-    AMBER("琥珀", "温暖的黄金与棕色系"),
-    BERRY("莓红", "清晰的玫红色系"),
-    // 2.0.1. Appended, never reordered: the stored value is the name.
-    TEAL("松石", "清透的青碧色系"),
-    TERRACOTTA("赤陶", "沉稳的陶土红色系"),
-    GRAPHITE("石墨", "中性的墨灰色系");
+/** Raw names and order are a storage contract, including pre-3.0 backups. */
+enum class JerreaderAccent {
+    OCEAN, FOREST, WISTERIA, AMBER, BERRY, TEAL, TERRACOTTA, GRAPHITE;
 
-    /** `0xRRGGBB` of the accent in light or dark mode. */
-    internal fun hex(dark: Boolean): Long = when (this) {
-        OCEAN -> if (dark) 0x8DBCE8 else 0x2C5D8F
-        FOREST -> if (dark) 0x7FC8A6 else 0x2E6B53
-        WISTERIA -> if (dark) 0xB7A9F0 else 0x5B4C9C
-        AMBER -> if (dark) 0xEBB56A else 0x89591A
-        BERRY -> if (dark) 0xEE91B6 else 0x9A3A62
-        TEAL -> if (dark) 0x7CCAD6 else 0x1E6C78
-        TERRACOTTA -> if (dark) 0xEFA088 else 0x9C4A32
-        GRAPHITE -> if (dark) 0xB9C2D0 else 0x47505E
+    val storefront: StoreTheme get() = StoreTokens.resolve(name.lowercase())
+    val canonical: JerreaderAccent get() = valueOf(StoreTokens.palette(storefront, false).storedAs.uppercase())
+    val title: String get() = StoreTokens.palette(storefront, false).title
+    val detail: String get() = StoreTokens.palette(storefront, false).detail
+
+    companion object {
+        val visible: List<JerreaderAccent> get() = StoreTheme.entries.map {
+            valueOf(StoreTokens.palette(it, false).storedAs.uppercase())
+        }
     }
+
+    internal fun hex(dark: Boolean): Long =
+        StoreTokens.palette(storefront, dark).accent.toArgb().toLong() and 0xFFFFFF
 
     internal fun rgb(dark: Boolean): Triple<Float, Float, Float> {
         val value = hex(dark)
@@ -88,11 +75,12 @@ enum class JerreaderAppearanceMode(val title: String, val storageValue: String) 
     }
 }
 
-/** Whether the canvas carries its faint accent wash (界面主题 → 背景光晕). */
+/** Whether to show scene artwork (界面主题 → 背景质感). */
 val LocalJerreaderBackdropGlow = staticCompositionLocalOf { true }
 
 /** Tokens that Material's `ColorScheme` has no slot for. */
 data class JerreaderColors(
+    val store: StorePalette,
     val accent: Color,
     val accentFill: Color,
     val canvas: Color,
@@ -105,11 +93,11 @@ data class JerreaderColors(
     /** The light-mode accent in both modes: the deep end of a hero gradient. */
     val accentDeep: Color = accent,
     /** 朱: due reviews and reminders. */
-    val vermilion: Color = Color(0xFFC8513A),
+    val vermilion: Color = store.danger,
     /** 金: streaks and achievements. */
-    val gold: Color = Color(0xFFB07F28),
+    val gold: Color = store.gold,
     /** 青: mastered, done. */
-    val jade: Color = Color(0xFF3C8A66),
+    val jade: Color = store.success,
     /** 墨: the dark end of a hero gradient. */
     val ink: Color = Color(0xFF1B2433),
     val isDark: Boolean = false
@@ -123,59 +111,33 @@ val LocalJerreaderColors = staticCompositionLocalOf {
     jerreaderColors(JerreaderAccent.OCEAN, dark = false)
 }
 
-fun jerreaderColors(accent: JerreaderAccent, dark: Boolean): JerreaderColors {
-    val accentColor = jerreaderHex(accent.hex(dark))
-    val canvas = jerreaderHex(if (dark) 0x101215 else 0xF4F1EA)
+fun jerreaderColors(accent: JerreaderAccent, dark: Boolean, solid: Boolean = false): JerreaderColors {
+    val p = StoreTokens.palette(accent.storefront, dark)
     return JerreaderColors(
-        accent = accentColor,
-        // Keep alpha, as SwiftUI does: the same token is drawn on canvas, paper, or a card.
-        accentFill = accentColor.copy(alpha = if (dark) 0.22f else 0.12f),
-        canvas = canvas,
-        paper = surface(dark, level = 0),
-        raisedPaper = surface(dark, level = 1),
-        mutedSurface = surface(dark, level = -1),
-        line = jerreaderHex(if (dark) 0x2B3038 else 0xE3DCCD),
+        store = p,
+        accent = p.accent,
+        accentFill = p.accent.copy(alpha = if (dark) 0.22f else 0.12f),
+        canvas = p.canvas,
+        paper = p.homePaper,
+        raisedPaper = p.homePaper,
+        mutedSurface = p.canvas,
+        line = if (solid) p.separator.copy(alpha = p.separator.alpha * 2f) else p.separator,
         onAccent = if (dark) jerreaderHex(0x0B0F14) else Color.White,
-        secondaryText = (if (dark) Color(0.922f, 0.922f, 0.961f) else Color(0.235f, 0.235f, 0.263f))
-            .copy(alpha = 0.60f),
-        accentDeep = jerreaderHex(accent.hex(dark = false)),
-        vermilion = jerreaderHex(if (dark) 0xF08A6E else 0xC8513A),
-        gold = jerreaderHex(if (dark) 0xE5BC62 else 0xB07F28),
-        jade = jerreaderHex(if (dark) 0x72CC9E else 0x3C8A66),
+        secondaryText = if (solid) p.text else p.secondaryText,
+        accentDeep = StoreTokens.palette(accent.storefront, false).accent,
         ink = jerreaderHex(if (dark) 0x0B0E13 else 0x1B2433),
         isDark = dark
     )
 }
 
-private fun surface(dark: Boolean, level: Int): Color = if (dark) {
-    when {
-        level > 0 -> jerreaderHex(0x20242A)
-        level < 0 -> jerreaderHex(0x0B0D10)
-        else -> jerreaderHex(0x181B20)
-    }
-} else {
-    when {
-        level > 0 -> jerreaderHex(0xFFFFFF)
-        level < 0 -> jerreaderHex(0xEBE6DB)
-        else -> jerreaderHex(0xFFFDF8)
-    }
-}
-
-
-/**
- * SwiftUI's `.secondary` on text in the app's own rows and cards: the foreground
- * at half strength (127 on white, measured). System-styled text, such as form
- * headers and footers or a LabeledContent value, gets secondaryLabel instead,
- * which is `onSurfaceVariant`.
- */
-val ColorScheme.plainSecondary: Color get() = onSurface.copy(alpha = .5f)
+val ColorScheme.plainSecondary: Color get() = onSurfaceVariant
 
 /** SwiftUI's `.tertiary` on the same text: the foreground at a quarter. */
 val ColorScheme.plainTertiary: Color get() = onSurface.copy(alpha = .25f)
 
-fun jerreaderColorScheme(accent: JerreaderAccent, dark: Boolean): ColorScheme {
-    val colors = jerreaderColors(accent, dark)
-    val onSurface = if (dark) Color.White else Color.Black
+fun jerreaderColorScheme(accent: JerreaderAccent, dark: Boolean, solid: Boolean = false): ColorScheme {
+    val colors = jerreaderColors(accent, dark, solid)
+    val onSurface = colors.store.text
     val base = if (dark) darkColorScheme() else lightColorScheme()
     return base.copy(
         primary = colors.accent,
@@ -332,7 +294,9 @@ fun JerreaderTheme(
     densityOverride: Float? = null,
     content: @Composable () -> Unit
 ) {
-    val colors = jerreaderColors(accent, dark)
+    val glass = currentGlassLevel()
+    val solid = glass == GlassLevel.Opaque
+    val colors = remember(accent, dark, solid) { jerreaderColors(accent, dark, solid) }
     // Match iOS's extra-large cap (body 17 -> 19 pt). Publication text keeps
     // its own Readium font preference and is not limited by this UI policy.
     val systemDensity = LocalDensity.current
@@ -343,9 +307,10 @@ fun JerreaderTheme(
         densityOverride ?: jerreaderInterfaceDensity(container.width, container.height, systemDensity.density, JerreaderInterfaceScale.enabled),
         systemDensity.fontScale.coerceIn(0.5f, 19f / 17f)
     )
-    val scheme = jerreaderColorScheme(accent, dark)
+    val scheme = remember(accent, dark, solid) { jerreaderColorScheme(accent, dark, solid) }
     CompositionLocalProvider(
         LocalJerreaderColors provides colors,
+        LocalGlassLevel provides glass,
         LocalDensity provides interfaceDensity,
         LocalJerreaderBackdropGlow provides backdropGlow
     ) {

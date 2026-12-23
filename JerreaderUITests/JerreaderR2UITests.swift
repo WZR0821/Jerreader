@@ -59,7 +59,7 @@ final class JerreaderR2UITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.navigationBars["书架"].waitForExistence(timeout: 20))
         app.buttons["导入电子书"].tap()
-        let page = app.navigationBars["导入书籍"]
+        let page = app.navigationBars["导入小说"]
         XCTAssertTrue(page.waitForExistence(timeout: 5))
         let note = app.staticTexts["选到不支持的文件时会提示，不会导入。"]
         XCTAssertTrue(note.waitForExistence(timeout: 5), "the footnote of 2.10.0")
@@ -106,7 +106,7 @@ final class JerreaderR2UITests: XCTestCase {
         for round in 1...2 {
             XCTAssertTrue(app.navigationBars["书架"].waitForExistence(timeout: 20))
             app.buttons["导入电子书"].tap()
-            XCTAssertTrue(app.navigationBars["导入书籍"].waitForExistence(timeout: 8))
+            XCTAssertTrue(app.navigationBars["导入小说"].waitForExistence(timeout: 8))
             let choose = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "选择文档")).firstMatch
             XCTAssertTrue(choose.waitForExistence(timeout: 5))
             if !choose.isHittable { app.swipeUp() }

@@ -1024,7 +1024,7 @@ final class JerreaderLearningUITests: XCTestCase {
         app.terminate()
     }
 
-    /// 界面主题 (2.0.1): the preview, 外观模式, eight colours, 背景光晕 and the
+    /// 界面主题 (2.0.1): the preview, 外观模式, four storefronts, 背景质感 and the
     /// way to the reader's paper. Choosing a colour moves the selection and
     /// the summary under the swatches.
     private func assertThemePage() {
@@ -1034,7 +1034,10 @@ final class JerreaderLearningUITests: XCTestCase {
             XCTAssertTrue(app.buttons["appearanceMode-" + mode].exists, "Missing 外观模式 option \(mode)")
         }
         XCTAssertTrue(app.buttons["appearanceMode-system"].isSelected)
-        let colours = ["ocean", "forest", "wisteria", "amber", "berry", "teal", "terracotta", "graphite"]
+        let colours = ["ocean", "amber", "wisteria", "graphite"]
+        for alias in ["forest", "berry", "teal", "terracotta"] {
+            XCTAssertFalse(app.buttons["themeSwatch-" + alias].exists)
+        }
         for colour in colours {
             XCTAssertTrue(app.buttons["themeSwatch-" + colour].exists, "Missing theme colour \(colour)")
         }
@@ -1052,7 +1055,7 @@ final class JerreaderLearningUITests: XCTestCase {
         XCTAssertFalse(ocean.isSelected)
         let summary = anything.matching(identifier: "themeSelectedSummary").firstMatch
         XCTAssertTrue(summary.exists)
-        XCTAssertTrue(summary.label.contains("石墨"), "The summary still reads: \(summary.label)")
+        XCTAssertTrue(summary.label.contains("清水展厅"), "The summary still reads: \(summary.label)")
         capture("ios-settings-theme-graphite")
         ocean.tap()
         expectation(for: NSPredicate(format: "isSelected == true"), evaluatedWith: ocean)
@@ -1439,12 +1442,12 @@ final class JerreaderSelectionUITests: XCTestCase {
         image.lifetime = .keepAlways
         add(image)
         action.tap()
-        XCTAssertTrue(app.navigationBars["导入书籍"].waitForExistence(timeout: 5))
-        let cancel = app.navigationBars["导入书籍"].buttons["取消"].firstMatch
+        XCTAssertTrue(app.navigationBars["导入小说"].waitForExistence(timeout: 5))
+        let cancel = app.navigationBars["导入小说"].buttons["取消"].firstMatch
         XCTAssertTrue(cancel.isHittable)
         captureIPad(app, name: compact ? "compact-import" : "offset-import")
         cancel.tap()
-        XCTAssertTrue(app.navigationBars["导入书籍"].waitForNonExistence(timeout: 6))
+        XCTAssertTrue(app.navigationBars["导入小说"].waitForNonExistence(timeout: 6))
     }
 
     func testIPadLibrarySheetsAndTabs() throws {
@@ -1478,7 +1481,7 @@ final class JerreaderSelectionUITests: XCTestCase {
         XCTAssertTrue(choose.waitForExistence(timeout: 8))
         if !choose.isHittable { app.scrollViews.firstMatch.swipeUp() }
         XCTAssertTrue(choose.isHittable)
-        checkSheet("导入书籍", "S01-import")
+        checkSheet("导入小说", "S01-import")
 
         let cover = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "中日阅读练习，作者 Jerreader")).firstMatch
         XCTAssertTrue(cover.waitForExistence(timeout: 8))
@@ -1487,7 +1490,7 @@ final class JerreaderSelectionUITests: XCTestCase {
         tap("编辑书籍信息")
         checkSheet("管理书籍", "S03-book")
         tap("书架更多操作")
-        tap("批量整理书籍")
+        tap("批量整理小说")
         tap("全选")
         XCTAssertTrue(app.staticTexts["已选择 1 本"].waitForExistence(timeout: 5))
         checkSheet("批量整理", "S04-batch")
@@ -1583,7 +1586,7 @@ final class JerreaderSelectionUITests: XCTestCase {
         // "+" first asks for a format. The sheet opens at full height, so the
         // button that opens the system picker shows without scrolling.
         app.buttons["导入电子书"].tap()
-        XCTAssertTrue(app.navigationBars["导入书籍"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["导入小说"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["先选择文件格式"].waitForExistence(timeout: 5))
         let chooseDocument = app.buttons.matching(
             NSPredicate(format: "label BEGINSWITH %@", "选择文档")
@@ -1629,7 +1632,7 @@ final class JerreaderSelectionUITests: XCTestCase {
         XCTAssertFalse(app.buttons["只选 AZW3 文件"].exists)
         XCTAssertFalse(app.buttons["只选 CBZ 文件"].exists)
         XCTAssertFalse(app.buttons["只选 截图或图片"].exists)
-        app.navigationBars["导入书籍"].buttons["取消"].tap()
+        app.navigationBars["导入小说"].buttons["取消"].tap()
         XCTAssertTrue(
             app.staticTexts["先选择文件格式"].waitForNonExistence(timeout: 5),
             "The import sheet did not close"
@@ -2088,7 +2091,7 @@ final class JerreaderSelectionUITests: XCTestCase {
         let libraryMore = app.buttons["书架更多操作"]
         XCTAssertTrue(libraryMore.waitForExistence(timeout: 5))
         libraryMore.tap()
-        XCTAssertTrue(app.buttons["批量整理书籍"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["批量整理小说"].waitForExistence(timeout: 3))
         let shelfMenu = XCTAttachment(screenshot: app.screenshot())
         shelfMenu.name = "library-shelf-menu"
         shelfMenu.lifetime = .keepAlways
@@ -2098,7 +2101,7 @@ final class JerreaderSelectionUITests: XCTestCase {
         app.navigationBars["书架"].coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.5)).tap()
         let menuClosed = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "exists == false"),
-            object: app.buttons["批量整理书籍"]
+            object: app.buttons["批量整理小说"]
         )
         XCTAssertEqual(XCTWaiter.wait(for: [menuClosed], timeout: 5), .completed, "the shelf menu closes")
 
@@ -4237,7 +4240,7 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
         let shelfMore = app.buttons["书架更多操作"]
         XCTAssertTrue(shelfMore.waitForExistence(timeout: 5))
         shelfMore.tap()
-        let batchEntry = app.buttons["批量整理书籍"]
+        let batchEntry = app.buttons["批量整理小说"]
         XCTAssertTrue(batchEntry.waitForExistence(timeout: 3))
         batchEntry.tap()
         let batch = app.navigationBars["批量整理"]

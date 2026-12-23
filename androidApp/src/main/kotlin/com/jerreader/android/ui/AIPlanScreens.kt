@@ -385,16 +385,16 @@ private fun PlanCardHeader(kind: AIProviderKind, title: String, tag: String?, de
                     title,
                     modifier = Modifier.weight(1f, fill = false),
                     style = if (onHero) planHeroTitle() else MaterialTheme.typography.titleMedium,
-                    color = if (onHero) Color.White else MaterialTheme.colorScheme.onSurface,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (tag != null) AITagLabel(tag, tint = if (onHero) Color.White else jerreaderPalette.accent)
+                if (tag != null) AITagLabel(tag, tint = jerreaderPalette.accent)
             }
             Text(
                 detail,
                 style = MaterialTheme.typography.bodySmall,
-                color = if (onHero) Color.White.copy(alpha = 0.78f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
@@ -405,8 +405,8 @@ private fun PlanCardHeader(kind: AIProviderKind, title: String, tag: String?, de
 /** Short facts with a check in front. */
 @Composable
 private fun PlanFacts(items: List<String>, onHero: Boolean = false) {
-    val check = if (onHero) Color.White else jerreaderPalette.accent
-    val text = if (onHero) Color.White.copy(alpha = 0.92f) else MaterialTheme.colorScheme.onSurface
+    val check = jerreaderPalette.accent
+    val text = MaterialTheme.colorScheme.onSurface
     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
         items.forEach { item ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -548,7 +548,7 @@ internal fun ChatGPTPlanWelcome(translatesWithPlan: Boolean = true, onDone: () -
                     edge = PlanHeroEdge
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("已连接 ChatGPT 套餐", style = planHeroTitle(), color = Color.White)
+                    Text("已连接 ChatGPT 套餐", style = planHeroTitle(), color = jerreaderPalette.store.text)
                     Text(
                         if (translatesWithPlan) {
                             "Jerreader 现在用你的 ChatGPT 套餐翻译和讲解语法。"
@@ -556,7 +556,7 @@ internal fun ChatGPTPlanWelcome(translatesWithPlan: Boolean = true, onDone: () -
                             "套餐已经是 Jerreader 的 AI 模型。到“AI 大模型”页点“用它翻译”，阅读时就用它翻译。"
                         },
                         style = MaterialTheme.typography.bodyLarge,
-                        color = Color.White.copy(alpha = 0.82f)
+                        color = jerreaderPalette.secondaryText
                     )
                 }
             }

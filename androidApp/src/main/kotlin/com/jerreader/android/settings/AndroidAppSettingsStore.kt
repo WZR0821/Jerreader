@@ -38,7 +38,7 @@ data class AndroidAppPreferences(
     val verticalMargins: Float = 1f,
     /** 外观模式 (2.0.1): follow the system, or hold light or dark. */
     val appearanceMode: JerreaderAppearanceMode = JerreaderAppearanceMode.SYSTEM,
-    /** 背景光晕 (2.0.1): the faint accent wash at the top of every page. */
+    /** 背景质感. Keep the stored key from 2.0.1. */
     val backdropGlow: Boolean = true,
     /**
      * 翻译卡片显示 AI 按钮 switched off (2.1.0 §7). Since 2.2.3 the AI actions

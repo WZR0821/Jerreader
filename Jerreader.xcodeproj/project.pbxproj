@@ -122,6 +122,11 @@
 		A0000000000000000000001C /* WordRecordViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000001B /* WordRecordViews.swift */; };
 		A0000000000000000000001D /* WordLookupStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000001C /* WordLookupStoreTests.swift */; };
 		A0000000000000000000001E /* JerreaderTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000001D /* JerreaderTheme.swift */; };
+		C3A000000000000000000001 /* StoreTokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3B000000000000000000001 /* StoreTokens.swift */; };
+		C3A000000000000000000002 /* StoreLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3B000000000000000000002 /* StoreLayout.swift */; };
+		C3A000000000000000000003 /* JerreaderMaterials.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3B000000000000000000003 /* JerreaderMaterials.swift */; };
+		C3A000000000000000000004 /* StoreSignboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3B000000000000000000004 /* StoreSignboard.swift */; };
+		C3A000000000000000000005 /* StoreTitlePaths.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3B000000000000000000005 /* StoreTitlePaths.swift */; };
 		A0000000000000000000001F /* TranslationCacheRecord.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000001F /* TranslationCacheRecord.swift */; };
 		A00000000000000000000020 /* ReaderError.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000020 /* ReaderError.swift */; };
 		A00000000000000000000021 /* TranslationCacheStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000021 /* TranslationCacheStore.swift */; };
@@ -285,6 +290,7 @@
 		F3B000000000000000000025 /* LearningTasksTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3B000000000000000000024 /* LearningTasksTests.swift */; };
 		F3E000000000000000000010 /* LearningUIActionsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3E00000000000000000000F /* LearningUIActionsTests.swift */; };
 		A0000000000000000000D1E1 /* jlpt_levels.tsv in Resources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000D1E1 /* jlpt_levels.tsv */; };
+		C3A000000000000000000006 /* Storefront in Resources */ = {isa = PBXBuildFile; fileRef = C3B000000000000000000006 /* Storefront */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -419,6 +425,11 @@
 		B0000000000000000000001B /* WordRecordViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WordRecordViews.swift; sourceTree = "<group>"; };
 		B0000000000000000000001C /* WordLookupStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WordLookupStoreTests.swift; sourceTree = "<group>"; };
 		B0000000000000000000001D /* JerreaderTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JerreaderTheme.swift; sourceTree = "<group>"; };
+		C3B000000000000000000001 /* StoreTokens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreTokens.swift; sourceTree = "<group>"; };
+		C3B000000000000000000002 /* StoreLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreLayout.swift; sourceTree = "<group>"; };
+		C3B000000000000000000003 /* JerreaderMaterials.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JerreaderMaterials.swift; sourceTree = "<group>"; };
+		C3B000000000000000000004 /* StoreSignboard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreSignboard.swift; sourceTree = "<group>"; };
+		C3B000000000000000000005 /* StoreTitlePaths.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreTitlePaths.swift; sourceTree = "<group>"; };
 		B0000000000000000000001E /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		B0000000000000000000001F /* TranslationCacheRecord.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranslationCacheRecord.swift; sourceTree = "<group>"; };
 		B00000000000000000000020 /* ReaderError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderError.swift; sourceTree = "<group>"; };
@@ -582,6 +593,7 @@
 		F3B000000000000000000024 /* LearningTasksTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LearningTasksTests.swift; sourceTree = "<group>"; };
 		F3E00000000000000000000F /* LearningUIActionsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LearningUIActionsTests.swift; sourceTree = "<group>"; };
 		B0000000000000000000D1E1 /* jlpt_levels.tsv */ = {isa = PBXFileReference; lastKnownFileType = file; path = "shared/data/jlpt_levels.tsv"; sourceTree = SOURCE_ROOT; };
+		C3B000000000000000000006 /* Storefront */ = {isa = PBXFileReference; lastKnownFileType = folder; path = "shared/data/Storefront"; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -659,6 +671,11 @@
 				B000000000000000000000F1 /* LibraryBackupSettingsView.swift */,
 				B00000000000000000000036 /* AppGuideView.swift */,
 				B0000000000000000000001D /* JerreaderTheme.swift */,
+				C3B000000000000000000001 /* StoreTokens.swift */,
+				C3B000000000000000000002 /* StoreLayout.swift */,
+				C3B000000000000000000003 /* JerreaderMaterials.swift */,
+				C3B000000000000000000004 /* StoreSignboard.swift */,
+				C3B000000000000000000005 /* StoreTitlePaths.swift */,
 				EB2000000000000000000005 /* JerreaderDesignSystem.swift */,
 				5F395C7755163C0B53DA151F /* JerreaderIcons.swift */,
 			);
@@ -922,6 +939,7 @@
 				B0000000000000000000D1D3 /* ja_lexicon.tsv */,
 				B0000000000000000000D1D4 /* zh_words.txt */,
 				B0000000000000000000D1E1 /* jlpt_levels.tsv */,
+				C3B000000000000000000006 /* Storefront */,
 				B0000000000000000000003B /* InfoPlist.xcstrings */,
 				B0000000000000000000001E /* Info.plist */,
 			);
@@ -1168,6 +1186,7 @@
 				A0000000000000000000D1D3 /* ja_lexicon.tsv in Resources */,
 				A0000000000000000000D1D4 /* zh_words.txt in Resources */,
 				A0000000000000000000D1E1 /* jlpt_levels.tsv in Resources */,
+				C3A000000000000000000006 /* Storefront in Resources */,
 				A0000000000000000000003B /* InfoPlist.xcstrings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -1310,6 +1329,11 @@
 				A000000000000000000000F1 /* LibraryBackupSettingsView.swift in Sources */,
 				A00000000000000000000036 /* AppGuideView.swift in Sources */,
 				A0000000000000000000001E /* JerreaderTheme.swift in Sources */,
+				C3A000000000000000000001 /* StoreTokens.swift in Sources */,
+				C3A000000000000000000002 /* StoreLayout.swift in Sources */,
+				C3A000000000000000000003 /* JerreaderMaterials.swift in Sources */,
+				C3A000000000000000000004 /* StoreSignboard.swift in Sources */,
+				C3A000000000000000000005 /* StoreTitlePaths.swift in Sources */,
 				EA2000000000000000000005 /* JerreaderDesignSystem.swift in Sources */,
 				0E883C0993847176F61B7F97 /* JerreaderIcons.swift in Sources */,
 				A00000000000000000000012 /* BookRecord.swift in Sources */,

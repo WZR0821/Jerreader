@@ -26,9 +26,7 @@ struct LearningHubView: View {
     var body: some View {
         NavigationStack {
             page
-                .background(JerreaderCanvasBackground())
-                .navigationTitle("学习")
-                .navigationBarTitleDisplayMode(.inline)
+                .storePage(.learning)
         }
         .fullScreenCover(isPresented: $reminderReview) {
             NavigationStack {
@@ -125,8 +123,8 @@ struct LearningHubView: View {
                 )
             },
             selection: sectionSelection,
-            layout: .stacked,
-            minHeight: 44,
+            layout: .inline,
+            minHeight: 36,
             glassTrack: glass
         )
         .accessibilityElement(children: .contain)
@@ -185,7 +183,7 @@ private struct LearningPracticeView: View {
     @State private var counts = LearningStore.TodayCounts()
 
     var body: some View {
-        LearningPage {
+        LearningPage(embedded: true) {
             RecentPracticePanel()
             VStack(spacing: 0) {
                 NavigationLink { QuizSetupView() } label: {
@@ -249,8 +247,8 @@ private struct LearningPracticeView: View {
         HStack(spacing: JerreaderSpacing.sm) {
             JerreaderIconTile(systemImage: icon, tint: tint, size: 40)
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.headline).foregroundStyle(.primary)
-                Text(detail).font(.footnote).foregroundStyle(.secondary)
+                Text(title).font(.headline).foregroundStyle(JerreaderTheme.text)
+                Text(detail).font(.footnote).foregroundStyle(JerreaderTheme.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }.frame(maxWidth: .infinity, alignment: .leading)
             JerreaderSymbol(name: "chevron.forward", size: 13).foregroundStyle(.tertiary)

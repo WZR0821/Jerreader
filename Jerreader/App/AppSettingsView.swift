@@ -67,7 +67,7 @@ struct AppSettingsView: View {
                 .frame(maxWidth: 720)
                 .frame(maxWidth: .infinity)
             }
-            .background(JerreaderCanvasBackground())
+            .storePage(.settings)
             .navigationDestination(for: String.self) { route in
                 switch route {
                 case "themeSettingsLink": AppThemeColorSettingsView()
@@ -86,8 +86,6 @@ struct AppSettingsView: View {
                 default: EmptyView()
                 }
             }
-            .navigationTitle("设置")
-            .navigationBarTitleDisplayMode(.large)
         }
         .onChange(of: resetCount) { _, _ in
             if !settingsPath.isEmpty { settingsPath = NavigationPath() }
@@ -112,7 +110,7 @@ struct AppSettingsView: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text("Jerreader").font(.title3.weight(.bold))
-                Text("原版阅读 · 查词 · 翻译").font(.subheadline).foregroundStyle(.secondary)
+                Text("原版阅读 · 查词 · 翻译").font(.subheadline).foregroundStyle(JerreaderTheme.secondaryText)
             }
             Spacer(minLength: 0)
         }
@@ -131,20 +129,18 @@ struct AppSettingsView: View {
     /// A group title, level with the icon tiles below it. On a taller phone it
     /// takes up to 8 pt more above itself, which separates the groups.
     private func groupTitle(_ title: String) -> some View {
-        Text(title).settingsHeader()
+        StoreGroupLabel(text: title)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-            .padding(.horizontal, 16).padding(.top, 21).padding(.bottom, 5)
+            .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 5)
             .accessibilityAddTraits(.isHeader)
             .stretch(8)
     }
 
     private var credit: some View {
         VStack(spacing: 5) {
-            Text("Jerry Wong")
-                .font(.system(.footnote, design: .serif).weight(.semibold))
-                .foregroundStyle(.primary)
+            StoreGroupLabel(text: "Jerry Wong")
                 .accessibilityIdentifier("developerCredit")
-            Text("Jerreader \(versionText) 测试版").font(.caption).foregroundStyle(.secondary)
+            Text("Jerreader \(versionText) 测试版").font(.caption).foregroundStyle(JerreaderTheme.text)
                 .accessibilityIdentifier("appVersionLabel")
         }
         .frame(maxWidth: .infinity).padding(.top, 12).padding(.bottom, 8)
@@ -166,10 +162,10 @@ struct AppSettingsView: View {
             HStack(spacing: 14) {
                 JerreaderIconTile(systemImage: icon, tint: tint, size: 30)
                 text {
-                    Text(title).foregroundStyle(Color.primary).layoutPriority(1)
+                    Text(title).foregroundStyle(JerreaderTheme.text).layoutPriority(1)
                     if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
                     if let value {
-                        Text(value).foregroundStyle(warn ? Color.orange : Color.secondary)
+                        Text(value).foregroundStyle(warn ? Color.orange : JerreaderTheme.secondaryText)
                             .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                             .truncationMode(.middle)
                     }
@@ -290,7 +286,7 @@ private struct SettingsGroupRowStyle: ButtonStyle {
                 UnevenRoundedRectangle(topLeadingRadius: top, bottomLeadingRadius: bottom,
                                        bottomTrailingRadius: bottom, topTrailingRadius: top,
                                        style: .continuous)
-                    .fill(Color.primary.opacity(configuration.isPressed ? 0.07 : 0))
+                    .fill(JerreaderTheme.text.opacity(configuration.isPressed ? 0.07 : 0))
             }
             .overlay(alignment: .top) {
                 if !position.roundsTop { SettingsHairline().padding(.leading, separatorInset) }
@@ -315,10 +311,10 @@ private struct SettingsHairline: View {
 /// 1. 预览 — a small continue-reading card and two buttons in the chosen
 ///    colours, so a change shows before the reader leaves the page;
 /// 2. 外观模式 — follow the system, or hold light or dark;
-/// 3. 主题色系 — eight colours, four to a row. The chosen one carries a 2 pt
+/// 3. 主题风格 — four storefronts. The chosen one carries a 2 pt
 ///    ring in its own colour and a check; the switch springs (`stateChange`)
 ///    and ticks (selection haptic);
-/// 4. 背景光晕 — the faint accent wash at the top of every page;
+/// 4. 背景质感 — scene artwork;
 /// 5. 阅读纸张 — a way to 默认阅读排版, where the reader's paper is set. It is
 ///    a link rather than a control so that page's 同步应用到现有书籍 rule
 ///    stays the only way a paper reaches the books.
@@ -337,7 +333,7 @@ private struct AppThemeColorSettingsView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private var selected: JerreaderThemeColorChoice {
-        JerreaderThemeColorChoice(rawValue: selectedRawValue) ?? .ocean
+        (JerreaderThemeColorChoice(rawValue: selectedRawValue) ?? .ocean).canonical
     }
 
     private var appearanceMode: Binding<JerreaderAppearanceMode> {
@@ -394,12 +390,12 @@ private struct AppThemeColorSettingsView: View {
             Section {
                 if typeSize.isAccessibilitySize {
                     // Large text: one row per colour, so every name and detail fits.
-                    ForEach(JerreaderThemeColorChoice.allCases) { choice in
+                    ForEach(JerreaderThemeColorChoice.visible) { choice in
                         listRow(choice)
                     }
                 } else {
                     LazyVGrid(columns: Self.swatchColumns, spacing: 14) {
-                        ForEach(JerreaderThemeColorChoice.allCases) { choice in
+                        ForEach(JerreaderThemeColorChoice.visible) { choice in
                             swatch(choice)
                         }
                     }
@@ -409,25 +405,28 @@ private struct AppThemeColorSettingsView: View {
                     .listRowInsets(EdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 8))
                     VStack(alignment: .leading, spacing: 3) {
                         Text(selected.title).font(.headline)
-                        Text(selected.detail).font(.subheadline).foregroundStyle(.secondary)
+                        Text(selected.detail).font(.subheadline).foregroundStyle(JerreaderTheme.secondaryText)
                     }
                     .padding(.vertical, 4)
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("themeSelectedSummary")
                 }
             } header: {
-                Text("主题色系").settingsHeader()
+                Text("主题风格").settingsHeader()
             } footer: {
-                Text("色系会同时调整强调色、按钮和卡片上的点缀。")
+                Text("切换主题会同时改变场景、按钮和卡片的样式。")
             }
 
             Section {
-                Toggle("背景光晕", isOn: $backdropGlow)
+                NavigationLink("招牌字体开源许可") {
+                    StoreFontLicenses()
+                }
+                Toggle("背景质感", isOn: $backdropGlow)
                     .accessibilityIdentifier("themeBackdropGlow")
             } header: {
                 Text("背景").settingsHeader()
             } footer: {
-                Text("在每页顶部铺一层很淡的主题色。关闭后页面是纯净的纸色。")
+                Text("显示当前主题的场景和桌面。关闭后使用纯色背景。")
             }
 
             Section {
@@ -468,19 +467,18 @@ private struct AppThemeColorSettingsView: View {
                         .frame(width: 54, height: 54)
                         .scaleEffect(isSelected || reduceMotion ? 1 : 0.84)
                         .opacity(isSelected ? 1 : 0)
-                    Circle()
-                        .fill(tint)
-                        .frame(width: 44, height: 44)
-                        .overlay { Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5) }
+                    StoreThumbnail(choice: choice)
+                        .overlay { Circle().strokeBorder(JerreaderTheme.text.opacity(0.08), lineWidth: 0.5) }
                     JerreaderSymbol(name: "checkmark", size: 20)
                         .foregroundStyle(JerreaderTheme.onPrimaryAction)
+                        .frame(width: 28, height: 28).background(tint, in: Circle())
                         .scaleEffect(isSelected || reduceMotion ? 1 : 0.5)
                         .opacity(isSelected ? 1 : 0)
                 }
                 .frame(width: 54, height: 54)
                 Text(choice.title)
                     .font(.caption.weight(isSelected ? .semibold : .regular))
-                    .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                    .foregroundStyle(isSelected ? JerreaderTheme.text : JerreaderTheme.secondaryText)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
             }
@@ -504,12 +502,12 @@ private struct AppThemeColorSettingsView: View {
                 Circle()
                     .fill(tint)
                     .frame(width: 44, height: 44)
-                    .overlay { Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5) }
+                    .overlay { Circle().strokeBorder(JerreaderTheme.text.opacity(0.08), lineWidth: 0.5) }
                     .padding(3)
                     .overlay { Circle().strokeBorder(tint, lineWidth: 2).opacity(isSelected ? 1 : 0) }
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(choice.title).foregroundStyle(.primary)
-                    Text(choice.detail).font(.caption).foregroundStyle(.secondary)
+                    Text(choice.title).foregroundStyle(JerreaderTheme.text)
+                    Text(choice.detail).font(.caption).foregroundStyle(JerreaderTheme.secondaryText)
                 }
                 Spacer(minLength: 0)
                 if isSelected {
@@ -637,7 +635,7 @@ private struct ThemePreviewCard: View {
         return pane(scale, background: JerreaderTheme.canvas(for: choice)) {
             Text("书架")
                 .font(.system(size: M.titleSize * scale, weight: .bold))
-                .foregroundStyle(.primary)
+                .foregroundStyle(JerreaderTheme.text)
                 .fixedSize()
                 .offset(x: M.titleOrigin.x * scale, y: M.titleOrigin.y * scale)
 
@@ -710,7 +708,7 @@ private struct ThemePreviewCard: View {
                            width: M.tabItemSize, height: M.tabItemSize), scale
                 ) {
                     RoundedRectangle(cornerRadius: 2.5 * scale, style: .continuous)
-                        .fill(index == 0 ? accent : Color.primary.opacity(0.38))
+                        .fill(index == 0 ? accent : JerreaderTheme.text.opacity(0.38))
                 }
             }
         }
@@ -765,14 +763,14 @@ private struct ThemePreviewCard: View {
                     .overlay { windowShape.strokeBorder(JerreaderTheme.line, lineWidth: 0.5) }
                     .shadow(color: JerreaderTheme.shadowTint.opacity(colorScheme == .dark ? 0 : 0.16), radius: 6 * scale, y: 3 * scale)
             }
-            place(M.windowGrabber, scale) { Capsule().fill(Color.primary.opacity(0.22)) }
+            place(M.windowGrabber, scale) { Capsule().fill(JerreaderTheme.text.opacity(0.22)) }
             Text("言葉")
                 .font(.system(size: M.windowWordSize * scale, weight: .bold))
-                .foregroundStyle(.primary)
+                .foregroundStyle(JerreaderTheme.text)
                 .fixedSize()
                 .offset(x: M.windowWordOrigin.x * scale, y: M.windowWordOrigin.y * scale)
             ForEach(Array(M.windowLines.enumerated()), id: \.offset) { index, frame in
-                place(frame, scale) { Capsule().fill(Color.primary.opacity(index == 0 ? 0.32 : 0.2)) }
+                place(frame, scale) { Capsule().fill(JerreaderTheme.text.opacity(index == 0 ? 0.32 : 0.2)) }
             }
             place(M.windowDetail, scale) {
                 Text("详细")
@@ -834,11 +832,11 @@ private struct GlobalReaderDefaultsView: View {
                         : "关闭时只作为新导入书籍的默认值；也可用下方按钮手动应用一次。"
                 )
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(JerreaderTheme.secondaryText)
 
                 if appliesToExistingBooks {
                     Label {
-                        Text("已自动同步到 \(books.count) 本现有书籍").foregroundStyle(.secondary)
+                        Text("已自动同步到 \(books.count) 本现有书籍").foregroundStyle(JerreaderTheme.secondaryText)
                     } icon: {
                         JerreaderSymbol(name: "checkmark.circle.fill", size: 20)
                             .foregroundStyle(JerreaderTheme.jade)
@@ -853,7 +851,7 @@ private struct GlobalReaderDefaultsView: View {
 
                 Text("只覆盖阅读排版，不会修改阅读位置、书签、划线、批注或笔记。")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
             } header: {
                 Text("应用范围").settingsHeader()
             }
@@ -871,7 +869,7 @@ private struct GlobalReaderDefaultsView: View {
                 .accessibilityLabel("翻页方式")
                 Text(readingModeBinding.wrappedValue.detail)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
                 Toggle("显示可拖动阅读进度", isOn: $showsReadingProgress)
             } header: {
                 Text("翻页与导航").settingsHeader()
@@ -891,7 +889,7 @@ private struct GlobalReaderDefaultsView: View {
                 }
                 LabeledContent("字号") {
                     Text("\(fontPointSize.formatted(.number.precision(.fractionLength(1)))) 号")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(JerreaderTheme.secondaryText)
                         .monospacedDigit()
                 }
                 Slider(
@@ -979,7 +977,7 @@ private struct GlobalReaderDefaultsView: View {
                 .accessibilityLabel("默认版式")
                 Text(japaneseOrientationBinding.wrappedValue.detail)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
             } header: {
                 Text("日文原版排版").settingsHeader()
             }
@@ -1244,7 +1242,7 @@ private struct DataPrivacySettingsView: View {
             Section {
                 ForEach(LearningPrivacyFacts.sends, id: \.feature) { fact in
                     LabeledContent(fact.feature) {
-                        Text(fact.what).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
+                        Text(fact.what).font(.footnote).foregroundStyle(JerreaderTheme.secondaryText).multilineTextAlignment(.trailing)
                     }
                     .accessibilityElement(children: .combine)
                 }
@@ -1324,11 +1322,11 @@ struct TranslationPreferencesSection: View {
                         : "关闭后，EPUB 中轻点词语直接查词并记入学习记录，轻点空白处控制阅读界面；长按和拖动选区仍可翻译。"
                 )
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(JerreaderTheme.secondaryText)
             } else {
                 Text("PDF 可轻点句子或段落直接翻译；没有文字层的扫描页会在本机按需 OCR。长按仍可精确框选已有文字层的内容。")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
             }
 
             Picker("翻译服务", selection: $settings.provider) {
@@ -1362,7 +1360,7 @@ struct TranslationPreferencesSection: View {
             } else {
                 Text("支持中文、英语与日语之间任意方向互译；自动识别会结合选中文字和书籍语言。")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
             }
 
             Picker("译文位置", selection: $settings.displayMode) {
@@ -1373,7 +1371,7 @@ struct TranslationPreferencesSection: View {
 
             Text(settings.displayMode.detail)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(JerreaderTheme.secondaryText)
 
             Toggle("翻译完成时触感反馈", isOn: $settings.translationHapticsEnabled)
 
@@ -1383,7 +1381,7 @@ struct TranslationPreferencesSection: View {
                     : "翻译相关操作不会触发振动。"
             )
             .font(.caption)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(JerreaderTheme.secondaryText)
 
             Toggle("短暂失败自动重试一次", isOn: $settings.automaticRetryEnabled)
 
@@ -1395,7 +1393,7 @@ struct TranslationPreferencesSection: View {
 
             Text(fallbackDescription)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(JerreaderTheme.secondaryText)
 
             if settings.provider != .apple {
                 DisclosureGroup("提示词与 AI 行为") {
@@ -1413,7 +1411,7 @@ struct TranslationPreferencesSection: View {
                         )
                         Text("可使用 {source_language}、{target_language} 和 {response_language} 占位符。修改提示词后会生成新的缓存版本，不会误用旧结果。")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(JerreaderTheme.secondaryText)
                     }
                     .padding(.vertical, 8)
                 }
@@ -1467,7 +1465,7 @@ struct TranslationPreferencesSection: View {
                         Text("代理需接受 text、可选 context、sourceLanguage、targetLanguage、model，并返回 translatedText 或 translation。")
                     }
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
                     .padding(.vertical, 6)
                 }
             } else {
@@ -1477,7 +1475,7 @@ struct TranslationPreferencesSection: View {
                     JerreaderSymbol(name: "arrow.down.to.line", size: 15)
                 }
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(JerreaderTheme.secondaryText)
             }
         } header: {
             SettingsSectionHeader(title: "翻译", systemImage: "character.bubble")
@@ -1607,7 +1605,7 @@ struct TranslationPreferencesSection: View {
         if let message = connectionTestState.detail {
             Text(message)
                 .font(.caption)
-                .foregroundStyle(connectionTestState.isFailure ? .red : .secondary)
+                .foregroundStyle(connectionTestState.isFailure ? JerreaderTheme.vermilion : JerreaderTheme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -1747,5 +1745,26 @@ private enum TranslationConnectionTestState: Equatable {
     var isFailure: Bool {
         if case .failure = self { return true }
         return false
+    }
+}
+
+private struct StoreFontLicenses: View {
+    private let fonts = [
+        ("霞鹜文楷", "lxgw"), ("思源黑体", "notosanssc"), ("思源宋体", "notoserifsc")
+    ]
+
+    var body: some View {
+        List(fonts, id: \.1) { title, file in
+            NavigationLink(title) {
+                ScrollView {
+                    if let url = Bundle.main.url(forResource: "OFL_" + file, withExtension: "txt", subdirectory: "Storefront"),
+                       let license = try? String(contentsOf: url, encoding: .utf8) {
+                        Text(verbatim: license).textSelection(.enabled).padding()
+                    }
+                }
+                .navigationTitle(title)
+            }
+        }
+        .navigationTitle("招牌字体开源许可")
     }
 }

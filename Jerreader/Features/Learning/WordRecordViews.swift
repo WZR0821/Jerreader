@@ -19,7 +19,7 @@ struct LearningSearchField: View {
         HStack(spacing: 8) {
             Image(uiImage: JerreaderIconImage.image("magnifyingglass"))
                 .resizable().scaledToFit().frame(width: 16, height: 16)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(JerreaderTheme.secondaryText)
                 .accessibilityHidden(true)
 
             TextField(prompt, text: $text)
@@ -33,9 +33,9 @@ struct LearningSearchField: View {
                 } label: {
                     Image(uiImage: JerreaderIconImage.image("xmark"))
                         .resizable().scaledToFit().frame(width: 10, height: 10)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(JerreaderTheme.secondaryText)
                         .frame(width: 22, height: 22)
-                        .background(Color.primary.opacity(0.08), in: Circle())
+                        .background(JerreaderTheme.text.opacity(0.08), in: Circle())
                         .frame(width: 32, height: 32)
                         .contentShape(Rectangle())
                 }
@@ -126,7 +126,7 @@ struct WordRecordRow: View {
                 if let lemma = record.lemma, lemma != record.surfaceForm {
                     Text("→ \(lemma)")
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(JerreaderTheme.secondaryText)
                 }
 
                 Spacer(minLength: 8)
@@ -143,7 +143,7 @@ struct WordRecordRow: View {
             if let reading = record.surfaceReading, !reading.isEmpty {
                 Text(reading)
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
             }
 
             Text(record.definitions.joined(separator: "；"))
@@ -154,7 +154,7 @@ struct WordRecordRow: View {
                 LearningChip(text: record.language.displayName)
 
                 if let partOfSpeech = record.partOfSpeech, !partOfSpeech.isEmpty {
-                    LearningChip(text: partOfSpeech, tint: Color.secondary)
+                    LearningChip(text: partOfSpeech, tint: JerreaderTheme.secondaryText)
                 }
 
                 Spacer(minLength: 6)
@@ -205,14 +205,14 @@ struct WordRecordCard: View {
                 if let lookupHint {
                     Text(lookupHint)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(JerreaderTheme.secondaryText)
                         .accessibilityIdentifier("lookup-count-hint")
                 }
 
                 if let lemma = record.lemma, lemma != record.surfaceForm {
                     JerreaderLabel(title: record.reviewReading ?? "基本形：\(lemma)", icon: "SWAP", size: 18)
                         .font(.headline)
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(JerreaderTheme.text)
                         .textSelection(.enabled)
                 }
 
@@ -222,10 +222,10 @@ struct WordRecordCard: View {
                             .font(.title3)
                     }
                     if let partOfSpeech = record.partOfSpeech, !partOfSpeech.isEmpty {
-                        LearningChip(text: partOfSpeech, tint: Color.secondary)
+                        LearningChip(text: partOfSpeech, tint: JerreaderTheme.secondaryText)
                     }
                 }
-                .foregroundStyle(.secondary)
+                .foregroundStyle(JerreaderTheme.secondaryText)
             }
 
             if let statusHeader { statusHeader }
@@ -240,7 +240,7 @@ struct WordRecordCard: View {
 
                 if record.definitions.isEmpty {
                     Text("暂无释义")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(JerreaderTheme.secondaryText)
                 } else {
                     ForEach(Array(record.definitions.enumerated()), id: \.offset) { index, definition in
                         HStack(alignment: .firstTextBaseline, spacing: 12) {
@@ -288,7 +288,7 @@ struct WordRecordCard: View {
                                 if let label = example.sourceLabel, !label.isEmpty {
                                     Text(label)
                                         .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(JerreaderTheme.secondaryText)
                                 }
                                 Text(example.sourceText)
                                     .font(.system(.body, design: .serif))
@@ -298,7 +298,7 @@ struct WordRecordCard: View {
                                 {
                                     Text(translation)
                                         .font(.subheadline)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(JerreaderTheme.secondaryText)
                                         .textSelection(.enabled)
                                 }
                             }
@@ -337,7 +337,7 @@ struct WordRecordCard: View {
             if let sourceBookTitle = record.sourceBookTitle, !sourceBookTitle.isEmpty {
                 JerreaderLabel(title: "来源：《\(sourceBookTitle)》", icon: "book.closed", size: 16)
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
             }
 
             hairline
@@ -407,7 +407,7 @@ struct WordRecordCard: View {
             VStack(spacing: 6) {
                 Image(uiImage: JerreaderIconImage.image(systemImage))
                     .resizable().scaledToFit().frame(width: 18, height: 18)
-                    .foregroundStyle(isActive ? JerreaderTheme.accent : Color.primary)
+                    .foregroundStyle(isActive ? JerreaderTheme.accent : JerreaderTheme.text)
                     .jerreaderBounce(trigger: isActive)
                     .frame(width: 44, height: 44)
                     .background(
@@ -417,7 +417,7 @@ struct WordRecordCard: View {
 
                 Text(title)
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(isActive ? JerreaderTheme.accent : Color.primary)
+                    .foregroundStyle(isActive ? JerreaderTheme.accent : JerreaderTheme.text)
             }
             .frame(maxWidth: .infinity)
         }
@@ -490,7 +490,7 @@ struct WordRecordDetailView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(JerreaderTheme.secondaryText)
             Text(date.formatted(date: .abbreviated, time: .shortened))
                 .font(.subheadline.weight(.semibold))
                 .monospacedDigit()
@@ -638,7 +638,7 @@ struct WordSourcesSection: View {
             ) {
                 Text(line)
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
                     .accessibilityIdentifier("word-sources-summary")
             }
             ForEach(shown) { source in
@@ -687,7 +687,7 @@ struct WordSourcesSection: View {
     private func sourceCaption(_ source: WordEncounterRecord) -> some View {
         Text(caption(source))
             .font(.caption)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(JerreaderTheme.secondaryText)
             .lineLimit(2)
     }
 

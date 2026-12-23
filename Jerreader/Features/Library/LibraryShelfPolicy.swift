@@ -1,6 +1,6 @@
 import Foundation
 
-/// The shelf's two sections (2.5.0): 书籍 and 漫画. A book's section follows
+/// The shelf's two sections (2.5.0): 小说 and 漫画. A book's section follows
 /// its `sourceFormat` alone, so nothing in SwiftData or on disk moves when a
 /// PDF switches 按漫画阅读. Android `LibraryShelfKind`; both sides run the
 /// cases in shared/parity/library_shelf.json.
@@ -24,23 +24,23 @@ enum LibraryShelfKind: String, CaseIterable, Identifiable, Hashable, Sendable {
 
     var other: LibraryShelfKind { self == .books ? .comics : .books }
 
-    /// The shelf switch: 书籍 / 漫画.
-    var title: String { self == .books ? "书籍" : "漫画" }
+    /// The shelf switch: 小说 / 漫画.
+    var title: String { self == .books ? "小说" : "漫画" }
 
     /// The grid's section title.
-    var allItemsTitle: String { self == .books ? "所有书籍" : "所有漫画" }
+    var allItemsTitle: String { self == .books ? "全部小说" : "全部漫画" }
 
     /// The first folder chip and the menu's "no folder" entry.
-    var allFolderTitle: String { self == .books ? "全部书籍" : "全部漫画" }
+    var allFolderTitle: String { self == .books ? "全部小说" : "全部漫画" }
 
-    var noMatchTitle: String { self == .books ? "没有匹配的书籍" : "没有匹配的漫画" }
+    var noMatchTitle: String { self == .books ? "没有匹配的小说" : "没有匹配的漫画" }
 
     /// The empty shelf's button and the import sheet's title.
-    var importTitle: String { self == .books ? "导入书籍" : "导入漫画" }
+    var importTitle: String { self == .books ? "导入小说" : "导入漫画" }
 
-    var batchTitle: String { self == .books ? "批量整理书籍" : "批量整理漫画" }
+    var batchTitle: String { self == .books ? "批量整理小说" : "批量整理漫画" }
 
-    var batchSelectionTitle: String { self == .books ? "选择书籍" : "选择漫画" }
+    var batchSelectionTitle: String { self == .books ? "选择小说" : "选择漫画" }
 
     var emptyTitle: String { self == .books ? "把下一本书放进来" : "把下一本漫画放进来" }
 
@@ -198,7 +198,7 @@ enum LibraryShelfPolicy {
         return "\(shelf.other.title)里有 \(otherCount) 个结果"
     }
 
-    /// 这本是图片版，已放进漫画: an EPUB imported on 书籍, not chosen as a
+    /// 这本是图片版，已放进漫画: an EPUB imported on 小说, not chosen as a
     /// comic, that the importer found to be one page per picture.
     static func importNotice(
         shelfAtImport: LibraryShelfKind,
@@ -214,7 +214,7 @@ enum LibraryShelfPolicy {
         return "这本是图片版，已放进漫画"
     }
 
-    /// 已移到漫画 / 已移到书籍, once 按漫画阅读 moved a PDF to the other section.
+    /// 已移到漫画 / 已移到小说, once 按漫画阅读 moved a PDF to the other section.
     static func moveNotice(from oldSourceFormat: String, to newSourceFormat: String) -> String? {
         let destination = LibraryShelfKind(sourceFormat: newSourceFormat)
         guard LibraryShelfKind(sourceFormat: oldSourceFormat) != destination else { return nil }

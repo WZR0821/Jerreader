@@ -1616,6 +1616,9 @@ class Supervisor:
         # 2.10.0 (R3 batch 2): the bundled dictionary now carries ECDICT's exam tags (ExamTags.swift).
         suites = [(name, sources + ["Jerreader/Core/Services/ExamTags.swift"] if name == "bundled-dictionary" else sources, harness)
                   for name, sources, harness in suites]
+        suites.append(("storefront", ["Jerreader/App/StoreTokens.swift", "Jerreader/App/StoreLayout.swift",
+                                      "Jerreader/App/StoreTitlePaths.swift"],
+                       "test_storefront"))
         suites.append(("model-catalog", ["Jerreader/Data/Services/AIModelCatalogService.swift"], "test_model_catalog"))
         suites.append(("ai-providers", ["Jerreader/Core/Models/LanguageCode.swift",
                                         "Jerreader/Core/Models/TranslationPreferences.swift",

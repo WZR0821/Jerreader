@@ -19,7 +19,7 @@ struct LibraryView: View {
     @Binding private var openBookRequest: UUID?
     @ObservedObject private var translationSettings: TranslationSettingsStore
 
-    /// 书籍 or 漫画 (2.5.0), remembered between launches.
+    /// 小说 or 漫画 (2.5.0), remembered between launches.
     @AppStorage(LibraryShelfKind.storageKey)
     private var shelfKindRawValue = LibraryShelfKind.books.rawValue
 
@@ -271,7 +271,7 @@ struct LibraryView: View {
                     bookGrid
                 }
             }
-            .background(JerreaderCanvasBackground())
+            .storePage(.shelf, home: trimmedSearchText.isEmpty)
             // Its own view, apart from the shelf's other alert below.
             .alert(
                 Text(libraryPrompt?.title ?? ""),
@@ -285,7 +285,6 @@ struct LibraryView: View {
             } message: { prompt in
                 Text(prompt.message)
             }
-            .navigationTitle("书架")
             .searchable(text: $searchText, prompt: "搜索书名、作者、系列、文件夹或标签")
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
@@ -647,8 +646,8 @@ struct LibraryView: View {
         }
     }
 
-    /// One section under the switch: its 继续阅读 and 阅读统计, then 所有书籍
-    /// or 所有漫画 with its folders and grid; or its empty-section block.
+    /// One section under the switch: its 继续阅读 and 阅读统计, then 全部小说
+    /// or 全部漫画 with its folders and grid; or its empty-section block.
     private func shelfSection(
         kind: LibraryShelfKind,
         sectionBooks: [BookRecord],
@@ -785,7 +784,7 @@ struct LibraryView: View {
         }
     }
 
-    /// The sort order as a capsule beside 所有书籍; the same binding as the
+    /// The sort order as a capsule beside 全部小说; the same binding as the
     /// 排序方式 picker in the toolbar menu.
     private var sortMenu: some View {
         Menu {
@@ -932,7 +931,7 @@ struct LibraryView: View {
                     .font(.headline)
                 Text("正在校验格式，并把阅读副本与封面保存到本机")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
                     .multilineTextAlignment(.center)
             }
             .frame(maxWidth: 280)
@@ -1705,7 +1704,7 @@ private struct BookManagementView: View {
 
     let book: BookRecord
     let existingFolders: [String]
-    /// 已移到漫画 / 已移到书籍 (2.5.0), once 按漫画阅读 moved the book to the
+    /// 已移到漫画 / 已移到小说 (2.5.0), once 按漫画阅读 moved the book to the
     /// other section of the shelf.
     let onMoved: (String) -> Void
 
@@ -1805,7 +1804,7 @@ private struct BookManagementView: View {
                         .lineLimit(2 ... 4)
                     Text("文件夹会显示在书架顶部；系列与标签都参与搜索。")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(JerreaderTheme.secondaryText)
                 }
             }
             .scrollContentBackground(.hidden)
@@ -2006,20 +2005,20 @@ private struct BatchBookManagementView: View {
                                 .foregroundStyle(
                                     selectedBookIDs.contains(book.id)
                                         ? JerreaderTheme.accent
-                                        : Color.secondary
+                                        : JerreaderTheme.secondaryText
                                 )
                                 VStack(alignment: .leading) {
                                     Text(book.title)
-                                        .foregroundStyle(.primary)
+                                        .foregroundStyle(JerreaderTheme.text)
                                     Text(book.author)
                                         .font(.caption)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(JerreaderTheme.secondaryText)
                                 }
                                 Spacer()
                                 if !book.category.isEmpty {
                                     Text(book.category)
                                         .font(.caption)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(JerreaderTheme.secondaryText)
                                 }
                             }
                             // A plain button only answers taps on what it
@@ -2366,7 +2365,7 @@ private struct BookImportOptionsView: View {
                                 : "所有方式都只会将漫画复制或转换到Jerreader的本地空间，不会自动上传。"
                         )
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(JerreaderTheme.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                     }
 
@@ -2379,11 +2378,11 @@ private struct BookImportOptionsView: View {
                             .font(.headline)
                         Text("选到不支持的文件时会提示，不会导入。")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(JerreaderTheme.secondaryText)
                         if !directoryMode && !photoScanSelected && selectedFormat != .screenshots {
                             Text("可多选文件。多选时逐本导入，完成后显示结果，不自动打开。")
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(JerreaderTheme.secondaryText)
                         }
                         if let pickProblem {
                             Text(pickProblem)
@@ -2452,7 +2451,7 @@ private struct BookImportOptionsView: View {
                         size: 13
                     )
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(JerreaderTheme.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.horizontal, JerreaderTheme.pagePadding)
@@ -2772,10 +2771,10 @@ private struct TransferMethodCard: View {
             VStack(alignment: .leading, spacing: 5) {
                 Text(title)
                     .font(.headline)
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(JerreaderTheme.text)
                 Text(description)
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)

@@ -75,8 +75,8 @@ class SystemPublicationPickerTest {
                         delay(450)
                     }
                     // The last selected shelf survives a previous test removing its fixtures.
-                    val tab = waitForNode("books tab") { it.says("书籍") }
-                    if (generateSequence(tab) { it.parent }.take(3).none { it.isSelected }) click("书籍")
+                    val tab = waitForNode("books tab") { it.says("小说") }
+                    if (generateSequence(tab) { it.parent }.take(3).none { it.isSelected }) click("小说")
                     for (round in 1..2) {
                         click("导入电子书")
                         waitForNode("book import") { it.says("选择文档的传输方式") }
@@ -104,7 +104,7 @@ class SystemPublicationPickerTest {
                         waitForNode(counts) { it.mentions(counts) }
                         capture("batch-summary-$round")
                         click("好")
-                        waitForNode("shelf visible") { it.says("所有书籍") }
+                        waitForNode("shelf visible") { it.says("全部小说") }
                         val books = graph.repository.observeBooks().first()
                         check(books.map { it.sourceFormat }.sorted() == listOf("pdf", "txt"))
                         check(books.all { it.sourceFingerprint in digests })

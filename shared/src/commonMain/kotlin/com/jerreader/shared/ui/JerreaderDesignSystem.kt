@@ -16,6 +16,10 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -71,6 +75,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -233,18 +238,11 @@ fun Modifier.jerreaderOutsideShadow(
     )
 )
 
-/** Paper with a hairline and an e1 shadow: the 2.0 card. */
+/** Default callers take the board silhouette from the current storefront. */
 fun Modifier.jerreaderPaperCard(
-    shape: Shape = RoundedCornerShape(JerreaderRadius.card),
+    shape: Shape? = null,
     raised: Boolean = false
-): Modifier = this.composed {
-    val colors = LocalJerreaderColors.current
-    val shadow = if (colors.isDark) Modifier
-    else Modifier.jerreaderElevation(if (raised) JerreaderElevation.RAISED else JerreaderElevation.CARD, shape)
-    shadow
-        .background(colors.paper, shape)
-        .border(0.75.dp, colors.line, shape)
-}
+): Modifier = storePanel(raised = raised, customShape = shape?.takeUnless { it == RoundedCornerShape(JerreaderRadius.card) })
 
 /**
  * Shrinks the view while [interactionSource] is pressed: down quickly and
@@ -318,52 +316,11 @@ fun Modifier.jerreaderReveal(order: Int = 0, rise: Dp = 12.dp): Modifier = this.
 }
 
 /** The app canvas: paper (dark: ink) with a faint static accent wash at the top left. */
-fun Modifier.jerreaderCanvasBackground(): Modifier = this.composed {
-    val colors = LocalJerreaderColors.current
-    val glow = LocalJerreaderBackdropGlow.current
-    Modifier.drawWithContent {
-        drawRect(colors.canvas)
-        val radius = max(size.width * 1.1f, 1f)
-        if (glow) drawRect(
-            Brush.radialGradient(
-                colors = listOf(
-                    colors.accent.copy(alpha = if (colors.isDark) 0.10f else 0.06f),
-                    colors.accent.copy(alpha = 0f)
-                ),
-                center = Offset(size.width * 0.2f, 0f),
-                radius = radius
-            )
-        )
-        drawContent()
-    }
-}
+fun Modifier.jerreaderCanvasBackground(home: Boolean = false): Modifier =
+    this.clip(androidx.compose.ui.graphics.RectangleShape).storeScene(home)
 
-/** The ink-and-accent ground of a hero card: 继续阅读, 今日练习. */
-fun Modifier.jerreaderHeroBackground(
-    shape: Shape = RoundedCornerShape(JerreaderRadius.hero)
-): Modifier = this.composed {
-    val colors = LocalJerreaderColors.current
-    Modifier
-        .jerreaderElevation(JerreaderElevation.RAISED, shape)
-        .background(
-            Brush.linearGradient(
-                colors = listOf(colors.accentDeep, colors.ink),
-                start = Offset.Zero,
-                end = Offset.Infinite
-            ),
-            shape
-        )
-        .drawWithContent {
-            drawRect(
-                Brush.radialGradient(
-                    colors = listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0f)),
-                    center = Offset.Zero,
-                    radius = max(size.width * 0.9f, 1f)
-                )
-            )
-            drawContent()
-        }
-}
+fun Modifier.jerreaderHeroBackground(shape: Shape? = null): Modifier =
+    storePanel(StorePanelKind.HERO, raised = true, customShape = shape?.takeUnless { it == RoundedCornerShape(JerreaderRadius.hero) })
 
 /** Spine shade, gloss, a rounded edge and a two-layer shadow on a book cover. */
 fun Modifier.jerreaderBookCover(
@@ -443,7 +400,7 @@ fun JerreaderIconTile(
     Box(
         modifier = modifier
             .size(size)
-            .background(tint.copy(alpha = 0.14f), RoundedCornerShape(size * 0.28f)),
+            .storePanel(StorePanelKind.TILE),
         contentAlignment = Alignment.Center
     ) {
         JerreaderGlyph(icon, tint, Modifier.size(size * 0.5f))
@@ -581,8 +538,7 @@ data class JerreaderPillOption<T>(
 )
 
 /**
- * The 2.0 segmented control: the selected option sits on an accent capsule
- * that slides between options, with a segment tick.
+ * The lens previews the drag. Only releasing it changes the page and ticks.
  */
 @Composable
 fun <T> JerreaderPillPicker(
@@ -592,44 +548,69 @@ fun <T> JerreaderPillPicker(
     modifier: Modifier = Modifier,
     stacked: Boolean = false,
     minHeight: Dp = 36.dp,
-    /** 2.9.0: the track is glass ([GlassRole.Track]); the selected capsule stays a solid accent. */
     glass: Boolean = false
 ) {
     val colors = jerreaderPalette
     val haptics = LocalHapticFeedback.current
     val index = options.indexOfFirst { it.value == selected }.coerceAtLeast(0)
+    val p = colors.store
+    val reduce = LocalJerreaderReduceMotion.current
+    val track = RoundedCornerShape(p.radii.segmentBar.dp)
+    var drag by remember(options.size) { mutableStateOf<Float?>(null) }
+    val select = { i: Int ->
+        val option = options.getOrNull(i)
+        if (option != null && selected != option.value) {
+            haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+            onSelect(option.value)
+        }
+    }
+    val latestSelect by androidx.compose.runtime.rememberUpdatedState(select)
     BoxWithConstraints(
-        modifier = modifier
-            .fillMaxWidth()
-            .then(
-                if (glass) Modifier.glassSurface(CircleShape, GlassRole.Track, colors.mutedSurface)
-                else Modifier.background(colors.mutedSurface, CircleShape)
-            )
+        modifier = modifier.fillMaxWidth()
+            .glassSurface(track, GlassRole.Track, colors.mutedSurface)
             .padding(4.dp)
+            .pointerInput(options.size) {
+                detectHorizontalDragGestures(
+                    onDragStart = { drag = it.x },
+                    onDragCancel = { drag = null },
+                    onDragEnd = {
+                        drag?.let { x ->
+                            if (options.isNotEmpty() && size.width > 0)
+                                latestSelect((x * options.size / size.width).toInt().coerceIn(0, options.lastIndex))
+                        }
+                        drag = null
+                    }
+                ) { change, _ -> drag = change.position.x }
+            }
     ) {
-        val gap = 4.dp
+        val gap = 0.dp
         val count = max(options.size, 1)
-        val itemWidth = (maxWidth - gap * (count - 1)) / count
+        val itemWidth = maxWidth / count
         val offset by animateDpAsState(
-            targetValue = (itemWidth + gap) * index,
-            animationSpec = JerreaderMotion.selection(),
+            targetValue = itemWidth * index,
+            animationSpec = spring(StoreMotion.lensDampingRatio, StoreMotion.lensStiffness),
             label = "pill"
         )
         Box(Modifier.matchParentSize()) {
             Box(
-                Modifier
-                    .offset { IntOffset(offset.roundToPx(), 0) }
-                    .width(itemWidth)
-                    .fillMaxHeight()
-                    .jerreaderElevation(JerreaderElevation.CARD, CircleShape, colors.accent)
-                    .background(colors.accent, CircleShape)
+                Modifier.offset {
+                    val x = drag?.let { (it - itemWidth.toPx() / 2).coerceIn(0f, itemWidth.toPx() * (count - 1)) }
+                    IntOffset(x?.toInt() ?: (if (reduce) itemWidth * index else offset).roundToPx(), 0)
+                }.width(itemWidth).fillMaxHeight()
+                    .graphicsLayer {
+                        scaleX = if (drag != null && !reduce) 1.04f else 1f
+                        scaleY = if (drag != null && !reduce) 0.98f else 1f
+                    }.storeLens()
             )
         }
+        val width = with(LocalDensity.current) { maxWidth.toPx() }
         Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-            options.forEach { option ->
+            val preview = drag?.takeIf { width > 0 }?.let { (it * count / width).toInt().coerceIn(0, count - 1) } ?: index
+            options.forEachIndexed { i, option ->
                 val isSelected = option.value == selected
                 val source = remember { MutableInteractionSource() }
-                val textColor = if (isSelected) colors.onAccent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f)
+                val textColor = p.text
+                val iconColor = if (preview == i) p.accent else p.text
                 Box(
                     modifier = Modifier
                         .width(itemWidth)
@@ -648,14 +629,14 @@ fun <T> JerreaderPillPicker(
                     if (stacked) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp),
                             modifier = Modifier.padding(vertical = 4.dp)) {
-                            option.icon?.let { JerreaderGlyph(it, textColor, Modifier.size(17.dp).jerreaderBounce(isSelected)) }
+                            option.icon?.let { JerreaderGlyph(it, iconColor, Modifier.size(17.dp).jerreaderBounce(isSelected)) }
                             Text(option.title, color = textColor, fontSize = 12.sp, lineHeight = 14.5.sp,
                                 fontWeight = FontWeight.SemiBold, maxLines = 1, textAlign = TextAlign.Center)
                         }
                     } else {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier.padding(horizontal = 6.dp)) {
-                            option.icon?.let { JerreaderGlyph(it, textColor, Modifier.size(15.dp).jerreaderBounce(isSelected)) }
+                            option.icon?.let { JerreaderGlyph(it, iconColor, Modifier.size(15.dp).jerreaderBounce(isSelected)) }
                             Text(option.title, color = textColor, fontSize = 15.sp, lineHeight = 18.sp,
                                 fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
@@ -685,23 +666,20 @@ fun JerreaderPrimaryButton(
 ) {
     val colors = jerreaderPalette
     val source = remember { MutableInteractionSource() }
-    val shape = CircleShape
     val base = if (fullWidth) modifier.fillMaxWidth() else modifier
     Box(
         modifier = base
             .heightIn(min = height)
             .jerreaderPressScale(source)
-            .let { if (glow && enabled && !colors.isDark) it.shadow(6.dp, shape, clip = false,
-                ambientColor = colors.accent, spotColor = colors.accent) else it }
-            .background(colors.accent.copy(alpha = if (enabled) 1f else 0.45f), shape)
-            .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.10f), Color.White.copy(alpha = 0f))), shape)
+            .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
+            .storeButtonFill()
             .clickable(interactionSource = source, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 20.dp),
         contentAlignment = Alignment.Center
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            icon?.let { JerreaderGlyph(it, colors.onAccent, Modifier.size(18.dp)) }
-            Text(text, color = colors.onAccent, fontSize = 17.sp, lineHeight = 20.5.sp,
+            icon?.let { JerreaderGlyph(it, colors.store.buttonText, Modifier.size(18.dp)) }
+            Text(text, color = colors.store.buttonText, fontSize = 17.sp, lineHeight = 20.5.sp,
                 fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
@@ -715,7 +693,7 @@ fun JerreaderTintedButton(
     modifier: Modifier = Modifier,
     icon: JerreaderIcon? = null,
     enabled: Boolean = true,
-    tint: Color = jerreaderPalette.accent,
+    tint: Color = jerreaderPalette.store.text,
     height: Dp = 44.dp,
     fullWidth: Boolean = false
 ) {
@@ -725,7 +703,7 @@ fun JerreaderTintedButton(
         modifier = base
             .heightIn(min = height)
             .jerreaderPressScale(source)
-            .background(tint.copy(alpha = if (enabled) 0.12f else 0.06f), CircleShape)
+            .storePanel(StorePanelKind.SECONDARY)
             .clickable(interactionSource = source, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 18.dp),
         contentAlignment = Alignment.Center

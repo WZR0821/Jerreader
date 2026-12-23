@@ -142,6 +142,8 @@ import com.jerreader.shared.ui.JerreaderTranslationFavoriteRow
 import com.jerreader.shared.ui.JerreaderTranslationResultHeader
 import com.jerreader.shared.ui.JerreaderTranslatorCard
 import com.jerreader.shared.ui.JerreaderWordRecordRow
+import com.jerreader.shared.ui.StoreLintel
+import com.jerreader.shared.ui.StoreTitle
 import com.jerreader.shared.ui.jerreaderCanvasBackground
 import com.jerreader.shared.ui.jerreaderPalette
 import com.jerreader.shared.ui.jerreaderTabularDigits
@@ -291,11 +293,7 @@ fun LearningScreen(
                         else toolTitles[studyTool].orEmpty(),
                     backTitle = if (studyTool == "cloze" && selectedSentence != null) "原句挖空" else "学习",
                     onBack = { if (studyTool == "cloze" && selectedSentence != null) selectedSentence = null else studyTool = null })
-            } else Box(Modifier.fillMaxWidth().statusBarsPadding().height(44.dp).padding(horizontal = 20.dp)) {
-                val barSize = with(LocalDensity.current) { 17.dp.toSp() }
-                Text("学习", fontSize = barSize, fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.align(Alignment.Center))
-            }
+            } else StoreLintel(StoreTitle.LEARNING)
         },
         bottomBar = bottomBar
     ) { padding ->
@@ -476,8 +474,8 @@ private fun LearningSectionBar(
                     .widthIn(max = 680.dp)
                     .fillMaxWidth()
                     .padding(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 12.dp),
-                stacked = true,
-                minHeight = 44.dp,
+                stacked = false,
+                minHeight = 36.dp,
                 glass = true
             )
             Box(
@@ -1177,7 +1175,7 @@ private fun TranslationTool(graph: AppGraph, showsChatGPTPlanIndicator: Boolean 
             Text(
                 providerNote(providerMode, providers),
                 style = noteStyle,
-                color = secondary,
+                color = palette.store.text,
                 overflow = TextOverflow.Ellipsis
             )
         }

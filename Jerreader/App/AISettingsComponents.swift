@@ -133,7 +133,7 @@ enum SettingsTint {
 private struct ModelTitle: View {
     let title: String
     let tag: String?
-    var color: Color = .primary
+    var color: Color = JerreaderTheme.text
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -153,7 +153,7 @@ struct ProviderRowLabel: View {
     var name: String?
     var title: String
     var detail: String
-    var detailColor: Color = .secondary
+    var detailColor: Color = JerreaderTheme.secondaryText
     var tag: String? = nil
     var iconSize: CGFloat = 34
 
@@ -179,8 +179,8 @@ struct ModelLabel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            ModelTitle(title: id, tag: tag, color: dimmed ? .secondary : .primary)
-            if let detail { Text(detail).font(.footnote).foregroundStyle(Color.secondary).fixedSize(horizontal: false, vertical: true) }
+            ModelTitle(title: id, tag: tag, color: dimmed ? JerreaderTheme.secondaryText : JerreaderTheme.text)
+            if let detail { Text(detail).font(.footnote).foregroundStyle(JerreaderTheme.secondaryText).fixedSize(horizontal: false, vertical: true) }
         }
         .padding(.vertical, ListMetrics.twoLinePadding)
     }
@@ -195,9 +195,9 @@ struct ValueRow: View {
     var body: some View {
         HStack {
             LabeledContent {
-                Text(value).foregroundStyle(warn ? Color.orange : Color.secondary)
+                Text(value).foregroundStyle(warn ? Color.orange : JerreaderTheme.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
-            } label: { Text(title).foregroundStyle(Color.primary) }
+            } label: { Text(title).foregroundStyle(JerreaderTheme.text) }
             JerreaderSymbol(name: "chevron.right", size: 16)
                 .foregroundStyle(Color(uiColor: .tertiaryLabel))
         }
@@ -214,7 +214,7 @@ struct DisclosureRow: View {
     var body: some View {
         Button { withAnimation(JerreaderMotion.stateChange) { isExpanded.toggle() } } label: {
             HStack {
-                Text(title).foregroundStyle(Color.primary)
+                Text(title).foregroundStyle(JerreaderTheme.text)
                 Spacer()
                 JerreaderSymbol(name: "chevron.down", size: 16)
                     .foregroundStyle(Color(uiColor: .tertiaryLabel))
@@ -281,7 +281,7 @@ struct ProviderHeader: View {
             VStack(alignment: .leading, spacing: 3) {
                 if let caption { JerreaderEyebrow(text: caption) }
                 Text(title).font(.title3.weight(.bold)).fixedSize(horizontal: false, vertical: true)
-                Text(detail).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(detail).font(.subheadline).foregroundStyle(JerreaderTheme.secondaryText).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
         }
@@ -297,7 +297,7 @@ struct ErrorBanner: View {
         // Red marks the state; the message itself stays in the primary colour so
         // a long provider message remains easy to read.
         Label {
-            Text(message).font(.subheadline).foregroundStyle(.primary)
+            Text(message).font(.subheadline).foregroundStyle(JerreaderTheme.text)
                 .fixedSize(horizontal: false, vertical: true)
         } icon: {
             JerreaderSymbol(name: "exclamationmark.triangle", size: 18).foregroundStyle(JerreaderTheme.vermilion)
@@ -433,10 +433,10 @@ struct FetchedModelPicker: View {
                     ForEach(shown, id: \.self) { model in
                         Button { choose(model); dismiss() } label: {
                             HStack {
-                                Text(model).foregroundStyle(kept.contains(model) ? Color.secondary : Color.primary)
+                                Text(model).foregroundStyle(kept.contains(model) ? JerreaderTheme.secondaryText : JerreaderTheme.text)
                                 Spacer()
                                 if kept.contains(model) {
-                                    Text("已添加").font(.subheadline).foregroundStyle(Color.secondary)
+                                    Text("已添加").font(.subheadline).foregroundStyle(JerreaderTheme.secondaryText)
                                 }
                             }
                         }
@@ -445,7 +445,7 @@ struct FetchedModelPicker: View {
                     }
                     if shown.isEmpty {
                         Text(models.isEmpty ? "服务没有返回可用模型，可以手动填写模型 ID。" : "没有匹配的模型。")
-                            .font(.subheadline).foregroundStyle(.secondary)
+                            .font(.subheadline).foregroundStyle(JerreaderTheme.secondaryText)
                     }
                 } header: { Text("账户返回的模型").sectionTitle() }
             }
@@ -473,9 +473,9 @@ extension View {
     }
 
     /// The 2.0 group title of every settings page: footnote semibold with a
-    /// little tracking, in the secondary colour, without forced capitals.
+    /// little tracking, in the scene-safe text colour, without forced capitals.
     func settingsHeader() -> some View {
-        font(.footnote.weight(.semibold)).tracking(0.6).foregroundStyle(.secondary).textCase(nil)
+        font(.footnote.weight(.semibold)).tracking(0.6).foregroundStyle(JerreaderTheme.text).textCase(nil)
     }
 }
 

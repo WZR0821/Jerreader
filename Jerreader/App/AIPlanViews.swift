@@ -65,7 +65,7 @@ struct PlanOptionsList: View {
                 ExternalLinkRow(title: "去 Claude 控制台创建 API Key", url: PlanLinks.claudeKeys)
                 if claudeAdded {
                     HStack {
-                        Text("Claude 已添加").foregroundStyle(.secondary)
+                        Text("Claude 已添加").foregroundStyle(JerreaderTheme.secondaryText)
                         Spacer()
                         JerreaderSymbol(name: "checkmark", size: 18).foregroundStyle(JerreaderTheme.jade)
                     }
@@ -105,7 +105,7 @@ struct PlanOptionsList: View {
         Text("走 OpenAI 为开源应用提供的“Sign in with ChatGPT”。手机上的登录方式 OpenAI 还没有写进文档，所以标为实验；登录不上时请改用 API Key。")
     }
 
-    /// The hero card: the theme colour running into ink, white text, and the
+    /// The hero card: storefront material, themed text, and the
     /// sign-in button in white.
     private var chatGPTCard: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -192,7 +192,7 @@ struct PlanCardHeader: View {
     var title: String
     var tag: String?
     var detail: String
-    /// White type, a larger title and a white-edged mark, for the hero card.
+    /// Themed type, a larger title and a white-edged mark, for the hero card.
     var onHero = false
 
     var body: some View {
@@ -201,11 +201,11 @@ struct PlanCardHeader: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 7) {
                     Text(title).font(onHero ? Font.title2.weight(.bold) : Font.headline)
-                        .foregroundStyle(onHero ? Color.white : Color.primary).lineLimit(2)
-                    if let tag { TagLabel(text: tag, tint: onHero ? Color.white : nil) }
+                        .foregroundStyle(JerreaderTheme.text).lineLimit(2)
+                    if let tag { TagLabel(text: tag, tint: onHero ? JerreaderTheme.accent : nil) }
                 }
                 Text(detail).font(.footnote)
-                    .foregroundStyle(onHero ? Color.white.opacity(0.78) : Color.secondary).lineLimit(2)
+                    .foregroundStyle(JerreaderTheme.secondaryText).lineLimit(2)
             }
             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
         }
@@ -224,12 +224,12 @@ struct PlanFacts: View {
             ForEach(items, id: \.self) { item in
                 Label {
                     Text(item).font(.subheadline)
-                        .foregroundStyle(onHero ? Color.white.opacity(0.92) : Color.primary)
+                        .foregroundStyle(JerreaderTheme.text)
                         .fixedSize(horizontal: false, vertical: true)
                 } icon: {
                     // An SF Symbol, not a drawn one: it sits on the text's baseline.
                     Image(systemName: "checkmark.circle.fill").font(.footnote)
-                        .foregroundStyle(onHero ? Color.white : JerreaderTheme.accent)
+                        .foregroundStyle(JerreaderTheme.accent)
                 }
                 .labelStyle(PlanFactLabelStyle())
             }
@@ -253,7 +253,7 @@ struct PlanSteps: View {
                         .frame(width: 22, height: 22)
                         .background(JerreaderTheme.accent, in: Circle())
                         .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
-                    Text(item).font(.subheadline).foregroundStyle(Color.primary)
+                    Text(item).font(.subheadline).foregroundStyle(JerreaderTheme.text)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .accessibilityElement(children: .combine)
@@ -362,11 +362,11 @@ struct ChatGPTPlanWelcomeView: View {
             ProviderIcon(provider: .chatGPTPlan, size: 64, edge: Color.white.opacity(0.35))
                 .scaleEffect(appeared || reduceMotion ? 1 : 0.6).opacity(appeared ? 1 : 0)
             VStack(alignment: .leading, spacing: 8) {
-                Text("已连接 ChatGPT 套餐").font(.title2.weight(.bold)).foregroundStyle(.white)
+                Text("已连接 ChatGPT 套餐").font(.title2.weight(.bold)).foregroundStyle(JerreaderTheme.text)
                 Text(translatesWithPlan
                      ? "Jerreader 现在用你的 ChatGPT 套餐翻译和讲解语法。"
                      : "套餐已经是 Jerreader 的 AI 模型。到“AI 大模型”页点“用它翻译”，阅读时就用它翻译。")
-                    .font(.body).foregroundStyle(Color.white.opacity(0.82))
+                    .font(.body).foregroundStyle(JerreaderTheme.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -381,7 +381,7 @@ struct ChatGPTPlanWelcomeView: View {
             JerreaderIconTile(systemImage: symbol, tint: tint, size: 36)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(.headline)
-                Text(text).font(.subheadline).foregroundStyle(.secondary)
+                Text(text).font(.subheadline).foregroundStyle(JerreaderTheme.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
@@ -451,7 +451,7 @@ struct ChatGPTPlanDetailView: View {
                 }
                 if (entry?.models ?? []).isEmpty {
                     Text(account == nil ? "登录后显示这个账号能用的模型。" : "还没有模型，点“刷新模型”。")
-                        .font(.subheadline).foregroundStyle(.secondary)
+                        .font(.subheadline).foregroundStyle(JerreaderTheme.secondaryText)
                 }
                 Button("刷新模型") { refresh() }
                     .disabled(busy || account == nil).accessibilityIdentifier("planRefreshModels")
@@ -567,7 +567,7 @@ struct ChatGPTPlanIndicator: View {
             Text("·").font(.caption).accessibilityHidden(true)
             Link("管理用量", destination: ChatGPTPlan.manageUsageURL).font(.caption.weight(.semibold))
         }
-        .foregroundStyle(.secondary)
+        .foregroundStyle(JerreaderTheme.secondaryText)
         .padding(.horizontal, 10).padding(.vertical, 5)
         // 2.9.0: a glass capsule from iOS 26, the thin material before.
         .jerreaderGlass(in: Capsule()) { $0.background(.thinMaterial, in: Capsule()) }

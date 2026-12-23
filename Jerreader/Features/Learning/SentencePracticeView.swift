@@ -11,14 +11,14 @@ struct SentencePracticeView: View {
         LearningPage {
                 Text("用收藏的句子制作练习。指定要挖空的词或短语，可自行修改题面；制作和答题都在本机完成。")
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             if sentences.isEmpty {
                 VStack(spacing: JerreaderSpacing.sm) {
                     JerreaderIconTile(systemImage: "text.quote", size: 52)
                     Text("先在阅读器或翻译页收藏一句译文。")
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(JerreaderTheme.secondaryText)
                         .multilineTextAlignment(.center)
                 }
                 .frame(maxWidth: .infinity)
@@ -35,7 +35,7 @@ struct SentencePracticeView: View {
                                 .padding(.top, 3)
                             VStack(alignment: .leading, spacing: JerreaderSpacing.xs) {
                                 Text(sentence.sourceText).lineLimit(3)
-                                    .foregroundStyle(.primary)
+                                    .foregroundStyle(JerreaderTheme.text)
                                     .multilineTextAlignment(.leading)
                                 LearningChip(
                                     text: sentence.practiceData == nil ? "制作练习卡" : "开始练习 · 可编辑",
@@ -141,7 +141,7 @@ private struct SentencePracticeEditor: View {
                             .foregroundStyle(JerreaderTheme.jade)
                         Text(record.sourceText)
                             .fixedSize(horizontal: false, vertical: true)
-                        Text(record.translatedText).foregroundStyle(.secondary)
+                        Text(record.translatedText).foregroundStyle(JerreaderTheme.secondaryText)
                             .fixedSize(horizontal: false, vertical: true)
                         ForEach(words.filter { $0.languageRawValue == record.sourceLanguageRawValue &&
                             ($0.surfaceForm.localizedCaseInsensitiveCompare(answer) == .orderedSame ||

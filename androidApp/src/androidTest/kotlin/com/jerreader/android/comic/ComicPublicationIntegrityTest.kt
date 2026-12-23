@@ -169,7 +169,7 @@ class ComicPublicationIntegrityTest {
             graph.repository.updateSourceFormat(book.id, "pdf")
             val asPdf = checkNotNull(graph.repository.book(book.id))
             assertEquals(LibraryShelfKind.BOOKS, LibraryShelfKind.of(asPdf.sourceFormat))
-            assertEquals("已移到书籍", LibraryShelfPolicy.moveNotice(asComic.sourceFormat, asPdf.sourceFormat))
+            assertEquals("已移到小说", LibraryShelfPolicy.moveNotice(asComic.sourceFormat, asPdf.sourceFormat))
             openAndCloseInReader(book.id)
 
             assertEquals("the picked file changed", sourceBefore, snapshot(source))

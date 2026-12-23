@@ -232,7 +232,7 @@ struct VocabularyView: View {
             }
             Text(title)
                 .font(.caption2)
-                .foregroundStyle(selected ? JerreaderTheme.accent : Color.secondary)
+                .foregroundStyle(selected ? JerreaderTheme.accent : JerreaderTheme.secondaryText)
                 .lineLimit(1)
                 .frame(width: 58)
         }
@@ -364,7 +364,7 @@ struct VocabularyView: View {
                             .foregroundStyle(item.tint)
                         Text(item.title)
                             .font(.caption)
-                            .foregroundStyle(selected ? Color.primary : Color.secondary)
+                            .foregroundStyle(selected ? JerreaderTheme.text : JerreaderTheme.secondaryText)
                     }
                     .frame(maxWidth: .infinity, minHeight: 52)
                     .background(
@@ -457,7 +457,7 @@ struct VocabularyView: View {
     }
 
     private func dotTint(_ item: NotebookWordItem) -> Color {
-        item.isFavorite ? JerreaderTheme.accent : Color.secondary.opacity(0.4)
+        item.isFavorite ? JerreaderTheme.accent : JerreaderTheme.secondaryText.opacity(0.4)
     }
 
     private struct HistoryDay: Identifiable {
@@ -679,25 +679,25 @@ struct NotebookWordRow: View {
                     }
                     Text(item.surface)
                         .font(.system(.title2, design: .serif, weight: .bold))
-                    if item.lookupKey.hasPrefix("demo|") { LearningChip(text: "演示", tint: .secondary) }
+                    if item.lookupKey.hasPrefix("demo|") { LearningChip(text: "演示", tint: JerreaderTheme.secondaryText) }
                     if showsStatus {
                         LearningChip(text: item.status.title, tint: item.status.tint)
                     }
                     if let level {
-                        LearningChip(text: level, tint: .secondary).accessibilityIdentifier("notebook-level-tag")
+                        LearningChip(text: level, tint: JerreaderTheme.secondaryText).accessibilityIdentifier("notebook-level-tag")
                     }
                     if homograph {
                         LearningChip(text: "中日同形异义", tint: JerreaderTheme.vermilion).accessibilityIdentifier("notebook-homograph-tag")
                     }
                 }
                 if let reading = item.reading, !reading.isEmpty {
-                    Text(reading).font(.subheadline).foregroundStyle(.secondary)
+                    Text(reading).font(.subheadline).foregroundStyle(JerreaderTheme.secondaryText)
                 }
                 Text(item.definition).font(.body).lineLimit(2)
                 if let seen = learningSeenLine(bookCount: item.bookCount, seenTotal: item.seenTotal) {
                     Text(seen)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(JerreaderTheme.secondaryText)
                         .accessibilityIdentifier("notebook-seen-line")
                 }
             }
@@ -739,7 +739,7 @@ private struct NotebookSentenceRow: View {
                 .lineLimit(limit)
             Text(item.translatedText)
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(JerreaderTheme.secondaryText)
                 .lineLimit(limit)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -867,14 +867,14 @@ struct QuizNotesView: View {
                 } label: {
                     LearningCard {
                         Text(card.title).font(.headline).lineLimit(2)
-                        if !card.book.isEmpty { Text(card.book).font(.caption).foregroundStyle(.secondary) }
+                        if !card.book.isEmpty { Text(card.book).font(.caption).foregroundStyle(JerreaderTheme.secondaryText) }
                         Text(card.text).lineLimit(3)
                     }
                 }.buttonStyle(.plain)
             }
             if rows.isEmpty && cards.isEmpty {
                 Text(search.isEmpty ? "在词条、收藏句或答题讲解中保存笔记后，可在这里查看。" : "没有匹配的笔记。")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
             }
             ForEach(rows) { answer in
                 NavigationLink {
@@ -885,10 +885,10 @@ struct QuizNotesView: View {
                             Text(payload.prompt).font(.headline).lineLimit(2)
                         }
                         if let key = byID[answer.questionId]?.sentenceKey, let title = names[key] {
-                            Text(title).font(.caption).foregroundStyle(.secondary)
+                            Text(title).font(.caption).foregroundStyle(JerreaderTheme.secondaryText)
                         }
                         Text(answer.explanationNote ?? "").lineLimit(3)
-                        Text(answer.answeredAt, style: .date).font(.caption).foregroundStyle(.secondary)
+                        Text(answer.answeredAt, style: .date).font(.caption).foregroundStyle(JerreaderTheme.secondaryText)
                     }
                 }
                 .buttonStyle(.plain)
@@ -929,7 +929,7 @@ struct QuizNoteDetail: View {
             if let text = answer.explanationText { Section("AI 讲解") { Text(text).textSelection(.enabled) } }
             Section("我的笔记") {
                 TextEditor(text: $draft).frame(minHeight: 120)
-                Text("可在正文中写 #标签，方便查找。").font(.caption).foregroundStyle(.secondary)
+                Text("可在正文中写 #标签，方便查找。").font(.caption).foregroundStyle(JerreaderTheme.secondaryText)
                 if let error { Text(error).foregroundStyle(.red) }
                 Button("保存") { save(draft) }.disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 if answer.explanationNote != nil { Button("删除笔记", role: .destructive) { deleting = true } }
@@ -989,11 +989,11 @@ struct CardNoteEditor: View {
         Form {
             Section(seed.word ? "词" : "句子与台词") {
                 Text(seed.title)
-                if !seed.book.isEmpty { Text(seed.book).foregroundStyle(.secondary) }
+                if !seed.book.isEmpty { Text(seed.book).foregroundStyle(JerreaderTheme.secondaryText) }
             }
             Section("个人笔记") {
                 TextEditor(text: $draft).frame(minHeight: 120)
-                Text("用 #标签 方便查找。笔记不会发给 AI。").font(.caption).foregroundStyle(.secondary)
+                Text("用 #标签 方便查找。笔记不会发给 AI。").font(.caption).foregroundStyle(JerreaderTheme.secondaryText)
                 if failed { Text("无法读写笔记，请返回后重试。").foregroundStyle(.red) }
                 Button("保存修改") { save(draft) }.disabled(!loaded || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 Button("取消") { dismiss() }

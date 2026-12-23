@@ -48,7 +48,6 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
@@ -63,14 +62,15 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jerreader.shared.ui.ExactSystemLineHeight
-import com.jerreader.shared.ui.JerreaderElevation
+import com.jerreader.shared.ui.StorePanelKind
 import com.jerreader.shared.ui.JerreaderGlyph
 import com.jerreader.shared.ui.JerreaderIcon
 import com.jerreader.shared.ui.JerreaderLearningType
 import com.jerreader.shared.ui.JerreaderMotion
 import com.jerreader.shared.ui.JerreaderProgressBar
 import com.jerreader.shared.ui.JerreaderRadius
-import com.jerreader.shared.ui.jerreaderElevation
+import com.jerreader.shared.ui.storeButtonFill
+import com.jerreader.shared.ui.storePanel
 import com.jerreader.shared.ui.jerreaderPalette
 import com.jerreader.shared.ui.jerreaderPaperCard
 import com.jerreader.shared.ui.jerreaderReveal
@@ -295,13 +295,8 @@ fun LearningTextEditor(
     )
 }
 
-/**
- * The buttons of the learning tools (iOS `LearningActionStyle`). FILLED is the
- * page's one accent capsule (a white 10% top gradient, an accent shadow in
- * light mode, headline text), TINTED an accent 12% capsule (subheadline
- * semibold), PLAIN accent body text. Destructive turns any kind vermilion.
- * Capsules press to 0.97, plain text to 60% opacity; disabled is 45%.
- */
+/** Filled and tinted actions share the storefront materials. Destructive
+ * and explicitly tinted controls preserve their semantic colours. */
 @Composable
 fun LearningButton(
     onClick: () -> Unit,
@@ -325,7 +320,12 @@ fun LearningButton(
         label = "learning-button-press"
     )
     val capsule = kind != LearningButtonKind.PLAIN
-    val foreground = if (kind == LearningButtonKind.FILLED) palette.onAccent else color
+    val themed = !destructive && tint == null
+    val foreground = when (kind) {
+        LearningButtonKind.FILLED -> if (themed) palette.store.buttonText else palette.onAccent
+        LearningButtonKind.TINTED -> if (themed) palette.store.text else color
+        else -> color
+    }
     val style = when (kind) {
         LearningButtonKind.FILLED -> JerreaderLearningType.headline
         LearningButtonKind.TINTED -> JerreaderLearningType.subheadline.copy(fontWeight = FontWeight.SemiBold)
@@ -334,17 +334,9 @@ fun LearningButton(
         LearningButtonKind.PLAIN -> JerreaderLearningType.body
     }
     val ground = when (kind) {
-        LearningButtonKind.FILLED -> Modifier
-            .then(
-                if (enabled && !palette.isDark) Modifier.jerreaderElevation(JerreaderElevation.CARD, CircleShape, tint = color)
-                else Modifier
-            )
-            .background(color, CircleShape)
-            .background(
-                Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.10f), Color.White.copy(alpha = 0f))),
-                CircleShape
-            )
-        LearningButtonKind.TINTED -> Modifier.background(color.copy(alpha = color.alpha * 0.12f), CircleShape)
+        LearningButtonKind.FILLED -> if (themed) Modifier.storeButtonFill() else Modifier.background(color, CircleShape)
+        LearningButtonKind.TINTED -> if (themed) Modifier.storePanel(StorePanelKind.SECONDARY)
+            else Modifier.background(color.copy(alpha = color.alpha * 0.12f), CircleShape)
         LearningButtonKind.OUTLINE -> Modifier.border(1.dp, color.copy(alpha = color.alpha * 0.55f), CircleShape)
         LearningButtonKind.PLAIN -> Modifier
     }

@@ -37,7 +37,7 @@ class ShelfInteractionTest {
             ActivityScenario.launch<MainActivity>(intent).use {
                 for ((i, id) in created.withIndex()) with(driver) {
                     val comic = i == 1
-                    val page = if (comic) "漫画" else "书籍"
+                    val page = if (comic) "漫画" else "小说"
                     val book = checkNotNull(graph.repository.book(id))
                     val more = book.title + "的更多操作"
                     val tag = if (comic) "QAcomic" else "QAbook"

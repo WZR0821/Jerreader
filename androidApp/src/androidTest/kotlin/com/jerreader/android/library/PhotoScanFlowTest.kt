@@ -877,7 +877,7 @@ class PhotoScanFlowTest {
         while (control != null && !control.isClickable) control = control.parent
         if (control != null) tapNode(section)
         // The comic shelf says 把下一本漫画放进来 while it is empty and 所有漫画 once an earlier test left a comic on it.
-        waitUntil("the comic shelf", 20) { node("把下一本漫画放进来") ?: nodeMentioning("所有漫画") }
+        waitUntil("the comic shelf", 20) { node("把下一本漫画放进来") ?: nodeMentioning("全部漫画") }
         tap("导入漫画文件")
         waitFor("先选择文件格式")
     }
@@ -887,7 +887,7 @@ class PhotoScanFlowTest {
         ActivityScenario.launch(MainActivity::class.java).use {
             // 书籍 has no 拍照扫描. (The shelf remembers its last section: a test before this one may have left it on 漫画.)
             waitFor("书架", 30)
-            val books = waitFor("书籍")
+            val books = waitFor("小说")
             var control: AccessibilityNodeInfo? = books
             while (control != null && !control.isClickable) control = control.parent
             if (control != null) tapNode(books)

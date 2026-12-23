@@ -4247,7 +4247,7 @@ final class ReaderServicesTests: XCTestCase {
         )
         XCTAssertEqual(
             JerreaderThemeColorChoice.allCases.map(\.title),
-            ["海蓝", "森林", "紫藤", "琥珀", "莓红", "松石", "赤陶", "石墨"]
+            ["玻璃书店", "老图书馆", "紫藤花廊", "老图书馆", "紫藤花廊", "玻璃书店", "老图书馆", "清水展厅"]
         )
         defaults.set(
             JerreaderThemeColorChoice.graphite.rawValue,

@@ -3,7 +3,7 @@ package com.jerreader.shared.library
 import com.jerreader.shared.domain.BookFormat
 
 /**
- * The shelf's two sections (2.5.0): 书籍 and 漫画. A book's section follows its
+ * The shelf's two sections (2.5.0): 小说 and 漫画. A book's section follows its
  * `sourceFormat` alone, so nothing in the database or on disk moves when a PDF
  * switches 按漫画阅读. iOS `LibraryShelfKind`; both sides run the cases in
  * shared/parity/library_shelf.json.
@@ -15,30 +15,30 @@ enum class LibraryShelfKind(val storageValue: String) {
     val other: LibraryShelfKind
         get() = if (this == BOOKS) COMICS else BOOKS
 
-    /** The shelf switch: 书籍 / 漫画. */
+    /** The shelf switch: 小说 / 漫画. */
     val title: String
-        get() = if (this == BOOKS) "书籍" else "漫画"
+        get() = if (this == BOOKS) "小说" else "漫画"
 
     /** The grid's section title. */
     val allItemsTitle: String
-        get() = if (this == BOOKS) "所有书籍" else "所有漫画"
+        get() = if (this == BOOKS) "全部小说" else "全部漫画"
 
     /** The first folder chip and the menu's "no folder" entry. */
     val allFolderTitle: String
-        get() = if (this == BOOKS) "全部书籍" else "全部漫画"
+        get() = if (this == BOOKS) "全部小说" else "全部漫画"
 
     val noMatchTitle: String
-        get() = if (this == BOOKS) "没有匹配的书籍" else "没有匹配的漫画"
+        get() = if (this == BOOKS) "没有匹配的小说" else "没有匹配的漫画"
 
     /** The empty shelf's button and the import sheet's title. */
     val importTitle: String
-        get() = if (this == BOOKS) "导入书籍" else "导入漫画"
+        get() = if (this == BOOKS) "导入小说" else "导入漫画"
 
     val batchTitle: String
-        get() = if (this == BOOKS) "批量整理书籍" else "批量整理漫画"
+        get() = if (this == BOOKS) "批量整理小说" else "批量整理漫画"
 
     val batchSelectionTitle: String
-        get() = if (this == BOOKS) "选择书籍" else "选择漫画"
+        get() = if (this == BOOKS) "选择小说" else "选择漫画"
 
     val emptyTitle: String
         get() = if (this == BOOKS) "把下一本书放进来" else "把下一本漫画放进来"
@@ -205,7 +205,7 @@ object LibraryShelfPolicy {
         if (currentCount == 0 && otherCount > 0) "${shelf.other.title}里有 $otherCount 个结果" else null
 
     /**
-     * 这本是图片版，已放进漫画: an EPUB imported on 书籍, not chosen as a comic,
+     * 这本是图片版，已放进漫画: an EPUB imported on 小说, not chosen as a comic,
      * that the importer found to be one page per picture.
      */
     fun importNotice(
@@ -223,7 +223,7 @@ object LibraryShelfPolicy {
         }
     }
 
-    /** 已移到漫画 / 已移到书籍, once 按漫画阅读 moved a PDF to the other section. */
+    /** 已移到漫画 / 已移到小说, once 按漫画阅读 moved a PDF to the other section. */
     fun moveNotice(fromSourceFormat: String, toSourceFormat: String): String? {
         val to = LibraryShelfKind.of(toSourceFormat)
         return if (LibraryShelfKind.of(fromSourceFormat) == to) null else "已移到${to.title}"

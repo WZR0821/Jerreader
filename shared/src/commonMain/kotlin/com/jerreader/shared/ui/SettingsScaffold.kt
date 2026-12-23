@@ -85,7 +85,7 @@ fun SettingsPage(
     // A pushed page is a plain iOS `Form`, spaced as measured there.
     val form = onBack != null
     Scaffold(
-        // The 2.0 canvas, with its faint accent wash, as iOS draws behind every settings list.
+        // Use the same full-window scene behind every settings list.
         modifier = Modifier.jerreaderCanvasBackground(),
         containerColor = Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onBackground,
@@ -199,11 +199,11 @@ fun SettingsGroup(
                 .semantics { heading() },
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            if (accentedHeader) JerreaderGlyph(icon, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(15.dp))
-            Text(title, style = settingsHeaderStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (accentedHeader) JerreaderGlyph(icon, MaterialTheme.colorScheme.onSurface, Modifier.size(15.dp))
+            Text(title, style = settingsHeaderStyle, color = MaterialTheme.colorScheme.onSurface)
             if (headerDetail != null) {
                 Spacer(Modifier.weight(1f))
-                Text(headerDetail, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(headerDetail, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
             }
         } else if (title.isNotEmpty()) Row(
             // iOS sets an accented title 8 points above its card, a plain one 9.
@@ -214,19 +214,13 @@ fun SettingsGroup(
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             if (compact || accentedHeader) JerreaderGlyph(icon,
-                if (accentedHeader) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                if (accentedHeader) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                 Modifier.size(if (compact) 12.dp else 17.dp))
             Text(title, style = if (accentedHeader) MaterialTheme.typography.titleSmall else if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.bodySmall,
-                color = if (accentedHeader) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                color = if (accentedHeader) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
         } else if (formSpacing != null) Spacer(Modifier.height(formSpacing.untitledTop))
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(if (compact) 15.dp else FormCardRadius),
-            border = if (compact) BorderStroke(0.7.dp, MaterialTheme.colorScheme.outline) else null,
-            color = if (compact) MaterialTheme.colorScheme.surface else if (MaterialTheme.colorScheme.onSurface == Color.Black) Color.White else Color(0xFF1C1C1E)
-        ) {
-            Column { content() }
-        }
+        val card = if (compact) RoundedCornerShape(15.dp) else RoundedCornerShape(jerreaderPalette.store.radii.panel.dp)
+        Column(Modifier.fillMaxWidth().jerreaderPaperCard(card).clip(card)) { content() }
         footer?.let {
             SettingsGroupFooter(it, if (formSpacing != null) Modifier.padding(top = FormFooterTopExtra).trimHeight(bottom = formSpacing.footerOverlap) else Modifier)
         }
@@ -621,7 +615,7 @@ fun SettingsWarningNote(
     showDivider: Boolean = true
 ) {
     // iOS draws this note in `.orange`: systemOrange, lighter in dark mode.
-    val warning = if (MaterialTheme.colorScheme.onSurface != Color.Black) Color(0xFFFF9F0A) else Color(0xFFFF9500)
+    val warning = jerreaderPalette.gold
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
@@ -833,7 +827,7 @@ fun SettingsGroupFooter(text: String, modifier: Modifier = Modifier) {
         text,
         modifier = modifier.padding(start = 20.dp, end = 20.dp, top = 4.dp),
         style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
+        color = MaterialTheme.colorScheme.onSurface
     )
 }
 

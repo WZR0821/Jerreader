@@ -78,7 +78,7 @@ final class JerreaderParityShotsUITests: XCTestCase {
         launchFixture()
         defer { app.terminate() }
         let title = comic ? "漫画练习" : "中日阅读练习"
-        let kind = comic ? "漫画" : "书籍"
+        let kind = comic ? "漫画" : "小说"
         let key = comic ? "comic-batch" : "book-batch"
         let marker = comic ? "QAcomic" : "QAbook"
         func tap(_ label: String) {
@@ -324,7 +324,7 @@ final class JerreaderParityShotsUITests: XCTestCase {
             shot("library-sort-menu", "s02")
             dismissMenu()
         }
-        // 导入书籍.
+        // 导入小说.
         if tapIfThere(app.buttons["导入电子书"], "library-import-sheet") {
             Thread.sleep(forTimeInterval: 1.0)
             shot("library-import-sheet", "s01")

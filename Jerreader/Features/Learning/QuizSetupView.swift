@@ -163,7 +163,7 @@ struct QuizSetupView: View {
                         ForEach(material, id: \.index) { row in
                             VStack(alignment: .leading, spacing: 5) {
                                 Text(types.first { $0.0 == row.type }?.1 ?? row.type)
-                                    .font(.caption).foregroundStyle(.secondary)
+                                    .font(.caption).foregroundStyle(JerreaderTheme.secondaryText)
                                 Text(row.sentence)
                                 if row.fragment != row.sentence { Text("片段　" + row.fragment) }
                                 if row.type == QuizTypes.contextSense, let second = row.secondSentence { Text("第二例句　" + second) }
@@ -214,11 +214,11 @@ struct QuizSetupView: View {
                         catch { modelContext.rollback(); cancelError = true }
                     }
                     .accessibilityIdentifier("quiz-cancel")
-                    Text("已发出的请求仍可能计费。").font(.caption).foregroundStyle(.secondary)
+                    Text("已发出的请求仍可能计费。").font(.caption).foregroundStyle(JerreaderTheme.secondaryText)
                 }
                 if cancelError { Text("取消未保存，请重试。").foregroundStyle(.red) }
                 if let status = statusText {
-                    Text(status).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("quiz-status")
+                    Text(status).font(.footnote).foregroundStyle(JerreaderTheme.secondaryText).accessibilityIdentifier("quiz-status")
                         .id("quiz-status")
                 }
             }
@@ -248,7 +248,7 @@ struct QuizSetupView: View {
                 } label: {
                     Text(option.title).font(.subheadline.weight(.medium)).padding(.horizontal, 12).frame(minHeight: 34)
                         .background(on ? JerreaderTheme.accent : JerreaderTheme.accent.opacity(0.10), in: Capsule())
-                        .foregroundStyle(on ? Color.white : Color.primary)
+                        .foregroundStyle(on ? Color.white : JerreaderTheme.text)
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("\(prefix)-\(option.id)")

@@ -1,0 +1,201 @@
+package com.jerreader.shared.ui
+
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+@Composable internal expect fun storeImage(p: StorePalette, dark: Boolean, desk: Boolean, home: Boolean): ImageBitmap?
+@Composable internal expect fun storeTile(name: String): ImageBitmap?
+@Composable internal expect fun storeGlyphs(theme: String): Map<String, String>
+
+internal fun Modifier.storeScene(home: Boolean, desk: Boolean = false, lintel: Boolean = false): Modifier = composed {
+    val colors = jerreaderPalette
+    val p = colors.store
+    val window = LocalWindowInfo.current.containerSize
+    val image = if (LocalJerreaderBackdropGlow.current && currentGlassLevel() != GlassLevel.Opaque)
+        storeImage(p, colors.isDark, desk, home) else null
+    // The header displays the top of exactly the same crop, never a new aspect-fill.
+    Modifier.drawWithCache {
+        val h = if (lintel) window.height.toFloat() else size.height
+        val w = if (lintel) window.width.toFloat() else size.width
+        val scale = if (image == null) 1f else max(w / image.width, h / image.height)
+        val sw = ((image?.width ?: 0) * scale).roundToInt()
+        val sh = ((image?.height ?: 0) * scale).roundToInt()
+        val offset = IntOffset(((w - sw) / 2).roundToInt(), ((h - sh) / 2).roundToInt())
+        onDrawBehind {
+            drawRect(colors.canvas)
+            if (image != null && sw > 0 && sh > 0) drawImage(image, dstOffset = offset, dstSize = IntSize(sw, sh))
+        }
+    }.clip(RectangleShape)
+}
+
+internal fun Modifier.storeTexture(name: String): Modifier = composed {
+    val tile = if (currentGlassLevel() != GlassLevel.Opaque) storeTile(name) else null
+    if (tile == null) Modifier else Modifier.drawWithCache {
+        val step = IntSize(max(1, (tile.width * density / 3).roundToInt()), max(1, (tile.height * density / 3).roundToInt()))
+        onDrawBehind {
+            for (x in 0 until size.width.toInt() step step.width) {
+                for (y in 0 until size.height.toInt() step step.height) {
+                    drawImage(tile, dstOffset = IntOffset(x, y), dstSize = step)
+                }
+            }
+        }
+    }
+}
+
+enum class StorePanelKind { PANEL, HERO, TILE, LABEL, MAT, SECONDARY }
+
+/** Cache the edge gradient and geometry independently of the moving content.
+ * A panel never asks RenderNode to blur or to compute a live elevation. */
+fun Modifier.storePanel(
+    kind: StorePanelKind = StorePanelKind.PANEL,
+    raised: Boolean = false,
+    customShape: Shape? = null
+): Modifier = composed {
+    val p = jerreaderPalette.store
+    val solid = currentGlassLevel() == GlassLevel.Opaque
+    val radius = when (kind) {
+        StorePanelKind.HERO -> p.radii.heroPanel
+        StorePanelKind.TILE -> p.radii.settingsTile
+        StorePanelKind.LABEL -> p.radii.shelfLabel
+        StorePanelKind.MAT -> p.radii.bookMat
+        StorePanelKind.SECONDARY -> p.radii.secondaryButton
+        StorePanelKind.PANEL -> p.radii.panel
+    }
+    val frame = kind == StorePanelKind.HERO || kind == StorePanelKind.MAT
+    val shape = customShape ?: RoundedCornerShape(radius.dp)
+    val fill = when (kind) {
+        StorePanelKind.LABEL -> p.label
+        StorePanelKind.MAT -> p.mat
+        else -> p.board
+    }
+    if (solid) {
+        Modifier.background(if (kind == StorePanelKind.LABEL) p.label.first() else p.homePaper, shape)
+            .border(2.dp, p.separator, shape)
+    } else {
+        val shade = if (kind == StorePanelKind.TILE || kind == StorePanelKind.SECONDARY) Modifier
+        else Modifier.drawWithCache {
+            val depth = (if (raised || frame) 12.dp else 7.dp).toPx()
+            val inset = minOf(10.dp.toPx(), radius.dp.toPx(), size.width / 2)
+            val origin = Offset(inset, size.height - 1.dp.toPx())
+            val shadowSize = Size(size.width - inset * 2, depth)
+            val shadow = Brush.verticalGradient(listOf(p.shadow, Color.Transparent), startY = origin.y, endY = origin.y + depth)
+            onDrawBehind { drawRoundRect(shadow, origin, shadowSize, CornerRadius(depth / 2)) }
+        }
+        shade.background(Brush.verticalGradient(fill), shape)
+            .border(if (frame) 2.dp else 0.8.dp, if (frame) p.frame else p.edge, shape)
+            .then(if (p.sign == StoreSign.INLAY && kind != StorePanelKind.TILE) Modifier.drawWithCache {
+                val inset = 3.5.dp.toPx()
+                val style = androidx.compose.ui.graphics.drawscope.Stroke(0.7.dp.toPx())
+                onDrawBehind {
+                    if (size.minDimension > 2 * inset) drawRoundRect(p.edge.copy(alpha = 0.75f),
+                        Offset(inset, inset), Size(size.width - 2 * inset, size.height - 2 * inset),
+                        CornerRadius((radius.dp.toPx() - inset).coerceAtLeast(0f)), style = style)
+                }
+            } else Modifier)
+            .then(if (p.texture.isNotEmpty() && (kind == StorePanelKind.PANEL || kind == StorePanelKind.HERO))
+                Modifier.clip(shape).storeTexture(p.texture) else Modifier)
+    }
+}
+
+@Composable
+fun StoreGroupLabel(text: String, modifier: Modifier = Modifier) {
+    val p = jerreaderPalette.store
+    Box(modifier.storePanel(StorePanelKind.LABEL).heightIn(min = if (p.radii.shelfLabel == 0f) 20.dp else 22.dp)
+        .padding(horizontal = 9.dp), contentAlignment = Alignment.Center) {
+        Text(text, color = p.shelfLabelText, fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+fun Modifier.storeButtonFill(): Modifier = composed {
+    val p = jerreaderPalette.store
+    val shape = RoundedCornerShape(p.radii.primaryButton.dp)
+    val solid = currentGlassLevel() == GlassLevel.Opaque
+    when {
+        solid -> Modifier.background(p.button[p.button.size / 2], shape)
+        p.button.size == 1 -> Modifier.background(p.button.first(), shape).drawWithCache {
+            val inset = minOf(16.dp.toPx(), size.width / 2)
+            onDrawBehind { drawLine(p.buttonEdge, Offset(inset, 0f), Offset(size.width - inset, 0f), 1.dp.toPx()) }
+        }
+        else -> {
+            val stops = p.button.mapIndexed { i, color ->
+                (when (i) { 0 -> 0f; p.button.lastIndex -> 1f; else -> p.buttonMiddle }) to color
+            }.toTypedArray()
+            Modifier.background(if (p.diagonal) Brush.linearGradient(*stops) else Brush.verticalGradient(*stops), shape)
+                .border(if (p.button.size == 2) 0.6.dp else 1.dp, p.buttonEdge, shape)
+        }
+    }
+}
+
+@Composable
+fun StoreShelf(modifier: Modifier = Modifier) {
+    val p = jerreaderPalette.store
+    val solid = currentGlassLevel() == GlassLevel.Opaque
+    Box(modifier.fillMaxWidth().height(18.dp)) {
+        val face = Modifier.fillMaxWidth().height(p.shelfHeight.dp).clip(RectangleShape)
+        Box(if (solid) face.background(p.frame) else face.background(Brush.verticalGradient(p.shelf))
+            .then(if (p.sign == StoreSign.INLAY || p.sign == StoreSign.CURTAIN) Modifier.storeTexture("wood") else Modifier))
+        if (!solid && p.sign != StoreSign.CUTOUT) {
+            Row(Modifier.fillMaxWidth().offset(y = (-9).dp).padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween) {
+                repeat(2) { Box(Modifier.size(if (p.sign == StoreSign.INLAY) 9.dp else 3.dp, 26.dp)
+                    .background(p.frame, RoundedCornerShape(50))) }
+            }
+        }
+    }
+}
+
+@Composable
+fun StoreDesk(modifier: Modifier = Modifier) {
+    val p = jerreaderPalette.store
+    Box(modifier.clip(RectangleShape).storeScene(home = true, desk = true)) {
+        Spacer(Modifier.fillMaxWidth().height(2.dp).background(p.edge))
+    }
+}
+
+internal fun Modifier.storeLens(): Modifier = composed {
+    val p = jerreaderPalette.store
+    val shape = RoundedCornerShape(p.radii.segmentLens.dp)
+    if (currentGlassLevel() == GlassLevel.Opaque) Modifier.background(p.homePaper, shape).border(2.dp, p.accent, shape)
+    else Modifier.glassSurface(shape, GlassRole.Track, p.homePaper, opacity = 0.55f)
+        .background(p.lens, shape).border(0.8.dp, p.edge, shape)
+        .then(if (p.sign == StoreSign.CUTOUT) Modifier.drawWithCache {
+            onDrawBehind { drawRect(p.ribbon, Offset(0f, size.height - 2.dp.toPx()), Size(size.width, 2.dp.toPx())) }
+        } else Modifier)
+}
+
+@Composable
+fun StoreDock(collapsed: Boolean, modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
+    val p = jerreaderPalette.store
+    val motion = spring<androidx.compose.ui.unit.Dp>(StoreMotion.dockDampingRatio, StoreMotion.dockStiffness)
+    val w = if (collapsed) 50.dp else 272.dp
+    val h = if (collapsed) 50.dp else 62.dp
+    val reduce = LocalJerreaderReduceMotion.current
+    val width by animateDpAsState(w, motion, label = "dock width")
+    val height by animateDpAsState(h, motion, label = "dock height")
+    Box(modifier.size(if (reduce) w else width, if (reduce) h else height)
+        .glassSurface(RoundedCornerShape(p.radii.dock.dp), GlassRole.Track, p.homePaper),
+        contentAlignment = Alignment.Center, content = content)
+}

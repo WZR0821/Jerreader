@@ -63,7 +63,6 @@ struct LearningTodayView: View {
             .frame(maxWidth: 720)
             .frame(maxWidth: .infinity)
         }
-        .background(JerreaderCanvasBackground())
         .buttonStyle(LearningActionStyle())
 #if DEBUG
         .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: Self.fixtureShorter) }
@@ -119,7 +118,7 @@ struct LearningTodayView: View {
         HStack {
             Text(organizeTask?.state == "failed" ? "整理失败，已保留原句。" :
                  organizeTask?.state == "succeeded" ? "整理完成" : "从已译句中提取词和语法点")
-                .font(.subheadline).foregroundStyle(.secondary)
+                .font(.subheadline).foregroundStyle(JerreaderTheme.secondaryText)
             Spacer()
             Button("AI 整理") {
                 if aiConfigured { showOrganize = true } else { showAISetup = true }
@@ -183,7 +182,7 @@ struct LearningTodayView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("整理建议").font(.headline)
                 Text(LearningTodayCards.suggestionSummary(words: suggestedWords, grammar: suggestedGrammar))
-                    .font(.subheadline).foregroundStyle(.secondary).accessibilityIdentifier("today-suggestions-summary")
+                    .font(.subheadline).foregroundStyle(JerreaderTheme.secondaryText).accessibilityIdentifier("today-suggestions-summary")
                 HStack(spacing: 8) {
                     Button(suggestedGrammar == 0 ? "收藏全部词" : suggestedWords == 0 ? "全部存入语法库" : "收藏词并存入语法库") {
                         let rows = (try? modelContext.fetch(FetchDescriptor<LearningItemRecord>(predicate: #Predicate { $0.status == "suggested" }))) ?? []
@@ -229,7 +228,7 @@ struct LearningTodayView: View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.headline)
-                Text(detail).font(.footnote).foregroundStyle(.secondary)
+                Text(detail).font(.footnote).foregroundStyle(JerreaderTheme.secondaryText)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             NavigationLink { destination() } label: { Text(action) }
@@ -259,7 +258,7 @@ struct LearningTodayView: View {
         if demoOffered || demoPresent {
             HStack(spacing: 10) {
                 Text(demoPresent ? "演示数据（自写样句）" : "没有配置 AI？先看看整理出来是什么样")
-                    .font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                    .font(.subheadline).foregroundStyle(JerreaderTheme.secondaryText).frame(maxWidth: .infinity, alignment: .leading)
                 demoButton
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
@@ -278,7 +277,7 @@ struct LearningTodayView: View {
                     Text("今天复习").font(.headline)
                     Text(summary.detail)
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(JerreaderTheme.secondaryText)
                         .accessibilityIdentifier("today-due-new")
                     if summary.reviewed > 0 {
                         Text("已复习 \(summary.reviewed) 张")
@@ -294,10 +293,10 @@ struct LearningTodayView: View {
                 } label: {
                     Text(summary.buttonTitle).frame(maxWidth: .infinity)
                 }
-                .buttonStyle(LearningActionStyle(kind: .filled, glass: true))
+                .buttonStyle(LearningActionStyle(kind: .filled))
                 .accessibilityIdentifier("today-start-review")
             } else if summary.reviewed > 0 {
-                Text("今天的做完了").font(.subheadline).foregroundStyle(.secondary).accessibilityIdentifier("today-finished")
+                Text("今天的做完了").font(.subheadline).foregroundStyle(JerreaderTheme.secondaryText).accessibilityIdentifier("today-finished")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -314,7 +313,7 @@ struct LearningTodayView: View {
                 Text("/ \(summary.total)")
                     .font(.system(.caption2, design: .rounded, weight: .semibold))
                     .monospacedDigit()
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
             }
             .lineLimit(1)
             .minimumScaleFactor(0.6)
@@ -329,7 +328,7 @@ struct LearningTodayView: View {
     private func smallHeading(_ title: String) -> some View {
         Text(title)
             .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(JerreaderTheme.secondaryText)
             .padding(.horizontal, 4)
             .padding(.top, 2)
             .accessibilityAddTraits(.isHeader)
@@ -371,14 +370,14 @@ struct LearningTodayView: View {
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                     HStack(spacing: 6) {
-                        LearningChip(text: book.format == .comic ? "漫画" : "书", tint: .secondary)
+                        LearningChip(text: book.format == .comic ? "漫画" : "书", tint: JerreaderTheme.secondaryText)
                         Text("\(Int((book.lastReadProgress * 100).rounded()))%")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(JerreaderTheme.secondaryText)
                     }
                     Text("待复习 \(row.due) · 词句 \(row.total)")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(JerreaderTheme.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -414,7 +413,7 @@ struct LearningTodayView: View {
                     if overview.newTags.isEmpty {
                         Text("上次复习之后收下的词会出现在这里。")
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(JerreaderTheme.secondaryText)
                     } else {
                         ForEach(overview.newTags) { tag in
                             NavigationLink {
@@ -466,7 +465,7 @@ struct LearningTodayView: View {
             HStack {
                 Text("词句本 \(total) · 已掌握 \(overview.knownWordCount)")
                     .font(.body.weight(.semibold))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(JerreaderTheme.text)
                 Spacer(minLength: 8)
                 JerreaderSymbol(name: "chevron.forward", size: 13).foregroundStyle(.tertiary)
             }
@@ -512,7 +511,7 @@ struct LearningTagLabel: View {
                 Text("＋").font(.subheadline.weight(.bold)).foregroundStyle(JerreaderTheme.accent)
             }
         }
-        .foregroundStyle(.primary)
+        .foregroundStyle(JerreaderTheme.text)
         .padding(.horizontal, 10)
         .frame(minHeight: 32)
         .background(JerreaderTheme.accent.opacity(0.10), in: Capsule())
@@ -752,7 +751,7 @@ struct PracticeSession: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    Text(input.bookTitle ?? "来源未知").font(.caption).foregroundStyle(.secondary)
+                    Text(input.bookTitle ?? "来源未知").font(.caption).foregroundStyle(JerreaderTheme.secondaryText)
                     if pieces.isEmpty {
                         if !revealed && !term.isEmpty {
                             Text(input.translatedText).font(.title3)
@@ -765,7 +764,7 @@ struct PracticeSession: View {
                             }.disabled(entry.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         } else {
                             Text(input.sourceText).font(.title3)
-                            if !revealed { Text("先想一想这句话的意思。").foregroundStyle(.secondary) }
+                            if !revealed { Text("先想一想这句话的意思。").foregroundStyle(JerreaderTheme.secondaryText) }
                         }
                     } else {
                         Text("排回书里的原句").font(.headline)

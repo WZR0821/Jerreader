@@ -64,7 +64,7 @@ struct ReadingGrowthView: View {
                     .tint(JerreaderTheme.accent)
                     .frame(minHeight: 44)
                 Text("按本机日期记录。关闭后暂停采集并隐藏报告，既有记录保留。历史只从新版开始累计。")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(JerreaderTheme.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if enabled {
@@ -115,7 +115,7 @@ struct ReadingGrowthView: View {
                         ReadingGrowthReport(report: report)
                     } else {
                         Text("正在汇总阅读记录…")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(JerreaderTheme.secondaryText)
                     }
                 }
                 .transition(.opacity)
@@ -177,7 +177,7 @@ private struct ReadingGrowthReport: View {
                 icon: "questionmark.circle", tint: JerreaderTheme.accent)
             Text("本周重学 \(report.repetitions) 次 · 连续学习 \(report.learningStreak) 天")
             Text("自评按每张卡当天首次正式评级计算。客观题只统计已作答的有效题目。")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.caption).foregroundStyle(JerreaderTheme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
             Rectangle()
                 .fill(JerreaderTheme.line)
@@ -216,7 +216,7 @@ private struct ReadingGrowthReport: View {
                     .foregroundStyle(tint)
                 Text(title)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
             }

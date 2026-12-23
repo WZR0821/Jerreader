@@ -105,7 +105,7 @@ struct LearningSectionHeading: View {
             if let detail {
                 Text(detail)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -256,7 +256,7 @@ struct LearningConfusionMapCard: View {
                         .font(.headline)
                     Text(confusion.summary)
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(JerreaderTheme.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -280,7 +280,7 @@ struct LearningConfusionMapCard: View {
                             : "《\(item.sourceBookTitle)》 · \(item.reason)"
                     )
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
                     if !item.sentenceContext.isEmpty {
                         Text(item.sentenceContext)
@@ -299,7 +299,7 @@ struct LearningConfusionMapCard: View {
 
             Text("只根据重复查词、真实原句和复习结果生成，不调用网络。")
                 .font(.caption2)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(JerreaderTheme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)

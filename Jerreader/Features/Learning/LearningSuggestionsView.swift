@@ -15,7 +15,7 @@ struct LearningSuggestionsView: View {
     var body: some View {
         List {
             if items.isEmpty {
-                Text("没有等你确认的内容了。").foregroundStyle(.secondary).accessibilityIdentifier("suggestions-empty")
+                Text("没有等你确认的内容了。").foregroundStyle(JerreaderTheme.secondaryText).accessibilityIdentifier("suggestions-empty")
             } else {
                 Section {
                     HStack(spacing: JerreaderSpacing.sm) {
@@ -49,7 +49,7 @@ struct LearningSuggestionsView: View {
                 Text(item.kind == "grammar" ? item.canonical : item.surface.isEmpty ? item.canonical : item.surface)
                     .font(.headline)
                 if let reading = item.reading, !reading.isEmpty, item.kind == "word" {
-                    Text(reading).font(.subheadline).foregroundStyle(.secondary)
+                    Text(reading).font(.subheadline).foregroundStyle(JerreaderTheme.secondaryText)
                 }
                 Spacer(minLength: 4)
                 if let tag = LearningLevelTag.text(kind: item.kind, level: item.level, levelSource: item.levelSource) {
@@ -57,10 +57,10 @@ struct LearningSuggestionsView: View {
                 }
                 if item.isHomograph { LearningChip(text: "中日同形异义", tint: JerreaderTheme.vermilion) }
             }
-            if !item.meaning.isEmpty { Text(item.meaning).font(.subheadline).foregroundStyle(.secondary) }
+            if !item.meaning.isEmpty { Text(item.meaning).font(.subheadline).foregroundStyle(JerreaderTheme.secondaryText) }
             if expanded == item.id {
                 ForEach(actions.sentences(of: item).prefix(2), id: \.sentenceKey) { sentence in
-                    Text(sentence.sourceText).font(.footnote).foregroundStyle(.secondary).padding(.top, 2)
+                    Text(sentence.sourceText).font(.footnote).foregroundStyle(JerreaderTheme.secondaryText).padding(.top, 2)
                 }
             }
         }
@@ -95,7 +95,7 @@ struct GrammarPointLibrarySection: View {
                     Button("这些我都认识") { confirmKnown = true }
                         .font(.footnote).accessibilityIdentifier("grammar-all-known")
                 }
-                if saveFailed { Text("未能保存收藏，请重试。").foregroundStyle(.secondary) }
+                if saveFailed { Text("未能保存收藏，请重试。").foregroundStyle(JerreaderTheme.secondaryText) }
                 ForEach(points) { point in
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 6) {
@@ -104,9 +104,9 @@ struct GrammarPointLibrarySection: View {
                                 LearningChip(text: tag, tint: JerreaderTheme.accent)
                             }
                         }
-                        if !point.meaning.isEmpty { Text(point.meaning).font(.footnote).foregroundStyle(.secondary) }
+                        if !point.meaning.isEmpty { Text(point.meaning).font(.footnote).foregroundStyle(JerreaderTheme.secondaryText) }
                         if let sentence = LearningItemActions(context: modelContext).sentences(of: point).first {
-                            Text(sentence.sourceText).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                            Text(sentence.sourceText).font(.caption).foregroundStyle(JerreaderTheme.secondaryText).lineLimit(2)
                             if sentence.providerIdentifier != "demo", !point.itemKey.hasPrefix("demo|"), !sentence.translatedText.isEmpty,
                                let source = LanguageCode(rawValue: sentence.sourceLanguage),
                                let target = LanguageCode(rawValue: sentence.targetLanguage) {

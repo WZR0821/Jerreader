@@ -1,0 +1,291 @@
+{
+ "_comment": "首页一屏怎么分（规格 A.3）。输入窗口高、顶部安全区、底部占用、单页宽，不认机型名。",
+ "formula": "R = height - safeTop - 241 - bottom",
+ "cases": [
+  {
+   "name": "iPhone SE",
+   "height": 667,
+   "safeTop": 20,
+   "bottom": 83,
+   "pageWidth": 167.5,
+   "isPad": false,
+   "expect": {
+    "R": 323,
+    "shelf": 100,
+    "desk": 123,
+    "scrolls": false,
+    "compact": true
+   }
+  },
+  {
+   "name": "iPhone 13 mini",
+   "height": 812,
+   "safeTop": 50,
+   "bottom": 83,
+   "pageWidth": 167.5,
+   "isPad": false,
+   "expect": {
+    "R": 438,
+    "shelf": 139,
+    "desk": 160,
+    "scrolls": false,
+    "compact": false
+   }
+  },
+  {
+   "name": "iPhone 14（Demo）",
+   "height": 844,
+   "safeTop": 47,
+   "bottom": 83,
+   "pageWidth": 175.0,
+   "isPad": false,
+   "expect": {
+    "R": 473,
+    "shelf": 156,
+    "desk": 161,
+    "scrolls": false,
+    "compact": false
+   }
+  },
+  {
+   "name": "iPhone 15、16",
+   "height": 852,
+   "safeTop": 59,
+   "bottom": 83,
+   "pageWidth": 176.5,
+   "isPad": false,
+   "expect": {
+    "R": 469,
+    "shelf": 154,
+    "desk": 161,
+    "scrolls": false,
+    "compact": false
+   }
+  },
+  {
+   "name": "iPhone 16 Pro、17",
+   "height": 874,
+   "safeTop": 62,
+   "bottom": 83,
+   "pageWidth": 181.0,
+   "isPad": false,
+   "expect": {
+    "R": 488,
+    "shelf": 164,
+    "desk": 160,
+    "scrolls": false,
+    "compact": false
+   }
+  },
+  {
+   "name": "iPhone 15 Pro Max（用户的手机）",
+   "height": 932,
+   "safeTop": 59,
+   "bottom": 83,
+   "pageWidth": 195.0,
+   "isPad": false,
+   "expect": {
+    "R": 549,
+    "shelf": 176,
+    "desk": 197,
+    "scrolls": false,
+    "compact": false
+   }
+  },
+  {
+   "name": "iPhone 16 Pro Max",
+   "height": 956,
+   "safeTop": 62,
+   "bottom": 83,
+   "pageWidth": 200.0,
+   "isPad": false,
+   "expect": {
+    "R": 570,
+    "shelf": 176,
+    "desk": 218,
+    "scrolls": false,
+    "compact": false
+   }
+  },
+  {
+   "name": "安卓 360×640 dp",
+   "height": 764,
+   "safeTop": 29,
+   "bottom": 83,
+   "pageWidth": 195.0,
+   "isPad": false,
+   "expect": {
+    "R": 411,
+    "shelf": 125,
+    "desk": 161,
+    "scrolls": false,
+    "compact": false
+   }
+  },
+  {
+   "name": "安卓 1080×2340（用户的手机）",
+   "height": 932,
+   "safeTop": 36,
+   "bottom": 83,
+   "pageWidth": 195.0,
+   "isPad": false,
+   "expect": {
+    "R": 572,
+    "shelf": 176,
+    "desk": 220,
+    "scrolls": false,
+    "compact": false
+   }
+  },
+  {
+   "name": "安卓 1080×2400",
+   "height": 955,
+   "safeTop": 36,
+   "bottom": 83,
+   "pageWidth": 195.0,
+   "isPad": false,
+   "expect": {
+    "R": 595,
+    "shelf": 176,
+    "desk": 243,
+    "scrolls": false,
+    "compact": false
+   }
+  },
+  {
+   "name": "iPad mini 横屏",
+   "height": 744,
+   "safeTop": 24,
+   "bottom": 25,
+   "pageWidth": 300,
+   "isPad": true,
+   "expect": {
+    "R": 454,
+    "shelf": 137,
+    "desk": 180,
+    "scrolls": false,
+    "compact": false
+   }
+  },
+  {
+   "name": "iPad 11 寸横屏（Demo）",
+   "height": 820,
+   "safeTop": 24,
+   "bottom": 25,
+   "pageWidth": 300,
+   "isPad": true,
+   "expect": {
+    "R": 530,
+    "shelf": 175,
+    "desk": 180,
+    "scrolls": false,
+    "compact": false
+   }
+  },
+  {
+   "name": "iPad 11 寸竖屏",
+   "height": 1180,
+   "safeTop": 74,
+   "bottom": 25,
+   "pageWidth": 300,
+   "isPad": true,
+   "expect": {
+    "R": 840,
+    "shelf": 210,
+    "desk": 402.0,
+    "scrolls": false,
+    "compact": false
+   }
+  },
+  {
+   "name": "iPad 13 寸横屏",
+   "height": 1024,
+   "safeTop": 24,
+   "bottom": 25,
+   "pageWidth": 300,
+   "isPad": true,
+   "expect": {
+    "R": 734,
+    "shelf": 210,
+    "desk": 314,
+    "scrolls": false,
+    "compact": false
+   }
+  },
+  {
+   "name": "刚好 400 进大档",
+   "height": 724,
+   "safeTop": 0,
+   "bottom": 83,
+   "pageWidth": 195,
+   "isPad": false,
+   "expect": {
+    "R": 400,
+    "shelf": 120,
+    "desk": 160,
+    "scrolls": false,
+    "compact": false
+   }
+  },
+  {
+   "name": "差 1 点进小档",
+   "height": 723,
+   "safeTop": 0,
+   "bottom": 83,
+   "pageWidth": 195,
+   "isPad": false,
+   "expect": {
+    "R": 399,
+    "shelf": 135,
+    "desk": 129,
+    "scrolls": false,
+    "compact": true
+   }
+  },
+  {
+   "name": "太矮改成可滚动",
+   "height": 600,
+   "safeTop": 20,
+   "bottom": 83,
+   "pageWidth": 167.5,
+   "isPad": false,
+   "expect": {
+    "R": 256,
+    "shelf": 100,
+    "desk": 56,
+    "scrolls": true,
+    "compact": true
+   }
+  },
+  {
+   "name": "书架封顶",
+   "height": 1000,
+   "safeTop": 59,
+   "bottom": 83,
+   "pageWidth": 195,
+   "isPad": false,
+   "expect": {
+    "R": 617,
+    "shelf": 176,
+    "desk": 252.9,
+    "scrolls": false,
+    "compact": false
+   }
+  },
+  {
+   "name": "iPad 分屏很矮",
+   "height": 600,
+   "safeTop": 24,
+   "bottom": 25,
+   "pageWidth": 300,
+   "isPad": true,
+   "expect": {
+    "R": 310,
+    "shelf": 130,
+    "desk": 50,
+    "scrolls": true,
+    "compact": true
+   }
+  }
+ ]
+}

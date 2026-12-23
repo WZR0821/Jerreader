@@ -28,11 +28,11 @@ extension JerreaderTheme {
     }
 
     /// 朱: due reviews, reminders.
-    static let vermilion = dynamic(light: 0xC8513A, dark: 0xF08A6E)
+    static var vermilion: Color { color(\.danger) }
     /// 金: streaks and achievements.
-    static let gold = dynamic(light: 0xB07F28, dark: 0xE5BC62)
+    static var gold: Color { color(\.gold) }
     /// 青: mastered, done.
-    static let jade = dynamic(light: 0x3C8A66, dark: 0x72CC9E)
+    static var jade: Color { color(\.success) }
     /// 墨: the dark end of the hero gradient.
     static let ink = dynamic(light: 0x1B2433, dark: 0x0B0E13)
     /// The tint of light-mode shadows: ink rather than pure black.
@@ -191,7 +191,7 @@ extension View {
 
 // MARK: - Small pieces
 
-/// A tinted rounded square with an icon: the leading mark of a tool row.
+/// A monochrome symbol on a small material tile.
 struct JerreaderIconTile: View {
     let systemImage: String
     var tint: Color = JerreaderTheme.accent
@@ -201,10 +201,7 @@ struct JerreaderIconTile: View {
         JerreaderSymbol(name: systemImage, size: size * 0.5)
             .foregroundStyle(tint)
             .frame(width: size, height: size)
-            .background(
-                tint.opacity(0.14),
-                in: RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
-            )
+            .background(StorePanel(kind: .tile))
             .accessibilityHidden(true)
     }
 }
@@ -230,8 +227,8 @@ struct JerreaderStatValue: View {
     var systemImage: String?
     var tint: Color = JerreaderTheme.accent
     /// Text colour of the number; white on a hero card.
-    var foreground: Color = .primary
-    var secondary: Color = .secondary
+    var foreground: Color = JerreaderTheme.text
+    var secondary: Color = JerreaderTheme.secondaryText
     var size: CGFloat = 22
 
     var body: some View {
@@ -334,8 +331,7 @@ struct JerreaderProgressRing: View {
 
 // MARK: - Segmented picker
 
-/// The 2.0 segmented control: the selected option sits on an accent capsule
-/// that slides between options, with a selection tick.
+/// A glass lens sliding behind the native, individually labelled buttons.
 struct JerreaderPillPicker<Value: Hashable>: View {
     struct Option: Identifiable {
         let value: Value
@@ -354,31 +350,56 @@ struct JerreaderPillPicker<Value: Hashable>: View {
     }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var namespace
+    @GestureState private var dragX: CGFloat? = nil
+    var appearance = StoreAppearance()
 
     let options: [Option]
     @Binding var selection: Value
     var layout: Layout = .inline
     var minHeight: CGFloat = 36
-    /// The track is glass from iOS 26 (2.8.0). Only for a picker that floats
-    /// above a page as its bar; a picker inside a card keeps the muted track.
     var glassTrack = false
     var surface = JerreaderSurfacePolicy()
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 4) {
-                ForEach(options) { option in
-                    optionButton(option)
+            HStack(spacing: 0) {
+                ForEach(options) { option in optionButton(option) }
+            }
+            .background {
+                GeometryReader { geo in
+                    let width = geo.size.width / CGFloat(max(1, options.count))
+                    let index = options.firstIndex { $0.value == selection } ?? 0
+                    let x = min(max(0, (dragX ?? 0) - width / 2), max(0, geo.size.width - width))
+                    StoreLens()
+                        .frame(width: width)
+                        .scaleEffect(x: dragX == nil || reduceMotion ? 1 : 1.04,
+                                     y: dragX == nil || reduceMotion ? 1 : 0.98)
+                        .offset(x: dragX == nil ? width * CGFloat(index) : x)
+                        .animation(reduceMotion || dragX != nil ? nil :
+                            .interpolatingSpring(stiffness: StoreMotion.lensStiffness, damping: StoreMotion.lensDamping),
+                                   value: selection)
                 }
             }
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { trackWidth = $0 }
+            .simultaneousGesture(DragGesture(minimumDistance: 8)
+                .updating($dragX) { event, state, _ in
+                    if abs(event.translation.width) > abs(event.translation.height) { state = event.location.x }
+                }
+                .onEnded { event in
+                    guard !options.isEmpty, trackWidth > 0, abs(event.translation.width) > abs(event.translation.height) else { return }
+                    let index = Int(event.location.x / trackWidth * CGFloat(options.count))
+                    selection = options[min(max(0, index), options.count - 1)].value
+                })
             .padding(4)
-            .jerreaderCapsuleTrack(glass: glassTrack && surface.drawsGlass, fallback: JerreaderTheme.mutedSurface)
+            .background {
+                let shape = RoundedRectangle(cornerRadius: appearance.palette.radii.segmentBar)
+                if surface.solid { shape.fill(JerreaderTheme.mutedSurface) }
+                else if #available(iOS 26, *), JerreaderGlass.isActive { Color.clear.glassEffect(.regular, in: shape) }
+                else { shape.fill(.regularMaterial) }
+            }
 
             Picker("切换栏目", selection: $selection) {
-                ForEach(options) { option in
-                    Text(option.title).tag(option.value)
-                }
+                ForEach(options) { option in Text(option.title).tag(option.value) }
             }
             .pickerStyle(.menu)
             .frame(minHeight: 44)
@@ -386,27 +407,23 @@ struct JerreaderPillPicker<Value: Hashable>: View {
         .sensoryFeedback(.selection, trigger: selection)
     }
 
+    @State private var trackWidth: CGFloat = 0
+
+    private var previewed: Value {
+        guard let dragX, trackWidth > 0, !options.isEmpty else { return selection }
+        let i = Int(dragX / trackWidth * CGFloat(options.count))
+        return options[min(max(0, i), options.count - 1)].value
+    }
+
     private func optionButton(_ option: Option) -> some View {
         let selected = option.value == selection
         return Button {
-            guard selection != option.value else { return }
-            withAnimation(JerreaderMotion.choose(JerreaderMotion.selection, reduceMotion: reduceMotion)) {
-                selection = option.value
-            }
+            if !selected { selection = option.value }
         } label: {
-            label(for: option, selected: selected)
-                .foregroundStyle(selected ? JerreaderTheme.onPrimaryAction : Color.primary.opacity(0.72))
+            label(for: option, selected: previewed == option.value)
+                .foregroundStyle(JerreaderTheme.text)
                 .frame(maxWidth: .infinity, minHeight: minHeight)
-                .padding(.horizontal, 6)
-                .background {
-                    if selected {
-                        Capsule()
-                            .fill(JerreaderTheme.accent)
-                            .matchedGeometryEffect(id: "selection", in: namespace)
-                            .jerreaderElevation(.card, cornerRadius: minHeight / 2, tint: JerreaderTheme.accent)
-                    }
-                }
-                .contentShape(Capsule())
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .jerreaderIdentifier(option.identifier)
@@ -420,6 +437,7 @@ struct JerreaderPillPicker<Value: Hashable>: View {
             HStack(spacing: 6) {
                 if let icon = option.systemImage {
                     JerreaderSymbol(name: icon, size: 15)
+                        .foregroundStyle(selected ? JerreaderTheme.accent : JerreaderTheme.text)
                         .jerreaderBounce(trigger: selected)
                 }
                 Text(option.title)
@@ -431,6 +449,7 @@ struct JerreaderPillPicker<Value: Hashable>: View {
             VStack(spacing: 3) {
                 if let icon = option.systemImage {
                     JerreaderSymbol(name: icon, size: 17)
+                        .foregroundStyle(selected ? JerreaderTheme.accent : JerreaderTheme.text)
                         .jerreaderBounce(trigger: selected)
                 }
                 Text(option.title)
@@ -445,8 +464,9 @@ struct JerreaderPillPicker<Value: Hashable>: View {
 
 // MARK: - Buttons
 
-/// The one filled accent action of a screen.
+/// The primary action uses the label colour paired with its material.
 struct JerreaderPrimaryButtonStyle: ButtonStyle {
+    var appearance = StoreAppearance()
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -457,28 +477,11 @@ struct JerreaderPrimaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.headline)
-            .foregroundStyle(JerreaderTheme.onPrimaryAction)
+            .foregroundStyle(appearance.palette.buttonText.storeColor)
             .lineLimit(1)
             .frame(maxWidth: fullWidth ? .infinity : nil, minHeight: height)
             .padding(.horizontal, 20)
-            .background {
-                Capsule()
-                    .fill(JerreaderTheme.accent)
-                    .overlay {
-                        Capsule().fill(
-                            LinearGradient(
-                                colors: [Color.white.opacity(0.10), Color.white.opacity(0)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
-                    }
-            }
-            .shadow(
-                color: colorScheme == .dark || !isEnabled ? .clear : JerreaderTheme.accent.opacity(0.28),
-                radius: 12,
-                y: 6
-            )
+            .background(StoreButtonFill())
             .opacity(isEnabled ? 1 : 0.45)
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(
@@ -488,14 +491,14 @@ struct JerreaderPrimaryButtonStyle: ButtonStyle {
     }
 }
 
-/// A quieter action: accent text on an accent tint.
+/// A quieter action on the secondary panel.
 struct JerreaderTintedButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var height: CGFloat = 44
     var fullWidth = false
-    var tint: Color = JerreaderTheme.accent
+    var tint: Color = JerreaderTheme.text
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -504,7 +507,7 @@ struct JerreaderTintedButtonStyle: ButtonStyle {
             .lineLimit(1)
             .frame(maxWidth: fullWidth ? .infinity : nil, minHeight: height)
             .padding(.horizontal, 18)
-            .background(tint.opacity(0.12), in: Capsule())
+            .background(StorePanel(kind: .secondary))
             .opacity(isEnabled ? 1 : 0.45)
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(
@@ -516,33 +519,11 @@ struct JerreaderTintedButtonStyle: ButtonStyle {
 
 // MARK: - Hero card
 
-/// The ink-and-accent background of a hero card: 继续阅读, 今日练习.
 struct JerreaderHeroBackground: View {
     var cornerRadius: CGFloat = JerreaderRadius.hero
 
     var body: some View {
-        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            .fill(
-                LinearGradient(
-                    colors: [JerreaderTheme.accentDeep, JerreaderTheme.ink],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-            )
-            .overlay {
-                GeometryReader { proxy in
-                    RadialGradient(
-                        colors: [Color.white.opacity(0.16), Color.white.opacity(0)],
-                        center: .topLeading,
-                        startRadius: 0,
-                        endRadius: max(proxy.size.width * 0.9, 1)
-                    )
-                }
-                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                .allowsHitTesting(false)
-            }
-            .jerreaderElevation(.raised, cornerRadius: cornerRadius)
-            .accessibilityHidden(true)
+        StorePanel(kind: .hero, raised: true, radius: cornerRadius == JerreaderRadius.hero ? nil : cornerRadius)
     }
 }
 

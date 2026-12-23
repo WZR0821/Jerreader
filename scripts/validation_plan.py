@@ -124,7 +124,9 @@ def host_selection(catalog, changed, explicit=()):
             matches.add("learning-tasks")
         if path.startswith("shared/dictionaries/"):
             matches.update(("bundled-dictionary", "japanese-chinese-lexicon"))
-        if path.startswith("shared/data/"):
+        if path.startswith("shared/data/Storefront/"):
+            matches.add("storefront")
+        elif path.startswith("shared/data/"):
             matches.update(("learning-tasks", "tap-words", "learning-foundation"))
         if path.startswith("shared/parity/"):
             # A fixture can be read indirectly via a loader. Run all consumers

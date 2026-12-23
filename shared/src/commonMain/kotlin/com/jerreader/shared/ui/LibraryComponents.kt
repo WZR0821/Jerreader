@@ -370,7 +370,7 @@ internal fun LibraryContinueReadingCard(
     val relative = book.lastOpenedAtEpochMillis?.let { JerreaderRelativeTime.format(it, nowMillis) }
     val estimate = chapterEstimate?.takeIf(String::isNotBlank)
     val caption = MaterialTheme.typography.bodySmall
-    val captionColor = Color.White.copy(alpha = 0.75f)
+    val captionColor = jerreaderPalette.secondaryText
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -400,12 +400,12 @@ internal fun LibraryContinueReadingCard(
         }
         // At least as tall as the cover, so the progress row sits on the card's bottom edge.
         Column(modifier = Modifier.weight(1f).heightIn(min = 120.dp)) {
-            JerreaderEyebrow(text = "继续阅读", tint = Color.White.copy(alpha = 0.72f))
+            JerreaderEyebrow(text = "继续阅读", tint = jerreaderPalette.secondaryText)
             Text(
                 text = book.title,
                 modifier = Modifier.padding(top = 6.dp),
                 style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                color = Color.White,
+                color = jerreaderPalette.store.text,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
@@ -422,8 +422,8 @@ internal fun LibraryContinueReadingCard(
             Spacer(Modifier.weight(1f))
             JerreaderProgressBar(
                 progress = LibraryShelfFormat.clampedProgress(book.lastReadProgress).toFloat(),
-                tint = Color.White,
-                track = Color.White.copy(alpha = 0.25f)
+                tint = jerreaderPalette.accent,
+                track = jerreaderPalette.line
             )
             Row(
                 modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
@@ -572,7 +572,7 @@ internal fun LibraryReadingStatsCard(
 
 // region Header, sort and folders
 
-/** 所有书籍 with its count, and [content] (the sort capsule) on the right. */
+/** 全部小说 with its count, and [content] (the sort capsule) on the right. */
 @Composable
 internal fun LibraryShelfSectionHeader(
     title: String,
@@ -607,7 +607,7 @@ internal fun LibraryShelfSectionHeader(
     }
 }
 
-/** The sort order as a capsule beside 所有书籍: the same choice as the toolbar menu's 排序方式. */
+/** The sort order as a capsule beside 全部小说: the same choice as the toolbar menu's 排序方式. */
 @Composable
 internal fun LibrarySortCapsule(
     selected: LibrarySortOrder,
@@ -1097,7 +1097,7 @@ internal fun LibraryNoMatchView(
 }
 
 /**
- * The empty shelf: the date line, the 书籍｜漫画 switch ([header], 2.5.0), then
+ * The empty shelf: the date line, the 小说｜漫画 switch ([header], 2.5.0), then
  * an icon block, a title, import and restore for the section on show. The
  * block sits a third of the way down the free space, and the page scrolls
  * instead when large text makes it taller than the screen (iOS
@@ -1329,7 +1329,7 @@ internal fun Modifier.librarySectionEnter(kind: LibraryShelfKind, isEnabled: Boo
     }
 }
 
-/** 书籍｜漫画 (2.5.0): the shelf's two sections, under the date line. */
+/** 小说｜漫画 (2.5.0): the shelf's two sections, under the date line. */
 @Composable
 internal fun LibraryShelfKindPicker(
     selected: LibraryShelfKind,

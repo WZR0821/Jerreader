@@ -55,7 +55,7 @@ fun libraryImportFootnote(shelf: LibraryShelfKind): String = when (shelf) {
     LibraryShelfKind.BOOKS ->
         "支持 EPUB、PDF、DOCX 和 TXT；扫描 PDF 可按需使用本机 OCR。漫画请先切到“漫画”再导入。不支持受 DRM 保护的书籍、旧式 .doc 或整本上传翻译。"
     LibraryShelfKind.COMICS ->
-        "支持 $JERREADER_COMIC_FORMATS。在这里导入的 EPUB、PDF 都按漫画阅读；文字书请先切到“书籍”再导入。不支持受 DRM 保护的漫画。"
+        "支持 $JERREADER_COMIC_FORMATS。在这里导入的 EPUB、PDF 都按漫画阅读；文字书请先切到“小说”再导入。不支持受 DRM 保护的漫画。"
 }
 
 /** Shared icon keys; the iOS import sheet uses the same ones. */

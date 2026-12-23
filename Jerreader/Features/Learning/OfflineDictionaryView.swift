@@ -18,12 +18,12 @@ struct OfflineDictionaryView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     LearningChip(
                         text: installed ? "已下载" : "未下载",
-                        tint: installed ? JerreaderTheme.jade : Color.secondary
+                        tint: installed ? JerreaderTheme.jade : JerreaderTheme.secondaryText
                     )
                 }
                 LearningHint(text: "下载 65.9 MB，安装需预留 300 MB，用于离线查词。")
                 if busy { ProgressView(removing ? "正在卸载…" : "正在下载并建立索引…").font(.subheadline) }
-                if let status { Text(status).font(.caption).foregroundStyle(.secondary) }
+                if let status { Text(status).font(.caption).foregroundStyle(JerreaderTheme.secondaryText) }
                 HStack(spacing: JerreaderSpacing.sm) {
                     Button(busy && !removing ? "取消下载" : "下载") {
                         if busy { task?.cancel(); return }
@@ -84,20 +84,20 @@ struct OfflineDictionaryView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(BundledDictionaryInfo.japaneseTitle).font(.subheadline.weight(.semibold))
                         Text(BundledDictionaryInfo.japaneseAttribution).font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(JerreaderTheme.secondaryText)
                     }
                 }
             }
             .buttonStyle(JerreaderPressButtonStyle(pressedScale: 0.98))
             Link(destination: BundledDictionaryInfo.japaneseLicenseURL) {
                 bundledRow {
-                    Text(BundledDictionaryInfo.jlptCredit).font(.caption).foregroundStyle(.secondary)
+                    Text(BundledDictionaryInfo.jlptCredit).font(.caption).foregroundStyle(JerreaderTheme.secondaryText)
                 }
             }
             .buttonStyle(JerreaderPressButtonStyle(pressedScale: 0.98))
             .accessibilityIdentifier("credit-jlpt")
             bundledRow {
-                Text(BundledDictionaryInfo.tapWordCredit).font(.caption).foregroundStyle(.secondary)
+                Text(BundledDictionaryInfo.tapWordCredit).font(.caption).foregroundStyle(JerreaderTheme.secondaryText)
             }
             .accessibilityIdentifier("credit-tapword")
         }
@@ -106,7 +106,7 @@ struct OfflineDictionaryView: View {
     private func bundledRow<RowLabel: View>(@ViewBuilder _ label: () -> RowLabel) -> some View {
         HStack(alignment: .center, spacing: JerreaderSpacing.sm) {
             label()
-                .foregroundStyle(.primary)
+                .foregroundStyle(JerreaderTheme.text)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)

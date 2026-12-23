@@ -103,7 +103,7 @@ struct QuizSessionView: View {
         LearningCard {
             Text(payload.prompt).font(.headline).accessibilityIdentifier("quiz-prompt")
             if let sentence = payload.sentence {
-                Text(sentence).font(.body).foregroundStyle(.primary).accessibilityIdentifier("quiz-sentence")
+                Text(sentence).font(.body).foregroundStyle(JerreaderTheme.text).accessibilityIdentifier("quiz-sentence")
             }
         }
         if payload.isOrder { orderBody(payload) } else { choiceBody(payload) }
@@ -200,7 +200,7 @@ struct QuizSessionView: View {
                 .accessibilityIdentifier("quiz-result")
             if payload.isOrder {
                 Text(payload.order.compactMap { payload.parts.indices.contains($0) ? payload.parts[$0] : nil }.joined())
-                    .font(.subheadline).foregroundStyle(.secondary)
+                    .font(.subheadline).foregroundStyle(JerreaderTheme.secondaryText)
             }
             if let question = currentQuestion, let source = QuizSourceLink.request(question, in: modelContext) {
                 Button("回到原文") { reader = source }
@@ -219,11 +219,11 @@ struct QuizSessionView: View {
                         NavigationLink("查看笔记") { QuizNoteDetail(answer: answer, question: question) }
                     }
                     Text("重讲会再次发送本题、答案和所选项，可能产生费用。原笔记保留。")
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .font(.footnote).foregroundStyle(JerreaderTheme.secondaryText)
                     Button(explaining ? "正在讲……" : "重新讲解") { explain(payload) }
                         .buttonStyle(LearningActionStyle(kind: .plain)).disabled(explaining)
                 } else {
-                    Text("发送本题、答案和所选项给 AI，可能产生费用。").font(.footnote).foregroundStyle(.secondary)
+                    Text("发送本题、答案和所选项给 AI，可能产生费用。").font(.footnote).foregroundStyle(JerreaderTheme.secondaryText)
                     Button(explaining ? "正在讲……" : "讲一下") { explain(payload) }
                         .buttonStyle(LearningActionStyle(kind: .tinted)).disabled(explaining).accessibilityIdentifier("quiz-explain")
                 }
@@ -306,7 +306,7 @@ struct QuizSessionView: View {
             LearningCard {
                 Text(results.isEmpty ? "本组已无有效题" : "答对 \(right) / \(results.count)").font(.title2.weight(.bold)).accessibilityIdentifier("quiz-score")
                 if !results.isEmpty && right == results.count {
-                    Text("这组没有错题。").foregroundStyle(.secondary)
+                    Text("这组没有错题。").foregroundStyle(JerreaderTheme.secondaryText)
                 } else if !weakNames.isEmpty {
                     Text("最薄弱的点").font(.subheadline.weight(.semibold))
                     ForEach(weakNames, id: \.self) { Text("· \($0)") }
@@ -334,7 +334,7 @@ struct QuizHistoryView: View {
 
     var body: some View {
         List {
-            if history.isEmpty { Text("练习后，答卷和讲解会保存在这里。").foregroundStyle(.secondary) }
+            if history.isEmpty { Text("练习后，答卷和讲解会保存在这里。").foregroundStyle(JerreaderTheme.secondaryText) }
             ForEach(history) { group in
                 NavigationLink {
                     if group.status == "done" { QuizAnswerSheet(set: group) }
@@ -342,7 +342,7 @@ struct QuizHistoryView: View {
                 } label: {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(label(group))
-                        Text(group.createdAt, format: .dateTime.month().day().hour().minute()).font(.caption).foregroundStyle(.secondary)
+                        Text(group.createdAt, format: .dateTime.month().day().hour().minute()).font(.caption).foregroundStyle(JerreaderTheme.secondaryText)
                     }
                 }
             }
@@ -381,13 +381,13 @@ struct QuizAnswerSheet: View {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(payload.sentence ?? payload.prompt)
                             Text(row.answer.correct ? "答对" : "答错").foregroundStyle(row.answer.correct ? JerreaderTheme.jade : JerreaderTheme.vermilion)
-                            if let note = row.answer.explanationNote { Text(readerAnswerDisplay(note)).lineLimit(2).foregroundStyle(.secondary) }
+                            if let note = row.answer.explanationNote { Text(readerAnswerDisplay(note)).lineLimit(2).foregroundStyle(JerreaderTheme.secondaryText) }
                         }
                     }
                 } else if let pair = try? JSONDecoder().decode([String].self, from: Data(row.question.payloadJson.utf8)), pair.count == 2 {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(pair[0])
-                        Text(pair[1]).foregroundStyle(.secondary)
+                        Text(pair[1]).foregroundStyle(JerreaderTheme.secondaryText)
                         if let request = QuizSourceLink.request(row.question, in: context) {
                             Button("回到原文") { reader = request }
                         }

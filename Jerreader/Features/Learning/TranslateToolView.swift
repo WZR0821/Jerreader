@@ -530,14 +530,14 @@ struct TranslateToolView: View {
                 HStack(spacing: 6) {
                     Label("服务", systemImage: providerSymbol)
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(JerreaderTheme.secondaryText)
                     Spacer(minLength: 8)
                     Text(provider.shortTitle)
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(JerreaderTheme.text)
                         .lineLimit(1)
                     JerreaderSymbol(name: "chevron.down", size: 13)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(JerreaderTheme.secondaryText)
                 }
                 .padding(.horizontal, 16)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -583,7 +583,7 @@ struct TranslateToolView: View {
                 Text("正在补充词典形、读音和释义…")
             }
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(JerreaderTheme.secondaryText)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(14)
                 .background(
@@ -607,14 +607,14 @@ struct TranslateToolView: View {
 
                 Text("词典结果已自动记入历史；收藏后会保留在生词本。")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
                     .padding(.horizontal, 4)
             }
         } else if mode == .word, let wordLookupErrorMessage {
             VStack(alignment: .leading, spacing: 10) {
                 Label(wordLookupErrorMessage, systemImage: "book.closed")
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
 
                 if let request = wordLookupRetryRequest {
                     Button("查询在线词典") { beginWordLookup(for: request, online: true) }
@@ -676,7 +676,7 @@ struct TranslateToolView: View {
                 JerreaderSymbol(name: "arrow.left.arrow.right", size: 18)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(
-                        canSwapLanguages ? JerreaderTheme.accent : Color.secondary
+                        canSwapLanguages ? JerreaderTheme.accent : JerreaderTheme.secondaryText
                     )
                     .rotationEffect(.degrees(swapTurn))
                     .frame(width: 44, height: 44)
@@ -723,7 +723,7 @@ struct TranslateToolView: View {
                     .lineLimit(1)
                 JerreaderSymbol(name: "chevron.down", size: 12)
             }
-            .foregroundStyle(.primary)
+            .foregroundStyle(JerreaderTheme.text)
             .frame(maxWidth: .infinity)
             .frame(minHeight: 44)
             .contentShape(Rectangle())
@@ -846,7 +846,7 @@ struct TranslateToolView: View {
         JerreaderLabel(title: targetLanguage.displayName, icon: "text.bubble", size: 13)
             .font(.caption.weight(.semibold))
             .tracking(0.6)
-            .foregroundStyle(JerreaderTheme.accent)
+            .foregroundStyle(JerreaderTheme.text)
             .lineLimit(1)
     }
 
@@ -876,7 +876,7 @@ struct TranslateToolView: View {
     private var outputText: some View {
         if let result {
             if japaneseFuriganaEnabled, result.sourceLanguage == .japanese {
-                Text("原文注音").font(.caption).foregroundStyle(.secondary)
+                Text("原文注音").font(.caption).foregroundStyle(JerreaderTheme.secondaryText)
                 JapaneseFuriganaText(text: result.sourceText, identifier: "japanese-source-furigana")
             }
             if japaneseFuriganaEnabled, targetLanguage == .japanese {
@@ -899,13 +899,13 @@ struct TranslateToolView: View {
                         ? "正在准备 Apple 翻译…"
                         : "正在请求 AI 翻译…"
                 )
-                .foregroundStyle(.secondary)
+                .foregroundStyle(JerreaderTheme.secondaryText)
             }
             .font(.subheadline)
         } else {
             Text("译文会显示在这里")
                 .font(.body)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(JerreaderTheme.secondaryText)
         }
     }
 
@@ -914,8 +914,8 @@ struct TranslateToolView: View {
             .font(.caption.monospacedDigit())
             .foregroundStyle(
                 trimmedInput.count > mode.maximumCharacterCount
-                    ? Color.red
-                    : .secondary
+                    ? JerreaderTheme.vermilion
+                    : JerreaderTheme.secondaryText
             )
     }
 
@@ -961,10 +961,12 @@ struct TranslateToolView: View {
                     UIPasteboard.general.string = result.translatedText
                     didCopy = true
                 } label: {
-                    Label(
-                        didCopy ? "已复制" : "复制",
-                        systemImage: didCopy ? "checkmark" : "doc.on.doc"
-                    )
+                    Label {
+                        Text(didCopy ? "已复制" : "复制")
+                    } icon: {
+                        Image(systemName: didCopy ? "checkmark" : "doc.on.doc")
+                            .foregroundStyle(JerreaderTheme.accent)
+                    }
                     .font(.subheadline.weight(.semibold))
                     .contentTransition(.opacity)
                     .frame(minHeight: 44)
@@ -977,6 +979,7 @@ struct TranslateToolView: View {
                         Text(didSaveFavorite ? "已收藏" : "收藏")
                     } icon: {
                         Image(systemName: didSaveFavorite ? "star.fill" : "star")
+                            .foregroundStyle(JerreaderTheme.accent)
                             .jerreaderBounce(trigger: didSaveFavorite)
                     }
                     .font(.subheadline.weight(.semibold))
@@ -992,7 +995,7 @@ struct TranslateToolView: View {
             if result.isFromCache {
                 Text("缓存")
                     .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(JerreaderTheme.secondaryText)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
                     .background(JerreaderTheme.mutedSurface, in: Capsule())
@@ -1000,13 +1003,13 @@ struct TranslateToolView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .buttonStyle(.plain)
-        .foregroundStyle(JerreaderTheme.accent)
+        .foregroundStyle(JerreaderTheme.text)
     }
 
     private var providerHelp: some View {
         Label(providerDescription, systemImage: providerSymbol)
             .font(.caption)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(JerreaderTheme.text)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 2)
             .accessibilityIdentifier("standalone-translation-provider-help")

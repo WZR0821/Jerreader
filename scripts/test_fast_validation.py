@@ -197,6 +197,7 @@ class Isolated(unittest.TestCase):
             self.assertEqual(plan.host_selection(catalog, change)[0], names)
         self.assertEqual(plan.host_selection(catalog, ["scripts/test_parity_fixtures.swift"])[0], ["parity-fixtures"])
         self.assertIn("learning-tasks", plan.host_selection(catalog, [plan.HOST_EXTRA[0]])[0])
+        self.assertEqual(plan.host_selection(catalog, ["shared/data/Storefront/titles.json"])[0], ["storefront"])
         for path in ("shared/data/x", "shared/dictionaries/y"):
             selected = set(plan.host_selection(catalog, [path])[0])
             self.assertTrue(selected and selected <= set(names))

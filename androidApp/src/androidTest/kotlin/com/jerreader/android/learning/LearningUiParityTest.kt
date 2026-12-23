@@ -354,8 +354,8 @@ class LearningUiParityTest {
         ActivityScenario.launch<com.jerreader.android.MainActivity>(intent).use {
             waitFor("书架"); capture("android-library")
             // 书籍｜漫画 (2.5.0): a fresh install starts on 书籍.
-            waitFor("书籍"); waitFor("漫画"); waitFor("把下一本书放进来")
-            tap("书架更多操作"); waitFor("排序方式"); waitFor("批量整理书籍")
+            waitFor("小说"); waitFor("漫画"); waitFor("把下一本书放进来")
+            tap("书架更多操作"); waitFor("排序方式"); waitFor("批量整理小说")
             tap("最近")
             // As on iOS, "+" first asks for a format; the system picker then
             // accepts only that type and greys the other files out.
@@ -385,22 +385,22 @@ class LearningUiParityTest {
             capture("android-import-options-comics")
             tap("取消"); settleScreen(); check(find("先选择文件格式") == null)
             // Back to 书籍, which the next launch remembers.
-            tap("书籍"); waitFor("把下一本书放进来")
+            tap("小说"); waitFor("把下一本书放进来")
             tap("学习"); waitFor("今天"); waitFor("去书架"); capture("android-main-today")
             tap("翻译"); waitFor("词语"); capture("android-main-learning"); assertOneScreen("服务")
             setInput("practice draft")
             tap("设置"); waitFor("默认阅读排版"); capture("android-settings"); assertOneScreen("默认阅读排版", last = "Jerry Wong")
-            tap("界面主题"); waitFor("海蓝"); waitFor("学习"); capture("android-settings-theme")
-            // 2.0.1: the page also carries 外观模式, eight colours and 背景光晕.
-            waitFor("外观模式"); waitFor("跟随系统"); waitFor("松石"); waitFor("石墨")
-            tap("森林"); tap("海蓝")
-            reveal("背景光晕"); capture("android-settings-theme-lower")
+            tap("界面主题"); waitFor("玻璃书店"); waitFor("学习"); capture("android-settings-theme")
+            // 2.0.1: the page also carries 外观模式, four storefronts and 背景质感.
+            waitFor("外观模式"); waitFor("跟随系统"); waitFor("紫藤花廊"); waitFor("清水展厅")
+            tap("老图书馆"); tap("玻璃书店")
+            reveal("背景质感"); capture("android-settings-theme-lower")
             tap("深色"); capture("android-settings-theme-dark"); tap("跟随系统")
             // 2.0.1: leaving 设置 from a sub-page and coming back lands on
             // its first page, as on iOS, rather than on the page left open.
             tap("学习"); waitFor("practice draft")
             tap("设置"); waitFor("默认阅读排版"); settleScreen()
-            check(find("主题色系") == null) { "设置 must reopen on its first page" }
+            check(find("主题风格") == null) { "设置 must reopen on its first page" }
             tap("默认阅读排版"); waitFor("字体与字号"); waitFor("学习"); capture("android-settings-reader")
             reveal("日文原版排版"); capture("android-settings-reader-lower"); back()
             tap("数据与隐私"); waitFor("写出副本"); waitFor("学习"); capture("android-settings-privacy"); back()
@@ -1096,7 +1096,7 @@ class LearningUiParityTest {
     @Test fun libraryListsTheFixtureBooksAndEditsOne() {
         launch().use {
             // The fixture's 42% progress adds 继续阅读 and 阅读统计 above the grid, so the book's title is below the fold.
-            tap("书架"); waitFor("所有书籍"); reveal("中日阅读练习"); capture("android-library-populated")
+            tap("书架"); waitFor("全部小说"); reveal("中日阅读练习"); capture("android-library-populated")
             reveal("中日阅读练习的更多操作"); tap("中日阅读练习的更多操作"); tap("编辑书籍信息"); waitFor("管理书籍"); waitFor("更换封面"); capture("android-book-editor")
             tap("更换封面"); waitForFolderPicker(); capture("android-cover-picker"); back()
             waitFor("管理书籍"); check(find("撤销新封面") == null); waitFor("中日阅读练习")
@@ -1110,10 +1110,10 @@ class LearningUiParityTest {
      */
     @Test fun keyPageBatchOrganizeSheet() {
         launch().use {
-            tap("书架"); waitFor("所有书籍")
+            tap("书架"); waitFor("全部小说")
             // The shelf has books: the switch at the top is a glass pill inside the shelf; go to 漫画 and back first.
-            tap("漫画"); settleScreen(); tap("书籍"); settleScreen()
-            tap("书架更多操作"); waitFor("批量整理书籍"); tap("批量整理书籍")
+            tap("漫画"); settleScreen(); tap("小说"); settleScreen()
+            tap("书架更多操作"); waitFor("批量整理小说"); tap("批量整理小说")
             waitFor("已选择 0 本")
             capture("library-batch-organize__s01__android")
             tap("中日阅读练习"); waitFor("已选择 1 本")
@@ -1244,7 +1244,7 @@ class LearningUiParityTest {
      */
     @Test fun importPageStaysOpenAndSaysWhyOnAWrongPick() {
         launch().use {
-            tap("书架"); waitFor("所有书籍")
+            tap("书架"); waitFor("全部小说")
             tap("导入电子书"); waitFor("选择文档的传输方式")
             waitFor("选到不支持的文件时会提示，不会导入。")
             check(find("系统文件选择器里，其他格式的文件会变灰、不能选。") == null) { "The old footnote is still there" }
