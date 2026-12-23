@@ -1038,7 +1038,7 @@ private fun SettingsHome(
             // iOS rows are 55.33 apart on a 430x932 phone (measured, 2.10.0 A2): fixed, not stretched.
             val row = Modifier.height(SettingsHomeRowHeight)
             val title = Modifier.stretch(8.dp)
-            HomeBrand(Modifier.stretch(20.dp))
+            HomeBrand(Modifier.stretch(20.dp).padding(top = 16.dp))
             HomeGroupTitle("阅读", title)
             HomeRow(
                 title = "界面主题", value = appPreferences.theme.title,
@@ -1215,10 +1215,14 @@ private fun HomeBrand(modifier: Modifier = Modifier) {
  */
 @Composable
 private fun HomeGroupTitle(title: String, modifier: Modifier = Modifier) {
-    com.jerreader.shared.ui.StoreGroupLabel(
-        title,
-        modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 5.dp).semantics { heading() }
-    )
+    // The column measures its rows at full width. Keep that constraint
+    // on the row, leaving the backing of the small label at its natural size.
+    Box(
+        modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 5.dp),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        com.jerreader.shared.ui.StoreGroupLabel(title, Modifier.semantics { heading() })
+    }
 }
 
 /**

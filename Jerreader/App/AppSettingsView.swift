@@ -64,6 +64,7 @@ struct AppSettingsView: View {
                     SettingsGroupCards(groups: groups)
                 }
                 .padding(.horizontal, margin)
+                .padding(.top, size.width < 600 ? 16 : 0)
                 .frame(maxWidth: 720)
                 .frame(maxWidth: .infinity)
             }

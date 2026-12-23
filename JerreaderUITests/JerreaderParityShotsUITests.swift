@@ -211,6 +211,8 @@ final class JerreaderParityShotsUITests: XCTestCase {
             attach("u1-ipad-landscape-settings", wholeScreen: true)
         }
         XCUIDevice.shared.orientation = .portrait
+        storeLaunch("amber", "settings")
+        attach("u1-library-light-settings")
         for page in ["home", "today", "settings"] {
             storeLaunch("ocean", page, many: page == "home", narrow: true)
             attach("u1-ipad-390pt-" + page)

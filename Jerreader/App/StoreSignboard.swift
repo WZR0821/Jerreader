@@ -260,6 +260,7 @@ private struct StoreCurtain: View {
 
 private struct StorefrontPage: ViewModifier {
     @Environment(\.isSearching) private var isSearching
+    @Environment(\.horizontalSizeClass) private var sizeClass
     let title: StoreTitle
     var appearance = StoreAppearance()
     let home: Bool
@@ -306,13 +307,18 @@ private struct StorefrontPage: ViewModifier {
         // A clear bar lets the walnut underlay show through the navigation and status bars.
         .toolbarBackground(Color.clear, for: .navigationBar)
         .toolbarBackground(walnut ? .visible : .hidden, for: .navigationBar)
-        .toolbarColorScheme(walnut ? .dark : nil, for: .navigationBar, .tabBar)
-        .toolbarBackground(walnut ? .visible : .automatic, for: .tabBar)
+        .toolbarColorScheme(walnut ? .dark : nil, for: .navigationBar)
+        .storeTopTabScheme(walnut && sizeClass == .regular && UIDevice.current.userInterfaceIdiom == .pad)
         .toolbar { ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) } }
     }
 }
 
 extension View {
+    func storeTopTabScheme(_ woodenHeader: Bool) -> some View {
+        toolbarColorScheme(woodenHeader ? .dark : nil, for: .tabBar)
+            .toolbarBackground(woodenHeader ? .visible : .automatic, for: .tabBar)
+    }
+
     func storePage(_ title: StoreTitle, home: Bool = false) -> some View {
         modifier(StorefrontPage(title: title, home: home))
     }
