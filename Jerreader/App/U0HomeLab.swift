@@ -47,6 +47,7 @@ struct ProbeVertical: UIViewRepresentable {
 }
 
 private struct ProbeLens: View {
+    @Environment(\.colorScheme) private var scheme
     @State private var chosen = 1
     var body: some View {
         HStack(spacing: 0) {
@@ -55,8 +56,9 @@ private struct ProbeLens: View {
                     withAnimation(.interpolatingSpring(stiffness: 300, damping: 27)) { chosen = i }
                 } label: {
                     Text(label).font(.system(size: 15, weight: chosen == i ? .semibold : .regular))
-                        .foregroundStyle(.primary).frame(maxWidth: .infinity, minHeight: 44)
-                }.accessibilityAddTraits(chosen == i ? .isSelected : [])
+                        .foregroundStyle(scheme == .dark ? Color.white : Color(red: 0.102, green: 0.141, blue: 0.149))
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }.buttonStyle(.plain).accessibilityAddTraits(chosen == i ? .isSelected : [])
             }
         }
         .background {
@@ -138,12 +140,15 @@ struct U0HomeLab: View {
             if !Task.isCancelled { captured = nil }
         }
     }
+    private var backdrop: some View {
+        LinearGradient(colors: dark ? [Color(red: 0.10, green: 0.18, blue: 0.27), .black] : [
+            Color(red: 0.96, green: 0.92, blue: 0.84), Color(red: 0.64, green: 0.83, blue: 0.76)
+        ], startPoint: .topLeading, endPoint: .bottomTrailing).ignoresSafeArea()
+    }
     var body: some View {
         ZStack(alignment: .bottom) {
-            LinearGradient(colors: dark ? [.indigo, .black] : [Color(red: 0.96, green: 0.92, blue: 0.84), Color(red: 0.64, green: 0.83, blue: 0.76)], startPoint: .topLeading, endPoint: .bottomTrailing)
-                .ignoresSafeArea()
             TabView(selection: $selected) {
-                specimen.toolbar(.hidden, for: .tabBar).tag(0)
+                ZStack { backdrop; specimen }.toolbar(.hidden, for: .tabBar).tag(0)
                 ScrollView {
                     LazyVStack {
                         ForEach(0..<80, id: \.self) { n in
@@ -151,8 +156,8 @@ struct U0HomeLab: View {
                                 .background(.background.opacity(0.85), in: RoundedRectangle(cornerRadius: 10))
                         }
                     }.padding().padding(.bottom, 100)
-                }.toolbar(.hidden, for: .tabBar).tag(1)
-                ProbeShelf().toolbar(.hidden, for: .tabBar).tag(2)
+                }.background { backdrop }.toolbar(.hidden, for: .tabBar).tag(1)
+                ZStack { backdrop; ProbeShelf() }.toolbar(.hidden, for: .tabBar).tag(2)
             }
             .tabViewStyle(.tabBarOnly)
             if !focused {

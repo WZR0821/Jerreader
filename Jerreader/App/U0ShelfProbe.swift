@@ -128,6 +128,7 @@ private struct ShelfRecognizerBridge: UIGestureRecognizerRepresentable {
 /// Orthographic projection about the common edge of two perpendicular faces.
 nonisolated struct ProbeBinding: View, Animatable {
     var angle: Double
+    var title = "銀河鉄道の夜"
     var animatableData: Double {
         get { angle }
         set { angle = newValue }
@@ -144,7 +145,7 @@ nonisolated struct ProbeBinding: View, Animatable {
                 Rectangle().strokeBorder(.yellow.opacity(0.55), lineWidth: 0.8).padding(7)
                 VStack(spacing: 13) {
                     Image(systemName: "moon.stars").font(.title2)
-                    Text("銀河鉄道の夜").font(.system(size: 14, design: .serif))
+                    Text(title).font(.system(size: 14, design: .serif))
                     Text("宮沢賢治").font(.caption2)
                 }.foregroundStyle(.white)
             }
@@ -156,12 +157,13 @@ nonisolated struct ProbeBinding: View, Animatable {
     @MainActor private var spineFace: some View {
         ZStack {
             LinearGradient(colors: [.black, .teal, .black.opacity(0.88)], startPoint: .leading, endPoint: .trailing)
-            ProbeVertical(text: "銀河鉄道の夜", size: 11.5, ink: .white).frame(width: 24, height: 118)
+            ProbeVertical(text: title, size: 11.5, ink: .white).frame(width: 24, height: 118)
         }.frame(width: 34, height: 156)
     }
 }
 
 struct ProbeShelf: View {
+    private let names = ["檸檬", "春と修羅", "こころ", "銀河鉄道の夜"]
     @State private var raised: Int?
     @State private var tilt: Double = 0
     @State private var position: CGFloat = 0
@@ -203,7 +205,7 @@ struct ProbeShelf: View {
                                 ZStack {
                                     Color(hue: Double(i % 8) / 9, saturation: 0.4, brightness: 0.58)
                                     LinearGradient(colors: [.black.opacity(0.25), .white.opacity(0.12), .clear, .black.opacity(0.28)], startPoint: .leading, endPoint: .trailing)
-                                    ProbeVertical(text: ["檸檬", "春と修羅", "こころ", "銀河鉄道の夜"][i % 4], size: 11.5, ink: .white)
+                                    ProbeVertical(text: names[i % 4], size: 11.5, ink: .white)
                                         .frame(width: 22, height: 103)
                                 }
                                 .frame(width: 34, height: h)
@@ -237,7 +239,7 @@ struct ProbeShelf: View {
                     let progress = max(0, (flight - 0.2) / 0.8)
                     let turn = max(0, (progress - 0.75) * 4)
                     let origin = CGFloat(active * 36 + 17) + position
-                    ProbeBinding(angle: turn * .pi / 2)
+                    ProbeBinding(angle: turn * .pi / 2, title: names[active % 4])
                         .position(x: origin + (width / 2 - origin) * turn,
                                   y: 102 - 22 * min(1, flight * 5) + 224 * progress)
                         .allowsHitTesting(false)
