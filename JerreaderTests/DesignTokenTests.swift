@@ -42,10 +42,12 @@ final class DesignTokenTests: XCTestCase {
         }
     }
 
-    private func rgba(_ color: Color, dark: Bool) -> RGBA {
-        let ui = UIColor(color).resolvedColor(
-            with: UITraitCollection(userInterfaceStyle: dark ? .dark : .light)
-        )
+    private func rgba(_ color: Color, dark: Bool, highContrast: Bool = false) -> RGBA {
+        let traits = UITraitCollection {
+            $0.userInterfaceStyle = dark ? .dark : .light
+            $0.accessibilityContrast = highContrast ? .high : .normal
+        }
+        let ui = UIColor(color).resolvedColor(with: traits)
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         ui.getRed(&r, green: &g, blue: &b, alpha: &a)
         return RGBA(red: r, green: g, blue: b, alpha: a)
@@ -135,6 +137,21 @@ final class DesignTokenTests: XCTestCase {
                 for (stop, value) in zip(stops, palette.button) {
                     assertColor(rgba(value.storeColor, dark: dark), stop["color"], "\(name) button")
                 }
+            }
+        }
+    }
+
+    func testIncreasedContrastUsesBodyTextAndDoublesSeparatorOpacity() {
+        for choice in JerreaderThemeColorChoice.visible {
+            let detail = JerreaderTheme.color(\.secondaryText, for: choice)
+            let rule = JerreaderTheme.color(\.separator, for: choice)
+            for dark in [false, true] {
+                let mode = dark ? "dark" : "light"
+                let colors = need("themes", choice.storefront.rawValue, mode)
+                assertColor(rgba(detail, dark: dark, highContrast: true), colors["text"], "\(choice) \(mode)")
+                let alpha = Double(choice.storefront.palette(dark: dark).separator >> 24) / 255
+                XCTAssertEqual(rgba(rule, dark: dark).alpha, alpha, accuracy: 0.005)
+                XCTAssertEqual(rgba(rule, dark: dark, highContrast: true).alpha, min(1, 2 * alpha), accuracy: 0.005)
             }
         }
     }

@@ -98,20 +98,42 @@ enum JerreaderThemePreferences {
     }
 }
 
+/// Resolve these two roles in the view's environment. A UIKit dynamic color
+/// provider can run off the main actor and cannot query UIAccessibility there.
+private struct StoreContrastColor: ShapeStyle, Hashable {
+    enum Role { case secondaryText, separator }
+    let theme: StoreTheme
+    let role: Role
+
+    func resolve(in environment: EnvironmentValues) -> Color.Resolved {
+        let palette = theme.palette(dark: environment.colorScheme == .dark)
+        let high = environment.colorSchemeContrast == .increased || environment.accessibilityReduceTransparency
+        switch role {
+        case .secondaryText:
+            return (high ? palette.text : palette.secondaryText).storeColor.resolve(in: environment)
+        case .separator:
+            var color = palette.separator.storeColor.resolve(in: environment)
+            if high { color.opacity = min(1, 2 * color.opacity) }
+            return color
+        }
+    }
+}
+
 enum JerreaderTheme {
     static func color(_ key: KeyPath<StorePalette, UInt32>,
                       for choice: JerreaderThemeColorChoice = JerreaderThemePreferences.current()) -> Color {
         let theme = choice.storefront
+        if key == \StorePalette.secondaryText {
+            return Color(StoreContrastColor(theme: theme, role: .secondaryText))
+        }
+        if key == \StorePalette.separator {
+            return Color(StoreContrastColor(theme: theme, role: .separator))
+        }
         let light = theme.palette(dark: false)[keyPath: key]
         let dark = theme.palette(dark: true)[keyPath: key]
-        let secondary = key == \StorePalette.secondaryText
-        let separator = key == \StorePalette.separator
         return Color(uiColor: UIColor { traits in
-            let night = traits.userInterfaceStyle == .dark
-            let high = traits.accessibilityContrast == .high || UIAccessibility.isReduceTransparencyEnabled
-            let value = secondary && high ? theme.palette(dark: night).text : night ? dark : light
-            let alpha = CGFloat(value >> 24) / 255
-            return UIColor(jerreaderHex: value, alpha: high && separator ? min(1, 2 * alpha) : alpha)
+            let value = traits.userInterfaceStyle == .dark ? dark : light
+            return UIColor(jerreaderHex: value, alpha: CGFloat(value >> 24) / 255)
         })
     }
 
