@@ -85,10 +85,8 @@ struct U0HomeLab: View {
     @State private var query = ""
     @FocusState private var focused: Bool
     @State private var dark = false
-    @State private var captured: UIImage?
-    @State private var center = CGPoint.zero
-    @State private var progress: CGFloat = 0
-    @State private var reveal: Task<Void, Never>?
+    @State private var reveal = ProbeIris()
+    @State private var metrics = ""
     private var legacy: Bool { !JerreaderGlass.isActive }
     private let titles = ["书架", "学习", "设置"]
     private let symbols = ["books.vertical", "character.book.closed", "gearshape"]
@@ -114,7 +112,7 @@ struct U0HomeLab: View {
                 }
                 .padding(18).background(Color(red: 0.99, green: 0.975, blue: 0.924), in: RoundedRectangle(cornerRadius: 5))
             }
-            Text(legacy ? "旧系统材质" : "系统玻璃").font(.caption).accessibilityIdentifier("probe-glass")
+            Text(legacy ? "旧系统材质" : "系统玻璃").font(.caption).accessibilityIdentifier("probe-glass").accessibilityValue(metrics)
             TextField("搜索", text: $query).focused($focused)
                 .textFieldStyle(.roundedBorder).padding(.horizontal, 24)
             GeometryReader { g in
@@ -135,20 +133,10 @@ struct U0HomeLab: View {
     }
     private func changeScene(_ frame: CGRect) {
         guard let window = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return }
-        reveal?.cancel()
-        center = CGPoint(x: frame.midX, y: frame.midY)
-        let renderer = UIGraphicsImageRenderer(bounds: window.bounds)
-        captured = renderer.image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
-        progress = 0
+        reveal.capture(window, point: CGPoint(x: frame.midX, y: frame.midY))
         dark.toggle()
-        reveal = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(32))
-            guard !Task.isCancelled else { return }
-            let inspection = ProcessInfo.processInfo.arguments.contains("--jerreader-u0-inspect")
-            withAnimation(.timingCurve(0.42, 0.04, 0.22, 1, duration: inspection ? 4 : 0.88)) { progress = 1 }
-            try? await Task.sleep(for: .milliseconds(inspection ? 4050 : 900))
-            if !Task.isCancelled { captured = nil }
-        }
+        let inspection = ProcessInfo.processInfo.arguments.contains("--jerreader-u0-inspect")
+        reveal.start(duration: inspection ? 4 : 0.88) { metrics = $0 }
     }
     private var backdrop: some View {
         LinearGradient(colors: dark ? [Color(red: 0.10, green: 0.18, blue: 0.27), .black] : [
@@ -192,30 +180,86 @@ struct U0HomeLab: View {
                 .padding(.bottom, 12)
             }
         }
-        .overlay {
-            if let image = captured {
-                Image(uiImage: image).resizable().ignoresSafeArea()
-                    .mask(RevealHole(center: center, progress: progress).fill(style: FillStyle(eoFill: true)).ignoresSafeArea())
-                    .allowsHitTesting(false)
-            }
-        }
+        .onDisappear { reveal.stop() }
         .preferredColorScheme(dark ? .dark : .light)
         .toolbar { ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("完成") { focused = false } } }
     }
 }
 
-private struct RevealHole: Shape {
-    let center: CGPoint
-    var progress: CGFloat
-    var animatableData: CGFloat {
-        get { progress }
-        set { progress = newValue }
+/// Capture the compositor result once. The live scene and its glass stay below
+/// this image. Only the circle path changes on the render server.
+@MainActor
+private final class ProbeIris: NSObject {
+    private let snapshot = UIImageView()
+    private let iris = CAShapeLayer()
+    private var center: CGPoint = .zero
+    private var finish: Task<Void, Never>?
+    private var display: CADisplayLink?
+    private var times: [TimeInterval] = []
+
+    func capture(_ window: UIWindow, point: CGPoint) {
+        let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        stop()
+        center = point
+        snapshot.image = image
+        snapshot.frame = window.bounds
+        snapshot.isUserInteractionEnabled = false
+        snapshot.accessibilityElementsHidden = true
+        iris.frame = snapshot.bounds
+        iris.fillRule = .evenOdd
+        iris.path = path(20)
+        snapshot.layer.mask = iris
+        window.addSubview(snapshot)
     }
-    func path(in rect: CGRect) -> Path {
-        let r = 20 + progress * hypot(max(center.x, rect.width - center.x), max(center.y, rect.height - center.y))
-        var path = Path(rect)
-        path.addEllipse(in: CGRect(x: center.x - r, y: center.y - r, width: 2 * r, height: 2 * r))
+
+    private func path(_ radius: CGFloat) -> CGPath {
+        let path = CGMutablePath()
+        path.addRect(snapshot.bounds)
+        path.addEllipse(in: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
         return path
+    }
+
+    func start(duration: TimeInterval, report: @escaping @MainActor (String) -> Void) {
+        finish = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(32))
+            guard !Task.isCancelled else { return }
+            let radius = hypot(max(center.x, snapshot.bounds.width - center.x),
+                               max(center.y, snapshot.bounds.height - center.y))
+            let animation = CABasicAnimation(keyPath: "path")
+            animation.fromValue = path(20)
+            animation.toValue = path(radius + 1)
+            animation.duration = duration
+            animation.timingFunction = CAMediaTimingFunction(controlPoints: 0.42, 0.04, 0.22, 1)
+            let clock = CADisplayLink(target: self, selector: #selector(tick(_:)))
+            display = clock
+            times.removeAll(keepingCapacity: true)
+            clock.add(to: .main, forMode: .common)
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            iris.path = path(radius + 1)
+            iris.add(animation, forKey: "reveal")
+            CATransaction.commit()
+            try? await Task.sleep(for: .seconds(duration + 0.045))
+            guard !Task.isCancelled else { return }
+            let spans = zip(times, times.dropFirst()).map { ($1 - $0) * 1000 }
+            let metrics = "duration=\(duration) frames=\(spans.count) maxMs=\(spans.max() ?? 0) above33=\(spans.filter { $0 > 33 }.count)"
+            report(metrics)
+            stop()
+        }
+    }
+
+    @objc private func tick(_ sender: CADisplayLink) { times.append(sender.timestamp) }
+
+    func stop() {
+        finish?.cancel()
+        finish = nil
+        display?.invalidate()
+        display = nil
+        snapshot.removeFromSuperview()
+        snapshot.image = nil
+        iris.removeAllAnimations()
     }
 }
 #endif

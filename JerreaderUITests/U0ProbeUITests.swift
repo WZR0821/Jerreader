@@ -38,9 +38,16 @@ final class U0ProbeUITests: XCTestCase {
         let app = launch()
         defer { app.terminate() }
         let book = app.buttons["切换主题"]
-        for _ in 0..<2 {
+        for turn in 0..<2 {
             book.tap()
-            Thread.sleep(forTimeInterval: 1.1)
+            Thread.sleep(forTimeInterval: 1.4)
+            let result = app.staticTexts["probe-glass"].value as? String ?? ""
+            let record = XCTAttachment(string: result)
+            record.name = "iris-turn-\(turn)"
+            record.lifetime = .keepAlways
+            add(record)
+            print("U0 radius " + result)
+            XCTAssertTrue(result.contains("duration=0.88"))
         }
         save("ios-reveal-return")
         XCTAssertTrue(app.buttons["词句本"].isSelected)
