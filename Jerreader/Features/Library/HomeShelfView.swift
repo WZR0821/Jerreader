@@ -267,9 +267,9 @@ private struct TransferOverlay: View {
         return BookBinding(slot: slot, angle: Double(turn) * Double.pi / 2)
             .scaleEffect(scale)
             .frame(width: face * scale, height: slot.height * scale)
-            .rotation3DEffect(.degrees(-side * 178 * unfold), axis: (x: 0, y: 1, z: 0),
+            .rotation3DEffect(.degrees(-Double(side) * 178 * Double(unfold)), axis: (x: 0, y: 1, z: 0),
                               anchor: rtl ? .trailing : .leading, perspective: 0.38)
-            .opacity(max(0, min(1, (0.65 - unfold) * 6)))
+            .opacity(max(0, min(1, (0.65 - Double(unfold)) * 6)))
             .position(x: origin.center.x + (target - origin.center.x) * amount,
                       y: origin.center.y + (destination.midY - origin.center.y) * amount - 22 * lift * (1 - amount))
     }

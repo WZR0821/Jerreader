@@ -210,7 +210,7 @@ private struct ShelfViewport: View {
                             let outside = position > 0 && delta > 0 || position < left && delta < 0
                             let amount = outside ? delta * 0.3 : delta
                             position = min(72, max(left - 72, position + amount))
-                            setTilt(-amount * 0.32)
+                            setTilt(-Double(amount) * 0.32)
                         }
                         if let action {
                             guard action != "scroll" else { return }
@@ -277,7 +277,7 @@ private struct ShelfViewport: View {
                 #endif
                 .padding(.leading, 22).offset(y: floor + titleSpace - 5)
         }.frame(height: height + 64 + titleSpace, alignment: .topLeading)
-        .opacity(reduced ? 1 : 1 - min(1, transfer.push) * 0.64)
+        .opacity(reduced ? 1 : 1 - min(1, Double(transfer.push)) * 0.64)
         .scaleEffect(reduced ? 1 : 1 - min(1, transfer.push) * 0.08)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
             viewport = width
@@ -352,7 +352,7 @@ private struct ShelfViewport: View {
         moving = true
         glide.start(position, speed: lower < 0 ? velocity : 0, lower: lower) { x, speed, done in
             position = x
-            setTilt(done ? 0 : -speed / 190)
+            setTilt(done ? 0 : -Double(speed) / 190)
             if done {
                 #if DEBUG
                 ShelfRenderProbe.finish(books.count)
@@ -371,13 +371,13 @@ private struct ShelfViewport: View {
     }
 
     private func item(_ s: ShelfSlot, index: Int, active: Int, last: Bool) -> some View {
-        let lift = raised.map { 15 * cos(CGFloat(min(4, abs(index - $0))) * .pi / 8) } ?? 0
+        let lift: CGFloat = raised.map { 15 * cos(CGFloat(min(4, abs(index - $0))) * .pi / 8) } ?? 0
         let angle: Double = reduced || s.face || enlarged ? 0 : tilt * (0.85 + Double(index * 7 % 13) * 0.025) + (index == active + 1 ? -6 : last ? 5 : 0)
         let progress = s.book.lastReadProgress
         return BookBinding(slot: s, angle: s.face ? .pi / 2 : 0)
             .overlay(alignment: .bottom) {
                 if !enlarged, s.book.lastOpenedAt != nil, progress < 0.995 {
-                    let length = 6 + 12 * max(0, progress)
+                    let length = 6 + 12 * CGFloat(max(0, progress))
                     appearance.palette.ribbon.storeColor.frame(width: 6, height: length)
                         .offset(y: length - 1)
                 }
@@ -427,11 +427,11 @@ private final class ShelfGlide: NSObject {
         self.link = link
     }
     @objc private func step(_ sender: CADisplayLink) {
-        var remaining = max(0, min(0.06, sender.targetTimestamp - time))
+        var remaining = CGFloat(max(0, min(0.06, sender.targetTimestamp - time)))
         time = sender.targetTimestamp
         let rate = UIScrollView.DecelerationRate.normal.rawValue
         while remaining > 0 {
-            let dt = min(remaining, 1.0 / 120)
+            let dt = min(remaining, CGFloat(1) / 120)
             remaining -= dt
             let edge = min(0, max(lower, offset))
             if offset != edge {

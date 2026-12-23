@@ -181,12 +181,12 @@ struct HomeDeskView: View {
         let original = left != rtl
         let share = original ? progress : 1 - progress
         let layers = 2 + Int((5 * share).rounded())
-        let edge = left ? -1.0 : 1.0
+        let edge: CGFloat = left ? -1 : 1
         ZStack(alignment: .top) {
             ForEach((1...layers).reversed(), id: \.self) { index in
                 RoundedRectangle(cornerRadius: JerreaderRadius.leaf, style: .continuous)
                     .fill(p.pageEdges[(index - 1) % p.pageEdges.count].storeColor)
-                    .offset(x: edge * 1.15 * Double(index), y: Double(index) * 1.15)
+                    .offset(x: edge * 1.15 * CGFloat(index), y: CGFloat(index) * 1.15)
             }
             RoundedRectangle(cornerRadius: JerreaderRadius.leaf, style: .continuous).fill(p.homePaper.storeColor)
                 .overlay {
@@ -354,7 +354,7 @@ private struct DeskRibbon: View {
 
     var body: some View {
         let width: CGFloat = pad ? 14 : 9
-        let length = visible * (0.26 + 0.6 * progress)
+        let length = visible * (0.26 + 0.6 * CGFloat(progress))
         ZStack(alignment: .top) {
             if let start = released, !reduced {
                 TimelineView(.animation) { tick in
@@ -409,7 +409,7 @@ private struct DeskRibbon: View {
             let center: CGFloat = 22
             var left = [CGPoint](), right = [CGPoint]()
             for i in 0...11 {
-                let f = Double(i) / 11
+                let f = CGFloat(i) / 11
                 let x = center + min(52, max(-52, delta.width)) * f * f
                 let y = (length + min(74, max(-12, delta.height))) * f
                 left.append(CGPoint(x: x - width / 2, y: y))
