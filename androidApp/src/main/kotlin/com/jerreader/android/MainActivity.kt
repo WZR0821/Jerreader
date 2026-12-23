@@ -345,7 +345,13 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         // 2.10.0 (A6): edge to edge on every API level (35 forces it), so the shelf's glass
         // title, the floating tab bar and the reader draw under the system bars the same way.
-        enableEdgeToEdge()
+        // Set the initial navigation style before the decor attaches. The app
+        // palette can be dark even when the device configuration is light.
+        val systemNight = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val night = graph.appSettings.preferences.value.appearanceMode.isDark(systemNight)
+        if (night) enableEdgeToEdge(navigationBarStyle = androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
+        else enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         requestHighestRefreshRate()
         // 2.10.0 比例归一 debug switch: `am start -n ... --ez jerreader_normalize_density false`
@@ -826,8 +832,15 @@ class MainActivity : ComponentActivity() {
     private fun openBook(bookId: String, cover: androidx.compose.ui.geometry.Rect? = null, fromDesk: Boolean = false) {
         lifecycleScope.launch {
             val book = graph.repository.book(bookId)
-            val prepared = fromDesk && cover != null &&
-                com.jerreader.android.ui.DeskTransition.capture(this@MainActivity, bookId, cover)
+            val prepared = if (fromDesk && cover != null && book != null) {
+                val appearance = com.jerreader.android.reader.decodeStoredReaderPreferences(
+                    book.preferencesJson, graph.appSettings.preferences.value.defaultReaderAppearance
+                ).appearance
+                com.jerreader.android.ui.DeskTransition.capture(
+                    this@MainActivity, bookId, cover,
+                    com.jerreader.shared.library.ReaderInterfaceDefaults.pageColorArgb(appearance).toInt()
+                )
+            } else false
             val options = if (prepared) androidx.core.app.ActivityOptionsCompat
                 .makeCustomAnimation(this@MainActivity, 0, 0).toBundle()
             else cover?.takeIf { !fromDesk && it.width >= 1f && it.height >= 1f }?.let {

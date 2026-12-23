@@ -278,17 +278,28 @@ class LearningUiParityTest {
     }
     private fun capture(name: String) {
         val transientHint = name == "u2-large-hint"
+        var recordedHint: String? = null
         if (transientHint) {
             // The popup lives in a separate window. Wait for its text before
             // requesting the screenshot, not just before saving the AX tree.
             val automation = instrumentation.uiAutomation
             val deadline = SystemClock.uptimeMillis() + 1200
-            fun hintVisible() = automation.windows.any { window ->
-                val root = window.root ?: return@any false
-                root.packageName == instrumentation.targetContext.packageName &&
-                    root.findAccessibilityNodeInfosByText("搜索书籍").any { it.text?.toString() == "搜索书籍" && it.isVisibleToUser }
+            // Keep the actual popup node before compressing the screenshot.
+            // The 1.6 s window may have disappeared by the end of PNG encoding.
+            while (SystemClock.uptimeMillis() < deadline && recordedHint == null) {
+                if (android.os.Build.VERSION.SDK_INT >= 33) automation.clearCache()
+                for (window in automation.windows) {
+                    val root = window.root ?: continue
+                    if (root.packageName != instrumentation.targetContext.packageName) continue
+                    val node = root.findAccessibilityNodeInfosByText("搜索书籍")
+                        .firstOrNull { it.text?.toString() == "搜索书籍" && it.isVisibleToUser } ?: continue
+                    val bounds = android.graphics.Rect().also { node.getBoundsInScreen(it) }
+                    recordedHint = "text=${node.text}; description=${node.contentDescription}; visible=${node.isVisibleToUser}; " +
+                        "rect=${bounds.left},${bounds.top},${bounds.width()},${bounds.height()}; before screenshot"
+                    break
+                }
+                if (recordedHint == null) SystemClock.sleep(30)
             }
-            while (!hintVisible() && SystemClock.uptimeMillis() < deadline) SystemClock.sleep(30)
             SystemClock.sleep(130)
         } else settleScreen()
         val bitmap = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
@@ -297,6 +308,7 @@ class LearningUiParityTest {
         bitmap.recycle()
         if (android.os.Build.VERSION.SDK_INT >= 33) instrumentation.uiAutomation.clearCache()
         val nodes = mutableListOf<String>()
+        recordedHint?.let { nodes.add(it) }
         fun collect(node: AccessibilityNodeInfo?) {
             if (node == null) return
             if (node.text != null || node.contentDescription != null) {
@@ -675,6 +687,15 @@ class LearningUiParityTest {
             ).use { screen ->
                 waitFor("全部小说")
                 capture("u2-main-dark")
+                if (android.os.Build.VERSION.SDK_INT >= 30) {
+                    val barFlags = android.os.ParcelFileDescriptor.AutoCloseInputStream(
+                        instrumentation.uiAutomation.executeShellCommand("dumpsys window displays")
+                    ).bufferedReader().useLines { lines ->
+                        lines.filter { "mLastAppearance" in it || "mLastNavigationBarColorWindow" in it ||
+                            "mLastSystemBarAttributes" in it || "mLastBehavior" in it }.joinToString("\n")
+                    }
+                    File(context.getExternalFilesDir(null), "learning-ui/u2-navigation.txt").writeText(barFlags)
+                }
                 screen.onActivity { activity ->
                     val window = activity.window
                     val bars = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)

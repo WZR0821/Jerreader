@@ -29,12 +29,12 @@ internal class DeskTransition private constructor(
     private val owner: Activity, snapshot: Snapshot, private val paper: () -> Int,
     private val ready: () -> Boolean
 ) : View(owner) {
-    private class Snapshot(val id: String, val image: Bitmap, val page: Rect, val at: Long, val night: Int)
+    private class Snapshot(val id: String, val image: Bitmap, val page: Rect, val at: Long, val night: Int, val entryPaper: Int)
     private val saved = DeskReturnImage(snapshot, snapshot.image.width, snapshot.image.height, snapshot.night)
     companion object {
         private var staged: Snapshot? = null
 
-        suspend fun capture(activity: Activity, id: String, source: androidx.compose.ui.geometry.Rect): Boolean {
+        suspend fun capture(activity: Activity, id: String, source: androidx.compose.ui.geometry.Rect, entryPaper: Int): Boolean {
             staged = null
             if (Build.VERSION.SDK_INT < 26 || !ValueAnimator.areAnimatorsEnabled() ||
                 Settings.Global.getFloat(activity.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) <= 0f) return false
@@ -50,7 +50,7 @@ internal class DeskTransition private constructor(
             } catch (_: IllegalArgumentException) { return false }
             if (withTimeoutOrNull(300) { done.await() } != true || activity.isDestroyed || activity.isFinishing) return false
             val stamp = SystemClock.uptimeMillis()
-            staged = Snapshot(id, image, page, stamp, night)
+            staged = Snapshot(id, image, page, stamp, night, entryPaper)
             decor.postDelayed({ if (staged?.at == stamp) staged = null }, 3000)
             return true
         }
@@ -64,7 +64,6 @@ internal class DeskTransition private constructor(
             val decor = owner.window.decorView as ViewGroup
             decor.addView(frame, ViewGroup.LayoutParams(-1, -1))
             frame.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-            frame.animateFrom(0f, 1f, 640L, PathInterpolator(.3f, .75f, .1f, 1f))
             return frame
         }
     }
@@ -75,10 +74,22 @@ internal class DeskTransition private constructor(
     private var closing = false
     private var animator: ValueAnimator? = null
     private var completion: (() -> Unit)? = null
-    private var started = SystemClock.uptimeMillis()
+    private var started = 0L
+    private var scheduled = false
+
+    // A cold activity can spend the whole animation budget preparing its
+    // window. Paint the exact desk first, then start on the next display tick.
+    private val begin = Runnable {
+        if (!closing && isAttachedToWindow && saved.value != null) {
+            started = SystemClock.uptimeMillis()
+            animateFrom(0f, 1f, 640L, PathInterpolator(.3f, .75f, .1f, 1f))
+        }
+    }
 
     fun discardReturnImage() {
+        if (visibility == GONE && saved.value == null) return
         saved.discard()
+        removeCallbacks(begin)
         removeCallbacks(reveal)
         if (!closing) {
             animator?.cancel()
@@ -104,6 +115,10 @@ internal class DeskTransition private constructor(
 
     override fun onDraw(canvas: Canvas) {
         val snapshot = saved.value ?: return
+        if (!scheduled && !closing) {
+            scheduled = true
+            postOnAnimation(begin)
+        }
         val p = fraction
         val full = RectF(0f, 0f, width.toFloat(), height.toFloat())
         val from = snapshot.page
@@ -113,8 +128,11 @@ internal class DeskTransition private constructor(
             from.right + (width - from.right) * p, from.bottom + (height - from.bottom) * p)
         brush.alpha = 255
         canvas.drawBitmap(snapshot.image, from, frame, brush)
-        brush.color = paper()
-        brush.alpha = (255f * p).roundToInt().coerceIn(0, 255)
+        // The reader initially has its default appearance until Room resolves
+        // the book. Use the same decoded preferences as Readium from frame one.
+        // Keep the source text visible until the reader or loading card appears.
+        brush.color = if (closing) paper() else snapshot.entryPaper
+        brush.alpha = (210f * p).roundToInt().coerceIn(0, 210)
         canvas.drawRect(frame, brush)
     }
 
@@ -157,6 +175,7 @@ internal class DeskTransition private constructor(
         if (closing) return
         closing = true
         completion = done
+        removeCallbacks(begin)
         removeCallbacks(reveal)
         animate().cancel()
         if (!isAttachedToWindow || !owner.hasWindowFocus()) { complete(); return }
@@ -176,6 +195,7 @@ internal class DeskTransition private constructor(
             PathInterpolator(.4f, 0f, .15f, 1f))
     }
     override fun onDetachedFromWindow() {
+        removeCallbacks(begin)
         saved.discard()
         removeCallbacks(reveal)
         animator?.cancel()

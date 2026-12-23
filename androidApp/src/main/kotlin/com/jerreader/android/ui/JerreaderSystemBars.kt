@@ -24,9 +24,6 @@ fun JerreaderSystemBars() {
         var context = view.context
         while (context is ContextWrapper && context !is Activity) context = context.baseContext
         val window = (context as? Activity)?.window ?: return@SideEffect
-        val controller = WindowCompat.getInsetsController(window, view)
-        controller.isAppearanceLightStatusBars = !walnut && background.luminance() > 0.5f
-        controller.isAppearanceLightNavigationBars = surface.luminance() > 0.5f
         // API 23–25 cannot draw dark navigation icons, so they need a dark bar.
         @Suppress("DEPRECATION")
         fun applyLegacyBarColors() {
@@ -35,5 +32,17 @@ fun JerreaderSystemBars() {
         }
         applyLegacyBarColors()
         if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
+        // Apply icon preferences after bar colours. Old navigation flags can
+        // survive a theme change independently of the insets controller.
+        val decor = window.decorView
+        val darkKeys = surface.luminance() > 0.5f
+        @Suppress("DEPRECATION")
+        if (Build.VERSION.SDK_INT >= 26 && !darkKeys &&
+            decor.systemUiVisibility and android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR != 0) {
+            decor.systemUiVisibility = decor.systemUiVisibility and android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR.inv()
+        }
+        val controller = WindowCompat.getInsetsController(window, decor)
+        controller.isAppearanceLightStatusBars = !walnut && background.luminance() > 0.5f
+        controller.isAppearanceLightNavigationBars = darkKeys
     }
 }

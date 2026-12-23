@@ -44,7 +44,11 @@ class LearningUiFixtureActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         // Match the production activity, including the system bar appearance
         // inherited from the platform when this window attaches.
-        enableEdgeToEdge()
+        // Set the initial navigation style before the decor attaches. The app
+        // palette can be dark even when the device configuration is light.
+        val night = intent.getBooleanExtra("dark", false) || intent.getBooleanExtra("large", false)
+        if (night) enableEdgeToEdge(navigationBarStyle = androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
+        else enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         // The application's background warmup also installs a process-wide usage sink.
         // Finish that one first, so the fixture retains the in-memory sink it installs.

@@ -45,13 +45,19 @@ class ShelfInteractionTest {
                 with(driver) {
                     waitForNode("home book") { it.says("开始读") }
                     capture("u3-before-reader")
-                    val movie = com.jerreader.android.test.U0Movie("u3-opening", 16)
+                    val movie = com.jerreader.android.test.U0Movie("u3-opening", 36)
                     try {
                         delay(1500)
                         click("开始读")
                         val reader = runner.waitForMonitorWithTimeout(monitor, 12000)
                             as? com.jerreader.android.reader.ReaderActivity ?: fail("ReaderActivity never opened")
                         try {
+                            runner.runOnMainSync {
+                                val decor = reader.window.decorView as android.view.ViewGroup
+                                check((0 until decor.childCount).any {
+                                    decor.getChildAt(it) is com.jerreader.android.ui.DeskTransition
+                                }) { "Cold entry did not attach the desk page" }
+                            }
                             kotlinx.coroutines.withTimeout(35000) {
                                 while (!kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                                     reader.supportFragmentManager.fragments.any { fragment ->
