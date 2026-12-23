@@ -174,6 +174,8 @@ private struct SpineFace: View {
     private var appearance = StoreAppearance()
     @State private var painted: (SpinePlateKey, CGImage)?
 
+    init(slot: ShelfSlot) { self.slot = slot }
+
     var body: some View {
         let art = slot.art
         let key = SpinePlateKey(id: slot.id, title: slot.book.title, base: art.base, band: art.band,
