@@ -161,7 +161,7 @@ private struct CurtainMovement: ViewModifier {
 struct StoreHeaderTrim: View {
     let height: CGFloat
     let primary: Bool
-    private var look = StoreAppearance()
+    var look = StoreAppearance()
 
     var body: some View {
         let p = look.palette
