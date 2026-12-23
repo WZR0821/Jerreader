@@ -186,6 +186,23 @@ class DevicePlans(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 android.prepare_font(Mock(return_value="null"), "1.5")
 
+    def test_u0_animation_scope_and_restore(self):
+        cmd = Mock()
+        with android.probe_animation_scale(cmd, "ui.U0ProbeTest#projection"):
+            pass
+        cmd.assert_not_called()
+        for method in ("ui.U0ProbeTest#lensDockAndReveal", "ui.U0ProbeTest#shelfTouchAndMenu",
+                       "reader.U0BookProbeTest#cold"):
+            cmd = Mock(side_effect=["0\n", "", "1.0\n", "", "0\n"])
+            with self.assertRaisesRegex(RuntimeError, "interrupted"):
+                with android.probe_animation_scale(cmd, method):
+                    raise RuntimeError("interrupted")
+            self.assertEqual([c.args[0][-1] for c in cmd.call_args_list if "put" in c.args[0]], ["1", "0"])
+        cmd = Mock(side_effect=["0.0", "", "1", "", "0.0"])
+        with android.probe_animation_scale(cmd, "reader.U0BookProbeTest#cold"):
+            self.assertEqual(cmd.call_count, 3)
+        self.assertEqual(cmd.call_count, 5)
+
     def test_checkpoint_keeps_partial_results(self):
         with tempfile.TemporaryDirectory() as d:
             out = Path(d)

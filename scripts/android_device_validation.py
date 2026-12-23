@@ -3,6 +3,7 @@
 import os
 import json
 import hashlib
+from contextlib import contextmanager
 from pathlib import Path
 import re
 import shutil
@@ -265,6 +266,33 @@ def prepare_font(command, desired):
     if current() != desired:
         raise RuntimeError("Android font scale did not settle at " + desired)
     return True
+
+
+@contextmanager
+def probe_animation_scale(command, test_class):
+    """Only the motion probes in this disposable guest need real animator time."""
+    if test_class not in ("ui.U0ProbeTest#lensDockAndReveal", "ui.U0ProbeTest#shelfTouchAndMenu",
+                          "reader.U0BookProbeTest#cold"):
+        yield
+        return
+
+    def current():
+        return command(["shell", "settings", "get", "global", "animator_duration_scale"]).strip()
+
+    def set_checked(scale):
+        command(["shell", "settings", "put", "global", "animator_duration_scale", scale])
+        if float(current()) != float(scale):
+            raise RuntimeError("Animator scale did not settle at " + scale)
+        print(test_class + " animator_duration_scale=" + scale, flush=True)
+
+    original = current()
+    if original not in ("0", "0.0", "1", "1.0"):
+        raise RuntimeError("Unexpected test animator scale " + original)
+    try:
+        set_checked("1")
+        yield
+    finally:
+        set_checked(original)
 
 
 def save_class_results(output, rows):
@@ -882,10 +910,11 @@ def main():
                     changed = prepare_font(command, font)
                     timing("font-change" if changed else "font-confirmed", started, font=font)
                     print("Prepared UI task %s with system font scale %s" % (index + 1, font), flush=True)
-                    if continue_on_failure:
-                        run_class([test_class], "ui-" + str(index + 1), managed_font=True, extra=book_extra)
-                    else:
-                        instrument([test_class], "ui-" + str(index + 1), 1, managed_font=True, extra=book_extra)
+                    with probe_animation_scale(command, test_class):
+                        if continue_on_failure:
+                            run_class([test_class], "ui-" + str(index + 1), managed_font=True, extra=book_extra)
+                        else:
+                            instrument([test_class], "ui-" + str(index + 1), 1, managed_font=True, extra=book_extra)
                     try: preserve_screenshots(command, output, "ui-" + str(index + 1))
                     except RuntimeError as error:
                         # A named class need not write pictures: nothing to pull is not a failure there.
