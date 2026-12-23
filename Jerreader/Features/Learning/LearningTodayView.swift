@@ -600,7 +600,8 @@ struct RecentPracticePanel: View {
                 Button("练最近译句") { launch = PracticeLaunch(sentences: Array(filtered.prefix(5))) }
                     .disabled(filtered.isEmpty).accessibilityIdentifier("practice-recent")
                 Spacer()
-                Button("使用说明") { help = true }.accessibilityIdentifier("practice-help")
+                Button { help = true } label: { Text("使用说明").underline() }
+                    .accessibilityIdentifier("practice-help")
             }
             if !cacheLines.isEmpty {
                 HStack {
@@ -634,6 +635,8 @@ struct RecentPracticePanel: View {
                 }.font(.subheadline)
             }
         }
+        // These controls sit directly on the scene, outside any paper card.
+        .tint(JerreaderTheme.text)
         .buttonStyle(.borderless).padding(.horizontal, 12).padding(.vertical, 4)
         .task(id: book) { refresh() }
         .sheet(isPresented: $help, onDismiss: {

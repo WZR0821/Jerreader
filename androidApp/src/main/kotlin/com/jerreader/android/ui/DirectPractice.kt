@@ -17,6 +17,7 @@ import com.jerreader.android.data.*
 import com.jerreader.android.learning.*
 import com.jerreader.android.translation.StructuredModelChoice
 import com.jerreader.shared.domain.LanguageCode
+import com.jerreader.shared.ui.jerreaderPalette
 import com.jerreader.shared.learning.ReaderPracticeRules
 import com.jerreader.shared.review.Fsrs
 import com.jerreader.shared.review.FsrsScheduler
@@ -117,25 +118,28 @@ internal fun RecentPracticePanel(graph: AppGraph) {
     val dueKeys = states.filter { it.dueAtEpochMillis <= now }.map { it.itemKey }.toSet()
     val due = filtered.filter { it.key in dueKeys }
     fun start(selection: List<PracticeLine>, review: Boolean = false) { playing = selection; reviewing = review }
+    // Bare scene labels use the foreground ink. Disabled and menu
+    // semantics stay under the control of Material.
+    val sceneColors = ButtonDefaults.textButtonColors(contentColor = jerreaderPalette.store.text)
     Column {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton({ start(filtered.take(5)) }, enabled = filtered.isNotEmpty(), modifier = Modifier.testTag("practice-recent")) { Text("练最近译句") }
-            TextButton({ help = true }, modifier = Modifier.testTag("practice-help")) { Text("使用说明") }
+            TextButton(colors = sceneColors, onClick = { start(filtered.take(5)) }, enabled = filtered.isNotEmpty(), modifier = Modifier.testTag("practice-recent")) { Text("练最近译句") }
+            TextButton(colors = sceneColors, onClick = { help = true }, modifier = Modifier.testTag("practice-help")) { Text("使用说明", textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline) }
         }
         if (cacheLines.isNotEmpty()) Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            TextButton({
+            TextButton(colors = sceneColors, onClick = {
                 cacheOffset = 0
                 start(cacheLines.take(5))
             }, modifier = Modifier.testTag("practice-cache")) { Text("从翻译缓存出题 · 本机练习") }
-            if (cacheLines.size > 5) TextButton({
+            if (cacheLines.size > 5) TextButton(colors = sceneColors, onClick = {
                 cacheOffset = (cacheOffset + 5).takeIf { it < cacheLines.size } ?: 0
                 start(cacheLines.drop(cacheOffset).take(5))
             }) { Text("换一组") }
         }
-        if (due.isNotEmpty()) TextButton({ start(due, true) }) { Text("今天复习 · 已译句 ${due.size}") }
+        if (due.isNotEmpty()) TextButton(colors = sceneColors, onClick = { start(due, true) }) { Text("今天复习 · 已译句 ${due.size}") }
         if (lines.isNotEmpty()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Box(Modifier.weight(1f)) {
-                TextButton({ menu = true }) { Text(if (filter == null) "按书练" else filtered.firstOrNull()?.title ?: "清除筛选", maxLines = 1) }
+                TextButton(colors = sceneColors, onClick = { menu = true }) { Text(if (filter == null) "按书练" else filtered.firstOrNull()?.title ?: "清除筛选", maxLines = 1) }
                 DropdownMenu(menu, { menu = false }) {
                     DropdownMenuItem({ Text("全部书籍") }, { filter = null; menu = false })
                     lines.filter { it.bookId != null }.distinctBy { it.bookId }.forEach { item ->
@@ -145,8 +149,8 @@ internal fun RecentPracticePanel(graph: AppGraph) {
             }
             val monday = LocalDate.now().with(java.time.DayOfWeek.MONDAY).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
             val week = filtered.filter { it.at >= monday }.take(5)
-            TextButton({ start(week) }, enabled = week.isNotEmpty()) { Text("本周重练") }
-            TextButton({ listing = true }) { Text("已译句") }
+            TextButton(colors = sceneColors, onClick = { start(week) }, enabled = week.isNotEmpty()) { Text("本周重练") }
+            TextButton(colors = sceneColors, onClick = { listing = true }) { Text("已译句") }
         }
     }
     if (listing) Dialog({ listing = false }) {

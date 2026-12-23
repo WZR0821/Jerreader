@@ -6,10 +6,20 @@ import UIKit
 /// cards, bounded reading width, lazy rows, on the canvas with its wash.
 struct LearningPage<Content: View>: View {
     var embedded = false
+    var lazyRows = true
     @ViewBuilder var content: Content
+
+    @ViewBuilder private var rows: some View {
+        if lazyRows {
+            LazyVStack(alignment: .leading, spacing: JerreaderSpacing.md) { content }
+        } else {
+            VStack(alignment: .leading, spacing: JerreaderSpacing.md) { content }
+        }
+    }
+
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: JerreaderSpacing.md) { content }
+            rows
                 .padding(.horizontal, JerreaderTheme.pagePadding)
                 .padding(.top, JerreaderSpacing.md)
                 .padding(.bottom, JerreaderSpacing.xl)

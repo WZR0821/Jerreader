@@ -193,7 +193,10 @@ private struct LearningPracticeView: View {
     @State private var counts = LearningStore.TodayCounts()
 
     var body: some View {
-        LearningPage(embedded: true) {
+        // At most three sections. Keep them mounted together: in a short
+        // viewport the top panel can otherwise repeatedly leave and re-enter
+        // the lazy stack as its task refreshes during the first drag.
+        LearningPage(embedded: true, lazyRows: false) {
             RecentPracticePanel()
             VStack(spacing: 0) {
                 NavigationLink { QuizSetupView() } label: {

@@ -147,6 +147,12 @@ final class JerreaderParityShotsUITests: XCTestCase {
                 thenDragTo: edge.withOffset(CGVector(dx: 0, dy: 188)), withVelocity: .slow, thenHoldForDuration: 0.2)
             frame(key + "-scroll")
         }
+        // The full-height panel uses the same control ink as the short
+        // scroll test. Keep its screenshot for the contrast check.
+        storeLaunch("ocean", "today")
+        tab("练习")
+        XCTAssertTrue(element("practice-help").waitForExistence(timeout: 8))
+        frame("practice")
         storeLaunch("ocean", "today", short: true)
         checkHeader("today")
         for (tabName, key) in [("词句本", "notebook"), ("练习", "practice"), ("翻译", "translate")] {
