@@ -144,9 +144,10 @@ final class JerreaderParityShotsUITests: XCTestCase {
 
     func testHomeBeadAndThemeBook() {
         executionTimeAllowance = 160
-        shelfLaunch()
+        shelfLaunch(motionFixture: ["--jerreader-touch-only"])
         defer { app.terminate() }
         let title = element("home-title").label
+        print("DOCK-INPUT", element("home-tabs").value as? String ?? "unavailable")
         let bead = element("home-bead")
         guard bead.waitForExistence(timeout: 10) else { return XCTFail("Phone dock did not collapse") }
         attach("u3-idle")

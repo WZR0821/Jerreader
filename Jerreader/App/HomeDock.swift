@@ -40,9 +40,19 @@ extension EnvironmentValues {
     var reviewing = false
     var tracking = false
     var allowed = false
-    var touched = false
+    @ObservationIgnored var touched = false
     var reduced = false
     @ObservationIgnored private var timer: Task<Void, Never>?
+
+    static var hardwareKeyboard: Bool {
+        #if DEBUG && targetEnvironment(simulator)
+        // UI automation can expose the host keyboard as a GCKeyboard even
+        // while the system software keyboard is visible. This fixture asks
+        // for touch-only input and leaves all other accessibility gates on.
+        if ProcessInfo.processInfo.arguments.contains("--jerreader-touch-only") { return false }
+        #endif
+        return GCKeyboard.coalesced != nil
+    }
 
     func idle() {
         timer?.cancel()
@@ -54,7 +64,7 @@ extension EnvironmentValues {
     }
 
     func set(_ value: Bool) {
-        if value && (!allowed || reading || reviewing || tracking || GCKeyboard.coalesced != nil) { return }
+        if value && (!allowed || reading || reviewing || tracking || Self.hardwareKeyboard) { return }
         withAnimation(reduced ? nil : .interpolatingSpring(stiffness: 250, damping: 24)) {
             collapsed = value
         }
@@ -116,6 +126,10 @@ struct HomeDock: View {
             .accessibilityElement(children: .contain)
             .accessibilityAddTraits(.isTabBar)
             .accessibilityIdentifier("home-tabs")
+            #if DEBUG
+            .accessibilityValue(Text("hardware=\(GCKeyboard.coalesced != nil ? 1 : 0) allowed=\(session.allowed ? 1 : 0)"),
+                                isEnabled: ProcessInfo.processInfo.arguments.contains("--jerreader-touch-only"))
+            #endif
             control(.search, index: 3).frame(width: small ? 0 : 62, height: small ? 0 : 62)
                 .opacity(small ? 0 : 1).allowsHitTesting(!small).accessibilityHidden(small)
                 .background {
@@ -321,5 +335,100 @@ private struct SearchPresentationFocus: UIViewControllerRepresentable {
 
     func updateUIViewController(_ controller: Controller, context: Context) {
         controller.request = request
+    }
+}
+
+/// Observe this window without recognizing a gesture or publishing touch
+/// events to the tab view. Scrolling and tap arbitration belong to its content.
+struct DockTouchMonitor: UIViewRepresentable {
+    let session: DockSession
+    let scrollable: Bool
+
+    func makeUIView(context: Context) -> Anchor {
+        let view = Anchor()
+        view.isUserInteractionEnabled = false
+        view.accessibilityElementsHidden = true
+        return view
+    }
+
+    func updateUIView(_ view: Anchor, context: Context) {
+        view.monitor.session = session
+        view.monitor.scrollable = scrollable
+    }
+
+    static func dismantleUIView(_ view: Anchor, coordinator: Void) {
+        view.detach()
+    }
+
+    final class Anchor: UIView {
+        let monitor = Observer(target: nil, action: nil)
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard monitor.view !== window else { return }
+            detach()
+            monitor.cancelsTouchesInView = false
+            monitor.delaysTouchesBegan = false
+            monitor.delaysTouchesEnded = false
+            window?.addGestureRecognizer(monitor)
+        }
+
+        func detach() {
+            monitor.view?.removeGestureRecognizer(monitor)
+            monitor.releaseTouches()
+        }
+    }
+
+    final class Observer: UIGestureRecognizer {
+        weak var session: DockSession?
+        var scrollable = false
+        private var fingers = Set<UITouch>()
+        private var origin = CGPoint.zero
+        private var crossed = false
+
+        override func canPrevent(_ other: UIGestureRecognizer) -> Bool { false }
+        override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
+
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+            if fingers.isEmpty, let touch = touches.first {
+                origin = touch.location(in: view)
+                crossed = false
+                session?.touched = true
+                session?.idle()
+            }
+            fingers.formUnion(touches)
+        }
+
+        override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+            guard scrollable, !crossed, fingers.count == 1, let touch = touches.first else { return }
+            let point = touch.location(in: view)
+            if origin.y - point.y > max(26, abs(point.x - origin.x)) {
+                crossed = true
+                session?.set(true)
+            }
+        }
+
+        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+            fingers.subtract(touches)
+            if fingers.isEmpty { releaseTouches(); state = .failed }
+        }
+
+        override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+            releaseTouches()
+            state = .failed
+        }
+
+        override func reset() {
+            releaseTouches()
+            super.reset()
+        }
+
+        func releaseTouches() {
+            fingers.removeAll()
+            if session?.touched == true {
+                session?.touched = false
+                session?.idle()
+            }
+        }
     }
 }

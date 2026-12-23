@@ -12,8 +12,7 @@ struct ContentView: View {
     private var storefront = StoreAppearance()
     @State private var themeChange = StoreThemeChange()
     @State private var dock = DockSession()
-    @GestureState private var touched = false
-    @State private var keyboardAttached = GCKeyboard.coalesced != nil
+    @State private var keyboardAttached = DockSession.hardwareKeyboard
     @State private var selectedTab: AppTab
     @State private var requestedBook: UUID?
     @State private var searchVisible = false
@@ -138,17 +137,14 @@ struct ContentView: View {
                 }
             }
             .overlay { if searchVisible { searchPage } }
-            .simultaneousGesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
-                .updating($touched) { _, tracking, _ in tracking = true }
-                .onChanged { gesture in
-                    let dy = gesture.translation.height
-                    if selectedTab != .library && dy < -26 && abs(dy) > abs(gesture.translation.width) {
-                        dock.set(true)
-                    }
-                })
-            .onChange(of: touched) { _, down in dock.touched = down; dock.idle() }
+            .background {
+                if showsDock {
+                    DockTouchMonitor(session: dock, scrollable: selectedTab != .library)
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }
             .onChange(of: reduced, initial: true) { _, value in dock.reduced = value }
-            .onReceive(NotificationCenter.default.publisher(for: .GCKeyboardDidConnect)) { _ in keyboardAttached = true }
+            .onReceive(NotificationCenter.default.publisher(for: .GCKeyboardDidConnect)) { _ in keyboardAttached = DockSession.hardwareKeyboard }
             .onReceive(NotificationCenter.default.publisher(for: .GCKeyboardDidDisconnect)) { _ in keyboardAttached = false }
             .onChange(of: showsDock && !speaking && !switchControl && !keyboardAttached &&
                       !dock.reading && !dock.reviewing && !reminderReview && scenePhase == .active,
