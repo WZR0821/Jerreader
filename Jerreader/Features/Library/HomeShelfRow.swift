@@ -59,7 +59,7 @@ struct HomeShelfRow: View {
         ZStack(alignment: .topLeading) {
             StoreShelf().overlay { if flash { appearance.palette.ribbon.storeColor.opacity(0.32) } }
                 .offset(y: floor + titleSpace)
-            if books.isEmpty {
+            if books.isEmpty || (books.count == 1 && books.first?.id == desk) {
                 Button(action: add) {
                     VStack(spacing: 8) {
                         Image(systemName: "plus.circle").font(.title2)
@@ -79,7 +79,10 @@ struct HomeShelfRow: View {
                         ForEach(slots.indices, id: \.self) { i in
                             let s = slots[i]
                             if s.x + x < w + 120 && s.end + x > -120 {
-                                item(s, index: i, active: active, last: i == slots.count - 1)
+                                // Keep the gap as a focusable slot even when its artwork is absent.
+                                Color.clear.frame(width: s.width, height: s.height)
+                                    .overlay { item(s, index: i, active: active, last: i == slots.count - 1) }
+                                    .contentShape(Rectangle())
                                     .confirmationDialog(s.book.title, isPresented: Binding(
                                         get: { menuID == s.id },
                                         set: { if !$0 && menuID == s.id { menuID = nil } }),
@@ -88,6 +91,7 @@ struct HomeShelfRow: View {
                                     .accessibilityLabel("\(s.book.title)，读到 \(s.book.homePercent)%")
                                     .accessibilityValue(i == active ? "已放到桌上" : "")
                                     .accessibilityAddTraits(.isButton)
+                                    .accessibilityActivationPoint(.center)
                                     .accessibilityIdentifier("home-book-" + s.id.uuidString)
                                     .accessibilityAction {
                                         select(s, x: x, y: floor, origin: origin)
@@ -167,7 +171,7 @@ struct HomeShelfRow: View {
 
     private func item(_ s: ShelfSlot, index: Int, active: Int, last: Bool) -> some View {
         let lift = raised.map { 15 * cos(CGFloat(min(4, abs(index - $0))) * .pi / 8) } ?? 0
-        let angle: Double = reduced || enlarged ? 0 : tilt + (index == active + 1 ? -6 : last ? 5 : 0)
+        let angle: Double = reduced || s.face || enlarged ? 0 : tilt + (index == active + 1 ? -6 : last ? 5 : 0)
         let progress = s.book.lastReadProgress
         return BookBinding(slot: s, angle: s.face ? .pi / 2 : 0)
             .overlay(alignment: .bottom) {
@@ -183,7 +187,7 @@ struct HomeShelfRow: View {
                         .frame(width: s.width, height: 52, alignment: .top).offset(y: s.height)
                 }
             }
-            .opacity(index == active ? 0.001 : 1)
+            .opacity(index == active ? 0 : 1)
             .rotationEffect(.degrees(angle), anchor: .bottom)
             .offset(y: -(hover == s.id ? 6 : lift))
             .animation(reduced ? nil : .easeOut(duration: 0.16), value: raised)

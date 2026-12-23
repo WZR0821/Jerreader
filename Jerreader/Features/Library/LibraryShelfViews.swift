@@ -415,12 +415,10 @@ struct LibraryReadingStatsCard: View {
 
 /// 全部小说 with its count, and an accessory (the sort menu) on the right.
 struct LibraryShelfSectionHeader<Accessory: View>: View {
-    let title: String
     let detail: String
     let accessory: Accessory
 
-    init(title: String, detail: String, @ViewBuilder accessory: () -> Accessory) {
-        self.title = title
+    init(detail: String, @ViewBuilder accessory: () -> Accessory) {
         self.detail = detail
         self.accessory = accessory()
     }
@@ -428,8 +426,6 @@ struct LibraryShelfSectionHeader<Accessory: View>: View {
     var body: some View {
         HStack(alignment: .center, spacing: JerreaderSpacing.xs) {
             HStack(alignment: .firstTextBaseline, spacing: JerreaderSpacing.xs) {
-                Text(title)
-                    .font(.title3.weight(.bold))
                 Text(detail)
                     .font(.footnote)
                     .foregroundStyle(JerreaderTheme.secondaryText)

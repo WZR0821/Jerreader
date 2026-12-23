@@ -94,13 +94,9 @@ struct HomeShelfView<Actions: View>: View {
                     .buttonStyle(.plain)
                     .background {
                         let p = appearance.palette
-                        if p.sign == .inlay {
-                            let shape = RoundedRectangle(cornerRadius: p.radii.topCapsule, style: .continuous)
-                            shape.fill(p.homePaper.storeColor)
-                                .overlay { shape.strokeBorder(p.edge.storeColor, lineWidth: 1) }
-                        } else {
-                            StorePanel(kind: .label, radius: p.radii.topCapsule)
-                        }
+                        let shape = RoundedRectangle(cornerRadius: p.radii.topCapsule, style: .continuous)
+                        shape.fill(p.homePaper.storeColor)
+                            .overlay { shape.strokeBorder(p.edge.storeColor, lineWidth: 1) }
                     }
             }.padding(.leading, pad ? 64 : 20).padding(.trailing, 18).padding(.bottom, 8)
         }

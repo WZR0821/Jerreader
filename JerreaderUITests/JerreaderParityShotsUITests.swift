@@ -50,6 +50,7 @@ final class JerreaderParityShotsUITests: XCTestCase {
             "-AppleLocale", "zh_CN", "-ApplePersistenceIgnoreState", "YES",
             "-appearance.theme-color", raw, "-appearance.backdrop-glow", "YES",
             "-learning.disableHistory", history ? "NO" : "YES"]
+        if UIScreen.main.bounds.width <= 375 { app.launchArguments.append("--jerreader-search-rows") }
         if empty { app.launchArguments.append("--jerreader-learning-ui-empty") }
         else { app.launchArguments += ["--jerreader-store-many", "--jerreader-learning-locations"] }
         if large { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"] }
@@ -85,10 +86,14 @@ final class JerreaderParityShotsUITests: XCTestCase {
         }
         menu(spine, name: "spine")
         menu(quote, name: "desk")
-        spine.tap()
+        let center = spine.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        XCTAssertLessThan(center.screenPoint.y, element("全部小说").frame.minY)
+        center.tap()
         let active = app.descendants(matching: .any).matching(
             NSPredicate(format: "label == %@ AND value == %@", "银河铁道之夜，读到 0%", "已放到桌上")).firstMatch
         XCTAssertTrue(active.waitForExistence(timeout: 6))
+        XCTAssertEqual(element("home-title").label, "银河铁道之夜")
+        attach("u2-spine-selected")
     }
 
     func testHomeShowsLastTranslationWithoutTurningAPage() {
@@ -151,7 +156,20 @@ final class JerreaderParityShotsUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 6))
         attach("u2-search-keyboard")
         field.typeText("Jerreader")
-        XCTAssertTrue(app.staticTexts["漫画"].waitForExistence(timeout: 5))
+        if app.frame.width <= 375 {
+            let results = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Jerreader"))
+            XCTAssertTrue(results.element(boundBy: 2).waitForExistence(timeout: 5))
+            let keyboard = app.keyboards.firstMatch
+            XCTAssertTrue(keyboard.exists)
+            if results.count >= 3 && keyboard.exists {
+                let third = results.element(boundBy: 2)
+                XCTAssertTrue(third.isHittable)
+                XCTAssertLessThanOrEqual(third.frame.maxY, field.frame.minY)
+                XCTAssertLessThanOrEqual(field.frame.maxY, keyboard.frame.minY + 2)
+            }
+        } else {
+            XCTAssertTrue(app.staticTexts["漫画"].waitForExistence(timeout: 5))
+        }
         attach("u2-search-groups")
         app.buttons["取消"].tap()
         XCTAssertTrue(element("home-title").waitForExistence(timeout: 6))
@@ -177,6 +195,18 @@ final class JerreaderParityShotsUITests: XCTestCase {
             attach("u2-batch-comic")
             app.buttons["取消"].firstMatch.tap()
             XCTAssertTrue(element("home-primary").waitForExistence(timeout: 6))
+        }
+        app.terminate()
+    }
+
+    func testHomeDarkHeaderControls() {
+        executionTimeAllowance = 180
+        setAppearance(dark: true)
+        for (raw, key) in [("ocean", "glass"), ("amber", "library"), ("wisteria", "wisteria"), ("graphite", "concrete")] {
+            shelfLaunch(raw)
+            XCTAssertTrue(element("home-quote").waitForExistence(timeout: 10))
+            XCTAssertTrue(app.buttons["书架更多操作"].firstMatch.isHittable)
+            attach("u2-" + key + "-dark-home")
         }
         app.terminate()
     }
@@ -239,16 +269,16 @@ final class JerreaderParityShotsUITests: XCTestCase {
         }
         shelfLaunch(large: true)
         if app.buttons["dock-学习"].exists {
-            app.buttons["dock-学习"].press(forDuration: 0.9)
-            let hint = element("home-tab-hint")
-            XCTAssertTrue(hint.exists || hint.waitForExistence(timeout: 1))
-            if hint.exists {
-                let snap = XCTAttachment(screenshot: app.screenshot())
-                snap.name = "u2-dock-hint"
-                snap.lifetime = .keepAlways
-                add(snap)
-                taken += 1
-            }
+            let tab = app.buttons["dock-学习"].firstMatch
+            // The screenshot uses the screen, not an application query which waits for idle.
+            tab.press(forDuration: 0.72)
+            let snap = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            snap.name = "u2-dock-hint"
+            snap.lifetime = .keepAlways
+            add(snap)
+            taken += 1
+            XCTAssertTrue(element("home-title").exists)
+            XCTAssertFalse(tab.isSelected)
         }
         attach("u2-large")
         app.terminate()

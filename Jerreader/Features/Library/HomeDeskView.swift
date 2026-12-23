@@ -73,7 +73,7 @@ struct HomeDeskView: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-            StoreDesk()
+            StoreDesk().ignoresSafeArea(.container, edges: [.trailing, .bottom])
             VStack(spacing: 0) {
                 Capsule().fill(p.separator.storeColor)
                     .overlay(alignment: rtl ? .trailing : .leading) {
@@ -124,17 +124,20 @@ struct HomeDeskView: View {
                         .init(color: .clear, location: 0.13)], startPoint: left ? .trailing : .leading,
                                    endPoint: left ? .leading : .trailing)
                 }
+            // Keep full-leaf hit testing separate from the spoken text frame.
+            // A gesture on the parent extends its only accessible child to the whole leaf.
+            Color.clear.contentShape(Rectangle())
+                .onTapGesture { if book != nil { open() } else if original && !loading { add() } }
+                .onLongPressGesture { if book != nil { menuPage = left } }
+                .accessibilityHidden(true)
             if original {
                 source.frame(width: page - 30, height: visible).padding(.top, inset)
-                    .contentShape(Rectangle())
+                    .allowsHitTesting(false)
             } else {
                 detail.frame(width: page - 30, height: visible, alignment: .top).padding(.top, inset)
             }
         }
         .frame(width: page, height: h)
-        .contentShape(Rectangle())
-        .onTapGesture { if book != nil { open() } else if original && !loading { add() } }
-        .onLongPressGesture { if book != nil { menuPage = left } }
         .accessibilityElement(children: .contain)
         .confirmationDialog(book?.title ?? "", isPresented: Binding(
             get: { menuPage == left }, set: { if !$0 && menuPage == left { menuPage = nil } }),
@@ -163,12 +166,13 @@ struct HomeDeskView: View {
                     HomeQuotation(text: entry.sourceText, vertical: layout.verticalText && !showImage,
                                   pad: pad, highlight: p.highlight.storeColor, ink: p.paperText.storeColor)
                 }
-                .accessibilityRepresentation {
-                    Button(entry.sourceText, action: open)
-                        .accessibilityIdentifier("home-quote")
-                        .accessibilityAction(named: "上一本") { swap(-1) }
-                        .accessibilityAction(named: "下一本") { swap(1) }
-                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(entry.sourceText)
+                .accessibilityIdentifier("home-quote")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { open() }
+                .accessibilityAction(named: "上一本") { swap(-1) }
+                .accessibilityAction(named: "下一本") { swap(1) }
             } else {
                 Text(book.title).font(.system(size: pad ? 25 : 18, design: .serif)).multilineTextAlignment(.center)
                     .lineLimit(5).minimumScaleFactor(0.8)

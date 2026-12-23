@@ -125,7 +125,7 @@ fun StoreSignboard(title: StoreTitle, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun StoreLintel(title: StoreTitle, modifier: Modifier = Modifier, home: Boolean = false, height: androidx.compose.ui.unit.Dp = 108.dp, primary: Boolean = !title.secondary, trailing: @Composable RowScope.() -> Unit = {}) {
+fun StoreLintel(title: StoreTitle, modifier: Modifier = Modifier, home: Boolean = false, height: androidx.compose.ui.unit.Dp = 108.dp, primary: Boolean = !title.secondary, leading: (@Composable () -> Unit)? = null, trailing: @Composable RowScope.() -> Unit = {}) {
     val p = jerreaderPalette.store
     val solid = currentGlassLevel() == GlassLevel.Opaque
     // The fade is limited to the 20 dp below the header. It doesn't move
@@ -148,7 +148,10 @@ fun StoreLintel(title: StoreTitle, modifier: Modifier = Modifier, home: Boolean 
             StoreSign.STAND -> 48.dp
             StoreSign.CUTOUT -> 43.dp
         }
-        StoreSignboard(title, Modifier.offset(20.dp, height - drop))
+        if (leading != null) {
+            Box(Modifier.align(Alignment.BottomStart).padding(start = 20.dp, bottom = 10.dp)) { leading() }
+        }
+        StoreSignboard(title, Modifier.offset(if (leading != null) 72.dp else 20.dp, height - drop))
         Row(Modifier.align(Alignment.BottomEnd).padding(end = 20.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically, content = trailing)
     }

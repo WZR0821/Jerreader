@@ -83,8 +83,9 @@ internal fun HomeQuotation(text: String, vertical: Boolean, pad: Boolean, column
         val sizes = listOf(1.25f, 1.12f, 1f, .88f, .8f).map { it * if (pad) 22 else 16 }
         val value = text.replace('\n', ' ')
         if (vertical) {
-            val f = sizes.firstOrNull { (height / it).toInt() * (width / (it * 1.75f)).toInt() >= value.length } ?: sizes.last()
-            val n = max(1, (height / f).toInt())
+            val columnHeight = max(0f, height - 8)
+            val f = sizes.firstOrNull { (columnHeight / it).toInt() * (width / (it * 1.75f)).toInt() >= value.length } ?: sizes.last()
+            val n = max(1, (columnHeight / f).toInt())
             val count = max(1, (width / (f * 1.75f)).toInt())
             val clipped = if (n * count < value.length) value.take(n * count - 1).trimEnd { it.isHighSurrogate() } + "…" else value
             val lines = remember(clipped, n) {
@@ -100,9 +101,9 @@ internal fun HomeQuotation(text: String, vertical: Boolean, pad: Boolean, column
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 for (line in lines.asReversed()) Box(Modifier.width((f * 1.75f).dp), contentAlignment = Alignment.TopCenter) {
-                    Spacer(Modifier.size((f * 1.38f).dp, min(height, f * line.length + 3).dp)
+                    Spacer(Modifier.size((f * 1.38f).dp, min(height, f * line.length + 8).dp)
                         .background(p.highlight, RoundedCornerShape(JerreaderRadius.highlight)))
-                    column(line, f, p.paperText, Modifier.fillMaxHeight())
+                    column(line, f, p.paperText, Modifier.fillMaxHeight().padding(vertical = 4.dp))
                 }
             }
         } else {

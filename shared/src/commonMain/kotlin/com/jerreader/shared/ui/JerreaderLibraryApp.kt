@@ -477,9 +477,11 @@ fun JerreaderLibraryApp(
         bottomBar = bottomBar,
         topBar = {
             if (allVisible) Column(Modifier.fillMaxWidth()) {
-                StoreLintel(if (shelfKind == LibraryShelfKind.BOOKS) StoreTitle.ALL_NOVELS else StoreTitle.ALL_COMICS) {
-                    LibraryToolbarButton(JerreaderIcon.CHEVRON_LEFT, ::leaveGrid,
-                        modifier = Modifier.semantics { contentDescription = "返回书架" })
+                StoreLintel(if (shelfKind == LibraryShelfKind.BOOKS) StoreTitle.ALL_NOVELS else StoreTitle.ALL_COMICS,
+                    leading = {
+                        LibraryToolbarButton(JerreaderIcon.CHEVRON_LEFT, ::leaveGrid,
+                            modifier = Modifier.semantics { contentDescription = "返回书架" })
+                    }) {
                     LibraryToolbarCapsule {
                     LibraryToolbarButton(
                         icon = JerreaderIcon.PLUS,
@@ -661,7 +663,6 @@ fun JerreaderLibraryApp(
                                     label = "shelfHeaderTop"
                                 )
                                 LibraryShelfSectionHeader(
-                                    title = shelfKind.allItemsTitle,
                                     // A format filter only lives in the ⋯ menu, so the
                                     // count says which format it is counting.
                                     detail = selectedFormat?.let { format ->

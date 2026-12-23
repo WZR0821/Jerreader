@@ -575,7 +575,6 @@ fun LibraryReadingStatsCard(
 /** 全部小说 with its count, and [content] (the sort capsule) on the right. */
 @Composable
 internal fun LibraryShelfSectionHeader(
-    title: String,
     detail: String,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
@@ -586,14 +585,8 @@ internal fun LibraryShelfSectionHeader(
             horizontalArrangement = Arrangement.spacedBy(JerreaderSpacing.xs)
         ) {
             Text(
-                text = title,
-                modifier = Modifier.alignByBaseline().semantics { heading() },
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                maxLines = 1
-            )
-            Text(
                 text = detail,
-                modifier = Modifier.alignByBaseline(),
+                modifier = Modifier.alignByBaseline().semantics { heading() },
                 style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                 color = jerreaderPalette.store.text,
                 maxLines = 1,
@@ -1404,10 +1397,11 @@ fun LibraryToolbarCapsule(
 ) {
     Row(
         modifier = modifier
-            .width(96.dp)
-            .height(43.dp)
-            .glassSurface(CircleShape, GlassRole.Pill, jerreaderPalette.paper),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+            .width(88.dp)
+            .height(44.dp)
+            .background(jerreaderPalette.store.homePaper, RoundedCornerShape(jerreaderPalette.store.radii.topCapsule.dp))
+            .border(1.dp, jerreaderPalette.store.edge, RoundedCornerShape(jerreaderPalette.store.radii.topCapsule.dp)),
+        horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
     ) {
         content()

@@ -730,10 +730,7 @@ struct LibraryView: View {
                 )
                 .padding(.top, JerreaderSpacing.xxl * 2)
             } else {
-                // EPUB · 3 本 while a format filter is on, so the shelf shows
-                // it is filtered (DESIGN_2.0 §9.1); the title stays.
                 LibraryShelfSectionHeader(
-                    title: kind.allItemsTitle,
                     detail: selectedFormats[kind].map {
                         "\(LibraryShelfPolicy.formatLabel($0)) · \(shownBooks.count) 本"
                     } ?? "\(shownBooks.count) 本"

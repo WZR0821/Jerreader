@@ -10,14 +10,15 @@ struct HomeQuotation: View {
         GeometryReader { proxy in
             let rect = proxy.size
             if vertical {
-                let result = columns(in: rect)
+                let result = columns(in: CGSize(width: rect.width, height: max(0, rect.height - 8)))
                 HStack(spacing: 0) {
                     ForEach(result.lines.indices.reversed(), id: \.self) { i in
                         VerticalText(text: result.lines[i], size: result.size, ink: UIColor(ink))
-                            .frame(width: result.size * 1.38, height: rect.height)
+                            .frame(width: result.size * 1.38, height: max(0, rect.height - 8))
+                            .padding(.vertical, 4)
                             .background(alignment: .top) {
                                 RoundedRectangle(cornerRadius: JerreaderRadius.highlight, style: .continuous).fill(highlight)
-                                    .frame(height: min(rect.height, CGFloat(result.lines[i].count) * result.size + 3))
+                                    .frame(height: min(rect.height, CGFloat(result.lines[i].count) * result.size + 8))
                             }
                             .frame(width: result.size * 1.75)
                     }

@@ -86,7 +86,7 @@ internal fun HomeShelfRow(
         StoreShelf(Modifier.offset(y = (floor + caption).dp))
         if (flash) Spacer(Modifier.offset(y = (floor + caption).dp).fillMaxWidth().height(18.dp)
             .background(p.ribbon.copy(alpha = .32f)))
-        if (books.isEmpty()) {
+        if (books.isEmpty() || (books.size == 1 && books.first().id == desk)) {
             Box(Modifier.offset(22.dp, (34 + height * .16f).dp).size(94.dp, (height * .84f).dp)
                 .storePanel(StorePanelKind.LABEL).clickable(onClick = add), contentAlignment = Alignment.Center) {
                 Text("＋\n" + kind.importTitle, fontSize = 13.sp, color = p.shelfLabelText,
@@ -155,7 +155,7 @@ internal fun HomeShelfRow(
                         val lift by animateFloatAsState(
                             raised?.let { (15 * cos(min(4, abs(i - it)) * PI / 8)).toFloat() } ?: 0f,
                             tween(if (reduce) 0 else 160))
-                        val angle = if (reduce || enlarged) 0f else tilt + when (i) {
+                        val angle = if (reduce || s.face || enlarged) 0f else tilt + when (i) {
                             active + 1 -> -6f
                             slots.lastIndex -> 5f
                             else -> 0f

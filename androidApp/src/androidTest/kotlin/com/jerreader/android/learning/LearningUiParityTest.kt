@@ -425,6 +425,26 @@ class LearningUiParityTest {
         }
     }
 
+    @Test fun homeDarkHeaderAndSingleBook() {
+        for (theme in JerreaderAccent.visible) {
+            ActivityScenario.launch<LearningUiFixtureActivity>(homeIntent(theme).putExtra("dark", true)).use {
+                waitFor("接着读")
+                waitFor("书架更多操作")
+                capture("u2-" + theme.storefront.name.lowercase() + "-dark-home")
+            }
+        }
+        ActivityScenario.launch<LearningUiFixtureActivity>(homeIntent().putExtra("storeMany", false)).use {
+            waitFor("接着读")
+            assertEquals("小说，1 本", waitFor("全部小说").contentDescription.toString())
+            waitForContaining("导入小说")
+            capture("u2-only-book")
+            tap("全部小说")
+            waitFor("返回书架")
+            waitFor("1 本")
+            capture("u2-novels")
+        }
+    }
+
     @Test fun homeDisabledHistoryHidesThePreviousLine() {
         val application = instrumentation.targetContext.applicationContext as com.jerreader.android.JerreaderApplication
         val history = application.graph.learningAISettings

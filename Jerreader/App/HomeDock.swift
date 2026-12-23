@@ -25,6 +25,10 @@ struct HomeDock: View {
     let search: () -> Void
     @Environment(\.dynamicTypeSize) private var size
     @State private var large: AppTab?
+    @State private var previewPress: AppTab?
+    private var searchShape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: appearance.palette.radii.dock, style: .continuous)
+    }
     var appearance = StoreAppearance()
 
     var body: some View {
@@ -42,12 +46,12 @@ struct HomeDock: View {
             control(.search, index: 3).frame(width: 62, height: 62)
                 .background {
                     if appearance.palette.sign == .inlay && !appearance.solid {
-                        Circle().fill(appearance.palette.homePaper.storeColor.opacity(appearance.dark ? 0.58 : 0.86))
+                        searchShape.fill(appearance.palette.homePaper.storeColor.opacity(appearance.dark ? 0.58 : 0.86))
                     }
                 }
-                .jerreaderGlass(in: Circle(), interactive: true) { view in
-                    if appearance.solid { view.background(appearance.palette.homePaper.storeColor, in: Circle()) }
-                    else { view.background(.regularMaterial, in: Circle()) }
+                .jerreaderGlass(in: searchShape, interactive: true) { view in
+                    if appearance.solid { view.background(appearance.palette.homePaper.storeColor, in: searchShape) }
+                    else { view.background(.regularMaterial, in: searchShape) }
                 }
         }
         .overlay(alignment: .bottom) {
@@ -61,7 +65,7 @@ struct HomeDock: View {
         }
         .task(id: large) {
             guard large != nil else { return }
-            try? await Task.sleep(for: .milliseconds(3500))
+            try? await Task.sleep(for: .milliseconds(1600))
             if !Task.isCancelled { large = nil }
         }
         .accessibilityElement(children: .contain)
@@ -71,7 +75,8 @@ struct HomeDock: View {
         let active = tab == selected
         return Button {
             // The lift ending a large-text preview is not a second selection.
-            if large == tab { return }
+            if previewPress == tab { previewPress = nil; return }
+            large = nil
             if tab == .search { search() }
             else if tab != selected { selected = tab }
         } label: {
@@ -93,7 +98,14 @@ struct HomeDock: View {
             .accessibilityIdentifier("dock-" + tab.rawValue)
             .focusable()
             .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in
-                if size.isAccessibilitySize { large = tab }
+                if size.isAccessibilitySize {
+                    previewPress = tab
+                    large = tab
+                }
+            })
+            .simultaneousGesture(DragGesture(minimumDistance: 0).onEnded { _ in
+                // The button action may run after the gesture callback on the same lift.
+                DispatchQueue.main.async { previewPress = nil }
             })
     }
 }

@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.*
@@ -33,6 +32,7 @@ import kotlinx.coroutines.delay
 fun <T> HomeNavigation(tabs: List<T>, selected: T, onSelect: (T) -> Unit, title: (T) -> String,
                        icon: (T) -> JerreaderIcon, search: () -> Unit) {
     val p = jerreaderPalette.store
+    val searchShape = RoundedCornerShape(p.radii.dock.dp)
     val large = (LocalHomeWindowDensity.current ?: LocalDensity.current).fontScale >= 1.3f
     val keyboard = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     if (keyboard) return
@@ -66,10 +66,10 @@ fun <T> HomeNavigation(tabs: List<T>, selected: T, onSelect: (T) -> Unit, title:
                     }
                 }
             }
-            Box(Modifier.size(62.dp).glassSurface(CircleShape, GlassRole.Pill, p.homePaper)
+            Box(Modifier.size(62.dp).glassSurface(searchShape, GlassRole.Pill, p.homePaper)
                 .then(if (p.sign == StoreSign.INLAY) Modifier.background(
-                    p.homePaper.copy(alpha = if (jerreaderPalette.isDark) .46f else .66f), CircleShape) else Modifier)
-                .clip(CircleShape).semantics { contentDescription = "搜索书籍" }
+                    p.homePaper.copy(alpha = if (jerreaderPalette.isDark) .46f else .66f), searchShape) else Modifier)
+                .clip(searchShape).semantics { contentDescription = "搜索书籍" }
                 .combinedClickable(onClick = search, onLongClick = { if (large) hint = "搜索书籍" }),
                 contentAlignment = Alignment.Center) {
                 JerreaderGlyph(JerreaderIcon.SEARCH, p.text, Modifier.size(23.dp))

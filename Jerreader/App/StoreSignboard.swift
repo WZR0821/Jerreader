@@ -297,7 +297,8 @@ private struct StorefrontPage: ViewModifier {
                     StoreSignboard(title: title)
                         .opacity(isSearching ? 0 : 1)
                         .accessibilityHidden(isSearching)
-                        .padding(.leading, pad ? 64 : 20)
+                        .padding(.leading, title == .allNovels || title == .allComics
+                                 ? (pad ? 116 : 72) : (pad ? 64 : 20))
                         .padding(.top, height - (p.sign == .curtain ? 54 : p.sign == .inlay ? 53 : p.sign == .stand ? 48 : 43))
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                         .ignoresSafeArea(.container, edges: .top)
