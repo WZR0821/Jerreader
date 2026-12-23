@@ -211,10 +211,19 @@ final class U0ReadingTests: XCTestCase {
             controller.didMove(toParent: host)
             controller.view.layoutIfNeeded()
             try await Task.sleep(for: .milliseconds(75))
+            // A video marker on the test host, never in the reader or its
+            // snapshots. The media timestamps show any delay between the
+            // requested turn (magenta) and actual motion of the paper edge.
+            let marker = UIView(frame: CGRect(x: 30, y: 90, width: 24, height: 24))
+            marker.backgroundColor = .magenta
+            marker.isUserInteractionEnabled = false
+            marker.isHidden = true
+            host.view.addSubview(marker)
             let clock = Clock()
             let display = CADisplayLink(target: clock, selector: #selector(Clock.tick(_:)))
             var finished = false
             let start = CACurrentMediaTime()
+            marker.isHidden = false
             controller.setViewControllers([back], direction: rtl ? .reverse : .forward, animated: true) { _ in
                 finished = true
             }
@@ -249,6 +258,7 @@ final class U0ReadingTests: XCTestCase {
             XCTAssertTrue(finished)
             let moved = await advance.value
             XCTAssertTrue(moved, "No next page for turn \(index)")
+            marker.removeFromSuperview()
             controller.willMove(toParent: nil)
             controller.view.removeFromSuperview()
             controller.removeFromParent()
