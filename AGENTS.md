@@ -13,7 +13,7 @@
 - 两端共有的复习、原句练习、备份清理和阅读伴读规则以 `shared/parity/*.json` 为准：改规则先改用例，Android `ParityFixturesTest` 与 iOS `host-test` 的 `parity-fixtures` 都要通过。
 - 书架中已导入的书籍文件是不可变输入：仅打开、阅读、翻页、选区、翻译和退出都不得改写文件内容或文件修改时间；阅读进度与最近阅读时间只能写入应用自己的数据库（iOS 为 SwiftData，Android 为 Room），不得写回书籍文件。凡修改导入、Readium 打开或阅读器关闭生命周期，必须保留并运行“内容不变＋修改时间不变”的回归测试。
 - 品牌内部名、工程名、包名和应用内文案统一使用 `Jerreader`；仅简体中文系统桌面显示名使用“读鼠”。
-- 用户于 2026-11-17 决定：**iPad 版暂停开发**，只做 iPhone 和 Android 手机。新功能和界面核对只针对这两端，iPad 不做专门适配和验收；App 的 iPad 支持设置（`TARGETED_DEVICE_FAMILY`）暂不改动。
+- **3.0.0 起 iPad 要做也要验收**。新功能与界面覆盖 iPhone、iPad 和 Android 手机，iPad 按规格检查横竖屏、侧栏与窄窗口。
 
 ## 版本规则
 
