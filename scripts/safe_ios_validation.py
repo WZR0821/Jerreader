@@ -393,14 +393,32 @@ def without_peer(processes, peer):
             break
         children.update(more)
 
+    # During shutdown this emulator starts its own 20-second exit
+    # watchdog. It has no -avd/-port arguments. Require the actual live
+    # QA parent, the same process group and SDK, and the exact target PID.
+    guests = set()
+    exit_watchdogs = set()
+    if peer["mode"] == "android-test":
+        for row in rows:
+            if len(row) != 5:
+                continue
+            pid, _, group, name, args = row
+            if not (pid in children and (name.startswith("qemu-system") or name == "emulator")
+                    and re.search(r"(?:^|\s)-port 5580(?:\s|$)", args)
+                    and re.search(r"(?:^|\s)-avd " + PAIRED_AVD + r"(?:\s|$)", args)):
+                continue
+            guests.add(pid)
+            if name.startswith("qemu-system"):
+                sdk = re.match(r"^(/.+/emulator)/qemu/darwin-x86_64/qemu-system-x86_64-headless ", args)
+                if sdk:
+                    exit_watchdogs.add((pid, group, f"{sdk[1]}/emulator -kill {pid} -sleep 20"))
+
     def allowed(row):
         if len(row) != 5:
             return False
-        pid, _, _, name, args = row
+        pid, parent, group, name, args = row
         if peer["mode"] == "android-test":
-            return (pid in children and (name.startswith("qemu-system") or name == "emulator")
-                    and re.search(r"(?:^|\s)-port 5580(?:\s|$)", args)
-                    and re.search(r"(?:^|\s)-avd " + PAIRED_AVD + r"(?:\s|$)", args))
+            return pid in guests or (name == "emulator" and (parent, group, args) in exit_watchdogs)
         if name not in ("xcodebuild", "swiftc", "swift-frontend"):
             return False
         # XCBuildService may detach Swift workers. Require the exact registered cache.

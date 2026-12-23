@@ -81,6 +81,30 @@ class PairedDevices(unittest.TestCase):
             read.return_value = row
             self.assertIn("emulator", phone.admission("after"))
 
+    def test_only_the_exact_exit_watchdog_of_the_known_qa_guest_is_part_of_that_guest(self):
+        peer = dict(mode="android-test", pid=10)
+        parent = ("30 10 30 python android_device_validation.py\n"
+                  "31 30 30 qemu-system-x86_ /sdk/emulator/qemu/darwin-x86_64/qemu-system-x86_64-headless "
+                  "-avd JerreaderQA_API35_20261007 -port 5580\n")
+        waiter = "32 31 30 emulator /sdk/emulator/emulator -kill 31 -sleep 20"
+        rows = parent + waiter
+
+        def conflict(data, owner=peer):
+            return guard.foreign_work(guard.external_processes(guard.without_peer(data, owner), None))
+
+        self.assertIsNone(conflict(rows))
+        self.assertIsNone(conflict(waiter + "\n" + parent))
+        self.assertIn("emulator", conflict(rows, None))
+        for bad in (waiter, rows.replace("5580", "5582"), rows.replace("JerreaderQA", "other"),
+                    rows.replace("32 31 30", "32 30 30"), rows.replace("32 31 30", "32 31 32"),
+                    rows.replace("kill 31", "kill 32"), rows.replace("sleep 20", "sleep 30"),
+                    rows.replace("/sdk/emulator/emulator", "/other/emulator/emulator"),
+                    rows.replace("30 10 30", "30 1 30"), rows + " -avd Another",
+                    rows + "\n33 31 30 emulator /sdk/emulator/emulator -port 5582"):
+            with self.subTest(row=bad):
+                self.assertIn("emulator", conflict(bad))
+
+
     def test_android_only_exempts_live_apple_children_and_its_one_claimed_device(self):
         phone, guest = supervisor("test"), supervisor("android-test")
         row = f"40 {os.getpid()} 40 xcodebuild xcodebuild -project Jerreader.xcodeproj"
