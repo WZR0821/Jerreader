@@ -169,16 +169,24 @@ class U0BookProbeTest {
         }
     }
 
-    private class Paper(activity: ReaderActivity, val shot: Bitmap, val rtl: Boolean) : View(activity) {
+    private class Paper(
+        activity: ReaderActivity,
+        val shot: Bitmap,
+        val rtl: Boolean,
+        val firstFold: () -> Unit
+    ) : View(activity) {
         var t0 = 0L
         var first = 0L
+        val ready = CountDownLatch(1)
         val done = CountDownLatch(1)
+        @Volatile var submitted = 0L
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val fold = Path()
 
         override fun onDraw(canvas: Canvas) {
             if (t0 == 0L) {
                 canvas.drawBitmap(shot, 0f, 0f, null)
+                if (!isHardwareAccelerated || Build.VERSION.SDK_INT < 29) ready.countDown()
                 return
             }
             val elapsed = System.nanoTime() - t0
@@ -205,7 +213,11 @@ class U0BookProbeTest {
                 intArrayOf(0xe6ffffff.toInt(), 0xb8f7f3ed.toInt(), 0xe6ffffff.toInt(), 0x38000000), null, Shader.TileMode.CLAMP)
             canvas.drawPath(fold, paint)
             canvas.restore()
-            if (first == 0L) first = System.nanoTime()
+            if (first == 0L) {
+                first = System.nanoTime()
+                // Queue Readium work behind this draw, keeping the original time origin.
+                post { firstFold() }
+            }
             postInvalidateOnAnimation()
         }
     }
@@ -230,6 +242,7 @@ class U0BookProbeTest {
         }
         val cache = ArrayDeque<Bitmap>()
         val report = mutableListOf("turn,firstDrawMs,copyMs,pssKiB")
+        val commits = mutableListOf("turn,submitCallbackMs")
         val start = Debug.getPss()
         var peak = start
         try {
@@ -240,16 +253,24 @@ class U0BookProbeTest {
                 val copy = System.nanoTime() - request
                 cache.lastOrNull()?.let { check(!shot.sameAs(it)) { "Repeated page at $index" } }
                 val overlay = withContext(Dispatchers.Main) {
-                    Paper(activity, shot, kind == "ja").also {
+                    Paper(activity, shot, kind == "ja") { activity.turnPageForTesting(true) }.also {
+                        if (Build.VERSION.SDK_INT >= 29 && root.isHardwareAccelerated) {
+                            val ready = it.ready
+                            root.viewTreeObserver.registerFrameCommitCallback { ready.countDown() }
+                        }
                         it.layout(area.left, area.top, area.right, area.bottom)
                         root.overlay.add(it)
                     }
                 }
-                delay(90)
+                check(overlay.ready.await(4, TimeUnit.SECONDS)) { "Paper did not become ready on turn ${index + 1}" }
                 withContext(Dispatchers.Main) {
                     overlay.t0 = System.nanoTime()
+                    if (Build.VERSION.SDK_INT >= 29 && root.isHardwareAccelerated) {
+                        root.viewTreeObserver.registerFrameCommitCallback {
+                            if (overlay.first != 0L) overlay.submitted = System.nanoTime()
+                        }
+                    }
                     overlay.invalidate()
-                    activity.turnPageForTesting(true)
                 }
                 if (index == 0) repeat(3) {
                     delay(55)
@@ -265,6 +286,8 @@ class U0BookProbeTest {
                 cache.addLast(shot)
                 val memory = Debug.getPss()
                 peak = maxOf(peak, memory)
+                val submitted = overlay.submitted.takeIf { it > 0 }?.let { (it - overlay.t0) / 1e6 }
+                commits += "${index + 1},${submitted ?: ""}"
                 report += "${index+1},${(overlay.first - overlay.t0) / 1e6},${copy / 1e6},$memory"
             }
         } finally {
@@ -272,6 +295,7 @@ class U0BookProbeTest {
             cache.clear()
             delay(2000)
             report += "before=$start peak=$peak after=${Debug.getPss()}"
+            output.resolve("u0-submit-$kind.csv").writeText(commits.joinToString("\n"))
             output.resolve("u0-curl-$kind.csv").writeText(report.joinToString("\n"))
         }
     }
