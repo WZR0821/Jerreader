@@ -31,12 +31,12 @@ struct HomeShelfView<Actions: View>: View {
             let bottom = geo.safeAreaInsets.bottom
             let sideways = w > h && h < 540
             let pad = w >= 600 && !sideways
-            let page = pad ? 300.0 : (sideways ? w * 0.28 - 12 : (w - 40) / 2)
+            let page: CGFloat = pad ? 300.0 : (sideways ? w * 0.28 - 12 : (w - 40) / 2)
             let layout = StoreLayout(height: Int((h + top + bottom).rounded()), safeTop: Int(top.rounded()),
-                                     bottom: pad ? 25 : 83, pageWidth: page, isPad: pad)
+                                     bottom: pad ? 25 : 83, pageWidth: Double(page), isPad: pad)
             let scrolls = type.isAccessibilitySize || (!sideways && layout.scrolls)
             let shelf = CGFloat(layout.shelf)
-            let visible = max(132, layout.desk)
+            let visible = max(132, CGFloat(layout.desk))
             let header: CGFloat = pad ? 66 : 61
             let deskHeight = max(18 + page * 1.42, h + bottom - header - 2 * shelf - 132)
             VStack(spacing: 0) {
@@ -64,7 +64,7 @@ struct HomeShelfView<Actions: View>: View {
                     }
                 } else {
                     rows(height: shelf, enlarged: false)
-                    desk(page: page, visible: layout.desk, pad: pad)
+                    desk(page: page, visible: CGFloat(layout.desk), pad: pad)
                         .frame(height: deskHeight, alignment: .top)
                 }
             }
