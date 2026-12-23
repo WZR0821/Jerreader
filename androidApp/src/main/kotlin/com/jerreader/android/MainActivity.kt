@@ -75,6 +75,50 @@ import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
+    private val reduceHomeMotion = androidx.compose.runtime.mutableStateOf(false)
+    private val dockIdle = com.jerreader.shared.ui.DockIdle()
+    private var dockTouchY = 0f
+    private var dockTouchX = 0f
+
+    override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
+        when (event.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> {
+                dockTouchY = event.y
+                dockTouchX = event.x
+                dockIdle.held = true
+            }
+            android.view.MotionEvent.ACTION_MOVE -> {
+                if (dockIdle.allowed && !dockIdle.reviewing && dockIdle.scrollable && !dockIdle.dragging &&
+                    dockTouchY - event.y > maxOf(resources.displayMetrics.density * 26, kotlin.math.abs(event.x - dockTouchX))) {
+                    dockIdle.small = true
+                }
+            }
+            android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                dockIdle.held = false
+                dockIdle.lastTouch++
+            }
+        }
+        return super.dispatchTouchEvent(event)
+    }
+
+    private val assistive by lazy { requireNotNull(getSystemService(android.view.accessibility.AccessibilityManager::class.java)) }
+    private val assistiveObserver = android.view.accessibility.AccessibilityManager.AccessibilityStateChangeListener {
+        updateDockPolicy()
+    }
+    private fun updateDockPolicy() {
+        val config = resources.configuration
+        dockIdle.allowed = !assistive.isEnabled && !assistive.isTouchExplorationEnabled &&
+            config.keyboard != android.content.res.Configuration.KEYBOARD_QWERTY
+        if (!dockIdle.allowed) dockIdle.reset()
+    }
+    override fun onPause() {
+        assistive.removeAccessibilityStateChangeListener(assistiveObserver)
+        dockIdle.allowed = false
+        dockIdle.held = false
+        dockIdle.reset()
+        super.onPause()
+    }
+
     private val graph: AppGraph
         get() = (application as JerreaderApplication).graph
 
@@ -401,8 +445,10 @@ class MainActivity : ComponentActivity() {
             ) { selectedTab = AndroidAppTab.LIBRARY }
 
             var searching by rememberSaveable { mutableStateOf(false) }
+            LaunchedEffect(selectedTab) { dockIdle.scrollable = selectedTab != AndroidAppTab.LIBRARY }
+            LaunchedEffect(searching) { if (searching) dockIdle.reset() }
             val bottomBar: @Composable () -> Unit = {
-                if (!searching) AppNavigationBar(selectedTab, search = { searching = true }) { tab ->
+                if (!searching) AppNavigationBar(selectedTab, search = { searching = true }, clock = dockIdle) { tab ->
                     // 设置 opens on its home page: the route is dropped when
                     // the reader leaves the tab, and when the tab is tapped
                     // again. It used to outlive both, so after an hour in a
@@ -422,6 +468,10 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            androidx.compose.runtime.CompositionLocalProvider(
+                com.jerreader.shared.ui.LocalJerreaderReduceMotion provides reduceHomeMotion.value,
+                com.jerreader.shared.ui.LocalHomeDock provides dockIdle
+            ) {
             JerreaderTheme(
                 accent = appPreferences.theme,
                 // 界面主题 → 外观模式 and 背景质感.
@@ -462,6 +512,7 @@ class MainActivity : ComponentActivity() {
                         onOpenBook = { openBook(it) },
                         // Opens the reader by scaling up from the tapped cover.
                         onOpenBookAt = { bookId, cover -> openBook(bookId, cover) },
+                        onOpenDeskAt = { bookId, page -> openBook(bookId, page, fromDesk = true) },
                         // The shelf's date line ("11月19日 星期四") in local time.
                         utcOffsetMillisAt = { java.util.TimeZone.getDefault().getOffset(it) },
                         onDeleteBook = viewModel::deleteBook,
@@ -643,6 +694,7 @@ class MainActivity : ComponentActivity() {
                     onPick = ::pickFromFolder
                 )
             }
+            }
         }
         // A document is an event, not persistent shelf state. Recreating
         // this activity must not reopen a reader the user just closed.
@@ -719,6 +771,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        assistive.addAccessibilityStateChangeListener(assistiveObserver)
+        updateDockPolicy()
+        reduceHomeMotion.value = android.provider.Settings.Global.getFloat(
+            contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f
+        ) == 0f
         // Back from a reader an import opened: its notice shows now (2.5.0).
         viewModel.shelfResumed()
     }
@@ -755,10 +812,14 @@ class MainActivity : ComponentActivity() {
      * reader scales up from it, the Android counterpart of the iOS zoom
      * transition; without it the system's default activity animation runs.
      */
-    private fun openBook(bookId: String, cover: androidx.compose.ui.geometry.Rect? = null) {
+    private fun openBook(bookId: String, cover: androidx.compose.ui.geometry.Rect? = null, fromDesk: Boolean = false) {
         lifecycleScope.launch {
             val book = graph.repository.book(bookId)
-            val options = cover?.takeIf { it.width >= 1f && it.height >= 1f }?.let {
+            val prepared = fromDesk && cover != null &&
+                com.jerreader.android.ui.DeskTransition.capture(this@MainActivity, bookId, cover)
+            val options = if (prepared) androidx.core.app.ActivityOptionsCompat
+                .makeCustomAnimation(this@MainActivity, 0, 0).toBundle()
+            else cover?.takeIf { !fromDesk && it.width >= 1f && it.height >= 1f }?.let {
                 androidx.core.app.ActivityOptionsCompat.makeScaleUpAnimation(
                     window.decorView,
                     it.left.roundToInt(),

@@ -94,38 +94,65 @@ struct AppSettingsView: View {
         .tint(JerreaderTheme.accent(for: themeColor))
     }
 
-    /// The app's own card: its mark, name and what it does, on paper with a
-    /// faint wash of the theme colour from the top-leading corner. Its natural
-    /// height (80 pt) is the one the old brand row had, so the page budget holds;
-    /// a taller phone gives it up to 20 pt more.
+    @Environment(\.storeReducedMotion) private var reduceMotion
+
     private var header: some View {
-        let accent = JerreaderTheme.accent(for: themeColor)
-        let wash = colorScheme == .dark ? 0.16 : 0.1
-        return HStack(spacing: 14) {
-            Image("BrandMark").resizable().scaledToFill().frame(width: 52, height: 52)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(JerreaderTheme.line, lineWidth: 0.5)
+        HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: 6) {
+                Image("BrandMark").resizable().scaledToFill().frame(width: 36, height: 36)
+                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .accessibilityHidden(true)
+                Text("Jerreader").font(.headline).lineLimit(1).minimumScaleFactor(0.65)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            HStack(alignment: .bottom, spacing: 0) {
+                ForEach(JerreaderThemeColorChoice.visible) { choice in
+                    windowBook(choice)
                 }
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Jerreader").font(.title3.weight(.bold))
-                Text("原版阅读 · 查词 · 翻译").font(.subheadline).foregroundStyle(JerreaderTheme.secondaryText)
             }
-            Spacer(minLength: 0)
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(JerreaderTheme.line).frame(height: 3).offset(y: 3)
+            }
         }
-        .padding(.horizontal, 16).padding(.vertical, 14)
+        .padding(.horizontal, 10).padding(.vertical, 9)
         .frame(maxHeight: .infinity)
-        .background {
-            RoundedRectangle(cornerRadius: JerreaderRadius.card, style: .continuous)
-                .fill(RadialGradient(colors: [accent.opacity(wash), accent.opacity(0)],
-                                     center: .topLeading, startRadius: 0, endRadius: 280))
-        }
         .jerreaderPaperCard(padding: 0, radius: JerreaderRadius.card)
-        .accessibilityElement(children: .combine)
+        .sensoryFeedback(.selection, trigger: themeColorRawValue)
         .stretch(20)
     }
+
+    private func windowBook(_ choice: JerreaderThemeColorChoice) -> some View {
+        let picked = themeColor.canonical == choice
+        let p = choice.storefront.palette(dark: colorScheme == .dark)
+        return StoreThemeButton(choice: choice, isSelected: picked, apply: {
+            themeColorRawValue = choice.rawValue
+        }) {
+            ZStack {
+                (p.button.first ?? p.accent).storeColor
+                if picked {
+                    StoreThumbnail(choice: choice, cover: true)
+                } else {
+                    Text(choice.title.map { String($0) }.joined(separator: "\n"))
+                        .font(.system(size: 14, weight: .semibold, design: .serif)).lineSpacing(2)
+                        .foregroundStyle(p.buttonText.storeColor)
+                }
+                HStack(spacing: 0) {
+                    LinearGradient(colors: [.black.opacity(0.18), .clear, .white.opacity(0.12), .clear],
+                                   startPoint: .leading, endPoint: .trailing).frame(width: 6)
+                    Spacer(minLength: 0)
+                }
+            }
+            .frame(width: picked ? 78 : 33, height: 125)
+            .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+            .frame(width: picked ? 84 : 44)
+            .contentShape(Rectangle())
+            .animation(reduceMotion ? nil : .easeInOut(duration: picked ? 0.52 : 0.42), value: picked)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("主题，\(choice.title)")
+        .accessibilityAddTraits(picked ? .isSelected : [])
+        .accessibilityIdentifier("window-theme-\(choice.rawValue)")
+    }
+
 
     /// A group title, level with the icon tiles below it. On a taller phone it
     /// takes up to 8 pt more above itself, which separates the groups.
@@ -330,7 +357,7 @@ private struct AppThemeColorSettingsView: View {
     private var backdropGlow = true
     @AppStorage(ReaderAppearanceDefaults.themeKey)
     private var readerThemeRawValue = ReaderThemeChoice.light.rawValue
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.storeReducedMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private var selected: JerreaderThemeColorChoice {
@@ -458,9 +485,7 @@ private struct AppThemeColorSettingsView: View {
     private func swatch(_ choice: JerreaderThemeColorChoice) -> some View {
         let isSelected = choice == selected
         let tint = JerreaderTheme.accent(for: choice)
-        return Button {
-            select(choice)
-        } label: {
+        return StoreThemeButton(choice: choice, isSelected: isSelected, apply: { select(choice) }) {
             VStack(spacing: 8) {
                 ZStack {
                     Circle()
@@ -496,9 +521,7 @@ private struct AppThemeColorSettingsView: View {
     private func listRow(_ choice: JerreaderThemeColorChoice) -> some View {
         let isSelected = choice == selected
         let tint = JerreaderTheme.accent(for: choice)
-        return Button {
-            select(choice)
-        } label: {
+        return StoreThemeButton(choice: choice, isSelected: isSelected, apply: { select(choice) }) {
             HStack(spacing: 14) {
                 Circle()
                     .fill(tint)
@@ -1288,7 +1311,7 @@ private struct SettingsSectionHeader: View {
 }
 
 struct TranslationPreferencesSection: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.storeReducedMotion) private var reduceMotion
     @ObservedObject var settings: TranslationSettingsStore
     @Binding var quickSentenceEnabled: Bool
     @Binding var disablesTapPageTurnsDuringQuickTranslation: Bool

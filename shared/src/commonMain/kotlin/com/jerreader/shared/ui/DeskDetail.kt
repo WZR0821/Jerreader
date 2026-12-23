@@ -7,6 +7,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
@@ -23,7 +24,7 @@ import kotlin.math.*
 
 @Composable
 internal fun DeskDetail(book: LibraryBook?, info: DeskContent, remaining: String?, visible: Float,
-                        pad: Boolean, open: () -> Unit, add: () -> Unit, restore: () -> Unit) {
+                        pad: Boolean, open: () -> Unit, add: () -> Unit, restore: () -> Unit, filled: Float, tagAlpha: Float) {
     val p = jerreaderPalette.store
     val compact = visible < 150
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(if (compact || book == null) 3.dp else 6.dp)) {
@@ -36,7 +37,10 @@ internal fun DeskDetail(book: LibraryBook?, info: DeskContent, remaining: String
             Text("从备份恢复", Modifier.clickable(onClick = restore), fontSize = 12.sp, lineHeight = 16.sp, color = p.paperText)
         } else {
             if (info.translation != null) {
-                Text(info.translation, Modifier.fillMaxWidth()
+                Text(info.translation, Modifier.fillMaxWidth().graphicsLayer {
+                    alpha = tagAlpha
+                    translationY = (1 - tagAlpha) * 8.dp.toPx()
+                }
                     // SwiftUI adds line spacing only between lines. Compose
                     // already includes it in the first and last line boxes.
                     .background(p.highlight, RoundedCornerShape(p.radii.homeTranslation.dp))
@@ -64,7 +68,7 @@ internal fun DeskDetail(book: LibraryBook?, info: DeskContent, remaining: String
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 DeskButton(book.homeVolume.button, open)
                 Spacer(Modifier.weight(1f))
-                if (book.lastOpenedAtEpochMillis != null) Text((book.lastReadProgress.coerceIn(0.0, 1.0) * 100).roundToInt().toString() + "%",
+                if (book.lastOpenedAtEpochMillis != null) Text((filled * 100).roundToInt().toString() + "%",
                     fontSize = 13.sp, color = p.paperText, fontFamily = FontFamily.Monospace)
             }
         }

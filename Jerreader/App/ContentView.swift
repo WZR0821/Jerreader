@@ -1,10 +1,19 @@
 import SwiftData
 import SwiftUI
+import GameController
 
 struct ContentView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.scenePhase) private var scenePhase
 
+    @Environment(\.accessibilityVoiceOverEnabled) private var speaking
+    @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
+    @Environment(\.storeReducedMotion) private var reduced
+    private var storefront = StoreAppearance()
+    @State private var themeChange = StoreThemeChange()
+    @State private var dock = DockSession()
+    @GestureState private var touched = false
+    @State private var keyboardAttached = GCKeyboard.coalesced != nil
     @State private var selectedTab: AppTab
     @State private var requestedBook: UUID?
     @State private var searchVisible = false
@@ -103,20 +112,50 @@ struct ContentView: View {
                     Tab(value: AppTab.search, role: .search) { searchPage }
                 }
             }
+            .environment(\.storeThemeChange, themeChange)
+            .environment(\.dockSession, dock)
             .tabViewStyle(.sidebarAdaptable)
             .defaultAdaptableTabBarPlacement(pad && width > height ? .sidebar : .tabBar)
             .stableTabBar()
             .overlay(alignment: .bottom) {
+                if showsDock && !dock.collapsed {
+                    LinearGradient(colors: [.clear, storefront.palette.canvas.storeColor.opacity(0.68)],
+                                   startPoint: .top, endPoint: .bottom)
+                        .frame(height: 108).offset(y: proxy.safeAreaInsets.bottom)
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                        .transition(.opacity)
+                }
+            }
+            .overlay(alignment: .bottom) {
                 if showsDock {
-                    HomeDock(selected: $selectedTab) { searchVisible = true }
+                    HomeDock(selected: $selectedTab, session: dock) { searchVisible = true }
                         .scaleEffect(min(1, (width - 18) / 346), anchor: .bottom)
                         // The overlay is proposed the safe content rectangle.
                         // The 21 pt spec measures from the physical screen edge.
                         .padding(.bottom, 21)
-                        .offset(y: proxy.safeAreaInsets.bottom)
+                        .offset(x: dock.collapsed ? 21 - (width - min(346, width - 18)) / 2 : 0,
+                                y: proxy.safeAreaInsets.bottom)
                 }
             }
             .overlay { if searchVisible { searchPage } }
+            .simultaneousGesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                .updating($touched) { _, tracking, _ in tracking = true }
+                .onChanged { gesture in
+                    let dy = gesture.translation.height
+                    if selectedTab != .library && dy < -26 && abs(dy) > abs(gesture.translation.width) {
+                        dock.set(true)
+                    }
+                })
+            .onChange(of: touched) { _, down in dock.touched = down; dock.idle() }
+            .onChange(of: reduced, initial: true) { _, value in dock.reduced = value }
+            .onReceive(NotificationCenter.default.publisher(for: .GCKeyboardDidConnect)) { _ in keyboardAttached = true }
+            .onReceive(NotificationCenter.default.publisher(for: .GCKeyboardDidDisconnect)) { _ in keyboardAttached = false }
+            .onChange(of: showsDock && !speaking && !switchControl && !keyboardAttached &&
+                      !dock.reading && !dock.reviewing && !reminderReview && scenePhase == .active,
+                      initial: true) { _, allowed in
+                dock.allowed = allowed
+                if !allowed { dock.set(false) } else { dock.idle() }
+            }
             .onChange(of: pad) { _, wide in
                 if !wide && selectedTab == .search {
                     selectedTab = beforeSearch

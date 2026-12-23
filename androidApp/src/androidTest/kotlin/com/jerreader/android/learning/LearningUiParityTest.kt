@@ -385,12 +385,87 @@ class LearningUiParityTest {
             .putExtra("storeMany", !empty).putExtra("storeShelf", true)
             .putExtra("locations", !empty).putExtra("empty", empty)
 
+    @Test fun homeLastOfSixAndReducedMotion() {
+        val labels = listOf("银河铁道之夜", "山月记", "坊っちゃん", "风之又三郎", "雪国", "浮云").map { "$it，还没读" }
+        for (reduced in listOf(false, true)) {
+            ActivityScenario.launch<LearningUiFixtureActivity>(homeIntent()
+                .putExtra("store300", true).putExtra("storeReduced", reduced)).use {
+                waitFor("接着读")
+                assertEquals("小说，300 本", waitFor("全部小说").contentDescription.toString())
+                val targets = labels.map { waitFor(it) }
+                for (node in targets) {
+                    check(node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) { "Did not activate " + node.contentDescription }
+                    SystemClock.sleep(76)
+                }
+                waitFor("还没开始")
+                SystemClock.sleep(1600)
+                assertEquals(listOf(labels.last()), labels.filter { waitFor(it).stateDescription?.toString() == "已放到桌上" })
+                waitFor("浮云")
+                capture(if (reduced) "u3-six-reduced" else "u3-six")
+            }
+        }
+    }
+
+    @Test fun homeThemeBooksAndSwatchesStayInSync() {
+        val context = instrumentation.targetContext
+        val preferences = (context.applicationContext as com.jerreader.android.JerreaderApplication).graph.appSettings
+        val original = preferences.preferences.value
+        fun selected(name: String) {
+            val deadline = SystemClock.uptimeMillis() + 8_000
+            while (SystemClock.uptimeMillis() < deadline) {
+                if (find(name)?.let(::isOn) == true) return
+                SystemClock.sleep(150)
+            }
+            assertTrue("Expected selected theme: $name", isOn(waitFor(name)))
+        }
+        try {
+            preferences.updateAppearanceMode(JerreaderAppearanceMode.LIGHT)
+            preferences.updateTheme(JerreaderAccent.OCEAN)
+            preferences.updateBackdropGlow(true)
+            ActivityScenario.launch<com.jerreader.android.MainActivity>(
+                Intent(context, com.jerreader.android.MainActivity::class.java)
+            ).use {
+                tap("设置", last = true)
+                selected("主题，玻璃书店")
+                tap("主题，老图书馆")
+                selected("主题，老图书馆")
+                SystemClock.sleep(1250)
+                capture("u3-window-selected")
+                tap("界面主题")
+                selected("老图书馆")
+                tap("玻璃书店")
+                selected("玻璃书店")
+                SystemClock.sleep(1250)
+                back()
+                selected("主题，玻璃书店")
+                assertEquals(JerreaderAccent.OCEAN, preferences.preferences.value.theme)
+                capture("u3-window-restored")
+            }
+        } finally {
+            preferences.updateTheme(original.theme)
+            preferences.updateAppearanceMode(original.appearanceMode)
+            preferences.updateBackdropGlow(original.backdropGlow)
+        }
+    }
+
+    @Test fun homeBeadExpansionKeepsTheDesk() {
+        ActivityScenario.launch<LearningUiFixtureActivity>(homeIntent().putExtra("storeIdle", true)).use {
+            waitFor("接着读")
+            waitFor("展开底栏")
+            capture("u3-idle")
+            tap("展开底栏")
+            waitFor("学习")
+            waitFor("接着读")
+            capture("u3-expanded")
+        }
+    }
+
     @Test fun homeBookMenusAndAccessibility() {
         ActivityScenario.launch<LearningUiFixtureActivity>(homeIntent()).use {
             waitFor("雨停了。")
             assertEquals("小说，16 本", waitFor("全部小说").contentDescription.toString())
             assertEquals("漫画，1 本", waitFor("全部漫画").contentDescription.toString())
-            val spine = "银河铁道之夜，读到 0%"
+            val spine = "银河铁道之夜，还没读"
             val actions = waitFor(spine).actionList.mapNotNull { it.label?.toString() }
             for (label in listOf("打开", "编辑书籍信息", "更换封面", "删除")) assertTrue("$actions", label in actions)
             fun menu(name: String) {

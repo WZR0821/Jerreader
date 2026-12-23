@@ -43,7 +43,8 @@ final class JerreaderParityShotsUITests: XCTestCase {
     // U1. All pages use the app's navigation stacks. The two blank plates
     // use the same background view with the foreground removed for sampling.
     private func shelfLaunch(_ raw: String = "ocean", width: Int? = nil,
-                             history: Bool = true, empty: Bool = false, large: Bool = false, manyResults: Bool = false) {
+                             history: Bool = true, empty: Bool = false, large: Bool = false, manyResults: Bool = false,
+                             motionFixture: [String] = []) {
         app?.terminate()
         app = XCUIApplication()
         app.launchArguments = ["--jerreader-learning-ui-fixture", "-AppleLanguages", "(zh-Hans)",
@@ -52,6 +53,7 @@ final class JerreaderParityShotsUITests: XCTestCase {
             "-learning.disableHistory", history ? "NO" : "YES"]
         if manyResults { app.launchArguments.append("--jerreader-search-rows") }
         if dark { app.launchArguments.append("--jerreader-learning-ui-dark") }
+        app.launchArguments += motionFixture
         if empty { app.launchArguments.append("--jerreader-learning-ui-empty") }
         else { app.launchArguments += ["--jerreader-store-many", "--jerreader-learning-locations"] }
         if large { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"] }
@@ -59,6 +61,62 @@ final class JerreaderParityShotsUITests: XCTestCase {
         app.launch()
         let anchor = empty ? element("home-primary") : element("home-title")
         XCTAssertTrue(anchor.waitForExistence(timeout: 20))
+    }
+
+    func testHomeLastOfSixAndReducedMotion() {
+        executionTimeAllowance = 220
+        defer { app.terminate() }
+        let names = ["银河铁道之夜", "山月记", "坊っちゃん", "风之又三郎", "雪国", "浮云"]
+        for reduced in [false, true] {
+            shelfLaunch(motionFixture: ["--jerreader-store-300"] + (reduced ? ["--jerreader-store-reduced"] : []))
+            XCTAssertEqual(element("全部小说").label, "小说，300 本")
+            let buttons = names.map { name in
+                app.buttons.matching(NSPredicate(format: "label == %@", name + "，还没读")).firstMatch
+            }
+            for button in buttons {
+                guard button.waitForExistence(timeout: 8) else { return XCTFail("Missing a visible spine") }
+            }
+            let points = buttons.map { $0.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)) }
+            for point in points { point.tap() }
+            let visible = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND value == %@",
+                                                          "home-book-", "已放到桌上"))
+            XCTAssertTrue(visible.firstMatch.waitForExistence(timeout: 8))
+            Thread.sleep(forTimeInterval: 1.6)
+            XCTAssertEqual(visible.count, 1)
+            XCTAssertEqual(visible.firstMatch.label, "浮云，还没读")
+            XCTAssertEqual(element("home-title").label, "浮云")
+            attach(reduced ? "u3-six-reduced" : "u3-six")
+        }
+    }
+
+    func testHomeBeadAndThemeBook() {
+        executionTimeAllowance = 160
+        shelfLaunch()
+        defer { app.terminate() }
+        let title = element("home-title").label
+        let bead = element("home-bead")
+        guard bead.waitForExistence(timeout: 10) else { return XCTFail("Phone dock did not collapse") }
+        attach("u3-idle")
+        bead.tap()
+        XCTAssertTrue(element("dock-设置").waitForExistence(timeout: 3))
+        XCTAssertEqual(element("home-title").label, title)
+        element("dock-设置").tap()
+        let library = element("window-theme-amber")
+        guard library.waitForExistence(timeout: 8) else { return XCTFail("No theme books") }
+        library.tap()
+        let picked = NSPredicate(format: "isSelected == true")
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: picked, evaluatedWith: library)], timeout: 8), .completed)
+        attach("u3-window-selected")
+        element("themeSettingsLink").tap()
+        XCTAssertTrue(element("themeSwatch-amber").waitForExistence(timeout: 8))
+        XCTAssertTrue(element("themeSwatch-amber").isSelected)
+        let ocean = element("themeSwatch-ocean")
+        ocean.tap()
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: picked, evaluatedWith: ocean)], timeout: 8), .completed)
+        app.navigationBars.firstMatch.buttons.firstMatch.tap()
+        XCTAssertTrue(element("window-theme-ocean").waitForExistence(timeout: 8))
+        XCTAssertTrue(element("window-theme-ocean").isSelected)
+        attach("u3-window-restored")
     }
 
     func testHomeBookMenusAndAccessibility() {
@@ -69,7 +127,7 @@ final class JerreaderParityShotsUITests: XCTestCase {
         XCTAssertEqual(element("全部小说").label, "小说，16 本")
         XCTAssertEqual(element("全部漫画").label, "漫画，1 本")
         let spine = app.descendants(matching: .any).matching(
-            NSPredicate(format: "label == %@", "银河铁道之夜，读到 0%")).firstMatch
+            NSPredicate(format: "label == %@", "银河铁道之夜，还没读")).firstMatch
         guard spine.waitForExistence(timeout: 6) else { return XCTFail("Missing spine title and progress") }
         func menu(_ item: XCUIElement, name: String) {
             item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 1.1)
@@ -91,10 +149,45 @@ final class JerreaderParityShotsUITests: XCTestCase {
         XCTAssertLessThan(center.screenPoint.y, element("全部小说").frame.minY)
         center.tap()
         let active = app.descendants(matching: .any).matching(
-            NSPredicate(format: "label == %@ AND value == %@", "银河铁道之夜，读到 0%", "已放到桌上")).firstMatch
+            NSPredicate(format: "label == %@ AND value == %@", "银河铁道之夜，还没读", "已放到桌上")).firstMatch
         XCTAssertTrue(active.waitForExistence(timeout: 6))
         XCTAssertEqual(element("home-title").label, "银河铁道之夜")
         attach("u2-spine-selected")
+    }
+
+    func testHomeCloseDuringEntryAndReopen() {
+        executionTimeAllowance = 180
+        app = XCUIApplication()
+        app.launchArguments = [
+            "--jerreader-sample-book-ui-test", "--jerreader-sample-text-ui-test",
+            "--jerreader-interrupt-entry", "-AppleLanguages", "(zh-Hans)",
+            "-AppleLocale", "zh_CN", "-ApplePersistenceIgnoreState", "YES"
+        ]
+        app.launch()
+        defer { app.terminate() }
+        guard readerSettings.waitForExistence(timeout: 60) else { return XCTFail("No sample reader") }
+        app.buttons["关闭阅读器"].firstMatch.tapReaderChrome(in: app, revealingWith: revealTop)
+        let button = element("home-primary")
+        func closed(_ count: Int) -> Bool {
+            let predicate = NSPredicate(format: "exists == true AND value == %@", "closed-" + String(count))
+            return XCTWaiter.wait(for: [expectation(for: predicate, evaluatedWith: button)], timeout: 12) == .completed
+        }
+        guard closed(1) else { return XCTFail("No first return to desk") }
+        let title = element("home-title").label
+        for (i, delay) in [100, 200, 400].enumerated() {
+            button.tap()
+            guard closed(i + 2) else { return XCTFail("Did not return at \(delay) ms") }
+            XCTAssertTrue(button.isHittable)
+            XCTAssertEqual(element("home-title").label, title)
+            XCTAssertFalse(app.webViews.firstMatch.exists)
+            attach("u3-close-" + String(delay))
+        }
+        button.tap()
+        XCTAssertTrue(readerSettings.waitForExistence(timeout: 30))
+        XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 15))
+        app.buttons["关闭阅读器"].firstMatch.tapReaderChrome(in: app, revealingWith: revealTop)
+        XCTAssertTrue(closed(5))
+        XCTAssertEqual(element("home-title").label, title)
     }
 
     func testHomeShowsLastTranslationWithoutTurningAPage() {

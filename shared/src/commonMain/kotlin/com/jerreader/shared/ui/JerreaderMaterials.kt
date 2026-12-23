@@ -204,10 +204,12 @@ fun StoreDock(collapsed: Boolean, modifier: Modifier = Modifier, content: @Compo
     val reduce = LocalJerreaderReduceMotion.current
     val width by animateDpAsState(w, motion, label = "dock width")
     val height by animateDpAsState(h, motion, label = "dock height")
-    Box(modifier.size(if (reduce) w else width, if (reduce) h else height)
-        .glassSurface(RoundedCornerShape(p.radii.dock.dp), GlassRole.Track, p.homePaper)
+    val radius by animateDpAsState(if (collapsed) 25.dp else p.radii.dock.dp, motion, label = "dock corner")
+    val shape = RoundedCornerShape(if (reduce) { if (collapsed) 25.dp else p.radii.dock.dp } else radius.coerceAtLeast(0.dp))
+    Box(modifier.size(if (reduce) w else width.coerceAtLeast(1.dp), if (reduce) h else height.coerceAtLeast(1.dp))
+        .glassSurface(shape, GlassRole.Track, p.homePaper)
         .then(if (p.sign == StoreSign.INLAY) Modifier.background(
             p.homePaper.copy(alpha = if (jerreaderPalette.isDark) .46f else .66f),
-            RoundedCornerShape(p.radii.dock.dp)) else Modifier),
+            shape) else Modifier),
         contentAlignment = Alignment.Center, content = content)
 }

@@ -299,6 +299,18 @@ final class EPUBReaderViewModel {
     @ObservationIgnored private var activePublicationService: (any ReaderPublicationOpening)?
     @ObservationIgnored private var pendingLocator: Locator?
     @ObservationIgnored private var currentLocator: Locator?
+    // The first location reported by the live navigator can differ from
+    // the persisted one after reflow. Compare only reading coordinates.
+    @ObservationIgnored private var openingLocator: Locator?
+
+    var onOpeningScreen: Bool {
+        guard let first = openingLocator, let current = currentLocator else { return true }
+        guard first.href.string == current.href.string,
+              first.locations.position == current.locations.position else { return false }
+        let start = first.locations.progression ?? first.locations.totalProgression ?? 0
+        let now = current.locations.progression ?? current.locations.totalProgression ?? 0
+        return abs(start - now) < 0.000001
+    }
 #if DEBUG
     /// When the reader last reported a location, for the selection UI
     /// test's wait for a settled page (2.5.0).
@@ -2964,6 +2976,7 @@ final class EPUBReaderViewModel {
     }
 
     private func receive(locator: Locator) {
+        if openingLocator == nil { openingLocator = locator }
 #if DEBUG
         selectionUITestLastLocationAt = Date()
 #endif

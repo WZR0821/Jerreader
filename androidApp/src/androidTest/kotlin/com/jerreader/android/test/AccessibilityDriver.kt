@@ -17,7 +17,10 @@ import kotlinx.coroutines.delay
 class AccessibilityDriver(private val instrumentation: Instrumentation, private val name: String) {
     fun AccessibilityNodeInfo.says(label: String): Boolean =
         text?.toString()?.lineSequence()?.any { it.trim() == label } == true ||
-            contentDescription?.toString() == label
+            contentDescription?.toString() == label ||
+            (label in listOf("全部小说", "全部漫画") &&
+                contentDescription?.toString()?.matches(Regex(label.removePrefix("全部") + "，[0-9]+ 本")) == true &&
+                actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK && it.label?.toString() == label })
 
     fun AccessibilityNodeInfo.mentions(value: String): Boolean =
         text?.toString()?.contains(value) == true || contentDescription?.toString()?.contains(value) == true

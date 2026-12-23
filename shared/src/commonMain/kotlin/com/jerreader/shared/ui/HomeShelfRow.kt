@@ -1,5 +1,14 @@
 package com.jerreader.shared.ui
 
+import androidx.compose.animation.core.AnimationState
+import androidx.compose.animation.core.animateDecay
+import androidx.compose.animation.core.animateTo
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.rememberSplineBasedDecay
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.isActive
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -13,6 +22,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -27,13 +39,13 @@ import com.jerreader.shared.library.LibraryShelfKind
 import kotlinx.coroutines.delay
 import kotlin.math.*
 
-internal data class ShelfOrigin(val slot: ShelfSlot, val center: Offset)
+internal data class ShelfOrigin(val slot: ShelfSlot, val center: Offset, val rtl: Boolean = false)
 
 @Composable
 internal fun HomeShelfRow(
     kind: LibraryShelfKind, books: List<LibraryBook>, height: Float, enlarged: Boolean, top: Float,
     desk: String?, reveal: String?, scroll: MutableFloatState,
-    choose: (LibraryBook, ShelfOrigin) -> Unit, open: (LibraryBook) -> Unit,
+    transfer: HomeTransfer, rtl: Boolean, choose: (LibraryBook, ShelfOrigin) -> Unit, open: (LibraryBook) -> Unit,
     actions: (LibraryBook, () -> Unit) -> LibraryBookActions, showAll: () -> Unit, add: () -> Unit,
     load: suspend (LibraryBook) -> SpineArt, column: HomeColumnContent, cover: @Composable (LibraryBook) -> Unit
 ) {
@@ -41,24 +53,38 @@ internal fun HomeShelfRow(
     val reduce = LocalJerreaderReduceMotion.current
     val haptic = LocalHapticFeedback.current
     var raised by remember { mutableStateOf<Int?>(null) }
-    var tilt by remember { mutableFloatStateOf(0f) }
+    var targetTilt by remember { mutableFloatStateOf(0f) }
+    val tilt by animateFloatAsState(targetTilt, spring(dampingRatio = .551f, stiffness = 150f))
+    val scope = rememberCoroutineScope()
+    val decay = rememberSplineBasedDecay<Float>()
+    var fling by remember { mutableStateOf<Job?>(null) }
+    var moving by remember { mutableStateOf(false) }
+    var pending by remember(kind) { mutableStateOf(emptyMap<String, SpineArt>()) }
     var flash by remember { mutableStateOf(false) }
     var art by remember(kind) { mutableStateOf(emptyMap<String, SpineArt>()) }
     val covers = enlarged || books.size < 8
     val floor = height + 34
-    val caption = if (enlarged) 52f else 0f
+    val captionLine = 18.sp
+    val caption = if (enlarged) with(LocalDensity.current) {
+        2 * ceil(captionLine.toDp().value) + 6f
+    } else 0f
     LaunchedEffect(books.map { Triple(it.id, it.fingerprint, it.coverFileName) }) {
         val ids = books.mapTo(hashSetOf()) { it.id }
         if (art.keys.any { it !in ids }) art = art.filterKeys { it in ids }
+        pending = emptyMap()
         val batch = mutableMapOf<String, SpineArt>()
         for ((offset, book) in books.withIndex()) {
             batch[book.id] = load(book)
             if (offset == 7 || batch.size == 48) {
-                art = art + batch
+                if (offset == 7 && !moving) art = art + batch
+                else pending = pending + batch
                 batch.clear()
             }
         }
-        if (batch.isNotEmpty()) art = art + batch
+        if (batch.isNotEmpty()) {
+            if (books.size < 8 && !moving) art = art + batch
+            else pending = pending + batch
+        }
     }
     val slots = remember(books, height, covers, art) { ShelfSlot.line(books, height, covers, art) }
     val ends = remember(slots) { slots.map { it.end } }
@@ -67,18 +93,104 @@ internal fun HomeShelfRow(
     val onPick by rememberUpdatedState(choose)
     var menuId by remember(kind, books) { mutableStateOf<String?>(null) }
     val onOpen by rememberUpdatedState(open)
-    BoxWithConstraints(Modifier.fillMaxWidth().height((height + 64 + caption).dp).clipToBounds()) {
+    var offset by remember { mutableStateOf(Offset(0f, top)) }
+    val d = LocalDensity.current.density
+    BoxWithConstraints(Modifier.fillMaxWidth().height((height + 64 + caption).dp).clipToBounds()
+        .onGloballyPositioned { offset = (it.positionInRoot() - transfer.root) / d }
+        .graphicsLayer {
+            val push = if (reduce) 0f else transfer.push
+            alpha = 1 - .64f * push
+            scaleX = 1 - .08f * push
+            scaleY = scaleX
+        }) {
         val width = maxWidth.value
         val left = min(0f, width - 44 - (ends.lastOrNull() ?: 0f))
-        val x = 22f + scroll.floatValue.coerceIn(left, 0f)
+        val x = 22f + if (moving) scroll.floatValue else scroll.floatValue.coerceIn(left, 0f)
+        LaunchedEffect(pending, moving, width, if (!moving && pending.isNotEmpty()) x else null) {
+            if (moving || pending.isEmpty() || width <= 0) return@LaunchedEffect
+            val anchor = slots.indexOfFirst { it.end + x > 0 }
+            val held = slots.asSequence().filter { it.end + x > 0 && it.x + x < width }.map { it.book.id }.toSet()
+            val ready = pending.filterKeys { it !in held }
+            if (ready.isEmpty()) return@LaunchedEffect
+            pending = pending.filterKeys { it in held }
+            val updated = art + ready
+            if (anchor >= 0) {
+                val line = ShelfSlot.line(books, height, covers, updated)
+                val lower = min(0f, width - 44 - line.last().end)
+                scroll.floatValue = (x - 22f + slots[anchor].x - line[anchor].x).coerceIn(lower, 0f)
+            }
+            art = updated
+        }
+        fun halt() {
+            fling?.cancel()
+            fling = null
+            targetTilt = 0f
+            moving = false
+        }
+        fun coast(speed: Float, scale: Float) {
+            fling?.cancel()
+            moving = true
+            fling = scope.launch {
+                try {
+                    val lower = left * scale
+                    var releaseVelocity = speed.coerceIn(-6500 * scale, 6500 * scale)
+                    if (left < 0 && scroll.floatValue in left..0f && abs(speed) > 5 * scale) {
+                        AnimationState(scroll.floatValue * scale, releaseVelocity).animateDecay(decay) {
+                            scroll.floatValue = value.coerceIn(lower - 48 * scale, 48 * scale) / scale
+                            if (!reduce) targetTilt = (-this.velocity / (190 * scale)).coerceIn(-5f, 5f)
+                            if (value !in lower..0f) {
+                                releaseVelocity = this.velocity
+                                cancelAnimation()
+                            }
+                        }
+                    }
+                    val from = scroll.floatValue
+                    if (from !in left..0f) {
+                        val to = from.coerceIn(left, 0f)
+                        AnimationState(from, (releaseVelocity / scale).coerceIn(-800f, 800f))
+                            .animateTo(to, spring(dampingRatio = .92f, stiffness = 340f)) {
+                                scroll.floatValue = value
+                                if (!reduce) targetTilt = (-this.velocity / 190).coerceIn(-5f, 5f)
+                            }
+                    }
+                } finally {
+                    if (isActive) {
+                        moving = false
+                        targetTilt = 0f
+                    }
+                }
+            }
+        }
+        DisposableEffect(width, left, kind) { onDispose { halt() } }
         fun pick(i: Int) {
             val slot = slots[i]
             if (i == selected) onOpen(slot.book)
-            else onPick(slot.book, ShelfOrigin(slot, Offset(22f + scroll.floatValue.coerceIn(left, 0f) + slot.center,
-                top + floor - slot.height / 2)))
+            else onPick(slot.book, ShelfOrigin(slot, offset + Offset(22f + scroll.floatValue.coerceIn(left, 0f) + slot.center,
+                floor - slot.height / 2)))
+        }
+        SideEffect {
+            val slot = slots.getOrNull(active)
+            if (slot != null && slot.x + x < width && slot.end + x > 0) {
+                transfer.parked[kind] = ShelfOrigin(slot, offset + Offset(x + slot.center, floor - slot.height / 2), rtl)
+            } else transfer.parked.remove(kind)
+        }
+        DisposableEffect(kind) { onDispose { transfer.parked.remove(kind) } }
+        LaunchedEffect(transfer.pending) {
+            val target = transfer.pending ?: return@LaunchedEffect
+            val i = slots.indexOfFirst { it.book.id == target }
+            if (i < 0) return@LaunchedEffect
+            halt()
+            val slot = slots[i]
+            if (slot.x + x < 0 || slot.end + x > width) {
+                val to = (width / 2 - 22 - slot.center).coerceIn(left, 0f)
+                if (reduce) scroll.floatValue = to
+                else AnimationState(scroll.floatValue).animateTo(to, tween(220)) { scroll.floatValue = value }
+            }
+            if (transfer.pending == target) pick(i)
         }
         LaunchedEffect(reveal, width) {
             val slot = slots.firstOrNull { it.book.id == reveal } ?: return@LaunchedEffect
+            halt()
             scroll.floatValue = (width / 2 - slot.center - 22).coerceIn(left, 0f)
             flash = true
             try { delay(380) } finally { flash = false }
@@ -96,7 +208,7 @@ internal fun HomeShelfRow(
             Box(Modifier.fillMaxWidth().height((floor + caption).dp)
                 .semantics {
                     horizontalScrollAxisRange = ScrollAxisRange({ -scroll.floatValue }, { -left })
-                    scrollBy { dx, _ -> scroll.floatValue = (scroll.floatValue - dx).coerceIn(left, 0f); true }
+                    scrollBy { dx, _ -> halt(); scroll.floatValue = (scroll.floatValue - dx).coerceIn(left, 0f); true }
                 }
                 .pointerInput(slots, width, top, reduce) {
                     awaitEachGesture {
@@ -104,7 +216,14 @@ internal fun HomeShelfRow(
                         val start = down.position.x / density
                         if (start <= 20 || start >= width - 20) return@awaitEachGesture
                         down.consume()
-                        fun local(px: Float) = px / density - 22 - scroll.floatValue.coerceIn(left, 0f)
+                        transfer.pending = null
+                        val caught = fling?.isActive == true
+                        halt()
+                        moving = true
+                        val tracker = VelocityTracker()
+                        tracker.addPosition(down.uptimeMillis, down.position)
+                        var release = 0f
+                        fun local(px: Float) = px / density - 22 - scroll.floatValue
                         val contact = ShelfContact(local(down.position.x), viewConfiguration.longPressTimeoutMillis, ends)
                         var last = down.position
                         var elapsed = 0L
@@ -121,12 +240,14 @@ internal fun HomeShelfRow(
                                 if (event != null && (sample == null || sample.isConsumed || event.changes.size > 1)) break
                                 elapsed = sample?.let { it.uptimeMillis - down.uptimeMillis } ?: checkNotNull(next)
                                 val point = sample?.position ?: last
-                                sample?.consume()
+                                sample?.let { tracker.addPosition(it.uptimeMillis, it.position); it.consume() }
                                 contact.update(elapsed, local(point.x))
                                 val inside = point.x >= 0 && point.x < size.width && point.y >= 0 &&
                                     point.y < size.height && contact.slot in slots.indices
                                 if (sample?.pressed == false || contact.phase == ShelfContact.Phase.Menu) {
-                                    val action = contact.end(inside, selected)
+                                    val action = if (caught && contact.phase == ShelfContact.Phase.Touching) "cancel"
+                                        else contact.end(inside, selected)
+                                    if (action == "scroll") release = tracker.calculateVelocity().x
                                     when (action.substringBefore(':')) {
                                         "draw", "open" -> pick(contact.slot)
                                         "menu" -> menuId = slots[contact.slot].book.id
@@ -135,8 +256,10 @@ internal fun HomeShelfRow(
                                 }
                                 if (contact.phase == ShelfContact.Phase.Scrolling) {
                                     val dx = (point.x - last.x) / density
-                                    scroll.floatValue = (scroll.floatValue + dx).coerceIn(left, 0f)
-                                    if (!reduce) tilt = (-dx * .3f).coerceIn(-5f, 5f)
+                                    val outside = scroll.floatValue > 0 && dx > 0 || scroll.floatValue < left && dx < 0
+                                    val amount = if (outside) dx * .3f else dx
+                                    scroll.floatValue = (scroll.floatValue + amount).coerceIn(left - 72, 72f)
+                                    if (!reduce) targetTilt = (-amount * .32f).coerceIn(-5f, 5f)
                                 } else if (contact.phase != ShelfContact.Phase.Touching) {
                                     if (inside && raised != contact.slot) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     raised = contact.slot.takeIf { inside }
@@ -145,17 +268,20 @@ internal fun HomeShelfRow(
                             }
                         } finally {
                             raised = null
-                            tilt = 0f
+                            if (release != 0f || scroll.floatValue !in left..0f) coast(release, density)
+                            else { moving = false; targetTilt = 0f }
                         }
                     }
                 }) {
-                slots.forEachIndexed { i, s ->
-                    if (s.x + x >= width + 120 || s.end + x <= -120) return@forEachIndexed
+                val begin = ends.binarySearch(-x - width / 2).let { if (it < 0) -it - 1 else it }
+                for (i in begin until slots.size) {
+                    val s = slots[i]
+                    if (s.x + x >= width * 1.5f) break
                     key(s.book.id) {
                         val lift by animateFloatAsState(
                             raised?.let { (15 * cos(min(4, abs(i - it)) * PI / 8)).toFloat() } ?: 0f,
                             tween(if (reduce) 0 else 160))
-                        val angle = if (reduce || s.face || enlarged) 0f else tilt + when (i) {
+                        val angle = if (reduce || s.face || enlarged) 0f else tilt * (.85f + (i * 7 % 13) * .025f) + when (i) {
                             active + 1 -> -6f
                             slots.lastIndex -> 5f
                             else -> 0f
@@ -167,7 +293,11 @@ internal fun HomeShelfRow(
                             .clearAndSetSemantics {
                                 role = Role.Button
                                 val percent = (s.book.lastReadProgress.coerceIn(0.0, 1.0) * 100).roundToInt()
-                                contentDescription = s.book.title + "，读到 " + percent + "%"
+                                contentDescription = s.book.title + "，" + when {
+                                    s.book.lastOpenedAtEpochMillis == null -> "还没读"
+                                    s.book.lastReadProgress >= .995 -> "已读完"
+                                    else -> "读到 " + percent + "%"
+                                }
                                 if (active == i) stateDescription = "已放到桌上"
                                 onClick(if (active == i) "打开" else "放到桌上") { pick(i); true }
                                 onLongClick("管理书籍") { menuId = s.book.id; true }
@@ -177,7 +307,7 @@ internal fun HomeShelfRow(
                                 transformOrigin = TransformOrigin(.5f, 1f)
                             }) {
                             if (menuId == s.book.id) LibraryBookMenu(true, { menuId = null }, operations)
-                            if (i != active) {
+                            if (i != active && transfer.hidden != s.book.id) {
                                 BookBinding(s, if (s.face) 1f else 0f, s.width / 2, 0f, column, cover)
                                 val progress = s.book.lastReadProgress
                                 if (!enlarged && s.book.lastOpenedAtEpochMillis != null && progress < .995) {
@@ -185,8 +315,10 @@ internal fun HomeShelfRow(
                                     Spacer(Modifier.align(Alignment.BottomCenter).offset(y = (len - 1).dp)
                                         .size(6.dp, len.dp).background(p.ribbon))
                                 }
-                                if (enlarged) Text(s.book.title, modifier = Modifier.offset(y = s.height.dp),
-                                    color = p.text, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                if (enlarged) Text(s.book.title,
+                                    modifier = Modifier.offset(y = s.height.dp).fillMaxWidth().requiredHeight(caption.dp),
+                                    color = p.text, fontSize = 12.sp, lineHeight = captionLine,
+                                    maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }

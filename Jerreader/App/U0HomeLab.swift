@@ -1,5 +1,5 @@
-#if DEBUG
 import SwiftUI
+#if DEBUG
 import CoreText
 
 typealias ProbeVertical = VerticalText
@@ -205,11 +205,14 @@ private extension U0HomeLab.Comparison {
     }
 }
 
+typealias ProbeIris = StoreIris
+#endif
+
 /// Capture the compositor result once. The live scene and its glass stay below
 /// this image. A single cached quarter-circle is mirrored around the tap.
 /// The renderer only transforms layers, with no per-frame path rasterization.
 @MainActor
-final class ProbeIris: NSObject {
+final class StoreIris: NSObject {
     var observeFrame: ((TimeInterval, TimeInterval, CGFloat?) -> Void)?
     private let snapshot = UIImageView()
     private let iris = CALayer()
@@ -274,6 +277,7 @@ final class ProbeIris: NSObject {
             band.position = bandPosition(i, radius: 20)
             iris.addSublayer(band)
         }
+        snapshot.alpha = 1
         snapshot.layer.mask = iris
         window.addSubview(snapshot)
         CATransaction.commit()
@@ -284,14 +288,27 @@ final class ProbeIris: NSObject {
         return CGPoint(x: center.x + [offset, -offset, 0, 0][i], y: center.y + [0, 0, offset, -offset][i])
     }
 
-    func start(duration: TimeInterval, report: @escaping @MainActor (String) -> Void) {
+    func fade() {
+        snapshot.layer.mask = nil
+        finish = Task { @MainActor in
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            UIView.animate(withDuration: 0.18) { self.snapshot.alpha = 0 }
+            try? await Task.sleep(for: .milliseconds(190))
+            if !Task.isCancelled { stop() }
+        }
+    }
+
+    func start(duration: TimeInterval, report: (@MainActor (String) -> Void)? = nil) {
         finish = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(32))
             guard !Task.isCancelled else { return }
-            let clock = CADisplayLink(target: self, selector: #selector(tick(_:)))
-            display = clock
-            times.removeAll(keepingCapacity: true)
-            clock.add(to: .main, forMode: .common)
+            if report != nil {
+                let clock = CADisplayLink(target: self, selector: #selector(tick(_:)))
+                display = clock
+                times.removeAll(keepingCapacity: true)
+                clock.add(to: .main, forMode: .common)
+            }
             CATransaction.begin()
             CATransaction.setAnimationDuration(duration)
             CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(controlPoints: 0.42, 0.04, 0.22, 1))
@@ -302,7 +319,7 @@ final class ProbeIris: NSObject {
             guard !Task.isCancelled else { return }
             let spans = zip(times, times.dropFirst()).map { ($1 - $0) * 1000 }
             let metrics = "duration=\(duration) frames=\(spans.count) maxMs=\(spans.max() ?? 0) above33=\(spans.filter { $0 > 33 }.count)"
-            report(metrics)
+            report?(metrics)
             stop()
         }
     }
@@ -317,6 +334,7 @@ final class ProbeIris: NSObject {
         finish = nil
         display?.invalidate()
         display = nil
+        snapshot.layer.removeAllAnimations()
         snapshot.removeFromSuperview()
         snapshot.image = nil
         disk.removeAllAnimations()
@@ -324,4 +342,119 @@ final class ProbeIris: NSObject {
         iris.removeAllAnimations()
     }
 }
-#endif
+
+/// One reveal per window, shared by the shop window and the theme page.
+@MainActor
+final class StoreThemeChange {
+    private let iris = StoreIris()
+    private var change: Task<Void, Never>?
+    private var accents: CALayer?
+
+    func select(_ choice: JerreaderThemeColorChoice, from anchor: UIView?, dark: Bool, textured: Bool,
+                reduced: Bool, apply: @escaping () -> Void) {
+        change?.cancel()
+        accents?.removeFromSuperlayer()
+        accents = nil
+        guard let anchor, let window = anchor.window else { iris.stop(); apply(); return }
+        let center = anchor.convert(CGPoint(x: anchor.bounds.midX, y: anchor.bounds.midY), to: window)
+        let palette = StoreTheme.resolve(choice.rawValue).palette(dark: dark)
+        change = Task { @MainActor [weak self, weak window] in
+            guard let self, let window else { return }
+            if textured {
+                await StoreImages.shared.warm(palette, dark: dark, bounds: window.bounds.size, scale: window.screen.scale)
+            }
+            guard !Task.isCancelled else { return }
+            // Capture before removing the previous mask, including an interrupted reveal.
+            iris.capture(window, point: center)
+            apply()
+            if reduced { iris.fade(); return }
+            iris.start(duration: 0.88)
+            do {
+                try await Task.sleep(for: .milliseconds(880))
+                guard textured else { return }
+                accent(in: window, theme: palette.theme, point: center)
+                try await Task.sleep(for: .milliseconds(palette.theme == .wisteria ? 4300 : 2000))
+                accents?.removeFromSuperlayer()
+                accents = nil
+            } catch {}
+        }
+    }
+
+    private func accent(in window: UIWindow, theme: StoreTheme, point: CGPoint) {
+        let parent = CALayer()
+        parent.frame = window.bounds
+        parent.masksToBounds = true
+        window.layer.addSublayer(parent)
+        accents = parent
+        let width = parent.bounds.width, height = parent.bounds.height
+        let petals = theme == .wisteria
+        let lamp = theme == .library
+        for i in 0..<(petals ? 11 : 1) {
+            let layer = CAGradientLayer()
+            let color = (petals ? UIColor(red: 0.87, green: 0.76, blue: 1, alpha: 1) :
+                         lamp ? UIColor(red: 1, green: 0.82, blue: 0.38, alpha: 1) : .white)
+            layer.colors = [color.withAlphaComponent(0).cgColor, color.withAlphaComponent(petals ? 0.85 : 0.3).cgColor,
+                            color.withAlphaComponent(0).cgColor]
+            layer.startPoint = CGPoint(x: 0, y: 0.5)
+            layer.endPoint = CGPoint(x: 1, y: 0.5)
+            layer.bounds.size = petals ? CGSize(width: 9, height: 17) :
+                CGSize(width: lamp ? width * 0.74 : width * 0.37, height: lamp ? width * 0.74 : height * 1.6)
+            if lamp {
+                layer.type = .radial
+                layer.startPoint = CGPoint(x: 0.5, y: 0.5)
+                layer.endPoint = CGPoint(x: 1, y: 1)
+                layer.colors = [color.withAlphaComponent(0.38).cgColor, color.withAlphaComponent(0).cgColor]
+            }
+            layer.cornerRadius = petals ? 5 : 0
+            layer.opacity = 0
+            parent.addSublayer(layer)
+            let x = width * CGFloat((i * 7) % 11 + 1) / 12
+            let move = CABasicAnimation(keyPath: "position")
+            move.fromValue = lamp ? point : (petals ? CGPoint(x: x, y: -20) : CGPoint(x: -width / 2, y: height / 2))
+            move.toValue = lamp ? point : (petals ? CGPoint(x: x + 53, y: height * 0.77) : CGPoint(x: width * 1.5, y: height / 2))
+            let turn = CABasicAnimation(keyPath: "transform.rotation")
+            turn.fromValue = theme == .concrete ? 0.6 : 0.22
+            turn.toValue = petals ? 6.2 : turn.fromValue
+            let fade = CAKeyframeAnimation(keyPath: "opacity")
+            fade.values = [0, 1, 0.82, 0]
+            let group = CAAnimationGroup()
+            group.duration = petals ? 3.1 : 2
+            for part in [move as CAAnimation, turn, fade] { part.duration = group.duration }
+            group.beginTime = CACurrentMediaTime() + Double(i) * 0.11
+            group.animations = [move, turn, fade]
+            layer.add(group, forKey: "arrive")
+        }
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var storeThemeChange: StoreThemeChange? = nil
+}
+
+private struct StoreTapSource: UIViewRepresentable {
+    let anchor: UIView
+    func makeUIView(context: Context) -> UIView { anchor }
+    func updateUIView(_ view: UIView, context: Context) {}
+}
+
+struct StoreThemeButton<Label: View>: View {
+    let choice: JerreaderThemeColorChoice
+    let isSelected: Bool
+    let apply: () -> Void
+    @ViewBuilder let label: () -> Label
+    @Environment(\.storeThemeChange) private var change
+    @Environment(\.storeReducedMotion) private var reduced
+    @State private var anchor = UIView()
+    private var appearance = StoreAppearance()
+
+    var body: some View {
+        Button {
+            guard !isSelected else { return }
+            guard let change else { apply(); return }
+            change.select(choice, from: anchor, dark: appearance.dark, textured: appearance.scenes,
+                          reduced: reduced, apply: apply)
+        } label: {
+            label().background(StoreTapSource(anchor: anchor).allowsHitTesting(false))
+        }
+    }
+}

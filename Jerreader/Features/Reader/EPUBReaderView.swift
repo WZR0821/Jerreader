@@ -3,7 +3,26 @@ import SwiftUI
 import UIKit
 @preconcurrency import Translation
 
+extension EnvironmentValues {
+    @Entry var shelfZoomSource: Bool? = nil
+}
+
+private struct ReaderWindowAnchor: UIViewRepresentable {
+    let view: UIView
+    func makeUIView(context: Context) -> UIView { view }
+    func updateUIView(_ uiView: UIView, context: Context) {}
+}
+
 struct EPUBReaderScreen: View {
+    @Environment(\.shelfZoomSource) private var zoomSource
+    @State private var closeAnchor = UIView()
+    @State private var showOpeningStatus = false
+    @State private var closing = false
+#if DEBUG
+    // XCTest's next tap waits for a presentation to settle. Exercise the actual
+    // close handler before that instead, only in the generated sample session.
+    @MainActor private static var interruptionDelays = [100, 200, 400]
+#endif
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
@@ -186,6 +205,12 @@ struct EPUBReaderScreen: View {
         .modifier(ReaderPaperProvider(kind: readerPaperKind))
         .ignoresSafeArea(.keyboard)
         .background(readerBackground.ignoresSafeArea())
+        .background(ReaderWindowAnchor(view: closeAnchor).allowsHitTesting(false).accessibilityHidden(true))
+        .task {
+            guard zoomSource == true else { return }
+            try? await Task.sleep(for: .milliseconds(900))
+            if !Task.isCancelled { showOpeningStatus = true }
+        }
         .animation(
             reduceMotion ? nil : JerreaderMotion.stateChange,
             value: model.presentedTranslationRequest?.id
@@ -352,6 +377,17 @@ struct EPUBReaderScreen: View {
         .onChange(of: verticalMargins) {
             model.controller?.refreshContentInsets()
         }
+#if DEBUG
+        .task {
+            guard zoomSource == true,
+                  ProcessInfo.processInfo.arguments.contains("--jerreader-interrupt-entry"),
+                  ProcessInfo.processInfo.arguments.contains("--jerreader-sample-text-ui-test"),
+                  let ms = Self.interruptionDelays.first else { return }
+            Self.interruptionDelays.removeFirst()
+            do { try await Task.sleep(for: .milliseconds(ms)) } catch { return }
+            closeReader()
+        }
+#endif
         .onDisappear {
             model.close()
         }
@@ -373,6 +409,7 @@ struct EPUBReaderScreen: View {
             .jerreaderPaperCard(padding: 26, radius: JerreaderRadius.hero, hasShadow: true)
             .padding(28)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .opacity(zoomSource == true && !showOpeningStatus ? 0 : 1)
         case .ready:
             if let controller = model.controller {
                 PublicationReaderContainer(controller: controller)
@@ -520,11 +557,34 @@ struct EPUBReaderScreen: View {
     }
 
     private var closeChromeButton: some View {
-        chromeButton(systemImage: "xmark") {
-            model.flushProgress()
+        chromeButton(systemImage: "xmark") { closeReader() }
+            .accessibilityLabel("关闭阅读器")
+    }
+
+    private func closeReader() {
+        guard !closing else { return }
+        model.flushProgress()
+        guard let zoomSource, !zoomSource || !model.onOpeningScreen,
+              let window = closeAnchor.window,
+              let page = window.snapshotView(afterScreenUpdates: false) else {
             dismiss()
+            return
         }
-        .accessibilityLabel("关闭阅读器")
+        closing = true
+        // Uncover the live shelf immediately. Only this transient view fades,
+        // so a new selection can start before the previous dismissal ends.
+        page.frame = window.bounds
+        page.isUserInteractionEnabled = false
+        page.accessibilityElementsHidden = true
+        window.addSubview(page)
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { dismiss() }
+        let reduced = reduceMotion
+        UIView.animate(withDuration: reduced ? 0.18 : (zoomSource ? 0.36 : 0.24), delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
+            page.alpha = 0
+            if !reduced { page.transform = CGAffineTransform(scaleX: 0.94, y: 0.94) }
+        } completion: { _ in page.removeFromSuperview() }
     }
 
     /// The book and the chapter, one line each, as one button (2.9.0): it

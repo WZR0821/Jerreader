@@ -16,6 +16,7 @@ struct LibraryView: View {
     @State private var pickedBook: UUID?
     @State private var lastImport: UUID?
     @State private var coverOnOpen: UUID?
+    @Environment(\.dockSession) private var dockSession
     @State private var deskRevision: UInt64 = 0
     @State private var shelfLoading = true
     @Namespace private var coverTransition
@@ -302,14 +303,15 @@ struct LibraryView: View {
         HomeShelfView(novels: shelfOrder(.books), comics: shelfOrder(.comics), book: currentBook,
                       loading: shelfLoading, reveal: lastImport, namespace: coverTransition,
                       choose: { book, _ in selectDesk(book.id) }, open: openDesk,
-                      menu: HomeBookActions(open: openDesk, edit: { selectedManagedBook = $0 },
+                      menu: HomeBookActions(open: { open($0) }, edit: { selectedManagedBook = $0 },
                           cover: { coverOnOpen = $0.id; selectedManagedBook = $0 },
                           regenerate: { comicRegenerationBook = $0 }, delete: { pendingDeletion = $0 }),
                       revision: deskRevision,
                       showAll: { kind in shelfKindBinding.wrappedValue = kind; allVisible = true },
                       add: addToShelf, restore: { isShowingBackupRestore = true },
-                      swap: { step in
-                          if let value = desk.neighbor(step), let id = UUID(uuidString: value) { selectDesk(id) }
+                      neighbor: { step in
+                          guard let value = desk.neighbor(step) else { return nil }
+                          return books.first { $0.id.uuidString == value }
                       }) {
             Button { addToShelf(nil) } label: {
                 JerreaderSymbol(name: "plus", size: 21).frame(width: 44, height: 44)
@@ -587,6 +589,7 @@ struct LibraryView: View {
         // An import that opened its book says what it has to say once the
         // reader closes over the shelf again.
         .onChange(of: readerSession?.id) { _, current in
+            dockSession?.reading = current != nil
             if current == nil, let id = pickedBook, books.first(where: { $0.id == id })?.lastOpenedAt != nil {
                 let latest = HomeDesk(books.map(\.homeVolume)).current?.id
                 if latest == id.uuidString { pickedBook = nil }
@@ -708,7 +711,7 @@ struct LibraryView: View {
             .frame(maxWidth: .infinity)
             .padding(.horizontal, JerreaderTheme.pagePadding)
             .padding(.top, JerreaderSpacing.xxs)
-            .padding(.bottom, max(36, phoneDockInset + 12))
+            .padding(.bottom, max(36, phoneDockInset + 25))
         }
     }
 
@@ -932,16 +935,17 @@ struct LibraryView: View {
         )
         .id(session.id)
 
-        if let source = session.coverSource {
+        if let source = session.coverSource, !reduceMotion {
             // The reader zooms out of the tapped cover and back into it on
             // close. A zoom adds a swipe-down dismissal that the full-screen
             // cover never had; the reader still closes only through its own
             // close button.
             reader
+                .environment(\.shelfZoomSource, true)
                 .navigationTransition(.zoom(sourceID: source, in: coverTransition))
                 .interactiveDismissDisabled()
         } else {
-            reader
+            reader.environment(\.shelfZoomSource, false).interactiveDismissDisabled()
         }
     }
 
@@ -1615,6 +1619,22 @@ enum ComicRegenerationApplier {
         let name = book.localFileName.lowercased()
         return book.format == .comic && name.hasSuffix(".cbz") && !book.isScreenshotComic
             && !name.hasSuffix("-direct.cbz") && !name.hasSuffix("-mobi.cbz")
+    }
+
+    /// A legacy CBZ without a conversion suffix may be a direct import.
+    /// Check the source fingerprint away from the main actor before offering
+    /// regeneration in any menu, including the accessibility rotor.
+    static func verifiedCopy(_ book: BookRecord) async -> String? {
+        guard canRegenerate(book) else { return nil }
+        let name = book.localFileName
+        if name.hasSuffix("-converted.cbz") { return name }
+        let converted = await EPUBImportService.shared.isConvertedComicCopy(
+            name: name, sourceFingerprint: book.fileFingerprint)
+        return converted && !Task.isCancelled ? name : nil
+    }
+
+    static func offersRegeneration(_ book: BookRecord, verified: String?) -> Bool {
+        canRegenerate(book) && (book.localFileName.hasSuffix("-converted.cbz") || verified == book.localFileName)
     }
 
     static func preview(

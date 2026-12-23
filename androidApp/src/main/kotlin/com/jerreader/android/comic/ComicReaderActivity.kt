@@ -228,6 +228,19 @@ import kotlinx.coroutines.launch
  */
 class ComicReaderActivity : ComponentActivity() {
     private var session: ComicReaderSession? = null
+    private var deskEntry: com.jerreader.android.ui.DeskTransition? = null
+    private var entryPage: Int? = null
+
+    override fun finish() {
+        val entry = deskEntry
+        if (entry == null) {
+            super.finish()
+            if (android.os.Build.VERSION.SDK_INT < 26 || android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                @Suppress("DEPRECATION")
+                overridePendingTransition(0, com.jerreader.android.R.anim.reader_return)
+            }
+        } else entry.close(entryPage == null || entryPage == session?.currentPage) { super.finish() }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -244,6 +257,13 @@ class ComicReaderActivity : ComponentActivity() {
         val flashRegion = intent.getStringExtra(EXTRA_FLASH_REGION).takeIf { savedInstanceState == null }
         val created = ComicReaderSession(graph, bookId, lifecycleScope, initialLocator, flashRegionJson = flashRegion)
         this.session = created
+        if (savedInstanceState == null) {
+            deskEntry = com.jerreader.android.ui.DeskTransition.attach(this, bookId,
+                { ReaderInterfaceDefaults.pageColorArgb(created.appearance).toInt() }) {
+                if (created.pageShown && entryPage == null) entryPage = created.currentPage
+                created.pageShown
+            }
+        }
         setContent {
             val appPreferences by graph.appSettings.preferences.collectAsState()
             val systemDark = isSystemInDarkTheme()

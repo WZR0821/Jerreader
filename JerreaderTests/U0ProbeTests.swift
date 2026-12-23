@@ -46,6 +46,49 @@ final class U0ProbeTests: XCTestCase {
         }
     }
 
+    func testProductionShelfInterruptionsAndDifferentWidths() async throws {
+        let books = (0..<300).map { i in
+            BookRecord(title: "合成 \(i)", author: "Jerreader", language: "ja",
+                       localFileName: "\(i).epub", fileFingerprint: "synthetic-\(i)")
+        }
+        let art = Dictionary(uniqueKeysWithValues: books.enumerated().map { index, book in
+            (book.id, SpineArt(fingerprint: book.fileFingerprint, pages: 50 + index * 2))
+        })
+        let slots = ShelfSlot.line(books, height: 176, covers: false, art: art)
+        let ends = slots.map(\.end)
+        XCTAssertEqual(slots.count, 300)
+        XCTAssertGreaterThan(slots[299].width, slots[0].width)
+        for i in [0, 2, 14, 57, 298, 299] {
+            for time in [150, 250, 350, 500] {
+                for repetition in 0..<20 {
+                    let x = slots[i].center + CGFloat(repetition) / 30
+                    var touch = ShelfContact(x: x, pitch: 36, longPress: 500, ends: ends)
+                    touch.update(ms: time, x: x)
+                    XCTAssertEqual(touch.end(inside: true, desk: -1), (time == 500 ? "menu:" : "draw:") + String(i))
+                }
+            }
+        }
+        let state = HomeTransfer()
+        for i in 0..<6 {
+            let slot = slots[i]
+            let origin = ShelfOrigin(slot: slot, center: CGPoint(x: slot.center, y: 140))
+            state.start(at: origin, replacing: i == 0 ? nil : slots[i - 1].id, reduce: false)
+            XCTAssertEqual(state.trip?.incoming.slot.id, slot.id)
+            XCTAssertEqual(state.trip?.delay, i == 0 ? 110 : 20)
+            XCTAssertNil(state.hidden)
+        }
+        let trip = try XCTUnwrap(state.trip)
+        XCTAssertEqual(trip.incoming.slot.id, books[5].id)
+        XCTAssertEqual(ExchangeClock(trip, trip.start.addingTimeInterval(0.481)).travel, 1)
+        XCTAssertEqual(ExchangeClock(trip, trip.start.addingTimeInterval(1.05)).unfold, 1)
+        try await Task.sleep(for: .milliseconds(250))
+        state.finish()
+        XCTAssertNil(state.trip)
+        XCTAssertNil(state.pending)
+        state.start(at: trip.incoming, replacing: books[4].id, reduce: true)
+        XCTAssertNil(state.trip)
+    }
+
     func testBindingProjectionAtDisplayIntervals() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)

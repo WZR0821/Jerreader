@@ -187,3 +187,16 @@ internal actual fun storeGlyphs(theme: String): Map<String, String>? {
     }
     return fonts?.let { it[theme].orEmpty() }
 }
+
+/** Warm the two slots used by the next theme before taking the old shot. */
+suspend fun prewarmStore(assets: AssetManager, choice: JerreaderAccent, dark: Boolean, size: IntSize, tablet: Boolean) {
+    if (size.width < 1 || size.height < 1) return
+    val next = StoreTokens.palette(choice.storefront, dark)
+    withContext(Dispatchers.IO) {
+        for (desk in listOf(false, true)) {
+            val name = listOf(next.asset, if (desk) "desk" else "scene", if (tablet) "tablet" else "phone",
+                if (dark) "dark" else "light").joinToString("_")
+            SceneCache.load(assets, SceneRequest(name, size, if (desk) emptyList() else next.veil.map { it.toArgb() }, desk))
+        }
+    }
+}

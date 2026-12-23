@@ -262,6 +262,12 @@ fun LearningScreen(
     LaunchedEffect(graph) { runCatching { graph.learningAutomation.onLearningPageOpened() } }
     val focusManager = LocalFocusManager.current
     val shownWordKey = selectedWordKey
+    val dock = com.jerreader.shared.ui.LocalHomeDock.current
+    androidx.compose.runtime.DisposableEffect(dock, reviewMode != null) {
+        dock?.reviewing = reviewMode != null
+        if (reviewMode != null) dock?.reset()
+        onDispose { dock?.reviewing = false }
+    }
     val shownReviewMode = reviewMode
     if (studyTool == "settings") {
         androidx.activity.compose.BackHandler { studyTool = null }

@@ -96,7 +96,7 @@ fun LearningPage(
             LazyColumn(
                 Modifier.widthIn(max = 720.dp).fillMaxSize(),
                 state = state,
-                contentPadding = PaddingValues(start = 20.dp, top = 16.dp, end = 20.dp, bottom = 24.dp),
+                contentPadding = PaddingValues(start = 20.dp, top = 16.dp, end = 20.dp, bottom = 25.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 content = content
             )

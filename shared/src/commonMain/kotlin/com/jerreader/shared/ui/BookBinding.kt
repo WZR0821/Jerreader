@@ -56,7 +56,7 @@ internal fun BookBinding(slot: ShelfSlot, turn: Float, center: Float, y: Float,
         translationY = y.dp.toPx()
         scaleX = spine / slot.width
         transformOrigin = start
-    }) { SpineFace(slot, column) }
+    }) { SpinePlate(slot, column) }
     if (turn > 0f) Box(Modifier.requiredSize(face.dp, slot.height.dp).graphicsLayer {
         translationX = (left + max(0f, spine - .35f)).dp.toPx()
         translationY = y.dp.toPx()
@@ -66,7 +66,10 @@ internal fun BookBinding(slot: ShelfSlot, turn: Float, center: Float, y: Float,
 }
 
 @Composable
-private fun SpineFace(slot: ShelfSlot, column: HomeColumnContent) {
+internal expect fun SpinePlate(slot: ShelfSlot, column: HomeColumnContent)
+
+@Composable
+internal fun VectorSpine(slot: ShelfSlot, column: HomeColumnContent) {
     val art = slot.art
     val title = slot.book.title
     val ink = Color(art.ink or 0xff000000.toInt())

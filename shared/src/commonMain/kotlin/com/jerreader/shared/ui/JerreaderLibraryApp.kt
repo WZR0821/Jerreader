@@ -203,6 +203,7 @@ fun JerreaderLibraryApp(
      * tap without known bounds, falls back to [onOpenBook].
      */
     onOpenBookAt: ((bookId: String, coverBoundsInWindow: Rect) -> Unit)? = null,
+    onOpenDeskAt: ((bookId: String, pageInWindow: Rect) -> Unit)? = null,
     /**
      * The device time zone's offset from UTC at an instant, in milliseconds,
      * for today's date under the 书架 title. Null leaves the date line out.
@@ -580,8 +581,13 @@ fun JerreaderLibraryApp(
                                 unfiltered.getValue(LibraryShelfKind.BOOKS), unfiltered.getValue(LibraryShelfKind.COMICS),
                                 current, state.isLoading, reveal, current?.let { deskInfo(it) } ?: DeskContent(),
                                 current?.let { chapterEstimate?.invoke(it) },
-                                choose = { book, _ -> picked = book.id }, swap = { desk.neighbor(it)?.let { id -> picked = id } },
-                                open = { book, rect -> picked = book.id; openBook(book.id, rect) },
+                                choose = { book, _ -> picked = book.id },
+                                neighbor = { step -> desk.neighbor(step)?.let { id -> state.books.firstOrNull { it.id == id } } },
+                                open = { book, rect ->
+                                    picked = book.id
+                                    if (book.id == current?.id && rect != null && onOpenDeskAt != null) onOpenDeskAt(book.id, rect)
+                                    else openBook(book.id, null)
+                                },
                                 actions = ::bookActions, showAll = { selectShelf(it); allVisible = true },
                                 add = { it?.let(selectShelf); isShowingImportOptions = true },
                                 restore = { onRestoreBackup?.invoke() }, load = spine, column = columnContent, crop = cropContent,

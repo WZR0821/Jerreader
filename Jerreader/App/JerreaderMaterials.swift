@@ -57,6 +57,18 @@ actor StoreImages {
         return image
     }
 
+    func warm(_ palette: StorePalette, dark: Bool, bounds: CGSize, scale: CGFloat) {
+        for desk in [false, true] {
+            if Task.isCancelled { return }
+            let previous = current.withLock { $0[desk]?.0 }
+            let tablet = previous?.name.contains("_tablet_") ?? (bounds.width >= 600)
+            let key = StoreAsset(name: [palette.asset, desk ? "desk" : "scene", tablet ? "tablet" : "phone",
+                dark ? "dark" : "light"].joined(separator: "_"),
+                pixels: previous?.pixels ?? max(1, Int(ceil(max(bounds.width, bounds.height) * scale))), desk: desk)
+            _ = image(key)
+        }
+    }
+
     func image(_ key: StoreAsset) -> CGImage? {
         if let image = cachedImage(key) { return image }
         guard let image = decode(key) else { return nil }
@@ -81,6 +93,7 @@ actor StoreImages {
 
 struct StoreThumbnail: View {
     let choice: JerreaderThemeColorChoice
+    var cover = false
     @Environment(\.colorScheme) private var scheme
     @State private var loaded: (StoreAsset, CGImage)?
 
@@ -94,7 +107,8 @@ struct StoreThumbnail: View {
                 Image(decorative: ready, scale: 3).resizable().scaledToFill()
             }
         }
-        .frame(width: 44, height: 44).clipShape(Circle())
+        .frame(width: cover ? 78 : 44, height: cover ? 125 : 44)
+        .clipShape(RoundedRectangle(cornerRadius: cover ? 3 : 22, style: .continuous))
         .task(id: key) {
             let image = await StoreImages.shared.thumbnail(key)
             if !Task.isCancelled { loaded = image.map { (key, $0) } }
@@ -327,11 +341,11 @@ struct StoreLens: View {
 struct StoreDock<Content: View>: View {
     let collapsed: Bool
     @ViewBuilder let content: () -> Content
-    @Environment(\.accessibilityReduceMotion) private var reduce
+    @Environment(\.storeReducedMotion) private var reduce
     var appearance = StoreAppearance()
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: appearance.palette.radii.dock, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: collapsed ? 25 : appearance.palette.radii.dock, style: .continuous)
         content().frame(width: collapsed ? 50 : 272, height: collapsed ? 50 : 62)
             .background {
                 if appearance.palette.sign == .inlay && !appearance.solid {

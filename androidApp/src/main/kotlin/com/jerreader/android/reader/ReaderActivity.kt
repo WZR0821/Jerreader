@@ -738,6 +738,20 @@ class ReaderActivity : AppCompatActivity() {
         }
     }
 
+    private var deskEntry: com.jerreader.android.ui.DeskTransition? = null
+    private var firstScreen: String? = null
+
+    override fun finish() {
+        val entry = deskEntry
+        if (entry == null) {
+            super.finish()
+            if (android.os.Build.VERSION.SDK_INT < 26 || android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                @Suppress("DEPRECATION")
+                overridePendingTransition(0, com.jerreader.android.R.anim.reader_return)
+            }
+        } else entry.close(firstScreen == null || firstScreen == latestLocatorJson) { super.finish() }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // Android may restore Navigator fragments before the publication is
         // reopened. A dummy factory makes restoration safe until we replace it.
@@ -754,6 +768,11 @@ class ReaderActivity : AppCompatActivity() {
         }
 
         showRoot()
+        if (savedInstanceState == null) {
+            deskEntry = com.jerreader.android.ui.DeskTransition.attach(
+                this, intent.getStringExtra(EXTRA_BOOK_ID), ::pageColorArgb
+            ) { findViewById<View>(R.id.reader_loading)?.visibility == View.GONE }
+        }
         updateSystemBarAppearance()
         installBackToCloseWindow()
         lifecycleScope.launch { resolveAndOpenPublication() }
@@ -2186,6 +2205,7 @@ class ReaderActivity : AppCompatActivity() {
                 val locatorJson = locator.toJSON().toString()
                 latestLocator = locator
                 latestLocatorJson = locatorJson
+                if (firstScreen == null) firstScreen = locatorJson
                 currentProgress = PdfLocatorFormat.readingProgress(
                     reported = locator.locations.totalProgression ?: currentProgress,
                     position = locator.locations.position,

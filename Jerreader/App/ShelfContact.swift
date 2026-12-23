@@ -50,6 +50,11 @@ struct ShelfContact {
 
 final class ShelfRecognizer: UIGestureRecognizer {
     var changed: ((Int?, CGFloat, String?) -> Void)?
+    var beginDrag: (() -> Bool)?
+    var coast: ((CGFloat) -> Void)?
+    private var interrupted = false
+    private var previousTime: TimeInterval = 0
+    private var velocity: CGFloat = 0
     var pitch: CGFloat = 36
     var ends: [CGFloat] = []
     var desk = 5
@@ -66,6 +71,9 @@ final class ShelfRecognizer: UIGestureRecognizer {
     private var menuDisplayed = false
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         guard let t = touches.first, contact == nil else { state = .cancelled; return }
+        interrupted = beginDrag?() ?? false
+        velocity = 0
+        previousTime = t.timestamp
         down = t.timestamp
         previous = point(t)
         let duration = Int(UILongPressGestureRecognizer().minimumPressDuration * 1000)
@@ -88,7 +96,9 @@ final class ShelfRecognizer: UIGestureRecognizer {
         if value.phase == .menu || end {
             hold?.cancel()
             menuDisplayed = value.phase == .menu
-            changed?(nil, 0, value.end(inside: inside, desk: desk))
+            let action = interrupted && value.phase == .touching ? "cancel" : value.end(inside: inside, desk: desk)
+            changed?(nil, 0, action)
+            if value.phase == .scrolling { coast?(velocity) }
         } else if value.phase == .scrolling {
             hold?.cancel()
             changed?(nil, delta, nil)
@@ -100,6 +110,14 @@ final class ShelfRecognizer: UIGestureRecognizer {
         guard let t = touches.first else { return }
         let before = previous
         previous = point(t)
+        let elapsed = t.timestamp - previousTime
+        if elapsed > 0.09 { velocity = 0 }
+        else if elapsed > 0 && (!end || previous != before) {
+            let instant = (previous.x - before.x) / elapsed
+            let k = min(1, elapsed * 32)
+            velocity += (instant - velocity) * k
+        }
+        previousTime = t.timestamp
         sample(ms: Int(((t.timestamp - down) * 1000).rounded()), end: end, delta: previous.x - before.x)
         state = end ? .ended : .changed
     }
@@ -122,6 +140,8 @@ struct ShelfRecognizerBridge: UIGestureRecognizerRepresentable {
     var position: CGFloat
     var size: CGSize
     var ends: [CGFloat] = []
+    var beginDrag: (() -> Bool)? = nil
+    var coast: ((CGFloat) -> Void)? = nil
     var changed: (Int?, CGFloat, String?) -> Void
     func makeUIGestureRecognizer(context: Context) -> ShelfRecognizer {
         let r = ShelfRecognizer(target: nil, action: nil)
@@ -129,6 +149,8 @@ struct ShelfRecognizerBridge: UIGestureRecognizerRepresentable {
         return r
     }
     func updateUIGestureRecognizer(_ recognizer: ShelfRecognizer, context: Context) {
+        recognizer.beginDrag = beginDrag
+        recognizer.coast = coast
         recognizer.changed = changed
         recognizer.desk = desk
         recognizer.ends = ends

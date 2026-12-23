@@ -9,9 +9,15 @@ import androidx.compose.animation.core.EaseOut
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.layout.width
+import com.jerreader.shared.ui.LocalJerreaderReduceMotion
+import com.jerreader.shared.ui.StoreTokens
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -257,6 +263,7 @@ fun SettingsScreen(
         androidx.compose.foundation.layout.Spacer(Modifier.height(with(density) { barHeightPx.toDp() }))
     }
     val outerBottomBar = bottomBar
+    StoreReveal(appPreferences.backdropGlow, onThemeChanged) {
     androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
     pushTransition.AnimatedContent(
         transitionSpec = {
@@ -541,6 +548,7 @@ fun SettingsScreen(
         Modifier.align(Alignment.BottomCenter).onSizeChanged { barHeightPx = it.height }
     ) { outerBottomBar() }
     }
+    }
 }
 
 
@@ -730,16 +738,20 @@ private fun ThemeSwatches(
             AppThemeChoice.visible.chunked(THEME_SWATCH_COLUMNS).forEach { rowChoices ->
                 Row(Modifier.fillMaxWidth()) {
                     rowChoices.forEach { choice ->
+                        val change = LocalStoreChange.current
+                        var center by remember(choice) { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
                         ThemeSwatch(
                             choice = choice,
                             isSelected = choice == selected,
                             onClick = {
                                 if (choice != selected) {
                                     haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                                    onSelect(choice)
+                                    if (change == null) onSelect(choice) else change(choice, center)
                                 }
                             },
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f).onGloballyPositioned {
+                                center = it.positionInRoot() + androidx.compose.ui.geometry.Offset(it.size.width / 2f, it.size.height / 2f)
+                            }
                         )
                     }
                     // A short last row keeps the columns of the rows above it.
@@ -1038,7 +1050,7 @@ private fun SettingsHome(
             // iOS rows are 55.33 apart on a 430x932 phone (measured, 2.10.0 A2): fixed, not stretched.
             val row = Modifier.height(SettingsHomeRowHeight)
             val title = Modifier.stretch(8.dp)
-            HomeBrand(Modifier.stretch(20.dp).padding(top = 16.dp))
+            HomeBrand(appPreferences.theme.canonical, Modifier.stretch(20.dp).padding(top = 16.dp))
             HomeGroupTitle("阅读", title)
             HomeRow(
                 title = "界面主题", value = appPreferences.theme.title,
@@ -1160,51 +1172,69 @@ private fun PhotoScanSettingsGroups(
     }
 }
 
-/**
- * The app's own card: its mark, name and what it does, on paper with a faint
- * wash of the theme colour from the top-leading corner. Its natural height
- * (80dp) is the old brand row's, so the page budget holds; a taller phone
- * gives it up to 20dp more.
- */
 @Composable
-private fun HomeBrand(modifier: Modifier = Modifier) {
+private fun HomeBrand(current: AppThemeChoice, modifier: Modifier = Modifier) {
     val colors = jerreaderPalette
-    val markShape = RoundedCornerShape(12.dp)
+    val change = LocalStoreChange.current
+    val haptics = LocalHapticFeedback.current
+    val reduced = LocalJerreaderReduceMotion.current
     Row(
-        modifier
-            .fillMaxWidth()
-            .jerreaderPaperCard(RoundedCornerShape(JerreaderRadius.card))
-            .drawBehind {
-                drawRoundRect(
-                    Brush.radialGradient(
-                        colors = listOf(
-                            colors.accent.copy(alpha = if (colors.isDark) 0.16f else 0.10f),
-                            colors.accent.copy(alpha = 0f)
-                        ),
-                        center = Offset.Zero,
-                        radius = 280.dp.toPx()
-                    ),
-                    cornerRadius = CornerRadius(JerreaderRadius.card.toPx())
-                )
-            }
-            .semantics(mergeDescendants = true) {}
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp)
+        modifier.fillMaxWidth().jerreaderPaperCard(RoundedCornerShape(JerreaderRadius.card))
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Image(
-            painter = painterResource(R.drawable.brand_mark),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.size(52.dp).clip(markShape).border(0.5.dp, colors.line, markShape)
-        )
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text("Jerreader", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            Text(
-                "原版阅读 · 查词 · 翻译",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Image(
+                painter = painterResource(R.drawable.brand_mark),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.size(36.dp).clip(RoundedCornerShape(9.dp))
             )
+            Text("Jerreader", fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        }
+        Row(Modifier.drawBehind {
+            drawRect(colors.line, Offset(0f, size.height), androidx.compose.ui.geometry.Size(size.width, 3.dp.toPx()))
+        }) {
+            AppThemeChoice.visible.forEach { choice ->
+                val picked = current == choice
+                val ink = StoreTokens.palette(choice.storefront, colors.isDark)
+                var center by remember(choice) { mutableStateOf(Offset.Zero) }
+                val bookWidth by animateDpAsState(
+                    if (picked) 78.dp else 33.dp,
+                    tween(if (reduced) 0 else if (picked) 520 else 420), label = "windowBook"
+                )
+                Box(
+                    Modifier.size(bookWidth + if (picked) 6.dp else 11.dp, 125.dp)
+                        .onGloballyPositioned {
+                            center = it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f)
+                        }
+                        .testTag("window-theme-" + ink.storedAs)
+                        .clickable(role = Role.Button) {
+                            if (!picked && change != null) {
+                                haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                change(choice, center)
+                            }
+                        }
+                        .semantics { selected = picked; contentDescription = "主题，" + choice.title },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(Modifier.size(bookWidth, 125.dp).clip(RoundedCornerShape(3.dp))
+                        .background(ink.button.first()), contentAlignment = Alignment.Center) {
+                        if (picked) {
+                            com.jerreader.shared.ui.StoreThumbnail(choice, Modifier.size(78.dp, 125.dp))
+                        } else {
+                            Text(choice.title.toList().joinToString("\n"), color = ink.buttonText,
+                                fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 17.sp,
+                                modifier = Modifier.clearAndSetSemantics {})
+                        }
+                        Spacer(Modifier.align(Alignment.CenterStart).fillMaxHeight().width(6.dp)
+                            .background(Brush.horizontalGradient(listOf(
+                                Color.Black.copy(alpha = .18f), Color.Transparent,
+                                Color.White.copy(alpha = .12f), Color.Transparent
+                            ))))
+                    }
+                }
+            }
         }
     }
 }

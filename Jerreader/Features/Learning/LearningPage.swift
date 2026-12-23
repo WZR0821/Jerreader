@@ -22,7 +22,7 @@ struct LearningPage<Content: View>: View {
             rows
                 .padding(.horizontal, JerreaderTheme.pagePadding)
                 .padding(.top, JerreaderSpacing.md)
-                .padding(.bottom, JerreaderSpacing.xl)
+                .padding(.bottom, JerreaderSpacing.xl + 1)
                 .frame(maxWidth: 720)
                 .frame(maxWidth: .infinity)
         }
@@ -167,7 +167,9 @@ enum LearningUIFixture {
         if ProcessInfo.processInfo.arguments.contains("--jerreader-store-many") {
             let titles = ["银河铁道之夜", "山月记", "坊っちゃん", "风之又三郎", "雪国", "浮云",
                           "草枕", "竹取物语", "故乡", "月光下", "海边来信", "林间手记", "旅途", "夜行", "春天的河流"]
-            for (i, title) in titles.enumerated() {
+            let count = ProcessInfo.processInfo.arguments.contains("--jerreader-store-300") ? 299 : titles.count
+            for i in 0..<count {
+                let title = i < titles.count ? titles[i] : titles[i % titles.count] + " · " + String(i + 1)
                 let author = ProcessInfo.processInfo.arguments.contains("--jerreader-search-rows") ? "Jerreader 样书" : "样书"
                 context.insert(BookRecord(title: title, author: author, language: "ja",
                     localFileName: "fixture-\(i).epub", fileFingerprint: "shelf-\(i)",

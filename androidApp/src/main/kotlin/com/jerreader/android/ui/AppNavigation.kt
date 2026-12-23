@@ -11,7 +11,7 @@ enum class AndroidAppTab(val title: String, internal val icon: JerreaderIcon) {
 }
 
 @Composable
-fun AppNavigationBar(selected: AndroidAppTab, search: () -> Unit = {}, onSelected: (AndroidAppTab) -> Unit) {
+fun AppNavigationBar(selected: AndroidAppTab, search: () -> Unit = {}, clock: com.jerreader.shared.ui.DockIdle? = null, onSelected: (AndroidAppTab) -> Unit) {
     com.jerreader.shared.ui.HomeNavigation(AndroidAppTab.entries, selected, onSelected,
-        title = { it.title }, icon = { it.icon }, search = search)
+        title = { it.title }, icon = { it.icon }, search = search, session = clock)
 }

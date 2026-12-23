@@ -1,5 +1,9 @@
 package com.jerreader.shared.ui
 
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
@@ -14,6 +18,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.*
@@ -28,14 +33,42 @@ import com.jerreader.shared.library.LibraryBook
 import com.jerreader.shared.library.LibraryShelfKind
 import kotlinx.coroutines.delay
 
+internal expect fun Modifier.homeBeadExclusion(): Modifier
+
+val LocalHomeDock = staticCompositionLocalOf<DockIdle?> { null }
+
+@Stable
+class DockIdle {
+    var small by mutableStateOf(false)
+    var allowed by mutableStateOf(false)
+    var reviewing by mutableStateOf(false)
+    var held by mutableStateOf(false)
+    var dragging by mutableStateOf(false)
+    var lastTouch by mutableLongStateOf(0L)
+    var scrollable by mutableStateOf(false)
+    fun reset() { small = false; lastTouch++ }
+}
+
 @Composable
 fun <T> HomeNavigation(tabs: List<T>, selected: T, onSelect: (T) -> Unit, title: (T) -> String,
-                       icon: (T) -> JerreaderIcon, search: () -> Unit) {
+                       icon: (T) -> JerreaderIcon, search: () -> Unit, session: DockIdle? = null) {
     val p = jerreaderPalette.store
     val searchShape = RoundedCornerShape(p.radii.dock.dp)
     val large = (LocalHomeWindowDensity.current ?: LocalDensity.current).fontScale >= 1.3f
     val keyboard = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     if (keyboard) return
+    val feedback = LocalHapticFeedback.current
+    val reduced = LocalJerreaderReduceMotion.current
+    val clock = session ?: remember { DockIdle() }
+    val selection by rememberUpdatedState(onSelect)
+    var over by remember { mutableIntStateOf(-1) }
+    val small = clock.allowed && !clock.reviewing && clock.small && over < 0
+    LaunchedEffect(clock.lastTouch, clock.allowed, clock.held, clock.dragging, clock.small, clock.reviewing) {
+        if (clock.allowed && !clock.reviewing && !clock.held && !clock.dragging && !clock.small) {
+            delay(4200)
+            clock.small = true
+        }
+    }
     var hint by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(hint) {
         if (hint != null) { delay(1600); hint = null }
@@ -43,10 +76,67 @@ fun <T> HomeNavigation(tabs: List<T>, selected: T, onSelect: (T) -> Unit, title:
     CompositionLocalProvider(LocalDensity provides homeDensity()) {
         val density = LocalDensity.current
         val bottom = maxOf(21.dp, WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())
-        Row(Modifier.fillMaxWidth().padding(bottom = bottom), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
-            verticalAlignment = Alignment.CenterVertically) {
-            StoreDock(collapsed = false) {
-                Row(Modifier.fillMaxSize().padding(5.dp).selectableGroup()) {
+        val track by animateDpAsState(if (small) 0.dp else 74.dp, spring(.76f, 250f))
+        val veil = Modifier.drawBehind {
+            if (!small) {
+                val top = size.height - 108.dp.toPx()
+                drawRect(Brush.verticalGradient(listOf(Color.Transparent, p.canvas.copy(alpha = .68f)),
+                    top, size.height), Offset(0f, top), androidx.compose.ui.geometry.Size(size.width, size.height - top))
+            }
+        }
+        BoxWithConstraints(Modifier.fillMaxWidth().then(veil).padding(bottom = bottom), contentAlignment = Alignment.BottomCenter) {
+        val left = if (clock.small) 21.dp - (maxWidth - minOf(346.dp, maxWidth)) / 2f else 0.dp
+        val slide by animateDpAsState(left, spring(.76f, 250f), label = "dock leading")
+        Row(Modifier.width(346.dp).height(62.dp).offset(x = if (reduced) left else slide),
+            verticalAlignment = Alignment.Bottom) {
+            StoreDock(collapsed = small) {
+                if (small || over >= 0) {
+                    Box((if (small) Modifier.size(50.dp).homeBeadExclusion() else Modifier.fillMaxSize()).semantics {
+                        contentDescription = "展开底栏"
+                        onClick { clock.reset(); true }
+                    }.pointerInput(clock, tabs) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            clock.dragging = true
+                            down.consume()
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val touch = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    touch.consume()
+                                    if (kotlin.math.abs(touch.position.x - down.position.x) > 6.dp.toPx() || over >= 0) {
+                                        val index = ((touch.position.x / density - 5) / (262f / tabs.size)).toInt()
+                                            .coerceIn(tabs.indices)
+                                        if (index != over) {
+                                            over = index
+                                            feedback.performHapticFeedback(HapticFeedbackType.Confirm)
+                                        }
+                                    }
+                                    if (!touch.pressed) {
+                                        if (over in tabs.indices && tabs[over] != selected) selection(tabs[over])
+                                        clock.reset()
+                                        break
+                                    }
+                                }
+                            } finally { over = -1; clock.dragging = false }
+                        }
+                    }, contentAlignment = Alignment.Center) {
+                        if (over < 0) {
+                            androidx.compose.animation.Crossfade(selected,
+                                animationSpec = androidx.compose.animation.core.tween(if (reduced) 0 else 180),
+                                label = "active tab") { tab ->
+                                JerreaderGlyph(icon(tab), p.accent, Modifier.size(22.dp))
+                            }
+                        } else Row(Modifier.fillMaxSize().padding(5.dp)) {
+                            tabs.forEachIndexed { index, tab ->
+                                Box(Modifier.weight(1f).fillMaxHeight().then(if (index == over) Modifier.storeLens() else Modifier),
+                                    contentAlignment = Alignment.Center) {
+                                    JerreaderGlyph(icon(tab), if (index == over) p.accent else p.text, Modifier.size(20.dp))
+                                }
+                            }
+                        }
+                    }
+                } else Row(Modifier.fillMaxSize().padding(5.dp).selectableGroup()) {
                     tabs.forEachIndexed { i, tab ->
                         val active = tab == selected
                         val text = title(tab)
@@ -70,7 +160,9 @@ fun <T> HomeNavigation(tabs: List<T>, selected: T, onSelect: (T) -> Unit, title:
                     }
                 }
             }
-            Box(Modifier.size(62.dp).glassSurface(searchShape, GlassRole.Pill, p.homePaper)
+            val room = if (reduced) { if (small) 0.dp else 74.dp } else track
+            if (room > 0.dp) Box(Modifier.width(room).height(62.dp), contentAlignment = Alignment.CenterEnd) {
+            Box(Modifier.size(minOf(62.dp, room)).graphicsLayer { alpha = (room.value / 74f).coerceIn(0f, 1f) }.glassSurface(searchShape, GlassRole.Pill, p.homePaper)
                 .then(if (p.sign == StoreSign.INLAY) Modifier.background(
                     p.homePaper.copy(alpha = if (jerreaderPalette.isDark) .46f else .66f), searchShape) else Modifier)
                 .clip(searchShape).semantics { contentDescription = "搜索书籍" }
@@ -78,6 +170,8 @@ fun <T> HomeNavigation(tabs: List<T>, selected: T, onSelect: (T) -> Unit, title:
                 contentAlignment = Alignment.Center) {
                 JerreaderGlyph(JerreaderIcon.SEARCH, p.text, Modifier.size(23.dp))
             }
+        }
+        }
         }
         hint?.let {
             Popup(alignment = Alignment.TopCenter, offset = IntOffset(0, with(density) { (-84).dp.roundToPx() })) {

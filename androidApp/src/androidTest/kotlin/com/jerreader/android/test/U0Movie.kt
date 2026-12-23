@@ -20,14 +20,14 @@ internal class U0Movie(name: String, private val seconds: Int = 12) {
                 .bufferedReader().use { it.readText() }
             destination.parentFile?.mkdirs()
             shell("cat $path").use { src -> destination.outputStream().use { src.copyTo(it) } }
-            check(destination.length() > 1024) { "No U0 movie recorded: $message" }
+            check(destination.length() > 1024) { "No QA movie recorded: $message" }
         } finally {
             shell("rm -f $path").close()
         }
     }
 
     init {
-        require(name.matches(Regex("u0-[a-z]+")))
+        require(name.matches(Regex("u[03]-[a-z]+")))
         Thread(task, "U0 movie").start()
     }
 

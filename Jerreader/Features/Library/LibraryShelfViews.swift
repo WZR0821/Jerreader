@@ -581,12 +581,9 @@ struct LibraryBookTile: View {
         }
         .contextMenu { menuItems }
         .task(id: book.localFileName, priority: .utility) {
-            let name = book.localFileName
-            guard onRegenerateComic != nil, !name.hasSuffix("-converted.cbz") else { return }
-            let converted = await EPUBImportService.shared.isConvertedComicCopy(
-                name: name, sourceFingerprint: book.fileFingerprint
-            )
-            if !Task.isCancelled { verifiedCopy = converted ? name : nil }
+            guard onRegenerateComic != nil else { return }
+            let result = await ComicRegenerationApplier.verifiedCopy(book)
+            if !Task.isCancelled { verifiedCopy = result }
         }
         // Flexible grid cells do not constrain a cover image's ideal size on
         // their own; binding the tile to its cell keeps oversized source
@@ -720,7 +717,7 @@ struct LibraryBookTile: View {
             Label { Text("编辑书籍信息") } icon: { Image(uiImage: JerreaderIconImage.image("NOTE")) }
         }
 
-        if let onRegenerateComic, book.localFileName.hasSuffix("-converted.cbz") || verifiedCopy == book.localFileName {
+        if let onRegenerateComic, ComicRegenerationApplier.offersRegeneration(book, verified: verifiedCopy) {
             Button(action: onRegenerateComic) {
                 Label { Text("从原 EPUB 重新生成") } icon: { Image(uiImage: JerreaderIconImage.image("RESTORE")) }
             }

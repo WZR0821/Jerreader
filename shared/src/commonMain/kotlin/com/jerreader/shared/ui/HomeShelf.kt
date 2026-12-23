@@ -9,6 +9,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -30,7 +32,7 @@ internal fun homeDensity(): Density {
 @Composable
 internal fun HomeShelf(
     novels: List<LibraryBook>, comics: List<LibraryBook>, book: LibraryBook?, loading: Boolean, reveal: String?,
-    info: DeskContent, remaining: String?, choose: (LibraryBook, ShelfOrigin) -> Unit, swap: (Int) -> Unit,
+    info: DeskContent, remaining: String?, choose: (LibraryBook, ShelfOrigin) -> Unit, neighbor: (Int) -> LibraryBook?,
     open: (LibraryBook, Rect?) -> Unit, actions: (LibraryBook, () -> Unit) -> LibraryBookActions, showAll: (LibraryShelfKind) -> Unit,
     add: (LibraryShelfKind?) -> Unit, restore: () -> Unit, load: suspend (LibraryBook) -> SpineArt,
     column: HomeColumnContent, crop: @Composable (String, Float) -> Unit, cover: @Composable (LibraryBook) -> Unit,
@@ -40,12 +42,23 @@ internal fun HomeShelf(
     val comicScroll = rememberSaveable { mutableFloatStateOf(0f) }
     var compactKind by rememberSaveable { mutableStateOf(LibraryShelfKind.BOOKS) }
     var source by remember { mutableStateOf<Rect?>(null) }
-    val enter: (LibraryBook) -> Unit = { open(it, source) }
+    val transfer = remember { HomeTransfer() }
+    val reduce = LocalJerreaderReduceMotion.current
+    val enter: (LibraryBook) -> Unit = { transfer.finish(); open(it, source) }
+    val swap: (Int) -> Unit = { step ->
+        val next = neighbor(step)
+        if (next != null && next.id != book?.id) {
+            compactKind = if (comics.any { it.id == next.id }) LibraryShelfKind.COMICS else LibraryShelfKind.BOOKS
+            transfer.pending = next.id
+        }
+    }
     LaunchedEffect(reveal) {
         if (reveal != null) compactKind = if (comics.any { it.id == reveal }) LibraryShelfKind.COMICS else LibraryShelfKind.BOOKS
     }
     CompositionLocalProvider(LocalDensity provides homeDensity()) {
-        BoxWithConstraints(Modifier.fillMaxSize().storeScene(home = true)) {
+        BoxWithConstraints(Modifier.fillMaxSize().storeScene(home = true)
+            .onGloballyPositioned { transfer.root = it.positionInRoot() }) {
+            LaunchedEffect(maxWidth, maxHeight, reduce) { transfer.finish() }
             val density = LocalDensity.current
             val w = maxWidth.value
             val h = maxHeight.value
@@ -66,13 +79,16 @@ internal fun HomeShelf(
             }
             val desk = @Composable { modifier: Modifier ->
                 HomeDeskView(book, info, remaining, loading, page, visible, pad,
-                    open = { book?.let(enter) }, actions = book?.let { b -> actions(b) { enter(b) } }, add = { add(null) },
+                    transfer = transfer, open = { book?.let(enter) }, actions = book?.let { b -> actions(b) { enter(b) } }, add = { add(null) },
                     restore = restore, swap = swap, location = { source = it }, column = column, crop = crop, modifier = modifier)
             }
             val row = @Composable { kind: LibraryShelfKind, y: Float ->
                 val fiction = kind == LibraryShelfKind.BOOKS
                 HomeShelfRow(kind, if (fiction) novels else comics, shelf, enlarged, y, book?.id, reveal,
-                    if (fiction) bookScroll else comicScroll, choose, enter, actions, { showAll(kind) }, { add(kind) },
+                    if (fiction) bookScroll else comicScroll, transfer, info.rtl, { next, origin ->
+                        transfer.start(origin, book?.id, reduce)
+                        choose(next, origin)
+                    }, enter, actions, { showAll(kind) }, { add(kind) },
                     load, column, cover)
             }
             Column(Modifier.fillMaxSize()) {
@@ -95,6 +111,7 @@ internal fun HomeShelf(
                     }
                 }
             }
+            TransferOverlay(transfer, info.rtl, column, cover)
         }
     }
 }

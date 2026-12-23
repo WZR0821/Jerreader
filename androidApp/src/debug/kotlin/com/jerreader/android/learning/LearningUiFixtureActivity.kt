@@ -86,7 +86,9 @@ class LearningUiFixtureActivity : ComponentActivity() {
                     val original = requireNotNull(db.bookDao().findById(LearningUiFixtureSeed.BOOK_ID))
                     val titles = listOf("银河铁道之夜", "山月记", "坊っちゃん", "风之又三郎", "雪国", "浮云",
                         "草枕", "竹取物语", "故乡", "月光下", "海边来信", "林间手记", "旅途", "夜行", "春天的河流")
-                    titles.forEachIndexed { index, title ->
+                    val count = if (intent.getBooleanExtra("store300", false)) 299 else titles.size
+                    repeat(count) { index ->
+                        val title = titles.getOrNull(index) ?: (titles[index % titles.size] + " · " + (index + 1))
                         db.bookDao().insert(original.copy(id = "shelf-$index", title = title, author = "样书",
                             publicationFileName = "fixture-$index.epub", fingerprint = "shelf-$index",
                             sourceFingerprint = "source-shelf-$index",
@@ -127,6 +129,8 @@ class LearningUiFixtureActivity : ComponentActivity() {
                 val large = intent.getBooleanExtra("large", false)
                 val opaque = intent.getBooleanExtra("storeOpaque", false)
                 CompositionLocalProvider(
+                    com.jerreader.shared.ui.LocalJerreaderReduceMotion provides
+                        intent.getBooleanExtra("storeReduced", false),
                     LocalDensity provides Density(density.density, if (large) 1.5f else 1f),
                     com.jerreader.shared.ui.LocalGlassLevelOverride provides
                         if (opaque) com.jerreader.shared.ui.GlassLevel.Opaque else null
@@ -175,8 +179,13 @@ class LearningUiFixtureActivity : ComponentActivity() {
                             ) }
                             val shelf by androidx.compose.runtime.remember(graph) { graph.repository.observeBooks() }.collectAsStateWithLifecycle(emptyList())
                             var searching by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+                            val idle = androidx.compose.runtime.remember {
+                                com.jerreader.shared.ui.DockIdle().apply {
+                                    allowed = intent.getBooleanExtra("storeIdle", false)
+                                }
+                            }
                             val bar: @androidx.compose.runtime.Composable () -> Unit = {
-                                AppNavigationBar(fixtureTab.value, search = { searching = true }) { if (it != AndroidAppTab.SETTINGS) fixtureTab.value = it }
+                                AppNavigationBar(fixtureTab.value, search = { searching = true }, clock = idle) { if (it != AndroidAppTab.SETTINGS) fixtureTab.value = it }
                             }
                             // 2.10.0 R2 (R1-导入-1): stands in for the view model's answer to a file the system picker
                             // returned. The first pick is the wrong file (the page must stay and say why), the second a

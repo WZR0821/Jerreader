@@ -42,16 +42,23 @@ struct HomeDeskView: View {
     let visible: CGFloat
     let pad: Bool
     let namespace: Namespace.ID
+    let transfer: HomeTransfer
+    @Binding var destination: CGRect
+    @State private var across: CGFloat = 0
+    @State private var pagesShown = true
+    @State private var reducedOpacity = 1.0
+    @State private var tagShown = true
     let open: () -> Void
     let menu: HomeBookActions
     let revision: UInt64
     @State private var menuPage: Bool?
+    @State private var verified: String?
     let add: () -> Void
     let restore: () -> Void
     let swap: (Int) -> Void
 
     @Environment(\.modelContext) private var context
-    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.storeReducedMotion) private var reduced
     @AppStorage("learning.disableHistory") private var hidden = false
     @State private var line: ReadSentenceRecord?
     @State private var crop: UIImage?
@@ -83,27 +90,78 @@ struct HomeDeskView: View {
                 HStack(spacing: 0) {
                     leaf(left: true)
                     leaf(left: false)
-                }.overlay(alignment: .top) {
+                }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("home")) } action: { destination = $0 }
+                .overlay(alignment: .top) {
                     if book?.lastOpenedAt != nil && progress < 0.995 {
-                        p.ribbon.storeColor.frame(width: 10, height: min(visible * 0.42, 72))
-                            .offset(x: rtl ? 6 : -6, y: -6).accessibilityLabel("书签")
+                        DeskRibbon(progress: progress, pad: pad, visible: visible, ink: p.ribbon.storeColor, open: open)
+                            .offset(x: rtl ? 7 : -7, y: -6)
                     }
                 }
+                .opacity(reduced ? reducedOpacity : (pagesShown ? 1 : 0.001))
+                .scaleEffect(reduced ? 1 : 1 + 1.23 * transfer.push, anchor: .top)
+                .offset(x: across, y: reduced ? 0 : -transfer.push * visible)
                 .contentShape(Rectangle())
-                .simultaneousGesture(DragGesture(minimumDistance: 12).onEnded { value in
-                    let delta = value.translation
-                    if abs(delta.width) > max(32, abs(delta.height)) { swap(delta.width < 0 ? 1 : -1) }
-                })
+                .simultaneousGesture(pageDrag)
             }
         }
         .frame(maxWidth: .infinity, alignment: .top)
         .foregroundStyle(p.paperText.storeColor)
+        .task(id: book?.localFileName, priority: .utility) {
+            guard let book else { verified = nil; return }
+            let result = await ComicRegenerationApplier.verifiedCopy(book)
+            if !Task.isCancelled { verified = result }
+        }
+        .onChange(of: book?.id) { from, to in
+            guard reduced, from != nil, to != nil else { return }
+            reducedOpacity = 0.06
+            withAnimation(.easeOut(duration: 0.18)) { reducedOpacity = 1 }
+        }
+        .task(id: transfer.trip?.start) {
+            guard let trip = transfer.trip else { pagesShown = true; tagShown = true; return }
+            pagesShown = false
+            tagShown = false
+            do {
+                try await Task.sleep(for: .milliseconds(Int(trip.delay) + 445))
+                withAnimation(.easeOut(duration: 0.19)) { pagesShown = true }
+                try await Task.sleep(for: .milliseconds(565))
+                withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.32)) { tagShown = true }
+            } catch {}
+        }
         .onChange(of: progress, initial: true) { _, updated in
-            withAnimation(reduced ? nil : .easeOut(duration: 0.42)) { filled = updated }
+            withAnimation(reduced ? nil : .interpolatingSpring(stiffness: 224, damping: 25.1)) { filled = updated }
         }
         .task(id: "\(book?.id.uuidString ?? "")-\(book?.lastOpenedAt?.timeIntervalSince1970 ?? 0)-\(hidden)-\(revision)") {
             await fetchLine()
         }
+    }
+
+    private var pageDrag: some Gesture {
+        DragGesture(minimumDistance: 10)
+            .onChanged { value in
+                guard book != nil else { return }
+                let delta = value.translation
+                if abs(delta.width) > abs(delta.height) {
+                    across = reduced ? 0 : delta.width * 0.6
+                    transfer.push = 0
+                } else {
+                    across = 0
+                    transfer.push = min(1, max(0, -delta.height / max(1, h)))
+                }
+            }
+            .onEnded { value in
+                let delta = value.translation
+                let horizontal = abs(delta.width) > abs(delta.height)
+                let enter = !horizontal && (transfer.push > 0.15 || value.velocity.height < -650)
+                withAnimation(reduced ? nil : .interpolatingSpring(stiffness: 439, damping: 31.4)) {
+                    across = 0
+                    transfer.push = 0
+                }
+                if book != nil && enter { open() }
+                else if horizontal && (abs(delta.width) > 87 || abs(value.velocity.width) > 650) {
+                    swap(delta.width < 0 ? 1 : -1)
+                }
+            }
     }
 
     @ViewBuilder private func leaf(left: Bool) -> some View {
@@ -141,7 +199,7 @@ struct HomeDeskView: View {
         .accessibilityElement(children: .contain)
         .confirmationDialog(book?.title ?? "", isPresented: Binding(
             get: { menuPage == left }, set: { if !$0 && menuPage == left { menuPage = nil } }),
-            titleVisibility: .visible, presenting: book) { item in menu.commands(item) }
+            titleVisibility: .visible, presenting: book) { item in menu.commands(item, verified: verified) }
         .overlay(alignment: .bottom) {
             if let number = entry?.pageIndex {
                 Text(String(number + (original ? 1 : 2))).font(.caption2).padding(12)
@@ -191,6 +249,7 @@ struct HomeDeskView: View {
                         .lineLimit(visible < 150 ? 2 : max(2, Int((visible - 96) / (pad ? 24 : 19.5))))
                         .frame(maxWidth: .infinity, alignment: .leading).padding(6)
                         .background(p.highlight.storeColor, in: RoundedRectangle(cornerRadius: p.radii.homeTranslation, style: .continuous))
+                        .offset(y: tagShown ? 0 : 8).opacity(tagShown ? 1 : 0)
                 } else {
                     Text(book.author).font(.system(size: pad ? 16 : 13)).lineLimit(2)
                         .foregroundStyle(p.paperSecondary.storeColor)
@@ -210,7 +269,8 @@ struct HomeDeskView: View {
                     action(book.homeVolume.button, open)
                     Spacer(minLength: 1)
                     if book.lastOpenedAt != nil {
-                        Text("\(Int((progress * 100).rounded()))%").font(.system(size: 13).monospacedDigit())
+                        Text("\(Int((filled * 100).rounded()))%").font(.system(size: 13).monospacedDigit())
+                            .contentTransition(.numericText(value: filled))
                     }
                 }.layoutPriority(2)
             }
@@ -233,11 +293,15 @@ struct HomeDeskView: View {
             Text(text).font(.system(size: 13, weight: .semibold)).foregroundStyle(p.buttonText.storeColor)
                 .padding(.horizontal, 14).frame(height: 32).background(StoreButtonFill())
         }.buttonStyle(.plain).accessibilityIdentifier("home-primary")
+#if DEBUG
+            .accessibilityValue(ProcessInfo.processInfo.arguments.contains("--jerreader-interrupt-entry")
+                ? "closed-\(revision)" : "")
+#endif
         .accessibilityActions {
             if let book {
                 Button("上一本") { swap(-1) }
                 Button("下一本") { swap(1) }
-                menu.commands(book, spoken: true)
+                menu.commands(book, verified: verified, spoken: true)
             }
         }
     }
@@ -260,5 +324,83 @@ struct HomeDeskView: View {
             guard !Task.isCancelled, let data else { return }
             crop = UIImage(data: data)
         }
+    }
+}
+private struct DeskRibbon: View {
+    let progress: Double
+    let pad: Bool
+    let visible: CGFloat
+    let ink: Color
+    let open: () -> Void
+    @Environment(\.storeReducedMotion) private var reduced
+    @State private var drag = CGSize.zero
+    @State private var crossed = false
+    @State private var released: Date?
+    @State private var impulse = CGSize.zero
+
+    var body: some View {
+        let width: CGFloat = pad ? 14 : 9
+        let length = visible * (0.26 + 0.6 * progress)
+        ZStack(alignment: .top) {
+            if let start = released, !reduced {
+                TimelineView(.animation) { tick in
+                    let steps = max(0, min(120, Int(tick.date.timeIntervalSince(start) * 120)))
+                    ribbon(width, length, settled(steps))
+                }
+            } else {
+                ribbon(width, length, reduced ? .zero : drag)
+            }
+        }.frame(width: 44, height: max(44, length), alignment: .top)
+        .contentShape(Rectangle())
+        .accessibilityHidden(true)
+        .highPriorityGesture(DragGesture(minimumDistance: 4).onChanged { event in
+            released = nil
+            drag = event.translation
+            if drag.height >= 48 && !crossed {
+                crossed = true
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            }
+        }.onEnded { _ in
+            impulse = drag
+            let enter = crossed
+            crossed = false
+            drag = .zero
+            if enter { open() }
+            else if !reduced { released = Date() }
+        })
+        .task(id: released) {
+            guard released != nil else { return }
+            try? await Task.sleep(for: .milliseconds(920))
+            if !Task.isCancelled { released = nil }
+        }
+    }
+
+    private func settled(_ steps: Int) -> CGSize {
+        var v = CGSize.zero, tip = impulse
+        for _ in 0..<steps {
+            v.width -= (tip.width * 260 + v.width * 16) / 120
+            v.height -= (tip.height * 260 + v.height * 16) / 120
+            tip.width += v.width / 120
+            tip.height += v.height / 120
+        }
+        return tip
+    }
+
+    private func ribbon(_ width: CGFloat, _ length: CGFloat, _ delta: CGSize) -> some View {
+        Path { path in
+            let center: CGFloat = 22
+            var left = [CGPoint](), right = [CGPoint]()
+            for i in 0...11 {
+                let f = Double(i) / 11
+                let x = center + min(52, max(-52, delta.width)) * f * f
+                let y = (length + min(74, max(-12, delta.height))) * f
+                left.append(CGPoint(x: x - width / 2, y: y))
+                right.append(CGPoint(x: x + width / 2, y: y))
+            }
+            path.addLines(left)
+            if let tip = left.last { path.addLine(to: CGPoint(x: tip.x + width / 2, y: tip.y - width * 0.55)) }
+            for point in right.reversed() { path.addLine(to: point) }
+            path.closeSubpath()
+        }.fill(ink)
     }
 }

@@ -21,6 +21,99 @@ class ShelfInteractionTest {
     private val app get() = runner.targetContext.applicationContext as JerreaderApplication
     private val driver = AccessibilityDriver(runner, "shelf-edit")
 
+    /** Record the actual MainActivity -> ReaderActivity handoff, using an
+     * imported, immutable EPUB and the production Readium navigator. */
+    @Test fun opensDeskThroughReaderActivity() = runBlocking<Unit> {
+        val graph = app.graph
+        check(graph.repository.observeBooks().first().isEmpty())
+        ImportFixtures.install()
+        val uri = Uri.parse("content://" + ImportFixtures.AUTHORITY + "/file/" + Uri.encode("样本.epub"))
+        val added = graph.importService.importPublication(uri)
+        check(added is LibraryImportOutcome.Imported)
+        val volume = added.book
+        val stored = graph.publicationStore.resolvePublication(volume.publicationFileName)
+        val before = PublicationIntegrity.capture(stored)
+        fun scale(command: String) = android.os.ParcelFileDescriptor.AutoCloseInputStream(
+            runner.uiAutomation.executeShellCommand("settings " + command)).bufferedReader().use { it.readText().trim() }
+        val original = scale("get global animator_duration_scale")
+        val monitor = runner.addMonitor(com.jerreader.android.reader.ReaderActivity::class.java.name, null, false)
+        try {
+            // Device validation disables this in the disposable QA overlay.
+            // Enable property animations only for this recording.
+            scale("put global animator_duration_scale 1")
+            ActivityScenario.launch<MainActivity>(Intent(app, MainActivity::class.java)).use {
+                with(driver) {
+                    waitForNode("home book") { it.says("开始读") }
+                    capture("u3-before-reader")
+                    val movie = com.jerreader.android.test.U0Movie("u3-opening", 16)
+                    try {
+                        delay(1500)
+                        click("开始读")
+                        val reader = runner.waitForMonitorWithTimeout(monitor, 12000)
+                            as? com.jerreader.android.reader.ReaderActivity ?: fail("ReaderActivity never opened")
+                        try {
+                            kotlinx.coroutines.withTimeout(35000) {
+                                while (!kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                    reader.supportFragmentManager.fragments.any { fragment ->
+                                        fragment is org.readium.r2.navigator.epub.EpubNavigatorFragment && fragment.view != null
+                                    } && reader.findViewById<android.view.View>(com.jerreader.android.R.id.reader_loading)?.visibility ==
+                                        android.view.View.GONE
+                                }) delay(100)
+                            }
+                            delay(900)
+                            capture("u3-reader-ready")
+                        } finally {
+                            runner.runOnMainSync { reader.finish() }
+                        }
+                        waitForNode("desk restored") { it.says("接着读") || it.says("开始读") || it.says("打开") }
+                        capture("u3-reader-closed")
+                    } finally { movie.finish() }
+                    exerciseEarlyReturns()
+                }
+            }
+            check(PublicationIntegrity.isUnchanged(before))
+        } finally {
+            runner.removeMonitor(monitor)
+            if (original == "null") scale("delete global animator_duration_scale")
+            else if (original.toFloatOrNull() != null) scale("put global animator_duration_scale " + original)
+            graph.bookService.delete(volume.id)
+        }
+    }
+
+    private suspend fun exerciseEarlyReturns() = with(driver) {
+        val lifecycle = androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance()
+        for (ms in listOf(100L, 200L, 400L)) {
+            val requested = kotlinx.coroutines.CompletableDeferred<Pair<android.app.Activity, Boolean>>()
+            val callback = androidx.test.runner.lifecycle.ActivityLifecycleCallback { activity, phase ->
+                if (activity is com.jerreader.android.reader.ReaderActivity &&
+                    phase == androidx.test.runner.lifecycle.Stage.RESUMED && !requested.isCompleted) {
+                    val decor = activity.window.decorView as android.view.ViewGroup
+                    decor.postDelayed({
+                        val active = (0 until decor.childCount).any {
+                            val layer = decor.getChildAt(it)
+                            layer is com.jerreader.android.ui.DeskTransition && layer.visibility == android.view.View.VISIBLE
+                        }
+                        requested.complete(activity to active)
+                        activity.finish()
+                    }, ms)
+                }
+            }
+            runner.runOnMainSync { lifecycle.addLifecycleCallback(callback) }
+            try {
+                click("desk primary") { it.says("接着读") || it.says("开始读") || it.says("打开") }
+                val (activity, active) = kotlinx.coroutines.withTimeout(15000) { requested.await() }
+                check(active) { "Expected the real page overlay at $ms ms" }
+                kotlinx.coroutines.withTimeout(15000) {
+                    while (!kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { activity.isDestroyed }) delay(50)
+                }
+                waitForNode("desk after $ms ms interruption") { it.says("接着读") || it.says("开始读") || it.says("打开") }
+                capture("u3-close-$ms")
+            } finally {
+                runner.runOnMainSync { lifecycle.removeLifecycleCallback(callback) }
+            }
+        }
+    }
+
     @Test fun shelvesApplyTagsAndDeleteOnlyAfterConfirmation() = runBlocking<Unit> {
         val graph = app.graph
         check(graph.repository.observeBooks().first().isEmpty()) { "This test requires a clean QA library." }

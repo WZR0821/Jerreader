@@ -1,6 +1,7 @@
 import SwiftData
 import SwiftUI
 import UIKit
+import GameController
 
 enum AppTab: String, Hashable, CaseIterable {
     case library = "书架", learning = "学习", settings = "设置", search = "搜索"
@@ -21,8 +22,51 @@ extension EnvironmentValues {
     @Entry var phoneDockInset: CGFloat = 0
 }
 
+extension EnvironmentValues {
+    var storeReducedMotion: Bool {
+        #if DEBUG
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("--jerreader-learning-ui-fixture") && args.contains("--jerreader-store-reduced") { return true }
+        #endif
+        return accessibilityReduceMotion
+    }
+
+    @Entry var dockSession: DockSession? = nil
+}
+
+@MainActor @Observable final class DockSession {
+    var collapsed = false
+    var reading = false
+    var reviewing = false
+    var tracking = false
+    var allowed = false
+    var touched = false
+    var reduced = false
+    @ObservationIgnored private var timer: Task<Void, Never>?
+
+    func idle() {
+        timer?.cancel()
+        guard allowed, !reading, !reviewing, !touched, !tracking, !collapsed else { return }
+        timer = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(4200))
+            if !Task.isCancelled { self?.set(true) }
+        }
+    }
+
+    func set(_ value: Bool) {
+        if value && (!allowed || reading || reviewing || tracking || GCKeyboard.coalesced != nil) { return }
+        withAnimation(reduced ? nil : .interpolatingSpring(stiffness: 250, damping: 24)) {
+            collapsed = value
+        }
+        idle()
+    }
+}
+
 struct HomeDock: View {
     @Binding var selected: AppTab
+    let session: DockSession
+    @State private var over: AppTab?
+    @Environment(\.storeReducedMotion) private var reduced
     let search: () -> Void
     @Environment(\.dynamicTypeSize) private var size
     @State private var large: AppTab?
@@ -33,18 +77,45 @@ struct HomeDock: View {
     var appearance = StoreAppearance()
 
     var body: some View {
-        HStack(spacing: 12) {
-            StoreDock(collapsed: false) {
+        let small = session.collapsed && over == nil
+        HStack(alignment: .bottom, spacing: small ? 0 : 12) {
+            StoreDock(collapsed: small) {
+                if small || over != nil {
+                    ZStack {
+                        if let over {
+                            HStack(spacing: 0) {
+                                ForEach(Array(AppTab.allCases.prefix(3)), id: \.self) { tab in
+                                    Image(systemName: tab.symbol)
+                                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                        .background { if tab == over { StoreLens() } }
+                                }
+                            }.padding(5)
+                        } else {
+                            Image(systemName: selected.symbol).font(.system(size: 21, weight: .medium))
+                                .id(selected).transition(.opacity)
+                                .animation(reduced ? nil : .easeOut(duration: 0.22), value: selected)
+                        }
+                    }
+                    .frame(width: small ? 50 : 272, height: small ? 50 : 62)
+                    .foregroundStyle(appearance.palette.accent.storeColor)
+                    .contentShape(Rectangle())
+                    .accessibilityElement(children: .ignore).accessibilityLabel("展开底栏")
+                    .accessibilityAddTraits(.isButton).accessibilityIdentifier("home-bead")
+                    .accessibilityAction { session.set(false) }
+                    .gesture(beadGesture)
+                } else {
                 HStack(spacing: 0) {
                     ForEach(Array(AppTab.allCases.prefix(3).enumerated()), id: \.offset) { index, tab in
                         control(tab, index: index)
                     }
                 }.padding(5)
+                }
             }
             .accessibilityElement(children: .contain)
             .accessibilityAddTraits(.isTabBar)
             .accessibilityIdentifier("home-tabs")
-            control(.search, index: 3).frame(width: 62, height: 62)
+            control(.search, index: 3).frame(width: small ? 0 : 62, height: small ? 0 : 62)
+                .opacity(small ? 0 : 1).allowsHitTesting(!small).accessibilityHidden(small)
                 .background {
                     if appearance.palette.sign == .inlay && !appearance.solid {
                         searchShape.fill(appearance.palette.homePaper.storeColor.opacity(appearance.dark ? 0.58 : 0.86))
@@ -55,6 +126,8 @@ struct HomeDock: View {
                     else { view.background(.regularMaterial, in: searchShape) }
                 }
         }
+        .frame(width: 346, height: 62, alignment: .bottomLeading)
+        .coordinateSpace(name: "dock")
         .overlay(alignment: .bottom) {
             if let large {
                 Label(large.rawValue, systemImage: large.symbol).font(.title3).padding()
@@ -70,6 +143,26 @@ struct HomeDock: View {
             if !Task.isCancelled { large = nil }
         }
         .accessibilityElement(children: .contain)
+    }
+
+    private var beadGesture: some Gesture {
+        DragGesture(minimumDistance: 0, coordinateSpace: .named("dock"))
+            .onChanged { value in
+                session.tracking = true
+                guard abs(value.translation.width) > 6 || over != nil else { return }
+                let index = min(2, max(0, Int((value.location.x - 5) / (262 / 3))))
+                let next = AppTab.allCases[index]
+                if over != next {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    withAnimation(reduced ? nil : .interpolatingSpring(stiffness: 260, damping: 26)) { over = next }
+                }
+            }
+            .onEnded { _ in
+                if let over, selected != over { selected = over }
+                over = nil
+                session.tracking = false
+                session.set(false)
+            }
     }
 
     private func control(_ tab: AppTab, index: Int) -> some View {

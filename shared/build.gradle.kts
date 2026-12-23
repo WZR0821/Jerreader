@@ -37,6 +37,9 @@ kotlin {
             // actuals never turn it on.
             implementation(libs.kyant.backdrop)
         }
+        androidMain.dependencies {
+            implementation("androidx.text:text-vertical:1.0.0")
+        }
         commonTest.dependencies {
             implementation(kotlin("test"))
         }

@@ -5,6 +5,7 @@ import SwiftUI
 /// `LearningStore.reviewSession`, one card at a time, with each card's front
 /// taken from where the reader met it (SPEC §7.2 table).
 struct ReviewSessionView: View {
+    @Environment(\.dockSession) private var dockSession
     enum Mode {
         /// 今天: words and sentences, by book.
         case mixed
@@ -115,7 +116,8 @@ struct ReviewSessionView: View {
             Text("“\(word.surfaceForm)”会从新词开始，保留收藏、历史评级、手动标记和暂停状态。")
         }
         .sensoryFeedback(trigger: gradeEvent) { _, event in event.feedback }
-        .onDisappear { SystemSpeechService.shared.stop() }
+        .onAppear { dockSession?.reviewing = true }
+        .onDisappear { dockSession?.reviewing = false; SystemSpeechService.shared.stop() }
         .task {
             guard !started else { return }
             if showsIntro {
