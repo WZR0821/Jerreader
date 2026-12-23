@@ -21,6 +21,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.input.nestedscroll.*
 import androidx.compose.ui.platform.*
@@ -105,7 +106,7 @@ fun <T> HomeNavigation(tabs: List<T>, selected: T, onSelect: (T) -> Unit, title:
                                     val touch = event.changes.firstOrNull { it.id == down.id } ?: break
                                     touch.consume()
                                     if (kotlin.math.abs(touch.position.x - down.position.x) > 6.dp.toPx() || over >= 0) {
-                                        val index = ((touch.position.x / density - 5) / (262f / tabs.size)).toInt()
+                                        val index = ((touch.position.x.toDp().value - 5) / (262f / tabs.size)).toInt()
                                             .coerceIn(tabs.indices)
                                         if (index != over) {
                                             over = index
