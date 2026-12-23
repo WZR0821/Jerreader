@@ -12,6 +12,7 @@ import android.widget.TextView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import com.jerreader.android.library.PublicationIntegrity
+import com.jerreader.android.test.U0Movie
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -40,6 +41,7 @@ class U0BookProbeTest {
     private class Opening : Application.ActivityLifecycleCallbacks {
         lateinit var paper: FrameLayout
         var start = 0L
+        val samples = mutableListOf("elapsedMs,scaleX,paperColor")
         override fun onActivityCreated(activity: Activity, state: Bundle?) {}
         override fun onActivityStarted(activity: Activity) {
             if (activity !is ReaderActivity || ::paper.isInitialized) return
@@ -62,7 +64,11 @@ class U0BookProbeTest {
             page.animate().alpha(0f).setDuration(460).start()
             android.animation.ValueAnimator.ofArgb(0xfffdfcf8.toInt(), 0xfff9f6eb.toInt()).apply {
                 duration = 460
-                addUpdateListener { paper.setBackgroundColor(it.animatedValue as Int) }
+                addUpdateListener {
+                    val color = it.animatedValue as Int
+                    paper.setBackgroundColor(color)
+                    samples.add("${SystemClock.elapsedRealtime() - start},${paper.scaleX},${Integer.toHexString(color)}")
+                }
                 start()
             }
             paper.postDelayed({
@@ -90,22 +96,20 @@ class U0BookProbeTest {
                 .putExtra(ReaderActivity.EXTRA_PUBLICATION_PATH, before.path)
                 .putExtra(ReaderActivity.EXTRA_EXPECTED_SHA256, before.sha256)
                 .putExtra(ReaderActivity.EXTRA_EXPECTED_LAST_MODIFIED, before.lastModified)
-            if (opening != null) app.registerActivityLifecycleCallbacks(opening)
+            val film = if (opening != null) U0Movie("u0-zoom", seconds = 24) else null
+            if (opening != null) {
+                delay(1100)
+                app.registerActivityLifecycleCallbacks(opening)
+            }
             ActivityScenario.launch<ReaderActivity>(intent).use { scenario ->
                 lateinit var activity: ReaderActivity
                 scenario.onActivity { activity = it }
-                var nextFrame = 0L
                 val nav = withTimeout(35000L) {
                     var current: EpubNavigatorFragment? = null
                     while (current == null) {
-                        if (opening != null && nextFrame < 9) {
-                            val elapsed = SystemClock.elapsedRealtime() - opening.start
-                            screen("android-zoom-$elapsed")
-                            nextFrame++
-                        }
                         current = withContext(Dispatchers.Main) {
                             activity.supportFragmentManager.fragments.filterIsInstance<EpubNavigatorFragment>()
-                                .firstOrNull { it.view != null && it.currentLocator.value != null }
+                                .firstOrNull { it.view != null }
                         }
                         if (current == null) delay(80)
                     }
@@ -116,19 +120,23 @@ class U0BookProbeTest {
                     val ms = SystemClock.elapsedRealtime() - opening.start
                     output.resolve("android-zoom.txt").writeText("readyMs=$ms")
                     delay((460 - ms).coerceAtLeast(0))
+                    withContext(Dispatchers.Main) {
+                        output.resolve("u0-zoom.csv").writeText(opening.samples.joinToString("\n"))
+                    }
                     screen("android-zoom-ready")
                     withContext(Dispatchers.Main) { opening.paper.animate().alpha(0f).setDuration(220).start() }
                     delay(110)
                     screen("android-zoom-blend")
                     delay(600)
                     screen("android-zoom-end")
+                    film?.finish()
                 } else {
                     val link = withContext(Dispatchers.Main) {
                         checkNotNull(activity.openedPublication).readingOrder[if (kind == "ja") 4 else 2]
                     }
                     withContext(Dispatchers.Main) { check(nav.go(link, animated = false)) }
                     withTimeout(12000L) {
-                        while (nav.currentLocator.value?.href?.toString()?.substringBefore('#') != link.url().toString().substringBefore('#')) delay(100)
+                        while (nav.currentLocator.value.href.toString().substringBefore('#') != link.url().toString().substringBefore('#')) delay(100)
                     }
                     awaitPage(nav)
                     delay(450)

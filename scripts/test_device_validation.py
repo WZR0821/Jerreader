@@ -200,6 +200,15 @@ class DevicePlans(unittest.TestCase):
         self.assertEqual([c.args[0][-1] for c in cmd.call_args_list if "--category" in c.args[0]],
                          [prefix + "gestural", prefix + "threebutton"])
 
+    def test_u0_back_gesture_with_framework_default(self):
+        prefix = "com.android.internal.systemui.navbar."
+        original = "[x] " + prefix + "transparent\n[ ] " + prefix + "gestural\n"
+        enabled = original.replace("[ ]", "[x]")
+        cmd = Mock(side_effect=[original, "", enabled, "2", "", original])
+        with patch.object(android.time, "sleep"), android.probe_back_gesture(cmd, "ui.U0ProbeTest#lensDockAndReveal"):
+            self.assertEqual(cmd.call_count, 4)
+        self.assertEqual(cmd.call_args_list[-2].args[0][-2:], ["disable", prefix + "gestural"])
+
     def test_u0_animation_scope_and_restore(self):
         cmd = Mock()
         with android.probe_animation_scale(cmd, "ui.U0ProbeTest#projection"):

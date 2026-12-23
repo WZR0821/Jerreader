@@ -276,28 +276,39 @@ def probe_back_gesture(command, test_class):
         return
     target = "com.android.internal.systemui.navbar.gestural"
     listing = command(["shell", "cmd", "overlay", "list"])
-    enabled = re.findall(r"^\[x\] (com\.android\.internal\.systemui\.navbar\.\w+)\s*$", listing, re.M)
-    if len(enabled) != 1 or target not in listing.split():
+    # AOSP can use the framework's three-button default with no selected
+    # mode overlay. Transparency belongs to a different overlay category.
+    def active(text):
+        return [m[1] for line in text.splitlines() if (m := re.fullmatch(
+            r"\[x\] (com\.android\.internal\.systemui\.navbar\.(?:threebutton|twobutton|gestural\w*))",
+            line.strip()))]
+
+    enabled = active(listing)
+    print("U0 navbar overlays:", [s.strip() for s in listing.splitlines() if ".navbar." in s], flush=True)
+    if len(enabled) > 1 or target not in listing.split():
         print("U0 gesture mode unavailable; retain current navigation and report it", flush=True)
         yield
         return
 
     def switch(package):
-        command(["shell", "cmd", "overlay", "enable-exclusive", "--category", package])
+        if package:
+            command(["shell", "cmd", "overlay", "enable-exclusive", "--category", package])
+        else:
+            command(["shell", "cmd", "overlay", "disable", target])
         time.sleep(2)
-        if "[x] " + package not in command(["shell", "cmd", "overlay", "list"]).splitlines():
-            raise RuntimeError("Navigation overlay did not settle at " + package)
+        if active(command(["shell", "cmd", "overlay", "list"])) != ([package] if package else []):
+            raise RuntimeError("Navigation overlay did not settle at " + (package or "default"))
 
     try:
-        if enabled[0] != target:
+        if enabled != [target]:
             switch(target)
         mode = command(["shell", "settings", "get", "secure", "navigation_mode"]).strip()
         print("U0 navigation_mode=" + mode + " overlay=" + target, flush=True)
         yield
     finally:
-        if enabled[0] != target:
-            switch(enabled[0])
-            print("U0 restored navigation overlay=" + enabled[0], flush=True)
+        if enabled != [target]:
+            switch(enabled[0] if enabled else None)
+            print("U0 restored navigation overlay=" + (enabled[0] if enabled else "default"), flush=True)
 
 
 @contextmanager

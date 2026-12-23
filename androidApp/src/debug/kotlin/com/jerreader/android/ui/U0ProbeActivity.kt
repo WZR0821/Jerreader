@@ -41,6 +41,7 @@ class U0ProbeActivity : ComponentActivity() {
         val columns = listOf("「ちょっと待って！」", "東京駅で12分待つ。", "コーヒーとABCの本", "小さなバッグを持つ。")
     }
     @Volatile var scrollSamples: List<List<Long>> = emptyList()
+    var onReveal: ((String, Float) -> Unit)? = null
     var projection by mutableFloatStateOf(0f)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -52,7 +53,7 @@ class U0ProbeActivity : ComponentActivity() {
                         "scroll" -> U0Scroll { scrollSamples = it }
                         "shelf" -> U0Shelf()
                         "angles" -> Box(Modifier.size(128.dp, 160.dp)) { U0Binding(projection, 64f, 2f) }
-                        "home" -> U0Home()
+                        "home" -> U0Home { event, amount -> onReveal?.invoke(event, amount) }
                         else -> error("Unknown probe")
                     }
                 }
@@ -69,7 +70,7 @@ internal fun U0Column(label: String, size: Float, color: Color, modifier: Modifi
 }
 
 @Composable
-private fun U0Home() {
+private fun U0Home(report: (String, Float) -> Unit) {
     val layer = rememberGraphicsLayer()
     var captured by remember { mutableStateOf<ImageBitmap?>(null) }
     var center by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
@@ -85,6 +86,7 @@ private fun U0Home() {
         layer.record { this@drawWithContent.drawContent() }
         drawLayer(layer)
         captured?.let {
+            report("draw", progress.value)
             val end = kotlin.math.hypot(maxOf(center.x, size.width - center.x), maxOf(center.y, size.height - center.y))
             val radius = 20.dp.toPx() + progress.value * (end - 20.dp.toPx())
             val hole = Path().apply { addOval(Rect(center, radius)) }
@@ -132,11 +134,14 @@ private fun U0Home() {
                     .clickable {
                         reveal?.cancel()
                         reveal = scope.launch {
+                            report("capture", 0f)
                             captured = layer.toImageBitmap()
+                            report("ready", 0f)
                             progress.snapTo(0f)
                             dark = !dark
                             progress.animateTo(1f, tween(880, easing = CubicBezierEasing(.42f, .04f, .22f, 1f)))
                             captured = null
+                            report("end", 1f)
                         }
                     }, contentAlignment = Alignment.Center) {
                     Box(Modifier.fillMaxSize().padding(5.dp).border(.7.dp, Color(0xfff0d7a7)))

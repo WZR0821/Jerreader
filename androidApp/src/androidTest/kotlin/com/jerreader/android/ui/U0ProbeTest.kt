@@ -9,6 +9,7 @@ import android.view.MotionEvent
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import com.jerreader.android.test.AccessibilityDriver
+import com.jerreader.android.test.U0Movie
 import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -106,29 +107,31 @@ class U0ProbeTest {
                 waitForNode("右滑到设置") { it.mentions("选中页面 · 设置") }
                 check(scenario.state == androidx.lifecycle.Lifecycle.State.RESUMED)
                 capture("android-bead")
-                val movie = record("u0-reveal")
-                SystemClock.sleep(1100)
-                click("切换主题")
-                repeat(5) {
-                    SystemClock.sleep(120)
-                    frame("android-reveal-$it")
+                val frames = mutableListOf<String>()
+                scenario.onActivity { activity ->
+                    activity.onReveal = { event, amount ->
+                        frames.add("${System.nanoTime()},$event,$amount")
+                    }
                 }
-                capture("android-dark")
-                click("切换主题")
-                movie.join(10000)
-            }
-        }
-    }
-
-    // Capture only the isolated QA screen. The pipe closes automatically when the
-    // recorder reaches its own time limit, even if an assertion interrupts the test.
-    private fun record(name: String): Thread {
-        val pipe = runner.uiAutomation.executeShellCommand(
-            "screenrecord --output-format=h264 --time-limit 9 --bit-rate 5000000 -"
-        )
-        return kotlin.concurrent.thread {
-            android.os.ParcelFileDescriptor.AutoCloseInputStream(pipe).use { input ->
-                output.resolve("$name.h264").outputStream().use { input.copyTo(it) }
+                // Measure both directions with and without the recorder, no screenshots in flight.
+                repeat(2) { run ->
+                    val movie = if (run == 1) U0Movie("u0-reveal") else null
+                    SystemClock.sleep(1200)
+                    repeat(2) { pass ->
+                        click("切换主题")
+                        SystemClock.sleep(2400)
+                        if (pass == 0 && movie == null) capture("android-dark")
+                    }
+                    movie?.finish()
+                    scenario.onActivity {
+                        val path = if (movie == null) "plain" else "movie"
+                        output.resolve("u0-reveal-$path.csv").writeText(
+                            "nanoTime,event,progress\n" + frames.joinToString("\n")
+                        )
+                        check(frames.count { line -> ",end," in line } == 2) { "Incomplete transition" }
+                        frames.clear()
+                    }
+                }
             }
         }
     }
@@ -141,7 +144,7 @@ class U0ProbeTest {
                 capture("android-spines")
                 val x = bounds.left + 54 * density
                 val y = bounds.top + 70 * density
-                val movie = record("u0-shelf")
+                val movie = U0Movie("u0-shelf")
                 SystemClock.sleep(1200)
                 gesture(x, y)
                 waitForNode("抽书") { it.says("draw:1") }
@@ -153,7 +156,7 @@ class U0ProbeTest {
                 gesture(x, y, hold = 750)
                 waitForNode("菜单") { it.says("打开") }
                 capture("android-menu")
-                movie.join(10000)
+                movie.finish()
             }
         }
     }
