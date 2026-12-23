@@ -34,6 +34,18 @@ final class U0ProbeUITests: XCTestCase {
         save("ios-dark")
     }
 
+    func testRevealAtNormalSpeed() {
+        let app = launch()
+        defer { app.terminate() }
+        let book = app.buttons["切换主题"]
+        for _ in 0..<2 {
+            book.tap()
+            Thread.sleep(forTimeInterval: 1.1)
+        }
+        save("ios-reveal-return")
+        XCTAssertTrue(app.buttons["词句本"].isSelected)
+    }
+
     func testLegacyAndKeyboard() {
         let app = launch(["--jerreader-force-legacy"])
         defer { app.terminate() }

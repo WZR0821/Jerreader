@@ -118,9 +118,19 @@ struct U0HomeLab: View {
             TextField("搜索", text: $query).focused($focused)
                 .textFieldStyle(.roundedBorder).padding(.horizontal, 24)
             GeometryReader { g in
-                Button("切换主题") { changeScene(g.frame(in: .global)) }
-                    .buttonStyle(.borderedProminent).frame(maxWidth: .infinity)
-            }.frame(width: 128, height: 44)
+                Button { changeScene(g.frame(in: .global)) } label: {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 3).fill((dark ? Color.teal : .indigo).gradient)
+                        Rectangle().strokeBorder(.yellow.opacity(0.65), lineWidth: 0.7).padding(5)
+                        Image(systemName: dark ? "sun.max" : "moon.stars").foregroundStyle(.white)
+                    }
+                    .overlay(alignment: .leading) {
+                        Rectangle().fill(.black.opacity(0.16)).frame(width: 4)
+                    }
+                }
+                .buttonStyle(.plain).accessibilityLabel("切换主题")
+                .shadow(color: .black.opacity(0.22), radius: 3, x: 1, y: 3)
+            }.frame(width: 52, height: 72)
         }
     }
     private func changeScene(_ frame: CGRect) {

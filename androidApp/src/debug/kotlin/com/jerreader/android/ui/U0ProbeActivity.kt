@@ -4,13 +4,13 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -85,7 +85,8 @@ private fun U0Home() {
         layer.record { this@drawWithContent.drawContent() }
         drawLayer(layer)
         captured?.let {
-            val radius = 20.dp.toPx() + progress.value * size.maxDimension * 1.45f
+            val end = kotlin.math.hypot(maxOf(center.x, size.width - center.x), maxOf(center.y, size.height - center.y))
+            val radius = 20.dp.toPx() + progress.value * (end - 20.dp.toPx())
             val hole = Path().apply { addOval(Rect(center, radius)) }
             clipPath(hole, ClipOp.Difference) { drawImage(it) }
         }
@@ -124,17 +125,22 @@ private fun U0Home() {
                     }
                 }
                 Text("选中页面 · $tab", color = ink)
-                Button(onClick = {
-                    reveal?.cancel()
-                    reveal = scope.launch {
-                        captured = layer.toImageBitmap()
-                        progress.snapTo(0f)
-                        dark = !dark
-                        progress.animateTo(1f, tween(1800))
-                        captured = null
-                    }
-                }, modifier = Modifier.onGloballyPositioned { center = it.positionInRoot() + androidx.compose.ui.geometry.Offset(it.size.width / 2f, it.size.height / 2f) }) {
-                    Text("切换主题")
+                Box(Modifier.size(52.dp, 72.dp)
+                    .background(if (dark) Color(0xff167978) else Color(0xff363376), RoundedCornerShape(3.dp))
+                    .semantics { contentDescription = "切换主题" }
+                    .onGloballyPositioned { center = it.positionInRoot() + androidx.compose.ui.geometry.Offset(it.size.width / 2f, it.size.height / 2f) }
+                    .clickable {
+                        reveal?.cancel()
+                        reveal = scope.launch {
+                            captured = layer.toImageBitmap()
+                            progress.snapTo(0f)
+                            dark = !dark
+                            progress.animateTo(1f, tween(880, easing = CubicBezierEasing(.42f, .04f, .22f, 1f)))
+                            captured = null
+                        }
+                    }, contentAlignment = Alignment.Center) {
+                    Box(Modifier.fillMaxSize().padding(5.dp).border(.7.dp, Color(0xfff0d7a7)))
+                    Text(if (dark) "☀" else "☾", fontSize = 22.sp, color = Color.White)
                 }
             }
             Box(Modifier.align(Alignment.BottomStart).navigationBarsPadding().padding(start = 24.dp, bottom = 16.dp)

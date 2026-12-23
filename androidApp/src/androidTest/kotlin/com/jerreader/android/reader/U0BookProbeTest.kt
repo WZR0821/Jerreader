@@ -149,7 +149,13 @@ class U0BookProbeTest {
         withTimeout(15000L) {
             while (withContext(Dispatchers.Main) {
                 runCatching {
-                    nav.evaluateJavascript("document.readyState === 'complete' && !!document.body && (!!document.body.innerText.trim() || [...document.images].some(i=>i.naturalWidth>0) || !!document.querySelector('svg image'))")
+                    nav.evaluateJavascript("""
+                        (() => {
+                          const ready = d => d && d.readyState === 'complete' && !!d.body &&
+                            (!!d.body.innerText.trim() || [...d.images].some(i=>i.naturalWidth>0) || !!d.querySelector('svg image'));
+                          return !!(ready(document) || [...document.querySelectorAll('iframe')].some(f=>ready(f.contentDocument)));
+                        })()
+                    """.trimIndent())
                 }.getOrNull()
             } != "true") delay(120)
         }

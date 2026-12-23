@@ -106,12 +106,16 @@ class U0ProbeTest {
                 waitForNode("右滑到设置") { it.mentions("选中页面 · 设置") }
                 check(scenario.state == androidx.lifecycle.Lifecycle.State.RESUMED)
                 capture("android-bead")
+                val movie = record("u0-reveal")
+                SystemClock.sleep(1100)
                 click("切换主题")
                 repeat(5) {
                     SystemClock.sleep(120)
                     frame("android-reveal-$it")
                 }
                 capture("android-dark")
+                click("切换主题")
+                movie.join(10000)
             }
         }
     }
