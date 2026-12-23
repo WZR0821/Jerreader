@@ -400,8 +400,13 @@ final class JerreaderParityShotsUITests: XCTestCase {
         XCTAssertLessThan(element("home-primary").frame.maxY, dock.frame.minY)
         XCTAssertTrue(element("home-primary").isHittable)
         attach("u2-se-home", wholeScreen: true)
-        app.swipeUp()
+        // Swiping from the desk now deliberately opens the book. Start in
+        // the free part of the comic shelf to check vertical page scrolling.
+        let freeShelf = app.coordinate(withNormalizedOffset: CGVector(dx: 0.77, dy: 0.53))
+        let topShelf = app.coordinate(withNormalizedOffset: CGVector(dx: 0.77, dy: 0.24))
+        freeShelf.press(forDuration: 0.05, thenDragTo: topShelf, withVelocity: .fast, thenHoldForDuration: 0)
         XCTAssertEqual(quote.frame.minY, y, accuracy: 2)
+        XCTAssertFalse(element("reader-title-button").exists)
         if element("home-bead").exists { element("home-bead").tap() }
         element("dock-搜索").tap()
         let field = element("home-search")
