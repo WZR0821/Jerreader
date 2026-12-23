@@ -447,6 +447,14 @@ struct StoreThemeButton<Label: View>: View {
     @State private var anchor = UIView()
     private var appearance = StoreAppearance()
 
+    init(choice: JerreaderThemeColorChoice, isSelected: Bool, apply: @escaping () -> Void,
+         @ViewBuilder label: @escaping () -> Label) {
+        self.choice = choice
+        self.isSelected = isSelected
+        self.apply = apply
+        self.label = label
+    }
+
     var body: some View {
         Button {
             guard !isSelected else { return }
