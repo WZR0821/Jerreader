@@ -10,6 +10,7 @@ struct ContentView: View {
     @State private var searchVisible = false
     @State private var beforeSearch = AppTab.library
     @State private var keyboardShown = false
+    @State private var placementSize = CGSize.zero
     @ObservedObject private var reminderRoute = ReviewReminderRoute.shared
     @State private var reminderReview = false
     /// Changes some moments after the reader has left 设置, which rebuilds
@@ -57,9 +58,23 @@ struct ContentView: View {
     }
 
     var body: some View {
+        ZStack {
+            // A portrait iPad can momentarily become wider than its remaining
+            // height while the keyboard and suggestions appear. Measure the
+            // resizable window separately so the sidebar cannot cover search.
+            Color.clear
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { placementSize = $0 }
+                .ignoresSafeArea(.keyboard)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            tabs
+        }
+    }
+
+    private var tabs: some View {
         GeometryReader { proxy in
             let width = proxy.size.width
-            let height = proxy.size.height
+            let height = placementSize.width == width ? placementSize.height : proxy.size.height
             let pad = width >= 600 && !(height < 540 && width > height)
             let showsDock = !pad && !searchVisible && !keyboardShown
             let bottom = showsDock ? max(0, 83 - proxy.safeAreaInsets.bottom) : 0

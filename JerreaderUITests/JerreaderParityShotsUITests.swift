@@ -167,8 +167,15 @@ final class JerreaderParityShotsUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["小说"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["漫画"].waitForExistence(timeout: 5))
         attach("u2-search-groups")
+        if app.frame.width >= 600 && app.frame.height > app.frame.width {
+            // A floating sidebar would intercept both the first result and Cancel.
+            XCTAssertTrue(app.staticTexts["小说"].firstMatch.isHittable)
+            XCTAssertTrue(app.buttons["取消"].firstMatch.isHittable)
+        }
         app.buttons["取消"].tap()
         XCTAssertTrue(element("home-title").waitForExistence(timeout: 6))
+        XCTAssertEqual(element("home-title").label, title)
+        XCTAssertFalse(field.exists)
         if app.frame.width >= 600 {
             // Grid management has its own phone coverage. Check the status bar
             // above the light walnut lintel on the full-size tablet instead.
