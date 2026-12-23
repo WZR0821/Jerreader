@@ -305,7 +305,29 @@ def gradle_daemon_idle(pid):
         return False
 
 
-def foreign_work(processes, owned_group=None, owned_cache=None, idle_daemon=None):
+# No "test" as a substring of "build-for-testing": that action does not run a guest.
+# An explicit test action always wins, including multiple actions in one command.
+DEVICE_TEST_ACTION = re.compile(r"(?:^|\s)(?:test|test-without-building)(?=\s|$)")
+OTHER_XCODE_ACTION = re.compile(
+    r"(?:^|\s)(?:archive|analyze|clean|install|installhdrs|installsrc|docbuild|"
+    r"-exportArchive|-exportNotarizedApp|-resolvePackageDependencies|-runFirstLaunch)(?=\s|$)")
+COMPILE_ACTION = re.compile(r"(?:^|\s)(?:build|build-for-testing)(?=\s|$)")
+
+
+def external_compile_only(name, args):
+    if name not in ("swiftc", "swift-frontend", "xcodebuild"):
+        return False
+    # A second Jerreader command still conflicts, even if it did not take our lock.
+    if (str(ROOT) + "/" in args or re.search(
+            r"(?:^|[/\s])Jerreader(?:\.xcodeproj|\.xcworkspace|Tests|UITests)?(?:[/\s]|$)", args)):
+        return False
+    if name in ("swiftc", "swift-frontend"):
+        return not re.search(r"(?:^|\s)-(?:interpret|repl)(?:\s|$)", args)
+    return (bool(COMPILE_ACTION.search(args))
+            and not DEVICE_TEST_ACTION.search(args) and not OTHER_XCODE_ACTION.search(args))
+
+
+def foreign_work(processes, owned_group=None, owned_cache=None, idle_daemon=None, allow_external_compile=False):
     idle_daemon = idle_daemon or (lambda pid: False)
     for line in processes.splitlines():
         fields = line.strip().split(None, 3)
@@ -319,7 +341,9 @@ def foreign_work(processes, owned_group=None, owned_cache=None, idle_daemon=None
         # group. Their exact fixed cache path identifies this serialized build.
         if (owned_cache and name in ("swiftc", "swift-frontend") and owned_cache in args):
             continue
-        if name == "xcodebuild" and XCODEBUILD_QUERY.search(args):
+        if name == "xcodebuild" and XCODEBUILD_QUERY.search(args) and not DEVICE_TEST_ACTION.search(args):
+            continue
+        if allow_external_compile and external_compile_only(name, args):
             continue
         if name in ("xcodebuild", "swiftc", "swift-frontend"):
             project = re.search(r"/([A-Za-z0-9_-]+)\.(?:xcodeproj|xcworkspace)\b", args)
@@ -384,16 +408,16 @@ def without_peer(processes, peer):
     return "\n".join(" ".join(row) for row in rows if not allowed(row))
 
 
-def foreign_reason(owned_group=None, owned_cache=None, owned_groups=None, peer=None):
+def foreign_reason(owned_group=None, owned_cache=None, owned_groups=None, peer=None, allow_external_compile=False):
     processes = read(["/bin/ps", "-axo", PROCESS_COLUMNS])
     return foreign_work(external_processes(without_peer(processes, peer), owned_group, owned_groups),
                         owned_group, owned_cache,
-                        idle_daemon=gradle_daemon_idle)
+                        idle_daemon=gradle_daemon_idle, allow_external_compile=allow_external_compile)
 
 
-def check_foreign(owned_group=None, owned_cache=None, peer=None):
+def check_foreign(owned_group=None, owned_cache=None, peer=None, allow_external_compile=False):
     owned_groups = set()
-    reason = foreign_reason(owned_group, owned_cache, owned_groups, peer)
+    reason = foreign_reason(owned_group, owned_cache, owned_groups, peer, allow_external_compile)
     if reason:
         raise SafetyError(reason)
     return owned_groups
@@ -785,6 +809,11 @@ def options(argv, env):
     if pairing not in ("0", "1"):
         raise SafetyError("JERREADER_PAIRED_DEVICES must be 0 or 1")
     paired = pairing == "1"
+    external_compile = env.get("JERREADER_ALLOW_EXTERNAL_COMPILE", "0")
+    if external_compile not in ("0", "1"):
+        raise SafetyError("JERREADER_ALLOW_EXTERNAL_COMPILE must be 0 or 1")
+    if external_compile == "1" and (mode not in ("test", "ui-test") or paired or external_exception == "1"):
+        raise SafetyError("external compilation is only allowed for unpaired, monitored Apple tests")
     if paired and (mode not in PAIRED_APPLE | {"android-test"} or external_exception == "1"):
         raise SafetyError("pair only monitored Apple work and Android device tests; no external activity exception")
     target = "JerreaderUITests" if mode == "ui-test" else "JerreaderTests"
@@ -872,6 +901,7 @@ def options(argv, env):
                 udid=udid, destination=destination, dry=env.get("JERREADER_DRY_RUN") == "1",
                 queue_timeout=int(queue_timeout), simulator_keep=int(simulator_keep), android_scope=android_scope, android_variant=android_variant, gradle_continue=gradle_continue == "1", android_release_smoke=release_smoke == "1",
                 allow_high_load=load_exception == "1",
+                allow_external_compile=external_compile == "1",
                 allow_external_activity=external_exception == "1")
 
 
@@ -1112,13 +1142,13 @@ class Supervisor:
                 self.owned_groups.update(owned_process_groups(group))
         else:
             cache = str(self.data / "SafeDerivedData") if group and not self.paired_android else None
-            self.owned_groups.update(check_foreign(group, cache, self.peer()))
+            self.owned_groups.update(check_foreign(group, cache, self.peer(), self.opts["allow_external_compile"]))
         check_devices = self.opts["udid"] or not self.opts["allow_external_activity"]
         if check_devices and self.logdir and time.monotonic() >= self.next_inventory_check:
             unexpected = self.unexpected_devices(self.devices())
             if unexpected:
                 raise SafetyError("another simulator became active during validation")
-            self.next_inventory_check = time.monotonic() + 15
+            self.next_inventory_check = time.monotonic() + (5 if self.opts["allow_external_compile"] else 15)
         return sample
 
     def preflight(self):
@@ -1146,7 +1176,7 @@ class Supervisor:
         if reason:
             return reason
         if not self.opts["allow_external_activity"]:
-            reason = foreign_reason(peer=self.peer())
+            reason = foreign_reason(peer=self.peer(), allow_external_compile=self.opts["allow_external_compile"])
             if reason:
                 return reason
         elif not self.opts["udid"]:
@@ -1255,7 +1285,7 @@ class Supervisor:
             stream.write(shlex.join(command) + "\n")
             stream.flush()
             cwd = self.project_root if Path(command[0]).name == "xcodebuild" else ROOT
-            if phase == "simulator-boot" and self.opts["paired"]:
+            if phase == "simulator-boot":
                 # The queue may have waited since the post-compile check. Never
                 # claim a device that somebody else booted in the meantime.
                 self.preflight()
@@ -1557,8 +1587,6 @@ class Supervisor:
             else:
                 self.cooldown("before-simulator-boot")
                 self.preflight()  # Catch devices/foreign work started during compilation/cooldown.
-                if not self.opts["paired"]:
-                    self.owned_simulator = self.opts["udid"]
                 self.run("simulator-boot", self.simctl("boot", self.opts["udid"]), timeout=120)
                 self.run("simulator-ready", self.simctl("bootstatus", self.owned_simulator, "-b"), timeout=180)
                 self.cooldown("before-test-execution")
@@ -1867,6 +1895,9 @@ def main(argv):
             say("paired devices: monitored Jerreader Apple lane + two-core Android 5580 only")
         if opts["allow_high_load"]:
             say("explicit session exception: the settle wait between simulator/emulator phases ignores load; serial lock and other checks remain active")
+        if opts["allow_external_compile"]:
+            say("Apple test: other projects' Swift/Xcode compilation allowed for this command only; "
+                "external tests, Gradle, emulators and other iOS devices remain conflicts (inventory every 5s)")
         if opts["allow_external_activity"]:
             say("explicit session exception: unrelated builds/devices do not block this command; own jobs remain serial and cleanup only owns descendants/selected device")
         if Path.cwd().resolve() != ROOT or not (ROOT / "Jerreader.xcodeproj/project.pbxproj").is_file():
@@ -2007,6 +2038,7 @@ def main(argv):
                            reason=reason, last_health=supervisor.latest,
                            allow_high_load=supervisor.opts["allow_high_load"],
                            allow_external_activity=supervisor.opts["allow_external_activity"],
+                           allow_external_compile=supervisor.opts["allow_external_compile"],
                            paired_devices=opts["paired"], lock="android-device" if supervisor.paired_android else "host",
                            jobs=supervisor.opts["jobs"],
                            simulator_reused=supervisor.kept_simulator,

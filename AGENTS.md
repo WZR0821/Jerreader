@@ -43,6 +43,7 @@
 - 外部 Gradle daemon 只有在日志可确认最后状态为空闲时不阻挡；活跃或无法确认的进程继续等待。不得为抢占队列擅自停止其他项目。共享入口只能约束接入它的任务；运行中若外部又启动竞争构建，仍中止本次任务，不自动重试。
 - 默认串行。不得并行执行两个构建，包括 iOS 与 Gradle、多个 DerivedData 或多代理构建。
 - 2026-12-24 起，苹果设备 `test` 和 `ui-test` 一律禁止 `JERREADER_SESSION_ALLOW_EXTERNAL_ACTIVITY=1`。其他工程的苹果模拟器开着时，等它自行关闭。即使单跑也要核对全部苹果设备。
-- 2026-12-23 用户指定唯一例外。提交代码后，两条命令各自临时设置 `JERREADER_PAIRED_DEVICES=1`，已打包的 Android 设备测试可与本仓库一次 iOS 编译、主机测试或单台 iPhone / iPad 测试并行。安卓只用 JerreaderQA_API35_20261007（emulator-5580、`JERREADER_ANDROID_GUEST_CORES=2`、无窗口 SwiftShader、关闭 Vulkan），苹果只用 Jerreader iPhone 15 Pro Max 或 Jerreader iPad Pro 11 M1，始终一次一台。其他工程的构建或模拟器要等，不能替它关。不得叠加外部活动豁免。手势、动画、性能用例单独跑。若并行更慢或超时就恢复串行，失败用例单独诊断一次，禁止自动重试。显示异常或重启立即停，本版不再配对并告知用户。详见 [安全验证说明](docs/IOS_SAFE_TESTING.md)。
+- 2026-12-24 01:58 用户确认另一项独立例外。单跑已获授权的苹果设备 `test` 或 `ui-test` 时可对单条命令设置 `JERREADER_ALLOW_EXTERNAL_COMPILE=1`，允许其他工程的 Swift 编译和明确的 Xcode `build`、`build-for-testing`。默认关闭，不与安卓配对或外部活动豁免叠加。外部设备测试、Gradle、模拟器仍拦截，开机前查全部苹果设备，运行时每 5 秒复查。只停自己的任务，其他安全保护不变。
+- 2026-12-23 用户指定双端配对例外。提交代码后，两条命令各自临时设置 `JERREADER_PAIRED_DEVICES=1`，已打包的 Android 设备测试可与本仓库一次 iOS 编译、主机测试或单台 iPhone / iPad 测试并行。安卓只用 JerreaderQA_API35_20261007（emulator-5580、`JERREADER_ANDROID_GUEST_CORES=2`、无窗口 SwiftShader、关闭 Vulkan），苹果只用 Jerreader iPhone 15 Pro Max 或 Jerreader iPad Pro 11 M1，始终一次一台。其他工程的构建或模拟器要等，不能替它关。不得叠加外部活动豁免。手势、动画、性能用例单独跑。若并行更慢或超时就恢复串行，失败用例单独诊断一次，禁止自动重试。显示异常或重启立即停，本版不再配对并告知用户。详见 [安全验证说明](docs/IOS_SAFE_TESTING.md)。
 - 不得执行 `simctl erase all`、`simctl delete all`、针对所有设备的 shutdown，也不得终止 `WindowServer`。如再次出现屏幕卡顿、黑屏或显示延迟，立即停止当前验证，不得继续重试。
 - 保护脚本通过 `scripts/safe_ios_validation.py` 统一持锁、监测和清理；不得绕开入口直接运行内部编译命令。模拟器测试必须先编译一次，等待资源稳定后只启动指定设备，再执行 `test-without-building`；上一轮测试留下的同一台设备直接复用，不再开机和等待。安全中止不能作为抬高阈值或自动重试的理由。细节见 `docs/IOS_SAFE_TESTING.md`。

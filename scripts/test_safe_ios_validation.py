@@ -607,7 +607,14 @@ class SupervisorTests(unittest.TestCase):
         supervisor = self.make_supervisor()
         supervisor.logdir = Path("/fixture/logs")
         events = []
-        with patch.object(supervisor, "run", side_effect=lambda phase, command, **kw: events.append((phase, command))), \
+        def run(phase, command, **kw):
+            events.append((phase, command))
+            if phase == "simulator-boot":
+                # The boot phase takes ownership only after its final inventory.
+                self.assertIsNone(supervisor.owned_simulator)
+                supervisor.owned_simulator = command[-1]
+
+        with patch.object(supervisor, "run", side_effect=run), \
              patch.object(supervisor, "cooldown", side_effect=lambda phase: events.append((phase, []))), \
              patch.object(supervisor, "preflight", side_effect=lambda: events.append(("recheck", []))), \
              patch.object(guard, "read", return_value=json.dumps(dict(totalTestCount=1, passedTests=1, failedTests=0, skippedTests=0))), \
