@@ -164,6 +164,7 @@ final class LibraryBackupServiceTests: XCTestCase {
             JerreaderAppearanceMode.dark.rawValue,
             forKey: JerreaderThemePreferences.appearanceModeKey
         )
+        sourceDefaults.set("forest", forKey: JerreaderThemePreferences.storageKey)
         sourceDefaults.set(false, forKey: JerreaderThemePreferences.backdropGlowKey)
         sourceDefaults.set(
             "must-not-leave-device",
@@ -222,6 +223,8 @@ final class LibraryBackupServiceTests: XCTestCase {
         XCTAssertEqual(ReaderInterfaceDefaults.layoutMode(defaults: targetDefaults), .immersive)
         XCTAssertEqual(ReaderInterfaceDefaults.verticalMargins(defaults: targetDefaults), 2.3)
         XCTAssertEqual(JerreaderThemePreferences.appearanceMode(defaults: targetDefaults), .dark)
+        XCTAssertEqual(JerreaderThemePreferences.current(defaults: targetDefaults), .forest)
+        XCTAssertEqual(JerreaderThemePreferences.current(defaults: targetDefaults).canonical, .amber)
         XCTAssertEqual(
             targetDefaults.object(forKey: JerreaderThemePreferences.backdropGlowKey) as? Bool,
             false

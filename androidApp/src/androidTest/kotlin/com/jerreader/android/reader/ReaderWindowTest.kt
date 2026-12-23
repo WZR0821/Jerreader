@@ -71,6 +71,23 @@ class ReaderWindowTest {
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private val density get() = instrumentation.targetContext.interfaceDensity
 
+    @Test fun storefrontReaderLight() = storefrontReader(false)
+    @Test fun storefrontReaderDark() = storefrontReader(true)
+
+    private fun storefrontReader(dark: Boolean) = withReader(filler = 18) { activity ->
+        val name = if (dark) "u1-glass-dark-" else "u1-glass-light-"
+        withContext(Dispatchers.Main) {
+            val paper = if (dark) com.jerreader.shared.library.ReaderThemeOption.DARK
+                else com.jerreader.shared.library.ReaderThemeOption.LIGHT
+            activity.applyAppearance(activity.currentAppearance.copy(theme = paper, customBackgroundHex = ""))
+        }
+        delay(1600)
+        capture(name + "reader")
+        tapElement(activity, "english-word")
+        waitForTranslation(activity)
+        capture(name + "window")
+    }
+
     // MARK: taps and the window's two ways out
 
     /**

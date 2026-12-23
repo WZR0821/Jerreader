@@ -154,6 +154,15 @@ enum LearningUIFixture {
             fileFingerprint: "ui-fixture-comic", lastOpenedAt: now.addingTimeInterval(-7_200), lastReadProgress: 0.15)
         context.insert(book)
         context.insert(comic)
+        if ProcessInfo.processInfo.arguments.contains("--jerreader-store-many") {
+            let titles = ["银河铁道之夜", "山月记", "坊っちゃん", "风之又三郎", "雪国", "浮云",
+                          "草枕", "竹取物语", "故乡", "月光下", "海边来信", "林间手记", "旅途", "夜行", "春天的河流"]
+            for (i, title) in titles.enumerated() {
+                context.insert(BookRecord(title: title, author: "Jerreader", language: "ja",
+                    localFileName: "fixture-\(i).epub", fileFingerprint: "shelf-\(i)",
+                    importedAt: now.addingTimeInterval(-Double(i + 1))))
+            }
+        }
 
         let bookLocator = "{\"href\":\"fixture-chapter.xhtml\",\"type\":\"application/xhtml+xml\",\"locations\":{\"progression\":0.4}}"
         let comicLocator = "{\"href\":\"page-3.jpg\",\"type\":\"image/jpeg\",\"locations\":{\"position\":3}}"

@@ -40,6 +40,145 @@ final class JerreaderParityShotsUITests: XCTestCase {
         XCUIDevice.shared.appearance = dark ? .dark : .light
     }
 
+    // U1. All pages use the app's navigation stacks. The two blank plates
+    // use the same background view with the foreground removed for sampling.
+    private func storeLaunch(_ raw: String, _ page: String, many: Bool = false,
+                             empty: Bool = false, texture: Bool = true, narrow: Bool = false) {
+        app?.terminate()
+        app = XCUIApplication()
+        var args = ["--jerreader-learning-ui-fixture", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
+                    "-ApplePersistenceIgnoreState", "YES", "-appearance.theme-color", raw,
+                    "-appearance.backdrop-glow", texture ? "YES" : "NO", "-library.directoryMode", "NO"]
+        if page == "today" { args.append("--jerreader-learning-ui-open") }
+        if page == "settings" { args.append("--jerreader-store-settings") }
+        if page.hasPrefix("background-") { args.append("--jerreader-store-" + page) }
+        if dark { args.append("--jerreader-learning-ui-dark") }
+        if narrow { args.append("--jerreader-store-narrow") }
+        if many { args.append("--jerreader-store-many") }
+        if empty { args.append("--jerreader-learning-ui-empty") }
+        app.launchArguments = args
+        app.launch()
+        let anchor: XCUIElement
+        switch page {
+        case "settings": anchor = element("themeSettingsLink")
+        case "today": anchor = element("today-start-review")
+        case "background-page", "background-home": anchor = app.windows.firstMatch
+        default: anchor = app.buttons["导入电子书"].firstMatch
+        }
+        if !anchor.waitForExistence(timeout: 20) { miss(page, "missing page anchor for " + raw) }
+    }
+
+    private func storeScroll(_ forward: Bool = true) {
+        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.56, dy: forward ? 0.70 : 0.43))
+        let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.56, dy: forward ? 0.43 : 0.70))
+        from.press(forDuration: 0.08, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.18)
+    }
+
+    private func storeGlass(_ night: Bool) {
+        executionTimeAllowance = 600
+        setAppearance(dark: night)
+        let prefix = "u1-glass-" + (night ? "dark-" : "light-")
+        func frame(_ key: String) { attach(prefix + key) }
+        storeLaunch("ocean", "home", many: true)
+        frame("home")
+        let field = app.searchFields.firstMatch
+        if !field.isHittable {
+            app.swipeDown()
+            if !field.isHittable {
+                let search = app.buttons.matching(NSPredicate(format: "label IN %@", ["搜索", "Search"])).firstMatch
+                if search.isHittable { search.tap() }
+            }
+        }
+        if field.waitForExistence(timeout: 4), field.isHittable {
+            field.tap()
+            field.typeText("Jerreader")
+            frame("search")
+        } else { miss("search", "no hittable system search field") }
+        storeLaunch("ocean", "home", many: true)
+        storeScroll()
+        frame("all")
+        storeLaunch("ocean", "home")
+        frame("few")
+        storeLaunch("ocean", "home", empty: true)
+        frame("empty")
+        storeLaunch("ocean", "today")
+        frame("today")
+        storeScroll()
+        frame("today-scroll")
+        for (tabName, key) in [("词句本", "notebook"), ("练习", "practice"), ("翻译", "translate")] {
+            tab(tabName)
+            frame(key)
+            storeScroll()
+            frame(key + "-scroll")
+        }
+        storeLaunch("ocean", "today")
+        if tapIfThere(element("today-start-review"), "today-start-review") {
+            if element("review-reveal").waitForExistence(timeout: 12) { frame("review") }
+            else { miss("review", "no review card") }
+        }
+        storeLaunch("ocean", "settings")
+        frame("settings")
+        storeScroll()
+        frame("settings-scroll")
+        storeScroll(false)
+        if tapIfThere(element("themeSettingsLink"), "themeSettingsLink") { frame("theme") }
+        for page in ["home", "today", "settings"] {
+            storeLaunch("ocean", page, many: page == "home", texture: false)
+            frame("flat-" + page)
+        }
+        for page in ["background-home", "background-page"] {
+            storeLaunch("ocean", page, empty: true)
+            frame(page)
+        }
+        app.terminate()
+    }
+
+    func testStoreGlassLight() { storeGlass(false) }
+    func testStoreGlassDark() { storeGlass(true) }
+
+    private func storeOther(_ night: Bool) {
+        executionTimeAllowance = 660
+        setAppearance(dark: night)
+        for (raw, key) in [("amber", "library"), ("wisteria", "wisteria"), ("graphite", "concrete")] {
+            for page in ["home", "today", "settings", "background-home", "background-page"] {
+                storeLaunch(raw, page, many: page == "home", empty: page.hasPrefix("background-"))
+                attach("u1-\(key)-\(night ? "dark" : "light")-\(page)")
+            }
+        }
+        app.terminate()
+    }
+
+    func testStoreOtherLight() { storeOther(false) }
+    func testStoreOtherDark() { storeOther(true) }
+
+    func testStoreTabletWindows() {
+        executionTimeAllowance = 360
+        setAppearance(dark: false)
+        defer { XCUIDevice.shared.orientation = .portrait }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        storeLaunch("ocean", "home", many: true)
+        attach("u1-ipad-landscape")
+        let toggle = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ OR label CONTAINS[c] %@", "侧边栏", "sidebar")).firstMatch
+        if toggle.isHittable {
+            toggle.tap()
+            attach("u1-ipad-sidebar")
+        } else { miss("iPad sidebar", "no sidebar control") }
+        for page in ["today", "settings"] {
+            storeLaunch("ocean", page)
+            attach("u1-ipad-landscape-" + page)
+        }
+        XCUIDevice.shared.orientation = .portrait
+        for page in ["home", "today", "settings"] {
+            storeLaunch("ocean", page, many: page == "home", narrow: true)
+            attach("u1-ipad-390pt-" + page)
+        }
+        app.terminate()
+    }
+
+    func testStoreReaderLight() { setAppearance(dark: false); translationWindow(storeShots: true) }
+    func testStoreReaderDark() { setAppearance(dark: true); translationWindow(storeShots: true) }
+
+
     // MARK: Tests
 
     func testIconGallery() {
@@ -490,7 +629,7 @@ final class JerreaderParityShotsUITests: XCTestCase {
         app.terminate()
     }
 
-    private func translationWindow() {
+    private func translationWindow(storeShots: Bool = false) {
         app = XCUIApplication()
         app.launchArguments = [
             "--jerreader-sample-book-ui-test", "--jerreader-sample-text-ui-test",
@@ -505,6 +644,10 @@ final class JerreaderParityShotsUITests: XCTestCase {
             return
         }
         chooseLayout("标准")
+        if storeShots {
+            choosePaper(dark ? "深色" : "浅色")
+            attach(dark ? "u1-glass-dark-reader" : "u1-glass-light-reader")
+        }
         let page = app.webViews.firstMatch
         guard page.waitForExistence(timeout: 20) else {
             miss("reader-window-translation", "no page")
@@ -519,7 +662,8 @@ final class JerreaderParityShotsUITests: XCTestCase {
         }
         if mock.exists {
             Thread.sleep(forTimeInterval: 0.8)
-            shot("reader-window-translation", "s03")
+            if storeShots { attach(dark ? "u1-glass-dark-window" : "u1-glass-light-window") }
+            else { shot("reader-window-translation", "s03") }
         } else {
             miss("reader-window-translation", "a tap on a sentence did not open the translation window")
         }

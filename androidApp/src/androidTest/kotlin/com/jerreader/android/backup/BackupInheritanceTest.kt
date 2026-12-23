@@ -238,6 +238,7 @@ class BackupInheritanceTest {
         val original = AndroidAppSettingsStore(context).preferences.value
         try {
             val settings = JSONObject().put("topBarTransparency", 0.35).put("bottomBarTransparency", 0.75)
+                .put("theme", "FOREST")
                 .put("japaneseFuriganaEnabled", true).put("immersiveReading", false)
                 .put("layoutMode", "immersive")
                 // 2.0.1: 上下边距 and the two 界面主题 options.
@@ -255,6 +256,8 @@ class BackupInheritanceTest {
                 assertEquals(2.3f, loaded.verticalMargins, 0.0001f)
                 assertEquals(com.jerreader.shared.ui.JerreaderAppearanceMode.DARK, loaded.appearanceMode)
                 assertEquals(false, loaded.backdropGlow)
+                assertEquals(com.jerreader.shared.ui.JerreaderAccent.FOREST, loaded.theme)
+                assertEquals(com.jerreader.shared.ui.JerreaderAccent.AMBER, loaded.theme.canonical)
             }
             assertOptions()
             val old = writeEntries(listOf("manifest.json" to validManifest(200).toString().toByteArray(),
@@ -271,6 +274,7 @@ class BackupInheritanceTest {
                 updateVerticalMargins(original.verticalMargins)
                 updateAppearanceMode(original.appearanceMode)
                 updateBackdropGlow(original.backdropGlow)
+                updateTheme(original.theme)
             }
         }
     }

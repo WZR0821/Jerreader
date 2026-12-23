@@ -43,7 +43,8 @@ struct ContentView: View {
     init() {
 #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
-        let initialTab: AppTab = arguments.contains("--jerreader-standalone-translator-ui-test")
+        let initialTab: AppTab = arguments.contains("--jerreader-store-settings") ? .settings :
+            arguments.contains("--jerreader-standalone-translator-ui-test")
             || arguments.contains("--jerreader-learning-ui-open") ? .learning : .library
 #else
         let initialTab: AppTab = .library

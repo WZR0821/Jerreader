@@ -88,7 +88,15 @@ struct JerreaderApp: App {
     var body: some Scene {
         WindowGroup {
 #if DEBUG
-            if U0HomeLab.requested {
+            if ProcessInfo.processInfo.arguments.contains("--jerreader-store-background-home") {
+                JerreaderCanvasBackground(home: true)
+            } else if ProcessInfo.processInfo.arguments.contains("--jerreader-store-background-page") {
+                JerreaderCanvasBackground()
+            } else if ProcessInfo.processInfo.arguments.contains("--jerreader-store-narrow") {
+                // A constrained pane exercises the same fallback on iPad without
+                // manipulating the host window manager or any neighbouring app.
+                mainContent.frame(width: 390).environment(\.horizontalSizeClass, .compact)
+            } else if U0HomeLab.requested {
                 U0HomeLab()
             } else if let page = IconGalleryList.requestedPage {
                 IconGalleryView(page: page)

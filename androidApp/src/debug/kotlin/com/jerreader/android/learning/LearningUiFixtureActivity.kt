@@ -3,6 +3,8 @@ package com.jerreader.android.learning
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -16,6 +18,8 @@ import com.jerreader.android.data.*
 import com.jerreader.android.ui.*
 import com.jerreader.shared.domain.LanguageCode
 import com.jerreader.shared.ui.JerreaderTheme
+import com.jerreader.shared.ui.JerreaderAccent
+import com.jerreader.shared.ui.jerreaderCanvasBackground
 import kotlinx.coroutines.launch
 
 /** Debug-only, unexported activity. Learning records exist only in memory. */
@@ -73,6 +77,17 @@ class LearningUiFixtureActivity : ComponentActivity() {
                 cropNames += LearningUiFixtureSeed.seed(
                     graph, db, System.currentTimeMillis(), intent.getIntExtra("wordCount", 1).coerceIn(1, 2000)
                 )
+                if (intent.getBooleanExtra("storeMany", false)) {
+                    val original = requireNotNull(db.bookDao().findById(LearningUiFixtureSeed.BOOK_ID))
+                    val titles = listOf("银河铁道之夜", "山月记", "坊っちゃん", "风之又三郎", "雪国", "浮云",
+                        "草枕", "竹取物语", "故乡", "月光下", "海边来信", "林间手记", "旅途", "夜行", "春天的河流")
+                    titles.forEachIndexed { index, title ->
+                        db.bookDao().insert(original.copy(id = "shelf-$index", title = title,
+                            publicationFileName = "fixture-$index.epub", fingerprint = "shelf-$index",
+                            importedAtEpochMillis = original.importedAtEpochMillis - 1000L * (index + 1),
+                            lastOpenedAtEpochMillis = null, lastReadProgress = 0.0, activityJson = null))
+                    }
+                }
             }
             if (intent.getBooleanExtra("locations", false)) {
                 with(LearningUiFixtureSeed) {
@@ -105,9 +120,14 @@ class LearningUiFixtureActivity : ComponentActivity() {
                 val density = LocalDensity.current
                 val large = intent.getBooleanExtra("large", false)
                 CompositionLocalProvider(LocalDensity provides Density(density.density, if (large) 1.5f else 1f)) {
-                    JerreaderTheme(dark = large || intent.getBooleanExtra("dark", false)) {
+                    JerreaderTheme(accent = JerreaderAccent.valueOf(intent.getStringExtra("storeChoice") ?: "OCEAN"),
+                        dark = large || intent.getBooleanExtra("dark", false),
+                        backdropGlow = intent.getBooleanExtra("storeTexture", true)) {
                         JerreaderSystemBars()
-                        if (intent.getBooleanExtra("contextual", false)) {
+                        if (intent.hasExtra("storeBackgroundOnly")) {
+                            Box(androidx.compose.ui.Modifier.fillMaxSize()
+                                .jerreaderCanvasBackground(home = intent.getBooleanExtra("storeBackgroundOnly", false)))
+                        } else if (intent.getBooleanExtra("contextual", false)) {
                             ContextualLookupSheet(
                                 input = ContextualLookupInput(intent.getStringExtra("word") ?: "食べました", "昨日、家でご飯を食べました。", LanguageCode.JAPANESE),
                                 dictionary = { graph.offlineDictionary.japaneseChinese },
@@ -139,7 +159,9 @@ class LearningUiFixtureActivity : ComponentActivity() {
                             }
                             AIModelsScreen(store, requests, backTitle = "设置", onBack = { finish() })
                         } else {
-                            val fixtureTab = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(AndroidAppTab.LEARNING) }
+                            val fixtureTab = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(
+                                if (intent.getBooleanExtra("storeShelf", false)) AndroidAppTab.LIBRARY else AndroidAppTab.LEARNING
+                            ) }
                             val shelf by androidx.compose.runtime.remember(graph) { graph.repository.observeBooks() }.collectAsStateWithLifecycle(emptyList())
                             val bar: @androidx.compose.runtime.Composable () -> Unit = {
                                 AppNavigationBar(fixtureTab.value) { if (it != AndroidAppTab.SETTINGS) fixtureTab.value = it }

@@ -1,6 +1,8 @@
 package com.jerreader.android.learning
 
 import com.jerreader.android.ui.interfaceDensity
+import com.jerreader.shared.ui.JerreaderAccent
+import com.jerreader.shared.ui.JerreaderAppearanceMode
 import android.content.Intent
 import android.graphics.Bitmap
 import android.os.SystemClock
@@ -345,6 +347,108 @@ class LearningUiParityTest {
         return ActivityScenario.launch<LearningUiFixtureActivity>(Intent(instrumentation.targetContext, LearningUiFixtureActivity::class.java)
             .putExtra("contextual", true).putExtra("large", large).putExtra("failSave", failSave)).also { scenario ->
             scenario.onActivity { assertEquals(if (large) 1.5f else 1f, it.resources.configuration.fontScale, 0.01f) }
+        }
+    }
+
+    // U1 uses the real shelf, settings and learning composables. Only their
+    // publications and learning records live in the isolated in-memory fixture.
+    @Test fun storefrontGlassLight() = storefrontPages(JerreaderAccent.OCEAN, false)
+    @Test fun storefrontGlassDark() = storefrontPages(JerreaderAccent.OCEAN, true)
+    @Test fun storefrontOtherLight() {
+        JerreaderAccent.visible.drop(1).forEach { storefrontPages(it, false) }
+    }
+    @Test fun storefrontOtherDark() {
+        JerreaderAccent.visible.drop(1).forEach { storefrontPages(it, true) }
+    }
+
+    private fun storefrontPages(choice: JerreaderAccent, dark: Boolean) {
+        val context = instrumentation.targetContext
+        val settings = (context.applicationContext as com.jerreader.android.JerreaderApplication).graph.appSettings
+        val original = settings.preferences.value
+        val glass = choice == JerreaderAccent.OCEAN
+        val name = "u1-" + choice.storefront.name.lowercase() + if (dark) "-dark-" else "-light-"
+        fun fixture(shelf: Boolean = false, many: Boolean = false, empty: Boolean = false,
+                    texture: Boolean = true, background: Boolean? = null): ActivityScenario<LearningUiFixtureActivity> {
+            val intent = Intent(context, LearningUiFixtureActivity::class.java)
+                .putExtra("storeChoice", choice.name).putExtra("storeTexture", texture)
+                .putExtra("dark", dark).putExtra("empty", empty)
+                .putExtra("storeMany", many).putExtra("storeShelf", shelf)
+            if (background != null) intent.putExtra("storeBackgroundOnly", background)
+            return ActivityScenario.launch(intent)
+        }
+        fun settingsPage(texture: Boolean) {
+            settings.updateBackdropGlow(texture)
+            ActivityScenario.launch<com.jerreader.android.MainActivity>(
+                Intent(context, com.jerreader.android.MainActivity::class.java)
+            ).use {
+                tap("设置", last = true)
+                waitFor("默认阅读排版")
+                capture(name + if (texture) "settings" else "flat-settings")
+                if (texture && glass) {
+                    scrollForward()
+                    capture(name + "settings-scroll")
+                    scrollBackward()
+                    tap("界面主题")
+                    waitFor("玻璃书店")
+                    capture(name + "theme")
+                }
+            }
+        }
+        try {
+            settings.updateTheme(choice)
+            settings.updateAppearanceMode(if (dark) JerreaderAppearanceMode.DARK else JerreaderAppearanceMode.LIGHT)
+            settings.updateBackdropGlow(true)
+            fixture(shelf = true, many = true).use {
+                waitFor("书架更多操作")
+                waitFor("小说")
+                capture(name + "home")
+                if (glass) {
+                    scrollForward()
+                    capture(name + "all")
+                    setInput("银河")
+                    waitFor("清除搜索")
+                    capture(name + "search")
+                }
+            }
+            if (glass) {
+                fixture(shelf = true).use { waitFor("小说"); capture(name + "few") }
+                fixture(shelf = true, empty = true).use { waitFor("把下一本书放进来"); capture(name + "empty") }
+            }
+            fixture().use {
+                waitFor("开始复习 · 5")
+                capture(name + "today")
+                if (glass) {
+                    scrollForward()
+                    capture(name + "today-scroll")
+                    for ((title, anchor, page) in listOf(Triple("词句本", "新词 2", "notebook"),
+                        Triple("练习", "词语复习", "practice"), Triple("翻译", "词语", "translate"))) {
+                        tap(title)
+                        waitFor(anchor)
+                        capture(name + page)
+                        scrollForward()
+                        capture(name + page + "-scroll")
+                    }
+                }
+            }
+            if (glass) fixture().use {
+                tap("开始复习 · 5")
+                waitFor("食べる")
+                capture(name + "review")
+            }
+            settingsPage(true)
+            for (home in listOf(true, false)) fixture(empty = true, background = home).use {
+                settleScreen()
+                capture(name + if (home) "background-home" else "background-page")
+            }
+            if (glass) {
+                fixture(shelf = true, many = true, texture = false).use { waitFor("小说"); capture(name + "flat-home") }
+                fixture(texture = false).use { waitFor("开始复习 · 5"); capture(name + "flat-today") }
+                settingsPage(false)
+            }
+        } finally {
+            settings.updateTheme(original.theme)
+            settings.updateAppearanceMode(original.appearanceMode)
+            settings.updateBackdropGlow(original.backdropGlow)
         }
     }
 
