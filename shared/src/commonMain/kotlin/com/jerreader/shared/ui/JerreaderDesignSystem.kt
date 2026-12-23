@@ -567,7 +567,7 @@ fun <T> JerreaderPillPicker(
     val latestSelect by androidx.compose.runtime.rememberUpdatedState(select)
     BoxWithConstraints(
         modifier = modifier.fillMaxWidth()
-            .glassSurface(track, GlassRole.Track, colors.mutedSurface)
+            .glassSurface(track, GlassRole.Track, colors.mutedSurface, sampleBackdrop = glass)
             .padding(4.dp)
             .pointerInput(options.size) {
                 detectHorizontalDragGestures(
@@ -600,7 +600,7 @@ fun <T> JerreaderPillPicker(
                     .graphicsLayer {
                         scaleX = if (drag != null && !reduce) 1.04f else 1f
                         scaleY = if (drag != null && !reduce) 0.98f else 1f
-                    }.storeLens()
+                    }.storeLens(sampleBackdrop = glass)
             )
         }
         val width = with(LocalDensity.current) { maxWidth.toPx() }

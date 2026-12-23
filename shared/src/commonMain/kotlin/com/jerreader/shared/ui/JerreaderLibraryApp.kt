@@ -10,7 +10,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -499,7 +498,7 @@ fun JerreaderLibraryApp(
                 ) {
                     LibraryShelfKindPicker(selected = shelfKind, onSelect = selectShelf, glass = true)
                 }
-                else -> BoxWithConstraints(Modifier.fillMaxSize()) {
+                else -> ShelfGlassSource { maxWidth, record ->
                     // iOS: at most 1120 wide and centred, never closer than 20 to the edges.
                     val sidePadding = ((maxWidth - SHELF_MAX_CONTENT_WIDTH) / 2).coerceAtLeast(JerreaderSpacing.lg)
                     // Three columns on a phone; on a wide window as many 132dp-or-wider ones as fit.
@@ -518,7 +517,7 @@ fun JerreaderLibraryApp(
                     val barBottom = contentPadding.calculateBottomPadding()
                     LazyVerticalGrid(
                         columns = columns,
-                        modifier = Modifier.scrollUnderBars(barTop, barBottom).glassSource().fillMaxSize(),
+                        modifier = Modifier.scrollUnderBars(barTop, barBottom).then(record).fillMaxSize(),
                         state = gridState,
                         contentPadding = PaddingValues(
                             start = sidePadding,

@@ -260,6 +260,19 @@ class BackupInheritanceTest {
                 assertEquals(com.jerreader.shared.ui.JerreaderAccent.AMBER, loaded.theme.canonical)
             }
             assertOptions()
+            // The build-95 writer and its raw field names are unchanged. Round-trip
+            // a real settings ZIP as well as reading the hand-built legacy payload.
+            val written = File(publicationRoot, "settings.jerbackup.zip")
+            written.outputStream().use { output ->
+                service.writeArchiveTo(output, setOf(LibraryBackupScope.SETTINGS))
+            }
+            AndroidAppSettingsStore(context).apply {
+                updateTheme(com.jerreader.shared.ui.JerreaderAccent.OCEAN)
+                updateBackdropGlow(true)
+            }
+            assertTrue(AndroidAppSettingsStore(context).preferences.value.backdropGlow)
+            assertTrue(service.restore(Uri.fromFile(written)).restoredSettings)
+            assertOptions()
             val old = writeEntries(listOf("manifest.json" to validManifest(200).toString().toByteArray(),
                 "settings/preferences.json" to "{}".toByteArray()))
             service.restore(Uri.fromFile(old))

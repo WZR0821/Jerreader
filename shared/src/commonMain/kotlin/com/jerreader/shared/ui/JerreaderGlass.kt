@@ -19,6 +19,8 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
 import com.kyant.backdrop.BackdropEffectScope
 import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -127,6 +129,20 @@ fun Modifier.glassSource(): Modifier = composed {
 }
 
 /**
+ * Bind the recording modifier before entering the grid. The grid's own
+ * surfaces must never draw the RenderNode they are being recorded into.
+ * The toolbar and dock are siblings and still see the live backdrop.
+ */
+@Composable
+internal fun ShelfGlassSource(content: @Composable (Dp, Modifier) -> Unit) {
+    val backdrop = LocalGlassBackdrop.current
+    val record = if (backdrop == null) Modifier else Modifier.layerBackdrop(backdrop)
+    CompositionLocalProvider(LocalGlassBackdrop provides null) {
+        BoxWithConstraints(Modifier.fillMaxSize()) { content(maxWidth, record) }
+    }
+}
+
+/**
  * Lets scrolling content reach [top] above and [bottom] below the room it was
  * given, under glass bars, without moving it: the layout reports the size it
  * was given and the content is laid out that much larger and shifted up. The
@@ -221,10 +237,11 @@ fun Modifier.glassSurface(
     opacity: Float = 1f,
     edge: GlassEdge = GlassEdge.None,
     paperAlpha: Float? = null,
-    blurLevel: Int = 2
+    blurLevel: Int = 2,
+    sampleBackdrop: Boolean = true
 ): Modifier = composed {
     val level = currentGlassLevel()
-    val backdrop = LocalGlassBackdrop.current
+    val backdrop = if (sampleBackdrop) LocalGlassBackdrop.current else null
     val dark = tint.luminance() < 0.5f
     val style = GlassStyles.of(role, dark)
     val strength = if (paperAlpha != null && role == GlassRole.Card) blurLevel else 2

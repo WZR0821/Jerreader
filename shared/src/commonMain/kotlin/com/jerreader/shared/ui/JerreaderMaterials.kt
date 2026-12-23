@@ -175,11 +175,11 @@ fun StoreDesk(modifier: Modifier = Modifier) {
     }
 }
 
-internal fun Modifier.storeLens(): Modifier = composed {
+internal fun Modifier.storeLens(sampleBackdrop: Boolean = true): Modifier = composed {
     val p = jerreaderPalette.store
     val shape = RoundedCornerShape(p.radii.segmentLens.dp)
     if (currentGlassLevel() == GlassLevel.Opaque) Modifier.background(p.homePaper, shape).border(2.dp, p.accent, shape)
-    else Modifier.glassSurface(shape, GlassRole.Track, p.homePaper, opacity = 0.55f)
+    else Modifier.glassSurface(shape, GlassRole.Track, p.homePaper, opacity = 0.55f, sampleBackdrop = sampleBackdrop)
         .background(p.lens, shape).border(0.8.dp, p.edge, shape)
         .then(if (p.sign == StoreSign.CUTOUT) Modifier.drawWithCache {
             onDrawBehind { drawRect(p.ribbon, Offset(0f, size.height - 2.dp.toPx()), Size(size.width, 2.dp.toPx())) }
