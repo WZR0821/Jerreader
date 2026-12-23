@@ -11,7 +11,7 @@ import android.graphics.Rect
 import android.graphics.Shader
 import android.os.Build
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.ImageBitmap
@@ -24,33 +24,63 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-private data class SceneRequest(val name: String, val size: IntSize, val veil: List<Int>)
+private data class SceneRequest(val name: String, val size: IntSize, val veil: List<Int>, val desk: Boolean) {
+    val sourceKey = name to max(size.width, size.height)
+}
+
+/** Publish the key and its image together. Only background decoders take the lock. */
+internal class StoreAssetSlot<K : Any, V : Any> {
+    @Volatile private var current: Pair<K, V>? = null
+
+    fun peek(key: K): V? = current?.takeIf { it.first == key }?.second
+
+    @Synchronized
+    fun load(key: K, decode: () -> V): V = peek(key) ?: decode().also { current = key to it }
+}
+
+/** A hit needs neither a placeholder nor a coroutine. Keep the result for this
+ * composition even if a different window later replaces the shared cache entry. */
+@Composable
+private fun <T : Any> storeAsset(request: Any, peek: () -> T?, load: () -> T): T? = key(request) {
+    remember { peek() } ?: produceState<T?>(null) {
+        value = try {
+            withContext(Dispatchers.IO) { load() }
+        } catch (_: IOException) { null }
+    }.value
+}
 
 /** Pages share this result with their pinned header. Only the visible theme
  * needs a decoded source. The veil is composited once off the UI thread. */
 private object SceneCache {
-    private var source: Pair<Pair<String, Int>, Bitmap>? = null
-    private var composite: Pair<SceneRequest, ImageBitmap>? = null
-    private var desk: Pair<SceneRequest, ImageBitmap>? = null
+    private class Scene(val bitmap: Bitmap) {
+        val image = bitmap.asImageBitmap()
+    }
+    private val source = StoreAssetSlot<Pair<String, Int>, Scene>()
+    private val composite = StoreAssetSlot<SceneRequest, ImageBitmap>()
+    private val desk = StoreAssetSlot<SceneRequest, ImageBitmap>()
 
-    @Synchronized
-    fun load(assets: AssetManager, request: SceneRequest, isDesk: Boolean): ImageBitmap {
-        val cached = if (isDesk) desk else composite
-        if (cached?.first == request) return cached.second
-        val (name, size, veil) = request
+    fun peek(request: SceneRequest): ImageBitmap? = when {
+        request.desk -> desk.peek(request)
+        request.veil.isEmpty() -> source.peek(request.sourceKey)?.image
+        else -> composite.peek(request)
+    }
+
+    fun load(assets: AssetManager, request: SceneRequest): ImageBitmap {
+        val path = "Storefront/${request.name}.jpg"
+        val limit = request.sourceKey.second
+        if (request.desk) return desk.load(request) { decode(assets, path, limit).asImageBitmap() }
+        fun scene() = source.load(request.sourceKey) { Scene(decode(assets, path, limit)) }
+        if (request.veil.isEmpty()) return scene().image
+        return composite.load(request) { compose(scene().bitmap, request.size, request.veil) }
+    }
+
+    private fun compose(image: Bitmap, size: IntSize, veil: List<Int>): ImageBitmap {
         val width = size.width
         val height = size.height
-        val key = name to max(width, height)
-        val image = source?.takeIf { !isDesk && it.first == key }?.second
-            ?: decode(assets, "Storefront/$name.jpg", key.second).also { if (!isDesk) source = key to it }
-        if (veil.isEmpty()) {
-            val result = image.asImageBitmap()
-            if (isDesk) desk = request to result
-            return result
-        }
         val scale = max(width.toFloat() / image.width, height.toFloat() / image.height)
         val x = ((width - image.width * scale) / 2).roundToInt()
         val y = ((height - image.height * scale) / 2).roundToInt()
@@ -61,10 +91,12 @@ private object SceneCache {
             shader = LinearGradient(0f, 0f, 0f, height.toFloat(), veil.first(), veil.last(), Shader.TileMode.CLAMP)
         }
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
-        return bitmap.asImageBitmap().also { composite = request to it }
+        return bitmap.asImageBitmap()
     }
 
-    private val thumbnails = mutableMapOf<String, ImageBitmap>()
+    private val thumbnails = ConcurrentHashMap<String, ImageBitmap>()
+
+    fun cachedThumbnail(name: String) = thumbnails[name]
 
     @Synchronized
     fun thumbnail(assets: AssetManager, name: String): ImageBitmap = thumbnails.getOrPut(name) {
@@ -96,8 +128,8 @@ fun StoreThumbnail(choice: JerreaderAccent, modifier: androidx.compose.ui.Modifi
     val dark = jerreaderPalette.isDark
     val p = StoreTokens.palette(choice.storefront, dark)
     val name = p.asset + "_scene_phone_" + if (dark) "dark" else "light"
-    val thumb by produceState<ImageBitmap?>(null, name) {
-        value = withContext(Dispatchers.IO) { SceneCache.thumbnail(assets, name) }
+    val thumb = storeAsset(name, { SceneCache.cachedThumbnail(name) }) {
+        SceneCache.thumbnail(assets, name)
     }
     thumb?.let {
         androidx.compose.foundation.Image(it, null, modifier, contentScale = androidx.compose.ui.layout.ContentScale.Crop)
@@ -110,19 +142,15 @@ internal actual fun storeImage(p: StorePalette, dark: Boolean, desk: Boolean, ho
     val size = LocalWindowInfo.current.containerSize
     val device = if (with(androidx.compose.ui.platform.LocalDensity.current) { size.width.toDp().value >= 600 }) "tablet" else "phone"
     val name = listOf(p.asset, if (desk) "desk" else "scene", device, if (dark) "dark" else "light").joinToString("_")
-    val request = SceneRequest(name, size, if (home || desk) emptyList() else p.veil.map { it.toArgb() })
-    val state by produceState<Pair<SceneRequest, ImageBitmap>?>(null, request) {
-        if (size.width > 0 && size.height > 0) {
-            value = try {
-                request to withContext(Dispatchers.IO) { SceneCache.load(assets, request, desk) }
-            } catch (_: IOException) { null }
-        }
-    }
-    return state?.takeIf { it.first == request }?.second
+    if (size.width <= 0 || size.height <= 0) return null
+    val request = SceneRequest(name, size, if (home || desk) emptyList() else p.veil.map { it.toArgb() }, desk)
+    return storeAsset(request, { SceneCache.peek(request) }) { SceneCache.load(assets, request) }
 }
 
 private object Tiles {
-    private val images = mutableMapOf<String, ImageBitmap>()
+    private val images = ConcurrentHashMap<String, ImageBitmap>()
+    fun peek(name: String) = images[name]
+
     @Synchronized
     fun tile(assets: AssetManager, name: String) = images.getOrPut(name) {
         assets.open("Storefront/$name.png").use { requireNotNull(BitmapFactory.decodeStream(it)).asImageBitmap() }
@@ -133,20 +161,23 @@ private object Tiles {
 internal actual fun storeTile(name: String): ImageBitmap? {
     if (name.isEmpty()) return null
     val assets = LocalContext.current.assets
-    val tile by produceState<ImageBitmap?>(null, name) {
-        value = withContext(Dispatchers.IO) { Tiles.tile(assets, name) }
-    }
-    return tile
+    return storeAsset(name, { Tiles.peek(name) }) { Tiles.tile(assets, name) }
 }
+
+private val signs = StoreAssetSlot<Unit, Map<String, Map<String, String>>>()
 
 @Composable
 internal actual fun storeGlyphs(theme: String): Map<String, String> {
     val assets = LocalContext.current.assets
-    val fonts = remember(assets) {
-        JSONObject(assets.open("Storefront/titles.json").bufferedReader().use { it.readText() }).getJSONObject("themes")
+    val fonts = storeAsset(Unit, { signs.peek(Unit) }) {
+        signs.load(Unit) {
+            val themes = JSONObject(assets.open("Storefront/titles.json").bufferedReader().use { it.readText() })
+                .getJSONObject("themes")
+            themes.keys().asSequence().associateWith { name ->
+                val glyphs = themes.getJSONObject(name).getJSONObject("glyphs")
+                glyphs.keys().asSequence().associateWith { glyphs.getJSONObject(it).getString("d") }
+            }
+        }
     }
-    return remember(fonts, theme) {
-        val glyphs = fonts.getJSONObject(theme).getJSONObject("glyphs")
-        glyphs.keys().asSequence().associateWith { glyphs.getJSONObject(it).getString("d") }
-    }
+    return fonts?.get(theme).orEmpty()
 }

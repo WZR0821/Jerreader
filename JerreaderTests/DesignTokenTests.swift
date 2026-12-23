@@ -156,6 +156,26 @@ final class DesignTokenTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testFirstFrameCanReadCachedSceneDeskAndThumbnailIndependently() async throws {
+        let images = StoreImages()
+        let scene = StoreAsset(name: "glass_scene_phone_light", pixels: 128, desk: false)
+        let desk = StoreAsset(name: "glass_desk_phone_light", pixels: 128, desk: true)
+        let thumb = StoreAsset(name: scene.name, pixels: 64, desk: false)
+        XCTAssertNil(images.cachedImage(scene))
+        let page = await images.image(scene)
+        let table = await images.image(desk)
+        let preview = await images.thumbnail(thumb)
+        let first = try XCTUnwrap(page)
+        let second = try XCTUnwrap(table)
+        let small = try XCTUnwrap(preview)
+        XCTAssertTrue(images.cachedImage(scene) === first)
+        XCTAssertTrue(images.cachedImage(desk) === second)
+        XCTAssertTrue(images.cachedThumbnail(thumb) === small)
+        XCTAssertNil(images.cachedImage(thumb))
+        XCTAssertNil(images.cachedImage(StoreAsset(name: "glass_scene_phone_dark", pixels: 128, desk: false)))
+    }
+
     func testTheAppSurfacesOfBothAppearances() {
         let app = need("appColors")
         for (mode, dark) in [("light", false), ("dark", true)] {

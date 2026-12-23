@@ -1,4 +1,5 @@
 import ImageIO
+import os
 import SwiftUI
 import UIKit
 
@@ -20,7 +21,7 @@ struct StoreAppearance: DynamicProperty {
     var scenes: Bool { textured && !solid }
 }
 
-private struct StoreAsset: Hashable, Sendable {
+struct StoreAsset: Hashable, Sendable {
     let name: String
     let pixels: Int
     let desk: Bool
@@ -32,23 +33,34 @@ private struct StoreAsset: Hashable, Sendable {
 
 /// Decode once for all the pages and their lintels. No full-resolution decode
 /// for a compact window. The previous appearance falls out on the next load.
-private actor StoreImages {
+actor StoreImages {
     static let shared = StoreImages()
-    private var current: [Bool: (StoreAsset, CGImage)] = [:]
 
-    private var thumbnails: [String: CGImage] = [:]
+    // SwiftUI needs a synchronous read for the first frame. The actor serializes
+    // decoding, and these locks only protect publication of completed images.
+    private nonisolated let current = OSAllocatedUnfairLock(initialState: [Bool: (StoreAsset, CGImage)]())
+    private nonisolated let thumbnails = OSAllocatedUnfairLock(initialState: [StoreAsset: CGImage]())
+
+    nonisolated func cachedThumbnail(_ key: StoreAsset) -> CGImage? {
+        thumbnails.withLock { $0[key] }
+    }
+
+    nonisolated func cachedImage(_ key: StoreAsset) -> CGImage? {
+        guard let (cached, image) = current.withLock({ $0[key.desk] }), cached == key else { return nil }
+        return image
+    }
 
     func thumbnail(_ key: StoreAsset) -> CGImage? {
-        if let image = thumbnails[key.name] { return image }
-        let image = decode(key)
-        thumbnails[key.name] = image
+        if let image = cachedThumbnail(key) { return image }
+        guard let image = decode(key) else { return nil }
+        thumbnails.withLock { $0[key] = image }
         return image
     }
 
     func image(_ key: StoreAsset) -> CGImage? {
-        if let (cached, image) = current[key.desk], cached == key { return image }
+        if let image = cachedImage(key) { return image }
         guard let image = decode(key) else { return nil }
-        current[key.desk] = (key, image)
+        current.withLock { $0[key.desk] = (key, image) }
         return image
     }
 
@@ -75,10 +87,11 @@ struct StoreThumbnail: View {
     var body: some View {
         let p = choice.storefront.palette(dark: scheme == .dark)
         let key = StoreAsset(name: p.asset + "_scene_phone_" + (scheme == .dark ? "dark" : "light"), pixels: 288, desk: false)
+        let ready = loaded?.0 == key ? loaded?.1 : StoreImages.shared.cachedThumbnail(key)
         ZStack {
             p.accent.storeColor
-            if let loaded, loaded.0 == key {
-                Image(decorative: loaded.1, scale: 3).resizable().scaledToFill()
+            if let ready {
+                Image(decorative: ready, scale: 3).resizable().scaledToFill()
             }
         }
         .frame(width: 44, height: 44).clipShape(Circle())
@@ -107,10 +120,11 @@ struct JerreaderCanvasBackground: View {
                 pixels: max(1, Int(ceil(max(size.width, size.height) * scale))), desk: desk
             )
             let request = appearance.scenes ? key : nil
+            let ready = loaded?.0 == request ? loaded?.1 : request.flatMap { StoreImages.shared.cachedImage($0) }
             ZStack {
                 p.canvas.storeColor
-                if let loaded, loaded.0 == request {
-                    Image(decorative: loaded.1, scale: scale)
+                if let ready {
+                    Image(decorative: ready, scale: scale)
                         .resizable().scaledToFill().frame(width: size.width, height: size.height).clipped()
                     if !home && !desk {
                         LinearGradient(colors: p.veil.map(\.storeColor), startPoint: .top, endPoint: .bottom)
