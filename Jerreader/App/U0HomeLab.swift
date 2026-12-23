@@ -187,11 +187,17 @@ struct U0HomeLab: View {
 }
 
 /// Capture the compositor result once. The live scene and its glass stay below
-/// this image. Only the circle path changes on the render server.
+/// this image. A single cached quarter-circle is mirrored around the tap.
+/// The renderer only transforms layers, with no per-frame path rasterization.
 @MainActor
 private final class ProbeIris: NSObject {
     private let snapshot = UIImageView()
-    private let iris = CAShapeLayer()
+    private let iris = CALayer()
+    private let disk = CALayer()
+    private let bands = [CALayer(), CALayer(), CALayer(), CALayer()]
+    private var quarter: CGImage?
+    private var reach: CGFloat = 0
+    private var scale: CGFloat = 0
     private var center: CGPoint = .zero
     private var finish: Task<Void, Never>?
     private var display: CADisplayLink?
@@ -207,39 +213,70 @@ private final class ProbeIris: NSObject {
         snapshot.frame = window.bounds
         snapshot.isUserInteractionEnabled = false
         snapshot.accessibilityElementsHidden = true
+        let r = ceil(hypot(max(point.x, snapshot.bounds.width - point.x),
+                           max(point.y, snapshot.bounds.height - point.y))) + 1
+        let pixelScale = window.screen.scale
+        if reach != r || scale != pixelScale {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = pixelScale
+            let renderer = UIGraphicsImageRenderer(size: CGSize(width: r, height: r), format: format)
+            quarter = renderer.image { ctx in
+                ctx.cgContext.setFillColor(UIColor.black.cgColor)
+                ctx.cgContext.fill(CGRect(x: 0, y: 0, width: r, height: r))
+                ctx.cgContext.setBlendMode(.clear)
+                ctx.cgContext.fillEllipse(in: CGRect(x: -r, y: -r, width: 2 * r, height: 2 * r))
+            }.cgImage
+            reach = r
+            scale = pixelScale
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         iris.frame = snapshot.bounds
-        iris.fillRule = .evenOdd
-        iris.path = path(20)
+        iris.masksToBounds = true
+        disk.sublayers = nil
+        disk.bounds = CGRect(x: -r, y: -r, width: 2 * r, height: 2 * r)
+        disk.position = center
+        disk.setAffineTransform(CGAffineTransform(scaleX: 20 / r, y: 20 / r))
+        for x in [-1.0, 1.0] {
+            for y in [-1.0, 1.0] {
+                let corner = CALayer()
+                corner.contents = quarter
+                corner.bounds = CGRect(x: 0, y: 0, width: r, height: r)
+                corner.position = CGPoint(x: x * r / 2, y: y * r / 2)
+                corner.setAffineTransform(CGAffineTransform(scaleX: x, y: y))
+                disk.addSublayer(corner)
+            }
+        }
+        iris.addSublayer(disk)
+        for (i, band) in bands.enumerated() {
+            band.backgroundColor = UIColor.black.cgColor
+            band.bounds = CGRect(x: 0, y: 0, width: r * 2, height: r * 2)
+            band.position = bandPosition(i, radius: 20)
+            iris.addSublayer(band)
+        }
         snapshot.layer.mask = iris
         window.addSubview(snapshot)
+        CATransaction.commit()
     }
 
-    private func path(_ radius: CGFloat) -> CGPath {
-        let path = CGMutablePath()
-        path.addRect(snapshot.bounds)
-        path.addEllipse(in: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
-        return path
+    private func bandPosition(_ i: Int, radius: CGFloat) -> CGPoint {
+        let offset = reach + radius - 0.5 / scale
+        return CGPoint(x: center.x + [offset, -offset, 0, 0][i], y: center.y + [0, 0, offset, -offset][i])
     }
 
     func start(duration: TimeInterval, report: @escaping @MainActor (String) -> Void) {
         finish = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(32))
             guard !Task.isCancelled else { return }
-            let radius = hypot(max(center.x, snapshot.bounds.width - center.x),
-                               max(center.y, snapshot.bounds.height - center.y))
-            let animation = CABasicAnimation(keyPath: "path")
-            animation.fromValue = path(20)
-            animation.toValue = path(radius + 1)
-            animation.duration = duration
-            animation.timingFunction = CAMediaTimingFunction(controlPoints: 0.42, 0.04, 0.22, 1)
             let clock = CADisplayLink(target: self, selector: #selector(tick(_:)))
             display = clock
             times.removeAll(keepingCapacity: true)
             clock.add(to: .main, forMode: .common)
             CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            iris.path = path(radius + 1)
-            iris.add(animation, forKey: "reveal")
+            CATransaction.setAnimationDuration(duration)
+            CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(controlPoints: 0.42, 0.04, 0.22, 1))
+            for (i, band) in bands.enumerated() { band.position = bandPosition(i, radius: reach) }
+            disk.setAffineTransform(.identity)
             CATransaction.commit()
             try? await Task.sleep(for: .seconds(duration + 0.045))
             guard !Task.isCancelled else { return }
@@ -259,6 +296,8 @@ private final class ProbeIris: NSObject {
         display = nil
         snapshot.removeFromSuperview()
         snapshot.image = nil
+        disk.removeAllAnimations()
+        for band in bands { band.removeAllAnimations() }
         iris.removeAllAnimations()
     }
 }
