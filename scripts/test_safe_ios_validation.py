@@ -1325,6 +1325,29 @@ class AndroidDeviceSafetyTests(unittest.TestCase):
                     "com.google.firebase.components.InvalidRegistrarException: Could not instantiate X\n"):
             with self.assertRaises(RuntimeError): verify_release_components(log)
 
+    def test_release_split_reports_must_match_the_complete_selection(self):
+        from package_release_apk import read_instrumentation
+        selection = dict(android_scope="classes", android_classes=["a.One#first", "b.Two"], build_stamp="current")
+        def log(name, method):
+            return (f"INSTRUMENTATION_STATUS: class=com.jerreader.android.{name}\n"
+                    f"INSTRUMENTATION_STATUS: test={method}\nINSTRUMENTATION_STATUS_CODE: 0\n"
+                    "JERREADER_TEST_STAMP=current APP=current\nOK (1 test)\nINSTRUMENTATION_CODE: -1\n")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            first, second = root / "instrumentation-ui-1.txt", root / "instrumentation-ui-2.txt"
+            one, two = log("a.One", "first"), log("b.Two", "second")
+            first.write_text(one)
+            with self.assertRaises(ValueError): read_instrumentation(root, selection)
+            second.write_text(two)
+            self.assertEqual(read_instrumentation(root, selection), one + "\n" + two)
+            self.assertFalse((root / "instrumentation.txt").exists())
+            for invalid in (two, one.replace("first", "wrong"), one.replace("APP=current", "APP=old"),
+                            one.replace("CODE: 0", "CODE: -3"), one + "FAILURES!!!\n"):
+                first.write_text(invalid)
+                with self.assertRaises((RuntimeError, ValueError)): read_instrumentation(root, selection)
+            (root / "instrumentation.txt").write_text(one)
+            self.assertEqual(read_instrumentation(root, dict(android_scope="full")), one)
+
     def test_release_package_requires_the_strengthened_smoke(self):
         from package_release_apk import verify_release_smoke
         opened = ("opened epub in ReaderActivity and returned to the library\n"

@@ -117,6 +117,31 @@ def verify_release_pair(build, device, root):
         raise ValueError('The build, device and selected APKs must refer to the same candidate')
 
 
+def read_instrumentation(directory, summary):
+    """Continue-on-failure keeps one raw report per named UI task, in plan order."""
+    combined = directory / 'instrumentation.txt'
+    if combined.is_file() or summary.get('android_scope') != 'classes':
+        return combined.read_text()
+    from android_device_validation import verify_build_stamp, verify_report
+    names = summary['android_classes']
+    paths = [directory / f'instrumentation-ui-{i + 1}.txt' for i in range(len(names))]
+    if not paths or set(paths) != set(directory.glob('instrumentation-*.txt')):
+        raise ValueError('Missing or unexpected Android task reports')
+    reports = []
+    for path, name in zip(paths, names):
+        report = path.read_text()
+        verify_build_stamp(report, summary['build_stamp'])
+        verify_report(report, minimum_tests=1)
+        cls, _, method = name.partition('#')
+        classes = set(re.findall(r'^INSTRUMENTATION_STATUS: class=(\S+)', report, re.M))
+        methods = set(re.findall(r'^INSTRUMENTATION_STATUS: test=(\S+)', report, re.M))
+        if (classes != {'com.jerreader.android.' + cls} or not methods or
+                (method and methods != {method}) or re.search(r'^INSTRUMENTATION_STATUS_CODE: -', report, re.M)):
+            raise ValueError('Android task report does not match its selection: ' + name)
+        reports.append(report)
+    return '\n'.join(reports)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--build-log', type=Path, required=True)
@@ -151,7 +176,7 @@ def main():
             or source.parent != apk_root or validated.parent != apk_root):
         raise ValueError('Release split filenames differ from the verified artifact manifest')
     device = json.loads((args.device_log / 'android-device.json').read_text())
-    instrumentation = (args.device_log / 'instrumentation.txt').read_text()
+    instrumentation = read_instrumentation(args.device_log, reports[1])
     total = sum(map(int, re.findall(r'OK \((\d+) tests?\)', instrumentation)))
     minimum = 22 if device['scope'] == 'full' else 5
     if total < minimum or len(re.findall(r'^INSTRUMENTATION_STATUS_CODE: 0\s*$', instrumentation, re.MULTILINE)) != total or 'thousandLearningRecordsRemainSearchableAndScrollable' not in instrumentation:
