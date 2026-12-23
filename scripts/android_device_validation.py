@@ -493,6 +493,14 @@ def tab_center(hierarchy, label):
     if not found: raise RuntimeError("Release UI did not show " + label)
     return max(found, key=lambda item: item[1])
 
+def release_tab_center(hierarchy, label, expand):
+    """A collapsed dock only expands on first tap. Never treat a page title as the tab."""
+    if node_centers(hierarchy, "展开底栏"):
+        hierarchy = expand(*node_center(hierarchy, "展开底栏"))
+        if node_centers(hierarchy, "展开底栏"):
+            raise RuntimeError("Release dock did not expand")
+    return tab_center(hierarchy, label)[:2]
+
 def parse_start_report(text):
     """am start -W: TotalTime, WaitTime (ms) and LaunchState; refuses a start that was not ok."""
     if "Status: ok" not in text: raise RuntimeError("am start -W did not report Status: ok")
@@ -1101,7 +1109,11 @@ def main():
                 verify_release_components(release_log)
                 smoke.append("created every ML Kit component registrar")
                 for index, tab in enumerate(("学习", "设置", "书架"), 1):
-                    x, y = node_center(dump("before-" + tab), tab)
+                    def expand(x, y):
+                        command(["shell", "input", "tap", str(x), str(y)])
+                        time.sleep(0.4)
+                        return dump("expanded-" + tab)
+                    x, y = release_tab_center(dump("before-" + tab), tab, expand)
                     command(["shell", "input", "tap", str(x), str(y)])
                     time.sleep(3)
                     if tab not in dump("after-" + tab): raise RuntimeError("Release tab did not render: " + tab)

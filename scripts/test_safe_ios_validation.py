@@ -1256,6 +1256,23 @@ class AndroidDeviceSafetyTests(unittest.TestCase):
         self.assertEqual(guard.options(["android-test"], {
             "JERREADER_ALLOW_SIMULATOR": "1", "JERREADER_SIMULATOR_DESTINATION": "platform=Android,serial=emulator-5580,avd=QA"})["mode"], "android-test")
 
+    def test_release_tab_expands_an_idle_dock_and_ignores_a_matching_title(self):
+        from android_device_validation import release_tab_center
+        bead = '<hierarchy><node content-desc="展开底栏" bounds="[12,700][62,750]"/></hierarchy>'
+        title = '<node content-desc="书架" bounds="[0,10][80,60]"/>'
+        expanded = '<hierarchy>' + title + '<node text="书架" bounds="[50,660][150,740]"/></hierarchy>'
+        taps = []
+        def expand(x, y):
+            taps.append((x, y))
+            return expanded
+        self.assertEqual(release_tab_center(bead, "书架", expand), (100, 700))
+        self.assertEqual(release_tab_center(expanded, "书架", expand), (100, 700))
+        self.assertEqual(taps, [(37, 725)])
+        with self.assertRaises(RuntimeError):
+            release_tab_center(bead, "设置", lambda x, y: bead)
+        with self.assertRaises(RuntimeError):
+            release_tab_center(expanded, "设置", expand)
+
     def test_release_smoke_requires_visible_app_and_live_process(self):
         from android_device_validation import verify_release_launch
         hierarchy = '<hierarchy package="com.jerreader.android" text="书架 导入电子书" />'
