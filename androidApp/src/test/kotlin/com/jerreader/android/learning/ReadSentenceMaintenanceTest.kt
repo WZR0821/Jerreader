@@ -6,6 +6,7 @@ import com.jerreader.android.data.TranslationCacheDao
 import com.jerreader.android.data.TranslationCacheEntity
 import com.jerreader.android.data.WordEncounterEntity
 import com.jerreader.shared.learning.ReadSentenceRules
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -87,6 +88,21 @@ class ReadSentenceMaintenanceTest {
     private fun sentence(n: Int, book: String?, last: Long) = ReadSentenceEntity(
         "id$n", "key$n", book, null, "book", "card", "s$n", "t", "ja", "zh-Hans", "p", null, null, null, null, last, last, 1, false, null
     ).also { ai.sentences[it.id] = it }
+
+    @Test fun deskPicksTheLatestCompleteCardForThisBookAndBreaksTiesByKey() = runBlocking<Unit> {
+        sentence(1, "book", 1)
+        sentence(3, "book", 2)
+        val expected = sentence(2, "book", 2)
+        sentence(4, "other", 3)
+        ai.updateSentences(listOf(
+            sentence(5, "book", 4).copy(origin = "page"),
+            sentence(6, "book", 5).copy(providerIdentifier = "demo"),
+            sentence(7, "book", 6).copy(translatedText = ""),
+            sentence(8, "book", 7).copy(sourceText = "")
+        ))
+        assertEquals(expected, ai.deskLine("book").first())
+        assertNull(ai.deskLine("missing").first())
+    }
 
     @Test fun theCapRemovesTheOldestSentencesNothingRefersToPerBook() = runBlocking<Unit> {
         for (n in 1..6) sentence(n, "b1", last = n.toLong())

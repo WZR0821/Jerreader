@@ -229,6 +229,10 @@ internal class FakeLearningAIDao : LearningAIDao {
     override suspend fun dueDirectCount(now: Long) = 0
     override fun practiceCache() = flowOf(emptyList<com.jerreader.android.data.TranslationCacheEntity>())
     override fun recentTranslations() = flowOf(sentences.values.toList())
+    override fun deskLine(id: String) = flowOf(sentences.values.asSequence()
+        .filter { it.bookId == id && it.origin != "page" && it.providerIdentifier != "demo" &&
+            it.sourceText.isNotEmpty() && it.translatedText.isNotEmpty() }
+        .minWithOrNull(compareByDescending<ReadSentenceEntity> { it.lastReadAtEpochMillis }.thenBy { it.sentenceKey }))
     override fun directStates() = flowOf(fsrs.values.filter { it.itemKind == "direct" })
 
     override suspend fun isHomographByLookupKey(lookupKey: String) = items.values.firstOrNull { it.lookupKey == lookupKey }?.isHomograph
