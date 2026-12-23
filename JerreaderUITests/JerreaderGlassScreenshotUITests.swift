@@ -159,6 +159,7 @@ final class JerreaderGlassScreenshotUITests: XCTestCase {
     }
 
     private func learningAndSettings(prefix: String, dark: Bool) {
+        XCUIDevice.shared.appearance = dark ? .dark : .light
         // 学习 › 今天 on the learning fixture.
         app = XCUIApplication()
         app.launchArguments = [
@@ -189,6 +190,18 @@ final class JerreaderGlassScreenshotUITests: XCTestCase {
         attach("\(prefix)-settings-home")
         let link = cardElement("aiModelsSettingsLink")
         XCTAssertTrue(link.waitForExistence(timeout: 5))
+        // Keep the system-rendered launcher alongside BrandMark and check
+        // that the same settings screen survives a trip through SpringBoard.
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 8)
+            || app.state == .runningBackgroundSuspended)
+        let home = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        home.name = "\(prefix)-springboard"
+        home.lifetime = .keepAlways
+        add(home)
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 8))
+        XCTAssertTrue(link.waitForExistence(timeout: 5), "Settings was lost after resuming")
         link.tap()
         XCTAssertTrue(app.navigationBars["AI 大模型"].waitForExistence(timeout: 5))
         let line = cardElement("usageSummaryLine")
