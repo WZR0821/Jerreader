@@ -80,7 +80,12 @@ internal fun HomeShelf(
             val desk = @Composable { modifier: Modifier ->
                 HomeDeskView(book, info, remaining, loading, page, visible, pad,
                     transfer = transfer, open = { book?.let(enter) }, actions = book?.let { b -> actions(b) { enter(b) } }, add = { add(null) },
-                    restore = restore, swap = swap, location = { source = it }, column = column, crop = crop, modifier = modifier)
+                    restore = restore, swap = swap, location = { rect ->
+                        // PixelCopy also captures overlays. Only expand the portion
+                        // of the leaf above the floating dock and the system bar.
+                        val bottom = (h - if (pad) 25 else 62 + max(21, nav)) * density.density
+                        source = rect.copy(bottom = min(rect.bottom, bottom)).takeIf { it.height > 0 }
+                    }, column = column, crop = crop, modifier = modifier)
             }
             val row = @Composable { kind: LibraryShelfKind, y: Float ->
                 val fiction = kind == LibraryShelfKind.BOOKS

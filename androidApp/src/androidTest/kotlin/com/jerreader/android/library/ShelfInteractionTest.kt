@@ -36,7 +36,6 @@ class ShelfInteractionTest {
         fun scale(command: String) = android.os.ParcelFileDescriptor.AutoCloseInputStream(
             runner.uiAutomation.executeShellCommand("settings " + command)).bufferedReader().use { it.readText().trim() }
         val original = scale("get global animator_duration_scale")
-        val monitor = runner.addMonitor(com.jerreader.android.reader.ReaderActivity::class.java.name, null, false)
         try {
             // Device validation disables this in the disposable QA overlay.
             // Enable property animations only for this recording.
@@ -49,9 +48,14 @@ class ShelfInteractionTest {
                         val movie = com.jerreader.android.test.U0Movie("u3-" + phase, if (phase == "opening") 36 else 20)
                         try {
                             delay(1500)
-                            click("open the desk book") { it.says("接着读") || it.says("开始读") || it.says("打开") }
-                            val reader = runner.waitForMonitorWithTimeout(monitor, 12000)
-                                as? com.jerreader.android.reader.ReaderActivity ?: fail("ReaderActivity never opened")
+                            // waitForMonitorWithTimeout unregisters the monitor. Each
+                            // new Activity needs its own observer, including the reopen.
+                            val monitor = runner.addMonitor(com.jerreader.android.reader.ReaderActivity::class.java.name, null, false)
+                            val reader = try {
+                                click("open the desk book") { it.says("接着读") || it.says("开始读") || it.says("打开") }
+                                runner.waitForMonitorWithTimeout(monitor, 12000)
+                                    as? com.jerreader.android.reader.ReaderActivity ?: fail("ReaderActivity missing for $phase")
+                            } finally { runner.removeMonitor(monitor) }
                             try {
                                 runner.runOnMainSync {
                                     val decor = reader.window.decorView as android.view.ViewGroup
@@ -81,7 +85,6 @@ class ShelfInteractionTest {
             }
             check(PublicationIntegrity.isUnchanged(before))
         } finally {
-            runner.removeMonitor(monitor)
             if (original == "null") scale("delete global animator_duration_scale")
             else if (original.toFloatOrNull() != null) scale("put global animator_duration_scale " + original)
             graph.bookService.delete(volume.id)

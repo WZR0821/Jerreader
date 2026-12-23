@@ -70,6 +70,7 @@ internal class DeskTransition private constructor(
 
     private val brush = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
     private val frame = RectF()
+    private val full = RectF()
     private var fraction = 0f
     private var closing = false
     private var animator: ValueAnimator? = null
@@ -120,7 +121,7 @@ internal class DeskTransition private constructor(
             postOnAnimation(begin)
         }
         val p = fraction
-        val full = RectF(0f, 0f, width.toFloat(), height.toFloat())
+        full.set(0f, 0f, width.toFloat(), height.toFloat())
         val from = snapshot.page
         brush.alpha = 255
         canvas.drawBitmap(snapshot.image, null, full, brush)
@@ -163,12 +164,12 @@ internal class DeskTransition private constructor(
         }
     }
 
-    private fun complete() {
+    private fun complete(exitAnimation: Int = 0) {
         val done = completion ?: return
         completion = null
         done()
         @Suppress("DEPRECATION")
-        owner.overridePendingTransition(0, 0)
+        owner.overridePendingTransition(0, exitAnimation)
     }
 
     fun close(sameScreen: Boolean, done: () -> Unit) {
@@ -184,8 +185,9 @@ internal class DeskTransition private constructor(
             animator?.cancel()
             visibility = GONE
             saved.discard()
-            val content = owner.findViewById<View>(android.R.id.content)
-            content.animate().alpha(0f).scaleX(.94f).scaleY(.94f).setDuration(360).withEndAction { complete() }.start()
+            // Fade the whole window over the real library. Fading its
+            // content first exposes the bare window background on slow opens.
+            complete(com.jerreader.android.R.anim.reader_return)
             return
         }
         val partial = fraction < 1f

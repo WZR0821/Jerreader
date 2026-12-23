@@ -741,6 +741,20 @@ class ReaderActivity : AppCompatActivity() {
     private var deskEntry: com.jerreader.android.ui.DeskTransition? = null
     private var firstScreen: String? = null
 
+    // Readium enriches the initial locator with title, text and positions
+    // during layout. Those are not turns. Compare page coordinates only.
+    private fun deskPosition(locator: Locator): String = if (pdfPublicationOpen)
+        "pdf:" + (locator.locations.position?.toString() ?: bookmarkKey(locator))
+    else bookmarkKey(locator)
+
+    private fun trackDeskPosition(locator: Locator) {
+        if (deskEntry == null) return
+        val key = deskPosition(locator)
+        if (firstScreen == null) {
+            if (findViewById<View>(R.id.reader_loading)?.visibility == View.GONE) firstScreen = key
+        } else if (firstScreen != key) deskEntry?.discardReturnImage()
+    }
+
     override fun finish() {
         val entry = deskEntry
         if (entry == null) {
@@ -749,7 +763,7 @@ class ReaderActivity : AppCompatActivity() {
                 @Suppress("DEPRECATION")
                 overridePendingTransition(0, com.jerreader.android.R.anim.reader_return)
             }
-        } else entry.close(firstScreen == null || firstScreen == latestLocatorJson) { super.finish() }
+        } else entry.close(firstScreen == null || firstScreen == latestLocator?.let(::deskPosition)) { super.finish() }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -1862,6 +1876,7 @@ class ReaderActivity : AppCompatActivity() {
             viewTreeObserver.takeIf { it.isAlive }?.removeOnPreDrawListener(listener)
         }
         findViewById<View>(R.id.reader_loading)?.visibility = View.GONE
+        latestLocator?.let(::trackDeskPosition)
         chapterPaper.visibility = View.GONE
         val completion = chapterFrame
         chapterFrame = null
@@ -2180,7 +2195,7 @@ class ReaderActivity : AppCompatActivity() {
         val json = aligned.toJSON().toString()
         latestLocator = aligned
         latestLocatorJson = json
-        if (firstScreen != null && firstScreen != json) deskEntry?.discardReturnImage()
+        trackDeskPosition(aligned)
         currentProgress = total ?: currentProgress
         session.recorder.recordPosition(json, currentProgress)
     }
@@ -2206,8 +2221,7 @@ class ReaderActivity : AppCompatActivity() {
                 val locatorJson = locator.toJSON().toString()
                 latestLocator = locator
                 latestLocatorJson = locatorJson
-                if (firstScreen == null) firstScreen = locatorJson
-                else if (firstScreen != locatorJson) deskEntry?.discardReturnImage()
+                trackDeskPosition(locator)
                 currentProgress = PdfLocatorFormat.readingProgress(
                     reported = locator.locations.totalProgression ?: currentProgress,
                     position = locator.locations.position,

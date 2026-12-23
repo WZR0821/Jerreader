@@ -29,7 +29,6 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
-import androidx.compose.ui.window.Popup
 import com.jerreader.shared.library.LibraryBook
 import com.jerreader.shared.library.LibraryShelfKind
 import kotlinx.coroutines.delay
@@ -173,11 +172,16 @@ fun <T> HomeNavigation(tabs: List<T>, selected: T, onSelect: (T) -> Unit, title:
             }
         }
         }
-        }
-        hint?.let {
-            Popup(alignment = Alignment.TopCenter, offset = IntOffset(0, with(density) { (-84).dp.roundToPx() })) {
-                Text(it, Modifier.storePanel().padding(16.dp), color = p.text, fontSize = 20.sp)
+        // Keep the live text in this window's accessibility tree. The
+        // non-focusable popup was painted but invisible to some services.
+        // A match-parent overlay adds no height to Scaffold's bottom bar.
+        hint?.let { label ->
+            Box(Modifier.matchParentSize(), contentAlignment = Alignment.TopCenter) {
+                Text(label, Modifier.offset(y = (-84).dp).wrapContentHeight(unbounded = true)
+                    .storePanel().padding(16.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                    color = p.text, fontSize = 20.sp)
             }
+        }
         }
     }
 }
