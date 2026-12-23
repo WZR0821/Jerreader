@@ -51,7 +51,11 @@ fun <T> HomeNavigation(tabs: List<T>, selected: T, onSelect: (T) -> Unit, title:
                         val active = tab == selected
                         val text = title(tab)
                         val ink = if (active) p.accent else p.text
-                        Column(Modifier.weight(1f).fillMaxHeight().then(if (active) Modifier.storeLens() else Modifier)
+                        Column(Modifier.weight(1f).fillMaxHeight().then(if (active) Modifier.storeLens().then(
+                            if (p.sign == StoreSign.STAND && !jerreaderPalette.isDark)
+                                Modifier.background(p.text.copy(alpha = .065f), RoundedCornerShape(p.radii.segmentLens.dp))
+                            else Modifier
+                        ) else Modifier)
                             .semantics {
                                 this.selected = active
                                 stateDescription = "第 " + (i + 1) + " 个，共 " + tabs.size + " 个"

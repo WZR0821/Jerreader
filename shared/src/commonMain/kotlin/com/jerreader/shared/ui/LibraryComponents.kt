@@ -1376,11 +1376,7 @@ fun LibraryToolbarButton(
     ) {
         JerreaderGlyph(
             icon = icon,
-            tint = if (enabled) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            },
+            tint = if (enabled) jerreaderPalette.store.text else MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(22.dp)
         )
     }

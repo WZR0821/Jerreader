@@ -24,7 +24,7 @@ fun JerreaderBookPlaceholder(book: LibraryBook, modifier: Modifier = Modifier) {
         // iOS imports a book without an author as 未知作者, so its cover shows that.
         val author = book.author?.trim()?.takeIf(String::isNotEmpty) ?: "未知作者"
         CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 1f)) {
-            JerreaderGeneratedCover(title = book.title, author = author, compact = compact)
+            JerreaderGeneratedCover(title = book.title, author = author, compact = compact, showsText = maxWidth >= 48.dp)
         }
     }
 }

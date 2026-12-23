@@ -278,7 +278,19 @@ class LearningUiParityTest {
     }
     private fun capture(name: String) {
         val transientHint = name == "u2-large-hint"
-        if (transientHint) SystemClock.sleep(260) else settleScreen()
+        if (transientHint) {
+            // The popup lives in a separate window. Wait for its text before
+            // requesting the screenshot, not just before saving the AX tree.
+            val automation = instrumentation.uiAutomation
+            val deadline = SystemClock.uptimeMillis() + 1200
+            fun hintVisible() = automation.windows.any { window ->
+                val root = window.root ?: return@any false
+                root.packageName == instrumentation.targetContext.packageName &&
+                    root.findAccessibilityNodeInfosByText("搜索书籍").any { it.text?.toString() == "搜索书籍" && it.isVisibleToUser }
+            }
+            while (!hintVisible() && SystemClock.uptimeMillis() < deadline) SystemClock.sleep(30)
+            SystemClock.sleep(130)
+        } else settleScreen()
         val bitmap = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
         val directory = File(instrumentation.targetContext.getExternalFilesDir(null), "learning-ui").apply { mkdirs() }
         File(directory, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
@@ -483,6 +495,11 @@ class LearningUiParityTest {
             }
         } finally {
             history.update { original }
+            // The next instrumentation process may start before apply() writes
+            // the restored setting. Wait for this preference file only.
+            val prefs = application.getSharedPreferences(LearningAISettingsStore.PREFERENCES_NAME, 0)
+            check(prefs.edit().commit())
+            check(prefs.getBoolean("learning.savesHistory", true) == original.savesHistory)
         }
     }
 
@@ -543,6 +560,8 @@ class LearningUiParityTest {
     }
 
     @Test fun homeRotationRetainsTheDesk() {
+        val app = instrumentation.targetContext.applicationContext as com.jerreader.android.JerreaderApplication
+        check(app.graph.learningAISettings.current().savesHistory) { "Previous case left sentence history disabled" }
         ActivityScenario.launch<LearningUiFixtureActivity>(homeIntent()).use { scenario ->
             waitFor("接着读")
             val start = waitFor("雨停了。").text.toString()
@@ -566,6 +585,32 @@ class LearningUiParityTest {
                 waitFor("中日阅读练习")
                 capture("u2-" + key)
             }
+        }
+    }
+
+    @Test fun homeDarkSystemButtonsInMainActivity() {
+        val context = instrumentation.targetContext
+        val settings = (context.applicationContext as com.jerreader.android.JerreaderApplication).graph.appSettings
+        val initial = settings.preferences.value
+        try {
+            settings.updateAppearanceMode(JerreaderAppearanceMode.DARK)
+            settings.updateTheme(JerreaderAccent.OCEAN)
+            ActivityScenario.launch<com.jerreader.android.MainActivity>(
+                Intent(context, com.jerreader.android.MainActivity::class.java)
+            ).use { screen ->
+                waitFor("全部小说")
+                capture("u2-main-dark")
+                screen.onActivity { activity ->
+                    val window = activity.window
+                    val bars = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+                    check(!bars.isAppearanceLightNavigationBars && !bars.isAppearanceLightStatusBars) {
+                        "MainActivity in dark mode must request light icons on both system bars"
+                    }
+                }
+            }
+        } finally {
+            settings.updateTheme(initial.theme)
+            settings.updateAppearanceMode(initial.appearanceMode)
         }
     }
 

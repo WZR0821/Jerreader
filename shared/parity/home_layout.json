@@ -286,6 +286,21 @@
     "scrolls": true,
     "compact": true
    }
+  },
+  {
+   "name": "安卓 1080×2340，状态栏 66 像素，三键导航 132 像素",
+   "height": 932,
+   "safeTop": 26,
+   "bottom": 115,
+   "pageWidth": 195,
+   "isPad": false,
+   "expect": {
+    "R": 550,
+    "shelf": 176,
+    "desk": 198,
+    "scrolls": false,
+    "compact": false
+   }
   }
  ]
 }

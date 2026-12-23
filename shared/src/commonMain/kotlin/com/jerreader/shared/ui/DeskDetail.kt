@@ -37,7 +37,11 @@ internal fun DeskDetail(book: LibraryBook?, info: DeskContent, remaining: String
         } else {
             if (info.translation != null) {
                 Text(info.translation, Modifier.fillMaxWidth()
-                    .background(p.highlight, RoundedCornerShape(p.radii.homeTranslation.dp)).padding(6.dp),
+                    // SwiftUI adds line spacing only between lines. Compose
+                    // already includes it in the first and last line boxes.
+                    .background(p.highlight, RoundedCornerShape(p.radii.homeTranslation.dp))
+                    .padding(horizontal = 6.dp, vertical = if (pad) 3.5.dp else 4.dp),
+                    style = TextStyle(lineHeightStyle = ExactSystemLineHeight),
                     color = p.paperText, fontSize = if (pad) 16.sp else 13.sp, lineHeight = if (pad) 24.sp else 19.5.sp,
                     overflow = TextOverflow.Ellipsis,
                     maxLines = if (compact) 2 else max(2, ((visible - 110) / (if (pad) 24f else 19.5f)).toInt()))
@@ -46,7 +50,8 @@ internal fun DeskDetail(book: LibraryBook?, info: DeskContent, remaining: String
                     lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             Text(book.title, Modifier.fillMaxWidth().testTag("home-title"), color = p.paperText, maxLines = 2,
-                overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, lineHeight = 18.sp)
+                style = TextStyle(lineHeightStyle = ExactSystemLineHeight), overflow = TextOverflow.Ellipsis,
+                fontWeight = FontWeight.SemiBold, fontSize = 13.sp, lineHeight = 16.sp)
             if (book.lastOpenedAtEpochMillis == null || book.homeVolume.finished) {
                 Text(if (book.lastOpenedAtEpochMillis == null) "还没开始" else "已读完",
                     color = p.paperText, fontSize = 12.sp, lineHeight = 16.sp)

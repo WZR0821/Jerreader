@@ -133,7 +133,7 @@ enum StorefrontChecks {
         precondition(StoreTitlePaths.parse("M 10 20 Q 1 Z") == nil)
         let file = URL(fileURLWithPath: "shared/parity/home_layout.json")
         let fixture = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: file))
-        precondition(fixture.cases.count == 19)
+        precondition(fixture.cases.count == 20)
         for c in fixture.cases {
             let layout = StoreLayout(height: c.height, safeTop: c.safeTop, bottom: c.bottom,
                                      pageWidth: c.pageWidth, isPad: c.isPad)
@@ -170,6 +170,6 @@ enum StorefrontChecks {
                 p.button.forEach { check(p.buttonText, $0) }
             }
         }
-        print("19 home layouts, 8 stored names, 8 palettes. Minimum label contrast \(minimum)")
+        print("20 home layouts, 8 stored names, 8 palettes. Minimum label contrast \(minimum)")
     }
 }

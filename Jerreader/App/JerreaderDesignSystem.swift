@@ -604,6 +604,7 @@ struct JerreaderGeneratedCover: View {
     var author: String?
     /// Smaller type for grid-sized covers.
     var compact = false
+    var showsText = true
 
     var body: some View {
         let pair = Self.palettes[Self.paletteIndex(for: title)]
@@ -613,28 +614,32 @@ struct JerreaderGeneratedCover: View {
                 startPoint: .top,
                 endPoint: .bottom
             )
-            VStack(spacing: compact ? 6 : 10) {
-                Spacer(minLength: 0)
-                Text(title)
-                    .font(.system(size: compact ? 14 : 19, weight: .bold))
-                    .foregroundStyle(Color.white)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(4)
-                    .minimumScaleFactor(0.7)
-                Rectangle()
-                    .fill(Color.white.opacity(0.5))
-                    .frame(width: compact ? 22 : 30, height: 1)
-                if let author, !author.isEmpty {
-                    Text(author)
-                        .font(.system(size: compact ? 10 : 12, weight: .medium))
-                        .foregroundStyle(Color.white.opacity(0.75))
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(compact ? 10 : 16)
+            if showsText { lettering }
         }
         .accessibilityHidden(true)
+    }
+
+    private var lettering: some View {
+        VStack(spacing: compact ? 6 : 10) {
+            Spacer(minLength: 0)
+            Text(title)
+                .font(.system(size: compact ? 14 : 19, weight: .bold))
+                .foregroundStyle(Color.white)
+                .multilineTextAlignment(.center)
+                .lineLimit(4)
+                .minimumScaleFactor(0.7)
+            Rectangle()
+                .fill(Color.white.opacity(0.5))
+                .frame(width: compact ? 22 : 30, height: 1)
+            if let author, !author.isEmpty {
+                Text(author)
+                    .font(.system(size: compact ? 10 : 12, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.75))
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(compact ? 10 : 16)
     }
 }
 

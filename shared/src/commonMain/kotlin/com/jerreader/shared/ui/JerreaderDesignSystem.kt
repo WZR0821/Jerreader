@@ -781,7 +781,8 @@ fun JerreaderGeneratedCover(
     title: String,
     modifier: Modifier = Modifier,
     author: String? = null,
-    compact: Boolean = false
+    compact: Boolean = false,
+    showsText: Boolean = true
 ) {
     val (top, bottom) = JerreaderGeneratedCoverPalette.palettes[JerreaderGeneratedCoverPalette.paletteIndex(title)]
     Box(
@@ -790,7 +791,7 @@ fun JerreaderGeneratedCover(
             .background(Brush.verticalGradient(listOf(jerreaderHex(top), jerreaderHex(bottom)))),
         contentAlignment = Alignment.Center
     ) {
-        Column(
+        if (showsText) Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp),
             modifier = Modifier.padding(if (compact) 10.dp else 16.dp)

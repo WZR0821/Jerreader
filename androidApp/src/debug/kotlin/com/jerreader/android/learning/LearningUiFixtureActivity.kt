@@ -3,6 +3,7 @@ package com.jerreader.android.learning
 import android.os.Bundle
 import androidx.compose.ui.unit.dp
 import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -41,6 +42,9 @@ class LearningUiFixtureActivity : ComponentActivity() {
         if (uri != null) selected?.invoke(uri.toString())
     }
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Match the production activity, including the system bar appearance
+        // inherited from the platform when this window attaches.
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         // The application's background warmup also installs a process-wide usage sink.
         // Finish that one first, so the fixture retains the in-memory sink it installs.

@@ -122,7 +122,7 @@ class DesignTokensTest {
     @Test
     fun homeLayoutMatchesAllWindowsAndBoundaries() {
         val cases = fixture("home_layout").getJSONArray("cases")
-        assertEquals(19, cases.length())
+        assertEquals(20, cases.length())
         for (i in 0 until cases.length()) {
             val c = cases.getJSONObject(i)
             val name = c.getString("name")

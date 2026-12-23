@@ -162,6 +162,16 @@ final class JerreaderParityShotsUITests: XCTestCase {
         attach("u2-search-groups")
         app.buttons["取消"].tap()
         XCTAssertTrue(element("home-title").waitForExistence(timeout: 6))
+        if app.frame.width >= 600 {
+            // Grid management has its own phone coverage. Check the status bar
+            // above the light walnut lintel on the full-size tablet instead.
+            shelfLaunch("amber")
+            XCTAssertTrue(element("home-primary").waitForExistence(timeout: 6))
+            XCTAssertEqual(element("home-quote").label, "雨がやんだ。")
+            attach("u2-library-home", wholeScreen: true)
+            app.terminate()
+            return
+        }
         XCTAssertTrue(tapIfThere(app.buttons["全部小说"].firstMatch, "全部小说"))
         do {
             attach("u2-novels")

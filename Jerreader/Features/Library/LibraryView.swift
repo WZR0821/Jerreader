@@ -342,9 +342,14 @@ struct LibraryView: View {
             .toolbar(.visible, for: .navigationBar)
             .searchable(text: $searchText, prompt: "搜索书名、作者、系列、文件夹或标签")
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button { addToShelf(shelfKind) } label: { JerreaderSymbol(name: "plus", size: 21) }
+                        .accessibilityLabel(shelfKind == .books ? "导入电子书" : "导入漫画文件")
+                        .disabled(isImporting)
+                        .tint(JerreaderTheme.text)
                     Menu { shelfMenuItems } label: { JerreaderSymbol(name: "ellipsis.circle", size: 22) }
                         .accessibilityLabel("书架更多操作")
+                        .tint(JerreaderTheme.text)
                 }
             }
             .onDisappear { if !allVisible { searchText = "" } }
@@ -2217,7 +2222,8 @@ struct LibraryBookCoverView: View {
                     JerreaderGeneratedCover(
                         title: book.title,
                         author: book.author.nilIfEmpty,
-                        compact: geometry.size.width < 150
+                        compact: geometry.size.width < 150,
+                        showsText: geometry.size.width >= 48
                     )
                     .frame(width: geometry.size.width, height: geometry.size.height)
                 }
