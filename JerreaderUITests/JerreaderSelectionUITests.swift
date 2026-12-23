@@ -3378,6 +3378,15 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
 
     func testIPadRevisionInLandscapeWithLargeText() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+        exerciseLandscapeRevision()
+    }
+
+    func testIPhoneRevisionInLandscapeWithLargeText() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
+        exerciseLandscapeRevision()
+    }
+
+    private func exerciseLandscapeRevision() {
         XCUIDevice.shared.orientation = .landscapeLeft
         defer { XCUIDevice.shared.orientation = .portrait }
         checkBookRevision(largeLandscape: true)
@@ -3428,7 +3437,7 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
             XCTAssertGreaterThan(bounds.width, bounds.height)
             let cancel = alert.buttons["取消"]
             let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-            shot.name = "ipad-revision-actions"
+            shot.name = UIDevice.current.userInterfaceIdiom == .pad ? "ipad-revision-actions" : "iphone-revision-actions"
             shot.lifetime = .keepAlways
             add(shot)
             XCTAssertTrue(commit.isHittable)
