@@ -34,7 +34,7 @@ internal fun HomeShelfRow(
     kind: LibraryShelfKind, books: List<LibraryBook>, height: Float, enlarged: Boolean, top: Float,
     desk: String?, reveal: String?, scroll: MutableFloatState,
     choose: (LibraryBook, ShelfOrigin) -> Unit, open: (LibraryBook) -> Unit,
-    menu: (LibraryBook) -> Unit, showAll: () -> Unit, add: () -> Unit,
+    actions: (LibraryBook, () -> Unit) -> LibraryBookActions, showAll: () -> Unit, add: () -> Unit,
     load: suspend (LibraryBook) -> SpineArt, column: HomeColumnContent, cover: @Composable (LibraryBook) -> Unit
 ) {
     val p = jerreaderPalette.store
@@ -65,7 +65,7 @@ internal fun HomeShelfRow(
     val active = slots.indexOfFirst { it.book.id == desk }.takeIf { it >= 0 } ?: -2
     val selected by rememberUpdatedState(active)
     val onPick by rememberUpdatedState(choose)
-    val onMenu by rememberUpdatedState(menu)
+    var menuId by remember(kind, books) { mutableStateOf<String?>(null) }
     val onOpen by rememberUpdatedState(open)
     BoxWithConstraints(Modifier.fillMaxWidth().height((height + 64 + caption).dp).clipToBounds()) {
         val width = maxWidth.value
@@ -129,7 +129,7 @@ internal fun HomeShelfRow(
                                     val action = contact.end(inside, selected)
                                     when (action.substringBefore(':')) {
                                         "draw", "open" -> pick(contact.slot)
-                                        "menu" -> onMenu(slots[contact.slot].book)
+                                        "menu" -> menuId = slots[contact.slot].book.id
                                     }
                                     break
                                 }
@@ -160,18 +160,23 @@ internal fun HomeShelfRow(
                             slots.lastIndex -> 5f
                             else -> 0f
                         }
+                        val operations = actions(s.book) { onOpen(s.book) }
                         Box(Modifier.offset((x + s.x).dp, (floor - s.height - lift).dp)
                             .size(s.width.dp, s.height.dp)
                             .testTag("home-book-" + s.book.id)
                             .clearAndSetSemantics {
                                 role = Role.Button
-                                contentDescription = s.book.title + if (active == i) "，在桌上" else ""
-                                onClick { pick(i); true }
-                                onLongClick("管理书籍") { onMenu(s.book); true }
+                                val percent = (s.book.lastReadProgress.coerceIn(0.0, 1.0) * 100).roundToInt()
+                                contentDescription = s.book.title + "，读到 " + percent + "%"
+                                if (active == i) stateDescription = "已放到桌上"
+                                onClick(if (active == i) "打开" else "放到桌上") { pick(i); true }
+                                onLongClick("管理书籍") { menuId = s.book.id; true }
+                                customActions = operations.spoken()
                             }.graphicsLayer {
                                 rotationZ = angle
                                 transformOrigin = TransformOrigin(.5f, 1f)
                             }) {
+                            if (menuId == s.book.id) LibraryBookMenu(true, { menuId = null }, operations)
                             if (i != active) {
                                 BookBinding(s, if (s.face) 1f else 0f, s.width / 2, 0f, column, cover)
                                 val progress = s.book.lastReadProgress
@@ -189,7 +194,11 @@ internal fun HomeShelfRow(
             }
         }
         Box(Modifier.offset(22.dp, (floor + caption - 5).dp).height(44.dp)
-            .semantics { contentDescription = kind.allItemsTitle }
+            .clearAndSetSemantics {
+                role = Role.Button
+                contentDescription = kind.title + "，" + books.size + " 本"
+                onClick(kind.allItemsTitle) { showAll(); true }
+            }
             .clickable(onClick = showAll), contentAlignment = Alignment.Center) {
             StoreGroupLabel(kind.title + "  " + books.size + "  ›")
         }

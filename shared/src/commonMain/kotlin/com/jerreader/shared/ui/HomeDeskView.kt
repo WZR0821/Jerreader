@@ -15,6 +15,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.layout.boundsInWindow
@@ -41,7 +44,7 @@ internal val LibraryBook.homeVolume get() = HomeDesk.Volume(id, lastOpenedAtEpoc
 @Composable
 internal fun HomeDeskView(
     book: LibraryBook?, info: DeskContent, remaining: String?, loading: Boolean, page: Float, visible: Float,
-    pad: Boolean, open: () -> Unit, menu: () -> Unit, add: () -> Unit, restore: () -> Unit, swap: (Int) -> Unit,
+    pad: Boolean, open: () -> Unit, actions: LibraryBookActions?, add: () -> Unit, restore: () -> Unit, swap: (Int) -> Unit,
     location: (Rect) -> Unit, column: HomeColumnContent, crop: @Composable (String, Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -76,10 +79,18 @@ internal fun HomeDeskView(
                 val share = if (original) progress else 1 - progress
                 val layers = 2 + (5 * share).roundToInt()
                 val sign = if (left) -1 else 1
+                var menuVisible by remember(book?.id, left) { mutableStateOf(false) }
                 Box(Modifier.size(page.dp, h.dp)
                     .then(if (original) Modifier.onGloballyPositioned { location(it.boundsInWindow()) } else Modifier)
                     .combinedClickable(enabled = !loading, onClick = if (book != null) open else add,
-                        onLongClick = if (book != null) menu else null), contentAlignment = Alignment.TopCenter) {
+                        onLongClick = if (book != null) ({ menuVisible = true }) else null)
+                    .semantics {
+                        if (actions != null) customActions = listOf(
+                            CustomAccessibilityAction("上一本") { swap(-1); true },
+                            CustomAccessibilityAction("下一本") { swap(1); true }
+                        ) + actions.spoken()
+                    }, contentAlignment = Alignment.TopCenter) {
+                    if (actions != null && menuVisible) LibraryBookMenu(true, { menuVisible = false }, actions)
                     for (i in layers downTo 1) {
                         Spacer(Modifier.offset((sign * 1.15f * i).dp, (i * 1.15f).dp).matchParentSize()
                             .background(p.pageEdges[(i - 1) % p.pageEdges.size], RoundedCornerShape(JerreaderRadius.leaf)))

@@ -43,7 +43,9 @@ struct HomeDeskView: View {
     let pad: Bool
     let namespace: Namespace.ID
     let open: () -> Void
-    let menu: () -> Void
+    let menu: HomeBookActions
+    let revision: UInt64
+    @State private var menuPage: Bool?
     let add: () -> Void
     let restore: () -> Void
     let swap: (Int) -> Void
@@ -99,7 +101,7 @@ struct HomeDeskView: View {
         .onChange(of: progress, initial: true) { _, updated in
             withAnimation(reduced ? nil : .easeOut(duration: 0.42)) { filled = updated }
         }
-        .task(id: "\(book?.id.uuidString ?? "")-\(book?.lastOpenedAt?.timeIntervalSince1970 ?? 0)-\(hidden)") {
+        .task(id: "\(book?.id.uuidString ?? "")-\(book?.lastOpenedAt?.timeIntervalSince1970 ?? 0)-\(hidden)-\(revision)") {
             await fetchLine()
         }
     }
@@ -132,7 +134,10 @@ struct HomeDeskView: View {
         .frame(width: page, height: h)
         .contentShape(Rectangle())
         .onTapGesture { if book != nil { open() } else if original && !loading { add() } }
-        .onLongPressGesture { if book != nil { menu() } }
+        .onLongPressGesture { if book != nil { menuPage = left } }
+        .confirmationDialog(book?.title ?? "", isPresented: Binding(
+            get: { menuPage == left }, set: { if !$0 && menuPage == left { menuPage = nil } }),
+            titleVisibility: .visible, presenting: book) { item in menu.commands(item) }
         .overlay(alignment: .bottom) {
             if let number = entry?.pageIndex {
                 Text(String(number + (original ? 1 : 2))).font(.caption2).padding(12)
@@ -220,6 +225,13 @@ struct HomeDeskView: View {
             Text(text).font(.system(size: 13, weight: .semibold)).foregroundStyle(p.buttonText.storeColor)
                 .padding(.horizontal, 14).frame(height: 32).background(StoreButtonFill())
         }.buttonStyle(.plain).accessibilityIdentifier("home-primary")
+        .accessibilityActions {
+            if let book {
+                Button("上一本") { swap(-1) }
+                Button("下一本") { swap(1) }
+                menu.commands(book, spoken: true)
+            }
+        }
     }
 
     private func fetchLine() async {

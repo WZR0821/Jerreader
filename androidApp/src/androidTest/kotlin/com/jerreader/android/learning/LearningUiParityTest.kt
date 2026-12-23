@@ -27,7 +27,11 @@ class LearningUiParityTest {
         val matches = mutableListOf<AccessibilityNodeInfo>()
         fun search(node: AccessibilityNodeInfo?) {
             if (node == null) return
-            if (node.text?.toString()?.lineSequence()?.any { it == text } == true || node.contentDescription?.toString() == text) matches += node
+            val label = node.contentDescription?.toString()
+            val sectionLink = text in listOf("全部小说", "全部漫画") &&
+                label?.matches(Regex(text.removePrefix("全部") + "，[0-9]+ 本")) == true &&
+                node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK && it.label?.toString() == text }
+            if (node.text?.toString()?.lineSequence()?.any { it == text } == true || label == text || sectionLink) matches += node
             for (i in 0 until node.childCount) search(node.getChild(i))
         }
         search(instrumentation.uiAutomation.rootInActiveWindow)
@@ -361,6 +365,45 @@ class LearningUiParityTest {
             .putExtra("storeChoice", theme.name).putExtra("storeTexture", true)
             .putExtra("storeMany", !empty).putExtra("storeShelf", true)
             .putExtra("locations", !empty).putExtra("empty", empty)
+
+    @Test fun homeBookMenusAndAccessibility() {
+        ActivityScenario.launch<LearningUiFixtureActivity>(homeIntent()).use {
+            waitFor("雨停了。")
+            assertEquals("小说，16 本", waitFor("全部小说").contentDescription.toString())
+            assertEquals("漫画，1 本", waitFor("全部漫画").contentDescription.toString())
+            val spine = "银河铁道之夜，读到 0%"
+            val actions = waitFor(spine).actionList.mapNotNull { it.label?.toString() }
+            for (label in listOf("打开", "编辑书籍信息", "更换封面", "删除")) assertTrue("$actions", label in actions)
+            fun menu(name: String) {
+                for (item in listOf("开始阅读", "编辑书籍信息", "更换封面", "删除")) waitFor(item)
+                capture("u2-menu-$name")
+                back()
+                waitGone("更换封面")
+            }
+            longPress(spine)
+            menu("spine")
+            val source = "雨がやんだ。"
+            fun leaf(): AccessibilityNodeInfo {
+                var current: AccessibilityNodeInfo? = waitForContaining(source)
+                while (current != null && current.actionList.none { it.label?.toString() == "下一本" }) current = current.parent
+                return checkNotNull(current) { "The desk must let TalkBack change books" }
+            }
+            val page = leaf()
+            assertTrue(page.actionList.any { it.label?.toString() == "上一本" })
+            check(page.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK))
+            settleScreen()
+            menu("desk")
+            val next = leaf()
+            check(next.performAction(next.actionList.first { it.label?.toString() == "下一本" }.id))
+            waitFor("漫画练习")
+            val previous = leaf()
+            check(previous.performAction(previous.actionList.first { it.label?.toString() == "上一本" }.id))
+            waitFor("中日阅读练习")
+            tap(spine)
+            settleScreen()
+            assertEquals("已放到桌上", waitFor(spine).stateDescription.toString())
+        }
+    }
 
     @Test fun homeThemeGeometryAndSearch() {
         for (theme in JerreaderAccent.visible) {

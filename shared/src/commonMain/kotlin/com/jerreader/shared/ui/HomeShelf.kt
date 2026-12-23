@@ -31,7 +31,7 @@ internal fun homeDensity(): Density {
 internal fun HomeShelf(
     novels: List<LibraryBook>, comics: List<LibraryBook>, book: LibraryBook?, loading: Boolean, reveal: String?,
     info: DeskContent, remaining: String?, choose: (LibraryBook, ShelfOrigin) -> Unit, swap: (Int) -> Unit,
-    open: (LibraryBook, Rect?) -> Unit, menu: (LibraryBook) -> Unit, showAll: (LibraryShelfKind) -> Unit,
+    open: (LibraryBook, Rect?) -> Unit, actions: (LibraryBook, () -> Unit) -> LibraryBookActions, showAll: (LibraryShelfKind) -> Unit,
     add: (LibraryShelfKind?) -> Unit, restore: () -> Unit, load: suspend (LibraryBook) -> SpineArt,
     column: HomeColumnContent, crop: @Composable (String, Float) -> Unit, cover: @Composable (LibraryBook) -> Unit,
     toolbar: @Composable RowScope.() -> Unit
@@ -66,13 +66,13 @@ internal fun HomeShelf(
             }
             val desk = @Composable { modifier: Modifier ->
                 HomeDeskView(book, info, remaining, loading, page, visible, pad,
-                    open = { book?.let(enter) }, menu = { book?.let(menu) }, add = { add(null) },
+                    open = { book?.let(enter) }, actions = book?.let { b -> actions(b) { enter(b) } }, add = { add(null) },
                     restore = restore, swap = swap, location = { source = it }, column = column, crop = crop, modifier = modifier)
             }
             val row = @Composable { kind: LibraryShelfKind, y: Float ->
                 val fiction = kind == LibraryShelfKind.BOOKS
                 HomeShelfRow(kind, if (fiction) novels else comics, shelf, enlarged, y, book?.id, reveal,
-                    if (fiction) bookScroll else comicScroll, choose, enter, menu, { showAll(kind) }, { add(kind) },
+                    if (fiction) bookScroll else comicScroll, choose, enter, actions, { showAll(kind) }, { add(kind) },
                     load, column, cover)
             }
             Column(Modifier.fillMaxSize()) {

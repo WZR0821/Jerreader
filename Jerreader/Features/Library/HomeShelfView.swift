@@ -9,7 +9,8 @@ struct HomeShelfView<Actions: View>: View {
     let namespace: Namespace.ID
     let choose: (BookRecord, ShelfOrigin) -> Void
     let open: (BookRecord) -> Void
-    let menu: (BookRecord) -> Void
+    let menu: HomeBookActions
+    let revision: UInt64
     let showAll: (LibraryShelfKind) -> Void
     let add: (LibraryShelfKind?) -> Void
     let restore: () -> Void
@@ -119,7 +120,7 @@ struct HomeShelfView<Actions: View>: View {
 
     private func desk(page: CGFloat, visible: CGFloat, pad: Bool) -> some View {
         HomeDeskView(book: book, loading: loading, page: page, visible: visible, pad: pad,
-                     namespace: namespace, open: { if let book { open(book) } }, menu: { if let book { menu(book) } },
+                     namespace: namespace, open: { if let book { open(book) } }, menu: menu, revision: revision,
                      add: { add(nil) }, restore: restore, swap: swap)
     }
 }

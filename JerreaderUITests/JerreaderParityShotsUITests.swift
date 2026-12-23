@@ -59,6 +59,69 @@ final class JerreaderParityShotsUITests: XCTestCase {
         XCTAssertTrue(anchor.waitForExistence(timeout: 20))
     }
 
+    func testHomeBookMenusAndAccessibility() {
+        shelfLaunch()
+        defer { app.terminate() }
+        let quote = element("home-quote")
+        XCTAssertTrue(quote.waitForExistence(timeout: 10))
+        XCTAssertEqual(element("全部小说").label, "小说，16 本")
+        XCTAssertEqual(element("全部漫画").label, "漫画，1 本")
+        let spine = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label == %@", "银河铁道之夜，读到 0%")).firstMatch
+        guard spine.waitForExistence(timeout: 6) else { return XCTFail("Missing spine title and progress") }
+        func menu(_ item: XCUIElement, name: String) {
+            item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 1.1)
+            let cover = app.buttons["更换封面"].firstMatch
+            guard cover.waitForExistence(timeout: 4) else { return XCTFail("Missing cover action on " + name) }
+            for action in ["开始阅读", "编辑书籍信息", "删除"] { XCTAssertTrue(app.buttons[action].firstMatch.exists) }
+            attach("u2-menu-" + name)
+            if app.buttons["取消"].firstMatch.isHittable { app.buttons["取消"].firstMatch.tap() }
+            else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.15)).tap() }
+            XCTAssertTrue(cover.waitForNonExistence(timeout: 5))
+        }
+        menu(spine, name: "spine")
+        menu(quote, name: "desk")
+        spine.tap()
+        let active = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label == %@ AND value == %@", "银河铁道之夜，读到 0%", "已放到桌上")).firstMatch
+        XCTAssertTrue(active.waitForExistence(timeout: 6))
+    }
+
+    func testHomeShowsLastTranslationWithoutTurningAPage() {
+        app = XCUIApplication()
+        app.launchArguments = [
+            "--jerreader-sample-book-ui-test", "--jerreader-sample-text-ui-test",
+            "--jerreader-mock-translation-ui-test", "--jerreader-card-ai-ui-test",
+            "-reader.aiActionBar.hidden", "NO", "-translation.quickSentenceEnabled", "YES",
+            "-learning.disableHistory", "NO", "-reader.window.outsideTap", "closeOnly",
+            "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-ApplePersistenceIgnoreState", "YES"
+        ]
+        app.launch()
+        defer { app.terminate() }
+        guard readerSettings.waitForExistence(timeout: 60) else { return XCTFail("Sample did not open") }
+        chooseLayout("标准")
+        let page = app.webViews.firstMatch
+        guard page.waitForExistence(timeout: 15) else { return XCTFail("No sample page") }
+        let toggle = element("translation-card-source-toggle")
+        for point in [CGVector(dx: 0.5, dy: 0.36), CGVector(dx: 0.46, dy: 0.30), CGVector(dx: 0.5, dy: 0.42)] {
+            page.coordinate(withNormalizedOffset: point).tap()
+            if toggle.waitForExistence(timeout: 5) { break }
+        }
+        guard toggle.exists else { return XCTFail("Sentence did not open") }
+        toggle.tap()
+        let text = element("translation-card-source-text")
+        guard text.waitForExistence(timeout: 6) else { return XCTFail("Missing source text") }
+        let expected = ((text.value as? String) ?? text.label).trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertFalse(expected.isEmpty)
+        attach("u2-last-translation")
+        app.buttons["关闭翻译"].firstMatch.tap()
+        app.buttons["关闭阅读器"].firstMatch.tapReaderChrome(in: app, revealingWith: revealTop)
+        let quote = element("home-quote")
+        guard quote.waitForExistence(timeout: 10) else { return XCTFail("No last sentence on desk") }
+        XCTAssertEqual(quote.label, expected)
+        attach("u2-after-close")
+    }
+
     func testHomeDeskAndBookSearch() {
         executionTimeAllowance = 300
         shelfLaunch()

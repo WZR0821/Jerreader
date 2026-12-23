@@ -15,7 +15,8 @@ struct LibraryView: View {
     @State private var allVisible = false
     @State private var pickedBook: UUID?
     @State private var lastImport: UUID?
-    @State private var homeMenuBook: BookRecord?
+    @State private var coverOnOpen: UUID?
+    @State private var deskRevision: UInt64 = 0
     @State private var shelfLoading = true
     @Namespace private var coverTransition
 
@@ -300,7 +301,11 @@ struct LibraryView: View {
     private var home: some View {
         HomeShelfView(novels: shelfOrder(.books), comics: shelfOrder(.comics), book: currentBook,
                       loading: shelfLoading, reveal: lastImport, namespace: coverTransition,
-                      choose: { book, _ in selectDesk(book.id) }, open: openDesk, menu: { homeMenuBook = $0 },
+                      choose: { book, _ in selectDesk(book.id) }, open: openDesk,
+                      menu: HomeBookActions(open: openDesk, edit: { selectedManagedBook = $0 },
+                          cover: { coverOnOpen = $0.id; selectedManagedBook = $0 },
+                          regenerate: { comicRegenerationBook = $0 }, delete: { pendingDeletion = $0 }),
+                      revision: deskRevision,
                       showAll: { kind in shelfKindBinding.wrappedValue = kind; allVisible = true },
                       add: addToShelf, restore: { isShowingBackupRestore = true },
                       swap: { step in
@@ -328,16 +333,7 @@ struct LibraryView: View {
             }.accessibilityLabel("书架更多操作")
         }
         .onAppear { shelfLoading = false }
-        .confirmationDialog(homeMenuBook?.title ?? "管理书籍", isPresented: Binding(
-            get: { homeMenuBook != nil }, set: { if !$0 { homeMenuBook = nil } }),
-            titleVisibility: .visible, presenting: homeMenuBook) { book in
-                Button("开始阅读") { open(book) }
-                Button("编辑书籍信息") { selectedManagedBook = book }
-                if ComicRegenerationApplier.canRegenerate(book) {
-                    Button("从原 EPUB 重新生成") { comicRegenerationBook = book }
-                }
-                Button("删除", role: .destructive) { pendingDeletion = book }
-            }
+
     }
 
     private var allPage: some View {
@@ -478,7 +474,10 @@ struct LibraryView: View {
                 }
             }
         }
-        .fullScreenCover(item: $readerSession) { session in
+        .fullScreenCover(item: $readerSession, onDismiss: {
+            // A translation can be newer than the last locator saved by Readium.
+            deskRevision &+= 1
+        }) { session in
             readerScreen(for: session)
         }
         .sheet(item: $comicRegenerationBook) { book in
@@ -488,10 +487,10 @@ struct LibraryView: View {
             }
             .ignoresSafeArea()
         }
-        .sheet(item: $selectedManagedBook) { book in
+        .sheet(item: $selectedManagedBook, onDismiss: { coverOnOpen = nil }) { book in
             BookManagementView(
                 book: book,
-                existingFolders: categories,
+                existingFolders: categories, chooseCover: coverOnOpen == book.id,
                 onMoved: { notice in showToast(notice) }
             )
             .jerreaderPageSheet()
@@ -1749,6 +1748,7 @@ private struct BookManagementView: View {
     @State private var series: String
     @State private var folder: String
     @State private var tagsText: String
+    @State private var showCoverPicker = false
     @State private var selectedCoverItem: PhotosPickerItem?
     @State private var pendingCoverImage: UIImage?
     @State private var isSaving = false
@@ -1756,10 +1756,11 @@ private struct BookManagementView: View {
     /// A PDF read page by page as a comic (2.2.0).
     @State private var readsAsComic: Bool
 
-    init(book: BookRecord, existingFolders: [String], onMoved: @escaping (String) -> Void = { _ in }) {
+    init(book: BookRecord, existingFolders: [String], chooseCover: Bool = false, onMoved: @escaping (String) -> Void = { _ in }) {
         self.book = book
         self.existingFolders = existingFolders
         self.onMoved = onMoved
+        _showCoverPicker = State(initialValue: chooseCover)
         _readsAsComic = State(initialValue: book.format == .comic)
         _title = State(initialValue: book.title)
         _author = State(initialValue: book.author)
@@ -1862,6 +1863,7 @@ private struct BookManagementView: View {
             }
         }
         .tint(JerreaderTheme.accent)
+        .photosPicker(isPresented: $showCoverPicker, selection: $selectedCoverItem, matching: .images)
         .onChange(of: selectedCoverItem) {
             loadSelectedCover()
         }

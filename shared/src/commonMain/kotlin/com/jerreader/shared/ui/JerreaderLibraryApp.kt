@@ -379,7 +379,6 @@ fun JerreaderLibraryApp(
     }
 
     var allVisible by rememberSaveable { mutableStateOf(false) }
-    var homeMenuBook by remember { mutableStateOf<LibraryBook?>(null) }
     var picked by rememberSaveable { mutableStateOf<String?>(null) }
     var lastSeenOpen by rememberSaveable { mutableStateOf<Long?>(null) }
     val homeState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
@@ -461,22 +460,11 @@ fun JerreaderLibraryApp(
             }
         }
     }
-    homeMenuBook?.let { book ->
-        androidx.compose.ui.window.Dialog(onDismissRequest = { homeMenuBook = null }) {
-            Column(Modifier.fillMaxWidth().storePanel().padding(12.dp)) {
-                Text(book.title, modifier = Modifier.padding(12.dp), maxLines = 2)
-                DropdownMenuItem(text = { Text("开始阅读") }, onClick = { homeMenuBook = null; openBook(book.id, null) })
-                DropdownMenuItem(text = { Text("编辑书籍信息") }, onClick = { homeMenuBook = null; editingBook = book })
-                DropdownMenuItem(text = { Text("更换封面") }, onClick = { homeMenuBook = null; onChangeCover(book.id) })
-                if (canRegenerateComic(book) && onRegenerateComic != null) {
-                    DropdownMenuItem(text = { Text("从原 EPUB 重新生成") }, onClick = { homeMenuBook = null; onRegenerateComic(book.id) })
-                }
-                DropdownMenuItem(text = { Text("删除", color = jerreaderPalette.store.danger) },
-                    onClick = { homeMenuBook = null; pendingDeletion = book })
-            }
-        }
-    }
-
+    fun bookActions(book: LibraryBook, start: () -> Unit) = LibraryBookActions(
+        open = start, edit = { editingBook = book }, cover = { onChangeCover(book.id) },
+        delete = { pendingDeletion = book }, regenerate = onRegenerateComic?.takeIf { canRegenerateComic(book) }
+            ?.let { regenerate -> { regenerate(book.id) } }
+    )
 
     JerreaderGlassScope {
     Scaffold(
@@ -592,7 +580,7 @@ fun JerreaderLibraryApp(
                                 current?.let { chapterEstimate?.invoke(it) },
                                 choose = { book, _ -> picked = book.id }, swap = { desk.neighbor(it)?.let { id -> picked = id } },
                                 open = { book, rect -> picked = book.id; openBook(book.id, rect) },
-                                menu = { homeMenuBook = it }, showAll = { selectShelf(it); allVisible = true },
+                                actions = ::bookActions, showAll = { selectShelf(it); allVisible = true },
                                 add = { it?.let(selectShelf); isShowingImportOptions = true },
                                 restore = { onRestoreBackup?.invoke() }, load = spine, column = columnContent, crop = cropContent,
                                 cover = { book -> if (coverContent != null) coverContent(book) else JerreaderBookPlaceholder(book) },

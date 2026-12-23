@@ -1,9 +1,32 @@
 import SwiftUI
 
+private extension BookRecord {
+    var homePercent: Int { Int((min(1, max(0, lastReadProgress)) * 100).rounded()) }
+}
+
 /// Location of a real, visible book in the home coordinate space.
 struct ShelfOrigin {
     let slot: ShelfSlot
     let center: CGPoint
+}
+
+@MainActor
+struct HomeBookActions {
+    let open: (BookRecord) -> Void
+    let edit: (BookRecord) -> Void
+    let cover: (BookRecord) -> Void
+    let regenerate: (BookRecord) -> Void
+    let delete: (BookRecord) -> Void
+
+    @ViewBuilder func commands(_ book: BookRecord, spoken: Bool = false) -> some View {
+        Button(spoken ? "打开" : "开始阅读") { open(book) }
+        Button("编辑书籍信息") { edit(book) }
+        Button("更换封面") { cover(book) }
+        if ComicRegenerationApplier.canRegenerate(book) {
+            Button("从原 EPUB 重新生成") { regenerate(book) }
+        }
+        Button("删除", role: .destructive) { delete(book) }
+    }
 }
 
 struct HomeShelfRow: View {
@@ -16,7 +39,8 @@ struct HomeShelfRow: View {
     @Binding var position: CGFloat
     let choose: (BookRecord, ShelfOrigin) -> Void
     let open: (BookRecord) -> Void
-    let menu: (BookRecord) -> Void
+    let menu: HomeBookActions
+    @State private var menuID: UUID?
     let showAll: () -> Void
     let add: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduced
@@ -56,15 +80,20 @@ struct HomeShelfRow: View {
                             let s = slots[i]
                             if s.x + x < w + 120 && s.end + x > -120 {
                                 item(s, index: i, active: active, last: i == slots.count - 1)
-                                    .position(x: x + s.center, y: floor - s.height / 2)
+                                    .confirmationDialog(s.book.title, isPresented: Binding(
+                                        get: { menuID == s.id },
+                                        set: { if !$0 && menuID == s.id { menuID = nil } }),
+                                        titleVisibility: .visible) { menu.commands(s.book) }
                                     .accessibilityElement(children: .ignore)
-                                    .accessibilityLabel(s.book.title + (i == active ? "，在桌上" : ""))
+                                    .accessibilityLabel("\(s.book.title)，读到 \(s.book.homePercent)%")
+                                    .accessibilityValue(i == active ? "已放到桌上" : "")
                                     .accessibilityAddTraits(.isButton)
                                     .accessibilityIdentifier("home-book-" + s.id.uuidString)
                                     .accessibilityAction {
                                         select(s, x: x, y: floor, origin: origin)
                                     }
-                                    .accessibilityAction(named: "管理书籍") { menu(s.book) }
+                                    .accessibilityActions { menu.commands(s.book, spoken: true) }
+                                    .position(x: x + s.center, y: floor - s.height / 2)
                             }
                         }
                     }.frame(width: w, height: floor + titleSpace, alignment: .topLeading)
@@ -80,7 +109,7 @@ struct HomeShelfRow: View {
                         if let action {
                             withAnimation(reduced ? nil : .easeOut(duration: 0.18)) { tilt = 0 }
                             guard let i = Int(action.split(separator: ":").last ?? ""), slots.indices.contains(i) else { return }
-                            if action.hasPrefix("menu") { menu(slots[i].book) }
+                            if action.hasPrefix("menu") { menuID = slots[i].id }
                             else { select(slots[i], x: x, y: floor, origin: origin) }
                         }
                     })
@@ -102,7 +131,8 @@ struct HomeShelfRow: View {
             Button(action: showAll) {
                 StoreGroupLabel(text: "\(kind.title)  \(books.count)  ›").frame(height: 44)
                     .contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityLabel(kind.allItemsTitle)
+            }.buttonStyle(.plain).accessibilityLabel("\(kind.title)，\(books.count) 本")
+                .accessibilityIdentifier(kind.allItemsTitle)
                 .padding(.leading, 22).offset(y: floor + titleSpace - 5)
         }.frame(height: height + 64 + titleSpace, alignment: .topLeading)
         .task(id: books.map { ShelfInput(id: $0.id, source: SpineCache.Source($0)) }) {

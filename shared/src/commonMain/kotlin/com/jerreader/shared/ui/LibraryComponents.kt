@@ -843,6 +843,42 @@ private fun LibraryFolderChip(
 
 // region Book tile
 
+internal class LibraryBookActions(
+    val open: () -> Unit, val edit: () -> Unit, val cover: () -> Unit, val delete: () -> Unit,
+    val regenerate: (() -> Unit)? = null
+) {
+    // One list for the grid, the book at the desk and the bindings. TalkBack
+    // gets the same actions even when the menu is still closed.
+    fun entries() = buildList {
+        add(Entry("开始阅读", JerreaderIcon.BOOKS, open))
+        add(Entry("编辑书籍信息", JerreaderIcon.NOTE, edit))
+        add(Entry("更换封面", JerreaderIcon.PHOTO, cover))
+        regenerate?.let { add(Entry("从原 EPUB 重新生成", JerreaderIcon.RESTORE, it)) }
+        add(Entry("删除", JerreaderIcon.TRASH, delete, destructive = true))
+    }
+
+    class Entry(val name: String, val icon: JerreaderIcon, val perform: () -> Unit, val destructive: Boolean = false)
+    fun spoken() = entries().map { item ->
+        androidx.compose.ui.semantics.CustomAccessibilityAction(if (item.icon == JerreaderIcon.BOOKS) "打开" else item.name) {
+            item.perform()
+            true
+        }
+    }
+}
+
+@Composable
+internal fun LibraryBookMenu(expanded: Boolean, dismiss: () -> Unit, actions: LibraryBookActions) {
+    if (!expanded) return
+    DropdownMenu(expanded = true, onDismissRequest = dismiss) {
+        actions.entries().forEach { item ->
+            val ink = if (item.destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+            DropdownMenuItem(text = { Text(item.name, color = ink) },
+                leadingIcon = { JerreaderGlyph(item.icon, ink, Modifier.size(18.dp)) },
+                onClick = { dismiss(); item.perform() })
+        }
+    }
+}
+
 /**
  * One book on the shelf: cover, title, author and format, with the 更多操作
  * menu beside the title and the same actions on a long press.
@@ -953,60 +989,9 @@ internal fun LibraryBookTile(
                             modifier = Modifier.size(16.dp)
                         )
                     }
-                    DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                        DropdownMenuItem(
-                            text = { Text("开始阅读", color = MaterialTheme.colorScheme.onSurface) },
-                            leadingIcon = {
-                                JerreaderGlyph(JerreaderIcon.BOOKS, MaterialTheme.colorScheme.onSurface, Modifier.size(18.dp))
-                            },
-                            onClick = {
-                                menuExpanded = false
-                                onOpen(coverBounds.inWindow())
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("编辑书籍信息", color = MaterialTheme.colorScheme.onSurface) },
-                            leadingIcon = {
-                                JerreaderGlyph(JerreaderIcon.NOTE, MaterialTheme.colorScheme.onSurface, Modifier.size(18.dp))
-                            },
-                            onClick = {
-                                menuExpanded = false
-                                onEdit()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("更换封面", color = MaterialTheme.colorScheme.onSurface) },
-                            leadingIcon = {
-                                JerreaderGlyph(JerreaderIcon.PHOTO, MaterialTheme.colorScheme.onSurface, Modifier.size(18.dp))
-                            },
-                            onClick = {
-                                menuExpanded = false
-                                onChangeCover()
-                            }
-                        )
-                        if (onRegenerateComic != null) {
-                            DropdownMenuItem(
-                                text = { Text("从原 EPUB 重新生成", color = MaterialTheme.colorScheme.onSurface) },
-                                leadingIcon = {
-                                    JerreaderGlyph(JerreaderIcon.RESTORE, MaterialTheme.colorScheme.onSurface, Modifier.size(18.dp))
-                                },
-                                onClick = {
-                                    menuExpanded = false
-                                    onRegenerateComic()
-                                }
-                            )
-                        }
-                        DropdownMenuItem(
-                            text = { Text("删除", color = MaterialTheme.colorScheme.error) },
-                            leadingIcon = {
-                                JerreaderGlyph(JerreaderIcon.TRASH, MaterialTheme.colorScheme.error, Modifier.size(18.dp))
-                            },
-                            onClick = {
-                                menuExpanded = false
-                                onDelete()
-                            }
-                        )
-                    }
+                    LibraryBookMenu(menuExpanded, { menuExpanded = false },
+                        LibraryBookActions({ onOpen(coverBounds.inWindow()) }, onEdit, onChangeCover,
+                            onDelete, onRegenerateComic))
                 }
             }
             Text(
