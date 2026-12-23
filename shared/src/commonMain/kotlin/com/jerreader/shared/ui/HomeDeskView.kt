@@ -215,7 +215,7 @@ private fun DeskRibbon(progress: Float, pad: Boolean, visible: Float, ink: Color
             var passed = false
             detectDragGestures(
                 onDragStart = { release = null; drag = Offset.Zero; passed = false },
-                onDragCancel = { release = drag },
+                onDragCancel = { passed = false; release = null; drag = Offset.Zero },
                 onDragEnd = { if (passed) { drag = Offset.Zero; open() } else release = drag }
             ) { change, distance ->
                 change.consume()

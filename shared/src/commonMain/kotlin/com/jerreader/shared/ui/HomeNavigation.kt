@@ -79,7 +79,7 @@ fun <T> HomeNavigation(tabs: List<T>, selected: T, onSelect: (T) -> Unit, title:
         val bottom = maxOf(21.dp, WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())
         val track by animateDpAsState(if (small) 0.dp else 74.dp, spring(.76f, 250f))
         val veil = Modifier.drawBehind {
-            if (!small) {
+            if (!small && selected != tabs.firstOrNull()) {
                 val top = size.height - 108.dp.toPx()
                 drawRect(Brush.verticalGradient(listOf(Color.Transparent, p.canvas.copy(alpha = .68f)),
                     top, size.height), Offset(0f, top), androidx.compose.ui.geometry.Size(size.width, size.height - top))

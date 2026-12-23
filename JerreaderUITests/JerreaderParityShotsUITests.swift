@@ -89,6 +89,46 @@ final class JerreaderParityShotsUITests: XCTestCase {
         }
     }
 
+    func testHomeDockLeavesContentGesturesIntact() {
+        executionTimeAllowance = 190
+        defer { app.terminate() }
+        shelfLaunch(motionFixture: ["--jerreader-store-300"])
+        let title = element("home-title").label
+        let first = app.buttons.matching(NSPredicate(format: "label == %@", "银河铁道之夜，还没读")).firstMatch
+        guard first.waitForExistence(timeout: 8) else { return XCTFail("Missing first spine") }
+        let y = first.frame.midY / app.frame.height
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.84, dy: y))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.23, dy: y))
+        start.press(forDuration: 0.09, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
+        XCTAssertTrue(first.waitForNonExistence(timeout: 6))
+        XCTAssertEqual(element("home-title").label, title)
+        attach("u3-shelf-fling")
+
+        storeLaunch("ocean", "today")
+        let today = app.buttons["今天"].firstMatch
+        let practice = app.buttons["练习"].firstMatch
+        guard today.isHittable && practice.isHittable else { return XCTFail("Missing learning segments") }
+        today.press(forDuration: 0.12, thenDragTo: practice)
+        XCTAssertTrue(element("practice-help").waitForExistence(timeout: 8))
+        attach("u3-learning-drag")
+
+        storeLaunch("ocean", "settings", short: true)
+        let scroll = app.scrollViews["settingsHome"].firstMatch
+        guard scroll.waitForExistence(timeout: 5) else { return XCTFail("Missing settings list") }
+        let link = element("themeSettingsLink")
+        let origin = link.frame.minY
+        scroll.swipeUp(velocity: .fast)
+        let credit = element("appVersionLabel")
+        XCTAssertTrue(credit.waitForExistence(timeout: 5))
+        XCTAssertLessThanOrEqual(credit.frame.maxY, scroll.frame.maxY + 2)
+        XCTAssertTrue(!link.exists || link.frame.minY < origin - 24)
+        attach("u3-settings-fling")
+        scroll.swipeDown(velocity: .fast)
+        guard link.isHittable else { return XCTFail("Settings row no longer tappable") }
+        link.tap()
+        XCTAssertTrue(element("themeSwatch-ocean").waitForExistence(timeout: 8))
+    }
+
     func testHomeBeadAndThemeBook() {
         executionTimeAllowance = 160
         shelfLaunch()
@@ -335,6 +375,7 @@ final class JerreaderParityShotsUITests: XCTestCase {
         XCTAssertTrue(quote.waitForExistence(timeout: 6))
         XCTAssertEqual(quote.label, "雨がやんだ。")
         let y = quote.frame.minY
+        if element("home-bead").exists { element("home-bead").tap() }
         let dock = element("dock-学习")
         XCTAssertLessThan(quote.frame.maxY, dock.frame.minY)
         XCTAssertLessThan(element("home-primary").frame.maxY, dock.frame.minY)
@@ -342,6 +383,7 @@ final class JerreaderParityShotsUITests: XCTestCase {
         attach("u2-se-home", wholeScreen: true)
         app.swipeUp()
         XCTAssertEqual(quote.frame.minY, y, accuracy: 2)
+        if element("home-bead").exists { element("home-bead").tap() }
         element("dock-搜索").tap()
         let field = element("home-search")
         guard field.waitForExistence(timeout: 6) else { return XCTFail("Search field missing") }

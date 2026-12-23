@@ -103,6 +103,11 @@ struct HomeDeskView: View {
                 .offset(x: across, y: reduced ? 0 : -transfer.push * visible)
                 .contentShape(Rectangle())
                 .simultaneousGesture(pageDrag)
+                .onChange(of: draggingPage) { _, active in
+                    if !active && (across != 0 || transfer.push != 0) { resetPageDrag() }
+                }
+                .onChange(of: pagePhase) { _, phase in if phase != .active { resetPageDrag() } }
+                .onDisappear { resetPageDrag() }
             }
         }
         .frame(maxWidth: .infinity, alignment: .top)
@@ -136,8 +141,17 @@ struct HomeDeskView: View {
         }
     }
 
+    @GestureState private var draggingPage = false
+    @Environment(\.scenePhase) private var pagePhase
+
+    private func resetPageDrag() {
+        across = 0
+        transfer.push = 0
+    }
+
     private var pageDrag: some Gesture {
         DragGesture(minimumDistance: 10)
+            .updating($draggingPage) { _, live, _ in live = true }
             .onChanged { value in
                 guard book != nil else { return }
                 let delta = value.translation
@@ -154,8 +168,7 @@ struct HomeDeskView: View {
                 let horizontal = abs(delta.width) > abs(delta.height)
                 let enter = !horizontal && (transfer.push > 0.15 || value.velocity.height < -650)
                 withAnimation(reduced ? nil : .interpolatingSpring(stiffness: 439, damping: 31.4)) {
-                    across = 0
-                    transfer.push = 0
+                    resetPageDrag()
                 }
                 if book != nil && enter { open() }
                 else if horizontal && (abs(delta.width) > 87 || abs(value.velocity.width) > 650) {
@@ -333,7 +346,8 @@ private struct DeskRibbon: View {
     let ink: Color
     let open: () -> Void
     @Environment(\.storeReducedMotion) private var reduced
-    @State private var drag = CGSize.zero
+    @GestureState private var drag = CGSize.zero
+    @Environment(\.scenePhase) private var ribbonPhase
     @State private var crossed = false
     @State private var released: Date?
     @State private var impulse = CGSize.zero
@@ -353,21 +367,25 @@ private struct DeskRibbon: View {
         }.frame(width: 44, height: max(44, length), alignment: .top)
         .contentShape(Rectangle())
         .accessibilityHidden(true)
-        .highPriorityGesture(DragGesture(minimumDistance: 4).onChanged { event in
+        .highPriorityGesture(DragGesture(minimumDistance: 4)
+            .updating($drag) { event, offset, _ in offset = event.translation }
+            .onChanged { event in
             released = nil
-            drag = event.translation
-            if drag.height >= 48 && !crossed {
+            if event.translation.height >= 48 && !crossed {
                 crossed = true
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
             }
-        }.onEnded { _ in
-            impulse = drag
+        }.onEnded { event in
+            impulse = event.translation
             let enter = crossed
             crossed = false
-            drag = .zero
             if enter { open() }
             else if !reduced { released = Date() }
         })
+        .onChange(of: drag) { _, offset in if offset == .zero { crossed = false } }
+        .onChange(of: ribbonPhase) { _, phase in
+            if phase != .active { crossed = false; released = nil; impulse = .zero }
+        }
         .task(id: released) {
             guard released != nil else { return }
             try? await Task.sleep(for: .milliseconds(920))

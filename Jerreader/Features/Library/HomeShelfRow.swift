@@ -45,12 +45,50 @@ struct HomeShelfRow: View {
     let choose: (BookRecord, ShelfOrigin) -> Void
     let open: (BookRecord) -> Void
     let menu: HomeBookActions
-    @State private var menuID: UUID?
-    @State private var verified: [UUID: String] = [:]
     let showAll: () -> Void
     let add: () -> Void
-    @Environment(\.storeReducedMotion) private var reduced
     @State private var art: [UUID: SpineArt] = [:]
+
+    var body: some View {
+        let inputs = books.map { ShelfInput(id: $0.id, source: SpineCache.Source($0)) }
+        let slots = ShelfSlot.line(books, height: height, covers: enlarged || books.count < 8, art: art)
+        return ShelfViewport(kind: kind, books: books, height: height, enlarged: enlarged,
+                             desk: desk, reveal: reveal, position: $position, transfer: transfer,
+                             choose: choose, open: open, menu: menu, showAll: showAll, add: add,
+                             inputs: inputs, slots: slots, ends: slots.map(\.end),
+                             active: inputs.firstIndex { $0.id == desk } ?? -2, art: $art)
+    }
+}
+
+private struct ShelfInput: Equatable {
+    let id: UUID
+    let source: SpineCache.Source
+}
+
+/// The scroll binding is read only here. Moving the viewport never walks the
+/// model array, and visible bounds are two binary searches over prepared ends.
+private struct ShelfViewport: View {
+    let kind: LibraryShelfKind
+    let books: [BookRecord]
+    let height: CGFloat
+    let enlarged: Bool
+    let desk: UUID?
+    let reveal: UUID?
+    @Binding var position: CGFloat
+    let transfer: HomeTransfer
+    let choose: (BookRecord, ShelfOrigin) -> Void
+    let open: (BookRecord) -> Void
+    let menu: HomeBookActions
+    let showAll: () -> Void
+    let add: () -> Void
+    let inputs: [ShelfInput]
+    let slots: [ShelfSlot]
+    let ends: [CGFloat]
+    let active: Int
+    @Binding var art: [UUID: SpineArt]
+    @State private var menuID: UUID?
+    @State private var verified: [UUID: String] = [:]
+    @Environment(\.storeReducedMotion) private var reduced
     @State private var pending: [UUID: SpineArt] = [:]
     @State private var viewport: CGFloat = 0
     @State private var moving = false
@@ -66,7 +104,6 @@ struct HomeShelfRow: View {
 
     var body: some View {
         let floor = 34 + height
-        let slots = ShelfSlot.line(books, height: height, covers: covers, art: art)
         ZStack(alignment: .topLeading) {
             StoreShelf().overlay { if flash { appearance.palette.ribbon.storeColor.opacity(0.32) } }
                 .offset(y: floor + titleSpace)
@@ -83,8 +120,6 @@ struct HomeShelfRow: View {
                     let end = slots.last?.end ?? 0
                     let left = min(0, w - 44 - end)
                     let x = 22 + (moving ? position : min(0, max(left, position)))
-                    let active = slots.firstIndex { $0.id == desk } ?? -2
-                    let ends = slots.map(\.end)
                     let origin = g.frame(in: .named("home")).origin
                     let parked = slots.indices.contains(active) ? slots[active] : nil
                     let rect = parked.map { s in
@@ -215,15 +250,14 @@ struct HomeShelfRow: View {
         .onChange(of: moving) { _, busy in if !busy { flush() } }
         .onChange(of: position) { _, _ in if !moving && !pending.isEmpty { flush() } }
         .onDisappear { glide.stop(); moving = false; tilt = 0 }
-        .task(id: books.map { ShelfInput(id: $0.id, source: SpineCache.Source($0)) }) {
-            let ids = Set(books.map(\.id))
+        .task(id: inputs) {
+            let ids = Set(inputs.map(\.id))
             if !art.keys.allSatisfy(ids.contains) { art = art.filter { ids.contains($0.key) } }
             pending = [:]
             var batch: [UUID: SpineArt] = [:]
-            for (offset, book) in books.enumerated() {
+            for (offset, input) in inputs.enumerated() {
                 guard !Task.isCancelled else { return }
-                let id = book.id
-                batch[id] = await SpineCache.shared.art(SpineCache.Source(book))
+                batch[input.id] = await SpineCache.shared.art(input.source)
                 if (offset == 7 || batch.count == 48) && !Task.isCancelled {
                     if offset == 7 && !moving { art.merge(batch) { _, new in new } }
                     else { pending.merge(batch) { _, new in new }; flush() }
@@ -282,11 +316,6 @@ struct HomeShelfRow: View {
             setTilt(done ? 0 : -speed / 190)
             if done { moving = false }
         }
-    }
-
-    private struct ShelfInput: Equatable {
-        let id: UUID
-        let source: SpineCache.Source
     }
 
     private func select(_ slot: ShelfSlot, x: CGFloat, y: CGFloat, origin: CGPoint) {

@@ -118,7 +118,7 @@ struct ContentView: View {
             .defaultAdaptableTabBarPlacement(pad && width > height ? .sidebar : .tabBar)
             .stableTabBar()
             .overlay(alignment: .bottom) {
-                if showsDock && !dock.collapsed {
+                if showsDock && selectedTab != .library && !dock.collapsed {
                     LinearGradient(colors: [.clear, storefront.palette.canvas.storeColor.opacity(0.68)],
                                    startPoint: .top, endPoint: .bottom)
                         .frame(height: 108).offset(y: proxy.safeAreaInsets.bottom)

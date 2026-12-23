@@ -2180,6 +2180,7 @@ class ReaderActivity : AppCompatActivity() {
         val json = aligned.toJSON().toString()
         latestLocator = aligned
         latestLocatorJson = json
+        if (firstScreen != null && firstScreen != json) deskEntry?.discardReturnImage()
         currentProgress = total ?: currentProgress
         session.recorder.recordPosition(json, currentProgress)
     }
@@ -2206,6 +2207,7 @@ class ReaderActivity : AppCompatActivity() {
                 latestLocator = locator
                 latestLocatorJson = locatorJson
                 if (firstScreen == null) firstScreen = locatorJson
+                else if (firstScreen != locatorJson) deskEntry?.discardReturnImage()
                 currentProgress = PdfLocatorFormat.readingProgress(
                     reported = locator.locations.totalProgression ?: currentProgress,
                     position = locator.locations.position,

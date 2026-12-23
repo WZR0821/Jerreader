@@ -2,6 +2,7 @@ package com.jerreader.android.ui
 
 import android.animation.ValueAnimator
 import android.app.Activity
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -25,10 +26,11 @@ import kotlin.math.roundToInt
  * Bundle, a saved state or on disk. A cold launch uses the normal reader.
  */
 internal class DeskTransition private constructor(
-    private val owner: Activity, private val snapshot: Snapshot, private val paper: () -> Int,
+    private val owner: Activity, snapshot: Snapshot, private val paper: () -> Int,
     private val ready: () -> Boolean
 ) : View(owner) {
-    private class Snapshot(val id: String, val image: Bitmap, val page: Rect, val at: Long)
+    private class Snapshot(val id: String, val image: Bitmap, val page: Rect, val at: Long, val night: Int)
+    private val saved = DeskReturnImage(snapshot, snapshot.image.width, snapshot.image.height, snapshot.night)
     companion object {
         private var staged: Snapshot? = null
 
@@ -40,15 +42,16 @@ internal class DeskTransition private constructor(
             if (decor.width < 1 || decor.height < 1 || activity.isFinishing || !decor.isAttachedToWindow) return false
             val page = Rect(source.left.roundToInt(), source.top.roundToInt(), source.right.roundToInt(), source.bottom.roundToInt())
             if (!page.intersect(0, 0, decor.width, decor.height) || page.width() < 2 || page.height() < 2) return false
+            val night = activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
             val image = Bitmap.createBitmap(decor.width, decor.height, Bitmap.Config.ARGB_8888)
             val done = CompletableDeferred<Boolean>()
             try {
                 PixelCopy.request(activity.window, image, { done.complete(it == PixelCopy.SUCCESS) }, Handler(Looper.getMainLooper()))
             } catch (_: IllegalArgumentException) { return false }
             if (withTimeoutOrNull(300) { done.await() } != true || activity.isDestroyed || activity.isFinishing) return false
-            val frame = Snapshot(id, image, page, SystemClock.uptimeMillis())
-            staged = frame
-            decor.postDelayed({ if (staged === frame) staged = null }, 3000)
+            val stamp = SystemClock.uptimeMillis()
+            staged = Snapshot(id, image, page, stamp, night)
+            decor.postDelayed({ if (staged?.at == stamp) staged = null }, 3000)
             return true
         }
 
@@ -74,7 +77,33 @@ internal class DeskTransition private constructor(
     private var completion: (() -> Unit)? = null
     private var started = SystemClock.uptimeMillis()
 
+    fun discardReturnImage() {
+        saved.discard()
+        removeCallbacks(reveal)
+        if (!closing) {
+            animator?.cancel()
+            animate().cancel()
+            visibility = GONE
+        }
+        invalidate()
+    }
+
+    private fun matches(w: Int, h: Int, config: Configuration) =
+        saved.validate(w, h, config.uiMode and Configuration.UI_MODE_NIGHT_MASK)
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val decor = owner.window.decorView
+        if (!matches(decor.width, decor.height, newConfig)) discardReturnImage()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (!matches(w, h, resources.configuration)) discardReturnImage()
+    }
+
     override fun onDraw(canvas: Canvas) {
+        val snapshot = saved.value ?: return
         val p = fraction
         val full = RectF(0f, 0f, width.toFloat(), height.toFloat())
         val from = snapshot.page
@@ -131,7 +160,11 @@ internal class DeskTransition private constructor(
         removeCallbacks(reveal)
         animate().cancel()
         if (!isAttachedToWindow || !owner.hasWindowFocus()) { complete(); return }
-        if (!sameScreen && fraction >= 1f) {
+        val decor = owner.window.decorView
+        if (!sameScreen || !matches(decor.width, decor.height, resources.configuration)) {
+            animator?.cancel()
+            visibility = GONE
+            saved.discard()
             val content = owner.findViewById<View>(android.R.id.content)
             content.animate().alpha(0f).scaleX(.94f).scaleY(.94f).setDuration(360).withEndAction { complete() }.start()
             return
@@ -143,6 +176,7 @@ internal class DeskTransition private constructor(
             PathInterpolator(.4f, 0f, .15f, 1f))
     }
     override fun onDetachedFromWindow() {
+        saved.discard()
         removeCallbacks(reveal)
         animator?.cancel()
         animate().cancel()

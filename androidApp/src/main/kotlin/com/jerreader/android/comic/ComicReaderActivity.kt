@@ -265,6 +265,12 @@ class ComicReaderActivity : ComponentActivity() {
             }
         }
         setContent {
+            if (deskEntry != null) LaunchedEffect(created) {
+                snapshotFlow { created.currentPage to created.pageShown }.collect { (page, shown) ->
+                    if (entryPage == null && shown) entryPage = page
+                    if (entryPage != null && entryPage != page) deskEntry?.discardReturnImage()
+                }
+            }
             val appPreferences by graph.appSettings.preferences.collectAsState()
             val systemDark = isSystemInDarkTheme()
             val darkPage = ReaderInterfaceDefaults.prefersDarkChrome(created.appearance)

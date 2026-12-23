@@ -105,14 +105,24 @@ class MainActivity : ComponentActivity() {
     private val assistiveObserver = android.view.accessibility.AccessibilityManager.AccessibilityStateChangeListener {
         updateDockPolicy()
     }
+    private val explorationObserver = android.view.accessibility.AccessibilityManager.TouchExplorationStateChangeListener {
+        updateDockPolicy()
+    }
     private fun updateDockPolicy() {
         val config = resources.configuration
-        dockIdle.allowed = !assistive.isEnabled && !assistive.isTouchExplorationEnabled &&
-            config.keyboard != android.content.res.Configuration.KEYBOARD_QWERTY
+        val services = assistive.getEnabledAccessibilityServiceList(
+            android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_ALL_MASK
+        )
+        dockIdle.allowed = com.jerreader.android.ui.canCollapseDock(
+            assistive.isTouchExplorationEnabled,
+            config.keyboard == android.content.res.Configuration.KEYBOARD_QWERTY,
+            services.map { it.feedbackType to it.flags }
+        )
         if (!dockIdle.allowed) dockIdle.reset()
     }
     override fun onPause() {
         assistive.removeAccessibilityStateChangeListener(assistiveObserver)
+        assistive.removeTouchExplorationStateChangeListener(explorationObserver)
         dockIdle.allowed = false
         dockIdle.held = false
         dockIdle.reset()
@@ -772,6 +782,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         assistive.addAccessibilityStateChangeListener(assistiveObserver)
+        assistive.addTouchExplorationStateChangeListener(explorationObserver)
         updateDockPolicy()
         reduceHomeMotion.value = android.provider.Settings.Global.getFloat(
             contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f

@@ -66,6 +66,8 @@ struct HomeDock: View {
     @Binding var selected: AppTab
     let session: DockSession
     @State private var over: AppTab?
+    @GestureState private var trackingBead = false
+    @Environment(\.scenePhase) private var dockPhase
     @Environment(\.storeReducedMotion) private var reduced
     let search: () -> Void
     @Environment(\.dynamicTypeSize) private var size
@@ -128,6 +130,9 @@ struct HomeDock: View {
         }
         .frame(width: 346, height: 62, alignment: .bottomLeading)
         .coordinateSpace(name: "dock")
+        .onChange(of: trackingBead) { _, active in if !active { cancelBead() } }
+        .onChange(of: dockPhase) { _, phase in if phase != .active { cancelBead() } }
+        .onDisappear { cancelBead() }
         .overlay(alignment: .bottom) {
             if let large {
                 Label(large.rawValue, systemImage: large.symbol).font(.title3).padding()
@@ -145,8 +150,16 @@ struct HomeDock: View {
         .accessibilityElement(children: .contain)
     }
 
+    private func cancelBead() {
+        guard session.tracking || over != nil else { return }
+        over = nil
+        session.tracking = false
+        session.idle()
+    }
+
     private var beadGesture: some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .named("dock"))
+            .updating($trackingBead) { _, live, _ in live = true }
             .onChanged { value in
                 session.tracking = true
                 guard abs(value.translation.width) > 6 || over != nil else { return }
