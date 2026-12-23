@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Serial, monitored local validation. No retries, Simulator GUI, or global shutdown."""
+"""Monitored local validation, serial unless both paired commands explicitly opt in. No retries, Simulator GUI, or global shutdown."""
 import contextlib
 import ctypes
 
@@ -23,6 +23,9 @@ import validation_plan as plans
 
 ROOT = Path(__file__).resolve().parent.parent
 MODES = {"doctor", "host-test", "build", "analyze", "test", "ui-test", "android", "android-test"}
+PAIRED_APPLE = {"build", "analyze", "test", "ui-test", "host-test"}
+PAIRED_AVD = "JerreaderQA_API35_20261007"
+PAIRED_IOS = {"Jerreader iPhone 15 Pro Max", "Jerreader iPad Pro 11 M1"}
 POLL_SECONDS = 5
 COOL_SECONDS = 30
 COOL_TIMEOUT = 300
@@ -354,15 +357,43 @@ def external_processes(processes, owned_group=None, owned_groups=None):
     return "\n".join(" ".join([row[0], *row[2:]]) for row in rows if row[0] not in owned)
 
 
-def foreign_reason(owned_group=None, owned_cache=None, owned_groups=None):
+def without_peer(processes, peer):
+    """Filter for conflict detection only. Never add a peer to the cleanup groups."""
+    if not peer:
+        return processes
+    rows = [line.split(None, 4) for line in processes.splitlines()]
+    children = {str(peer["pid"])}
+    while True:
+        more = {row[0] for row in rows if len(row) == 5 and row[1] in children}
+        if more <= children:
+            break
+        children.update(more)
+
+    def allowed(row):
+        if len(row) != 5:
+            return False
+        pid, _, _, name, args = row
+        if peer["mode"] == "android-test":
+            return (pid in children and (name.startswith("qemu-system") or name == "emulator")
+                    and re.search(r"(?:^|\s)-port 5580(?:\s|$)", args)
+                    and re.search(r"(?:^|\s)-avd " + PAIRED_AVD + r"(?:\s|$)", args))
+        if name not in ("xcodebuild", "swiftc", "swift-frontend"):
+            return False
+        # XCBuildService may detach Swift workers. Require the exact registered cache.
+        return pid in children or (name != "xcodebuild" and peer["cache"] + "/" in args)
+    return "\n".join(" ".join(row) for row in rows if not allowed(row))
+
+
+def foreign_reason(owned_group=None, owned_cache=None, owned_groups=None, peer=None):
     processes = read(["/bin/ps", "-axo", PROCESS_COLUMNS])
-    return foreign_work(external_processes(processes, owned_group, owned_groups), owned_group, owned_cache,
+    return foreign_work(external_processes(without_peer(processes, peer), owned_group, owned_groups),
+                        owned_group, owned_cache,
                         idle_daemon=gradle_daemon_idle)
 
 
-def check_foreign(owned_group=None, owned_cache=None):
+def check_foreign(owned_group=None, owned_cache=None, peer=None):
     owned_groups = set()
-    reason = foreign_reason(owned_group, owned_cache, owned_groups)
+    reason = foreign_reason(owned_group, owned_cache, owned_groups, peer)
     if reason:
         raise SafetyError(reason)
     return owned_groups
@@ -445,10 +476,37 @@ def waiter_precedes(lock, ticket):
     return False
 
 
+def lock_path(android_device=False):
+    name = "jerreader-android-device" if android_device else "jerreader-validation"
+    return Path(tempfile.gettempdir()) / ("%s-%s.lock" % (name, os.getuid()))
+
+
+def live_peer(android_device):
+    # A crash can leave the metadata behind. It is valid only under its original
+    # live flock, with the same supervisor PID and the same source repository.
+    path = lock_path(android_device)
+    try:
+        with path.open("rb") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                return None
+            except BlockingIOError:
+                pass
+            info = json.loads(path.with_suffix(".paired.json").read_text())
+            if (info["root"] == str(ROOT) and info["pid"] == int(lock.read()) and
+                    info["mode"] in ({"android-test"} if android_device else PAIRED_APPLE)
+                    and Path(info["cache"]).is_absolute() and "udid" in info):
+                return info
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
 @contextlib.contextmanager
-def validation_lock(wait=False, timeout=QUEUE_TIMEOUT, on_wait=None, quick=False):
+def validation_lock(wait=False, timeout=QUEUE_TIMEOUT, on_wait=None, quick=False, android_device=False):
     # Never unlink an flock file: doing so lets two processes lock different inodes.
-    path = Path(tempfile.gettempdir()) / ("jerreader-validation-%s.lock" % os.getuid())
+    path = lock_path(android_device)
+    lane = "android-device" if android_device else "host"
     fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     try:
         with queue_ticket(path, quick) if wait else contextlib.nullcontext() as ticket:
@@ -462,14 +520,14 @@ def validation_lock(wait=False, timeout=QUEUE_TIMEOUT, on_wait=None, quick=False
                     break
                 except BlockingIOError as error:
                     if not wait:
-                        raise SafetyError("another Jerreader validation owns the host lock") from error
+                        raise SafetyError("another Jerreader validation owns the " + lane + " lock") from error
                     now = time.monotonic()
                     if on_wait:
-                        on_wait("host-lock", "another Jerreader validation holds the host lock", now - started)
+                        on_wait(lane + "-lock", "another Jerreader validation holds the " + lane + " lock", now - started)
                     if now - started >= timeout:
-                        raise QueueTimeout("host queue wait expired; no command was launched") from error
+                        raise QueueTimeout(lane + " queue wait expired; no command was launched") from error
                     if last_message is None or now - last_message >= 45:
-                        say("queued: another Jerreader job owns the host lock (%.0fs elapsed)" % (now - started))
+                        say("queued: another Jerreader job owns the " + lane + " lock (%.0fs elapsed)" % (now - started))
                         last_message = now
                     time.sleep(min(POLL_SECONDS, timeout - (now - started)))
         os.ftruncate(fd, 0)
@@ -493,17 +551,18 @@ def read_simulator_lease():
                 or not isinstance(expires, (int, float)) or not isinstance(developer, str)
                 or not Path(developer).is_absolute()):
             raise ValueError()
-        return dict(udid=udid.upper(), expires=float(expires), developer=developer)
+        return dict(udid=udid.upper(), expires=float(expires), developer=developer,
+                    **({"pair_root": data["pair_root"]} if "pair_root" in data else {}))
     except (OSError, ValueError, KeyError, TypeError):
         return None
 
 
-def write_simulator_lease(udid, expires, developer):
+def write_simulator_lease(udid, expires, developer, paired=False):
     path = simulator_lease_path()
     temporary = path.with_name(path.name + ".%s.tmp" % os.getpid())
     fd = os.open(temporary, os.O_CREAT | os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "w") as stream:
-        json.dump(dict(udid=udid, expires=expires, developer=developer), stream)
+        json.dump(dict(udid=udid, expires=expires, developer=developer, **({"pair_root": str(ROOT)} if paired else {})), stream)
     os.replace(temporary, path)
 
 
@@ -720,6 +779,12 @@ def options(argv, env):
     external_exception = env.get("JERREADER_SESSION_ALLOW_EXTERNAL_ACTIVITY", "0")
     if external_exception not in ("0", "1"):
         raise SafetyError("session external activity exception must be 0 or 1")
+    pairing = env.get("JERREADER_PAIRED_DEVICES", "0")
+    if pairing not in ("0", "1"):
+        raise SafetyError("JERREADER_PAIRED_DEVICES must be 0 or 1")
+    paired = pairing == "1"
+    if paired and (mode not in PAIRED_APPLE | {"android-test"} or external_exception == "1"):
+        raise SafetyError("pair only monitored Apple work and Android device tests; no external activity exception")
     target = "JerreaderUITests" if mode == "ui-test" else "JerreaderTests"
     filters = ["-only-testing:" + target]
     destination = env.get("JERREADER_SIMULATOR_DESTINATION", "")
@@ -792,13 +857,16 @@ def options(argv, env):
         if (destination or not extra["preview"]) and not re.fullmatch(
                 r"platform=Android,serial=emulator-5580,avd=[A-Za-z0-9_-]+", destination):
             raise SafetyError("set one Android destination: platform=Android,serial=emulator-5580,avd=<AVD>")
+        if paired and (env.get("JERREADER_ANDROID_GUEST_CORES", "2") != "2" or
+                       destination and destination != "platform=Android,serial=emulator-5580,avd=" + PAIRED_AVD):
+            raise SafetyError("paired Android tests require two cores and " + PAIRED_AVD)
         if env.get("JERREADER_TEST_FILTER"):
             raise SafetyError("Android device tests use the reviewed offline test suite")
     elif env.get("JERREADER_TEST_FILTER"):
         raise SafetyError("test filters only apply to test/ui-test")
     if mode == "android" and extra["profile"] == "release":
         android_variant = "release"
-    return dict(**extra, mode=mode, config=config, jobs=jobs, filters=filters,
+    return dict(**extra, mode=mode, paired=paired, config=config, jobs=jobs, filters=filters,
                 udid=udid, destination=destination, dry=env.get("JERREADER_DRY_RUN") == "1",
                 queue_timeout=int(queue_timeout), simulator_keep=int(simulator_keep), android_scope=android_scope, android_variant=android_variant, gradle_continue=gradle_continue == "1", android_release_smoke=release_smoke == "1",
                 allow_high_load=load_exception == "1",
@@ -837,6 +905,55 @@ class Supervisor:
     @property
     def data(self):
         return inputs.data_root(ROOT, self.env)
+
+    @property
+    def paired_android(self):
+        return self.opts["paired"] and self.opts["mode"] == "android-test"
+
+    def publish_pair(self):
+        if self.opts["paired"]:
+            cache = "SafeHostTests" if self.opts["mode"] == "host-test" else "SafeDerivedData"
+            inputs.atomic_json(lock_path(self.paired_android).with_suffix(".paired.json"),
+                               dict(root=str(ROOT), pid=os.getpid(), mode=self.opts["mode"],
+                                    cache=str(self.data / cache), udid=self.owned_simulator))
+
+    @contextlib.contextmanager
+    def lane_lock(self, wait=False):
+        # Lock order is fixed. Ordinary commands also exclude the Android lane,
+        # even during its cooldown when there is no emulator process to detect.
+        with contextlib.ExitStack() as stack:
+            for android in ([self.paired_android] if self.opts["paired"] else [False, True]):
+                stack.enter_context(validation_lock(wait=wait, timeout=self.opts["queue_timeout"],
+                                    on_wait=self.queued, quick=quick_check(self.opts), android_device=android))
+            self.publish_pair()
+            try:
+                yield
+            finally:
+                if self.opts["paired"]:
+                    lock_path(self.paired_android).with_suffix(".paired.json").unlink(missing_ok=True)
+
+    def peer(self):
+        return live_peer(not self.paired_android) if self.opts["paired"] else None
+
+    def unexpected_devices(self, devices):
+        allowed = self.owned_simulator
+        if self.paired_android:
+            peer = self.peer()
+            allowed = peer and peer["udid"]
+            if not allowed:
+                lease = read_simulator_lease()
+                if lease and lease.get("pair_root") == str(ROOT) and time.time() <= lease["expires"] + SIMULATOR_KEEP_GRACE:
+                    allowed = lease["udid"]
+        return [d for d in devices if d["state"] != "Shutdown" and d["udid"].upper() != allowed
+                and (not self.opts["allow_external_activity"] or d["udid"].upper() == self.opts["udid"])]
+
+    def validate_destination(self, devices):
+        if self.opts["udid"]:
+            target = next((d for d in devices if d["udid"].upper() == self.opts["udid"]), None)
+            if not target:
+                raise SafetyError("the selected simulator is missing/unavailable")
+            if self.opts["paired"] and target.get("name") not in PAIRED_IOS:
+                raise SafetyError("paired Apple target must be the approved Jerreader iPhone or iPad")
 
     def register_pending(self):
         # Only explicitly coalescible quick requests with identical targets.
@@ -903,6 +1020,8 @@ class Supervisor:
         grace is dropped untouched: that device is not provably ours any more,
         and preflight treats it like any other active simulator.
         """
+        if self.paired_android:
+            return  # Only the host lock owner may claim or stop an Apple guest.
         lease = read_simulator_lease()
         drop_simulator_lease()  # Taken: the detached reaper sees it gone and exits.
         if lease is None or time.time() > lease["expires"] + SIMULATOR_KEEP_GRACE:
@@ -912,6 +1031,7 @@ class Supervisor:
             if state == "Booted":
                 self.owned_simulator = lease["udid"]
                 self.kept_simulator = self.keepable = True
+                self.publish_pair()
                 say("reusing the simulator the previous test run left booted: " + lease["udid"])
                 return
             if state == "Shutdown":
@@ -941,7 +1061,7 @@ class Supervisor:
                 if (self.latest and not unsafe(self.latest) and
                         simulator_state(self.owned_simulator, self.env) == "Booted"):
                     expires = time.time() + seconds
-                    write_simulator_lease(self.owned_simulator, expires, self.env["DEVELOPER_DIR"])
+                    write_simulator_lease(self.owned_simulator, expires, self.env["DEVELOPER_DIR"], self.opts["paired"])
                     subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "_reap-simulator",
                                       self.owned_simulator, repr(expires)], cwd="/", env=self.env,
                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -989,10 +1109,10 @@ class Supervisor:
             if group:
                 self.owned_groups.update(owned_process_groups(group))
         else:
-            self.owned_groups.update(check_foreign(group, str(self.data / "SafeDerivedData") if group else None))
+            cache = str(self.data / "SafeDerivedData") if group and not self.paired_android else None
+            self.owned_groups.update(check_foreign(group, cache, self.peer()))
         if not self.opts["allow_external_activity"] and self.logdir and time.monotonic() >= self.next_inventory_check:
-            unexpected = [d for d in self.devices() if d["state"] != "Shutdown"
-                          and d["udid"].upper() != self.owned_simulator]
+            unexpected = self.unexpected_devices(self.devices())
             if unexpected:
                 raise SafetyError("another simulator became active during validation")
             self.next_inventory_check = time.monotonic() + 15
@@ -1005,13 +1125,11 @@ class Supervisor:
         devices = self.devices()
         # owned_simulator is set this early only for a device taken over from
         # the previous test run (claim_kept_simulator).
-        booted = [d for d in devices if d["state"] != "Shutdown" and d["udid"].upper() != self.owned_simulator and
-                  (not self.opts["allow_external_activity"] or d["udid"].upper() == self.opts["udid"])]
+        booted = self.unexpected_devices(devices)
         if booted:
             raise SafetyError("a simulator is already active; shut down that specific device before validation: "
                               + ", ".join(d["udid"] for d in booted))
-        if self.opts["udid"] and not any(d["udid"].upper() == self.opts["udid"] for d in devices):
-            raise SafetyError("the selected simulator is missing/unavailable")
+        self.validate_destination(devices)
 
     def admission(self, phase):
         sample = health()
@@ -1025,16 +1143,14 @@ class Supervisor:
         if reason:
             return reason
         if not self.opts["allow_external_activity"]:
-            reason = foreign_reason()
+            reason = foreign_reason(peer=self.peer())
             if reason:
                 return reason
         elif not self.opts["udid"]:
             return None
         devices = self.devices()
-        if self.opts["udid"] and not any(d["udid"].upper() == self.opts["udid"] for d in devices):
-            raise SafetyError("the selected simulator is missing/unavailable")
-        if any(d["state"] != "Shutdown" and d["udid"].upper() != self.owned_simulator and
-               (not self.opts["allow_external_activity"] or d["udid"].upper() == self.opts["udid"]) for d in devices):
+        self.validate_destination(devices)
+        if self.unexpected_devices(devices):
             reason = reason or "another simulator is active"
         return reason
 
@@ -1136,6 +1252,12 @@ class Supervisor:
             stream.write(shlex.join(command) + "\n")
             stream.flush()
             cwd = self.project_root if Path(command[0]).name == "xcodebuild" else ROOT
+            if phase == "simulator-boot" and self.opts["paired"]:
+                # The queue may have waited since the post-compile check. Never
+                # claim a device that somebody else booted in the meantime.
+                self.preflight()
+                self.owned_simulator = self.opts["udid"]
+                self.publish_pair()
             process = subprocess.Popen(["/usr/bin/nice", "-n", "10", *command], cwd=cwd,
                                        env=self.env, stdout=stream, stderr=subprocess.STDOUT,
                                        start_new_session=True)
@@ -1422,6 +1544,7 @@ class Supervisor:
                 say("the kept simulator is no longer booted; starting it the usual way")
                 self.kept_simulator = False
                 self.owned_simulator = None
+                self.publish_pair()
             self.keepable = False
             if self.kept_simulator:
                 # Nothing to boot and no boot surge to wait out. On a finished
@@ -1431,8 +1554,9 @@ class Supervisor:
             else:
                 self.cooldown("before-simulator-boot")
                 self.preflight()  # Catch devices/foreign work started during compilation/cooldown.
-                self.owned_simulator = self.opts["udid"]
-                self.run("simulator-boot", self.simctl("boot", self.owned_simulator), timeout=120)
+                if not self.opts["paired"]:
+                    self.owned_simulator = self.opts["udid"]
+                self.run("simulator-boot", self.simctl("boot", self.opts["udid"]), timeout=120)
                 self.run("simulator-ready", self.simctl("bootstatus", self.owned_simulator, "-b"), timeout=180)
                 self.cooldown("before-test-execution")
             if mode == "ui-test":
@@ -1733,6 +1857,8 @@ def main(argv):
     reason = None
     try:
         opts = options(argv, os.environ)
+        if opts["paired"]:
+            say("paired devices: monitored Jerreader Apple lane + two-core Android 5580 only")
         if opts["allow_high_load"]:
             say("explicit session exception: the settle wait between simulator/emulator phases ignores load; serial lock and other checks remain active")
         if opts["allow_external_activity"]:
@@ -1817,7 +1943,7 @@ def main(argv):
             (space, kind, "unknown" if drop is None else "%.2f GiB" % drop))
         supervisor.version = inputs.project_version(ROOT, opts["mode"].startswith("android"))
         supervisor.register_pending()
-        with validation_lock(wait=True, timeout=opts["queue_timeout"], on_wait=supervisor.queued, quick=quick_check(opts)):
+        with supervisor.lane_lock(wait=True):
             supervisor.host_wait = round(time.monotonic() - supervisor.started, 3)
             supervisor.check_pending()
             keep = False
@@ -1875,6 +2001,7 @@ def main(argv):
                            reason=reason, last_health=supervisor.latest,
                            allow_high_load=supervisor.opts["allow_high_load"],
                            allow_external_activity=supervisor.opts["allow_external_activity"],
+                           paired_devices=opts["paired"], lock="android-device" if supervisor.paired_android else "host",
                            jobs=supervisor.opts["jobs"],
                            simulator_reused=supervisor.kept_simulator,
                            simulator_left_booted=supervisor.left_booted,

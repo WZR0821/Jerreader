@@ -41,6 +41,7 @@
 - 不需要模拟器的 iOS 构建和 IPA 打包优先用 `scripts/background_build.py submit` 提交到登录会话之外运行（默认 Release 构建 + 未签名 IPA）：watchdog 结束登录会话时任务不会被杀，重新登录后用 `status` / `wait` / `collect` 取结果。它在源码副本里调用同一个 `scripts/safe_xcodebuild.sh`，共用主机锁，仍是一次尝试、不重试，不算绕开入口。模拟器/UI 测试和 Android 不走后台入口。
 - iOS、主机回归和 Android 打包共用主机排队锁。Android 构建从仓库根目录使用 `scripts/safe_android_build.sh`，默认 4 个 worker、不开项目级并行、不留常驻 daemon；已有打包脚本也走此入口。排队默认每个等待点最多 1 小时，超时不启动该阶段，可用 `JERREADER_QUEUE_TIMEOUT_SECONDS` 在 1–43200 秒内调整；等待不是失败重试。
 - 外部 Gradle daemon 只有在日志可确认最后状态为空闲时不阻挡；活跃或无法确认的进程继续等待。不得为抢占队列擅自停止其他项目。共享入口只能约束接入它的任务；运行中若外部又启动竞争构建，仍中止本次任务，不自动重试。
-- 不得并行执行 iOS 构建、Android/Gradle 构建、模拟器测试、多个 DerivedData 构建或多代理构建。长时间构建中也不得启动第二个构建。
+- 默认串行。不得并行执行两个构建，包括 iOS 与 Gradle、多个 DerivedData 或多代理构建。
+- 2026-12-23 用户指定唯一例外。提交代码后，两条命令各自临时设置 `JERREADER_PAIRED_DEVICES=1`，已打包的 Android 设备测试可与本仓库一次 iOS 编译、主机测试或单台 iPhone / iPad 测试并行。安卓只用 JerreaderQA_API35_20261007（emulator-5580、`JERREADER_ANDROID_GUEST_CORES=2`、无窗口 SwiftShader、关闭 Vulkan），苹果只用 Jerreader iPhone 15 Pro Max 或 Jerreader iPad Pro 11 M1，始终一次一台。其他工程的构建或模拟器要等，不能替它关。不得叠加外部活动豁免。手势、动画、性能用例单独跑。若并行更慢或超时就恢复串行，失败用例单独诊断一次，禁止自动重试。显示异常或重启立即停，本版不再配对并告知用户。详见 [安全验证说明](docs/IOS_SAFE_TESTING.md)。
 - 不得执行 `simctl erase all`、`simctl delete all`、针对所有设备的 shutdown，也不得终止 `WindowServer`。如再次出现屏幕卡顿、黑屏或显示延迟，立即停止当前验证，不得继续重试。
 - 保护脚本通过 `scripts/safe_ios_validation.py` 统一持锁、监测和清理；不得绕开入口直接运行内部编译命令。模拟器测试必须先编译一次，等待资源稳定后只启动指定设备，再执行 `test-without-building`；上一轮测试留下的同一台设备直接复用，不再开机和等待。安全中止不能作为抬高阈值或自动重试的理由。细节见 `docs/IOS_SAFE_TESTING.md`。

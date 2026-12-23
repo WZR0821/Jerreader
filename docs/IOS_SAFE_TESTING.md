@@ -8,6 +8,15 @@
 
 这台 Intel Mac 曾在“编译后立即启动 iOS 18.2 模拟器”时出现 134.94 的系统负载，并有 WindowServer watchdog 历史。降低并发、分开编译和运行能让机器保持可用；用户态监测拦不住显示驱动卡死，也不能用一次成功推算长期成功率。
 
+## 2026-12-23 用户指定的单台苹果设备与安卓配对例外
+
+默认串行。只有当前任务已授权并预告目标、代码已提交，两条命令各自临时设 `JERREADER_PAIRED_DEVICES=1` 时，`scripts/safe_android_build.sh test` 可与同仓库一次 `test`、`ui-test`、`build`、`analyze` 或 `host-test` 同跑。不要写进工程或 shell 配置。两个构建始终互斥。现行例外优先于下文历史记录。
+
+- 安卓先串行打包，测试只用核验通过的 APK。配对只拿安卓设备锁，固定 JerreaderQA_API35_20261007、emulator-5580、`JERREADER_ANDROID_GUEST_CORES=2`、无窗口 SwiftShader、关闭 Vulkan。苹果持主机锁。普通任务还要排除安卓设备锁，防止在开机前的空档误入。
+- 只认可相同仓库、持锁的对方进程和指定设备。苹果只选 Jerreader iPhone 15 Pro Max 或 Jerreader iPad Pro 11 M1，开机前重新查清单，不能双开。安卓不接管苹果的保留设备。其他工程的构建或模拟器照旧排队，运行中出现冲突则中止自己的任务。不得叠加 `JERREADER_SESSION_ALLOW_EXTERNAL_ACTIVITY`。
+- 两端单独指定授权和唯一目标，内存、磁盘、监测、稳定等待、阶段时限及失败不重试均不变。设备阶段结束还会核对源码和产物，测试期间只在仓库外写草稿。日志摘要记录 paired_devices 和 lock。
+- 首轮用相同非计时短测比较单跑和配对的总用时与各自用时。并行更慢或超时退回串行，普通失败或超时的用例另做一次单跑诊断。手势、动画、性能一开始就单跑。显示卡顿、黑屏、显示延迟或重启时立即停，本版不再配对并通知用户。
+
 ## 日常入口
 
 所有命令从仓库根目录执行。需要完整 Xcode；如果 `xcode-select -p` 返回 Command Line Tools，给当前终端设置 `DEVELOPER_DIR`，指向已安装 Xcode 的 `Contents/Developer`，不修改全局设置。
@@ -118,13 +127,13 @@ Android 设备验收同样通过共享入口 `scripts/safe_android_build.sh test
 | 运行中保护 | 每轮约 5 秒采样（系统查询耗时另计）；内存压力非正常、可用百分比低于 15%、磁盘不足 12 GiB 时中止 |
 | 启动内存余量 | `memory_pressure -Q` 的 system-wide free percentage 至少 20%；该值是系统报告值，不等同于单一 App 可分配内存 |
 | 查询失败 | 尚未启动时关闭队列并等待监测恢复，仍受排队超时约束；运行中停止并清理，不能因为缺少数据而放行 |
-| 互斥 | 主机测试、iOS 与 Android 验证共用 flock；启动前发现竞争任务就排队，运行中出现新的竞争构建则中止本次任务；不自动重试 |
+| 互斥 | 默认共用主机 flock，显式配对的 android-test 单用安卓设备锁。启动前发现竞争任务就排队，运行中出现新的竞争构建则中止本次任务；不自动重试 |
 | Gradle | 仅日志最后明确记录为空闲的 daemon 可放行；活跃、日志缺失或未知状态继续等待，不用低 CPU 利用率猜测。外部 daemon 不会被自动关闭 |
 | 中断 | 向本次命令独立进程组及可由父进程链确认归属的独立 Gradle 子进程组依次发 INT/TERM/KILL；不 killall，不操作 WindowServer；系统托管 XPC 服务仍可能在进程组之外 |
 | 缓存 | 固定 DerivedData；不自动清缓存，不用更换目录重试 |
 | 重试 | 编译和测试都无自动重试，故障必须先查日志 |
 
-监测能拦截后来启动的竞争任务，但不能阻止外部工具启动它们；iOS、Android 构建和设备测试仍需使用者保持串行。nice 是优先级，不是 CPU/GPU 硬配额。CPU、内存和温控正常也不能证明 Intel 显示驱动安全：2026-11-13 的崩溃发生在机器空闲时。
+监测能拦截后来启动的竞争任务，但不能阻止外部工具启动它们；除 2026-12-23 的设备配对例外，构建和测试须串行。nice 是优先级，不是 CPU/GPU 硬配额。CPU、内存和温控正常也不能证明 Intel 显示驱动安全：2026-11-13 的崩溃发生在机器空闲时。
 
 可选环境变量保留 `JERREADER_CONFIGURATION=Debug|Release`、`JERREADER_DRY_RUN=1` 和筛选器；`JERREADER_BUILD_JOBS` 接受 1–8，默认 4；`JERREADER_SIMULATOR_KEEP_SECONDS` 接受 0–1800，默认 300，0 表示每轮测试后都关机。dry run 仅做预检和展示基础参数，不执行完整测试链路。Android 入口用于本机 macOS，复用同一套资源监测；它不要求安装 Xcode，但仍检测已启动的模拟器进程。
 
