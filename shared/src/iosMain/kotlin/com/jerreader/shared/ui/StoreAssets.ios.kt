@@ -11,4 +11,4 @@ internal actual fun storeImage(p: StorePalette, dark: Boolean, desk: Boolean, ho
 internal actual fun storeTile(name: String): ImageBitmap? = null
 
 @Composable
-internal actual fun storeGlyphs(theme: String): Map<String, String> = emptyMap()
+internal actual fun storeGlyphs(theme: String): Map<String, String>? = emptyMap()

@@ -90,8 +90,10 @@ struct JerreaderApp: App {
 #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("--jerreader-store-background-home") {
                 JerreaderCanvasBackground(home: true)
+                    .modifier(LearningFixtureColorScheme(scheme: learningFixtureColorScheme))
             } else if ProcessInfo.processInfo.arguments.contains("--jerreader-store-background-page") {
                 JerreaderCanvasBackground()
+                    .modifier(LearningFixtureColorScheme(scheme: learningFixtureColorScheme))
             } else if ProcessInfo.processInfo.arguments.contains("--jerreader-store-narrow") {
                 // A constrained pane exercises the same fallback on iPad without
                 // manipulating the host window manager or any neighbouring app.

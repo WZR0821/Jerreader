@@ -160,6 +160,7 @@ private struct CurtainMovement: ViewModifier {
 /// Repeat precisely the full-window crop behind the lintel, then fade its last
 /// twenty points. A crop recomputed at header height would move the scenery.
 private struct StorefrontPage: ViewModifier {
+    @Environment(\.isSearching) private var isSearching
     let title: StoreTitle
     var appearance = StoreAppearance()
     let home: Bool
@@ -169,7 +170,7 @@ private struct StorefrontPage: ViewModifier {
             let pad = geo.size.width >= 600
             let height: CGFloat = pad ? 84 : 108
             let p = appearance.palette
-            let top = max(0, height - geo.frame(in: .global).minY)
+            let top = isSearching ? 0 : max(0, height - geo.frame(in: .global).minY)
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .foregroundStyle(p.text.storeColor)
@@ -196,10 +197,12 @@ private struct StorefrontPage: ViewModifier {
                         }
                         .frame(height: p.railHeight)
                         .offset(y: height - (p.sign == .curtain ? 56 : p.railHeight))
-                    }.ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
+                    }.ignoresSafeArea().opacity(isSearching ? 0 : 1).allowsHitTesting(false).accessibilityHidden(true)
                 }
                 .overlay(alignment: .topLeading) {
                     StoreSignboard(title: title)
+                        .opacity(isSearching ? 0 : 1)
+                        .accessibilityHidden(isSearching)
                         .padding(.leading, pad ? 64 : 20)
                         .padding(.top, height - (p.sign == .curtain ? 54 : p.sign == .inlay ? 53 : p.sign == .stand ? 48 : 43))
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

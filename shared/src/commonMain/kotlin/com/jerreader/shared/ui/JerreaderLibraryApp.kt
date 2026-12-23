@@ -390,13 +390,13 @@ fun JerreaderLibraryApp(
 
     JerreaderGlassScope {
     Scaffold(
-        modifier = modifier.fillMaxSize().jerreaderCanvasBackground(home = searchQuery.isBlank()),
+        modifier = modifier.fillMaxSize().jerreaderCanvasBackground(home = false),
         containerColor = Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onBackground,
         bottomBar = bottomBar,
         topBar = {
             Column(Modifier.fillMaxWidth()) {
-                StoreLintel(StoreTitle.SHELF, home = searchQuery.isBlank()) {
+                StoreLintel(StoreTitle.SHELF, home = false) {
                     LibraryToolbarCapsule {
                     LibraryToolbarButton(
                         icon = JerreaderIcon.PLUS,
@@ -863,7 +863,7 @@ private fun LibrarySearchField(value: String, onValueChange: (String) -> Unit) {
         modifier = Modifier.fillMaxWidth(),
         // 2.10.0 (A2): iOS 26's search field is 44 high with a capsule outline.
         shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
+        color = jerreaderPalette.paper
     ) {
         Row(
             modifier = Modifier.heightIn(min = 44.dp).padding(horizontal = 12.dp),

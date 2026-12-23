@@ -368,11 +368,12 @@ class LearningUiParityTest {
         val glass = choice == JerreaderAccent.OCEAN
         val name = "u1-" + choice.storefront.name.lowercase() + if (dark) "-dark-" else "-light-"
         fun fixture(shelf: Boolean = false, many: Boolean = false, empty: Boolean = false,
-                    texture: Boolean = true, background: Boolean? = null): ActivityScenario<LearningUiFixtureActivity> {
+                    texture: Boolean = true, background: Boolean? = null, opaque: Boolean = false): ActivityScenario<LearningUiFixtureActivity> {
             val intent = Intent(context, LearningUiFixtureActivity::class.java)
                 .putExtra("storeChoice", choice.name).putExtra("storeTexture", texture)
                 .putExtra("dark", dark).putExtra("empty", empty)
                 .putExtra("storeMany", many).putExtra("storeShelf", shelf)
+                .putExtra("storeOpaque", opaque)
             if (background != null) intent.putExtra("storeBackgroundOnly", background)
             return ActivityScenario.launch(intent)
         }
@@ -444,6 +445,7 @@ class LearningUiParityTest {
                 fixture(shelf = true, many = true, texture = false).use { waitFor("小说"); capture(name + "flat-home") }
                 fixture(texture = false).use { waitFor("开始复习 · 5"); capture(name + "flat-today") }
                 settingsPage(false)
+                fixture(opaque = true).use { waitFor("开始复习 · 5"); capture(name + "opaque-today") }
             }
         } finally {
             settings.updateTheme(original.theme)

@@ -292,7 +292,7 @@ struct LearningOutlineButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(compact ? .footnote.weight(.semibold) : .subheadline.weight(.semibold))
-            .foregroundStyle(JerreaderTheme.accent)
+            .foregroundStyle(JerreaderTheme.text)
             .lineLimit(1)
             .minimumScaleFactor(0.85)
             .padding(.horizontal, compact ? 11 : 14)

@@ -676,7 +676,21 @@ struct JerreaderSurfacePolicy: DynamicProperty {
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    var solid: Bool { reduceTransparency || contrast == .increased || typeSize.isAccessibilitySize }
+    // Supply the same policy inputs to the isolated UI fixture without
+    // changing the simulator's accessibility configuration.
+    static func needsOpaqueSurfaces(_ reduce: Bool, _ contrast: ColorSchemeContrast) -> Bool {
+        #if DEBUG
+        if fixtureOpaque { return true }
+        #endif
+        return reduce || contrast == .increased
+    }
+
+    #if DEBUG
+    private static let fixtureOpaque = ProcessInfo.processInfo.arguments.contains("--jerreader-learning-ui-fixture")
+        && ProcessInfo.processInfo.arguments.contains("--jerreader-store-opaque")
+    #endif
+
+    var solid: Bool { Self.needsOpaqueSurfaces(reduceTransparency, contrast) || typeSize.isAccessibilitySize }
     var drawsGlass: Bool { JerreaderGlass.isActive && !solid }
 }
 

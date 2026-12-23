@@ -68,7 +68,7 @@ fun StoreSignboard(title: StoreTitle, modifier: Modifier = Modifier) {
         Row(frame, horizontalArrangement = Arrangement.spacedBy(gap.dp), verticalAlignment = Alignment.CenterVertically) {
             title.label.forEachIndexed { i, letter ->
                 val path = remember(glyphs, letter) {
-                    glyphs[letter.toString()]?.let { PathParser().parsePathString(it).toPath().also { path ->
+                    glyphs?.get(letter.toString())?.let { PathParser().parsePathString(it).toPath().also { path ->
                         path.fillType = PathFillType.NonZero
                     } }
                 }
@@ -89,7 +89,9 @@ fun StoreSignboard(title: StoreTitle, modifier: Modifier = Modifier) {
                     .then(if (solid) Modifier.background(p.signFill.first()) else
                         Modifier.background(Brush.verticalGradient(p.signFill)).storeTexture("cloth"))
                 Box(cell, contentAlignment = Alignment.Center) {
-                    if (path == null) Text(letter.toString(), color = p.letters.first(), fontSize = size.sp)
+                    // Reserve the exact advance until the process-wide title file is ready.
+                    if (glyphs == null) Spacer(Modifier.size(size.dp))
+                    else if (path == null) Text(letter.toString(), color = p.letters.first(), fontSize = size.sp)
                     else Canvas(Modifier.size(size.dp)) {
                         val ink = if (solid) SolidColor(if (p.sign == StoreSign.CUTOUT) p.text else p.letters.first())
                             else Brush.verticalGradient(p.letters, endY = 1000f)

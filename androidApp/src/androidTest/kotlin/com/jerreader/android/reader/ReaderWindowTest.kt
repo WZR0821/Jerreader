@@ -74,7 +74,7 @@ class ReaderWindowTest {
     @Test fun storefrontReaderLight() = storefrontReader(false)
     @Test fun storefrontReaderDark() = storefrontReader(true)
 
-    private fun storefrontReader(dark: Boolean) = withReader(filler = 18) { activity ->
+    private fun storefrontReader(dark: Boolean) = withReader(filler = 18, glass = true) { activity ->
         val name = if (dark) "u1-glass-dark-" else "u1-glass-light-"
         withContext(Dispatchers.Main) {
             val paper = if (dark) com.jerreader.shared.library.ReaderThemeOption.DARK
@@ -896,6 +896,7 @@ class ReaderWindowTest {
 
     private fun withReader(
         filler: Int = 0,
+        glass: Boolean = false,
         quick: Boolean = true,
         edgesTurnPages: Boolean = false,
         tapGrid: Boolean = false,
@@ -908,6 +909,7 @@ class ReaderWindowTest {
         val originalService = graph.translationService
         val originalSettings = graph.translationSettings.preferences.value
         val originalLayout = graph.appSettings.preferences.value.layoutMode
+        val originalTheme = graph.appSettings.preferences.value.theme
         val source = File(context.cacheDir, "jerreader-window-${UUID.randomUUID()}.epub")
         createSyntheticEpub(source, fillerParagraphs = filler, tapGrid = tapGrid, wordGrid = wordGrid)
         source.setLastModified(1_700_700_000_000)
@@ -915,6 +917,7 @@ class ReaderWindowTest {
         val book = graph.importService.importPublication(Uri.fromFile(source)).book
         try {
             val stored = PublicationIntegrity.capture(graph.publicationStore.resolvePublication(book.publicationFileName))
+            if (glass) graph.appSettings.updateTheme(com.jerreader.shared.ui.JerreaderAccent.OCEAN)
             graph.appSettings.updateLayoutMode(ReaderLayoutMode.STANDARD)
             graph.translationService = service
             graph.translationSettings.updateQuickTranslationEnabled(quick)
@@ -939,6 +942,7 @@ class ReaderWindowTest {
             assertTrue("fixture changed", PublicationIntegrity.isUnchanged(sourceSnapshot))
             assertTrue("stored EPUB changed", PublicationIntegrity.isUnchanged(stored))
         } finally {
+            if (glass) graph.appSettings.updateTheme(originalTheme)
             graph.appSettings.updateLayoutMode(originalLayout)
             graph.translationService = originalService
             graph.translationSettings.updateQuickTranslationEnabled(originalSettings.quickTranslationEnabled)

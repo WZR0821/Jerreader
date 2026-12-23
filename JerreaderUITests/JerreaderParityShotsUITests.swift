@@ -43,7 +43,7 @@ final class JerreaderParityShotsUITests: XCTestCase {
     // U1. All pages use the app's navigation stacks. The two blank plates
     // use the same background view with the foreground removed for sampling.
     private func storeLaunch(_ raw: String, _ page: String, many: Bool = false,
-                             empty: Bool = false, texture: Bool = true, narrow: Bool = false) {
+                             empty: Bool = false, texture: Bool = true, narrow: Bool = false, opaque: Bool = false) {
         app?.terminate()
         app = XCUIApplication()
         var args = ["--jerreader-learning-ui-fixture", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
@@ -54,6 +54,7 @@ final class JerreaderParityShotsUITests: XCTestCase {
         if page.hasPrefix("background-") { args.append("--jerreader-store-" + page) }
         if dark { args.append("--jerreader-learning-ui-dark") }
         if narrow { args.append("--jerreader-store-narrow") }
+        if opaque { args.append("--jerreader-store-opaque") }
         if many { args.append("--jerreader-store-many") }
         if empty { args.append("--jerreader-learning-ui-empty") }
         app.launchArguments = args
@@ -126,6 +127,8 @@ final class JerreaderParityShotsUITests: XCTestCase {
             storeLaunch("ocean", page, many: page == "home", texture: false)
             frame("flat-" + page)
         }
+        storeLaunch("ocean", "today", opaque: true)
+        frame("opaque-today")
         for page in ["background-home", "background-page"] {
             storeLaunch("ocean", page, empty: true)
             frame(page)
@@ -638,6 +641,7 @@ final class JerreaderParityShotsUITests: XCTestCase {
             "-translation.quickSentenceEnabled", "YES", "-reader.window.outsideTap", "closeOnly",
             "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-ApplePersistenceIgnoreState", "YES",
         ]
+        if storeShots { app.launchArguments += ["-appearance.theme-color", "ocean"] }
         app.launch()
         guard readerSettings.waitForExistence(timeout: 60) else {
             miss("reader-window-translation", "the sample book did not open")

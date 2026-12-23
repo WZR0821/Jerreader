@@ -167,17 +167,23 @@ internal actual fun storeTile(name: String): ImageBitmap? {
 private val signs = StoreAssetSlot<Unit, Map<String, Map<String, String>>>()
 
 @Composable
-internal actual fun storeGlyphs(theme: String): Map<String, String> {
+internal actual fun storeGlyphs(theme: String): Map<String, String>? {
     val assets = LocalContext.current.assets
     val fonts = storeAsset(Unit, { signs.peek(Unit) }) {
         signs.load(Unit) {
-            val themes = JSONObject(assets.open("Storefront/titles.json").bufferedReader().use { it.readText() })
-                .getJSONObject("themes")
-            themes.keys().asSequence().associateWith { name ->
-                val glyphs = themes.getJSONObject(name).getJSONObject("glyphs")
-                glyphs.keys().asSequence().associateWith { glyphs.getJSONObject(it).getString("d") }
+            try {
+                val themes = JSONObject(assets.open("Storefront/titles.json").bufferedReader().use { it.readText() })
+                    .getJSONObject("themes")
+                themes.keys().asSequence().associateWith { name ->
+                    val glyphs = themes.getJSONObject(name).getJSONObject("glyphs")
+                    glyphs.keys().asSequence().associateWith { glyphs.getJSONObject(it).getString("d") }
+                }
+            } catch (_: IOException) {
+                emptyMap()
+            } catch (_: org.json.JSONException) {
+                emptyMap()
             }
         }
     }
-    return fonts?.get(theme).orEmpty()
+    return fonts?.let { it[theme].orEmpty() }
 }

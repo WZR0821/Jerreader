@@ -43,10 +43,10 @@ final class DesignTokenTests: XCTestCase {
     }
 
     private func rgba(_ color: Color, dark: Bool, highContrast: Bool = false) -> RGBA {
-        let traits = UITraitCollection {
-            $0.userInterfaceStyle = dark ? .dark : .light
-            $0.accessibilityContrast = highContrast ? .high : .normal
-        }
+        let traits = UITraitCollection(traitsFrom: [
+            UITraitCollection(userInterfaceStyle: dark ? .dark : .light),
+            UITraitCollection(accessibilityContrast: highContrast ? .high : .normal)
+        ])
         let ui = UIColor(color).resolvedColor(with: traits)
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         ui.getRed(&r, green: &g, blue: &b, alpha: &a)
@@ -142,6 +142,10 @@ final class DesignTokenTests: XCTestCase {
     }
 
     func testIncreasedContrastUsesBodyTextAndDoublesSeparatorOpacity() {
+        XCTAssertFalse(JerreaderSurfacePolicy.needsOpaqueSurfaces(false, .standard))
+        XCTAssertTrue(JerreaderSurfacePolicy.needsOpaqueSurfaces(true, .standard))
+        XCTAssertTrue(JerreaderSurfacePolicy.needsOpaqueSurfaces(false, .increased))
+        XCTAssertTrue(JerreaderSurfacePolicy.needsOpaqueSurfaces(true, .increased))
         for choice in JerreaderThemeColorChoice.visible {
             let detail = JerreaderTheme.color(\.secondaryText, for: choice)
             let rule = JerreaderTheme.color(\.separator, for: choice)

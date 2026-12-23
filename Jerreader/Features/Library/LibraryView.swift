@@ -271,7 +271,7 @@ struct LibraryView: View {
                     bookGrid
                 }
             }
-            .storePage(.shelf, home: trimmedSearchText.isEmpty)
+            .storePage(.shelf)
             // Its own view, apart from the shelf's other alert below.
             .alert(
                 Text(libraryPrompt?.title ?? ""),

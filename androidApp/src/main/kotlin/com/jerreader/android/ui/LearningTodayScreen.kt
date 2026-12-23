@@ -281,7 +281,7 @@ private fun TodayHeading(title: String) {
         title,
         modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 2.dp).semantics { heading() },
         style = JerreaderLearningType.subheadline.copy(fontWeight = FontWeight.SemiBold),
-        color = MaterialTheme.colorScheme.plainSecondary
+        color = jerreaderPalette.store.text
     )
 }
 
@@ -315,7 +315,7 @@ private fun TodayBookRow(
     onPractice: (ReadingBookRow) -> Unit
 ) {
     val book = row.book
-    val secondary = MaterialTheme.colorScheme.plainSecondary
+    val secondary = jerreaderPalette.store.text
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -383,7 +383,7 @@ private fun TodayRecentSection(
     onOpenWord: (String) -> Unit,
     onCollect: (LearningWordTag) -> Unit
 ) {
-    val secondary = MaterialTheme.colorScheme.plainSecondary
+    val secondary = jerreaderPalette.store.text
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Column(
             Modifier

@@ -28,7 +28,7 @@ import kotlin.math.roundToInt
 
 @Composable internal expect fun storeImage(p: StorePalette, dark: Boolean, desk: Boolean, home: Boolean): ImageBitmap?
 @Composable internal expect fun storeTile(name: String): ImageBitmap?
-@Composable internal expect fun storeGlyphs(theme: String): Map<String, String>
+@Composable internal expect fun storeGlyphs(theme: String): Map<String, String>?
 
 internal fun Modifier.storeScene(home: Boolean, desk: Boolean = false, lintel: Boolean = false): Modifier = composed {
     val colors = jerreaderPalette

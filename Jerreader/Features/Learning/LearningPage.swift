@@ -39,7 +39,7 @@ struct LearningHint: View {
     var body: some View {
         Text(text)
             .font(.subheadline)
-            .foregroundStyle(JerreaderTheme.secondaryText)
+            .foregroundStyle(JerreaderTheme.text)
             .fixedSize(horizontal: false, vertical: true)
     }
 }

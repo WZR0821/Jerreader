@@ -298,7 +298,7 @@ internal fun LibraryShelfDateLine(text: String, modifier: Modifier = Modifier) {
         text = text,
         modifier = modifier,
         style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.plainSecondary,
+        color = jerreaderPalette.store.text,
         maxLines = 1
     )
 }
@@ -595,7 +595,7 @@ internal fun LibraryShelfSectionHeader(
                 text = detail,
                 modifier = Modifier.alignByBaseline(),
                 style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                color = MaterialTheme.colorScheme.plainSecondary,
+                color = jerreaderPalette.store.text,
                 maxLines = 1,
                 // A format filter puts its name before the count (2.5.0).
                 overflow = TextOverflow.Ellipsis
@@ -872,7 +872,7 @@ internal fun LibraryBookTile(
     val progress = book.lastReadProgress
     val isStarted = LibraryShelfFormat.isStarted(progress)
     val isFinished = LibraryShelfFormat.isFinished(progress)
-    val secondary = MaterialTheme.colorScheme.plainSecondary
+    val secondary = jerreaderPalette.store.text
     Column(modifier = modifier.fillMaxWidth()) {
         Box(
             modifier = Modifier
@@ -1024,7 +1024,7 @@ internal fun LibraryBookTile(
                     .background(colors.accentFill, CircleShape)
                     .padding(horizontal = 7.dp, vertical = 3.dp),
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = colors.accent,
+                color = jerreaderPalette.store.text,
                 maxLines = 1
             )
         }
@@ -1089,7 +1089,7 @@ internal fun LibraryNoMatchView(
             Text(
                 text = "请清除搜索文字，或切换文件夹、格式。",
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.plainSecondary,
+                color = jerreaderPalette.store.text,
                 textAlign = TextAlign.Center
             )
         }
@@ -1188,7 +1188,7 @@ internal fun LibraryEmptyShelfContent(
     onRestore: (() -> Unit)?,
     modifier: Modifier = Modifier
 ) {
-    val secondary = MaterialTheme.colorScheme.plainSecondary
+    val secondary = jerreaderPalette.store.text
     Column(
         modifier = modifier.widthIn(max = 360.dp).fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally

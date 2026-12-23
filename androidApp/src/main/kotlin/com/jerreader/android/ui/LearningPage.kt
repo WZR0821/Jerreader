@@ -323,7 +323,7 @@ fun LearningButton(
     val themed = !destructive && tint == null
     val foreground = when (kind) {
         LearningButtonKind.FILLED -> if (themed) palette.store.buttonText else palette.onAccent
-        LearningButtonKind.TINTED -> if (themed) palette.store.text else color
+        LearningButtonKind.TINTED, LearningButtonKind.OUTLINE -> if (themed) palette.store.text else color
         else -> color
     }
     val style = when (kind) {
@@ -414,7 +414,7 @@ fun LearningHint(text: String, modifier: Modifier = Modifier) {
         text = text,
         modifier = modifier,
         style = JerreaderLearningType.subheadline,
-        color = MaterialTheme.colorScheme.plainSecondary
+        color = jerreaderPalette.store.text
     )
 }
 

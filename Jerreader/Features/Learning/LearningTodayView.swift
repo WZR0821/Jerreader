@@ -328,7 +328,7 @@ struct LearningTodayView: View {
     private func smallHeading(_ title: String) -> some View {
         Text(title)
             .font(.subheadline.weight(.semibold))
-            .foregroundStyle(JerreaderTheme.secondaryText)
+            .foregroundStyle(JerreaderTheme.text)
             .padding(.horizontal, 4)
             .padding(.top, 2)
             .accessibilityAddTraits(.isHeader)
@@ -370,14 +370,14 @@ struct LearningTodayView: View {
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                     HStack(spacing: 6) {
-                        LearningChip(text: book.format == .comic ? "漫画" : "书", tint: JerreaderTheme.secondaryText)
+                        LearningChip(text: book.format == .comic ? "漫画" : "书", tint: JerreaderTheme.text)
                         Text("\(Int((book.lastReadProgress * 100).rounded()))%")
                             .font(.caption)
-                            .foregroundStyle(JerreaderTheme.secondaryText)
+                            .foregroundStyle(JerreaderTheme.text)
                     }
                     Text("待复习 \(row.due) · 词句 \(row.total)")
                         .font(.caption)
-                        .foregroundStyle(JerreaderTheme.secondaryText)
+                        .foregroundStyle(JerreaderTheme.text)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -413,7 +413,7 @@ struct LearningTodayView: View {
                     if overview.newTags.isEmpty {
                         Text("上次复习之后收下的词会出现在这里。")
                             .font(.footnote)
-                            .foregroundStyle(JerreaderTheme.secondaryText)
+                            .foregroundStyle(JerreaderTheme.text)
                     } else {
                         ForEach(overview.newTags) { tag in
                             NavigationLink {

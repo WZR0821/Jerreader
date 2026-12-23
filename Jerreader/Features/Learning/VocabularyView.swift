@@ -232,7 +232,7 @@ struct VocabularyView: View {
             }
             Text(title)
                 .font(.caption2)
-                .foregroundStyle(selected ? JerreaderTheme.accent : JerreaderTheme.secondaryText)
+                .foregroundStyle(JerreaderTheme.text)
                 .lineLimit(1)
                 .frame(width: 58)
         }
@@ -364,7 +364,7 @@ struct VocabularyView: View {
                             .foregroundStyle(item.tint)
                         Text(item.title)
                             .font(.caption)
-                            .foregroundStyle(selected ? JerreaderTheme.text : JerreaderTheme.secondaryText)
+                            .foregroundStyle(JerreaderTheme.text)
                     }
                     .frame(maxWidth: .infinity, minHeight: 52)
                     .background(

@@ -576,7 +576,7 @@ private fun NotebookStatusBar(
                 Text(
                     text = item.title,
                     style = JerreaderLearningType.caption,
-                    color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.plainSecondary
+                    color = jerreaderPalette.store.text
                 )
             }
         }
@@ -1001,7 +1001,7 @@ private fun NotebookShelfChip(
             text = title,
             modifier = Modifier.width(58.dp),
             style = JerreaderLearningType.caption2,
-            color = if (selected) palette.accent else MaterialTheme.colorScheme.plainSecondary,
+            color = palette.store.text,
             textAlign = TextAlign.Center,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis

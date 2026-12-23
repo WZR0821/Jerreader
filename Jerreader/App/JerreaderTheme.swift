@@ -107,7 +107,7 @@ private struct StoreContrastColor: ShapeStyle, Hashable {
 
     func resolve(in environment: EnvironmentValues) -> Color.Resolved {
         let palette = theme.palette(dark: environment.colorScheme == .dark)
-        let high = environment.colorSchemeContrast == .increased || environment.accessibilityReduceTransparency
+        let high = JerreaderSurfacePolicy.needsOpaqueSurfaces(environment.accessibilityReduceTransparency, environment.colorSchemeContrast)
         switch role {
         case .secondaryText:
             return (high ? palette.text : palette.secondaryText).storeColor.resolve(in: environment)

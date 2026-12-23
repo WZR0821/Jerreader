@@ -530,7 +530,7 @@ struct TranslateToolView: View {
                 HStack(spacing: 6) {
                     Label("服务", systemImage: providerSymbol)
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(JerreaderTheme.secondaryText)
+                        .foregroundStyle(JerreaderTheme.text)
                     Spacer(minLength: 8)
                     Text(provider.shortTitle)
                         .font(.subheadline.weight(.semibold))
@@ -607,7 +607,7 @@ struct TranslateToolView: View {
 
                 Text("词典结果已自动记入历史；收藏后会保留在生词本。")
                     .font(.caption)
-                    .foregroundStyle(JerreaderTheme.secondaryText)
+                    .foregroundStyle(JerreaderTheme.text)
                     .padding(.horizontal, 4)
             }
         } else if mode == .word, let wordLookupErrorMessage {

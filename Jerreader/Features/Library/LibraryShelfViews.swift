@@ -79,7 +79,7 @@ struct LibraryShelfDateLine: View {
         TimelineView(.everyMinute) { context in
             Text(LibraryShelfDate.string(from: context.date))
                 .font(.footnote)
-                .foregroundStyle(JerreaderTheme.secondaryText)
+                .foregroundStyle(JerreaderTheme.text)
         }
     }
 }
@@ -689,14 +689,14 @@ struct LibraryBookTile: View {
     private var authorText: some View {
         Text(book.author)
             .font(.footnote)
-            .foregroundStyle(JerreaderTheme.secondaryText)
+            .foregroundStyle(JerreaderTheme.text)
     }
 
     /// 截图 (2.6.0) for a comic made from screenshots, 拍照 (2.10.0) from photos.
     private var formatChip: some View {
         Text(book.isScreenshotComic ? ScreenshotComicMarker.badgeTitle(for: book.screenshotComicSource) : book.format.displayName)
             .font(.caption2.weight(.semibold))
-            .foregroundStyle(JerreaderTheme.accent)
+            .foregroundStyle(JerreaderTheme.text)
             .padding(.horizontal, 7)
             .padding(.vertical, 3)
             .background(JerreaderTheme.accentFill, in: Capsule())
@@ -707,7 +707,7 @@ struct LibraryBookTile: View {
             menuItems
         } label: {
             JerreaderSymbol(name: "ellipsis", size: 16)
-                .foregroundStyle(JerreaderTheme.secondaryText)
+                .foregroundStyle(JerreaderTheme.text)
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
@@ -794,7 +794,7 @@ struct LibraryNoMatchView: View {
                     .font(.headline)
                 Text("请清除搜索文字，或切换文件夹、格式。")
                     .font(.subheadline)
-                    .foregroundStyle(JerreaderTheme.secondaryText)
+                    .foregroundStyle(JerreaderTheme.text)
             }
             .multilineTextAlignment(.center)
         }
@@ -909,7 +909,7 @@ struct LibraryEmptyShelfContent: View {
                     .font(.title2.weight(.bold))
                 Text(kind.emptyMessage)
                     .font(.subheadline)
-                    .foregroundStyle(JerreaderTheme.secondaryText)
+                    .foregroundStyle(JerreaderTheme.text)
             }
             .multilineTextAlignment(.center)
             .padding(.top, JerreaderSpacing.lg)
@@ -941,13 +941,13 @@ struct LibraryEmptyShelfContent: View {
                 if onRestore != nil {
                     Text("装过 Jerreader 的话，选择以前的备份文件夹即可恢复书架、进度和备份计划。")
                         .font(.footnote)
-                        .foregroundStyle(JerreaderTheme.secondaryText)
+                        .foregroundStyle(JerreaderTheme.text)
                         .multilineTextAlignment(.center)
                 }
 
                 JerreaderLabel(title: "本机保存，不会上传", icon: "lock.fill", size: 13)
                     .font(.footnote)
-                    .foregroundStyle(JerreaderTheme.secondaryText)
+                    .foregroundStyle(JerreaderTheme.text)
             }
             .padding(.top, JerreaderSpacing.md)
             .libraryShelfReveal(order: 3, isEnabled: revealsOnAppear)

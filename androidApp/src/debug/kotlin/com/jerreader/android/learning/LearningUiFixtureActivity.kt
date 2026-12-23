@@ -84,6 +84,7 @@ class LearningUiFixtureActivity : ComponentActivity() {
                     titles.forEachIndexed { index, title ->
                         db.bookDao().insert(original.copy(id = "shelf-$index", title = title,
                             publicationFileName = "fixture-$index.epub", fingerprint = "shelf-$index",
+                            sourceFingerprint = "source-shelf-$index",
                             importedAtEpochMillis = original.importedAtEpochMillis - 1000L * (index + 1),
                             lastOpenedAtEpochMillis = null, lastReadProgress = 0.0, activityJson = null))
                     }
@@ -119,7 +120,12 @@ class LearningUiFixtureActivity : ComponentActivity() {
             setContent {
                 val density = LocalDensity.current
                 val large = intent.getBooleanExtra("large", false)
-                CompositionLocalProvider(LocalDensity provides Density(density.density, if (large) 1.5f else 1f)) {
+                val opaque = intent.getBooleanExtra("storeOpaque", false)
+                CompositionLocalProvider(
+                    LocalDensity provides Density(density.density, if (large) 1.5f else 1f),
+                    com.jerreader.shared.ui.LocalGlassLevelOverride provides
+                        if (opaque) com.jerreader.shared.ui.GlassLevel.Opaque else null
+                ) {
                     JerreaderTheme(accent = JerreaderAccent.valueOf(intent.getStringExtra("storeChoice") ?: "OCEAN"),
                         dark = large || intent.getBooleanExtra("dark", false),
                         backdropGlow = intent.getBooleanExtra("storeTexture", true)) {
