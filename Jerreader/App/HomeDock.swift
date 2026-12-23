@@ -1,5 +1,6 @@
 import SwiftData
 import SwiftUI
+import UIKit
 
 enum AppTab: String, Hashable, CaseIterable {
     case library = "书架", learning = "学习", settings = "设置", search = "搜索"
@@ -151,7 +152,13 @@ struct HomeBookSearch: View {
             }.padding(.horizontal, 14).padding(.vertical, 8)
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(JerreaderCanvasBackground()).foregroundStyle(appearance.palette.text.storeColor)
-            .onAppear { focused = true }
+            .defaultFocus($focused, true)
+            .background {
+                SearchPresentationFocus { focused = true }
+                    .frame(width: 0, height: 0)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
             .accessibilityAction(.escape, dismiss)
     }
 
@@ -183,5 +190,30 @@ extension BookRecord {
         query.isEmpty || title.localizedCaseInsensitiveContains(query) || author.localizedCaseInsensitiveContains(query)
             || category.localizedCaseInsensitiveContains(query) || series.localizedCaseInsensitiveContains(query)
             || tags.contains { $0.localizedCaseInsensitiveContains(query) }
+    }
+}
+
+/// A system search tab can attach its field before the old tab resigns
+/// keyboard focus. Request it once when presentation has actually completed.
+private struct SearchPresentationFocus: UIViewControllerRepresentable {
+    let request: @MainActor () -> Void
+
+    final class Controller: UIViewController {
+        var request: (@MainActor () -> Void)?
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            request?()
+        }
+    }
+
+    func makeUIViewController(context: Context) -> Controller {
+        let controller = Controller()
+        controller.request = request
+        return controller
+    }
+
+    func updateUIViewController(_ controller: Controller, context: Context) {
+        controller.request = request
     }
 }

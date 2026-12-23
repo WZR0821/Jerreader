@@ -151,9 +151,21 @@ fun StoreLintel(title: StoreTitle, modifier: Modifier = Modifier, home: Boolean 
         if (leading != null) {
             Box(Modifier.align(Alignment.BottomStart).padding(start = 20.dp, bottom = 10.dp)) { leading() }
         }
-        StoreSignboard(title, Modifier.offset(if (leading != null) 72.dp else 20.dp, height - drop))
-        Row(Modifier.align(Alignment.BottomEnd).padding(end = 20.dp, bottom = 10.dp),
-            verticalAlignment = Alignment.CenterVertically, content = trailing)
+        if (home && leading == null) {
+            // The shelf aligns the actual plaque and the toolbar around one
+            // center line. The curtain can be taller than the toolbar.
+            Row(Modifier.align(Alignment.BottomStart).fillMaxWidth()
+                .padding(start = 20.dp, end = 18.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                StoreSignboard(title)
+                Spacer(Modifier.weight(1f))
+                trailing()
+            }
+        } else {
+            StoreSignboard(title, Modifier.offset(if (leading != null) 72.dp else 20.dp, height - drop))
+            Row(Modifier.align(Alignment.BottomEnd).padding(end = 20.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically, content = trailing)
+        }
     }
 }
 

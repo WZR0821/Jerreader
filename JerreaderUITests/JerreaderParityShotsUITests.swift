@@ -155,6 +155,13 @@ final class JerreaderParityShotsUITests: XCTestCase {
         else { app.buttons["搜索"].firstMatch.tap() }
         let field = element("home-search")
         XCTAssertTrue(field.waitForExistence(timeout: 6))
+        let keyboard = app.keyboards.firstMatch
+        if !keyboard.waitForExistence(timeout: 4) {
+            attach("u2-search-before-focus")
+            field.tap()
+        }
+        guard keyboard.waitForExistence(timeout: 6) else { return XCTFail("Missing search keyboard") }
+        XCTAssertLessThanOrEqual(field.frame.maxY, keyboard.frame.minY + 2)
         attach("u2-search-keyboard")
         field.typeText("Jerreader")
         XCTAssertTrue(app.staticTexts["小说"].waitForExistence(timeout: 5))
