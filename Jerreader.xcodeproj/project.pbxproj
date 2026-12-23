@@ -12,6 +12,7 @@
 		F52B00000000000000000002 /* PhotoScanSettingsSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = F52A00000000000000000002 /* PhotoScanSettingsSection.swift */; };
 		F52B00000000000000000001 /* PhotoScanSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = F52A00000000000000000001 /* PhotoScanSettings.swift */; };
 		F25B00000000000000000028 /* JerreaderGlassScreenshotUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F25A00000000000000000027 /* JerreaderGlassScreenshotUITests.swift */; };
+		E1BDBFBB9F43289B06E07AC5 /* U0ProbeUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13EC52D386E2A52ED3C87BA7 /* U0ProbeUITests.swift */; };
 		F25B00000000000000000026 /* AIUsageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F25A00000000000000000025 /* AIUsageTests.swift */; };
 		F3E000000000000000000008 /* TapWordAlignmentControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3E000000000000000000007 /* TapWordAlignmentControllerTests.swift */; };
 		F28B00000000000000000001 /* ReaderWindowInteractionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F28A00000000000000000001 /* ReaderWindowInteractionTests.swift */; };
@@ -77,6 +78,8 @@
 		F3E000000000000000000004 /* TapWordAlignmentController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3E000000000000000000003 /* TapWordAlignmentController.swift */; };
 		0E883C0993847176F61B7F97 /* JerreaderIcons.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F395C7755163C0B53DA151F /* JerreaderIcons.swift */; };
 		A00000000000000000000001 /* JerreaderApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000001 /* JerreaderApp.swift */; };
+		C7616183B7028F27DE68207F /* U0HomeLab.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C1C9223CBDC759AFDCD033E /* U0HomeLab.swift */; };
+		003D655613A575157F6BDD3F /* U0ShelfProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F4BF270CE2A490EAF5842C2 /* U0ShelfProbe.swift */; };
 		A00000000000000000000002 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000002 /* ContentView.swift */; };
 		A00000000000000000000003 /* LanguageCode.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000003 /* LanguageCode.swift */; };
 		A00000000000000000000004 /* TranslationResult.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000004 /* TranslationResult.swift */; };
@@ -106,6 +109,7 @@
 		A0000000000000000000C0A1 /* ComicStateStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000C0A1 /* ComicStateStoreTests.swift */; };
 		A00000000000000000000015 /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000014 /* LibraryView.swift */; };
 		A00000000000000000000016 /* LibraryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000015 /* LibraryTests.swift */; };
+		E427F7F03F42016E95A233B3 /* U0ProbeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18FC331115BDB426D2B4F1B1 /* U0ProbeTests.swift */; };
 		A00000000000000000000017 /* WordLookupRecord.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000016 /* WordLookupRecord.swift */; };
 		A00000000000000000000018 /* WordLookupStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000017 /* WordLookupStore.swift */; };
 		A00000000000000000000019 /* LookupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000018 /* LookupView.swift */; };
@@ -303,6 +307,7 @@
 		F52A00000000000000000002 /* PhotoScanSettingsSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoScanSettingsSection.swift; sourceTree = "<group>"; };
 		F52A00000000000000000001 /* PhotoScanSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoScanSettings.swift; sourceTree = "<group>"; };
 		F25A00000000000000000027 /* JerreaderGlassScreenshotUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JerreaderGlassScreenshotUITests.swift; sourceTree = "<group>"; };
+		13EC52D386E2A52ED3C87BA7 /* U0ProbeUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = U0ProbeUITests.swift; sourceTree = "<group>"; };
 		F25A00000000000000000025 /* AIUsageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIUsageTests.swift; sourceTree = "<group>"; };
 		F3E000000000000000000007 /* TapWordAlignmentControllerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TapWordAlignmentControllerTests.swift; sourceTree = "<group>"; };
 		F28A00000000000000000001 /* ReaderWindowInteractionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderWindowInteractionTests.swift; sourceTree = "<group>"; };
@@ -368,6 +373,8 @@
 		F3E000000000000000000003 /* TapWordAlignmentController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TapWordAlignmentController.swift; sourceTree = "<group>"; };
 		5F395C7755163C0B53DA151F /* JerreaderIcons.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JerreaderIcons.swift; sourceTree = "<group>"; };
 		B00000000000000000000001 /* JerreaderApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JerreaderApp.swift; sourceTree = "<group>"; };
+		4C1C9223CBDC759AFDCD033E /* U0HomeLab.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = U0HomeLab.swift; sourceTree = "<group>"; };
+		2F4BF270CE2A490EAF5842C2 /* U0ShelfProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = U0ShelfProbe.swift; sourceTree = "<group>"; };
 		B00000000000000000000002 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		B00000000000000000000003 /* LanguageCode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LanguageCode.swift; sourceTree = "<group>"; };
 		B00000000000000000000004 /* TranslationResult.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranslationResult.swift; sourceTree = "<group>"; };
@@ -396,6 +403,7 @@
 		B0000000000000000000C0A1 /* ComicStateStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComicStateStoreTests.swift; sourceTree = "<group>"; };
 		B00000000000000000000014 /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryView.swift; sourceTree = "<group>"; };
 		B00000000000000000000015 /* LibraryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryTests.swift; sourceTree = "<group>"; };
+		18FC331115BDB426D2B4F1B1 /* U0ProbeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = U0ProbeTests.swift; sourceTree = "<group>"; };
 		B00000000000000000000016 /* WordLookupRecord.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WordLookupRecord.swift; sourceTree = "<group>"; };
 		B00000000000000000000017 /* WordLookupStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WordLookupStore.swift; sourceTree = "<group>"; };
 		B00000000000000000000018 /* LookupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LookupView.swift; sourceTree = "<group>"; };
@@ -630,6 +638,8 @@
 				F25A00000000000000000022 /* AIUsageViews.swift */,
 				F52A00000000000000000002 /* PhotoScanSettingsSection.swift */,
 				B00000000000000000000001 /* JerreaderApp.swift */,
+				4C1C9223CBDC759AFDCD033E /* U0HomeLab.swift */,
+				2F4BF270CE2A490EAF5842C2 /* U0ShelfProbe.swift */,
 				B00000000000000000000103 /* JerreaderSchemas.swift */,
 				B00000000000000000000002 /* ContentView.swift */,
 				B00000000000000000000035 /* AppSettingsView.swift */,
@@ -934,6 +944,7 @@
 				B00000000000000000002801 /* ParagraphTextLayoutTests.swift */,
 				ED2100000000000000000005 /* AIStreamingTests.swift */,
 				B00000000000000000000015 /* LibraryTests.swift */,
+				18FC331115BDB426D2B4F1B1 /* U0ProbeTests.swift */,
 				B000000000000000000000F6 /* LibraryBackupServiceTests.swift */,
 				B0000000000000000000C0A1 /* ComicStateStoreTests.swift */,
 				B0000000000000000000001C /* WordLookupStoreTests.swift */,
@@ -950,6 +961,7 @@
 			isa = PBXGroup;
 			children = (
 				F25A00000000000000000027 /* JerreaderGlassScreenshotUITests.swift */,
+				13EC52D386E2A52ED3C87BA7 /* U0ProbeUITests.swift */,
 				F2C000000000000000000001 /* JerreaderTabBarMotionUITests.swift */,
 				F2C000000000000000000002 /* JerreaderParityShotsUITests.swift */,
 				F2B000000000000000000001 /* JerreaderWindowUITests.swift */,
@@ -1272,6 +1284,8 @@
 				F3C200000000000000000001 /* TapWordSegmenter.swift in Sources */,
 				F3E000000000000000000004 /* TapWordAlignmentController.swift in Sources */,
 				A00000000000000000000001 /* JerreaderApp.swift in Sources */,
+				C7616183B7028F27DE68207F /* U0HomeLab.swift in Sources */,
+				003D655613A575157F6BDD3F /* U0ShelfProbe.swift in Sources */,
 				A00000000000000000000002 /* ContentView.swift in Sources */,
 				A00000000000000000000035 /* AppSettingsView.swift in Sources */,
 				F3F000000000000000000002 /* LearningAISettingsView.swift in Sources */,
@@ -1415,6 +1429,7 @@
 				A00000000000000000002801 /* ParagraphTextLayoutTests.swift in Sources */,
 				EC2100000000000000000005 /* AIStreamingTests.swift in Sources */,
 				A00000000000000000000016 /* LibraryTests.swift in Sources */,
+				E427F7F03F42016E95A233B3 /* U0ProbeTests.swift in Sources */,
 				A000000000000000000000F6 /* LibraryBackupServiceTests.swift in Sources */,
 				A0000000000000000000C0A1 /* ComicStateStoreTests.swift in Sources */,
 				A0000000000000000000001D /* WordLookupStoreTests.swift in Sources */,
@@ -1431,6 +1446,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				F25B00000000000000000028 /* JerreaderGlassScreenshotUITests.swift in Sources */,
+				E1BDBFBB9F43289B06E07AC5 /* U0ProbeUITests.swift in Sources */,
 				F2C100000000000000000001 /* JerreaderTabBarMotionUITests.swift in Sources */,
 				F2C100000000000000000002 /* JerreaderParityShotsUITests.swift in Sources */,
 				F2B100000000000000000001 /* JerreaderWindowUITests.swift in Sources */,

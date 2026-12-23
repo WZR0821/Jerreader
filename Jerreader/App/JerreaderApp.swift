@@ -9,6 +9,11 @@ struct JerreaderApp: App {
     init() {
         do {
 #if DEBUG
+            if U0HomeLab.requested {
+                modelContainer = nil
+                storeErrorDescription = nil
+                return
+            }
             if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil &&
                 !ProcessInfo.processInfo.arguments.contains("--jerreader-learning-ui-fixture") {
                 // The unit test host must never migrate a previously installed library or drain its queue.
@@ -83,7 +88,9 @@ struct JerreaderApp: App {
     var body: some Scene {
         WindowGroup {
 #if DEBUG
-            if let page = IconGalleryList.requestedPage {
+            if U0HomeLab.requested {
+                U0HomeLab()
+            } else if let page = IconGalleryList.requestedPage {
                 IconGalleryView(page: page)
             } else {
                 mainContent

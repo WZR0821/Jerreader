@@ -676,6 +676,9 @@ struct JerreaderGeneratedCover: View {
 enum JerreaderGlass {
     /// The system draws Liquid Glass.
     static var isActive: Bool {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--jerreader-force-legacy") { return false }
+        #endif
         #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
             return Bundle.main.object(forInfoDictionaryKey: "UIDesignRequiresCompatibility") as? Bool != true

@@ -1,0 +1,206 @@
+#if DEBUG
+import SwiftUI
+import CoreText
+
+struct ProbeVertical: UIViewRepresentable {
+    let text: String
+    let size: CGFloat
+    let ink: UIColor
+    func makeUIView(context: Context) -> Column { Column() }
+    func updateUIView(_ view: Column, context: Context) {
+        view.backgroundColor = .clear
+        view.isOpaque = false
+        view.accessibilityLabel = text
+        view.isAccessibilityElement = true
+        view.text = text
+        view.size = size
+        view.ink = ink
+        view.setNeedsDisplay()
+    }
+    final class Column: UIView {
+        var text = ""
+        var size: CGFloat = 16
+        var ink = UIColor.label
+        override func draw(_ rect: CGRect) {
+            guard let ctx = UIGraphicsGetCurrentContext(), bounds.height > 0 else { return }
+            let style = NSMutableParagraphStyle()
+            style.minimumLineHeight = size * 1.75
+            style.maximumLineHeight = size * 1.75
+            let attributes: [NSAttributedString.Key: Any] = [
+                .font: UIFont(name: "HiraMinProN-W3", size: size) ?? UIFont.systemFont(ofSize: size),
+                .foregroundColor: ink, .verticalGlyphForm: 1, .paragraphStyle: style,
+                NSAttributedString.Key(kCTLanguageAttributeName as String): "ja"
+            ]
+            let source = NSAttributedString(string: text, attributes: attributes)
+            let framesetter = CTFramesetterCreateWithAttributedString(source)
+            let settings = [kCTFrameProgressionAttributeName: CTFrameProgression.rightToLeft.rawValue] as CFDictionary
+            let box = CGRect(x: bounds.midX - size * 0.875, y: 0, width: size * 1.75, height: bounds.height)
+            let frame = CTFramesetterCreateFrame(framesetter, CFRangeMake(0, 0), CGPath(rect: box, transform: nil), settings)
+            ctx.saveGState()
+            ctx.textMatrix = .identity
+            ctx.translateBy(x: 0, y: bounds.height)
+            ctx.scaleBy(x: 1, y: -1)
+            CTFrameDraw(frame, ctx)
+            ctx.restoreGState()
+        }
+    }
+}
+
+private struct ProbeLens: View {
+    @State private var chosen = 1
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(Array(["今天", "词句本", "练习", "翻译"].enumerated()), id: \.offset) { i, label in
+                Button {
+                    withAnimation(.interpolatingSpring(stiffness: 300, damping: 27)) { chosen = i }
+                } label: {
+                    Text(label).font(.system(size: 15, weight: chosen == i ? .semibold : .regular))
+                        .foregroundStyle(.primary).frame(maxWidth: .infinity, minHeight: 44)
+                }.accessibilityAddTraits(chosen == i ? .isSelected : [])
+            }
+        }
+        .background {
+            GeometryReader { g in
+                let width = g.size.width / 4
+                Group {
+                    if #available(iOS 26, *), JerreaderGlass.isActive {
+                        Color.clear.glassEffect(.regular.tint(.white.opacity(0.15)).interactive(), in: Capsule())
+                    } else {
+                        Capsule().fill(.regularMaterial).overlay(Capsule().stroke(.white.opacity(0.6)))
+                    }
+                }.frame(width: width).offset(x: width * CGFloat(chosen))
+            }
+        }
+        .padding(4).background(.primary.opacity(0.12), in: Capsule())
+        .padding(.horizontal, 20)
+    }
+}
+
+struct U0HomeLab: View {
+    static var requested: Bool { ProcessInfo.processInfo.arguments.contains("--jerreader-u0") }
+    static let columns = ["「ちょっと待って！」", "東京駅で12分待つ。", "コーヒーとABCの本", "小さなバッグを持つ。"]
+    @State private var selected = 0
+    @State private var query = ""
+    @FocusState private var focused: Bool
+    @State private var dark = false
+    @State private var captured: UIImage?
+    @State private var center = CGPoint.zero
+    @State private var progress: CGFloat = 0
+    @State private var reveal: Task<Void, Never>?
+    private var legacy: Bool { !JerreaderGlass.isActive }
+    private let titles = ["书架", "学习", "设置"]
+    private let symbols = ["books.vertical", "character.book.closed", "gearshape"]
+    private var specimen: some View {
+        VStack(spacing: 22) {
+            ProbeLens()
+            HStack(alignment: .top, spacing: 16) {
+                HStack(spacing: 2) {
+                    ForEach([CGFloat(10), CGFloat(11.5)], id: \.self) { size in
+                        ProbeVertical(text: "銀河鉄道の夜", size: size, ink: .white)
+                            .frame(width: 28, height: 110).padding(.top, 15)
+                            .background(Color(red: 0.1, green: 0.31, blue: 0.28).gradient)
+                            .overlay(alignment: .bottom) { Rectangle().fill(.yellow.opacity(0.6)).frame(height: 2).padding(.bottom, 12) }
+                    }
+                }
+                HStack(alignment: .top, spacing: 0) {
+                    ForEach(Array(Self.columns.reversed()), id: \.self) { text in
+                        ProbeVertical(text: text, size: 17, ink: UIColor(red: 0.12, green: 0.20, blue: 0.18, alpha: 1))
+                            .frame(width: 23, height: 182).padding(.vertical, 4)
+                            .background(Color(red: 0.87, green: 0.91, blue: 0.82), in: RoundedRectangle(cornerRadius: 3))
+                            .frame(width: 17 * 1.75)
+                    }
+                }
+                .padding(18).background(Color(red: 0.99, green: 0.975, blue: 0.924), in: RoundedRectangle(cornerRadius: 5))
+            }
+            Text(legacy ? "旧系统材质" : "系统玻璃").font(.caption).accessibilityIdentifier("probe-glass")
+            TextField("搜索", text: $query).focused($focused)
+                .textFieldStyle(.roundedBorder).padding(.horizontal, 24)
+            GeometryReader { g in
+                Button("切换主题") { changeScene(g.frame(in: .global)) }
+                    .buttonStyle(.borderedProminent).frame(maxWidth: .infinity)
+            }.frame(width: 128, height: 44)
+        }
+    }
+    private func changeScene(_ frame: CGRect) {
+        guard let window = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return }
+        reveal?.cancel()
+        center = CGPoint(x: frame.midX, y: frame.midY)
+        let renderer = UIGraphicsImageRenderer(bounds: window.bounds)
+        captured = renderer.image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
+        progress = 0
+        dark.toggle()
+        reveal = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(32))
+            guard !Task.isCancelled else { return }
+            let inspection = ProcessInfo.processInfo.arguments.contains("--jerreader-u0-inspect")
+            withAnimation(.timingCurve(0.42, 0.04, 0.22, 1, duration: inspection ? 4 : 0.88)) { progress = 1 }
+            try? await Task.sleep(for: .milliseconds(inspection ? 4050 : 900))
+            if !Task.isCancelled { captured = nil }
+        }
+    }
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            LinearGradient(colors: dark ? [.indigo, .black] : [Color(red: 0.96, green: 0.92, blue: 0.84), Color(red: 0.64, green: 0.83, blue: 0.76)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                .ignoresSafeArea()
+            TabView(selection: $selected) {
+                specimen.toolbar(.hidden, for: .tabBar).tag(0)
+                ScrollView {
+                    LazyVStack {
+                        ForEach(0..<80, id: \.self) { n in
+                            Text("练习 \(n)").frame(maxWidth: .infinity).frame(height: 56)
+                                .background(.background.opacity(0.85), in: RoundedRectangle(cornerRadius: 10))
+                        }
+                    }.padding().padding(.bottom, 100)
+                }.toolbar(.hidden, for: .tabBar).tag(1)
+                ProbeShelf().toolbar(.hidden, for: .tabBar).tag(2)
+            }
+            .tabViewStyle(.tabBarOnly)
+            if !focused {
+                HStack(spacing: 0) {
+                    ForEach(titles.indices, id: \.self) { i in
+                        Button { selected = i } label: {
+                            VStack(spacing: 3) {
+                                Image(systemName: symbols[i]).font(.system(size: 21))
+                                Text(titles[i]).font(.system(size: 11))
+                            }.frame(maxWidth: .infinity, minHeight: 50)
+                                .background(selected == i ? Color.primary.opacity(0.12) : .clear, in: Capsule())
+                        }
+                        .accessibilityLabel(titles[i])
+                        .accessibilityValue("标签页，第 \(i + 1) 项，共 3 项")
+                        .accessibilityIdentifier("probe-tab-\(i)")
+                        .accessibilityAddTraits(selected == i ? .isSelected : [])
+                        .accessibilityShowsLargeContentViewer { Label(titles[i], systemImage: symbols[i]) }
+                    }
+                }
+                .foregroundStyle(.primary).padding(6).frame(width: 272, height: 62)
+                .background(.regularMaterial, in: Capsule())
+                .padding(.bottom, 12)
+            }
+        }
+        .overlay {
+            if let image = captured {
+                Image(uiImage: image).resizable().ignoresSafeArea()
+                    .mask(RevealHole(center: center, progress: progress).fill(style: FillStyle(eoFill: true)).ignoresSafeArea())
+                    .allowsHitTesting(false)
+            }
+        }
+        .preferredColorScheme(dark ? .dark : .light)
+        .toolbar { ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("完成") { focused = false } } }
+    }
+}
+
+private struct RevealHole: Shape {
+    let center: CGPoint
+    var progress: CGFloat
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+    func path(in rect: CGRect) -> Path {
+        let r = 20 + progress * hypot(max(center.x, rect.width - center.x), max(center.y, rect.height - center.y))
+        var path = Path(rect)
+        path.addEllipse(in: CGRect(x: center.x - r, y: center.y - r, width: 2 * r, height: 2 * r))
+        return path
+    }
+}
+#endif
