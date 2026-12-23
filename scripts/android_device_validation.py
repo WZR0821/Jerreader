@@ -269,6 +269,38 @@ def prepare_font(command, desired):
 
 
 @contextmanager
+def probe_back_gesture(command, test_class):
+    """A swipe in three-button mode cannot rule out a back-gesture conflict."""
+    if test_class != "ui.U0ProbeTest#lensDockAndReveal":
+        yield
+        return
+    target = "com.android.internal.systemui.navbar.gestural"
+    listing = command(["shell", "cmd", "overlay", "list"])
+    enabled = re.findall(r"^\[x\] (com\.android\.internal\.systemui\.navbar\.\w+)\s*$", listing, re.M)
+    if len(enabled) != 1 or target not in listing.split():
+        print("U0 gesture mode unavailable; retain current navigation and report it", flush=True)
+        yield
+        return
+
+    def switch(package):
+        command(["shell", "cmd", "overlay", "enable-exclusive", "--category", package])
+        time.sleep(2)
+        if "[x] " + package not in command(["shell", "cmd", "overlay", "list"]).splitlines():
+            raise RuntimeError("Navigation overlay did not settle at " + package)
+
+    try:
+        if enabled[0] != target:
+            switch(target)
+        mode = command(["shell", "settings", "get", "secure", "navigation_mode"]).strip()
+        print("U0 navigation_mode=" + mode + " overlay=" + target, flush=True)
+        yield
+    finally:
+        if enabled[0] != target:
+            switch(enabled[0])
+            print("U0 restored navigation overlay=" + enabled[0], flush=True)
+
+
+@contextmanager
 def probe_animation_scale(command, test_class):
     """Only the motion probes in this disposable guest need real animator time."""
     if test_class not in ("ui.U0ProbeTest#lensDockAndReveal", "ui.U0ProbeTest#shelfTouchAndMenu",
@@ -910,7 +942,7 @@ def main():
                     changed = prepare_font(command, font)
                     timing("font-change" if changed else "font-confirmed", started, font=font)
                     print("Prepared UI task %s with system font scale %s" % (index + 1, font), flush=True)
-                    with probe_animation_scale(command, test_class):
+                    with probe_back_gesture(command, test_class), probe_animation_scale(command, test_class):
                         if continue_on_failure:
                             run_class([test_class], "ui-" + str(index + 1), managed_font=True, extra=book_extra)
                         else:

@@ -186,6 +186,20 @@ class DevicePlans(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 android.prepare_font(Mock(return_value="null"), "1.5")
 
+    def test_u0_back_gesture_scope_and_restore(self):
+        prefix = "com.android.internal.systemui.navbar."
+        before = "[x] " + prefix + "threebutton\n[ ] " + prefix + "gestural\n"
+        during = "[ ] " + prefix + "threebutton\n[x] " + prefix + "gestural\n"
+        cmd = Mock(side_effect=[before, "", during, "2", "", before])
+        with android.probe_back_gesture(cmd, "ui.U0ProbeTest#learningScroll"):
+            pass
+        cmd.assert_not_called()
+        with patch.object(android.time, "sleep"), self.assertRaisesRegex(RuntimeError, "interrupted"):
+            with android.probe_back_gesture(cmd, "ui.U0ProbeTest#lensDockAndReveal"):
+                raise RuntimeError("interrupted")
+        self.assertEqual([c.args[0][-1] for c in cmd.call_args_list if "--category" in c.args[0]],
+                         [prefix + "gestural", prefix + "threebutton"])
+
     def test_u0_animation_scope_and_restore(self):
         cmd = Mock()
         with android.probe_animation_scale(cmd, "ui.U0ProbeTest#projection"):
