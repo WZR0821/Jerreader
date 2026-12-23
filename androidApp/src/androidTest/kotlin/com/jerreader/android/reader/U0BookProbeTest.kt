@@ -6,6 +6,7 @@ import android.content.Intent
 import android.graphics.*
 import android.os.*
 import android.view.*
+import android.webkit.WebView
 import android.widget.FrameLayout
 import android.widget.ProgressBar
 import android.widget.TextView
@@ -40,6 +41,11 @@ class U0BookProbeTest {
 
     private class Opening : Application.ActivityLifecycleCallbacks {
         lateinit var paper: FrameLayout
+        lateinit var stage: FrameLayout
+        val started = CompletableDeferred<ReaderActivity>()
+        val destroyed = CompletableDeferred<Unit>()
+        val zoomEnded = CompletableDeferred<Unit>()
+        var waiting = true
         var start = 0L
         val samples = mutableListOf("elapsedMs,scaleX,paperColor")
         override fun onActivityCreated(activity: Activity, state: Bundle?) {}
@@ -55,31 +61,51 @@ class U0BookProbeTest {
             }
             paper.setBackgroundColor(0xfffdfcf8.toInt())
             paper.addView(page, FrameLayout.LayoutParams(-1, -1))
-            activity.addContentView(paper, ViewGroup.LayoutParams(-1, -1))
+            stage = FrameLayout(activity).apply {
+                setBackgroundColor(0xffebe6d6.toInt())
+                addView(paper, FrameLayout.LayoutParams(-1, -1))
+            }
+            activity.addContentView(stage, ViewGroup.LayoutParams(-1, -1))
             paper.scaleX = .37f
             paper.scaleY = .37f
             paper.translationX = 60 * activity.resources.displayMetrics.density
             paper.translationY = 145 * activity.resources.displayMetrics.density
-            paper.animate().scaleX(1f).scaleY(1f).translationX(0f).translationY(0f).setDuration(460).start()
-            page.animate().alpha(0f).setDuration(460).start()
-            android.animation.ValueAnimator.ofArgb(0xfffdfcf8.toInt(), 0xfff9f6eb.toInt()).apply {
-                duration = 460
-                addUpdateListener {
-                    val color = it.animatedValue as Int
-                    paper.setBackgroundColor(color)
-                    samples.add("${SystemClock.elapsedRealtime() - start},${paper.scaleX},${Integer.toHexString(color)}")
+            // Start on the first committed source frame, not before the
+            // cold activity has a window. Keep real elapsed time throughout.
+            fun zoom() {
+                paper.animate().scaleX(1f).scaleY(1f).translationX(0f).translationY(0f)
+                    .setDuration(460).withEndAction { zoomEnded.complete(Unit) }.start()
+                page.animate().alpha(0f).setDuration(460).start()
+                android.animation.ValueAnimator.ofArgb(0xfffdfcf8.toInt(), 0xfff9f6eb.toInt()).apply {
+                    duration = 460
+                    addUpdateListener {
+                        val color = it.animatedValue as Int
+                        paper.setBackgroundColor(color)
+                        samples.add("${SystemClock.elapsedRealtime() - start},${paper.scaleX},${Integer.toHexString(color)}")
+                    }
+                    start()
                 }
-                start()
+                paper.postDelayed({
+                    if (waiting && paper.isAttachedToWindow) {
+                        paper.addView(ProgressBar(activity), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+                    }
+                }, 900)
             }
-            paper.postDelayed({
-                if (paper.isAttachedToWindow) paper.addView(ProgressBar(activity), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
-            }, 900)
+            paper.post {
+                if (Build.VERSION.SDK_INT >= 29 && paper.isHardwareAccelerated) {
+                    paper.viewTreeObserver.registerFrameCommitCallback { zoom() }
+                    paper.invalidate()
+                } else paper.postOnAnimation { zoom() }
+            }
+            started.complete(activity)
         }
         override fun onActivityResumed(activity: Activity) {}
         override fun onActivityPaused(activity: Activity) {}
         override fun onActivityStopped(activity: Activity) {}
         override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) {}
-        override fun onActivityDestroyed(activity: Activity) {}
+        override fun onActivityDestroyed(activity: Activity) {
+            if (activity is ReaderActivity) destroyed.complete(Unit)
+        }
     }
 
     private suspend fun runBook(kind: String) {
@@ -96,60 +122,124 @@ class U0BookProbeTest {
                 .putExtra(ReaderActivity.EXTRA_PUBLICATION_PATH, before.path)
                 .putExtra(ReaderActivity.EXTRA_EXPECTED_SHA256, before.sha256)
                 .putExtra(ReaderActivity.EXTRA_EXPECTED_LAST_MODIFIED, before.lastModified)
-            val film = if (opening != null) U0Movie("u0-zoom", seconds = 24) else null
             if (opening != null) {
-                delay(1100)
-                app.registerActivityLifecycleCallbacks(opening)
-            }
-            ActivityScenario.launch<ReaderActivity>(intent).use { scenario ->
+                coldLaunch(intent, opening)
+            } else ActivityScenario.launch<ReaderActivity>(intent).use { scenario ->
                 lateinit var activity: ReaderActivity
                 scenario.onActivity { activity = it }
-                val nav = withTimeout(35000L) {
-                    var current: EpubNavigatorFragment? = null
-                    while (current == null) {
-                        current = withContext(Dispatchers.Main) {
-                            activity.supportFragmentManager.fragments.filterIsInstance<EpubNavigatorFragment>()
-                                .firstOrNull { it.view != null }
-                        }
-                        if (current == null) delay(80)
-                    }
-                    checkNotNull(current)
+                val nav = navigator(activity)
+                awaitPage(nav)
+                val link = withContext(Dispatchers.Main) {
+                    checkNotNull(activity.openedPublication).readingOrder[if (kind == "ja") 4 else 2]
+                }
+                withContext(Dispatchers.Main) { check(nav.go(link, animated = false)) }
+                withTimeout(12000L) {
+                    while (nav.currentLocator.value.href.toString().substringBefore('#') != link.url().toString().substringBefore('#')) delay(100)
                 }
                 awaitPage(nav)
-                if (opening != null) {
-                    val ms = SystemClock.elapsedRealtime() - opening.start
-                    output.resolve("android-zoom.txt").writeText("readyMs=$ms")
-                    delay((460 - ms).coerceAtLeast(0))
-                    withContext(Dispatchers.Main) {
-                        output.resolve("u0-zoom.csv").writeText(opening.samples.joinToString("\n"))
-                    }
-                    screen("android-zoom-ready")
-                    withContext(Dispatchers.Main) { opening.paper.animate().alpha(0f).setDuration(220).start() }
-                    delay(110)
-                    screen("android-zoom-blend")
-                    delay(600)
-                    screen("android-zoom-end")
-                    film?.finish()
-                } else {
-                    val link = withContext(Dispatchers.Main) {
-                        checkNotNull(activity.openedPublication).readingOrder[if (kind == "ja") 4 else 2]
-                    }
-                    withContext(Dispatchers.Main) { check(nav.go(link, animated = false)) }
-                    withTimeout(12000L) {
-                        while (nav.currentLocator.value.href.toString().substringBefore('#') != link.url().toString().substringBefore('#')) delay(100)
-                    }
-                    awaitPage(nav)
-                    delay(450)
-                    val mode = withContext(Dispatchers.Main) { nav.evaluateJavascript("getComputedStyle(document.documentElement).writingMode") }
-                    check(mode.orEmpty().contains(if (kind == "ja") "vertical-rl" else "horizontal-tb")) { "Unexpected writing mode $mode" }
-                    turns(activity, nav, kind)
-                }
+                delay(450)
+                val mode = withContext(Dispatchers.Main) { nav.evaluateJavascript("getComputedStyle(document.documentElement).writingMode") }
+                check(mode.orEmpty().contains(if (kind == "ja") "vertical-rl" else "horizontal-tb")) { "Unexpected writing mode $mode" }
+                turns(activity, nav, kind)
             }
             check(PublicationIntegrity.isUnchanged(before))
         } finally {
             if (opening != null) app.unregisterActivityLifecycleCallbacks(opening)
             file.setWritable(true)
             file.delete()
+        }
+    }
+
+    private suspend fun navigator(activity: ReaderActivity): EpubNavigatorFragment = withTimeout(35000L) {
+        var current: EpubNavigatorFragment? = null
+        while (current == null) {
+            current = withContext(Dispatchers.Main) {
+                activity.supportFragmentManager.fragments.filterIsInstance<EpubNavigatorFragment>()
+                    .firstOrNull { it.view != null }
+            }
+            if (current == null) delay(80)
+        }
+        checkNotNull(current)
+    }
+
+    // The indeterminate loading indicator can keep an idle-based launch
+    // waiting. Observe this activity directly, including its destruction.
+    private suspend fun coldLaunch(intent: Intent, opening: Opening) {
+        val trace = output.resolve("u0-cold-events.txt")
+        val film = U0Movie("u0-zoom", seconds = 24)
+        delay(1100)
+        app.registerActivityLifecycleCallbacks(opening)
+        val launch = SystemClock.elapsedRealtime()
+        fun mark(label: String) { trace.appendText("${SystemClock.elapsedRealtime() - launch} $label\n") }
+        mark("launch")
+        app.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        val activity = withTimeout(20000L) { opening.started.await() }
+        try {
+            mark("started")
+            val nav = navigator(activity)
+            mark("navigator")
+            awaitFixedImage(nav)
+            val ms = SystemClock.elapsedRealtime() - opening.start
+            mark("image ready")
+            output.resolve("android-zoom.txt").writeText("readyMs=$ms")
+            withTimeout(10000L) { opening.zoomEnded.await() }
+            screen("android-zoom-ready")
+            withContext(Dispatchers.Main) {
+                opening.waiting = false
+                opening.stage.animate().alpha(0f).setDuration(220).start()
+            }
+            delay(110)
+            screen("android-zoom-blend")
+            delay(600)
+            screen("android-zoom-end")
+            mark("revealed")
+        } finally {
+            val samples = withContext(Dispatchers.Main) {
+                opening.waiting = false
+                activity.finish()
+                opening.samples.toList()
+            }
+            output.resolve("u0-zoom.csv").writeText(samples.joinToString("\n"))
+            withTimeout(15000L) { opening.destroyed.await() }
+            mark("destroyed")
+            film.finish()
+        }
+    }
+
+    // Readium 3.4's navigator.evaluateJavascript targets reflowable pages.
+    // For this image-only fixed EPUB wait for the visible page's own WebView,
+    // its decoded image and the WebView visual-state callback.
+    private suspend fun awaitFixedImage(nav: EpubNavigatorFragment) = withTimeout(30000L) {
+        while (true) {
+            val ready = CompletableDeferred<Boolean>()
+            withContext(Dispatchers.Main) {
+                val visible = mutableListOf<Pair<WebView, Int>>()
+                fun visit(view: View) {
+                    val rect = Rect()
+                    if (!view.isShown || !view.getGlobalVisibleRect(rect)) return
+                    if (view is WebView) visible.add(view to rect.width() * rect.height())
+                    else if (view is ViewGroup) repeat(view.childCount) { visit(view.getChildAt(it)) }
+                }
+                nav.view?.let { visit(it) }
+                val page = visible.maxByOrNull { it.second }?.first
+                if (page == null || page.progress < 100 || page.url.isNullOrBlank() || page.url == "about:blank") {
+                    ready.complete(false)
+                } else {
+                    val url = page.url
+                    page.evaluateJavascript(
+                        "document.readyState === 'complete' && Array.from(document.images).some(i => i.complete && i.naturalWidth > 0 && i.naturalHeight > 0)"
+                    ) { value ->
+                        if (value != "true" || !page.isAttachedToWindow) ready.complete(false)
+                        else page.postVisualStateCallback(1L, object : WebView.VisualStateCallback() {
+                            override fun onComplete(requestId: Long) {
+                                ready.complete(page.url == url && page.isShown && page.getGlobalVisibleRect(Rect()))
+                            }
+                        })
+                    }
+                }
+            }
+            if (withTimeoutOrNull(1800L) { ready.await() } == true) break
+            delay(120)
         }
     }
 
