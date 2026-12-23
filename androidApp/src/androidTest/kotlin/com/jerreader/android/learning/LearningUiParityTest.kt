@@ -277,7 +277,8 @@ class LearningUiParityTest {
         SystemClock.sleep(750)
     }
     private fun capture(name: String) {
-        settleScreen()
+        val transientHint = name == "u2-large-hint"
+        if (transientHint) SystemClock.sleep(260) else settleScreen()
         val bitmap = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
         val directory = File(instrumentation.targetContext.getExternalFilesDir(null), "learning-ui").apply { mkdirs() }
         File(directory, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
@@ -296,6 +297,12 @@ class LearningUiParityTest {
             for (i in 0 until node.childCount) collect(node.getChild(i))
         }
         collect(instrumentation.uiAutomation.rootInActiveWindow)
+        if (transientHint) {
+            // A non-focusable Compose popup can occupy its own accessibility window.
+            instrumentation.uiAutomation.windows.mapNotNull { it.root }
+                .filter { it.packageName == instrumentation.targetContext.packageName }
+                .forEach { collect(it) }
+        }
         File(directory, "$name.txt").writeText(nodes.joinToString("\n"))
     }
     private fun setSystemFontScale(large: Boolean) {
@@ -458,7 +465,7 @@ class LearningUiParityTest {
             tap("全部小说")
             waitFor("返回书架")
             waitFor("1 本")
-            capture("u2-novels")
+            capture("u2-only-grid")
         }
     }
 
@@ -513,16 +520,25 @@ class LearningUiParityTest {
 
     @Test fun homeLargeFontHint() {
         setSystemFontScale(true)
-        ActivityScenario.launch<LearningUiFixtureActivity>(homeIntent()).use {
-            waitFor("全部小说")
-            capture("u2-large")
-            val target = waitFor("搜索书籍")
-            val button = generateSequence(target) { it.parent }.first { it.isLongClickable }
-            check(button.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK))
-            // The long-press hint is visible for 1.6 s. Capture before it disappears.
-            capture("u2-large-hint")
-            val file = File(instrumentation.targetContext.getExternalFilesDir(null), "learning-ui/u2-large-hint.txt")
-            check(file.readText().contains("text=搜索书籍;"))
+        val automation = instrumentation.uiAutomation
+        val previousFlags = checkNotNull(automation.serviceInfo).flags
+        automation.serviceInfo = checkNotNull(automation.serviceInfo).apply {
+            this.flags = previousFlags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+        }
+        try {
+            ActivityScenario.launch<LearningUiFixtureActivity>(homeIntent().putExtra("large", true)).use {
+                waitFor("全部小说")
+                capture("u2-large")
+                val target = waitFor("搜索书籍")
+                val button = generateSequence(target) { it.parent }.first { it.isLongClickable }
+                check(button.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK))
+                // The long-press hint is visible for 1.6 s. Capture before it disappears.
+                capture("u2-large-hint")
+                val file = File(instrumentation.targetContext.getExternalFilesDir(null), "learning-ui/u2-large-hint.txt")
+                check(file.readText().contains("text=搜索书籍;"))
+            }
+        } finally {
+            automation.serviceInfo = checkNotNull(automation.serviceInfo).apply { this.flags = previousFlags }
         }
     }
 
