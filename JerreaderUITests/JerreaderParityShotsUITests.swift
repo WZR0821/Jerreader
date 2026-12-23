@@ -411,9 +411,15 @@ final class JerreaderParityShotsUITests: XCTestCase {
         element("dock-搜索").tap()
         let field = element("home-search")
         guard field.waitForExistence(timeout: 6) else { return XCTFail("Search field missing") }
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        // On a new SE, the system's slide-to-type introduction can occupy
+        // the keyboard rectangle even though typeText already works.
+        let intro = app.buttons.matching(NSPredicate(format: "label IN %@", ["Continue", "继续"])).firstMatch
+        if intro.waitForExistence(timeout: 2), intro.frame.intersects(keyboard.frame) { intro.tap() }
+        XCTAssertTrue(keyboard.keys.firstMatch.waitForExistence(timeout: 5))
         field.typeText("Jerreader")
         let results = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Jerreader"))
-        let keyboard = app.keyboards.firstMatch
         guard results.element(boundBy: 2).waitForExistence(timeout: 5), keyboard.exists else {
             return XCTFail("Expected at least three matching books with the keyboard up")
         }

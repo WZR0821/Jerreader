@@ -46,6 +46,25 @@ final class U0ProbeTests: XCTestCase {
         }
     }
 
+    func testRenderedSpineKeepsTheSampledSRGBColor() throws {
+        for (i, rgb) in SpineArt.palette.enumerated() {
+            let art = SpineArt(fingerprint: "sample", pixels: [rgb], pages: 200 + i)
+            let key = SpinePlateKey(id: UUID(), title: i.isMultiple(of: 2) ? "山" : "A",
+                                    base: art.base, band: art.band, ink: art.ink, finish: art.pages % 3,
+                                    width: 72, height: 468, scale: 3, theme: .glass, dark: false)
+            let image = try XCTUnwrap(key.draw())
+            let data = try XCTUnwrap(image.dataProvider?.data)
+            let pixels = try XCTUnwrap(CFDataGetBytePtr(data))
+            // The one-character title and the three bands leave the middle bare.
+            let center = image.bytesPerRow * (image.height / 2) + 4 * (image.width / 2)
+            for (channel, shift) in [16, 8, 0].enumerated() {
+                let expected = art.base >> shift & 255
+                XCTAssertLessThanOrEqual(abs(Int(pixels[center + channel]) - expected), 6,
+                                         "Spine \(i), channel \(channel)")
+            }
+        }
+    }
+
     func testProductionShelfInterruptionsAndDifferentWidths() async throws {
         let books = (0..<300).map { i in
             BookRecord(title: "合成 \(i)", author: "Jerreader", language: "ja",

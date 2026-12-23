@@ -61,7 +61,7 @@ nonisolated struct BookBinding: View, Animatable {
 
 // Only immutable values leave the SwiftData context. A moving binding and
 // its resting slot look up the identical, already typeset image.
-private struct SpinePlateKey: Hashable, Sendable {
+struct SpinePlateKey: Hashable, Sendable {
     let id: UUID
     let title: String
     let base, band, ink, finish: Int
@@ -72,11 +72,12 @@ private struct SpinePlateKey: Hashable, Sendable {
 
     func draw() -> CGImage? {
         guard let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+            space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue) else { return nil }
         let w = CGFloat(width) / scale, h = CGFloat(height) / scale
         ctx.scaleBy(x: scale, y: scale)
         func color(_ rgb: Int) -> CGColor {
-            CGColor(red: CGFloat(rgb >> 16 & 255) / 255, green: CGFloat(rgb >> 8 & 255) / 255,
+            CGColor(srgbRed: CGFloat(rgb >> 16 & 255) / 255, green: CGFloat(rgb >> 8 & 255) / 255,
                     blue: CGFloat(rgb & 255) / 255, alpha: 1)
         }
         ctx.setFillColor(color(base))
@@ -104,7 +105,14 @@ private struct SpinePlateKey: Hashable, Sendable {
         let size: CGFloat = w < 20 ? 10 : 11.5
         let space = max(10, h - 45)
         let fitted = min(size, max(0.8 * size, space / (CGFloat(max(1, title.count)) * (latin ? 0.58 : 1))))
-        let font = CTFontCreateWithName((latin ? "Georgia" : "HiraMinProN-W3") as CFString, fitted, nil)
+        let font: CTFont
+        if latin {
+            let system = UIFont.systemFont(ofSize: fitted)
+            let descriptor = system.fontDescriptor.withDesign(.serif) ?? system.fontDescriptor
+            font = UIFont(descriptor: descriptor, size: fitted) as CTFont
+        } else {
+            font = CTFontCreateWithName("HiraMinProN-W3" as CFString, fitted, nil)
+        }
         let attributes: [NSAttributedString.Key: Any] = [
             .init(kCTFontAttributeName as String): font, .init(kCTForegroundColorAttributeName as String): color(ink),
             .init(kCTVerticalFormsAttributeName as String): !latin, .init(kCTLanguageAttributeName as String): "ja"
