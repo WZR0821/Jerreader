@@ -75,9 +75,13 @@ final class JerreaderParityShotsUITests: XCTestCase {
             guard cover.waitForExistence(timeout: 4) else { return XCTFail("Missing cover action on " + name) }
             for action in ["开始阅读", "编辑书籍信息", "删除"] { XCTAssertTrue(app.buttons[action].firstMatch.exists) }
             attach("u2-menu-" + name)
-            if app.buttons["取消"].firstMatch.isHittable { app.buttons["取消"].firstMatch.tap() }
-            else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.15)).tap() }
-            XCTAssertTrue(cover.waitForNonExistence(timeout: 5))
+            // Verify the action itself and avoid tapping through to another book.
+            app.buttons["编辑书籍信息"].firstMatch.tap()
+            let sheet = app.navigationBars["管理书籍"].firstMatch
+            guard sheet.waitForExistence(timeout: 6) else { return XCTFail("Edit action did not open") }
+            sheet.buttons["取消"].firstMatch.tap()
+            XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(quote.waitForExistence(timeout: 5))
         }
         menu(spine, name: "spine")
         menu(quote, name: "desk")
@@ -134,6 +138,8 @@ final class JerreaderParityShotsUITests: XCTestCase {
             XCTAssertTrue(dock.label == "学习")
             XCTAssertTrue((dock.value as? String)?.contains("第 2 个") == true)
             XCTAssertLessThan(quote.maxY, dock.frame.minY)
+            XCTAssertLessThan(element("home-primary").frame.maxY, dock.frame.minY)
+            XCTAssertTrue(element("home-primary").isHittable)
         }
         app.swipeUp()
         XCTAssertEqual(element("home-quote").frame.minY, quote.minY, accuracy: 2)
@@ -234,7 +240,15 @@ final class JerreaderParityShotsUITests: XCTestCase {
         shelfLaunch(large: true)
         if app.buttons["dock-学习"].exists {
             app.buttons["dock-学习"].press(forDuration: 0.9)
-            XCTAssertTrue(element("home-tab-hint").waitForExistence(timeout: 2))
+            let hint = element("home-tab-hint")
+            XCTAssertTrue(hint.exists || hint.waitForExistence(timeout: 1))
+            if hint.exists {
+                let snap = XCTAttachment(screenshot: app.screenshot())
+                snap.name = "u2-dock-hint"
+                snap.lifetime = .keepAlways
+                add(snap)
+                taken += 1
+            }
         }
         attach("u2-large")
         app.terminate()

@@ -95,8 +95,10 @@ struct ContentView: View {
                 if showsDock {
                     HomeDock(selected: $selectedTab) { searchVisible = true }
                         .scaleEffect(min(1, (width - 18) / 346), anchor: .bottom)
+                        // The overlay is proposed the safe content rectangle.
+                        // The 21 pt spec measures from the physical screen edge.
                         .padding(.bottom, 21)
-                        .ignoresSafeArea(.container, edges: .bottom)
+                        .offset(y: proxy.safeAreaInsets.bottom)
                 }
             }
             .overlay { if searchVisible { searchPage } }

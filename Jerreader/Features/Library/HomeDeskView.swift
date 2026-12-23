@@ -45,6 +45,7 @@ struct HomeDeskView: View {
     let open: () -> Void
     let menu: HomeBookActions
     let revision: UInt64
+    @State private var quoteFrame = CGRect.zero
     @State private var menuPage: Bool?
     let add: () -> Void
     let restore: () -> Void
@@ -135,6 +136,7 @@ struct HomeDeskView: View {
         .contentShape(Rectangle())
         .onTapGesture { if book != nil { open() } else if original && !loading { add() } }
         .onLongPressGesture { if book != nil { menuPage = left } }
+        .accessibilityElement(children: .contain)
         .confirmationDialog(book?.title ?? "", isPresented: Binding(
             get: { menuPage == left }, set: { if !$0 && menuPage == left { menuPage = nil } }),
             titleVisibility: .visible, presenting: book) { item in menu.commands(item) }
@@ -163,8 +165,14 @@ struct HomeDeskView: View {
                                   pad: pad, highlight: p.highlight.storeColor, ink: p.paperText.storeColor)
                 }
                 .accessibilityElement(children: .ignore)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { quoteFrame = $0 }
                 .accessibilityLabel(entry.sourceText)
                 .accessibilityIdentifier("home-quote")
+                .accessibilityFrame(quoteFrame)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { open() }
+                .accessibilityAction(named: "上一本") { swap(-1) }
+                .accessibilityAction(named: "下一本") { swap(1) }
             } else {
                 Text(book.title).font(.system(size: pad ? 25 : 18, design: .serif)).multilineTextAlignment(.center)
                     .lineLimit(5).minimumScaleFactor(0.8)

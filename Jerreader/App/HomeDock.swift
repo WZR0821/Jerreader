@@ -53,6 +53,7 @@ struct HomeDock: View {
         .overlay(alignment: .bottom) {
             if let large {
                 Label(large.rawValue, systemImage: large.symbol).font(.title3).padding()
+                    .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("home-tab-hint")
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: appearance.palette.radii.panel, style: .continuous))
                     .fixedSize().offset(y: -76).allowsHitTesting(false)
@@ -60,7 +61,7 @@ struct HomeDock: View {
         }
         .task(id: large) {
             guard large != nil else { return }
-            try? await Task.sleep(for: .milliseconds(1600))
+            try? await Task.sleep(for: .milliseconds(3500))
             if !Task.isCancelled { large = nil }
         }
         .accessibilityElement(children: .contain)
@@ -69,6 +70,8 @@ struct HomeDock: View {
     private func control(_ tab: AppTab, index: Int) -> some View {
         let active = tab == selected
         return Button {
+            // The lift ending a large-text preview is not a second selection.
+            if large == tab { return }
             if tab == .search { search() }
             else if tab != selected { selected = tab }
         } label: {
