@@ -3413,7 +3413,23 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
             translateASentence()
         }
 
-        let toggle = cardElement("translation-card-source-toggle")
+        var toggle = cardElement("translation-card-source-toggle")
+        if compactLandscape {
+            let card = cardElement("translation-card-diagnostic")
+            XCTAssertTrue(card.waitForExistence(timeout: 5))
+            if card.frame.width < 256 {
+                // ReaderCardHeaderMetrics moves 原文 into 更多 on narrow cards.
+                XCTAssertFalse(toggle.exists)
+                let more = cardElement("translation-card-more")
+                XCTAssertTrue(more.waitForExistence(timeout: 5))
+                more.tap()
+                toggle = app.buttons.matching(NSPredicate(
+                    format: "identifier == %@ OR label == %@", "translation-menu-source-toggle", "展开原文"
+                )).firstMatch
+                XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+                attach("iphone-narrow-source-menu")
+            }
+        }
         XCTAssertTrue(toggle.waitForExistence(timeout: 5), "a book's card offers 原文")
         toggle.tap()
         XCTAssertTrue(cardElement("translation-card-source-section").waitForExistence(timeout: 5), "原文 opens the passage")
