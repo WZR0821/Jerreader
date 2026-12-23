@@ -40,6 +40,8 @@ class ReadiumPublicationIntegrityTest {
         val expected = PublicationIntegrity.capture(publicationFile)
 
         try {
+            assertTrue("Spine metadata should use the ZIP directory",
+                com.jerreader.android.library.SpineCache.pages(publicationFile) > 0)
             val readium = ReadiumEnvironment(context)
             val asset = readium.assetRetriever.retrieve(publicationFile).getOrElse { error ->
                 throw AssertionError("Readium could not retrieve the EPUB: $error")

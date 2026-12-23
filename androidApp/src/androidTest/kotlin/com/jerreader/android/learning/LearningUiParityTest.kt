@@ -283,7 +283,11 @@ class LearningUiParityTest {
         fun collect(node: AccessibilityNodeInfo?) {
             if (node == null) return
             if (node.text != null || node.contentDescription != null) {
-                nodes += "text=${node.text}; description=${node.contentDescription}; visible=${node.isVisibleToUser}; selected=${node.isSelected}; clickable=${node.isClickable}"
+                val rect = if (name.startsWith("u2-")) {
+                    val frame = android.graphics.Rect().also { node.getBoundsInScreen(it) }
+                    "; rect=${frame.left},${frame.top},${frame.width()},${frame.height()}"
+                } else ""
+                nodes += "text=${node.text}; description=${node.contentDescription}; visible=${node.isVisibleToUser}; selected=${node.isSelected}; clickable=${node.isClickable}$rect"
             }
             for (i in 0 until node.childCount) collect(node.getChild(i))
         }
@@ -352,6 +356,160 @@ class LearningUiParityTest {
 
     // U1 uses the real shelf, settings and learning composables. Only their
     // publications and learning records live in the isolated in-memory fixture.
+    private fun homeIntent(theme: JerreaderAccent = JerreaderAccent.OCEAN, empty: Boolean = false): Intent =
+        Intent(instrumentation.targetContext, LearningUiFixtureActivity::class.java)
+            .putExtra("storeChoice", theme.name).putExtra("storeTexture", true)
+            .putExtra("storeMany", !empty).putExtra("storeShelf", true)
+            .putExtra("locations", !empty).putExtra("empty", empty)
+
+    @Test fun homeThemeGeometryAndSearch() {
+        for (theme in JerreaderAccent.visible) {
+            ActivityScenario.launch<LearningUiFixtureActivity>(homeIntent(theme)).use {
+                waitFor("接着读")
+                waitFor("雨停了。")
+                capture("u2-" + theme.storefront.name.lowercase() + "-home")
+                if (theme == JerreaderAccent.OCEAN) {
+                    tap("搜索书籍")
+                    capture("u2-search-keyboard")
+                    setInput("Jerreader")
+                    waitFor("漫画")
+                    waitFor("小说")
+                    capture("u2-search-groups")
+                    tap("取消")
+                    waitFor("接着读")
+                }
+            }
+        }
+    }
+
+    @Test fun homeDisabledHistoryHidesThePreviousLine() {
+        val application = instrumentation.targetContext.applicationContext as com.jerreader.android.JerreaderApplication
+        val history = application.graph.learningAISettings
+        val original = history.current()
+        try {
+            history.update { it.copy(savesHistory = false, autoQuiz = false) }
+            ActivityScenario.launch<LearningUiFixtureActivity>(homeIntent()).use {
+                waitFor("接着读")
+                capture("u2-private")
+                val text = File(instrumentation.targetContext.getExternalFilesDir(null), "learning-ui/u2-private.txt").readText()
+                check("雨がやんだ。" !in text && "雨停了。" !in text)
+            }
+        } finally {
+            history.update { original }
+        }
+    }
+
+    @Test fun homeManagementAndImport() {
+        ActivityScenario.launch<LearningUiFixtureActivity>(homeIntent()).use {
+            for (group in listOf("全部小说", "全部漫画")) {
+                tap(group)
+                waitFor("返回书架")
+                capture("u2-" + if (group == "全部小说") "novels" else "comics")
+                tap("返回书架")
+                waitFor("接着读")
+            }
+            tap("书架更多操作")
+            waitFor("批量整理漫画")
+            waitFor("批量整理小说")
+            capture("u2-actions")
+            tap("批量整理漫画")
+            waitFor("已选择 0 本")
+            tap("漫画练习")
+            waitFor("已选择 1 本")
+            capture("u2-batch-comic")
+            back()
+            waitFor("接着读")
+        }
+        ActivityScenario.launch<LearningUiFixtureActivity>(homeIntent(empty = true)).use {
+            waitFor("从备份恢复")
+            capture("u2-empty")
+            tap("导入书籍")
+            waitFor("先选择文件格式")
+            tap("漫画")
+            waitFor("只选 CBZ 文件")
+            capture("u2-import")
+        }
+    }
+
+    @Test fun homeLargeFontHint() {
+        setSystemFontScale(true)
+        ActivityScenario.launch<LearningUiFixtureActivity>(homeIntent()).use {
+            waitFor("全部小说")
+            capture("u2-large")
+            val target = waitFor("搜索书籍")
+            val button = generateSequence(target) { it.parent }.first { it.isLongClickable }
+            check(button.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK))
+            // The long-press hint is visible for 1.6 s. Capture before it disappears.
+            capture("u2-large-hint")
+            val file = File(instrumentation.targetContext.getExternalFilesDir(null), "learning-ui/u2-large-hint.txt")
+            check(file.readText().contains("text=搜索书籍;"))
+        }
+    }
+
+    @Test fun homeRotationRetainsTheDesk() {
+        ActivityScenario.launch<LearningUiFixtureActivity>(homeIntent()).use { scenario ->
+            waitFor("接着读")
+            val start = waitFor("雨停了。").text.toString()
+            for ((direction, key) in listOf(
+                android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE to "landscape",
+                android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT to "portrait"
+            )) {
+                scenario.onActivity { it.requestedOrientation = direction }
+                val deadline = SystemClock.uptimeMillis() + 15000
+                while (SystemClock.uptimeMillis() < deadline) {
+                    val bounds = android.graphics.Rect()
+                    instrumentation.uiAutomation.rootInActiveWindow?.getBoundsInScreen(bounds)
+                    if (!bounds.isEmpty && (bounds.width() > bounds.height()) == (key == "landscape")) break
+                    SystemClock.sleep(150)
+                }
+                waitFor("接着读")
+                val frame = android.graphics.Rect()
+                checkNotNull(instrumentation.uiAutomation.rootInActiveWindow).getBoundsInScreen(frame)
+                check((frame.width() > frame.height()) == (key == "landscape"))
+                check(waitFor("雨停了。").text.toString() == start)
+                waitFor("中日阅读练习")
+                capture("u2-" + key)
+            }
+        }
+    }
+
+    @Test fun homeDockLearningAndSettings() {
+        val context = instrumentation.targetContext
+        val preferences = (context.applicationContext as com.jerreader.android.JerreaderApplication).graph.appSettings
+        val original = preferences.preferences.value
+        try {
+            preferences.updateAppearanceMode(JerreaderAppearanceMode.LIGHT)
+            preferences.updateTheme(JerreaderAccent.OCEAN)
+            preferences.updateBackdropGlow(true)
+            ActivityScenario.launch<LearningUiFixtureActivity>(homeIntent()).use {
+                waitFor("接着读")
+                tap("学习", last = true)
+                tap("练习")
+                waitFor("使用说明")
+                capture("u2-dock-practice")
+                tap("书架", last = true)
+                waitFor("接着读")
+            }
+            for (theme in JerreaderAccent.visible) {
+                preferences.updateTheme(theme)
+                ActivityScenario.launch<com.jerreader.android.MainActivity>(
+                    Intent(context, com.jerreader.android.MainActivity::class.java)
+                ).use {
+                    tap("设置", last = true)
+                    waitFor("默认阅读排版")
+                    waitFor("数据与帮助")
+                    capture("u2-dock-" + theme.storefront.name.lowercase() + "-settings")
+                    tap("书架", last = true)
+                    waitFor("全部小说")
+                }
+            }
+        } finally {
+            preferences.updateTheme(original.theme)
+            preferences.updateAppearanceMode(original.appearanceMode)
+            preferences.updateBackdropGlow(original.backdropGlow)
+        }
+    }
+
     @Test fun storefrontGlassLight() = storefrontPages(JerreaderAccent.OCEAN, false)
     @Test fun storefrontGlassDark() = storefrontPages(JerreaderAccent.OCEAN, true)
     @Test fun storefrontOtherLight() {
@@ -461,9 +619,11 @@ class LearningUiParityTest {
             settings.updateBackdropGlow(true)
             fixture(shelf = true, many = true).use {
                 waitFor("书架更多操作")
-                waitFor("小说")
+                waitFor("全部小说")
                 capture(name + "home")
                 if (glass) {
+                    tap("全部小说")
+                    waitFor("返回书架")
                     scrollForward()
                     capture(name + "all")
                     setInput("银河")
@@ -472,8 +632,8 @@ class LearningUiParityTest {
                 }
             }
             if (glass) {
-                fixture(shelf = true).use { waitFor("小说"); capture(name + "few") }
-                fixture(shelf = true, empty = true).use { waitFor("把下一本书放进来"); capture(name + "empty") }
+                fixture(shelf = true).use { waitFor("全部小说"); capture(name + "few") }
+                fixture(shelf = true, empty = true).use { waitFor("把第一本书放进来"); capture(name + "empty") }
             }
             fixture().use {
                 waitFor("开始复习 · 5")
@@ -500,7 +660,7 @@ class LearningUiParityTest {
                 capture(name + if (home) "background-home" else "background-page")
             }
             if (glass) {
-                fixture(shelf = true, many = true, texture = false).use { waitFor("小说"); capture(name + "flat-home") }
+                fixture(shelf = true, many = true, texture = false).use { waitFor("全部小说"); capture(name + "flat-home") }
                 fixture(texture = false).use { waitFor("开始复习 · 5"); capture(name + "flat-today") }
                 settingsPage(false)
                 fixture(opaque = true).use { waitFor("开始复习 · 5"); capture(name + "opaque-today") }
@@ -518,8 +678,8 @@ class LearningUiParityTest {
         val intent = Intent(instrumentation.targetContext, com.jerreader.android.MainActivity::class.java)
         ActivityScenario.launch<com.jerreader.android.MainActivity>(intent).use {
             waitFor("书架"); capture("android-library")
-            // 书籍｜漫画 (2.5.0): a fresh install starts on 书籍.
-            waitFor("小说"); waitFor("漫画"); waitFor("把下一本书放进来")
+            waitFor("全部小说"); waitFor("全部漫画"); waitFor("把第一本书放进来")
+            waitFor("本机保存，不会上传"); waitFor("从备份恢复")
             tap("书架更多操作"); waitFor("排序方式"); waitFor("批量整理小说")
             tap("最近")
             // As on iOS, "+" first asks for a format; the system picker then
@@ -542,15 +702,16 @@ class LearningUiParityTest {
             tap("取消"); waitGone("先选择文件格式")
             waitFor("书架")
             // 漫画: its own empty section, and "+" lists the comic formats.
-            tap("漫画"); waitFor("把下一本漫画放进来"); capture("android-library-comics-empty")
+            tap("全部漫画"); waitFor("返回书架"); waitFor("导入漫画文件")
+            capture("android-library-comics-empty")
             tap("导入漫画文件"); waitFor("先选择文件格式"); waitFor("导入漫画")
             waitFor("只选 AZW3 文件"); waitFor("只选 MOBI 文件"); waitFor("只选 CBZ 文件")
             check(find("只选 DOCX 文件") == null) { "漫画 lists only comic formats" }
             for (format in listOf("AZW3", "MOBI", "CBZ")) openAndCancel(format)
             capture("android-import-options-comics")
             tap("取消"); settleScreen(); check(find("先选择文件格式") == null)
-            // Back to 书籍, which the next launch remembers.
-            tap("小说"); waitFor("把下一本书放进来")
+            tap("返回书架"); tap("全部小说"); waitFor("导入电子书"); tap("返回书架")
+            waitFor("把第一本书放进来")
             tap("学习"); waitFor("今天"); waitFor("去书架"); capture("android-main-today")
             tap("翻译"); waitFor("词语"); capture("android-main-learning"); assertOneScreen("服务")
             setInput("practice draft")
@@ -1260,8 +1421,8 @@ class LearningUiParityTest {
 
     @Test fun libraryListsTheFixtureBooksAndEditsOne() {
         launch().use {
-            // The fixture's 42% progress adds 继续阅读 and 阅读统计 above the grid, so the book's title is below the fold.
-            tap("书架"); waitFor("全部小说"); reveal("中日阅读练习"); capture("android-library-populated")
+            tap("书架"); tap("全部小说"); waitFor("返回书架")
+            reveal("中日阅读练习"); capture("android-library-populated")
             reveal("中日阅读练习的更多操作"); tap("中日阅读练习的更多操作"); tap("编辑书籍信息"); waitFor("管理书籍"); waitFor("更换封面"); capture("android-book-editor")
             tap("更换封面"); waitForFolderPicker(); capture("android-cover-picker"); back()
             waitFor("管理书籍"); check(find("撤销新封面") == null); waitFor("中日阅读练习")
@@ -1276,8 +1437,8 @@ class LearningUiParityTest {
     @Test fun keyPageBatchOrganizeSheet() {
         launch().use {
             tap("书架"); waitFor("全部小说")
-            // The shelf has books: the switch at the top is a glass pill inside the shelf; go to 漫画 and back first.
-            tap("漫画"); settleScreen(); tap("小说"); settleScreen()
+            tap("全部漫画"); waitFor("返回书架"); tap("返回书架")
+            tap("全部小说"); waitFor("返回书架"); tap("返回书架")
             tap("书架更多操作"); waitFor("批量整理小说"); tap("批量整理小说")
             waitFor("已选择 0 本")
             capture("library-batch-organize__s01__android")
@@ -1441,7 +1602,7 @@ class LearningUiParityTest {
             capture("android-empty-review")
             back()
             tap("今天"); tap("去书架")
-            waitFor("把下一本书放进来")
+            waitFor("把第一本书放进来")
         }
     }
 

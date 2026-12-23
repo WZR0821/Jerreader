@@ -57,7 +57,7 @@ final class JerreaderR2UITests: XCTestCase {
             "-AppleInterfaceStyle", "Light", "-ApplePersistenceIgnoreState", "YES",
         ]
         app.launch()
-        XCTAssertTrue(app.navigationBars["书架"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["全部小说"].waitForExistence(timeout: 20))
         app.buttons["导入电子书"].tap()
         let page = app.navigationBars["导入小说"]
         XCTAssertTrue(page.waitForExistence(timeout: 5))
@@ -104,7 +104,7 @@ final class JerreaderR2UITests: XCTestCase {
         app.launch()
         defer { app.terminate() }
         for round in 1...2 {
-            XCTAssertTrue(app.navigationBars["书架"].waitForExistence(timeout: 20))
+            XCTAssertTrue(app.buttons["全部小说"].waitForExistence(timeout: 20))
             app.buttons["导入电子书"].tap()
             XCTAssertTrue(app.navigationBars["导入小说"].waitForExistence(timeout: 8))
             let choose = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "选择文档")).firstMatch
@@ -118,7 +118,7 @@ final class JerreaderR2UITests: XCTestCase {
             attach("ios-import-summary-\(round)")
             result.buttons["好"].tap()
             XCTAssertTrue(result.waitForNonExistence(timeout: 5))
-            XCTAssertTrue(app.navigationBars["书架"].exists)
+            XCTAssertTrue(app.buttons["全部小说"].exists)
             for title in ["清晨", "黄昏"] {
                 XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", title))
                     .firstMatch.waitForExistence(timeout: 5))

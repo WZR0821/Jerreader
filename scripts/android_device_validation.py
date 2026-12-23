@@ -158,7 +158,7 @@ UI_CLASSES = [
     "library.PhotoScanFlowTest#syntheticPhotosThroughReviewFrameRotateDeleteAndConfirm",
 ]
 # The UI tasks that run at the large system font; every other one runs at 1.0.
-LARGE_FONT_UI_CLASSES = ("#largeDarkLearningPages", "#contextualLargeFont")
+LARGE_FONT_UI_CLASSES = ("#largeDarkLearningPages", "#contextualLargeFont", "#homeLargeFontHint")
 
 # 2026-12-10, 2.10.0 R2 SPEC 3.2/3.7: two scopes that run on the parity display (1080 x 2340 at
 # 440 dpi, the same 430 dp logical width as the iOS parity simulator), not the 1206 x 2622 / 480 of

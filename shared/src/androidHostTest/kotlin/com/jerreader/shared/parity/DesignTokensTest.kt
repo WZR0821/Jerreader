@@ -5,6 +5,8 @@ import androidx.compose.animation.core.TweenSpec
 import androidx.compose.ui.graphics.toArgb
 import com.jerreader.shared.ui.JerreaderAccent
 import com.jerreader.shared.ui.JerreaderMotion
+import com.jerreader.shared.ui.HomeDesk
+import com.jerreader.shared.ui.SpineArt
 import com.jerreader.shared.ui.StoreLayout
 import com.jerreader.shared.ui.StoreTheme
 import com.jerreader.shared.ui.StoreTokens
@@ -29,6 +31,90 @@ class DesignTokensTest {
             .flatMap { sequenceOf(File(it, "parity/$name.json"), File(it, "shared/parity/$name.json")) }
             .first { it.isFile }
         return JSONObject(file.readText())
+    }
+
+    private fun JSONObject.rows(key: String) = getJSONArray(key).let { array ->
+        List(array.length()) { array.getJSONObject(it) }
+    }
+
+    @Test
+    fun homeDeskUsesTheRightBookLineAndQueue() {
+        fun JSONObject.optional(key: String) = if (isNull(key)) null else getString(key)
+        val cases = fixture("home_desk").rows("cases")
+        assertTrue(cases.size >= 15)
+        for (c in cases) {
+            val name = c.getString("name")
+            val books = c.rows("books").map {
+                HomeDesk.Volume(it.getString("id"), it.getLong("opened"), it.getDouble("progress"), it.getLong("imported"))
+            }
+            val lines = c.rows("lines").map {
+                HomeDesk.Line(it.getString("id"), it.getString("key"), it.getLong("time"), it.getString("origin"), it.getBoolean("demo"))
+            }
+            val desk = HomeDesk(books, c.optional("selected"), c.getBoolean("loading"))
+            val e = c.getJSONObject("expected")
+            val queue = e.getJSONArray("queue").let { a -> List(a.length()) { a.getString(it) } }
+            assertEquals(e.optional("desk"), desk.current?.id, name)
+            assertEquals(e.getString("button"), desk.button, name)
+            assertEquals(queue, desk.recent, name)
+            assertEquals(e.optional("quote"), desk.sentence(lines, c.getBoolean("history")), name)
+            assertEquals(e.optional("nextID"), desk.neighbor(1), name)
+            if (queue.firstOrNull() == desk.current?.id) assertEquals(queue.lastOrNull(), desk.neighbor(-1), name)
+        }
+    }
+
+    @Test
+    fun changingTheLibraryDoesNotInventReadingHistory() {
+        fun JSONObject.volumes(key: String) = rows(key).map {
+            HomeDesk.Volume(it.getString("id"), it.getLong("opened"), it.getDouble("progress"), it.getLong("imported"))
+        }
+        val transitions = fixture("home_desk").rows("transitions")
+        assertTrue(transitions.size >= 8)
+        for (t in transitions) {
+            val before = HomeDesk(t.volumes("before"), t.getString("selected"))
+            val selected = when (t.getString("event")) {
+                "delete" -> before.successor
+                "read", "restart" -> null
+                "import", "tab", "failed" -> before.current?.id
+                else -> error(t.getString("name"))
+            }
+            val after = HomeDesk(t.volumes("after"), selected)
+            assertEquals(t.getString("want"), after.current?.id, t.getString("name"))
+            assertEquals(t.getDouble("progress"), after.current?.progress, t.getString("name"))
+        }
+    }
+
+    @Test
+    fun spineColorAndDimensionsAreDeterministic() {
+        val f = fixture("spine_art")
+        assertEquals(SpineArt.palette, f.getJSONArray("fallback").let { a -> List(a.length()) { a.getInt(it) } })
+        assertTrue(f.rows("samples").size >= 8)
+        for (s in f.rows("samples")) {
+            val name = s.getString("name")
+            val pixels = s.getJSONArray("pixels").let { a -> IntArray(a.length()) { a.getInt(it) } }
+            assertTrue(pixels.isEmpty() || pixels.size == 24 * 36, name)
+            val art = SpineArt.from(s.getString("fingerprint"), pixels)
+            assertEquals(s.getInt("base"), art.base, name)
+            assertEquals(s.getInt("band"), art.band, name)
+            assertTrue(SpineArt.contrast(art.base, art.ink) >= 4.5, name)
+        }
+        for (s in f.rows("sizes")) {
+            val (w, h) = SpineArt.size(s.getString("kind"), s.getInt("pages"), s.getDouble("shelf"))
+            assertEquals(s.getDouble("width"), w, 0.00001)
+            assertEquals(s.getDouble("height"), h, 0.00001)
+        }
+        for (e in f.rows("epub")) assertEquals(e.getInt("pages"), SpineArt.epubPages(e.getLong("bytes")))
+    }
+
+    @Test
+    fun nestedCornersRespectThemeAndCapsules() {
+        val cases = fixture("nested_radius").rows("cases")
+        assertEquals(40, cases.size)
+        for (pair in cases) {
+            val theme = StoreTheme.valueOf(pair.getString("theme").uppercase())
+            val result = com.jerreader.shared.ui.JerreaderRadius.inner(
+                outer = pair.getInt("outer").toFloat(), gap = pair.getInt("gap").toFloat(), floor = theme)
+            assertEquals(pair.getInt("inner").toFloat(), result, pair.toString())
+        }
     }
 
     private val tokens = fixture("design_tokens")

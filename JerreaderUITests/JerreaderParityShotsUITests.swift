@@ -42,6 +42,165 @@ final class JerreaderParityShotsUITests: XCTestCase {
 
     // U1. All pages use the app's navigation stacks. The two blank plates
     // use the same background view with the foreground removed for sampling.
+    private func shelfLaunch(_ raw: String = "ocean", width: Int? = nil,
+                             history: Bool = true, empty: Bool = false, large: Bool = false) {
+        app?.terminate()
+        app = XCUIApplication()
+        app.launchArguments = ["--jerreader-learning-ui-fixture", "-AppleLanguages", "(zh-Hans)",
+            "-AppleLocale", "zh_CN", "-ApplePersistenceIgnoreState", "YES",
+            "-appearance.theme-color", raw, "-appearance.backdrop-glow", "YES",
+            "-learning.disableHistory", history ? "NO" : "YES"]
+        if empty { app.launchArguments.append("--jerreader-learning-ui-empty") }
+        else { app.launchArguments += ["--jerreader-store-many", "--jerreader-learning-locations"] }
+        if large { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"] }
+        if let width { app.launchArguments += ["--jerreader-home-pane", String(width)] }
+        app.launch()
+        let anchor = empty ? element("home-primary") : element("home-title")
+        XCTAssertTrue(anchor.waitForExistence(timeout: 20))
+    }
+
+    func testHomeDeskAndBookSearch() {
+        executionTimeAllowance = 300
+        shelfLaunch()
+        XCTAssertTrue(element("home-quote").waitForExistence(timeout: 10))
+        attach("u2-glass-desk")
+        let title = element("home-title").label
+        let quote = element("home-quote").frame
+        let dock = app.buttons["dock-学习"].firstMatch
+        if dock.exists {
+            XCTAssertTrue(dock.label == "学习")
+            XCTAssertTrue((dock.value as? String)?.contains("第 2 个") == true)
+            XCTAssertLessThan(quote.maxY, dock.frame.minY)
+        }
+        app.swipeUp()
+        XCTAssertEqual(element("home-quote").frame.minY, quote.minY, accuracy: 2)
+        XCTAssertEqual(element("home-title").label, title)
+        let search = app.buttons["dock-搜索"].firstMatch
+        if search.exists { search.tap() }
+        else { app.buttons["搜索"].firstMatch.tap() }
+        let field = element("home-search")
+        XCTAssertTrue(field.waitForExistence(timeout: 6))
+        attach("u2-search-keyboard")
+        field.typeText("Jerreader")
+        XCTAssertTrue(app.staticTexts["漫画"].waitForExistence(timeout: 5))
+        attach("u2-search-groups")
+        app.buttons["取消"].tap()
+        XCTAssertTrue(element("home-title").waitForExistence(timeout: 6))
+        XCTAssertTrue(tapIfThere(app.buttons["全部小说"].firstMatch, "全部小说"))
+        do {
+            attach("u2-novels")
+            app.navigationBars.firstMatch.buttons.firstMatch.tap()
+        }
+        XCTAssertTrue(tapIfThere(app.buttons["全部漫画"].firstMatch, "全部漫画"))
+        do {
+            attach("u2-comics")
+            app.navigationBars.firstMatch.buttons.firstMatch.tap()
+        }
+        XCTAssertTrue(tapIfThere(app.buttons["书架更多操作"].firstMatch, "书架更多操作"))
+        do {
+            XCTAssertTrue(app.buttons["批量整理漫画"].waitForExistence(timeout: 4))
+            XCTAssertTrue(app.buttons["批量整理小说"].exists)
+            attach("u2-actions")
+            app.buttons["批量整理漫画"].firstMatch.tap()
+            XCTAssertTrue(app.navigationBars["批量整理"].waitForExistence(timeout: 6))
+            app.buttons["全选"].firstMatch.tap()
+            XCTAssertTrue(app.staticTexts["已选择 1 本"].waitForExistence(timeout: 5))
+            attach("u2-batch-comic")
+            app.buttons["取消"].firstMatch.tap()
+            XCTAssertTrue(element("home-primary").waitForExistence(timeout: 6))
+        }
+        app.terminate()
+    }
+
+    func testHomeThemeGeometryAndHistory() {
+        executionTimeAllowance = 300
+        for (raw, key) in [("ocean", "glass"), ("amber", "library"), ("wisteria", "wisteria"), ("graphite", "concrete")] {
+            shelfLaunch(raw)
+            XCTAssertTrue(element("home-quote").waitForExistence(timeout: 10))
+            XCTAssertTrue(element("home-primary").isHittable)
+            XCTAssertEqual(element("home-quote").label, "雨がやんだ。")
+            attach("u2-" + key + "-home")
+            let names = ["全部小说", "全部漫画", "home-title", "home-quote", "home-primary", "dock-学习", "dock-搜索"]
+            let measurements = names.compactMap { id -> String? in
+                let control = self.element(id)
+                guard control.exists else { return nil }
+                let rect = control.frame
+                return "\(id)\t\(rect.minX)\t\(rect.minY)\t\(rect.width)\t\(rect.height)"
+            }
+            let values = XCTAttachment(string: measurements.joined(separator: "\n"))
+            values.name = "u2-" + key + "-geometry"
+            values.lifetime = .keepAlways
+            add(values)
+        }
+        shelfLaunch(history: false)
+        XCTAssertFalse(element("home-quote").exists)
+        XCTAssertTrue(element("home-primary").isHittable)
+        attach("u2-private")
+        shelfLaunch(empty: true)
+        let restore = element("library-restore-backup")
+        XCTAssertTrue(restore.waitForExistence(timeout: 5))
+        XCTAssertTrue(restore.isHittable)
+        XCTAssertEqual(restore.label, "从备份恢复")
+        attach("u2-empty")
+        element("home-primary").tap()
+        XCTAssertTrue(app.buttons["漫画"].waitForExistence(timeout: 5))
+        app.buttons["漫画"].tap()
+        XCTAssertTrue(app.buttons["只选 CBZ 文件"].waitForExistence(timeout: 5))
+        attach("u2-import")
+        app.terminate()
+    }
+
+    func testHomeRotateAndResize() {
+        executionTimeAllowance = 300
+        defer { XCUIDevice.shared.orientation = .portrait }
+        shelfLaunch()
+        let label = element("home-title").label
+        for (direction, key) in [(UIDeviceOrientation.landscapeLeft, "landscape"), (.portrait, "portrait")] {
+            XCUIDevice.shared.orientation = direction
+            XCTAssertTrue(element("home-title").waitForExistence(timeout: 8))
+            XCTAssertEqual(element("home-title").label, label)
+            attach("u2-" + key, wholeScreen: true)
+        }
+        if app.frame.width >= 600 {
+            for width in [390, 580, 670] {
+                shelfLaunch(width: width)
+                XCTAssertEqual(element("home-title").label, label)
+                attach("u2-pane-" + String(width))
+            }
+        }
+        shelfLaunch(large: true)
+        if app.buttons["dock-学习"].exists {
+            app.buttons["dock-学习"].press(forDuration: 0.9)
+            XCTAssertTrue(element("home-tab-hint").waitForExistence(timeout: 2))
+        }
+        attach("u2-large")
+        app.terminate()
+    }
+
+    func testHomeDockKeepsTheDeskAcrossLearningAndSettings() {
+        executionTimeAllowance = 180
+        setAppearance(dark: false)
+        shelfLaunch()
+        let name = element("home-title").label
+        func selectTab(_ name: String) {
+            let custom = app.buttons["dock-" + name].firstMatch
+            let cell = app.cells[name].firstMatch
+            let system = cell.exists ? cell : app.buttons[name].firstMatch
+            XCTAssertTrue(tapIfThere(custom.exists ? custom : system, name))
+        }
+        selectTab("学习")
+        tab("练习")
+        XCTAssertTrue(element("practice-help").waitForExistence(timeout: 8))
+        attach("u2-dock-practice")
+        selectTab("设置")
+        XCTAssertTrue(element("themeSettingsLink").waitForExistence(timeout: 8))
+        attach("u2-dock-settings")
+        selectTab("书架")
+        XCTAssertTrue(element("home-title").waitForExistence(timeout: 8))
+        XCTAssertEqual(element("home-title").label, name)
+        app.terminate()
+    }
+
     private func storeLaunch(_ raw: String, _ page: String, many: Bool = false,
                              empty: Bool = false, texture: Bool = true, narrow: Bool = false, opaque: Bool = false, short: Bool = false) {
         let reduction = short && page == "settings" ? max(0, Int(app.frame.height.rounded()) - 432) : 0
@@ -68,7 +227,7 @@ final class JerreaderParityShotsUITests: XCTestCase {
         case "settings": anchor = element("themeSettingsLink")
         case "today": anchor = element("today-start-review")
         case "background-page", "background-home": anchor = app.windows.firstMatch
-        default: anchor = app.buttons["导入电子书"].firstMatch
+        default: anchor = element("home-primary")
         }
         if !anchor.waitForExistence(timeout: 20) { miss(page, "missing page anchor for " + raw) }
     }
@@ -86,6 +245,7 @@ final class JerreaderParityShotsUITests: XCTestCase {
         func frame(_ key: String) { attach(prefix + key) }
         storeLaunch("ocean", "home", many: true)
         frame("home")
+        guard tapIfThere(app.buttons["全部小说"].firstMatch, "全部小说") else { return }
         let field = app.searchFields.firstMatch
         if !field.isHittable {
             app.swipeDown()
@@ -100,6 +260,7 @@ final class JerreaderParityShotsUITests: XCTestCase {
             frame("search")
         } else { miss("search", "no hittable system search field") }
         storeLaunch("ocean", "home", many: true)
+        XCTAssertTrue(tapIfThere(app.buttons["全部小说"].firstMatch, "全部小说"))
         storeScroll()
         frame("all")
         storeLaunch("ocean", "home")
@@ -309,7 +470,7 @@ final class JerreaderParityShotsUITests: XCTestCase {
             XCTAssertTrue(app.staticTexts["已选择 1 本"].waitForExistence(timeout: 4))
         }
         XCTAssertTrue(app.buttons["书架更多操作"].waitForExistence(timeout: 20))
-        if comic { tap("漫画") }
+        tap("全部" + kind)
         let cover = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title + "，作者 Jerreader")).firstMatch
         XCTAssertTrue(cover.waitForExistence(timeout: 8))
         if !cover.isHittable { app.swipeUp() }
@@ -358,7 +519,8 @@ final class JerreaderParityShotsUITests: XCTestCase {
         case .deletion:
             shot(key, "start")
             app.swipeUp()
-            let bar = app.tabBars.firstMatch
+            let dock = element("dock-书架")
+            let bar = dock.exists ? dock : app.tabBars.firstMatch
             XCTAssertTrue(bar.waitForExistence(timeout: 5))
             shot(key, "last-row")
             XCTAssertLessThanOrEqual(cover.frame.maxY, bar.frame.minY, "Last row must clear the tab bar")
@@ -565,10 +727,11 @@ final class JerreaderParityShotsUITests: XCTestCase {
 
         // 漫画 shelf: its import sheet.
         launchFixture()
-        let comics = app.buttons["漫画"].firstMatch
+        let comics = app.buttons["全部漫画"].firstMatch
         if tapIfThere(comics, "library comics segment") {
             Thread.sleep(forTimeInterval: 1.0)
             shot("library", "s06")
+            app.navigationBars.firstMatch.buttons.firstMatch.tap()
             if tapIfThere(app.buttons["导入漫画文件"], "library-import-sheet comics") {
                 Thread.sleep(forTimeInterval: 1.0)
                 shot("library-import-sheet", "s02")
@@ -585,7 +748,7 @@ final class JerreaderParityShotsUITests: XCTestCase {
         }
         Thread.sleep(forTimeInterval: 1.5)
         shot("library", "s01")
-        if tapIfThere(app.buttons["漫画"].firstMatch, "library empty comics segment") {
+        if tapIfThere(app.buttons["全部漫画"].firstMatch, "library empty comics section") {
             Thread.sleep(forTimeInterval: 1.0)
             shot("library", "s02")
         }
@@ -952,7 +1115,9 @@ final class JerreaderParityShotsUITests: XCTestCase {
             miss("settings-home", "the app did not open")
             return
         }
-        app.tabBars.buttons["设置"].tap()
+        let settingsTab = element("dock-设置")
+        if settingsTab.exists { settingsTab.tap() }
+        else { app.tabBars.buttons["设置"].tap() }
         guard app.navigationBars["设置"].waitForExistence(timeout: 5) else {
             miss("settings-home", "no settings page")
             return

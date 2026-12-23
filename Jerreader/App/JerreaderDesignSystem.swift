@@ -51,15 +51,6 @@ enum JerreaderSpacing {
     static let xxl: CGFloat = 32
 }
 
-enum JerreaderRadius {
-    static let cover: CGFloat = 6
-    static let small: CGFloat = 10
-    static let control: CGFloat = 14
-    static let card: CGFloat = 20
-    static let hero: CGFloat = 26
-    static let sheet: CGFloat = 28
-}
-
 enum JerreaderElevation: Sendable {
     /// e1: cards.
     case card

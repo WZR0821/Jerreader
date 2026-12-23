@@ -2086,6 +2086,8 @@ final class LibraryTests: XCTestCase {
             ],
             ofItemAtPath: localURL.path
         )
+        let spinePages = await SpineCache.pages(localURL)
+        XCTAssertGreaterThan(spinePages ?? 0, 0)
         let book = BookRecord(
             title: imported.title,
             author: imported.author,
@@ -2249,6 +2251,8 @@ final class LibraryTests: XCTestCase {
         let storedBytesBefore = try Data(contentsOf: storedURL)
         let storedModBefore = try FileManager.default.attributesOfItem(atPath: storedURL.path)[.modificationDate] as? Date
 
+        let spinePages = await SpineCache.pages(storedURL)
+        XCTAssertEqual(spinePages, 3)
         let record = BookRecord(
             title: imported.title,
             author: imported.author,
@@ -3380,6 +3384,8 @@ final class LibraryShelfParityTests: XCTestCase {
         try setComicTestModificationTime(copy, seconds: 1_700_000_100, nanoseconds: 987_654_321)
         let copyBefore = try comicTestSnapshot(copy)
 
+        let spinePages = await SpineCache.pages(copy)
+        XCTAssertEqual(spinePages, 2)
         try await openAndCloseInPDFReader(shelfTestRecord(imported), root: root)
 
         XCTAssertEqual(try comicTestSnapshot(source), sourceBefore)

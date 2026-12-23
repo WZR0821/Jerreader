@@ -128,8 +128,10 @@ final class JerreaderGlassScreenshotUITests: XCTestCase {
         XCTAssertTrue(close.waitForExistence(timeout: 5))
         close.tap()
         waitUntilGone(readerSettings, timeout: 8, "关闭阅读器 returns to the shelf")
-        let hero = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "继续阅读，")).firstMatch
+        let hero = app.buttons["home-primary"].firstMatch
         XCTAssertTrue(hero.waitForExistence(timeout: 8), "the shelf shows the book just read")
+        XCTAssertEqual(hero.label, "接着读")
+        XCTAssertTrue(app.staticTexts["home-title"].exists)
         Thread.sleep(forTimeInterval: 1.5)
         attach("\(prefix)-shelf")
         let brightness = app.readerCanvasBrightness()

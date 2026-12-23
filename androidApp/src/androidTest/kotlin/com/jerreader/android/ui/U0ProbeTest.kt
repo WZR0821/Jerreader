@@ -52,11 +52,11 @@ class U0ProbeTest {
                             val checkpoint = checks.getJSONArray(k)
                             if (ms == checkpoint.getLong(0)) {
                                 assertEquals(checkpoint.getInt(1), contact.slot)
-                                assertEquals(U0ShelfContact.Phase.Choosing, contact.phase)
+                                assertEquals(com.jerreader.shared.ui.ShelfContact.Phase.Choosing, contact.phase)
                             }
                         }
                     }
-                    if (ms == 200L) assertEquals(U0ShelfContact.Phase.Lifting, contact.phase)
+                    if (ms == 200L) assertEquals(com.jerreader.shared.ui.ShelfContact.Phase.Lifting, contact.phase)
                     if (up) {
                         val inside = x in 0..359 && sample.getInt(2) in 0..159
                         assertEquals(trace.getString("name"), trace.getString("expect"), contact.end(inside, 5))

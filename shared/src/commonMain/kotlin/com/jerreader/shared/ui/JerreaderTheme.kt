@@ -78,6 +78,7 @@ enum class JerreaderAppearanceMode(val title: String, val storageValue: String) 
 /** Whether to show scene artwork (界面主题 → 背景质感). */
 // Window-local registration for a visible dark wooden header.
 val LocalWalnutHeaders = staticCompositionLocalOf { androidx.compose.runtime.mutableIntStateOf(0) }
+internal val LocalHomeWindowDensity = staticCompositionLocalOf<Density?> { null }
 val LocalJerreaderBackdropGlow = staticCompositionLocalOf { true }
 
 /** Tokens that Material's `ColorScheme` has no slot for. */
@@ -312,6 +313,7 @@ fun JerreaderTheme(
     val scheme = remember(accent, dark, solid) { jerreaderColorScheme(accent, dark, solid) }
     CompositionLocalProvider(
         LocalWalnutHeaders provides remember { androidx.compose.runtime.mutableIntStateOf(0) },
+        LocalHomeWindowDensity provides systemDensity,
         LocalJerreaderColors provides colors,
         LocalGlassLevel provides glass,
         LocalDensity provides interfaceDensity,

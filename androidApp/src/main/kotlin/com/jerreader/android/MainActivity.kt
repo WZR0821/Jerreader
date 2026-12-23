@@ -400,8 +400,9 @@ class MainActivity : ComponentActivity() {
                     selectedTab != AndroidAppTab.LIBRARY
             ) { selectedTab = AndroidAppTab.LIBRARY }
 
+            var searching by rememberSaveable { mutableStateOf(false) }
             val bottomBar: @Composable () -> Unit = {
-                AppNavigationBar(selectedTab) { tab ->
+                if (!searching) AppNavigationBar(selectedTab, search = { searching = true }) { tab ->
                     // 设置 opens on its home page: the route is dropped when
                     // the reader leaves the tab, and when the tab is tapped
                     // again. It used to outlive both, so after an hour in a
@@ -428,6 +429,7 @@ class MainActivity : ComponentActivity() {
                 backdropGlow = appPreferences.backdropGlow
             ) {
                 com.jerreader.android.ui.JerreaderSystemBars()
+                Box(Modifier.fillMaxSize()) {
                 tabStates.SaveableStateProvider(selectedTab.name) { when (selectedTab) {
                     AndroidAppTab.LIBRARY -> JerreaderLibraryApp(
                         state = state,
@@ -500,6 +502,12 @@ class MainActivity : ComponentActivity() {
                             )
                         },
                         coverContent = { book -> AndroidBookCover(book) },
+                        spine = { book -> com.jerreader.android.library.SpineCache.load(book, graph.publicationStore, cacheDir) },
+                        deskInfo = { book -> com.jerreader.android.ui.deskContent(graph, book) },
+                        columnContent = { text, size, ink, box -> com.jerreader.android.ui.HomeColumn(text, size, ink, box) },
+                        cropContent = { name, height ->
+                            com.jerreader.android.ui.LearningCropImage(graph, name, maxHeight = height.dp)
+                        },
                         // 截图 / 拍照 for a comic made on the device, in the chip under the author (iOS: the same chip).
                         formatLabel = { book ->
                             screenshotComicSources[book.id.lowercase()]?.let { source ->
@@ -596,6 +604,11 @@ class MainActivity : ComponentActivity() {
                         bookCount = state.books.size
                     )
                 } }
+                if (searching) {
+                    com.jerreader.shared.ui.HomeBookSearch(state.books, dismiss = { searching = false },
+                        open = { id -> searching = false; openBook(id) }, cover = { book -> AndroidBookCover(book) })
+                }
+                }
                 libraryPrompt?.let { prompt -> LibraryPromptDialog(prompt) }
                 // 拍照扫描 (2.10.0 R5): 校对照片 and 调整边框 over the shelf; 继续 hands the pages to 截图成册 below,
                 // which draws over it and brings the user back to it when cancelled.

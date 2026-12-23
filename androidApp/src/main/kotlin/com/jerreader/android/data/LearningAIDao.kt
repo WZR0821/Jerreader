@@ -48,6 +48,10 @@ interface LearningAIDao {
     @Query("SELECT * FROM read_sentences WHERE sentenceKey IN (SELECT sentenceKey FROM read_sentences WHERE translatedText != '' ORDER BY lastReadAtEpochMillis DESC, id LIMIT 5000) OR sentenceKey IN (SELECT itemKey FROM fsrs_states WHERE itemKind='direct') ORDER BY lastReadAtEpochMillis DESC, id")
     fun recentTranslations(): Flow<List<ReadSentenceEntity>>
 
+    @Query("SELECT * FROM read_sentences WHERE bookId = :id AND origin != 'page' AND providerIdentifier != 'demo' " +
+        "AND sourceText != '' AND translatedText != '' ORDER BY lastReadAtEpochMillis DESC, sentenceKey LIMIT 1")
+    fun deskLine(id: String): Flow<ReadSentenceEntity?>
+
     @Query("SELECT * FROM fsrs_states WHERE itemKind = 'direct'")
     fun directStates(): Flow<List<FsrsStateEntity>>
 

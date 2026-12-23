@@ -94,6 +94,11 @@ struct JerreaderApp: App {
             } else if ProcessInfo.processInfo.arguments.contains("--jerreader-store-background-page") {
                 JerreaderCanvasBackground()
                     .modifier(LearningFixtureColorScheme(scheme: learningFixtureColorScheme))
+            } else if let i = ProcessInfo.processInfo.arguments.firstIndex(of: "--jerreader-home-pane"),
+                      ProcessInfo.processInfo.arguments.indices.contains(i + 1),
+                      let width = Int(ProcessInfo.processInfo.arguments[i + 1]), [390, 580, 670].contains(width) {
+                mainContent.frame(width: CGFloat(width))
+                    .environment(\.horizontalSizeClass, width < 600 ? .compact : .regular)
             } else if ProcessInfo.processInfo.arguments.contains("--jerreader-store-narrow") {
                 // A constrained pane exercises the same fallback on iPad without
                 // manipulating the host window manager or any neighbouring app.

@@ -1666,7 +1666,8 @@ class Supervisor:
         suites = [(name, sources + ["Jerreader/Core/Services/ExamTags.swift"] if name == "bundled-dictionary" else sources, harness)
                   for name, sources, harness in suites]
         suites.append(("storefront", ["Jerreader/App/StoreTokens.swift", "Jerreader/App/StoreLayout.swift",
-                                      "Jerreader/App/StoreTitlePaths.swift"],
+                                      "Jerreader/App/StoreTitlePaths.swift", "Jerreader/App/HomeDesk.swift",
+                                      "Jerreader/App/SpineArt.swift"],
                        "test_storefront"))
         suites.append(("model-catalog", ["Jerreader/Data/Services/AIModelCatalogService.swift"], "test_model_catalog"))
         suites.append(("ai-providers", ["Jerreader/Core/Models/LanguageCode.swift",

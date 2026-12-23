@@ -125,10 +125,9 @@ fun StoreSignboard(title: StoreTitle, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun StoreLintel(title: StoreTitle, modifier: Modifier = Modifier, home: Boolean = false, primary: Boolean = !title.secondary, trailing: @Composable RowScope.() -> Unit = {}) {
+fun StoreLintel(title: StoreTitle, modifier: Modifier = Modifier, home: Boolean = false, height: androidx.compose.ui.unit.Dp = 108.dp, primary: Boolean = !title.secondary, trailing: @Composable RowScope.() -> Unit = {}) {
     val p = jerreaderPalette.store
     val solid = currentGlassLevel() == GlassLevel.Opaque
-    val height = 108.dp
     // The fade is limited to the 20 dp below the header. It doesn't move
     // the scroll origin or cause a second decode of the scene.
     Box(modifier.fillMaxWidth().height(height)) {

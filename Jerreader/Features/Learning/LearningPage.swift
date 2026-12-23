@@ -168,9 +168,9 @@ enum LearningUIFixture {
             let titles = ["银河铁道之夜", "山月记", "坊っちゃん", "风之又三郎", "雪国", "浮云",
                           "草枕", "竹取物语", "故乡", "月光下", "海边来信", "林间手记", "旅途", "夜行", "春天的河流"]
             for (i, title) in titles.enumerated() {
-                context.insert(BookRecord(title: title, author: "Jerreader", language: "ja",
+                context.insert(BookRecord(title: title, author: "样书", language: "ja",
                     localFileName: "fixture-\(i).epub", fileFingerprint: "shelf-\(i)",
-                    importedAt: now.addingTimeInterval(-Double(i + 1))))
+                    importedAt: now.addingTimeInterval(-86_400 - Double(i + 1))))
             }
         }
 

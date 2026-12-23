@@ -176,7 +176,7 @@ internal object LibraryShelfDate {
 }
 
 /** The three numbers on the 阅读统计 card, from this device's books only. */
-internal data class LibraryReadingStatsSummary(
+data class LibraryReadingStatsSummary(
     val totalSeconds: Double,
     val startedCount: Int,
     val averagePercent: Int
@@ -487,7 +487,7 @@ internal fun LibraryContinueReadingCard(
  * [rollsIn] (the shelf's first appearance) the numbers roll up from zero.
  */
 @Composable
-internal fun LibraryReadingStatsCard(
+fun LibraryReadingStatsCard(
     summary: LibraryReadingStatsSummary,
     rollsIn: Boolean,
     modifier: Modifier = Modifier

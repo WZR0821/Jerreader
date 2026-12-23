@@ -6,6 +6,10 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var selectedTab: AppTab
+    @State private var requestedBook: UUID?
+    @State private var searchVisible = false
+    @State private var beforeSearch = AppTab.library
+    @State private var keyboardShown = false
     @ObservedObject private var reminderRoute = ReviewReminderRoute.shared
     @State private var reminderReview = false
     /// Changes some moments after the reader has left 设置, which rebuilds
@@ -53,37 +57,65 @@ struct ContentView: View {
     }
 
     var body: some View {
-        TabView(selection: $selectedTab) {
-            LibraryView(
-                incomingBookURL: $incomingBookURL,
-                translationSettings: translationSettings
-            )
-                .jerreaderTabSurface(themeColor)
-                .tabItem {
-                    Label { Text("书架") } icon: { Image(uiImage: JerreaderIconImage.image("books.vertical.fill")) }
+        GeometryReader { proxy in
+            let width = proxy.size.width
+            let height = proxy.size.height
+            let pad = width >= 600 && !(height < 540 && width > height)
+            let showsDock = !pad && !searchVisible && !keyboardShown
+            let bottom = showsDock ? max(0, 83 - proxy.safeAreaInsets.bottom) : 0
+            TabView(selection: $selectedTab) {
+                Tab("书架", systemImage: AppTab.library.symbol, value: AppTab.library) {
+                    LibraryView(incomingBookURL: $incomingBookURL, openBookRequest: $requestedBook,
+                                translationSettings: translationSettings)
+                        .environment(\.phoneDockInset, bottom)
+                        .jerreaderTabSurface(themeColor)
+                        .toolbar(pad ? .automatic : .hidden, for: .tabBar)
                 }
-                .tag(AppTab.library)
-
-            LearningHubView(translationSettings: translationSettings, reminderReview: $reminderReview)
-                .environment(\.learningOpenLibrary, { selectedTab = .library })
-                .jerreaderTabSurface(themeColor)
-                .tabItem {
-                    Label { Text("学习") } icon: { Image(uiImage: JerreaderIconImage.image("character.book.closed.fill")) }
+                Tab("学习", systemImage: AppTab.learning.symbol, value: AppTab.learning) {
+                    LearningHubView(translationSettings: translationSettings, reminderReview: $reminderReview)
+                        .environment(\.learningOpenLibrary, { selectedTab = .library })
+                        .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: bottom).allowsHitTesting(false) }
+                        .jerreaderTabSurface(themeColor)
+                        .toolbar(pad ? .automatic : .hidden, for: .tabBar)
                 }
-                .tag(AppTab.learning)
-
-            AppSettingsView(translationSettings: translationSettings, resetCount: settingsVisit)
-                .jerreaderTabSurface(themeColor)
-                .tabItem {
-                    Label { Text("设置") } icon: { Image(uiImage: JerreaderIconImage.image("gearshape.fill")) }
+                Tab("设置", systemImage: AppTab.settings.symbol, value: AppTab.settings) {
+                    AppSettingsView(translationSettings: translationSettings, resetCount: settingsVisit)
+                        .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: bottom).allowsHitTesting(false) }
+                        .jerreaderTabSurface(themeColor)
+                        .toolbar(pad ? .automatic : .hidden, for: .tabBar)
                 }
-                .tag(AppTab.settings)
+                if pad {
+                    Tab(value: AppTab.search, role: .search) { searchPage }
+                }
+            }
+            .tabViewStyle(.sidebarAdaptable)
+            .defaultAdaptableTabBarPlacement(pad && width > height ? .sidebar : .tabBar)
+            .stableTabBar()
+            .overlay(alignment: .bottom) {
+                if showsDock {
+                    HomeDock(selected: $selectedTab) { searchVisible = true }
+                        .scaleEffect(min(1, (width - 18) / 346), anchor: .bottom)
+                        .padding(.bottom, 21)
+                        .ignoresSafeArea(.container, edges: .bottom)
+                }
+            }
+            .overlay { if searchVisible { searchPage } }
+            .onChange(of: pad) { _, wide in
+                if !wide && selectedTab == .search {
+                    selectedTab = beforeSearch
+                    searchVisible = true
+                } else if wide && searchVisible {
+                    searchVisible = false
+                    selectedTab = .search
+                }
+            }
         }
-        .tabViewStyle(.sidebarAdaptable)
-        .stableTabBar()
-        // 2.10.0: the tab bar is fixed and the same on all three tabs: it no
-        // longer shrinks while the shelf scrolls and carries no 继续阅读 bar
-        // (that card is the first thing on the shelf).
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            keyboardShown = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            keyboardShown = false
+        }
         .tint(JerreaderTheme.accent(for: themeColor))
         .background(JerreaderCanvasBackground())
         .sensoryFeedback(.selection, trigger: selectedTab)
@@ -93,11 +125,13 @@ struct ContentView: View {
             reminderReview = true
         }
         .onChange(of: selectedTab) { previous, current in
+            if current == .search { beforeSearch = previous }
             scheduleSettingsReset(previous: previous, current: current)
         }
         .onAppear { applyAppearanceMode() }
         .onChange(of: appearanceModeRawValue) { applyAppearanceMode(animated: true) }
         .onOpenURL { url in
+            searchVisible = false
             selectedTab = .library
             incomingBookURL = url
         }
@@ -126,6 +160,17 @@ struct ContentView: View {
 }
 
 extension ContentView {
+    fileprivate var searchPage: some View {
+        HomeBookSearch(dismiss: {
+            searchVisible = false
+            if selectedTab == .search { selectedTab = beforeSearch }
+        }, open: { id in
+            searchVisible = false
+            selectedTab = .library
+            requestedBook = id
+        })
+    }
+
     /// Resets the settings path once the reader has left it and the tab bar has settled
     /// (the switch animation is well under 0.7 s), not in the switch's own
     /// transaction. Coming back to 设置 before that cancels the rebuild, so
@@ -170,12 +215,6 @@ private extension View {
         }
         .jerreaderTabBarBackground(JerreaderTheme.canvas(for: themeColor))
     }
-}
-
-private enum AppTab: Hashable {
-    case library
-    case learning
-    case settings
 }
 
 #Preview {

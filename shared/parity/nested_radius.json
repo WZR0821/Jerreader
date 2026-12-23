@@ -1,0 +1,246 @@
+{
+  "version": 1,
+  "capsule": 999,
+  "cases": [
+    {
+      "theme": "glass",
+      "outer": 22,
+      "gap": 4,
+      "inner": 18
+    },
+    {
+      "theme": "glass",
+      "outer": 22,
+      "gap": 8,
+      "inner": 14
+    },
+    {
+      "theme": "glass",
+      "outer": 22,
+      "gap": 12,
+      "inner": 10
+    },
+    {
+      "theme": "glass",
+      "outer": 22,
+      "gap": 16,
+      "inner": 6
+    },
+    {
+      "theme": "glass",
+      "outer": 22,
+      "gap": 20,
+      "inner": 14
+    },
+    {
+      "theme": "glass",
+      "outer": 999,
+      "gap": 4,
+      "inner": 999
+    },
+    {
+      "theme": "glass",
+      "outer": 999,
+      "gap": 20,
+      "inner": 999
+    },
+    {
+      "theme": "glass",
+      "outer": 22,
+      "gap": 0,
+      "inner": 22
+    },
+    {
+      "theme": "glass",
+      "outer": 44,
+      "gap": 20,
+      "inner": 14
+    },
+    {
+      "theme": "glass",
+      "outer": 44,
+      "gap": 16,
+      "inner": 28
+    },
+    {
+      "theme": "library",
+      "outer": 10,
+      "gap": 4,
+      "inner": 6
+    },
+    {
+      "theme": "library",
+      "outer": 10,
+      "gap": 8,
+      "inner": 4
+    },
+    {
+      "theme": "library",
+      "outer": 10,
+      "gap": 12,
+      "inner": 4
+    },
+    {
+      "theme": "library",
+      "outer": 10,
+      "gap": 16,
+      "inner": 4
+    },
+    {
+      "theme": "library",
+      "outer": 10,
+      "gap": 20,
+      "inner": 9
+    },
+    {
+      "theme": "library",
+      "outer": 999,
+      "gap": 4,
+      "inner": 999
+    },
+    {
+      "theme": "library",
+      "outer": 999,
+      "gap": 20,
+      "inner": 999
+    },
+    {
+      "theme": "library",
+      "outer": 10,
+      "gap": 0,
+      "inner": 10
+    },
+    {
+      "theme": "library",
+      "outer": 44,
+      "gap": 20,
+      "inner": 9
+    },
+    {
+      "theme": "library",
+      "outer": 44,
+      "gap": 16,
+      "inner": 28
+    },
+    {
+      "theme": "wisteria",
+      "outer": 8,
+      "gap": 4,
+      "inner": 4
+    },
+    {
+      "theme": "wisteria",
+      "outer": 8,
+      "gap": 8,
+      "inner": 4
+    },
+    {
+      "theme": "wisteria",
+      "outer": 8,
+      "gap": 12,
+      "inner": 4
+    },
+    {
+      "theme": "wisteria",
+      "outer": 8,
+      "gap": 16,
+      "inner": 4
+    },
+    {
+      "theme": "wisteria",
+      "outer": 8,
+      "gap": 20,
+      "inner": 8
+    },
+    {
+      "theme": "wisteria",
+      "outer": 999,
+      "gap": 4,
+      "inner": 999
+    },
+    {
+      "theme": "wisteria",
+      "outer": 999,
+      "gap": 20,
+      "inner": 999
+    },
+    {
+      "theme": "wisteria",
+      "outer": 8,
+      "gap": 0,
+      "inner": 8
+    },
+    {
+      "theme": "wisteria",
+      "outer": 44,
+      "gap": 20,
+      "inner": 10
+    },
+    {
+      "theme": "wisteria",
+      "outer": 44,
+      "gap": 16,
+      "inner": 28
+    },
+    {
+      "theme": "concrete",
+      "outer": 2,
+      "gap": 4,
+      "inner": 0
+    },
+    {
+      "theme": "concrete",
+      "outer": 2,
+      "gap": 8,
+      "inner": 0
+    },
+    {
+      "theme": "concrete",
+      "outer": 2,
+      "gap": 12,
+      "inner": 0
+    },
+    {
+      "theme": "concrete",
+      "outer": 2,
+      "gap": 16,
+      "inner": 0
+    },
+    {
+      "theme": "concrete",
+      "outer": 2,
+      "gap": 20,
+      "inner": 2
+    },
+    {
+      "theme": "concrete",
+      "outer": 999,
+      "gap": 4,
+      "inner": 999
+    },
+    {
+      "theme": "concrete",
+      "outer": 999,
+      "gap": 20,
+      "inner": 999
+    },
+    {
+      "theme": "concrete",
+      "outer": 2,
+      "gap": 0,
+      "inner": 2
+    },
+    {
+      "theme": "concrete",
+      "outer": 44,
+      "gap": 20,
+      "inner": 2
+    },
+    {
+      "theme": "concrete",
+      "outer": 44,
+      "gap": 16,
+      "inner": 28
+    }
+  ]
+}

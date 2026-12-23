@@ -58,6 +58,7 @@ struct ReadingGrowthView: View {
             attempts: enabled ? attempts : [], today: calendar.startOfDay(for: Date()))
         let report = prepared?.request == request ? prepared?.value : nil
         LearningPage {
+            LibraryReadingStatsCard(summary: LibraryReadingStatsSummary(books: books), rollsIn: false)
             LearningCard {
                 Toggle("记录并显示成长报告", isOn: $enabled)
                     .font(.body.weight(.semibold))

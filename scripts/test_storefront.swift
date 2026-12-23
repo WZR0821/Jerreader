@@ -26,7 +26,104 @@ enum StorefrontChecks {
         return 0.2126 * linear(16) + 0.7152 * linear(8) + 0.0722 * linear(0)
     }
 
+    static func checkHome() throws {
+        struct DeskTests: Decodable {
+            struct Case: Decodable {
+                struct Expected: Decodable {
+                    let desk, quote, nextID: String?
+                    let button: String
+                    let queue: [String]
+                }
+                let name: String
+                let books: [HomeDesk.Volume]
+                let lines: [HomeDesk.Line]
+                let selected: String?
+                let history, loading: Bool
+                let expected: Expected
+            }
+            struct Transition: Decodable {
+                let name, event, selected, want: String
+                let before, after: [HomeDesk.Volume]
+                let progress: Double
+            }
+            let cases: [Case]
+            let transitions: [Transition]
+        }
+        struct SpineTests: Decodable {
+            struct Sample: Decodable {
+                let fingerprint, name: String
+                let pixels: [Int]
+                let base, band: Int
+            }
+            struct Size: Decodable {
+                let kind: String
+                let pages: Int
+                let width, height, shelf: Double
+            }
+            struct Chapter: Decodable { let bytes: Int64; let pages: Int }
+            let fallback: [Int]
+            let samples: [Sample]
+            let sizes: [Size]
+            let epub: [Chapter]
+        }
+        func fixture<T: Decodable>(_ filename: String) throws -> T {
+            let file = URL(fileURLWithPath: "shared/parity/\(filename).json")
+            return try JSONDecoder().decode(T.self, from: Data(contentsOf: file))
+        }
+        struct NestedCases: Decodable {
+            struct Pair: Decodable {
+                let theme: String
+                let outer, gap, inner: CGFloat
+            }
+            let cases: [Pair]
+        }
+        let nested: NestedCases = try fixture("nested_radius")
+        precondition(nested.cases.count == 40)
+        for pair in nested.cases {
+            guard let theme = StoreTheme(rawValue: pair.theme) else { fatalError(pair.theme) }
+            let radius = JerreaderRadius.inner(outer: pair.outer, gap: pair.gap, floor: theme)
+            precondition(radius == pair.inner, "Unexpected inner corner for \(pair)")
+        }
+        let d: DeskTests = try fixture("home_desk")
+        precondition(d.cases.count >= 15)
+        for c in d.cases {
+            let desk = HomeDesk(c.books, selected: c.selected, loading: c.loading)
+            let e = c.expected
+            precondition(desk.current?.id == e.desk && desk.button == e.button && desk.recent == e.queue, c.name)
+            precondition(desk.sentence(c.lines, history: c.history) == e.quote, c.name)
+            precondition(desk.neighbor(1) == e.nextID, c.name)
+            if desk.current?.id == e.queue.first { precondition(desk.neighbor(-1) == e.queue.last, c.name) }
+        }
+        precondition(d.transitions.count >= 8)
+        for t in d.transitions {
+            let before = HomeDesk(t.before, selected: t.selected)
+            let selected: String?
+            switch t.event {
+            case "delete": selected = before.successor
+            case "read", "restart": selected = nil
+            case "import", "tab", "failed": selected = before.current?.id
+            default: fatalError(t.event)
+            }
+            let after = HomeDesk(t.after, selected: selected)
+            precondition(after.current?.id == t.want && after.current?.progress == t.progress, t.name)
+        }
+        let a: SpineTests = try fixture("spine_art")
+        precondition(a.fallback == SpineArt.palette && a.samples.count >= 8)
+        for c in a.samples {
+            precondition(c.pixels.isEmpty || c.pixels.count == 24 * 36)
+            let art = SpineArt(fingerprint: c.fingerprint, pixels: c.pixels)
+            precondition(art.base == c.base && art.band == c.band && SpineArt.contrast(art.base, art.ink) >= 4.5, c.name)
+        }
+        for c in a.sizes {
+            let size = SpineArt.size(c.kind, pages: c.pages, shelf: c.shelf)
+            precondition(abs(size.width - c.width) < 0.00001 && abs(size.height - c.height) < 0.00001)
+        }
+        for c in a.epub { precondition(SpineArt.epubPages(c.bytes) == c.pages) }
+        print("\(d.cases.count) desk scenarios, \(a.samples.count) spine palettes, \(a.sizes.count) sizes, \(a.epub.count) EPUB boundaries")
+    }
+
     static func main() throws {
+        try checkHome()
         let source = URL(fileURLWithPath: "shared/data/Storefront/titles.json")
         let signs = try JSONDecoder().decode(StoreTitlePaths.self, from: Data(contentsOf: source)).outlines()
         let required = Set("书架学习设置今天复习全部小说全部漫画".map { String($0) })

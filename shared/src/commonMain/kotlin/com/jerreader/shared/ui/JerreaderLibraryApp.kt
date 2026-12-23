@@ -129,7 +129,7 @@ data class LibraryShelfLanding(val shelf: LibraryShelfKind, val id: Long)
 private fun LibraryBook.shelfFormatKey(): String =
     LibraryShelfPolicy.formatKey(sourceFormat, publicationFileName)
 
-private fun LibraryBook.matchesShelfSearch(query: String): Boolean =
+fun LibraryBook.matchesShelfSearch(query: String): Boolean =
     query.isEmpty() || listOf(
         title,
         author.orEmpty(),
@@ -231,7 +231,11 @@ fun JerreaderLibraryApp(
     /** 拍照扫描 (2.10.0 R5): the button beside 截图／图片 on 漫画, with the camera and the album; null hides it. */
     photoScan: PhotoScanImportActions? = null,
     /** The format on the import page was changed: the reason for the last pick no longer applies. */
-    onClearImportProblem: () -> Unit = {}
+    onClearImportProblem: () -> Unit = {},
+    spine: suspend (LibraryBook) -> SpineArt = { SpineArt.from(it.fingerprint) },
+    deskInfo: @Composable (LibraryBook) -> DeskContent = { DeskContent() },
+    columnContent: HomeColumnContent = { text, _, ink, modifier -> Text(text, modifier, color = ink) },
+    cropContent: @Composable (String, Float) -> Unit = { _, _ -> }
 ) {
     var pendingDeletion by remember { mutableStateOf<LibraryBook?>(null) }
     var editingBook by remember { mutableStateOf<LibraryBook?>(null) }
@@ -351,9 +355,6 @@ fun JerreaderLibraryApp(
     val isSwitchingShelf = shownShelfKind != shelfKind
     SideEffect { if (shownShelfKind != shelfKind) shownShelfKind = shelfKind }
 
-    val recentBook = remember(sectionBooks) { sectionBooks
-        .filter { it.lastOpenedAtEpochMillis != null }
-        .maxByOrNull { it.lastOpenedAtEpochMillis ?: 0L } }
     // The shelf's first second on screen once loaded: the one time the
     // dashboard and the grid rise in one after another. Saveable, so a tab
     // switch, a closed reader or a rotation shows the shelf at once.
@@ -366,17 +367,7 @@ fun JerreaderLibraryApp(
     }
     val gridState = rememberLazyGridState()
     val haptics = LocalHapticFeedback.current
-    // Refreshed on the minute, so the date rolls over at midnight and the
-    // hero's relative time keeps up.
-    val nowMillis by produceState(currentEpochMillis()) {
-        while (true) {
-            delay(MINUTE_MILLIS - currentEpochMillis().mod(MINUTE_MILLIS))
-            value = currentEpochMillis()
-        }
-    }
-    val dateText = utcOffsetMillisAt?.let { offsetAt -> LibraryShelfDate.format(nowMillis, offsetAt(nowMillis)) }
     val isSearchActive = searchQuery.isNotBlank()
-    val statsSummary = remember(sectionBooks) { LibraryReadingStatsSummary.of(sectionBooks) }
     val openBook: (String, Rect?) -> Unit = { bookId, coverBounds ->
         val openAt = onOpenBookAt
         val visibleCover = coverBounds?.takeIf { it.width > 0f && it.height > 0f }
@@ -387,15 +378,120 @@ fun JerreaderLibraryApp(
         if (pendingDeletion != null) haptics.performHapticFeedback(HapticFeedbackType.Reject)
     }
 
+    var allVisible by rememberSaveable { mutableStateOf(false) }
+    var homeMenuBook by remember { mutableStateOf<LibraryBook?>(null) }
+    var picked by rememberSaveable { mutableStateOf<String?>(null) }
+    var lastSeenOpen by rememberSaveable { mutableStateOf<Long?>(null) }
+    val homeState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    var reveal by remember { mutableStateOf<String?>(null) }
+    var known by remember { mutableStateOf<List<LibraryBook>?>(null) }
+    val desk = remember(state.books, picked, state.isLoading) {
+        HomeDesk(state.books.map { it.homeVolume }, picked, state.isLoading)
+    }
+    val current = state.books.firstOrNull { it.id == desk.current?.id }
+    LaunchedEffect(state.books, state.isLoading) {
+        if (state.isLoading) return@LaunchedEffect
+        val old = known
+        known = state.books
+        val latestOpen = state.books.maxOfOrNull { it.lastOpenedAtEpochMillis ?: 0L } ?: 0L
+        val openedElsewhere = lastSeenOpen?.let { latestOpen > it } == true
+        lastSeenOpen = latestOpen
+        if (old == null) {
+            // A reading session can finish while Learning owns the visible tab.
+            if (openedElsewhere || state.books.none { it.id == picked }) picked = null
+            return@LaunchedEffect
+        }
+        val before = HomeDesk(old.map { it.homeVolume }, picked)
+        val previous = before.current?.id
+        val ids = state.books.mapTo(mutableSetOf()) { it.id }
+        val oldIds = old.mapTo(mutableSetOf()) { it.id }
+        val addition = state.books.firstOrNull { it.id !in oldIds }
+        when {
+            previous != null && previous !in ids -> picked = before.successor?.takeIf { it in ids }
+            addition != null -> {
+                picked = previous
+                reveal = addition.id
+            }
+            openedElsewhere -> picked = null
+        }
+    }
+    val unfiltered = remember(state.books, booksSortOrder, comicsSortOrder) {
+        LibraryShelfKind.entries.associateWith { kind ->
+            val books = state.books.filter { LibraryShelfKind.of(it.sourceFormat) == kind }
+            when (if (kind == LibraryShelfKind.BOOKS) booksSortOrder else comicsSortOrder) {
+                LibrarySortOrder.RECENT -> books.sortedByDescending { it.lastOpenedAtEpochMillis ?: it.importedAtEpochMillis }
+                LibrarySortOrder.TITLE -> books.sortedWith(compareBy(LibraryNaturalOrder) { it.title })
+                LibrarySortOrder.AUTHOR -> books.sortedWith(compareBy(LibraryNaturalOrder) { it.author.orEmpty() })
+            }
+        }
+    }
+    var backProgress by remember { mutableStateOf(0f) }
+    fun leaveGrid() {
+        backProgress = 0f
+        searchQuery = ""
+        isLibraryMenuExpanded = false
+        allVisible = false
+    }
+    LocalJerreaderBackGesture.current?.Observe(enabled = allVisible && !isShowingImportOptions && !isBatchEditing,
+        onProgress = { backProgress = it }, onStart = {}, onCommit = { leaveGrid() }, onCancel = { backProgress = 0f })
+    val homeToolbar: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
+        LibraryToolbarCapsule {
+            LibraryToolbarButton(JerreaderIcon.PLUS, { isShowingImportOptions = true }, !state.isImporting,
+                Modifier.semantics { contentDescription = if (shelfKind == LibraryShelfKind.BOOKS) "导入电子书" else "导入漫画文件" }, glass = false)
+            Box {
+                LibraryToolbarButton(JerreaderIcon.MORE, { isLibraryMenuExpanded = true },
+                    modifier = Modifier.semantics { contentDescription = "书架更多操作" }, glass = false)
+                DropdownMenu(expanded = isLibraryMenuExpanded, onDismissRequest = { isLibraryMenuExpanded = false }) {
+                    LibraryMenuHeading("排序方式")
+                    LibrarySortOrder.entries.forEach { order ->
+                        DropdownMenuItem(text = { Text(order.title) }, onClick = {
+                            booksSortOrder = order
+                            comicsSortOrder = order
+                            isLibraryMenuExpanded = false
+                        }, trailingIcon = {
+                            if (order == sortOrder) JerreaderGlyph(JerreaderIcon.CHECK, jerreaderPalette.store.accent, Modifier.size(18.dp))
+                        })
+                    }
+                    HorizontalDivider()
+                    LibraryShelfKind.entries.forEach { kind ->
+                        DropdownMenuItem(text = { Text(kind.batchTitle) }, enabled = unfiltered[kind].orEmpty().isNotEmpty(),
+                            onClick = { selectShelf(kind); isBatchEditing = true; isLibraryMenuExpanded = false })
+                    }
+                }
+            }
+        }
+    }
+    homeMenuBook?.let { book ->
+        androidx.compose.ui.window.Dialog(onDismissRequest = { homeMenuBook = null }) {
+            Column(Modifier.fillMaxWidth().storePanel().padding(12.dp)) {
+                Text(book.title, modifier = Modifier.padding(12.dp), maxLines = 2)
+                DropdownMenuItem(text = { Text("开始阅读") }, onClick = { homeMenuBook = null; openBook(book.id, null) })
+                DropdownMenuItem(text = { Text("编辑书籍信息") }, onClick = { homeMenuBook = null; editingBook = book })
+                DropdownMenuItem(text = { Text("更换封面") }, onClick = { homeMenuBook = null; onChangeCover(book.id) })
+                if (canRegenerateComic(book) && onRegenerateComic != null) {
+                    DropdownMenuItem(text = { Text("从原 EPUB 重新生成") }, onClick = { homeMenuBook = null; onRegenerateComic(book.id) })
+                }
+                DropdownMenuItem(text = { Text("删除", color = jerreaderPalette.store.danger) },
+                    onClick = { homeMenuBook = null; pendingDeletion = book })
+            }
+        }
+    }
+
+
     JerreaderGlassScope {
     Scaffold(
-        modifier = modifier.fillMaxSize().jerreaderCanvasBackground(home = false),
+        modifier = modifier.fillMaxSize().graphicsLayer {
+            translationX = size.width * .28f * backProgress
+            alpha = 1f - .3f * backProgress
+        }.then(if (allVisible) Modifier.jerreaderCanvasBackground() else Modifier),
         containerColor = Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onBackground,
         bottomBar = bottomBar,
         topBar = {
-            Column(Modifier.fillMaxWidth()) {
-                StoreLintel(StoreTitle.SHELF, home = false, primary = !isSearchActive) {
+            if (allVisible) Column(Modifier.fillMaxWidth()) {
+                StoreLintel(if (shelfKind == LibraryShelfKind.BOOKS) StoreTitle.ALL_NOVELS else StoreTitle.ALL_COMICS) {
+                    LibraryToolbarButton(JerreaderIcon.CHEVRON_LEFT, ::leaveGrid,
+                        modifier = Modifier.semantics { contentDescription = "返回书架" })
                     LibraryToolbarCapsule {
                     LibraryToolbarButton(
                         icon = JerreaderIcon.PLUS,
@@ -485,19 +581,27 @@ fun JerreaderLibraryApp(
             }
         }
     ) { contentPadding ->
-        Box(modifier = Modifier.fillMaxSize().padding(contentPadding)) {
+        Box(modifier = Modifier.fillMaxSize().then(if (allVisible) Modifier.padding(contentPadding) else Modifier)) {
             when {
-                state.isLoading -> LibraryShelfSkeleton()
-                state.books.isEmpty() -> LibraryEmptyShelfView(
-                    kind = shelfKind,
-                    dateText = dateText,
-                    isImporting = state.isImporting,
-                    revealsOnAppear = isShelfRevealOpen,
-                    onImport = { isShowingImportOptions = true },
-                    onRestore = onRestoreBackup
-                ) {
-                    LibraryShelfKindPicker(selected = shelfKind, onSelect = selectShelf, glass = true)
+                !allVisible -> homeState.SaveableStateProvider("shelves") {
+                    Box(Modifier.fillMaxSize().glassSource()) {
+                        androidx.compose.runtime.CompositionLocalProvider(LocalGlassBackdrop provides null) {
+                            HomeShelf(
+                                unfiltered.getValue(LibraryShelfKind.BOOKS), unfiltered.getValue(LibraryShelfKind.COMICS),
+                                current, state.isLoading, reveal, current?.let { deskInfo(it) } ?: DeskContent(),
+                                current?.let { chapterEstimate?.invoke(it) },
+                                choose = { book, _ -> picked = book.id }, swap = { desk.neighbor(it)?.let { id -> picked = id } },
+                                open = { book, rect -> picked = book.id; openBook(book.id, rect) },
+                                menu = { homeMenuBook = it }, showAll = { selectShelf(it); allVisible = true },
+                                add = { it?.let(selectShelf); isShowingImportOptions = true },
+                                restore = { onRestoreBackup?.invoke() }, load = spine, column = columnContent, crop = cropContent,
+                                cover = { book -> if (coverContent != null) coverContent(book) else JerreaderBookPlaceholder(book) },
+                                toolbar = homeToolbar
+                            )
+                        }
+                    }
                 }
+                state.isLoading -> LibraryShelfSkeleton()
                 else -> ShelfGlassSource { maxWidth, record ->
                     // iOS: at most 1120 wide and centred, never closer than 20 to the edges.
                     val sidePadding = ((maxWidth - SHELF_MAX_CONTENT_WIDTH) / 2).coerceAtLeast(JerreaderSpacing.lg)
@@ -528,28 +632,6 @@ fun JerreaderLibraryApp(
                         ),
                         horizontalArrangement = Arrangement.spacedBy(JerreaderSpacing.md)
                     ) {
-                        // The date steps aside while searching, so the switch
-                        // and the results start right under the search field.
-                        if (!isSearchActive && dateText != null) {
-                            item(key = "shelf:date", span = { GridItemSpan(maxLineSpan) }, contentType = "date") {
-                                LibraryShelfDateLine(
-                                    text = dateText,
-                                    modifier = Modifier
-                                        .animateItem(fadeInSpec = itemFade, placementSpec = itemPlacement, fadeOutSpec = itemFade)
-                                        .libraryShelfReveal(order = 0, isEnabled = isShelfRevealOpen)
-                                        .padding(bottom = JerreaderSpacing.sm)
-                                )
-                            }
-                        }
-                        item(key = "shelf:kind", span = { GridItemSpan(maxLineSpan) }, contentType = "kind") {
-                            Box(
-                                Modifier
-                                    .animateItem(fadeInSpec = null, placementSpec = itemPlacement, fadeOutSpec = null)
-                                    .libraryShelfReveal(order = 0, isEnabled = isShelfRevealOpen)
-                            ) {
-                                LibraryShelfKindPicker(selected = shelfKind, onSelect = selectShelf)
-                            }
-                        }
                         if (sectionBooks.isEmpty()) {
                             // A section with no books in a library that has
                             // some in the other one.
@@ -584,30 +666,6 @@ fun JerreaderLibraryApp(
                                 }
                             }
                         } else {
-                            // The dashboard steps aside while searching, so the results
-                            // start right under the search field.
-                            if (!isSearchActive) {
-                                item(key = "$section:dashboard", span = { GridItemSpan(maxLineSpan) }, contentType = "dashboard") {
-                                    LibraryShelfDashboard(
-                                        dateText = null,
-                                        recentBook = recentBook,
-                                        summary = statsSummary,
-                                        nowMillis = nowMillis,
-                                        revealOpen = isShelfRevealOpen,
-                                        onOpenRecent = { coverBounds -> recentBook?.let { openBook(it.id, coverBounds) } },
-                                        modifier = Modifier
-                                            .animateItem(
-                                                fadeInSpec = itemFade,
-                                                placementSpec = itemPlacement,
-                                                fadeOutSpec = itemFade
-                                            )
-                                            .then(sectionEnter)
-                                            .padding(top = JerreaderSpacing.sm),
-                                        coverContent = coverContent,
-                                        recentChapterEstimate = recentBook?.let { chapterEstimate?.invoke(it) }
-                                    )
-                                }
-                            }
                             item(key = "$section:header", span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
                                 val headerTop by animateDpAsState(
                                     targetValue = if (isSearchActive) JerreaderSpacing.sm else JerreaderSpacing.xl,
@@ -761,7 +819,7 @@ fun JerreaderLibraryApp(
                         text = shown,
                         modifier = Modifier
                             .padding(horizontal = JerreaderSpacing.xl)
-                            .padding(bottom = JerreaderSpacing.md)
+                            .padding(bottom = if (allVisible) JerreaderSpacing.md else 108.dp)
                             .testTag("library-toast")
                     )
                 }
@@ -809,6 +867,7 @@ fun JerreaderLibraryApp(
     if (isShowingImportOptions) {
         BookImportOptionsSheet(
             shelf = shelfKind,
+            onSelectShelf = selectShelf,
             isImporting = state.isImporting,
             onDismiss = { isShowingImportOptions = false },
             importProblem = state.importProblem,

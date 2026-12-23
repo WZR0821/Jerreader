@@ -74,11 +74,12 @@ class SystemPublicationPickerTest {
                         }
                         delay(450)
                     }
-                    // The last selected shelf survives a previous test removing its fixtures.
-                    val tab = waitForNode("books tab") { it.says("小说") }
-                    if (generateSequence(tab) { it.parent }.take(3).none { it.isSelected }) click("小说")
                     for (round in 1..2) {
-                        click("导入电子书")
+                        val addBook = waitForNode("import button") { it.says("导入电子书") || it.says("导入漫画文件") }
+                        click(if (addBook.says("导入漫画文件")) "导入漫画文件" else "导入电子书")
+                        waitForNode("import types") { it.says("先选择文件格式") }
+                        val tab = waitForNode("import tab") { it.says("小说") }
+                        if (generateSequence(tab) { it.parent }.take(3).none { it.isSelected }) click("小说")
                         waitForNode("book import") { it.says("选择文档的传输方式") }
                         waitForNode("formats") { it.says("先选择文件格式") }
                         val method = if (round == 1) "选择文档" else "兼容模式"

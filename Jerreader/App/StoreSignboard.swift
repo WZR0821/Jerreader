@@ -1,3 +1,4 @@
+import UIKit
 import SwiftUI
 
 private enum StoreGlyphs {
@@ -173,6 +174,7 @@ struct StoreHeaderTrim: View {
                 } else {
                     walnut.overlay(Color.black.opacity(look.dark ? 0.44 : 0))
                 }
+                if !look.dark { WalnutStatusStrip() }
             } else if p.sign != .inlay {
                 Group {
                     if look.solid { p.frame.storeColor }
@@ -322,4 +324,49 @@ extension View {
     func storePage(_ title: StoreTitle, home: Bool = false) -> some View {
         modifier(StorefrontPage(title: title, home: home))
     }
+}
+
+/// UINavigationBar can use light bar items while UIKit retains dark status
+/// text. Paint a local highlight only under those system glyphs. The reader
+/// and all non-storefront presentations keep their own appearance.
+private struct WalnutStatusStrip: UIViewRepresentable {
+    final class Strip: UIView {
+        private let highlight = CAGradientLayer()
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+            isAccessibilityElement = false
+            let paper = UIColor(red: 251 / 255, green: 236 / 255, blue: 205 / 255, alpha: 1)
+            highlight.colors = [paper.withAlphaComponent(0.66).cgColor, paper.withAlphaComponent(0.63).cgColor,
+                                paper.withAlphaComponent(0).cgColor]
+            highlight.locations = [0, 0.81, 1]
+            layer.addSublayer(highlight)
+        }
+
+        required init?(coder: NSCoder) { return nil }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            setNeedsLayout()
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard let bar = window?.windowScene?.statusBarManager, !bar.isStatusBarHidden,
+                  bar.statusBarStyle != .lightContent, bar.statusBarFrame.height > 0 else {
+                highlight.isHidden = true
+                return
+            }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            highlight.isHidden = false
+            let h = min(bounds.height, bar.statusBarFrame.height + 5)
+            highlight.frame = CGRect(x: 0, y: 0, width: bounds.width, height: h)
+            CATransaction.commit()
+        }
+    }
+
+    func makeUIView(context: Context) -> Strip { Strip(frame: .zero) }
+    func updateUIView(_ view: Strip, context: Context) { view.setNeedsLayout() }
 }

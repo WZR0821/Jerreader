@@ -88,6 +88,7 @@ class AppGraph(application: Application, val database: JerreaderDatabase = Jerre
         application,
         onDeleted = { bookId ->
             appSettings.updateChapterEnd(bookId, null)
+            appSettings.updatePublicationLayout(bookId, null)
             comicStates.remove(bookId)
             comicPageTranslations.removeBook(bookId)
             screenshotComicRecords.remove(bookId)

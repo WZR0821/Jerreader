@@ -205,6 +205,9 @@ fun StoreDock(collapsed: Boolean, modifier: Modifier = Modifier, content: @Compo
     val width by animateDpAsState(w, motion, label = "dock width")
     val height by animateDpAsState(h, motion, label = "dock height")
     Box(modifier.size(if (reduce) w else width, if (reduce) h else height)
-        .glassSurface(RoundedCornerShape(p.radii.dock.dp), GlassRole.Track, p.homePaper),
+        .glassSurface(RoundedCornerShape(p.radii.dock.dp), GlassRole.Track, p.homePaper)
+        .then(if (p.sign == StoreSign.INLAY) Modifier.background(
+            p.homePaper.copy(alpha = if (jerreaderPalette.isDark) .46f else .66f),
+            RoundedCornerShape(p.radii.dock.dp)) else Modifier),
         contentAlignment = Alignment.Center, content = content)
 }

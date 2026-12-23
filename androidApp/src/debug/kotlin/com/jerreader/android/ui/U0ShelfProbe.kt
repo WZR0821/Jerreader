@@ -21,36 +21,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.*
 
-class U0ShelfContact(val start: Float, val longPress: Long) {
-    enum class Phase { Touching, Scrolling, Lifting, Choosing, Menu }
-    var phase = Phase.Touching
-        private set
-    var slot = floor(start / 36).toInt()
-        private set
-    fun update(ms: Long, x: Float) {
-        if (phase == Phase.Scrolling || phase == Phase.Menu) return
-        val moved = abs(x - start) > 6
-        if (phase == Phase.Touching && ms < 200) {
-            if (moved) phase = Phase.Scrolling
-            return
-        }
-        if (phase != Phase.Choosing && ms >= longPress) {
-            phase = Phase.Menu
-            return
-        }
-        if (moved) phase = Phase.Choosing
-        else if (phase == Phase.Touching) phase = Phase.Lifting
-        slot = floor(x / 36).toInt()
-    }
-
-    fun end(inside: Boolean, desk: Int): String = when {
-        phase == Phase.Scrolling -> "scroll"
-        phase == Phase.Menu -> "menu:$slot"
-        !inside -> "cancel"
-        slot == desk -> "open:$slot"
-        else -> "draw:$slot"
-    }
-}
+typealias U0ShelfContact = com.jerreader.shared.ui.ShelfContact
 
 @Composable
 internal fun U0Shelf() {
@@ -89,8 +60,8 @@ internal fun U0Shelf() {
                         var elapsed = 0L
                         while (true) {
                             val next = when (contact.phase) {
-                                U0ShelfContact.Phase.Touching -> 200L
-                                U0ShelfContact.Phase.Lifting -> contact.longPress
+                                com.jerreader.shared.ui.ShelfContact.Phase.Touching -> 200L
+                                com.jerreader.shared.ui.ShelfContact.Phase.Lifting -> contact.longPress
                                 else -> null
                             }
                             val event = if (next == null) awaitPointerEvent()
@@ -106,7 +77,7 @@ internal fun U0Shelf() {
                             sample?.consume()
                             contact.update(elapsed, point.x / density - position)
                             val inside = point.x >= 0 && point.x < size.width && point.y >= 0 && point.y < size.height && contact.slot in 0..18
-                            if (sample?.pressed == false || contact.phase == U0ShelfContact.Phase.Menu) {
+                            if (sample?.pressed == false || contact.phase == com.jerreader.shared.ui.ShelfContact.Phase.Menu) {
                                 raised = null
                                 tilt = 0f
                                 result = contact.end(inside, active)
@@ -114,11 +85,11 @@ internal fun U0Shelf() {
                                 if (result.startsWith("menu:")) menu = true
                                 break
                             }
-                            if (contact.phase == U0ShelfContact.Phase.Scrolling) {
+                            if (contact.phase == com.jerreader.shared.ui.ShelfContact.Phase.Scrolling) {
                                 val dx = (point.x - last.x) / density
                                 position = (position + dx).coerceIn(min(0f, size.width / density - 682), 0f)
                                 tilt = (-dx * .3f).coerceIn(-5f, 5f)
-                            } else if (contact.phase != U0ShelfContact.Phase.Touching) {
+                            } else if (contact.phase != com.jerreader.shared.ui.ShelfContact.Phase.Touching) {
                                 raised = contact.slot.takeIf { inside }
                             }
                             last = point
@@ -134,7 +105,7 @@ internal fun U0Shelf() {
                         .background(Color.hsv((i % 8) * 40f, .4f, .58f))
                         .background(Brush.horizontalGradient(listOf(Color.Black.copy(.25f), Color.White.copy(.12f), Color.Transparent, Color.Black.copy(.28f)))),
                         contentAlignment = Alignment.Center) {
-                        U0Column(titles[i % 4], 11.5f, Color.White, Modifier.height(105.dp))
+                        HomeColumn(titles[i % 4], 11.5f, Color.White, Modifier.height(105.dp))
                     }
                 }
             }
@@ -167,7 +138,7 @@ internal fun U0Binding(turn: Float, center: Float, y: Float, title: String = "éŠ
         transformOrigin = start
     }.background(Brush.horizontalGradient(listOf(Color.Black, Color(0xff108e89), Color.Black))),
         contentAlignment = Alignment.Center) {
-        U0Column(title, 11.5f, Color.White, Modifier.height(118.dp))
+        HomeColumn(title, 11.5f, Color.White, Modifier.height(118.dp))
     }
     Column(Modifier.width(110.dp).height(156.dp).graphicsLayer {
         translationX = (left + max(0f, spine - .35f)).dp.toPx()

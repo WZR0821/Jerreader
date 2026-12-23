@@ -213,7 +213,7 @@ class LibraryViewModel(
                 operation.value = LibraryOperationState(message = problem)
                 return@launch
             }
-            importPublication(source, asComic = request.asComic, shelfAtImport = request.shelf)
+            importPublication(source, asComic = request.asComic, shelfAtImport = request.shelf, opensAfterImport = false)
         }
     }
 
@@ -297,7 +297,7 @@ class LibraryViewModel(
                 return@launch
             }
             importPage.value = ImportPageState(problem = null, closings = importPage.value.closings + 1)
-            importPublication(source, asComic = request.asComic, shelfAtImport = request.shelf)
+            importPublication(source, asComic = request.asComic, shelfAtImport = request.shelf, opensAfterImport = false)
         }
     }
 
@@ -349,7 +349,8 @@ class LibraryViewModel(
         source: Uri,
         asComic: Boolean = false,
         keepsOriginalLayout: Boolean = false,
-        shelfAtImport: LibraryShelfKind = shelf.value.kind
+        shelfAtImport: LibraryShelfKind = shelf.value.kind,
+        opensAfterImport: Boolean = true
     ) {
         if (operation.value.isImporting) return
         viewModelScope.launch {
@@ -381,7 +382,9 @@ class LibraryViewModel(
                             is LibraryImportOutcome.AlreadyImported -> "该文件已在书架中。"
                         }
                     )
-                    eventChannel.send(LibraryEvent.OpenBook(outcome.book.id))
+                    if (opensAfterImport || outcome is LibraryImportOutcome.AlreadyImported) {
+                        eventChannel.send(LibraryEvent.OpenBook(outcome.book.id))
+                    }
                 }
                 .onFailure { error ->
                     if (error is LibraryImportException.ComicLayoutUnsupported) {

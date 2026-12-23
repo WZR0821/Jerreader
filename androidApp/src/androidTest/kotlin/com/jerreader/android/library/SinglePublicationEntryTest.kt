@@ -85,10 +85,11 @@ class SinglePublicationEntryTest {
 
     private suspend fun pick(name: String, comic: Boolean, tag: String, cancel: Boolean = false) = with(ui) {
         val shelf = if (comic) "漫画" else "小说"
-        val tab = waitForNode(shelf) { it.says(shelf) }
-        if (generateSequence(tab) { it.parent }.take(3).none { it.isSelected }) click(shelf)
-        click(if (comic) "导入漫画文件" else "导入电子书")
+        val addBook = waitForNode("import button") { it.says("导入电子书") || it.says("导入漫画文件") }
+        click(if (addBook.says("导入漫画文件")) "导入漫画文件" else "导入电子书")
         waitForNode("import types") { it.says("先选择文件格式") }
+        val tab = waitForNode("import tab") { it.says(shelf) }
+        if (generateSequence(tab) { it.parent }.take(3).none { it.isSelected }) click(shelf)
         val open = if (comic) "兼容模式" else "选择文档"
         val method = waitForNode("select") { it.says(open) }
         method.performAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.id)

@@ -1,13 +1,9 @@
 import UIKit
 import XCTest
 
-/// 2.10.0 (docs/SPEC_2.10.0.md 3.4): the tab bar is fixed and equal on all
-/// three tabs, with no 继续阅读 bar over it and no shrinking while the shelf
-/// scrolls. The selection block's spring is the system's; these tests keep
-/// frames of the switching and of a slow drag along the bar so the motion can
-/// be looked at (`motion-*` attachments), and note when each step starts in
-/// `/tmp/r2-i1-marks.txt` so frames grabbed from the host with
-/// `simctl io screenshot` can be lined up with them.
+/// The phone dock stays stable across tabs. Search is its own control.
+/// The tablet keeps its system tab bar and sidebar. Capture gestures for
+/// interaction checks without scoring frame timing in the simulator.
 @MainActor
 final class JerreaderTabBarMotionUITests: XCTestCase {
     private var app: XCUIApplication!
@@ -121,8 +117,10 @@ final class JerreaderTabBarMotionUITests: XCTestCase {
         let close = app.buttons["关闭阅读器"]
         XCTAssertTrue(close.waitForExistence(timeout: 60), "The sample book must open")
         close.tap()
-        let hero = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "继续阅读，")).firstMatch
-        XCTAssertTrue(hero.waitForExistence(timeout: 10), "the shelf shows the book just read")
+        let hero = app.buttons["home-primary"].firstMatch
+        XCTAssertTrue(hero.waitForExistence(timeout: 10), "the desk shows the book just read")
+        XCTAssertEqual(hero.label, "接着读")
+        XCTAssertTrue(app.staticTexts["home-title"].exists)
     }
 
     private func mark(_ text: String) {

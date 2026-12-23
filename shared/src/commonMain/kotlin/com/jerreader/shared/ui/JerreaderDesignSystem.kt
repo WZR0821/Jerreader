@@ -53,6 +53,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.draw.shadow
@@ -99,6 +100,28 @@ object JerreaderSpacing {
 }
 
 object JerreaderRadius {
+    val leaf = 4.dp
+    val binding = 3.dp
+    val spine = 2.dp
+    val highlight = 3.dp
+    const val CAPSULE = 999f
+
+    /** Shared minimum and control radius are selected by theme, including
+     * library and wisteria which have distinct controls but the same minimum. */
+    fun inner(outer: Float, gap: Float, floor: StoreTheme): Float {
+        if (outer >= CAPSULE) return CAPSULE
+        if (gap > 16f) {
+            val control = StoreTokens.palette(floor, false).radii.secondaryButton
+            return minOf(outer, if (control == CAPSULE) 14f else control)
+        }
+        val minimum = when (floor) {
+            StoreTheme.GLASS -> 6f
+            StoreTheme.LIBRARY, StoreTheme.WISTERIA -> 4f
+            StoreTheme.CONCRETE -> 0f
+        }
+        return maxOf(outer - gap, minimum)
+    }
+
     val cover = 6.dp
     val small = 10.dp
     val control = 14.dp
@@ -329,11 +352,17 @@ fun Modifier.jerreaderBookCover(
 ): Modifier = this.composed {
     val colors = LocalJerreaderColors.current
     val base = if (elevated && !colors.isDark) {
-        Modifier
-            .shadow(JerreaderElevation.RAISED.elevation, shape, clip = false,
-                ambientColor = jerreaderHex(0x1B2433, 0.6f), spotColor = jerreaderHex(0x1B2433, 0.6f))
-            .shadow(1.dp, shape, clip = false,
-                ambientColor = Color.Black.copy(alpha = 0.9f), spotColor = Color.Black.copy(alpha = 0.9f))
+        Modifier.drawWithCache {
+            val spread = 6.dp.toPx()
+            val shade = Brush.verticalGradient(listOf(Color.Black.copy(.18f), Color.Transparent),
+                startY = size.height, endY = size.height + spread)
+            val side = Brush.horizontalGradient(listOf(Color.Black.copy(.09f), Color.Transparent),
+                startX = size.width, endX = size.width + spread / 2)
+            onDrawBehind {
+                drawRect(shade, Offset(1.dp.toPx(), size.height), Size(size.width, spread))
+                drawRect(side, Offset(size.width, 2.dp.toPx()), Size(spread / 2, size.height))
+            }
+        }
     } else if (colors.isDark) {
         // Drawn over the cover, so it stays visible on dark art.
         Modifier.border(1.dp, Color.White.copy(alpha = 0.06f), shape)

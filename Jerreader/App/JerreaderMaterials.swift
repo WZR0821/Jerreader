@@ -246,7 +246,7 @@ struct StoreButtonFill: View {
     var appearance = StoreAppearance()
     var body: some View {
         let p = appearance.palette
-        let shape = RoundedRectangle(cornerRadius: p.radii.primaryButton)
+        let shape = RoundedRectangle(cornerRadius: p.radii.primaryButton, style: .continuous)
         if appearance.solid || p.button.count == 1 {
             shape.fill(p.button[p.button.count / 2].storeColor)
                 .overlay(alignment: .top) {
@@ -288,7 +288,6 @@ struct StoreShelf: View {
         }
         .frame(height: p.shelfHeight)
         .frame(height: 18, alignment: .top)
-        .drawingGroup()
         .accessibilityHidden(true)
     }
 }
@@ -307,7 +306,7 @@ struct StoreLens: View {
     var appearance = StoreAppearance()
     var body: some View {
         let p = appearance.palette
-        let shape = RoundedRectangle(cornerRadius: p.radii.segmentLens)
+        let shape = RoundedRectangle(cornerRadius: p.radii.segmentLens, style: .continuous)
         Group {
             if appearance.solid {
                 shape.fill(p.homePaper.storeColor).overlay { shape.strokeBorder(p.accent.storeColor, lineWidth: 2) }
@@ -332,8 +331,13 @@ struct StoreDock<Content: View>: View {
     var appearance = StoreAppearance()
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: appearance.palette.radii.dock)
+        let shape = RoundedRectangle(cornerRadius: appearance.palette.radii.dock, style: .continuous)
         content().frame(width: collapsed ? 50 : 272, height: collapsed ? 50 : 62)
+            .background {
+                if appearance.palette.sign == .inlay && !appearance.solid {
+                    shape.fill(appearance.palette.homePaper.storeColor.opacity(appearance.dark ? 0.58 : 0.86))
+                }
+            }
             .jerreaderGlass(in: shape, interactive: true) { view in
                 if appearance.solid { view.background(appearance.palette.homePaper.storeColor, in: shape) }
                 else { view.background(.regularMaterial, in: shape) }

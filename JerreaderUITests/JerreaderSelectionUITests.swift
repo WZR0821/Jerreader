@@ -1324,7 +1324,7 @@ final class JerreaderSelectionUITests: XCTestCase {
         app.launch()
 
         XCTAssertTrue(
-            app.navigationBars["书架"].waitForExistence(timeout: 15),
+            app.buttons["全部小说"].waitForExistence(timeout: 15),
             "The library shell did not finish launching"
         )
         XCTAssertTrue(
@@ -1366,7 +1366,7 @@ final class JerreaderSelectionUITests: XCTestCase {
         XCTAssertEqual(landscapeFrame.minY, 0, accuracy: 1)
         XCTAssertGreaterThan(landscapeFrame.width, landscapeFrame.height)
         XCTAssertGreaterThanOrEqual(landscapeFrame.width, 1_000)
-        XCTAssertTrue(app.navigationBars["书架"].exists)
+        XCTAssertTrue(app.buttons["全部小说"].exists)
         XCTAssertTrue(app.buttons["导入电子书"].exists)
 
         // The automation coordinate space switches before CoreAnimation has
@@ -1432,7 +1432,7 @@ final class JerreaderSelectionUITests: XCTestCase {
             try XCTSkipUnless(abs(frame.minX) > 1 || abs(frame.minY) > 1, "需要非零原点的系统窗口")
         }
         let localBounds = CGRect(origin: .zero, size: frame.size).insetBy(dx: -1, dy: -1)
-        for control in [action, app.buttons["library.shelfKind.books"].firstMatch] {
+        for control in [action, app.buttons["全部小说"].firstMatch] {
             XCTAssertTrue(control.isHittable)
             let relative = control.frame.offsetBy(dx: -frame.minX, dy: -frame.minY)
             XCTAssertTrue(localBounds.contains(relative), "window \(frame), control \(relative)")
@@ -1562,7 +1562,7 @@ final class JerreaderSelectionUITests: XCTestCase {
         app.launch()
 
         XCTAssertTrue(
-            app.navigationBars["书架"].waitForExistence(timeout: 15)
+            app.buttons["全部小说"].waitForExistence(timeout: 15)
         )
 
         let window = app.windows.firstMatch
@@ -1576,15 +1576,11 @@ final class JerreaderSelectionUITests: XCTestCase {
         add(libraryAttachment)
 
         // 书籍｜漫画 (2.5.0) under the date line; a UI test run starts on 书籍.
-        let booksShelf = app.buttons["library.shelfKind.books"]
-        let comicsShelf = app.buttons["library.shelfKind.comics"]
-        XCTAssertTrue(booksShelf.waitForExistence(timeout: 5), "The 书籍｜漫画 switch is missing")
+        let booksShelf = app.buttons["全部小说"]
+        let comicsShelf = app.buttons["全部漫画"]
+        XCTAssertTrue(booksShelf.waitForExistence(timeout: 5))
         XCTAssertTrue(comicsShelf.exists)
-        XCTAssertTrue(booksShelf.isSelected)
-        XCTAssertTrue(app.staticTexts["把下一本书放进来"].exists)
-
-        // "+" first asks for a format. The sheet opens at full height, so the
-        // button that opens the system picker shows without scrolling.
+        XCTAssertTrue(app.staticTexts["把第一本书放进来"].exists)
         app.buttons["导入电子书"].tap()
         XCTAssertTrue(app.navigationBars["导入小说"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["先选择文件格式"].waitForExistence(timeout: 5))
@@ -1644,13 +1640,14 @@ final class JerreaderSelectionUITests: XCTestCase {
             app.staticTexts["把下一本漫画放进来"].waitForExistence(timeout: 5),
             "The comics section did not show"
         )
-        XCTAssertTrue(comicsShelf.isSelected)
+        XCTAssertTrue(app.navigationBars.firstMatch.buttons.firstMatch.exists)
         Thread.sleep(forTimeInterval: 0.5)
         let comicsAttachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         comicsAttachment.name = "iphone-library-comics-empty"
         comicsAttachment.lifetime = .keepAlways
         add(comicsAttachment)
 
+        app.navigationBars.firstMatch.buttons.firstMatch.tap()
         let comicImport = app.buttons["导入漫画文件"]
         XCTAssertTrue(comicImport.waitForExistence(timeout: 5))
         comicImport.tap()
@@ -1690,6 +1687,7 @@ final class JerreaderSelectionUITests: XCTestCase {
         // Back to 书籍, which the next launch remembers.
         booksShelf.tap()
         XCTAssertTrue(app.staticTexts["把下一本书放进来"].waitForExistence(timeout: 5))
+        app.navigationBars.firstMatch.buttons.firstMatch.tap()
 
         let learningTab = app.tabBars.buttons["学习"]
         XCTAssertTrue(learningTab.waitForExistence(timeout: 5))
@@ -1754,7 +1752,7 @@ final class JerreaderSelectionUITests: XCTestCase {
         app.launch()
 
         XCTAssertTrue(
-            app.navigationBars["书架"].waitForExistence(timeout: 15)
+            app.buttons["全部小说"].waitForExistence(timeout: 15)
         )
         let settingsTab = app.tabBars.buttons["设置"]
         XCTAssertTrue(settingsTab.waitForExistence(timeout: 5))
@@ -1833,17 +1831,14 @@ final class JerreaderSelectionUITests: XCTestCase {
             "-AppleLocale", "zh_CN", "-ApplePersistenceIgnoreState", "YES"]
         app.launch()
         XCTAssertTrue(app.navigationBars["学习"].waitForExistence(timeout: 20))
-        app.tabBars.buttons["书架"].tap()
-
-        XCTAssertTrue(
-            app.navigationBars["书架"].waitForExistence(timeout: 15)
-        )
+        let dock = app.buttons["dock-书架"]
+        if dock.exists { dock.tap() } else { app.tabBars.buttons["书架"].tap() }
+        XCTAssertTrue(app.buttons["全部小说"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["全部漫画"].exists)
         let restore = app.buttons["library-restore-backup"]
         XCTAssertTrue(restore.waitForExistence(timeout: 5))
-        XCTAssertTrue(
-            app.staticTexts["装过 Jerreader 的话，选择以前的备份文件夹即可恢复书架、进度和备份计划。"]
-                .exists
-        )
+        XCTAssertEqual(restore.value as? String, "装过 Jerreader 的话，选择以前的备份文件夹即可恢复书架、进度和备份计划。")
+        XCTAssertTrue(app.staticTexts["本机保存，不会上传"].exists)
 
         let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         attachment.name = "iphone-empty-library-restore-entry"
@@ -2087,7 +2082,8 @@ final class JerreaderSelectionUITests: XCTestCase {
         let closeReader = app.buttons["关闭阅读器"]
         XCTAssertTrue(closeReader.waitForExistence(timeout: 60), "the real book opens")
         tapVisibleControlByCoordinate(closeReader, in: app)
-        XCTAssertTrue(app.navigationBars["书架"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["全部小说"].waitForExistence(timeout: 8))
+        app.buttons["全部小说"].tap()
         let libraryMore = app.buttons["书架更多操作"]
         XCTAssertTrue(libraryMore.waitForExistence(timeout: 5))
         libraryMore.tap()
@@ -2098,7 +2094,7 @@ final class JerreaderSelectionUITests: XCTestCase {
         add(shelfMenu)
         // On the title, left of the menu: since 2.5.0 the menu (with 格式)
         // reaches past the middle of the bar, and a tap on it keeps it open.
-        app.navigationBars["书架"].coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.5)).tap()
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.07, dy: 0.33)).tap()
         let menuClosed = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "exists == false"),
             object: app.buttons["批量整理小说"]
@@ -2129,7 +2125,7 @@ final class JerreaderSelectionUITests: XCTestCase {
         if cancelDelete.exists, cancelDelete.isHittable {
             cancelDelete.tap()
         } else {
-            app.navigationBars["书架"].coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.5)).tap()
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.07, dy: 0.33)).tap()
         }
         let dialogClosed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: confirmDelete)
         XCTAssertEqual(XCTWaiter.wait(for: [dialogClosed], timeout: 5), .completed, "the dialog closes")
@@ -4175,11 +4171,13 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
 
         // The book was just read, so the shelf leads with its 继续阅读 card,
         // whose cover is a zoom source like the grid covers.
-        let hero = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "继续阅读，")).firstMatch
+        let hero = app.buttons["home-primary"].firstMatch
         XCTAssertTrue(hero.waitForExistence(timeout: 8), "the shelf shows the book just read")
+        XCTAssertEqual(hero.label, "接着读")
+        XCTAssertTrue(app.staticTexts["home-title"].exists)
         attach("library-continue-reading")
         hero.tap()
-        XCTAssertTrue(readerSettings.waitForExistence(timeout: 30), "the 继续阅读 card opens the reader")
+        XCTAssertTrue(readerSettings.waitForExistence(timeout: 30), "the desk reopens the reader")
         Thread.sleep(forTimeInterval: 1.5)
 
         func assertStillReading(_ gesture: String) {
@@ -4231,6 +4229,9 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
         close.tap()
         waitUntilGone(readerSettings, timeout: 8, "关闭阅读器 returns to the shelf")
 
+        let allNovels = app.buttons["全部小说"].firstMatch
+        XCTAssertTrue(allNovels.waitForExistence(timeout: 8))
+        allNovels.tap()
         let folder = "批量整理测试"
         let tag = "界面测试标签"
         editSampleBook(folder: folder)

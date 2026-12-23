@@ -124,6 +124,11 @@
 		A0000000000000000000001E /* JerreaderTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000001D /* JerreaderTheme.swift */; };
 		C3A000000000000000000001 /* StoreTokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3B000000000000000000001 /* StoreTokens.swift */; };
 		C3A000000000000000000002 /* StoreLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3B000000000000000000002 /* StoreLayout.swift */; };
+		C3A000000000000000000010 /* HomeDesk.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3B000000000000000000010 /* HomeDesk.swift */; };
+		C3A000000000000000000011 /* SpineArt.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3B000000000000000000011 /* SpineArt.swift */; };
+		C3A000000000000000000012 /* VerticalText.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3B000000000000000000012 /* VerticalText.swift */; };
+		C3A000000000000000000013 /* ShelfContact.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3B000000000000000000013 /* ShelfContact.swift */; };
+		C3A000000000000000000014 /* HomeDock.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3B000000000000000000014 /* HomeDock.swift */; };
 		C3A000000000000000000003 /* JerreaderMaterials.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3B000000000000000000003 /* JerreaderMaterials.swift */; };
 		C3A000000000000000000004 /* StoreSignboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3B000000000000000000004 /* StoreSignboard.swift */; };
 		C3A000000000000000000005 /* StoreTitlePaths.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3B000000000000000000005 /* StoreTitlePaths.swift */; };
@@ -232,6 +237,12 @@
 		EA1300000000000000000001 /* AIProviderSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB1300000000000000000001 /* AIProviderSettings.swift */; };
 		EA2000000000000000000005 /* JerreaderDesignSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB2000000000000000000005 /* JerreaderDesignSystem.swift */; };
 		EA2000000000000000000006 /* LibraryShelfViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB2000000000000000000006 /* LibraryShelfViews.swift */; };
+		C3A000000000000000000030 /* BookBinding.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3B000000000000000000030 /* BookBinding.swift */; };
+		C3A000000000000000000031 /* SpineCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3B000000000000000000031 /* SpineCache.swift */; };
+		C3A000000000000000000032 /* HomeShelfRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3B000000000000000000032 /* HomeShelfRow.swift */; };
+		C3A000000000000000000033 /* HomeShelfView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3B000000000000000000033 /* HomeShelfView.swift */; };
+		C3A000000000000000000034 /* HomeDeskView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3B000000000000000000034 /* HomeDeskView.swift */; };
+		C3A000000000000000000035 /* HomeQuotation.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3B000000000000000000035 /* HomeQuotation.swift */; };
 		EA2000000000000000000007 /* LearningDesignViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB2000000000000000000007 /* LearningDesignViews.swift */; };
 		EA2000000000000000000008 /* ReaderChromeViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB2000000000000000000008 /* ReaderChromeViews.swift */; };
 		F2C100000000000000000001 /* JerreaderTabBarMotionUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C000000000000000000001 /* JerreaderTabBarMotionUITests.swift */; };
@@ -427,6 +438,11 @@
 		B0000000000000000000001D /* JerreaderTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JerreaderTheme.swift; sourceTree = "<group>"; };
 		C3B000000000000000000001 /* StoreTokens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreTokens.swift; sourceTree = "<group>"; };
 		C3B000000000000000000002 /* StoreLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreLayout.swift; sourceTree = "<group>"; };
+		C3B000000000000000000010 /* HomeDesk.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeDesk.swift; sourceTree = "<group>"; };
+		C3B000000000000000000011 /* SpineArt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpineArt.swift; sourceTree = "<group>"; };
+		C3B000000000000000000012 /* VerticalText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VerticalText.swift; sourceTree = "<group>"; };
+		C3B000000000000000000013 /* ShelfContact.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShelfContact.swift; sourceTree = "<group>"; };
+		C3B000000000000000000014 /* HomeDock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeDock.swift; sourceTree = "<group>"; };
 		C3B000000000000000000003 /* JerreaderMaterials.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JerreaderMaterials.swift; sourceTree = "<group>"; };
 		C3B000000000000000000004 /* StoreSignboard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreSignboard.swift; sourceTree = "<group>"; };
 		C3B000000000000000000005 /* StoreTitlePaths.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreTitlePaths.swift; sourceTree = "<group>"; };
@@ -535,6 +551,12 @@
 		EB1300000000000000000001 /* AIProviderSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIProviderSettings.swift; sourceTree = "<group>"; };
 		EB2000000000000000000005 /* JerreaderDesignSystem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JerreaderDesignSystem.swift; sourceTree = "<group>"; };
 		EB2000000000000000000006 /* LibraryShelfViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryShelfViews.swift; sourceTree = "<group>"; };
+		C3B000000000000000000030 /* BookBinding.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BookBinding.swift; sourceTree = "<group>"; };
+		C3B000000000000000000031 /* SpineCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpineCache.swift; sourceTree = "<group>"; };
+		C3B000000000000000000032 /* HomeShelfRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeShelfRow.swift; sourceTree = "<group>"; };
+		C3B000000000000000000033 /* HomeShelfView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeShelfView.swift; sourceTree = "<group>"; };
+		C3B000000000000000000034 /* HomeDeskView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeDeskView.swift; sourceTree = "<group>"; };
+		C3B000000000000000000035 /* HomeQuotation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeQuotation.swift; sourceTree = "<group>"; };
 		EB2000000000000000000007 /* LearningDesignViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LearningDesignViews.swift; sourceTree = "<group>"; };
 		EB2000000000000000000008 /* ReaderChromeViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderChromeViews.swift; sourceTree = "<group>"; };
 		F2C000000000000000000001 /* JerreaderTabBarMotionUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JerreaderTabBarMotionUITests.swift; sourceTree = "<group>"; };
@@ -673,6 +695,11 @@
 				B0000000000000000000001D /* JerreaderTheme.swift */,
 				C3B000000000000000000001 /* StoreTokens.swift */,
 				C3B000000000000000000002 /* StoreLayout.swift */,
+				C3B000000000000000000010 /* HomeDesk.swift */,
+				C3B000000000000000000011 /* SpineArt.swift */,
+				C3B000000000000000000012 /* VerticalText.swift */,
+				C3B000000000000000000013 /* ShelfContact.swift */,
+				C3B000000000000000000014 /* HomeDock.swift */,
 				C3B000000000000000000003 /* JerreaderMaterials.swift */,
 				C3B000000000000000000004 /* StoreSignboard.swift */,
 				C3B000000000000000000005 /* StoreTitlePaths.swift */,
@@ -834,6 +861,12 @@
 				F25A00000000000000000002 /* LibraryShelfPolicy.swift */,
 				B00000000000000000000014 /* LibraryView.swift */,
 				EB2000000000000000000006 /* LibraryShelfViews.swift */,
+				C3B000000000000000000030 /* BookBinding.swift */,
+				C3B000000000000000000031 /* SpineCache.swift */,
+				C3B000000000000000000032 /* HomeShelfRow.swift */,
+				C3B000000000000000000033 /* HomeShelfView.swift */,
+				C3B000000000000000000034 /* HomeDeskView.swift */,
+				C3B000000000000000000035 /* HomeQuotation.swift */,
 			);
 			path = Library;
 			sourceTree = "<group>";
@@ -1331,6 +1364,11 @@
 				A0000000000000000000001E /* JerreaderTheme.swift in Sources */,
 				C3A000000000000000000001 /* StoreTokens.swift in Sources */,
 				C3A000000000000000000002 /* StoreLayout.swift in Sources */,
+				C3A000000000000000000010 /* HomeDesk.swift in Sources */,
+				C3A000000000000000000011 /* SpineArt.swift in Sources */,
+				C3A000000000000000000012 /* VerticalText.swift in Sources */,
+				C3A000000000000000000013 /* ShelfContact.swift in Sources */,
+				C3A000000000000000000014 /* HomeDock.swift in Sources */,
 				C3A000000000000000000003 /* JerreaderMaterials.swift in Sources */,
 				C3A000000000000000000004 /* StoreSignboard.swift in Sources */,
 				C3A000000000000000000005 /* StoreTitlePaths.swift in Sources */,
@@ -1378,6 +1416,12 @@
 				A0000000000000000000002A /* WiktionaryLexicalLookupService.swift in Sources */,
 				A00000000000000000000015 /* LibraryView.swift in Sources */,
 				EA2000000000000000000006 /* LibraryShelfViews.swift in Sources */,
+				C3A000000000000000000030 /* BookBinding.swift in Sources */,
+				C3A000000000000000000031 /* SpineCache.swift in Sources */,
+				C3A000000000000000000032 /* HomeShelfRow.swift in Sources */,
+				C3A000000000000000000033 /* HomeShelfView.swift in Sources */,
+				C3A000000000000000000034 /* HomeDeskView.swift in Sources */,
+				C3A000000000000000000035 /* HomeQuotation.swift in Sources */,
 				A00000000000000000000024 /* ReaderModels.swift in Sources */,
 				EC1200000000000000000001 /* ReaderAppearanceModels.swift in Sources */,
 				EC1200000000000000000002 /* ReaderNavigationModels.swift in Sources */,

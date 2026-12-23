@@ -196,6 +196,14 @@ class AndroidAppSettingsStore(context: Context) {
         return storage.getFloat(key, 0f).toDouble().takeIf { it.isFinite() && it > 0.0 }
     }
 
+    fun publicationLayout(bookId: String): String? =
+        storage.getString("reader.layout.$bookId", null)
+
+    fun updatePublicationLayout(bookId: String, value: String?) {
+        val key = "reader.layout.$bookId"
+        if (storage.getString(key, null) != value) storage.edit { putString(key, value) }
+    }
+
     fun updateChapterEnd(bookId: String, value: Double?) {
         val key = chapterEndKey(bookId)
         val stored = value?.takeIf { it.isFinite() && it > 0.0 }?.coerceAtMost(1.0)

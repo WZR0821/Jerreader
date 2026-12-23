@@ -174,6 +174,10 @@ class DevicePlans(unittest.TestCase):
             self.assertEqual(devices.history(p/"logs", "ios", [n], True)[n], [(60, "passed")])
             self.assertEqual(devices.history(p/"logs", "ios", [n])[n], [(650, "passed")])
 
+    def test_home_hint_requires_system_accessibility_font_scale(self):
+        self.assertTrue("learning.LearningUiParityTest#homeLargeFontHint".endswith(android.LARGE_FONT_UI_CLASSES))
+        self.assertFalse("learning.LearningUiParityTest#homeRotationRetainsTheDesk".endswith(android.LARGE_FONT_UI_CLASSES))
+
     def test_live_font_scale_readback(self):
         with patch.object(android.time, "sleep") as sleep:
             cmd = Mock(return_value="1.0\n")

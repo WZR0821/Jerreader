@@ -1,0 +1,942 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "empty",
+      "books": [],
+      "lines": [],
+      "selected": null,
+      "history": true,
+      "loading": false,
+      "expected": {
+        "desk": null,
+        "button": "导入书籍",
+        "queue": [],
+        "quote": null,
+        "nextID": null
+      }
+    },
+    {
+      "name": "loading",
+      "books": [],
+      "lines": [],
+      "selected": null,
+      "history": true,
+      "loading": true,
+      "expected": {
+        "desk": null,
+        "button": "",
+        "queue": [],
+        "quote": null,
+        "nextID": null
+      }
+    },
+    {
+      "name": "newest import when none opened",
+      "books": [
+        {
+          "id": "x",
+          "opened": 0,
+          "progress": 0,
+          "imported": 1,
+          "kind": "novel"
+        },
+        {
+          "id": "c",
+          "opened": 0,
+          "progress": 0,
+          "imported": 100,
+          "kind": "novel"
+        }
+      ],
+      "lines": [],
+      "selected": null,
+      "history": true,
+      "loading": false,
+      "expected": {
+        "desk": "c",
+        "button": "开始读",
+        "queue": [],
+        "quote": null,
+        "nextID": null
+      }
+    },
+    {
+      "name": "untouched despite stale sentence",
+      "books": [
+        {
+          "id": "c",
+          "opened": 0,
+          "progress": 0,
+          "imported": 100,
+          "kind": "novel"
+        }
+      ],
+      "lines": [
+        {
+          "id": "c",
+          "key": "stale",
+          "time": 4,
+          "origin": "card",
+          "demo": false
+        }
+      ],
+      "selected": null,
+      "history": true,
+      "loading": false,
+      "expected": {
+        "desk": "c",
+        "button": "开始读",
+        "queue": [],
+        "quote": null,
+        "nextID": null
+      }
+    },
+    {
+      "name": "newest translated novel sentence",
+      "books": [
+        {
+          "id": "b",
+          "opened": 40,
+          "progress": 0.8,
+          "imported": 10,
+          "kind": "comic"
+        },
+        {
+          "id": "a",
+          "opened": 50,
+          "progress": 0.35,
+          "imported": 1,
+          "kind": "novel"
+        },
+        {
+          "id": "c",
+          "opened": 0,
+          "progress": 0,
+          "imported": 100,
+          "kind": "novel"
+        }
+      ],
+      "lines": [
+        {
+          "id": "a",
+          "key": "first",
+          "time": 10,
+          "origin": "card",
+          "demo": false
+        },
+        {
+          "id": "a",
+          "key": "new",
+          "time": 20,
+          "origin": "card",
+          "demo": false
+        },
+        {
+          "id": "a",
+          "key": "block",
+          "time": 35,
+          "origin": "page",
+          "demo": false
+        },
+        {
+          "id": "a",
+          "key": "example",
+          "time": 40,
+          "origin": "card",
+          "demo": true
+        }
+      ],
+      "selected": null,
+      "history": true,
+      "loading": false,
+      "expected": {
+        "desk": "a",
+        "button": "接着读",
+        "queue": [
+          "a",
+          "b"
+        ],
+        "quote": "new",
+        "nextID": "b"
+      }
+    },
+    {
+      "name": "explicit comic on desk",
+      "books": [
+        {
+          "id": "a",
+          "opened": 50,
+          "progress": 0.35,
+          "imported": 1,
+          "kind": "novel"
+        },
+        {
+          "id": "b",
+          "opened": 40,
+          "progress": 0.8,
+          "imported": 10,
+          "kind": "comic"
+        }
+      ],
+      "lines": [
+        {
+          "id": "b",
+          "key": "bubble",
+          "time": 5,
+          "origin": "card",
+          "demo": false
+        }
+      ],
+      "selected": "b",
+      "history": true,
+      "loading": false,
+      "expected": {
+        "desk": "b",
+        "button": "接着读",
+        "queue": [
+          "a",
+          "b"
+        ],
+        "quote": "bubble",
+        "nextID": "a"
+      }
+    },
+    {
+      "name": "page-only comic",
+      "books": [
+        {
+          "id": "b",
+          "opened": 40,
+          "progress": 0.8,
+          "imported": 10,
+          "kind": "comic"
+        }
+      ],
+      "lines": [
+        {
+          "id": "b",
+          "key": "full",
+          "time": 10,
+          "origin": "page",
+          "demo": false
+        }
+      ],
+      "selected": null,
+      "history": true,
+      "loading": false,
+      "expected": {
+        "desk": "b",
+        "button": "接着读",
+        "queue": [
+          "b"
+        ],
+        "quote": null,
+        "nextID": "b"
+      }
+    },
+    {
+      "name": "read without translation",
+      "books": [
+        {
+          "id": "a",
+          "opened": 50,
+          "progress": 0.35,
+          "imported": 1,
+          "kind": "novel"
+        }
+      ],
+      "lines": [],
+      "selected": null,
+      "history": true,
+      "loading": false,
+      "expected": {
+        "desk": "a",
+        "button": "接着读",
+        "queue": [
+          "a"
+        ],
+        "quote": null,
+        "nextID": "a"
+      }
+    },
+    {
+      "name": "privacy takes precedence",
+      "books": [
+        {
+          "id": "a",
+          "opened": 50,
+          "progress": 0.35,
+          "imported": 1,
+          "kind": "novel"
+        }
+      ],
+      "lines": [
+        {
+          "id": "a",
+          "key": "first",
+          "time": 10,
+          "origin": "card",
+          "demo": false
+        }
+      ],
+      "selected": null,
+      "history": false,
+      "loading": false,
+      "expected": {
+        "desk": "a",
+        "button": "接着读",
+        "queue": [
+          "a"
+        ],
+        "quote": null,
+        "nextID": "a"
+      }
+    },
+    {
+      "name": "finished book keeps sentence",
+      "books": [
+        {
+          "id": "a",
+          "opened": 50,
+          "progress": 0.35,
+          "imported": 1,
+          "kind": "novel"
+        },
+        {
+          "id": "d",
+          "opened": 60,
+          "progress": 0.996,
+          "imported": 1,
+          "kind": "novel"
+        }
+      ],
+      "lines": [
+        {
+          "id": "d",
+          "key": "ending",
+          "time": 9,
+          "origin": "card",
+          "demo": false
+        }
+      ],
+      "selected": null,
+      "history": true,
+      "loading": false,
+      "expected": {
+        "desk": "d",
+        "button": "打开",
+        "queue": [
+          "a"
+        ],
+        "quote": "ending",
+        "nextID": "a"
+      }
+    },
+    {
+      "name": "a pulled but unopened book survives a new import",
+      "books": [
+        {
+          "id": "a",
+          "opened": 50,
+          "progress": 0.35,
+          "imported": 1,
+          "kind": "novel"
+        },
+        {
+          "id": "b",
+          "opened": 40,
+          "progress": 0.8,
+          "imported": 10,
+          "kind": "comic"
+        },
+        {
+          "id": "c",
+          "opened": 0,
+          "progress": 0,
+          "imported": 100,
+          "kind": "novel"
+        }
+      ],
+      "lines": [],
+      "selected": "c",
+      "history": true,
+      "loading": false,
+      "expected": {
+        "desk": "c",
+        "button": "开始读",
+        "queue": [
+          "a",
+          "b"
+        ],
+        "quote": null,
+        "nextID": "a"
+      }
+    },
+    {
+      "name": "removed selection falls back to current book",
+      "books": [
+        {
+          "id": "a",
+          "opened": 50,
+          "progress": 0.35,
+          "imported": 1,
+          "kind": "novel"
+        },
+        {
+          "id": "c",
+          "opened": 0,
+          "progress": 0,
+          "imported": 100,
+          "kind": "novel"
+        }
+      ],
+      "lines": [],
+      "selected": "gone",
+      "history": true,
+      "loading": false,
+      "expected": {
+        "desk": "a",
+        "button": "接着读",
+        "queue": [
+          "a"
+        ],
+        "quote": null,
+        "nextID": "a"
+      }
+    },
+    {
+      "name": "only latest eight unfinished reads",
+      "books": [
+        {
+          "id": "1",
+          "opened": 1,
+          "progress": 0.32,
+          "imported": 1,
+          "kind": "novel"
+        },
+        {
+          "id": "2",
+          "opened": 2,
+          "progress": 0.32,
+          "imported": 1,
+          "kind": "novel"
+        },
+        {
+          "id": "3",
+          "opened": 3,
+          "progress": 0.32,
+          "imported": 1,
+          "kind": "novel"
+        },
+        {
+          "id": "4",
+          "opened": 4,
+          "progress": 0.32,
+          "imported": 1,
+          "kind": "novel"
+        },
+        {
+          "id": "5",
+          "opened": 5,
+          "progress": 0.32,
+          "imported": 1,
+          "kind": "novel"
+        },
+        {
+          "id": "6",
+          "opened": 6,
+          "progress": 0.32,
+          "imported": 1,
+          "kind": "novel"
+        },
+        {
+          "id": "7",
+          "opened": 7,
+          "progress": 0.32,
+          "imported": 1,
+          "kind": "novel"
+        },
+        {
+          "id": "8",
+          "opened": 8,
+          "progress": 0.32,
+          "imported": 1,
+          "kind": "novel"
+        },
+        {
+          "id": "9",
+          "opened": 9,
+          "progress": 0.32,
+          "imported": 1,
+          "kind": "novel"
+        },
+        {
+          "id": "10",
+          "opened": 10,
+          "progress": 0.32,
+          "imported": 1,
+          "kind": "novel"
+        }
+      ],
+      "lines": [],
+      "selected": null,
+      "history": true,
+      "loading": false,
+      "expected": {
+        "desk": "10",
+        "button": "接着读",
+        "queue": [
+          "10",
+          "9",
+          "8",
+          "7",
+          "6",
+          "5",
+          "4",
+          "3"
+        ],
+        "quote": null,
+        "nextID": "9"
+      }
+    },
+    {
+      "name": "demo sentences never reach desk",
+      "books": [
+        {
+          "id": "b",
+          "opened": 40,
+          "progress": 0.8,
+          "imported": 10,
+          "kind": "comic"
+        }
+      ],
+      "lines": [
+        {
+          "id": "b",
+          "key": "ad",
+          "time": 7,
+          "origin": "card",
+          "demo": true
+        }
+      ],
+      "selected": null,
+      "history": true,
+      "loading": false,
+      "expected": {
+        "desk": "b",
+        "button": "接着读",
+        "queue": [
+          "b"
+        ],
+        "quote": null,
+        "nextID": "b"
+      }
+    },
+    {
+      "name": "backfill remains eligible",
+      "books": [
+        {
+          "id": "a",
+          "opened": 50,
+          "progress": 0.35,
+          "imported": 1,
+          "kind": "novel"
+        }
+      ],
+      "lines": [
+        {
+          "id": "a",
+          "key": "restored",
+          "time": 1,
+          "origin": "backfill",
+          "demo": false
+        }
+      ],
+      "selected": null,
+      "history": true,
+      "loading": false,
+      "expected": {
+        "desk": "a",
+        "button": "接着读",
+        "queue": [
+          "a"
+        ],
+        "quote": "restored",
+        "nextID": "a"
+      }
+    }
+  ],
+  "transitions": [
+    {
+      "name": "remove middle volume advances to its actual successor",
+      "event": "delete",
+      "selected": "b",
+      "before": [
+        {
+          "id": "a",
+          "opened": 60,
+          "progress": 0.2,
+          "imported": 1
+        },
+        {
+          "id": "b",
+          "opened": 40,
+          "progress": 0.5,
+          "imported": 2
+        },
+        {
+          "id": "c",
+          "opened": 25,
+          "progress": 0.9,
+          "imported": 3
+        }
+      ],
+      "after": [
+        {
+          "id": "a",
+          "opened": 60,
+          "progress": 0.2,
+          "imported": 1
+        },
+        {
+          "id": "c",
+          "opened": 25,
+          "progress": 0.9,
+          "imported": 3
+        }
+      ],
+      "want": "c",
+      "progress": 0.9
+    },
+    {
+      "name": "remove last wraps to first",
+      "event": "delete",
+      "selected": "c",
+      "before": [
+        {
+          "id": "a",
+          "opened": 60,
+          "progress": 0.2,
+          "imported": 1
+        },
+        {
+          "id": "b",
+          "opened": 40,
+          "progress": 0.5,
+          "imported": 2
+        },
+        {
+          "id": "c",
+          "opened": 25,
+          "progress": 0.9,
+          "imported": 3
+        }
+      ],
+      "after": [
+        {
+          "id": "a",
+          "opened": 60,
+          "progress": 0.2,
+          "imported": 1
+        },
+        {
+          "id": "b",
+          "opened": 40,
+          "progress": 0.5,
+          "imported": 2
+        }
+      ],
+      "want": "a",
+      "progress": 0.2
+    },
+    {
+      "name": "failed open keeps selection",
+      "event": "failed",
+      "selected": "b",
+      "before": [
+        {
+          "id": "a",
+          "opened": 60,
+          "progress": 0.2,
+          "imported": 1
+        },
+        {
+          "id": "b",
+          "opened": 40,
+          "progress": 0.5,
+          "imported": 2
+        },
+        {
+          "id": "c",
+          "opened": 25,
+          "progress": 0.9,
+          "imported": 3
+        }
+      ],
+      "after": [
+        {
+          "id": "a",
+          "opened": 60,
+          "progress": 0.2,
+          "imported": 1
+        },
+        {
+          "id": "b",
+          "opened": 40,
+          "progress": 0.5,
+          "imported": 2
+        },
+        {
+          "id": "c",
+          "opened": 25,
+          "progress": 0.9,
+          "imported": 3
+        }
+      ],
+      "want": "b",
+      "progress": 0.5
+    },
+    {
+      "name": "return from learning replaces temporary selection",
+      "event": "read",
+      "selected": "c",
+      "before": [
+        {
+          "id": "a",
+          "opened": 60,
+          "progress": 0.2,
+          "imported": 1
+        },
+        {
+          "id": "b",
+          "opened": 40,
+          "progress": 0.5,
+          "imported": 2
+        },
+        {
+          "id": "c",
+          "opened": 25,
+          "progress": 0.9,
+          "imported": 3
+        }
+      ],
+      "after": [
+        {
+          "id": "a",
+          "opened": 60,
+          "progress": 0.2,
+          "imported": 1
+        },
+        {
+          "id": "b",
+          "opened": 80,
+          "progress": 0.65,
+          "imported": 2
+        },
+        {
+          "id": "c",
+          "opened": 25,
+          "progress": 0.9,
+          "imported": 3
+        }
+      ],
+      "want": "b",
+      "progress": 0.65
+    },
+    {
+      "name": "return from same book refreshes progress",
+      "event": "read",
+      "selected": "a",
+      "before": [
+        {
+          "id": "a",
+          "opened": 60,
+          "progress": 0.2,
+          "imported": 1
+        },
+        {
+          "id": "b",
+          "opened": 40,
+          "progress": 0.5,
+          "imported": 2
+        },
+        {
+          "id": "c",
+          "opened": 25,
+          "progress": 0.9,
+          "imported": 3
+        }
+      ],
+      "after": [
+        {
+          "id": "a",
+          "opened": 80,
+          "progress": 0.45,
+          "imported": 1
+        },
+        {
+          "id": "b",
+          "opened": 40,
+          "progress": 0.5,
+          "imported": 2
+        },
+        {
+          "id": "c",
+          "opened": 25,
+          "progress": 0.9,
+          "imported": 3
+        }
+      ],
+      "want": "a",
+      "progress": 0.45
+    },
+    {
+      "name": "import scrolls the shelf without replacing desk",
+      "event": "import",
+      "selected": "b",
+      "before": [
+        {
+          "id": "a",
+          "opened": 60,
+          "progress": 0.2,
+          "imported": 1
+        },
+        {
+          "id": "b",
+          "opened": 40,
+          "progress": 0.5,
+          "imported": 2
+        },
+        {
+          "id": "c",
+          "opened": 25,
+          "progress": 0.9,
+          "imported": 3
+        }
+      ],
+      "after": [
+        {
+          "id": "a",
+          "opened": 60,
+          "progress": 0.2,
+          "imported": 1
+        },
+        {
+          "id": "b",
+          "opened": 40,
+          "progress": 0.5,
+          "imported": 2
+        },
+        {
+          "id": "c",
+          "opened": 25,
+          "progress": 0.9,
+          "imported": 3
+        },
+        {
+          "id": "x",
+          "opened": 0,
+          "progress": 0,
+          "imported": 99
+        }
+      ],
+      "want": "b",
+      "progress": 0.5
+    },
+    {
+      "name": "tab switch retains selection",
+      "event": "tab",
+      "selected": "b",
+      "before": [
+        {
+          "id": "a",
+          "opened": 60,
+          "progress": 0.2,
+          "imported": 1
+        },
+        {
+          "id": "b",
+          "opened": 40,
+          "progress": 0.5,
+          "imported": 2
+        },
+        {
+          "id": "c",
+          "opened": 25,
+          "progress": 0.9,
+          "imported": 3
+        }
+      ],
+      "after": [
+        {
+          "id": "a",
+          "opened": 60,
+          "progress": 0.2,
+          "imported": 1
+        },
+        {
+          "id": "b",
+          "opened": 40,
+          "progress": 0.5,
+          "imported": 2
+        },
+        {
+          "id": "c",
+          "opened": 25,
+          "progress": 0.9,
+          "imported": 3
+        }
+      ],
+      "want": "b",
+      "progress": 0.5
+    },
+    {
+      "name": "new launch restores latest opened book",
+      "event": "restart",
+      "selected": "c",
+      "before": [
+        {
+          "id": "a",
+          "opened": 60,
+          "progress": 0.2,
+          "imported": 1
+        },
+        {
+          "id": "b",
+          "opened": 40,
+          "progress": 0.5,
+          "imported": 2
+        },
+        {
+          "id": "c",
+          "opened": 25,
+          "progress": 0.9,
+          "imported": 3
+        }
+      ],
+      "after": [
+        {
+          "id": "a",
+          "opened": 60,
+          "progress": 0.2,
+          "imported": 1
+        },
+        {
+          "id": "b",
+          "opened": 40,
+          "progress": 0.5,
+          "imported": 2
+        },
+        {
+          "id": "c",
+          "opened": 25,
+          "progress": 0.9,
+          "imported": 3
+        }
+      ],
+      "want": "a",
+      "progress": 0.2
+    }
+  ]
+}

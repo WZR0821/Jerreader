@@ -1,6 +1,7 @@
 package com.jerreader.android.learning
 
 import android.os.Bundle
+import androidx.compose.ui.unit.dp
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
@@ -82,10 +83,10 @@ class LearningUiFixtureActivity : ComponentActivity() {
                     val titles = listOf("银河铁道之夜", "山月记", "坊っちゃん", "风之又三郎", "雪国", "浮云",
                         "草枕", "竹取物语", "故乡", "月光下", "海边来信", "林间手记", "旅途", "夜行", "春天的河流")
                     titles.forEachIndexed { index, title ->
-                        db.bookDao().insert(original.copy(id = "shelf-$index", title = title,
+                        db.bookDao().insert(original.copy(id = "shelf-$index", title = title, author = "样书",
                             publicationFileName = "fixture-$index.epub", fingerprint = "shelf-$index",
                             sourceFingerprint = "source-shelf-$index",
-                            importedAtEpochMillis = original.importedAtEpochMillis - 1000L * (index + 1),
+                            importedAtEpochMillis = original.importedAtEpochMillis - 86_400_000L - 1000L * (index + 1),
                             lastOpenedAtEpochMillis = null, lastReadProgress = 0.0, activityJson = null))
                     }
                 }
@@ -169,8 +170,9 @@ class LearningUiFixtureActivity : ComponentActivity() {
                                 if (intent.getBooleanExtra("storeShelf", false)) AndroidAppTab.LIBRARY else AndroidAppTab.LEARNING
                             ) }
                             val shelf by androidx.compose.runtime.remember(graph) { graph.repository.observeBooks() }.collectAsStateWithLifecycle(emptyList())
+                            var searching by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
                             val bar: @androidx.compose.runtime.Composable () -> Unit = {
-                                AppNavigationBar(fixtureTab.value) { if (it != AndroidAppTab.SETTINGS) fixtureTab.value = it }
+                                AppNavigationBar(fixtureTab.value, search = { searching = true }) { if (it != AndroidAppTab.SETTINGS) fixtureTab.value = it }
                             }
                             // 2.10.0 R2 (R1-导入-1): stands in for the view model's answer to a file the system picker
                             // returned. The first pick is the wrong file (the page must stay and say why), the second a
@@ -178,7 +180,11 @@ class LearningUiFixtureActivity : ComponentActivity() {
                             var importPicks by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
                             var importProblem by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
                             var importPageClosings by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
-                            if (fixtureTab.value == AndroidAppTab.LIBRARY) {
+                            if (searching) {
+                                com.jerreader.shared.ui.HomeBookSearch(shelf, { searching = false }, { searching = false }) {
+                                    com.jerreader.shared.ui.JerreaderBookPlaceholder(it)
+                                }
+                            } else if (fixtureTab.value == AndroidAppTab.LIBRARY) {
                                 com.jerreader.shared.ui.JerreaderLibraryApp(
                                     state = com.jerreader.shared.ui.LibraryUiState(
                                         books = shelf, isLoading = false,
@@ -190,6 +196,12 @@ class LearningUiFixtureActivity : ComponentActivity() {
                                     },
                                     onClearImportProblem = { importProblem = null },
                                     onOpenBook = {}, onDeleteBook = {}, bottomBar = bar,
+                        spine = { book -> com.jerreader.android.library.SpineCache.load(book, graph.publicationStore, cacheDir) },
+                        deskInfo = { book -> com.jerreader.android.ui.deskContent(graph, book) },
+                        columnContent = { text, size, ink, box -> com.jerreader.android.ui.HomeColumn(text, size, ink, box) },
+                        cropContent = { name, height ->
+                            com.jerreader.android.ui.LearningCropImage(graph, name, maxHeight = height.dp)
+                        },
                                     // Show the date line, as the app and iOS do.
                                     utcOffsetMillisAt = { java.util.TimeZone.getDefault().getOffset(it) },
                                     onPickCover = { selected -> coverSelection = selected; chooseCover.launch(arrayOf("image/*")) })

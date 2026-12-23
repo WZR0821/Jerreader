@@ -393,7 +393,8 @@ class PhotoScanFlowTest {
                 waitFor("第 2 页", 30)
                 shot("photo-comic", "second")
                 tap("关闭阅读器")
-                val resume = waitForPart("继续阅读，拍照漫画", 20)
+                waitForPart("拍照漫画", 20)
+                val resume = waitFor("接着读", 20)
                 val closed = fingerprint(created)
                 bookRecord.appendText("closed\t$closed\n")
                 assertEquals(snapshot, closed)
@@ -402,7 +403,8 @@ class PhotoScanFlowTest {
                 waitFor("第 2 页", 30)
                 shot("photo-comic", "resumed")
                 tap("关闭阅读器")
-                waitForPart("继续阅读，拍照漫画", 20)
+                waitForPart("拍照漫画", 20)
+                waitFor("接着读", 20)
                 val reopened = fingerprint(created)
                 bookRecord.appendText("reopened\t$reopened\n")
                 assertEquals(snapshot, reopened)
@@ -870,16 +872,15 @@ class PhotoScanFlowTest {
 
     private fun openComicImportPage() {
         waitFor("书架", 30)
-        // The shelf remembers which section was shown last (the test before this one may have left it on 漫画): the
-        // selected segment has no tap action, so only tap 漫画 when it can be tapped.
-        val section = waitFor("漫画")
-        var control: AccessibilityNodeInfo? = section
-        while (control != null && !control.isClickable) control = control.parent
-        if (control != null) tapNode(section)
-        // The comic shelf says 把下一本漫画放进来 while it is empty and 所有漫画 once an earlier test left a comic on it.
-        waitUntil("the comic shelf", 20) { node("把下一本漫画放进来") ?: nodeMentioning("全部漫画") }
-        tap("导入漫画文件")
+        openImportFor("漫画")
+    }
+
+    private fun openImportFor(kind: String) {
+        val action = waitUntil("import button", 20) { node("导入漫画文件") ?: node("导入电子书") }
+        tapNode(action)
         waitFor("先选择文件格式")
+        val section = waitFor(kind)
+        if (generateSequence(section) { it.parent }.take(3).none { it.isSelected }) tapNode(section)
     }
 
     @Test
@@ -887,11 +888,7 @@ class PhotoScanFlowTest {
         ActivityScenario.launch(MainActivity::class.java).use {
             // 书籍 has no 拍照扫描. (The shelf remembers its last section: a test before this one may have left it on 漫画.)
             waitFor("书架", 30)
-            val books = waitFor("小说")
-            var control: AccessibilityNodeInfo? = books
-            while (control != null && !control.isClickable) control = control.parent
-            if (control != null) tapNode(books)
-            tap("导入电子书"); waitFor("先选择文件格式")
+            openImportFor("小说")
             assertTrue("书籍 has no 拍照扫描", node("只选 拍照扫描") == null)
             tap("取消")
             waitGone("the import page", 10) { node("先选择文件格式") != null }

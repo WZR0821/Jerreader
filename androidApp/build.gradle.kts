@@ -165,7 +165,7 @@ dependencies {
     implementation(libs.compose.foundation)
     implementation(libs.compose.material3)
     implementation(libs.compose.ui)
-    debugImplementation("androidx.text:text-vertical-compose:1.0.0")
+    implementation("androidx.text:text-vertical-compose:1.0.0")
     implementation(libs.androidx.appcompat)
     implementation(libs.androidx.core)
     // Backup writes into a folder the user grants through the Storage

@@ -76,11 +76,8 @@ class ShelfInteractionTest {
                         see("已选择 1 本")
                     }
                     see("书架更多操作")
-                    // After deleting the last book its shelf has no section header.
-                    // Select the tab first, then wait for the populated destination.
-                    val tab = see(page)
-                    if (generateSequence(tab) { it.parent }.take(3).none { it.isSelected }) click(page)
-                    see("所有$page")
+                    click("全部$page")
+                    see("返回书架")
                     see(more)
                     capture("shelf-$i-default")
                     click(more)
@@ -126,6 +123,8 @@ class ShelfInteractionTest {
                     click("删除")
                     waitForState("deleted test import") { true.takeIf { graph.repository.book(id) == null } }
                     gone(more)
+                    click("返回书架")
+                    see("全部$page")
                 }
             }
         } finally {

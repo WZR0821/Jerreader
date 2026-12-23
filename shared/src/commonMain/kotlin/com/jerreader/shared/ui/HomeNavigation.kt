@@ -1,0 +1,160 @@
+package com.jerreader.shared.ui
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.input.nestedscroll.*
+import androidx.compose.ui.platform.*
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.*
+import androidx.compose.ui.window.Popup
+import com.jerreader.shared.library.LibraryBook
+import com.jerreader.shared.library.LibraryShelfKind
+import kotlinx.coroutines.delay
+
+@Composable
+fun <T> HomeNavigation(tabs: List<T>, selected: T, onSelect: (T) -> Unit, title: (T) -> String,
+                       icon: (T) -> JerreaderIcon, search: () -> Unit) {
+    val p = jerreaderPalette.store
+    val large = (LocalHomeWindowDensity.current ?: LocalDensity.current).fontScale >= 1.3f
+    val keyboard = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    if (keyboard) return
+    var hint by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(hint) {
+        if (hint != null) { delay(1600); hint = null }
+    }
+    CompositionLocalProvider(LocalDensity provides homeDensity()) {
+        val density = LocalDensity.current
+        val bottom = maxOf(21.dp, WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())
+        Row(Modifier.fillMaxWidth().padding(bottom = bottom), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically) {
+            StoreDock(collapsed = false) {
+                Row(Modifier.fillMaxSize().padding(5.dp).selectableGroup()) {
+                    tabs.forEachIndexed { i, tab ->
+                        val active = tab == selected
+                        val text = title(tab)
+                        val ink = if (active) p.accent else p.text
+                        Column(Modifier.weight(1f).fillMaxHeight().then(if (active) Modifier.storeLens() else Modifier)
+                            .semantics {
+                                this.selected = active
+                                stateDescription = "第 " + (i + 1) + " 个，共 " + tabs.size + " 个"
+                            }
+                            .combinedClickable(role = Role.Tab,
+                                onClick = { if (!active) onSelect(tab) }, onLongClick = { if (large) hint = text }),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)) {
+                            JerreaderGlyph(icon(tab), ink, Modifier.size(20.dp))
+                            Text(text, fontSize = with(density) { 11.dp.toSp() }, lineHeight = with(density) { 13.dp.toSp() }, color = p.text)
+                        }
+                    }
+                }
+            }
+            Box(Modifier.size(62.dp).glassSurface(CircleShape, GlassRole.Pill, p.homePaper)
+                .then(if (p.sign == StoreSign.INLAY) Modifier.background(
+                    p.homePaper.copy(alpha = if (jerreaderPalette.isDark) .46f else .66f), CircleShape) else Modifier)
+                .clip(CircleShape).semantics { contentDescription = "搜索书籍" }
+                .combinedClickable(onClick = search, onLongClick = { if (large) hint = "搜索书籍" }),
+                contentAlignment = Alignment.Center) {
+                JerreaderGlyph(JerreaderIcon.SEARCH, p.text, Modifier.size(23.dp))
+            }
+        }
+        hint?.let {
+            Popup(alignment = Alignment.TopCenter, offset = IntOffset(0, with(density) { (-84).dp.roundToPx() })) {
+                Text(it, Modifier.storePanel().padding(16.dp), color = p.text, fontSize = 20.sp)
+            }
+        }
+    }
+}
+
+@Composable
+fun HomeBookSearch(books: List<LibraryBook>, dismiss: () -> Unit, open: (String) -> Unit,
+                   cover: @Composable (LibraryBook) -> Unit) {
+    val p = jerreaderPalette.store
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focus = remember { FocusRequester() }
+    var text by rememberSaveable { mutableStateOf("") }
+    val query = text.trim()
+    val groups = remember(books, query) {
+        if (query.isEmpty()) listOf("在读" to books.filter { it.lastOpenedAtEpochMillis != null && !it.homeVolume.finished }
+            .sortedByDescending { it.lastOpenedAtEpochMillis })
+        else LibraryShelfKind.entries.map { kind -> kind.title to books.filter {
+            LibraryShelfKind.of(it.sourceFormat) == kind && it.matchesShelfSearch(query)
+        } }
+    }
+    var drag by remember { mutableFloatStateOf(0f) }
+    LocalJerreaderBackGesture.current?.Observe(enabled = true, onStart = {}, onProgress = { drag = it },
+        onCommit = { dismiss() }, onCancel = { drag = 0f })
+    val release = remember(keyboard) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: androidx.compose.ui.geometry.Offset, source: NestedScrollSource): androidx.compose.ui.geometry.Offset {
+                if (source == NestedScrollSource.UserInput && available.y > 0) keyboard?.hide()
+                return androidx.compose.ui.geometry.Offset.Zero
+            }
+        }
+    }
+    Column(Modifier.fillMaxSize().graphicsLayer { translationX = size.width * .28f * drag; alpha = 1f - .3f * drag }
+        .storeScene(home = false).statusBarsPadding().imePadding().navigationBarsPadding().padding(horizontal = 16.dp)) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth().nestedScroll(release), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (groups.all { it.second.isEmpty() }) item {
+                Text(if (query.isEmpty()) "还没有在读的书" else "没有匹配的书籍", Modifier.padding(16.dp), color = p.text)
+            }
+            groups.forEach { (title, rows) ->
+                if (rows.isNotEmpty()) {
+                    item { Text(title, Modifier.padding(vertical = 4.dp), color = p.text, fontSize = 17.sp) }
+                    items(rows, key = { it.id }) { book ->
+                        val row = RoundedCornerShape(p.radii.searchRow.dp)
+                        val coverRadius = JerreaderRadius.inner(p.radii.searchRow, 5f, p.theme)
+                        Row(Modifier.fillMaxWidth().storePanel(customShape = row).clip(row)
+                            .clickable { open(book.id) }.padding(5.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                            Box(Modifier.size(31.dp, 44.dp).clip(RoundedCornerShape(coverRadius.dp))) { cover(book) }
+                            Column(Modifier.weight(1f)) {
+                                Text(book.title, maxLines = 1, fontSize = 15.sp, color = p.text, overflow = TextOverflow.Ellipsis)
+                                Text(book.author.orEmpty(), maxLines = 1, fontSize = 12.sp, color = p.text.copy(alpha = .88f), overflow = TextOverflow.Ellipsis)
+                            }
+                            JerreaderGlyph(JerreaderIcon.CHEVRON_RIGHT, p.text, Modifier.size(14.dp))
+                        }
+                    }
+                }
+            }
+        }
+        Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).heightIn(min = 46.dp)
+                .storePanel(customShape = RoundedCornerShape(p.radii.searchField.dp)).padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                JerreaderGlyph(JerreaderIcon.SEARCH, p.text, Modifier.size(18.dp))
+                BasicTextField(text, { text = it }, Modifier.weight(1f).focusRequester(focus).testTag("home-search"),
+                    singleLine = true, cursorBrush = SolidColor(p.accent), textStyle = TextStyle(color = p.text, fontSize = 16.sp)) { field ->
+                    Box {
+                        if (text.isEmpty()) Text("搜索书名、作者、系列、文件夹或标签", maxLines = 1,
+                            color = p.secondaryText, fontSize = 14.sp, overflow = TextOverflow.Ellipsis)
+                        field()
+                    }
+                }
+                if (text.isNotEmpty()) Box(Modifier.size(32.dp).clickable { text = "" }
+                    .semantics { contentDescription = "清除搜索" }, contentAlignment = Alignment.Center) {
+                    JerreaderGlyph(JerreaderIcon.CLOSE_CIRCLE, p.text, Modifier.size(20.dp))
+                }
+            }
+            TextButton(onClick = dismiss) { Text("取消", color = p.text) }
+        }
+    }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+}

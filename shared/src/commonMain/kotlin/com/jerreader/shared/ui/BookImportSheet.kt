@@ -189,7 +189,8 @@ fun BookImportOptionsSheet(
      * while this page stays open; null for none. [onClearImportProblem] is told when another format is chosen.
      */
     importProblem: String? = null,
-    onClearImportProblem: () -> Unit = {}
+    onClearImportProblem: () -> Unit = {},
+    onSelectShelf: ((LibraryShelfKind) -> Unit)? = null
 ) {
     val colors = LocalJerreaderColors.current
     val choices = LibraryShelfPolicy.importChoices(shelf)
@@ -214,6 +215,10 @@ fun BookImportOptionsSheet(
                     .padding(start = 20.dp, end = 20.dp, top = 6.3.dp, bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
+                if (onSelectShelf != null) LibraryShelfKindPicker(selected = shelf, onSelect = {
+                    onClearImportProblem()
+                    onSelectShelf(it)
+                })
                 Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     Text(
                         if (shelf == LibraryShelfKind.BOOKS) "选择文档的传输方式" else "选择漫画的传输方式",

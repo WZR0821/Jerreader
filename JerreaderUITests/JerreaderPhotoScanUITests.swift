@@ -189,9 +189,10 @@ final class JerreaderPhotoScanUITests: XCTestCase {
         XCTAssertTrue(close.waitForExistence(timeout: 8))
         close.tap()
         XCTAssertTrue(page.waitForNonExistence(timeout: 8))
-        let resume = app.buttons.matching(NSPredicate(
-            format: "label BEGINSWITH %@", "继续阅读，拍照漫画"
-        )).firstMatch
+        let resume = app.buttons["home-primary"]
+        let title = app.staticTexts["home-title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 10))
+        XCTAssertTrue(title.label.hasPrefix("拍照漫画"))
         XCTAssertTrue(resume.waitForExistence(timeout: 10))
         shot("photo-comic", "shelf")
         resume.tap()
@@ -764,12 +765,12 @@ final class JerreaderPhotoScanUITests: XCTestCase {
         app = XCUIApplication()
         app.launchArguments = baseArguments(extra: ["--jerreader-learning-ui-fixture"])
         app.launch()
+        let addBook = app.buttons.matching(NSPredicate(format: "label IN %@", ["导入电子书", "导入漫画文件"])).firstMatch
+        XCTAssertTrue(addBook.waitForExistence(timeout: 30))
+        addBook.tap()
         let comics = app.buttons["漫画"].firstMatch
-        guard comics.waitForExistence(timeout: 30) else { throw skip("the 漫画 segment was not found") }
-        comics.tap()
-        let importButton = app.buttons["导入漫画文件"]
-        guard importButton.waitForExistence(timeout: 10) else { throw skip("the 导入 button was not found") }
-        importButton.tap()
+        XCTAssertTrue(comics.waitForExistence(timeout: 8))
+        if !comics.isSelected { comics.tap() }
         let option = element("import.photoScan")
         XCTAssertTrue(option.waitForExistence(timeout: 10), "the import sheet offers 拍照扫描 beside 截图／图片")
         option.tap()

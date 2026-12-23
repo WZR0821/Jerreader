@@ -603,6 +603,7 @@ class ReaderActivity : AppCompatActivity() {
     private val writingModeInjection = ReaderWritingModeInjection()
     /** Whether the book is vertical by itself, decided from its OPF and stylesheets when it opens. */
     private var publicationLayout = ReaderPublicationLayout.HORIZONTAL_LTR
+    private var detectedForHome: Pair<String, String>? = null
     private var writingModeConvergence: Job? = null
     private var writingModeConvergeRequested = false
     /** A page reported loaded since the last round; the next round's readings go to [writingModesAtPageLoad]. */
@@ -804,6 +805,7 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
+        detectedForHome?.let { (id, value) -> graph.appSettings.updatePublicationLayout(id, value) }
         session.recorder.pause()
         super.onPause()
     }
@@ -1635,6 +1637,7 @@ class ReaderActivity : AppCompatActivity() {
                 runCatching { ReaderPublicationLayoutDetector.detect(openedPublication) }
                     .getOrDefault(ReaderPublicationLayout.HORIZONTAL_LTR)
             }
+            detectedForHome = libraryBook?.let { it.id to publicationLayout.name }
         }
 
         val stored = decodeStoredReaderPreferences(

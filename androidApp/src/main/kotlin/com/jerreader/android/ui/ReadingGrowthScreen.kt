@@ -1,5 +1,7 @@
 package com.jerreader.android.ui
 
+import com.jerreader.android.data.toDomain
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.core.Animatable
@@ -104,6 +106,10 @@ fun ReadingGrowthScreen(graph: AppGraph) {
     val palette = jerreaderPalette
     val bookChoices = remember(books) { listOf<String?>(null) + books.map { it.id } }
     LearningPage {
+        item(key = "shelf-total", contentType = "reading-summary") {
+            val summary = remember(books) { com.jerreader.shared.ui.LibraryReadingStatsSummary.of(books.map { it.toDomain() }) }
+            com.jerreader.shared.ui.LibraryReadingStatsCard(summary, rollsIn = false)
+        }
         item(key = "switch", contentType = "switch") {
             LearningCard {
                 LearningToggleRow(

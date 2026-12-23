@@ -63,13 +63,6 @@ class U0ProbeActivity : ComponentActivity() {
 }
 
 @Composable
-internal fun U0Column(label: String, size: Float, color: Color, modifier: Modifier) {
-    VerticalText(text = label, modifier = modifier,
-        style = VerticalTextStyle(color = color, fontSize = size.sp, fontFamily = FontFamily.Serif,
-            localeList = LocaleList("ja")), maxColumns = 1)
-}
-
-@Composable
 private fun U0Home(report: (String, Float) -> Unit) {
     val layer = rememberGraphicsLayer()
     var captured by remember { mutableStateOf<ImageBitmap?>(null) }
@@ -111,7 +104,7 @@ private fun U0Home(report: (String, Float) -> Unit) {
                     Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                         listOf(10f, 11.5f).forEach {
                             Box(Modifier.size(28.dp, 125.dp).background(Color(0xff194f47)).padding(top = 15.dp), contentAlignment = Alignment.TopCenter) {
-                                U0Column("銀河鉄道の夜", it, Color.White, Modifier.height(105.dp))
+                                HomeColumn("銀河鉄道の夜", it, Color.White, Modifier.height(105.dp))
                                 Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp).fillMaxWidth().height(2.dp).background(Color(0x99ffdd00)))
                             }
                         }
@@ -120,7 +113,7 @@ private fun U0Home(report: (String, Float) -> Unit) {
                         U0ProbeActivity.columns.asReversed().forEach {
                             Box(Modifier.width((17 * 1.75).dp), contentAlignment = Alignment.TopCenter) {
                                 Box(Modifier.size(23.dp, 190.dp).background(Color(0xffdee8d1), RoundedCornerShape(3.dp)).padding(vertical = 4.dp), contentAlignment = Alignment.TopCenter) {
-                                    U0Column(it, 17f, Color(0xff1f332e), Modifier.height(182.dp))
+                                    HomeColumn(it, 17f, Color(0xff1f332e), Modifier.height(182.dp))
                                 }
                             }
                         }
