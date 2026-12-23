@@ -370,14 +370,14 @@ struct LearningTodayView: View {
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                     HStack(spacing: 6) {
-                        LearningChip(text: book.format == .comic ? "漫画" : "书", tint: JerreaderTheme.text)
+                        LearningChip(text: book.format == .comic ? "漫画" : "书", tint: JerreaderTheme.secondaryText)
                         Text("\(Int((book.lastReadProgress * 100).rounded()))%")
                             .font(.caption)
-                            .foregroundStyle(JerreaderTheme.text)
+                            .foregroundStyle(JerreaderTheme.secondaryText)
                     }
                     Text("待复习 \(row.due) · 词句 \(row.total)")
                         .font(.caption)
-                        .foregroundStyle(JerreaderTheme.text)
+                        .foregroundStyle(JerreaderTheme.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

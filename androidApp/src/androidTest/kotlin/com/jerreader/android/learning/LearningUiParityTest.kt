@@ -377,6 +377,31 @@ class LearningUiParityTest {
             if (background != null) intent.putExtra("storeBackgroundOnly", background)
             return ActivityScenario.launch(intent)
         }
+        // Only resize the test Activity's content. Keep the physical guest, font
+        // scale, status bar and actual screen composables unchanged.
+        fun <T : android.app.Activity> checkHeader(scenario: ActivityScenario<T>, key: String) {
+            var previous = 0
+            var fraction = 1f
+            scenario.onActivity { activity ->
+                val content = activity.findViewById<android.view.View>(android.R.id.content)
+                previous = content.layoutParams.height
+                val height = minOf(content.height, (content.width * 1.02f).toInt())
+                fraction = height.toFloat() / content.rootView.height
+                content.layoutParams = content.layoutParams.apply { this.height = height }
+            }
+            try {
+                settleScreen()
+                capture(name + key + "-scroll-start")
+                drag(.78f * fraction, .45f * fraction)
+                capture(name + key + "-scroll")
+            } finally {
+                scenario.onActivity { activity ->
+                    val content = activity.findViewById<android.view.View>(android.R.id.content)
+                    content.layoutParams = content.layoutParams.apply { height = previous }
+                }
+                settleScreen()
+            }
+        }
         fun settingsPage(texture: Boolean) {
             settings.updateBackdropGlow(texture)
             ActivityScenario.launch<com.jerreader.android.MainActivity>(
@@ -386,8 +411,7 @@ class LearningUiParityTest {
                 waitFor("默认阅读排版")
                 capture(name + if (texture) "settings" else "flat-settings")
                 if (texture && glass) {
-                    scrollForward()
-                    capture(name + "settings-scroll")
+                    checkHeader(it, "settings")
                     scrollBackward()
                     tap("界面主题")
                     waitFor("玻璃书店")
@@ -419,15 +443,13 @@ class LearningUiParityTest {
                 waitFor("开始复习 · 5")
                 capture(name + "today")
                 if (glass) {
-                    scrollForward()
-                    capture(name + "today-scroll")
+                    checkHeader(it, "today")
                     for ((title, anchor, page) in listOf(Triple("词句本", "新词 2", "notebook"),
                         Triple("练习", "词语复习", "practice"), Triple("翻译", "词语", "translate"))) {
                         tap(title)
                         waitFor(anchor)
                         capture(name + page)
-                        scrollForward()
-                        capture(name + page + "-scroll")
+                        checkHeader(it, page)
                     }
                 }
             }

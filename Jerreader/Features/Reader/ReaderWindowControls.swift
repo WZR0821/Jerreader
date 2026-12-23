@@ -16,8 +16,15 @@ struct ReaderPaperProvider: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        let current = data.flatMap { try? JSONDecoder().decode(ReaderPaperPreference.self, from: $0) }
+        let stored = data.flatMap { try? JSONDecoder().decode(ReaderPaperPreference.self, from: $0) }
             ?? ReaderPaperPreference(legacyLevel: oldLevel, legacyOpacity: oldOpacity)
+#if DEBUG
+        // Exercise the production defaults without touching saved paper settings.
+        let current = ProcessInfo.processInfo.arguments.contains("--jerreader-store-default-paper")
+            ? ReaderPaperPreference() : stored
+#else
+        let current = stored
+#endif
         content.environment(\.readerPaper, Binding(
             get: { current },
             set: { data = try? JSONEncoder().encode($0) }

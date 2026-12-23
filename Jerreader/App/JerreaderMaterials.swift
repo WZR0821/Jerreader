@@ -207,7 +207,11 @@ struct StorePanel: View {
                 if kind != .tile && kind != .secondary {
                     LinearGradient(colors: [p.shadow.storeColor, .clear], startPoint: .top, endPoint: .bottom)
                         .frame(height: raised || frame ? 12 : 7)
-                        .padding(.horizontal, min(10, corners(p)))
+                        .mask(LinearGradient(stops: [
+                            .init(color: .clear, location: 0), .init(color: .black, location: 0.065),
+                            .init(color: .black, location: 0.935), .init(color: .clear, location: 1)
+                        ], startPoint: .leading, endPoint: .trailing))
+                        .padding(.horizontal, min(5, corners(p)))
                         .frame(maxHeight: .infinity, alignment: .bottom)
                         .offset(y: raised || frame ? 11 : 6)
                 }

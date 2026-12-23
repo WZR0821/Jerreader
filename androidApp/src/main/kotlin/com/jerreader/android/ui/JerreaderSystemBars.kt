@@ -15,7 +15,9 @@ import androidx.core.view.WindowCompat
 @Composable
 fun JerreaderSystemBars() {
     val view = LocalView.current
-    val background = MaterialTheme.colorScheme.background
+    val walnut = com.jerreader.shared.ui.LocalWalnutHeaders.current.intValue > 0
+    val background = if (walnut) com.jerreader.shared.ui.jerreaderPalette.store.frame
+        else MaterialTheme.colorScheme.background
     val surface = MaterialTheme.colorScheme.surface
     if (view.isInEditMode) return
     SideEffect {
@@ -23,7 +25,7 @@ fun JerreaderSystemBars() {
         while (context is ContextWrapper && context !is Activity) context = context.baseContext
         val window = (context as? Activity)?.window ?: return@SideEffect
         val controller = WindowCompat.getInsetsController(window, view)
-        controller.isAppearanceLightStatusBars = background.luminance() > 0.5f
+        controller.isAppearanceLightStatusBars = !walnut && background.luminance() > 0.5f
         controller.isAppearanceLightNavigationBars = surface.luminance() > 0.5f
         // API 23–25 cannot draw dark navigation icons, so they need a dark bar.
         @Suppress("DEPRECATION")

@@ -395,7 +395,7 @@ fun JerreaderLibraryApp(
         bottomBar = bottomBar,
         topBar = {
             Column(Modifier.fillMaxWidth()) {
-                StoreLintel(StoreTitle.SHELF, home = false) {
+                StoreLintel(StoreTitle.SHELF, home = false, primary = !isSearchActive) {
                     LibraryToolbarCapsule {
                     LibraryToolbarButton(
                         icon = JerreaderIcon.PLUS,

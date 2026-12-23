@@ -315,7 +315,7 @@ private fun TodayBookRow(
     onPractice: (ReadingBookRow) -> Unit
 ) {
     val book = row.book
-    val secondary = jerreaderPalette.store.text
+    val secondary = MaterialTheme.colorScheme.plainSecondary
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,

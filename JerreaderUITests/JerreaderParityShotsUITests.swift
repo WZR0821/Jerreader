@@ -43,7 +43,7 @@ final class JerreaderParityShotsUITests: XCTestCase {
     // U1. All pages use the app's navigation stacks. The two blank plates
     // use the same background view with the foreground removed for sampling.
     private func storeLaunch(_ raw: String, _ page: String, many: Bool = false,
-                             empty: Bool = false, texture: Bool = true, narrow: Bool = false, opaque: Bool = false) {
+                             empty: Bool = false, texture: Bool = true, narrow: Bool = false, opaque: Bool = false, short: Bool = false) {
         app?.terminate()
         app = XCUIApplication()
         var args = ["--jerreader-learning-ui-fixture", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
@@ -53,6 +53,7 @@ final class JerreaderParityShotsUITests: XCTestCase {
         if page == "settings" { args.append("--jerreader-store-settings") }
         if page.hasPrefix("background-") { args.append("--jerreader-store-" + page) }
         if dark { args.append("--jerreader-learning-ui-dark") }
+        if short { args.append("--jerreader-store-short") }
         if narrow { args.append("--jerreader-store-narrow") }
         if opaque { args.append("--jerreader-store-opaque") }
         if many { args.append("--jerreader-store-many") }
@@ -104,13 +105,9 @@ final class JerreaderParityShotsUITests: XCTestCase {
         frame("empty")
         storeLaunch("ocean", "today")
         frame("today")
-        storeScroll()
-        frame("today-scroll")
         for (tabName, key) in [("词句本", "notebook"), ("练习", "practice"), ("翻译", "translate")] {
             tab(tabName)
             frame(key)
-            storeScroll()
-            frame(key + "-scroll")
         }
         storeLaunch("ocean", "today")
         if tapIfThere(element("today-start-review"), "today-start-review") {
@@ -119,14 +116,28 @@ final class JerreaderParityShotsUITests: XCTestCase {
         }
         storeLaunch("ocean", "settings")
         frame("settings")
-        storeScroll()
-        frame("settings-scroll")
-        storeScroll(false)
         if tapIfThere(element("themeSettingsLink"), "themeSettingsLink") { frame("theme") }
         for page in ["home", "today", "settings"] {
             storeLaunch("ocean", page, many: page == "home", texture: false)
             frame("flat-" + page)
         }
+        // A full-height screen fits some complete pages. Capture an actual
+        // before/after pair at the same short height for each header.
+        func checkHeader(_ key: String) {
+            let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.56, dy: 0))
+            frame(key + "-scroll-start")
+            edge.withOffset(CGVector(dx: 0, dy: 335)).press(forDuration: 0.08,
+                thenDragTo: edge.withOffset(CGVector(dx: 0, dy: 188)), withVelocity: .slow, thenHoldForDuration: 0.2)
+            frame(key + "-scroll")
+        }
+        storeLaunch("ocean", "today", short: true)
+        checkHeader("today")
+        for (tabName, key) in [("词句本", "notebook"), ("练习", "practice"), ("翻译", "translate")] {
+            tab(tabName)
+            checkHeader(key)
+        }
+        storeLaunch("ocean", "settings", short: true)
+        checkHeader("settings")
         storeLaunch("ocean", "today", opaque: true)
         frame("opaque-today")
         for page in ["background-home", "background-page"] {
@@ -641,7 +652,7 @@ final class JerreaderParityShotsUITests: XCTestCase {
             "-translation.quickSentenceEnabled", "YES", "-reader.window.outsideTap", "closeOnly",
             "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-ApplePersistenceIgnoreState", "YES",
         ]
-        if storeShots { app.launchArguments += ["-appearance.theme-color", "ocean"] }
+        if storeShots { app.launchArguments += ["-appearance.theme-color", "ocean", "--jerreader-store-default-paper"] }
         app.launch()
         guard readerSettings.waitForExistence(timeout: 60) else {
             miss("reader-window-translation", "the sample book did not open")

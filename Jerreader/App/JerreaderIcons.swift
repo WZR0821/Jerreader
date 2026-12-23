@@ -2625,7 +2625,7 @@ enum JerreaderIconImage {
         return result
     }()
 
-    static func image(_ name: String) -> UIImage { images[name] ?? UIImage(systemName: name) ?? UIImage() }
+    static func image(_ name: String) -> UIImage { images[name] ?? UIImage(systemName: name)?.withRenderingMode(.alwaysTemplate) ?? UIImage() }
 }
 
 struct JerreaderSymbol: View {

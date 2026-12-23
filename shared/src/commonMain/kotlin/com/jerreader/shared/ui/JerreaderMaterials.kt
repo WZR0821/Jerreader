@@ -51,14 +51,14 @@ internal fun Modifier.storeScene(home: Boolean, desk: Boolean = false, lintel: B
     }.clip(RectangleShape)
 }
 
-internal fun Modifier.storeTexture(name: String): Modifier = composed {
+internal fun Modifier.storeTexture(name: String, alpha: Float = 1f): Modifier = composed {
     val tile = if (currentGlassLevel() != GlassLevel.Opaque) storeTile(name) else null
     if (tile == null) Modifier else Modifier.drawWithCache {
         val step = IntSize(max(1, (tile.width * density / 3).roundToInt()), max(1, (tile.height * density / 3).roundToInt()))
         onDrawBehind {
             for (x in 0 until size.width.toInt() step step.width) {
                 for (y in 0 until size.height.toInt() step step.height) {
-                    drawImage(tile, dstOffset = IntOffset(x, y), dstSize = step)
+                    drawImage(tile, dstOffset = IntOffset(x, y), dstSize = step, alpha = alpha)
                 }
             }
         }
@@ -98,11 +98,20 @@ fun Modifier.storePanel(
         val shade = if (kind == StorePanelKind.TILE || kind == StorePanelKind.SECONDARY) Modifier
         else Modifier.drawWithCache {
             val depth = (if (raised || frame) 12.dp else 7.dp).toPx()
-            val inset = minOf(10.dp.toPx(), radius.dp.toPx(), size.width / 2)
-            val origin = Offset(inset, size.height - 1.dp.toPx())
-            val shadowSize = Size(size.width - inset * 2, depth)
-            val shadow = Brush.verticalGradient(listOf(p.shadow, Color.Transparent), startY = origin.y, endY = origin.y + depth)
-            onDrawBehind { drawRoundRect(shadow, origin, shadowSize, CornerRadius(depth / 2)) }
+            val inset = minOf(5.dp.toPx(), radius.dp.toPx(), size.width / 2)
+            val y = size.height - 1.dp.toPx()
+            val w = (size.width - 2 * inset).coerceAtLeast(0f)
+            // Cached one-dp strips taper at both ends. No elevation or offscreen mask.
+            val steps = if (raised || frame) 12 else 7
+            val strips = List(steps) { i ->
+                val color = p.shadow.copy(alpha = p.shadow.alpha * (1f - (i + .5f) / steps))
+                Brush.horizontalGradient(0f to Color.Transparent, .065f to color, .935f to color,
+                    1f to Color.Transparent, startX = inset, endX = inset + maxOf(1f, w))
+            }
+            val strip = Size(w, depth / steps)
+            onDrawBehind {
+                strips.forEachIndexed { i, brush -> drawRect(brush, Offset(inset, y + i * strip.height), strip) }
+            }
         }
         shade.background(Brush.verticalGradient(fill), shape)
             .border(if (frame) 2.dp else 0.8.dp, if (frame) p.frame else p.edge, shape)

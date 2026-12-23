@@ -49,9 +49,7 @@ struct StoreSignboard: View {
                            height: p.sign == .curtain ? size * 1.86 : size)
                     .background {
                         if p.sign == .curtain {
-                            StoreSignFill(p: p, solid: appearance.solid)
-                                .overlay { if !appearance.solid { StoreTexture(name: "cloth") } }
-                                .clipShape(RoundedRectangle(cornerRadius: 2))
+                            StoreCurtain(p: p, solid: appearance.solid, size: size)
                         }
                     }
                     .modifier(CurtainMovement(index: i, active: p.sign == .curtain && !reduceMotion && !appearance.solid))
@@ -159,11 +157,113 @@ private struct CurtainMovement: ViewModifier {
 
 /// Repeat precisely the full-window crop behind the lintel, then fade its last
 /// twenty points. A crop recomputed at header height would move the scenery.
+/// Decorative layers have no hit target. The header's height includes the safe area.
+struct StoreHeaderTrim: View {
+    let height: CGFloat
+    let primary: Bool
+    private var look = StoreAppearance()
+
+    var body: some View {
+        let p = look.palette
+        let rail = CGFloat(p.railHeight)
+        ZStack(alignment: .topLeading) {
+            if p.sign == .inlay && primary {
+                if look.solid {
+                    p.frame.storeColor
+                } else {
+                    walnut.overlay(Color.black.opacity(look.dark ? 0.44 : 0))
+                }
+            } else if p.sign != .inlay {
+                Group {
+                    if look.solid { p.frame.storeColor }
+                    else { LinearGradient(colors: p.rail.map(\.storeColor), startPoint: .top, endPoint: .bottom) }
+                }
+                .frame(height: rail)
+                .overlay {
+                    if p.sign == .curtain && !look.solid {
+                        Canvas { context, size in
+                            for x in stride(from: CGFloat(92), to: size.width, by: 124) {
+                                context.fill(Path(CGRect(x: x, y: 0, width: 1, height: size.height)),
+                                             with: .color(UInt32(0x8C5C421A).storeColor))
+                                context.fill(Path(CGRect(x: x + 1, y: 0, width: 1.4, height: size.height)),
+                                             with: .color(UInt32(0xB3FFFAE2).storeColor))
+                            }
+                        }
+                    }
+                }
+                .offset(y: height - (p.sign == .curtain ? 56 : rail))
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .topLeading)
+        .allowsHitTesting(false).accessibilityHidden(true)
+    }
+
+    private var walnut: some View {
+        ZStack(alignment: .bottom) {
+            LinearGradient(stops: [
+                .init(color: UInt32(0xFF5D3A20).storeColor, location: 0),
+                .init(color: UInt32(0xFF87582F).storeColor, location: 0.6),
+                .init(color: UInt32(0xFF7A4D29).storeColor, location: 1)
+            ], startPoint: .top, endPoint: .bottom)
+            StoreTexture(name: "wood").opacity(0.32)
+            LinearGradient(stops: [
+                .init(color: UInt32(0x80140800).storeColor, location: 0),
+                .init(color: .clear, location: 0.34),
+                .init(color: UInt32(0x21FFD696).storeColor, location: 0.7),
+                .init(color: UInt32(0x2E140800).storeColor, location: 1)
+            ], startPoint: .top, endPoint: .bottom)
+            Canvas { context, size in
+                let colors: [UInt32] = [0xFF3B2110, 0xFFC08A55, 0xFF8F5D35, 0xFF4C2C15,
+                                        0xFFD6A269, 0xFF7E5030, 0xFF3A2110]
+                let stops: [CGFloat] = [0, 1, 2.4, 6, 7, 8.2, 12.6, 14]
+                for i in colors.indices {
+                    let rect = CGRect(x: 0, y: stops[i], width: size.width, height: stops[i + 1] - stops[i])
+                    context.fill(Path(rect), with: .color(colors[i].storeColor))
+                }
+            }.frame(height: 14)
+        }.clipped()
+    }
+}
+
+private struct StoreCurtain: View {
+    let p: StorePalette
+    let solid: Bool
+    let size: CGFloat
+
+    var body: some View {
+        StoreSignFill(p: p, solid: solid)
+            .overlay {
+                if !solid {
+                    StoreTexture(name: "cloth").opacity(0.44)
+                    LinearGradient(stops: [
+                        .init(color: .white.opacity(0.13), location: 0),
+                        .init(color: .clear, location: 0.18),
+                        .init(color: UInt32(0x33140A32).storeColor, location: 0.44),
+                        .init(color: .white.opacity(0.12), location: 0.62),
+                        .init(color: UInt32(0x1A140A32).storeColor, location: 0.82),
+                        .init(color: .white.opacity(0.08), location: 1)
+                    ], startPoint: .leading, endPoint: .trailing)
+                    LinearGradient(colors: [UInt32(0x6B140A32).storeColor, .clear],
+                                   startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.16))
+                }
+            }
+            .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: 2, bottomTrailingRadius: 2))
+            .overlay(alignment: .top) {
+                HStack(spacing: 0) {
+                    RoundedRectangle(cornerRadius: 2).frame(width: 5, height: 9)
+                    Spacer()
+                    RoundedRectangle(cornerRadius: 2).frame(width: 5, height: 9)
+                }.foregroundStyle(UInt32(0xFF75609F).storeColor).padding(.horizontal, size * 0.18).offset(y: -6)
+            }
+    }
+}
+
 private struct StorefrontPage: ViewModifier {
     @Environment(\.isSearching) private var isSearching
     let title: StoreTitle
     var appearance = StoreAppearance()
     let home: Bool
+    private var walnut: Bool { !title.secondary && !isSearching && appearance.palette.sign == .inlay }
 
     func body(content: Content) -> some View {
         GeometryReader { geo in
@@ -187,16 +287,7 @@ private struct StorefrontPage: ViewModifier {
                                     LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 20)
                                 }
                             }
-                        if p.sign == .inlay {
-                            p.frame.storeColor.frame(height: height - 10)
-                                .overlay { if !appearance.solid { StoreTexture(name: "wood") } }
-                        }
-                        Group {
-                            if appearance.solid { p.frame.storeColor }
-                            else { LinearGradient(colors: p.rail.map(\.storeColor), startPoint: .top, endPoint: .bottom) }
-                        }
-                        .frame(height: p.railHeight)
-                        .offset(y: height - (p.sign == .curtain ? 56 : p.railHeight))
+                        StoreHeaderTrim(height: height, primary: !title.secondary)
                     }.ignoresSafeArea().opacity(isSearching ? 0 : 1).allowsHitTesting(false).accessibilityHidden(true)
                 }
                 .overlay(alignment: .topLeading) {
@@ -211,7 +302,11 @@ private struct StorefrontPage: ViewModifier {
         }
         .navigationTitle(title.rawValue)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
+        // UIKit honors the bar color scheme only while the bar background is visible.
+        // A clear bar lets the walnut underlay show through the navigation and status bars.
+        .toolbarBackground(Color.clear, for: .navigationBar)
+        .toolbarBackground(walnut ? .visible : .hidden, for: .navigationBar)
+        .toolbarColorScheme(walnut ? .dark : nil, for: .navigationBar)
         .toolbar { ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) } }
     }
 }
