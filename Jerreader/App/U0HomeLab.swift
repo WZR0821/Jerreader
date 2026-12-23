@@ -47,6 +47,7 @@ struct ProbeVertical: UIViewRepresentable {
 }
 
 private struct ProbeLens: View {
+    var liveGlass = true
     @Environment(\.colorScheme) private var scheme
     @State private var chosen = 1
     var body: some View {
@@ -65,7 +66,9 @@ private struct ProbeLens: View {
             GeometryReader { g in
                 let width = g.size.width / 4
                 Group {
-                    if #available(iOS 26, *), JerreaderGlass.isActive {
+                    if !liveGlass {
+                        Capsule().fill(scheme == .dark ? Color(white: 0.30) : .white)
+                    } else if #available(iOS 26, *), JerreaderGlass.isActive {
                         Color.clear.glassEffect(.regular.tint(.white.opacity(0.15)).interactive(), in: Capsule())
                     } else {
                         Capsule().fill(.regularMaterial).overlay(Capsule().stroke(.white.opacity(0.6)))
@@ -79,6 +82,21 @@ private struct ProbeLens: View {
 }
 
 struct U0HomeLab: View {
+    /// A nil scene leaves the original light/dark reproduction intact.
+    struct Comparison {
+        let image: UIImage
+        let dark: Bool
+        let liveGlass: Bool
+        let library: Bool
+        let bookPosition: (CGPoint) -> Void
+    }
+    let comparison: Comparison?
+    init(comparison: Comparison? = nil) {
+        self.comparison = comparison
+    }
+
+    private var liveGlass: Bool { comparison?.liveGlass ?? true }
+
     static var requested: Bool { ProcessInfo.processInfo.arguments.contains("--jerreader-u0") }
     static let columns = ["「ちょっと待って！」", "東京駅で12分待つ。", "コーヒーとABCの本", "小さなバッグを持つ。"]
     @State private var selected = 0
@@ -92,7 +110,7 @@ struct U0HomeLab: View {
     private let symbols = ["books.vertical", "character.book.closed", "gearshape"]
     private var specimen: some View {
         VStack(spacing: 22) {
-            ProbeLens()
+            ProbeLens(liveGlass: liveGlass)
             HStack(alignment: .top, spacing: 16) {
                 HStack(spacing: 2) {
                     ForEach([CGFloat(10), CGFloat(11.5)], id: \.self) { size in
@@ -112,13 +130,13 @@ struct U0HomeLab: View {
                 }
                 .padding(18).background(Color(red: 0.99, green: 0.975, blue: 0.924), in: RoundedRectangle(cornerRadius: 5))
             }
-            Text(legacy ? "旧系统材质" : "系统玻璃").font(.caption).accessibilityIdentifier("probe-glass").accessibilityValue(metrics)
+            Text(comparison.map { $0.library ? "老图书馆" : "玻璃书店" } ?? (legacy ? "旧系统材质" : "系统玻璃")).font(.caption).accessibilityIdentifier("probe-glass").accessibilityValue(metrics)
             TextField("搜索", text: $query).focused($focused)
                 .textFieldStyle(.roundedBorder).padding(.horizontal, 24)
             GeometryReader { g in
                 Button { changeScene(g.frame(in: .global)) } label: {
                     ZStack {
-                        RoundedRectangle(cornerRadius: 3).fill((dark ? Color.teal : .indigo).gradient)
+                        RoundedRectangle(cornerRadius: 3).fill(bookColor.gradient)
                         Rectangle().strokeBorder(.yellow.opacity(0.65), lineWidth: 0.7).padding(5)
                         Image(systemName: dark ? "sun.max" : "moon.stars").foregroundStyle(.white)
                     }
@@ -128,6 +146,10 @@ struct U0HomeLab: View {
                 }
                 .buttonStyle(.plain).accessibilityLabel("切换主题")
                 .shadow(color: .black.opacity(0.22), radius: 3, x: 1, y: 3)
+                .onAppear {
+                    let frame = g.frame(in: .global)
+                    comparison?.bookPosition(CGPoint(x: frame.midX, y: frame.midY))
+                }
             }.frame(width: 52, height: 72)
         }
     }
@@ -138,10 +160,25 @@ struct U0HomeLab: View {
         let inspection = ProcessInfo.processInfo.arguments.contains("--jerreader-u0-inspect")
         reveal.start(duration: inspection ? 4 : 0.88) { metrics = $0 }
     }
-    private var backdrop: some View {
-        LinearGradient(colors: dark ? [Color(red: 0.10, green: 0.18, blue: 0.27), .black] : [
-            Color(red: 0.96, green: 0.92, blue: 0.84), Color(red: 0.64, green: 0.83, blue: 0.76)
-        ], startPoint: .topLeading, endPoint: .bottomTrailing).ignoresSafeArea()
+    private var bookColor: Color {
+        if let comparison { return comparison.library ? .brown : .indigo }
+        return dark ? .teal : .indigo
+    }
+
+    @ViewBuilder private var backdrop: some View {
+        if let comparison {
+            GeometryReader { geo in
+                Image(uiImage: comparison.image)
+                    .resizable().scaledToFill()
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .clipped()
+                    .overlay(comparison.veil)
+            }.ignoresSafeArea()
+        } else {
+            LinearGradient(colors: dark ? [Color(red: 0.10, green: 0.18, blue: 0.27), .black] : [
+                Color(red: 0.96, green: 0.92, blue: 0.84), Color(red: 0.64, green: 0.83, blue: 0.76)
+            ], startPoint: .topLeading, endPoint: .bottomTrailing).ignoresSafeArea()
+        }
     }
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -176,13 +213,37 @@ struct U0HomeLab: View {
                     }
                 }
                 .foregroundStyle(.primary).padding(6).frame(width: 272, height: 62)
-                .background(.regularMaterial, in: Capsule())
+                .background {
+                    if liveGlass {
+                        Capsule().fill(.regularMaterial)
+                    } else {
+                        Capsule().fill(comparison?.dark == true ? Color(white: 0.18) : Color(white: 0.94))
+                    }
+                }
                 .padding(.bottom, 12)
             }
         }
         .onDisappear { reveal.stop() }
-        .preferredColorScheme(dark ? .dark : .light)
+        .preferredColorScheme((comparison?.dark ?? dark) ? .dark : .light)
         .toolbar { ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("完成") { focused = false } } }
+    }
+}
+
+// The two pre-decoded scenes use the same cover crop and veils as the demo.
+// This comparison never changes the system color scheme mid-transition.
+private extension U0HomeLab.Comparison {
+    var veil: LinearGradient {
+        func tint(_ r: Double, _ g: Double, _ b: Double, _ alpha: Double) -> Color {
+            Color(red: r / 255, green: g / 255, blue: b / 255, opacity: alpha)
+        }
+        let stops: [Color]
+        switch (library, dark) {
+        case (false, false): stops = [tint(247,250,250,0.42), tint(243,248,247,0.52)]
+        case (false, true): stops = [tint(13,19,21,0.46), tint(13,19,21,0.56)]
+        case (true, false): stops = [tint(249,238,216,0.50), tint(246,232,206,0.62)]
+        case (true, true): stops = [tint(26,15,8,0.36), tint(22,12,6,0.52)]
+        }
+        return LinearGradient(colors: stops, startPoint: .top, endPoint: .bottom)
     }
 }
 
@@ -190,7 +251,8 @@ struct U0HomeLab: View {
 /// this image. A single cached quarter-circle is mirrored around the tap.
 /// The renderer only transforms layers, with no per-frame path rasterization.
 @MainActor
-private final class ProbeIris: NSObject {
+final class ProbeIris: NSObject {
+    var observeFrame: ((TimeInterval, TimeInterval, CGFloat?) -> Void)?
     private let snapshot = UIImageView()
     private let iris = CALayer()
     private let disk = CALayer()
@@ -287,7 +349,10 @@ private final class ProbeIris: NSObject {
         }
     }
 
-    @objc private func tick(_ sender: CADisplayLink) { times.append(sender.timestamp) }
+    @objc private func tick(_ sender: CADisplayLink) {
+        times.append(sender.timestamp)
+        observeFrame?(sender.timestamp, CACurrentMediaTime(), disk.presentation()?.affineTransform().a)
+    }
 
     func stop() {
         finish?.cancel()
