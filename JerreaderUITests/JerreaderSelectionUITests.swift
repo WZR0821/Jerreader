@@ -3394,8 +3394,13 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
 
     private func checkBookRevision(largeLandscape: Bool) {
         executionTimeAllowance = 180
-        launchSampleTextWithMockTranslation(cardAI: largeLandscape, extraArguments: largeLandscape
-            ? ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityM"] : [])
+        let compactLandscape = largeLandscape && UIDevice.current.userInterfaceIdiom == .phone
+        var arguments = largeLandscape
+            ? ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityM"] : []
+        // In a compact-height sheet, full-screen swipes can skip the layout picker.
+        // Set the same initial preference used by the window tests before opening the book.
+        if compactLandscape { arguments += ["-reader.layoutMode", "standard"] }
+        launchSampleTextWithMockTranslation(cardAI: largeLandscape, extraArguments: arguments)
         translateASentence()
 
         let toggle = cardElement("translation-card-source-toggle")
@@ -3860,7 +3865,7 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(readerSettings.waitForExistence(timeout: 60), "The sample book must open")
         XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 20), "wait for the page before settings")
-        chooseLayout("标准")
+        if !extraArguments.contains("-reader.layoutMode") { chooseLayout("标准") }
     }
 
     /// 2.1.0 §11: the card is at most half the screen high and keeps clear
