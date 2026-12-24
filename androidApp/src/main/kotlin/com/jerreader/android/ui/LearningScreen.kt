@@ -80,6 +80,7 @@ import androidx.compose.ui.layout.MeasurePolicy
 import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -1032,6 +1033,7 @@ private fun TranslationTool(graph: AppGraph, showsChatGPTPlanIndicator: Boolean 
                                     JerreaderInlineAction(
                                         text = if (addedToVocabulary) "已加入生词本" else "加入生词本",
                                         icon = JerreaderIcon.BOOKMARK_OUTLINE,
+                                        modifier = Modifier.testTag("standalone-translation-add"),
                                         enabled = !addedToVocabulary,
                                         onClick = {
                                             session.launch {
@@ -1067,6 +1069,7 @@ private fun TranslationTool(graph: AppGraph, showsChatGPTPlanIndicator: Boolean 
                                     JerreaderInlineAction(
                                         text = if (analyzing) "解析中…" else "AI 结构分析",
                                         icon = JerreaderIcon.TREND,
+                                        modifier = Modifier.testTag("standalone-translation-analyse"),
                                         enabled = !analyzing,
                                         onClick = {
                                             val service = graph.translationService
