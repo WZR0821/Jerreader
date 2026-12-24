@@ -450,6 +450,7 @@ private fun NotebookWordsList(
                                     onMenu(filter)
                                 }
                             }
+                            androidx.compose.material3.HorizontalDivider(color = palette.line)
                             NotebookMenuItem("级别：${level ?: "全部"}（点一下换）", selected = level != null) {
                                 filterOpen = false
                                 onLevel(NOTEBOOK_LEVEL_CYCLE[(NOTEBOOK_LEVEL_CYCLE.indexOf(level) + 1) % NOTEBOOK_LEVEL_CYCLE.size])
