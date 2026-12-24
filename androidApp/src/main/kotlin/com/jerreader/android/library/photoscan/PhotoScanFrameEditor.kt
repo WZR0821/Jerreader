@@ -1,5 +1,9 @@
 package com.jerreader.android.library.photoscan
 
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.ui.layout.Layout
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
@@ -10,7 +14,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -76,6 +79,8 @@ import com.jerreader.shared.scan.PhotoScanRules
 import com.jerreader.shared.ui.JerreaderAccent
 import com.jerreader.shared.ui.JerreaderColors
 import com.jerreader.shared.ui.LocalJerreaderColors
+import com.jerreader.shared.ui.JerreaderGlyph
+import com.jerreader.shared.ui.JerreaderIcon
 import com.jerreader.shared.ui.jerreaderColors
 import kotlin.math.roundToInt
 
@@ -326,7 +331,7 @@ fun PhotoScanFrameEditor(
                     for (corner in 0..3) {
                         val center = areaFrame[corner]
                         drawCircle(Color.White, CornerDiameter.toPx() / 2f, center)
-                        drawCircle(if (selected == corner) Color.Yellow else colors.accent, CornerDiameter.toPx() / 2f, center, style = Stroke(2.dp.toPx()))
+                        drawCircle(if (selected == corner) Color.Yellow else colors.accent, CornerDiameter.toPx() / 2f, center, style = Stroke(2.5.dp.toPx()))
                     }
                 }
 
@@ -368,9 +373,10 @@ fun PhotoScanFrameEditor(
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp),
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            FrameCommand("撤销", "撤销调框", input.history.isNotEmpty()) {
+            FrameCommand("撤销", "撤销调框", input.history.isNotEmpty(), icon = JerreaderIcon.ARROW_UTURN_LEFT) {
                 if (input.history.isNotEmpty()) {
                     input.draft = input.history.removeAt(input.history.lastIndex)
                     frame = input.draft
@@ -379,6 +385,7 @@ fun PhotoScanFrameEditor(
             }
             FrameCommand("收回画内", "收回画内", overflow && QuadEditing.isUsable(inside, imageSize)) { commit(inside) }
             input.alternateFrame?.let { alt -> FrameCommand("备选框", "备选框") { commit(alt) } }
+            Box(Modifier.size(width = 0.75.dp, height = 20.dp).background(Color.White.copy(alpha = .3f)))
             steps.forEachIndexed { i, (label, direction) ->
                 FrameCommand(listOf("←", "↑", "↓", "→")[i], label, repeat = true) { nudge(selected, direction) }
             }
@@ -420,8 +427,10 @@ private fun DrawScope.drawMagnifier(
             moveTo(mapped[0].x, mapped[0].y)
             for (i in 1..3) lineTo(mapped[i].x, mapped[i].y)
             close()
+            // iOS marks each corner with a small ring on the line.
+            for (corner in mapped) addOval(Rect(corner, 2.5.dp.toPx()))
         }
-        drawPath(outline, accent, style = Stroke(1.dp.toPx()))
+        drawPath(outline, accent, style = Stroke(2.dp.toPx()))
         // The cross-hair runs across the whole circle, 1 dp wide (iOS: 120 pt, 1 pt).
         val arm = radius
         drawLine(Color.White, Offset(center.x - arm, center.y), Offset(center.x + arm, center.y), 1.dp.toPx())
@@ -441,32 +450,73 @@ private fun BottomBar(
     onDone: () -> Unit
 ) {
     val colors = frameEditorColors()
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Text(
-            "取消",
-            style = MaterialTheme.typography.bodyLarge,
-            color = Color.White,
-            modifier = Modifier.clip(RoundedCornerShape(8.dp))
-                .clickable(role = Role.Button, onClick = onCancel)
-                .padding(horizontal = 4.dp, vertical = 10.dp)
-                .testTag("photoFrame.cancel")
-        )
-        Spacer(Modifier.weight(1f))
-        BarCapsule("自动", Color.White, "photoFrame.auto", onAuto)
-        BarCapsule("整张", Color.White, "photoFrame.full", onFull)
-        if (hasAi) BarCapsule("AI 建议", colors.accent, "photoFrame.ai", onAi)
-        Spacer(Modifier.weight(1f))
-        BarCapsule("完成", colors.accent, "photoFrame.done", onDone, filled = true, enabled = usable)
+    var menu by remember { mutableStateOf(false) }
+    // iOS: ViewThatFits(取消 · 自动 整张 AI 建议 · 完成), the presets folding into a 调框 menu when their own
+    // row does not fit between the two.
+    Layout(
+        content = {
+            Text(
+                "取消",
+                style = MaterialTheme.typography.bodyLarge,
+                color = Color.White,
+                modifier = Modifier.clip(RoundedCornerShape(8.dp))
+                    .clickable(role = Role.Button, onClick = onCancel)
+                    .padding(horizontal = 4.dp, vertical = 10.dp)
+                    .testTag("photoFrame.cancel")
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                BarCapsule("自动", Color.White, "photoFrame.auto", onAuto)
+                BarCapsule("整张", Color.White, "photoFrame.full", onFull)
+                if (hasAi) BarCapsule("AI 建议", colors.accent, "photoFrame.ai", onAi)
+            }
+            Box {
+                Text(
+                    "调框",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = Color.White,
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp))
+                        .clickable(role = Role.Button) { menu = true }
+                        .padding(horizontal = 8.dp, vertical = 10.dp)
+                        .testTag("photoFrame.presets")
+                )
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = colors.raisedPaper) {
+                    listOfNotNull(
+                        Triple("自动", "photoFrame.auto", onAuto),
+                        Triple("整张", "photoFrame.full", onFull),
+                        Triple("AI 建议", "photoFrame.ai", onAi).takeIf { hasAi }
+                    ).forEach { (name, tag, action) ->
+                        DropdownMenuItem(
+                            text = { Text(name, color = Color.White) },
+                            onClick = { menu = false; action() },
+                            modifier = Modifier.testTag(tag)
+                        )
+                    }
+                }
+            }
+            BarCapsule("完成", colors.accent, "photoFrame.done", onDone, filled = true, enabled = usable)
+        },
+        modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 16.dp)
+    ) { measurables, constraints ->
+        val loose = androidx.compose.ui.unit.Constraints()
+        val cancel = measurables[0].measure(loose)
+        val row = measurables[1].measure(loose)
+        val done = measurables[3].measure(loose)
+        val gap = 8.dp.roundToPx()
+        val fits = row.width <= constraints.maxWidth - cancel.width - done.width - 4 * gap
+        val middle = if (fits) row else measurables[2].measure(loose)
+        val height = maxOf(constraints.minHeight, cancel.height, middle.height, done.height)
+        layout(constraints.maxWidth, height) {
+            cancel.placeRelative(0, (height - cancel.height) / 2)
+            val middleX = (cancel.width + constraints.maxWidth - done.width - middle.width) / 2
+            middle.placeRelative(middleX, (height - middle.height) / 2)
+            done.placeRelative(constraints.maxWidth - done.width, (height - done.height) / 2)
+        }
     }
 }
 
 /**
  * iOS's bordered (a 14 % tint) and borderedProminent (filled accent) capsules. Kept tighter than the shared
- * JerreaderTintedButton so 取消, 自动, 整张, AI 建议 and 完成 still fit one 360 dp row.
+ * JerreaderTintedButton, as tight as iOS draws them.
  */
 @Composable
 private fun BarCapsule(
@@ -506,7 +556,14 @@ private val steps = listOf("左移" to Offset(-1f, 0f), "上移" to Offset(0f, -
     "下移" to Offset(0f, 1f), "右移" to Offset(1f, 0f))
 
 @Composable
-private fun FrameCommand(label: String, name: String, enabled: Boolean = true, repeat: Boolean = false, action: () -> Unit) {
+private fun FrameCommand(
+    label: String,
+    name: String,
+    enabled: Boolean = true,
+    repeat: Boolean = false,
+    icon: JerreaderIcon? = null,
+    action: () -> Unit
+) {
     val scope = rememberCoroutineScope()
     val current by rememberUpdatedState(action)
     val press = if (!repeat) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = action)
@@ -531,8 +588,11 @@ private fun FrameCommand(label: String, name: String, enabled: Boolean = true, r
             } finally { job.cancel() }
         }
     }
-    Box(Modifier.then(press).semantics { contentDescription = name }.heightIn(min = 44.dp).padding(horizontal = 12.dp),
+    Box(Modifier.then(press).semantics { contentDescription = name }.heightIn(min = 44.dp)
+        .widthIn(min = if (repeat || icon != null) 42.dp else 0.dp).padding(horizontal = 8.dp),
         contentAlignment = Alignment.Center) {
-        Text(label, fontSize = if (repeat) 20.sp else 14.sp, color = if (enabled) Color.White else Color.Gray)
+        val ink = if (enabled) Color.White else Color.Gray
+        if (icon != null) JerreaderGlyph(icon, ink, Modifier.size(17.dp))
+        else Text(label, fontSize = if (repeat) 17.sp else 15.sp, color = ink)
     }
 }
