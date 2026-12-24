@@ -1730,6 +1730,8 @@ private struct PageEditorSheet: View {
                         .padding(.vertical, 4)
                 }.accessibilityIdentifier("page-controls")
             }.padding().disabled(busy).overlay { if busy { ProgressView("正在处理副本…") } }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(JerreaderTheme.canvas)
             .navigationTitle("编辑页面").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(busy) }
