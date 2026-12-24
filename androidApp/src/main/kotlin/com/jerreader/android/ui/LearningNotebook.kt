@@ -5,7 +5,6 @@ import com.jerreader.android.data.toDomain
 import android.content.Context
 import android.content.Intent
 import com.jerreader.android.data.PersonalCardNote
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
@@ -16,8 +15,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import com.jerreader.shared.ui.StoreShelf
 import com.jerreader.shared.ui.StorePanelKind
 import com.jerreader.shared.ui.storePanel
+import com.jerreader.shared.ui.SettingsPage
+import com.jerreader.shared.ui.SettingsGroup
+import com.jerreader.shared.ui.SettingsInsetRow
+import com.jerreader.shared.ui.SettingsActionRow
 import com.jerreader.shared.ui.LocalJerreaderReduceMotion
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -1303,7 +1305,7 @@ internal fun QuizHistory(graph: AppGraph, initialSet: String? = null, resume: (S
                 }
             }
         } else {
-            if (groups.isEmpty()) item { Text("做过的题组会出现在这里。") }
+            if (groups.isEmpty()) item { Text("练习后，答卷和讲解会保存在这里。") }
             items(groups, key = { it.id }) { set ->
                 val label = if (set.status != "done") "继续答题"
                     else when (runCatching { org.json.JSONObject(set.scopeJson).optString("direct") }.getOrNull()) {
@@ -1421,23 +1423,40 @@ internal fun CardNoteButton(graph: AppGraph, seed: PersonalCardNote, preview: Bo
             finally { busy = false }
         }
     }
-    AlertDialog(
+    // iOS pushes a whole page. A dialog window reads the system density again, so hand the app's in.
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    androidx.compose.ui.window.Dialog(
         onDismissRequest = { if (!busy) editing = false },
-        title = { Text("个人笔记") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text(seed.title, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                if (seed.book.isNotBlank()) Text(seed.book, style = JerreaderLearningType.caption)
-                androidx.compose.material3.OutlinedTextField(value = draft.orEmpty(), onValueChange = { draft = it },
-                    enabled = !busy && draft != null, label = { Text("笔记 · 可写 #标签") }, minLines = 3, maxLines = 7)
-                Text("笔记不会发给 AI。", style = JerreaderLearningType.caption)
-                if (failed) Text("无法读写笔记，请返回后重试。")
-                if (hasNote) TextButton(onClick = { deleting = true }, enabled = !busy) { Text("删除笔记") }
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides density) {
+            SettingsPage(title = "个人笔记", onBack = { if (!busy) editing = false }, backTitle = "") {
+                SettingsGroup(if (seed.word) "词" else "句子与台词") {
+                    SettingsInsetRow(showDivider = seed.book.isNotBlank()) { Text(seed.title, style = MaterialTheme.typography.bodyLarge) }
+                    if (seed.book.isNotBlank()) SettingsInsetRow(showDivider = false) {
+                        Text(seed.book, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                SettingsGroup("个人笔记") {
+                    SettingsInsetRow {
+                        androidx.compose.foundation.text.BasicTextField(
+                            value = draft.orEmpty(), onValueChange = { draft = it }, enabled = !busy && draft != null,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp).semantics { contentDescription = "个人笔记" },
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                            cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary)
+                        )
+                    }
+                    SettingsInsetRow {
+                        Text("用 #标签 方便查找。笔记不会发给 AI。", style = JerreaderLearningType.caption, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (failed) SettingsInsetRow { Text("无法读写笔记，请返回后重试。", color = MaterialTheme.colorScheme.error) }
+                    SettingsActionRow("保存修改", onClick = { save(false) }, enabled = !busy && !draft.isNullOrBlank())
+                    SettingsActionRow("取消", onClick = { editing = false }, enabled = !busy, showDivider = hasNote)
+                    if (hasNote) SettingsActionRow("删除笔记", onClick = { deleting = true }, enabled = !busy, destructive = true, showDivider = false)
+                }
             }
-        },
-        confirmButton = { TextButton(onClick = { save(false) }, enabled = !busy && !draft.isNullOrBlank()) { Text("保存修改") } },
-        dismissButton = { TextButton(onClick = { editing = false }, enabled = !busy) { Text("取消") } }
-    )
+        }
+    }
     if (deleting) AlertDialog(
         onDismissRequest = { deleting = false },
         title = { Text("只删除这条笔记，保留收藏和进度。") },
