@@ -1,7 +1,9 @@
 package com.jerreader.android.ui
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,22 +12,20 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -34,11 +34,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.jerreader.android.AppGraph
@@ -46,12 +48,16 @@ import com.jerreader.android.data.LearningItemEntity
 import com.jerreader.android.learning.LearningItemActions
 import com.jerreader.shared.ui.JerreaderLearningChip
 import com.jerreader.shared.ui.JerreaderLearningType
+import com.jerreader.shared.ui.JerreaderMotion
 import com.jerreader.shared.ui.JerreaderRadius
 import com.jerreader.shared.ui.JerreaderRowSeparator
 import com.jerreader.shared.ui.LocalDockClearance
 import com.jerreader.shared.ui.jerreaderPalette
 import com.jerreader.shared.ui.plainSecondary
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 
 /**
@@ -126,7 +132,6 @@ internal fun LearningSuggestionsScreen(graph: AppGraph) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SuggestionSwipeRow(
     graph: AppGraph,
@@ -157,14 +162,11 @@ private fun SuggestionSwipeRow(
         }
     }
     val latest by rememberUpdatedState<(Boolean) -> Unit> { decide(it) }
-    val state = rememberSwipeToDismissBoxState(
-        confirmValueChange = { value ->
-            if (value == SwipeToDismissBoxValue.StartToEnd) latest(true)
-            if (value == SwipeToDismissBoxValue.EndToStart) latest(false)
-            // The row springs back; it goes when the list no longer has the item.
-            false
-        }
-    )
+    // A tentative anchor can change while a finger is still down. Only a
+    // completed horizontal drag may write to the notebook.
+    val scope = rememberCoroutineScope()
+    val slide = remember(item.itemKey) { Animatable(0f) }
+    fun returnToRest() { scope.launch { slide.animateTo(0f, JerreaderMotion.stateChange()) } }
     val secondary = MaterialTheme.colorScheme.plainSecondary
     val sentences by produceState(emptyList<String>(), expanded, item.itemKey) {
         value = if (!expanded) emptyList() else {
@@ -175,25 +177,41 @@ private fun SuggestionSwipeRow(
         }
     }
 
-    SwipeToDismissBox(
-        state = state,
-        backgroundContent = {
-            val direction = state.dismissDirection
-            if (direction != SwipeToDismissBoxValue.Settled) {
-                val accept = direction == SwipeToDismissBoxValue.StartToEnd
-                Box(
-                    Modifier.fillMaxSize().background(if (accept) jerreaderPalette.jade else Color.Gray, shape).padding(horizontal = 20.dp),
-                    contentAlignment = if (accept) Alignment.CenterStart else Alignment.CenterEnd
-                ) {
-                    Text(
-                        if (accept) acceptLabel else "忽略",
-                        style = JerreaderLearningType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = Color.White
-                    )
-                }
+    Box(Modifier.fillMaxWidth().clip(shape)) {
+        if (slide.value != 0f) {
+            val accept = slide.value > 0f
+            Box(
+                Modifier.matchParentSize().background(if (accept) jerreaderPalette.jade else Color.Gray)
+                    .padding(horizontal = 20.dp),
+                contentAlignment = if (accept) Alignment.CenterStart else Alignment.CenterEnd
+            ) {
+                Text(
+                    if (accept) acceptLabel else "忽略",
+                    style = JerreaderLearningType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = Color.White
+                )
             }
         }
-    ) {
-        Column(Modifier.fillMaxWidth().clip(shape).background(jerreaderPalette.raisedPaper)) {
+        Column(
+            Modifier.fillMaxWidth().offset { IntOffset(slide.value.roundToInt(), 0) }
+                .background(jerreaderPalette.raisedPaper)
+                .pointerInput(item.itemKey) {
+                    val threshold = 56.dp.toPx()
+                    detectHorizontalDragGestures(
+                        onDragCancel = { returnToRest() },
+                        onDragEnd = {
+                            val distance = slide.value
+                            returnToRest()
+                            if (abs(distance) >= threshold) latest(distance > 0f)
+                        }
+                    ) { change, delta ->
+                        change.consume()
+                        val width = size.width.toFloat()
+                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                            slide.snapTo((slide.value + delta).coerceIn(-width, width))
+                        }
+                    }
+                }
+        ) {
             Column(
                 Modifier
                     .fillMaxWidth()
