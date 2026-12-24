@@ -98,6 +98,10 @@ enum U6ShotsSeed {
         }
         let credentials = MemoryCredentials()
         credentials.values["direct-api-\(provider.id)"] = provider.fakeKey
+        // Learning area: the provider without its key, and a canned AI proxy at fixture.invalid.
+        let environment = ProcessInfo.processInfo.environment
+        if environment["JERREADER_U6_NO_KEY"] == "1" { credentials.values.removeAll() }
+        if environment["JERREADER_U6_PROXY"] == "1" { URLProtocol.registerClass(U6CannedProxy.self) }
         return (defaults, credentials)
     }()
 
@@ -329,5 +333,27 @@ enum U6ShotsSeed {
         guard let data = image.jpegData(compressionQuality: 0.8) else { throw CocoaError(.fileWriteUnknown) }
         return try LearningMediaStore.shared.write(data)
     }
+}
+
+/// The AI proxy's two answers (the same strings as Android's fake service), so that the translate page shows a
+/// translation and an analysis with no network. Only `URLSession.shared` asks it; only the proxy route uses that.
+private final class U6CannedProxy: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "fixture.invalid" }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        // Only a translation carries an idempotency key.
+        let body = request.value(forHTTPHeaderField: "X-Jerreader-Idempotency-Key") != nil
+            ? #"{"translatedText":"雨停了就去散步吧。"}"#
+            : #"{"explanation":"「やんだら」是「やむ」的た形加「ら」，表示雨停以后。「散歩に行こう」是提议一起去散步。"}"#
+        guard let url = request.url, let response = HTTPURLResponse(
+            url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])
+        else { return }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }
 #endif
