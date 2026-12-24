@@ -1,7 +1,6 @@
 package com.jerreader.shared.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -228,10 +227,17 @@ fun BookImportOptionsSheet(
                     .padding(start = 20.dp, end = 20.dp, top = 6.3.dp, bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
-                if (onSelectShelf != null) LibraryShelfKindPicker(selected = shelf, onSelect = {
-                    onClearImportProblem()
-                    onSelectShelf(it)
-                })
+                // iOS: a plain segmented picker here, without the shelf switch's icons.
+                if (onSelectShelf != null) JerreaderPillPicker(
+                    options = LibraryShelfKind.entries.map {
+                        JerreaderPillOption(it, it.title, testTag = "library.shelfKind.${it.storageValue}")
+                    },
+                    selected = shelf,
+                    onSelect = {
+                        onClearImportProblem()
+                        onSelectShelf(it)
+                    }
+                )
                 Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     Text(
                         if (shelf == LibraryShelfKind.BOOKS) "选择文档的传输方式" else "选择漫画的传输方式",
@@ -375,7 +381,7 @@ fun BookImportOptionsSheet(
                         description = if (browsing) {
                             "选择并授权一个文件夹，按格式查找文件。可以包含子文件夹，选中的文件会复制到本机。"
                         } else {
-                            "从“文件”、云盘、下载目录或外接存储中选择。系统会交给Jerreader一个只读副本，不会直接打开或写回原文件；当前支持 ${selected.filePickerDescription(shelf)}；$IMPORT_PICKER_NOTE"
+                            "从“文件”、云盘、下载目录或外接存储中选择。系统会交给Jerreader一个只读副本，不会直接打开或写回原文件；当前支持${selected.filePickerDescription(shelf)}；$IMPORT_PICKER_NOTE"
                         },
                         icon = JerreaderIcon.FOLDER,
                         showsDisclosure = true,
@@ -460,12 +466,7 @@ private fun FormatCell(
 /** `.jerreaderPaperCard(padding: 16)` from iOS. */
 @Composable
 private fun ImportPaperCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    val colors = LocalJerreaderColors.current
-    val shape = RoundedCornerShape(16.dp)
-    Box(
-        modifier.fillMaxWidth().clip(shape).background(colors.paper)
-            .border(0.75.dp, colors.line, shape).padding(16.dp)
-    ) { content() }
+    Box(modifier.fillMaxWidth().jerreaderPaperCard().padding(16.dp)) { content() }
 }
 
 @Composable
@@ -483,12 +484,10 @@ private fun TransferMethodCard(
     iconTint: Color? = null
 ) {
     val colors = LocalJerreaderColors.current
-    val shape = RoundedCornerShape(16.dp)
     Row(
         Modifier.fillMaxWidth().then(if (tag != null) Modifier.testTag(tag) else Modifier)
             .then(if (onClick != null) Modifier.jerreaderCardClickable(enabled = enabled, onClick = onClick) else Modifier)
-            .alpha(if (enabled) 1f else .45f).clip(shape).background(colors.paper)
-            .border(0.75.dp, colors.line, shape)
+            .alpha(if (enabled) 1f else .45f).jerreaderPaperCard()
             .padding(16.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
