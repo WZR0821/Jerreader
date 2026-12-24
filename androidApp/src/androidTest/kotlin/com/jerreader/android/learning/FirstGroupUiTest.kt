@@ -241,6 +241,8 @@ class FirstGroupUiTest {
                 check(state(label) == "suggested")
                 val target = android.graphics.Rect().also(waitFor(label)::getBoundsInScreen)
                 val screen = android.graphics.Rect().also(checkNotNull(automation.rootInActiveWindow)::getBoundsInScreen)
+                // Clear the 55% full-swipe threshold even after touch slop, in either direction.
+                val travel = 0.68f
                 val down = SystemClock.uptimeMillis()
                 fun send(action: Int, progress: Float) {
                     val fraction = if (right) 0.15f + progress else 0.85f - progress
@@ -253,7 +255,7 @@ class FirstGroupUiTest {
                 try {
                     for (i in 1..12) {
                         SystemClock.sleep(35)
-                        send(MotionEvent.ACTION_MOVE, i * 0.048f)
+                        send(MotionEvent.ACTION_MOVE, travel * i / 12)
                     }
                     SystemClock.sleep(650)
                     // A left swipe pushes the word beyond the viewport before UP.
@@ -261,7 +263,7 @@ class FirstGroupUiTest {
                     val held = state(label)
                     check(held == "suggested") { "$label changed to $held while held" }
                 } finally {
-                    send(MotionEvent.ACTION_UP, 0.576f)
+                    send(MotionEvent.ACTION_UP, travel)
                 }
                 val expected = if (right) "accepted" else "dismissed"
                 val deadline = SystemClock.uptimeMillis() + 6_000
