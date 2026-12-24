@@ -169,6 +169,9 @@ data class TranslationSettingsActions(
     val updateGrammarPrompt: (String) -> Unit
 )
 
+/** How 默认阅读排版 ended when written to the books on the shelf. */
+enum class ReaderDefaultsApplyOutcome { APPLIED, FAILED }
+
 /** Which settings page is showing; mirrors the iOS NavigationStack. */
 enum class SettingsRoute {
     ROOT,
@@ -233,7 +236,9 @@ fun SettingsScreen(
     actions: TranslationSettingsActions,
     onTestConnection: suspend () -> String?,
     bottomBar: @Composable () -> Unit,
-    bookCount: Int = 0
+    bookCount: Int = 0,
+    applyOutcome: ReaderDefaultsApplyOutcome? = null,
+    onApplyOutcomeShown: () -> Unit = {}
 ) {
     // 2.10.0 (R2 A5): the system back gesture drags the page back with the finger (iOS's
     // interactive pop). The pages' push transition is a seekable one: the gesture seeks it
@@ -362,7 +367,6 @@ fun SettingsScreen(
             backTitle = if (route == SettingsRoute.THEME_READER_DEFAULTS) "界面主题" else "设置"
         ) {
             var confirmingApply by remember { mutableStateOf(false) }
-            var didApply by remember { mutableStateOf(false) }
             // iOS asks before overwriting every book's own layout, then says so.
             if (confirmingApply) {
                 com.jerreader.shared.ui.JerreaderAlertDialog(
@@ -373,7 +377,6 @@ fun SettingsScreen(
                         androidx.compose.material3.TextButton(onClick = {
                             confirmingApply = false
                             onApplyDefaultsToExistingBooks()
-                            didApply = true
                         }) { Text("应用到 $bookCount 本书") }
                     },
                     dismissButton = {
@@ -381,13 +384,19 @@ fun SettingsScreen(
                     }
                 )
             }
-            if (didApply) {
+            applyOutcome?.let { outcome ->
+                val failed = outcome == ReaderDefaultsApplyOutcome.FAILED
                 com.jerreader.shared.ui.JerreaderAlertDialog(
-                    onDismissRequest = { didApply = false },
-                    title = { Text("排版已应用") },
-                    text = { Text("以后仍可在每本书的阅读设置中单独调整。") },
+                    onDismissRequest = onApplyOutcomeShown,
+                    title = { Text(if (failed) "排版保存失败" else "排版已应用") },
+                    text = {
+                        Text(
+                            if (failed) "无法将当前排版写入书架，本次修改已撤销。请检查可用存储空间后重试。"
+                            else "以后仍可在每本书的阅读设置中单独调整。"
+                        )
+                    },
                     confirmButton = {
-                        androidx.compose.material3.TextButton(onClick = { didApply = false }) { Text("好") }
+                        androidx.compose.material3.TextButton(onClick = onApplyOutcomeShown) { Text("好") }
                     }
                 )
             }

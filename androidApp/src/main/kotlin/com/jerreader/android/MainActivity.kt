@@ -48,6 +48,8 @@ import com.jerreader.android.ui.AndroidAppTab
 import com.jerreader.android.ui.AppNavigationBar
 import com.jerreader.android.ui.SettingsRoute
 import com.jerreader.android.ui.SettingsScreen
+import com.jerreader.android.ui.ReaderDefaultsApplyOutcome
+import androidx.room.withTransaction
 import com.jerreader.android.ui.testTranslationConnection
 import com.jerreader.android.ui.translationSettingsActions
 import com.jerreader.android.settings.AppThemeChoice
@@ -627,7 +629,26 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
-                    AndroidAppTab.SETTINGS -> SettingsScreen(
+                    AndroidAppTab.SETTINGS -> {
+                        var applyOutcome by remember { mutableStateOf<ReaderDefaultsApplyOutcome?>(null) }
+                        // All or nothing, as iOS saves once and rolls back.
+                        fun applyToBooks(appearance: com.jerreader.shared.library.ReaderAppearance, confirms: Boolean) {
+                            val serialized = encodeStoredReaderPreferences(appearance)
+                            val books = state.books
+                            graph.applicationScope.launch {
+                                try {
+                                    graph.database.withTransaction {
+                                        books.forEach { book -> graph.repository.updatePreferences(book.id, serialized) }
+                                    }
+                                    if (confirms) applyOutcome = ReaderDefaultsApplyOutcome.APPLIED
+                                } catch (cancel: kotlin.coroutines.cancellation.CancellationException) {
+                                    throw cancel
+                                } catch (error: Exception) {
+                                    applyOutcome = ReaderDefaultsApplyOutcome.FAILED
+                                }
+                            }
+                        }
+                        SettingsScreen(
                         graph = graph,
                         appPreferences = appPreferences,
                         route = settingsRoute,
@@ -635,46 +656,26 @@ class MainActivity : ComponentActivity() {
                         onThemeChanged = graph.appSettings::updateTheme,
                         onDefaultReaderChanged = { appearance ->
                             graph.appSettings.updateReaderAppearance(appearance)
-                            if (appPreferences.applyReaderDefaultsToExistingBooks) {
-                                val serialized = encodeStoredReaderPreferences(appearance)
-                                graph.applicationScope.launch {
-                                    state.books.forEach { book ->
-                                        graph.repository.updatePreferences(book.id, serialized)
-                                    }
-                                }
-                            }
+                            if (appPreferences.applyReaderDefaultsToExistingBooks) applyToBooks(appearance, confirms = false)
                         },
                         onShowProgressChanged = graph.appSettings::updateShowReadingProgress,
                         onApplyDefaultsAutomaticallyChanged = { enabled ->
                             graph.appSettings.updateApplyReaderDefaultsToExistingBooks(enabled)
-                            if (enabled) {
-                                val serialized = encodeStoredReaderPreferences(
-                                    appPreferences.defaultReaderAppearance
-                                )
-                                graph.applicationScope.launch {
-                                    state.books.forEach { book ->
-                                        graph.repository.updatePreferences(book.id, serialized)
-                                    }
-                                }
-                            }
+                            if (enabled) applyToBooks(appPreferences.defaultReaderAppearance, confirms = false)
                         },
                         onApplyDefaultsToExistingBooks = {
-                            val serialized = encodeStoredReaderPreferences(
-                                appPreferences.defaultReaderAppearance
-                            )
-                            graph.applicationScope.launch {
-                                state.books.forEach { book ->
-                                    graph.repository.updatePreferences(book.id, serialized)
-                                }
-                            }
+                            applyToBooks(appPreferences.defaultReaderAppearance, confirms = true)
                         },
+                        applyOutcome = applyOutcome,
+                        onApplyOutcomeShown = { applyOutcome = null },
                         preferences = translationPreferences,
                         backendToken = graph.translationSettings.backendAccessToken(),
                         actions = remember(graph) { translationSettingsActions(graph.translationSettings) },
                         onTestConnection = { testTranslationConnection(graph, translationPreferences) },
                         bottomBar = bottomBar,
                         bookCount = state.books.size
-                    )
+                        )
+                    }
                 } }
                 if (searching) {
                     com.jerreader.shared.ui.HomeBookSearch(state.books, dismiss = { searching = false },
