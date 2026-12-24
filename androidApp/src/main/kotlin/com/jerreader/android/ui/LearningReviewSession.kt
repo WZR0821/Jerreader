@@ -1,12 +1,36 @@
 package com.jerreader.android.ui
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.platform.LocalConfiguration
+import com.jerreader.shared.learning.LearningLoop
+import com.jerreader.shared.ui.LocalJerreaderBackdropGlow
+import com.jerreader.shared.ui.LocalJerreaderReduceMotion
+import com.jerreader.shared.ui.storeTexture
+import kotlin.math.abs
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -35,7 +59,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
@@ -64,7 +87,6 @@ import com.jerreader.shared.learning.WordReviewState
 import com.jerreader.shared.ui.JerreaderGlyph
 import com.jerreader.shared.ui.JerreaderIcon
 import com.jerreader.shared.ui.JerreaderKindDot
-import com.jerreader.shared.ui.JerreaderLearningMotion
 import com.jerreader.shared.ui.JerreaderLearningSectionHeading
 import com.jerreader.shared.ui.JerreaderLearningType
 import com.jerreader.shared.ui.JerreaderProgressBar
@@ -255,6 +277,10 @@ fun ReviewSessionScreen(
     var moreRemain by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    val reduced = LocalJerreaderReduceMotion.current
+    val exit = remember { Animatable(0f) }
+    var leaving by remember { mutableStateOf<ReviewGrade?>(null) }
+    var saveFailures by remember { mutableIntStateOf(0) }
     var started by remember { mutableStateOf(false) }
     var celebration by remember { mutableIntStateOf(0) }
 
@@ -310,7 +336,7 @@ fun ReviewSessionScreen(
 
     fun answer(grade: ReviewGrade) {
         val card = current ?: return
-        if (busy) return
+        if (busy || !revealed) return
         busy = true
         scope.launch {
             try {
@@ -340,12 +366,16 @@ fun ReviewSessionScreen(
                     return@launch
                 }
                 error = null
+                leaving = grade
+                exit.animateTo(1f, tween(if (reduced) 180 else 430, easing = FastOutLinearInEasing))
                 if (queue.isNotEmpty()) queue = queue.drop(1)
                 completed++
                 tally = tally.add(grade)
                 card.bookId?.let { id -> votes = votes + (id to ((votes[id] ?: 0) + 1)) }
                 revealed = false
                 loadNext()
+                leaving = null
+                exit.snapTo(0f)
                 // Success for 认识 and for the answer that ends the group, a warning for 不认识.
                 val finishesGroup = current == null
                 when {
@@ -357,6 +387,8 @@ fun ReviewSessionScreen(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
+                leaving = null
+                saveFailures++
                 error = "复习进度未能保存，请重试。"
             } finally {
                 busy = false
@@ -504,6 +536,9 @@ fun ReviewSessionScreen(
                             planned = planned,
                             revealed = revealed,
                             saving = busy,
+                            leaving = leaving,
+                            progress = { exit.value },
+                            saveFailures = saveFailures,
                             shelfIds = shelfIds,
                             onReveal = { revealed = true },
                             onGrade = ::answer,
@@ -585,6 +620,9 @@ private fun ReviewRunningCard(
     planned: Int,
     revealed: Boolean,
     saving: Boolean,
+    leaving: ReviewGrade?,
+    progress: () -> Float,
+    saveFailures: Int,
     shelfIds: Set<String>,
     onReveal: () -> Unit,
     onGrade: (ReviewGrade) -> Unit,
@@ -594,7 +632,7 @@ private fun ReviewRunningCard(
     val palette = jerreaderPalette
     val secondary = MaterialTheme.colorScheme.plainSecondary
     val openTarget = reviewOpenTarget(card, shelfIds)
-    LearningCard {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
                 text = "本组已完成 $completed / $planned",
@@ -604,141 +642,197 @@ private fun ReviewRunningCard(
             )
             JerreaderProgressBar(progress = if (planned > 0) completed.toFloat() / planned else 0f)
         }
-        when (val subject = card.subject) {
-            is ReviewSubject.Grammar -> {
-                Text(subject.point.canonical, style = JerreaderLearningType.title3)
-                subject.example?.let { Text(it.sourceText) }
-                ReviewAnswerArea(revealed = revealed, revealTitle = "显示释义", onReveal = onReveal) {
-                    ReviewLabelled("用法", subject.point.meaning)
-                    subject.example?.let { ReviewLabelled("译文", it.translatedText) }
-                    ReviewAnswerActions(null, subject.example?.sourceText, LanguageCode.fromTag(subject.point.language) ?: LanguageCode.JAPANESE,
-                        openTarget, onSpeak, onOpenSource)
-                    ReviewGradeButtons(saving = saving, onGrade = onGrade)
-                }
-            }
-            is ReviewSubject.Word -> {
-                val word = subject.word
-                val encounter = card.encounter
-                val crop = encounter?.cropFileName
-                val sentence = encounter?.sentence
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = word.surfaceForm,
-                        modifier = Modifier.weight(1f),
-                        style = JerreaderLearningType.largeTitle.copy(fontFamily = jerreaderSerifFamily(word.surfaceForm))
-                    )
+        ReviewDeck((planned - completed - 1).coerceIn(0, 2), revealed, saving, leaving, progress, saveFailures, onGrade) {
+            when (val subject = card.subject) {
+                is ReviewSubject.Grammar -> {
                     LearningStatusChip(card.status)
+                    Text(subject.point.canonical, style = JerreaderLearningType.title3)
+                    subject.example?.let {
+                        Text(it.sourceText)
+                        it.bookTitle?.takeIf(String::isNotBlank)?.let { title -> ReviewBookCaption(title) }
+                    }
+                    if (revealed) {
+                        ReviewLabelled("用法", subject.point.meaning)
+                        subject.example?.let { ReviewLabelled("译文", it.translatedText) }
+                    }
                 }
-                if (encounter != null) {
+                is ReviewSubject.Word -> {
+                    val word = subject.word
+                    val encounter = card.encounter
+                    val crop = encounter?.cropFileName
+                    val sentence = encounter?.sentence
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = word.surfaceForm,
+                            modifier = Modifier.weight(1f),
+                            style = JerreaderLearningType.largeTitle.copy(fontFamily = jerreaderSerifFamily(word.surfaceForm))
+                        )
+                        LearningStatusChip(card.status)
+                    }
+                    if (encounter != null) {
+                        if (crop != null) {
+                            LearningCropImage(graph, crop, modifier = Modifier.testTag("review-crop"), maxHeight = 260.dp)
+                            encounter.bookTitle?.takeIf(String::isNotBlank)?.let { ReviewBookCaption(it) }
+                        } else if (sentence != null) {
+                            Text(
+                                text = learningHighlighted(sentence, encounter.surface, word.surfaceForm, tint = palette.accent),
+                                modifier = Modifier.fillMaxWidth().jerreaderQuoteBar(palette.accent.copy(alpha = 0.35f)),
+                                style = JerreaderLearningType.body.copy(fontFamily = jerreaderSerifFamily(sentence))
+                            )
+                            encounter.bookTitle?.takeIf(String::isNotBlank)?.let { ReviewBookCaption(it) }
+                        }
+                    }
+                    if (revealed) {
+                        word.reviewReading?.let { Text(it, style = JerreaderLearningType.title3, color = secondary) }
+                        Text(
+                            word.definitionsText.replace(LearningRecordRepository.DEFINITION_SEPARATOR, "；"),
+                            style = JerreaderLearningType.body
+                        )
+                        if (encounter != null) {
+                            if (crop != null && !sentence.isNullOrBlank()) ReviewLabelled("识字原文", sentence)
+                            com.jerreader.shared.learning.LearningSessionRules.sentenceTranslation(
+                                encounter.translation, word.definitionsText.split(LearningRecordRepository.DEFINITION_SEPARATOR)
+                            )?.let { ReviewLabelled("译文", it) }
+                        }
+                    }
+                }
+                is ReviewSubject.Sentence -> {
+                    LearningStatusChip(card.status)
+                    val favorite = subject.favorite
+                    val crop = favorite.cropFileName
+                    val title = favorite.bookTitle?.takeIf(String::isNotBlank)
                     if (crop != null) {
                         LearningCropImage(graph, crop, modifier = Modifier.testTag("review-crop"), maxHeight = 260.dp)
-                    } else if (sentence != null) {
+                        title?.let { ReviewBookCaption(it) }
+                    } else {
                         Text(
-                            text = learningHighlighted(sentence, encounter.surface, word.surfaceForm, tint = palette.accent),
-                            modifier = Modifier.fillMaxWidth().jerreaderQuoteBar(palette.accent.copy(alpha = 0.35f)),
-                            style = JerreaderLearningType.body.copy(fontFamily = jerreaderSerifFamily(sentence))
+                            text = favorite.sourceText,
+                            modifier = Modifier.fillMaxWidth(),
+                            style = JerreaderLearningType.title3.copy(
+                                fontFamily = jerreaderSerifFamily(favorite.sourceText),
+                                fontWeight = FontWeight.SemiBold
+                            )
                         )
-                        encounter.bookTitle?.takeIf(String::isNotBlank)?.let { ReviewBookCaption(it) }
+                        title?.let { ReviewBookCaption(it) }
+                    }
+                    if (revealed) {
+                        if (crop != null) ReviewLabelled("识字原文", favorite.sourceText)
+                        ReviewLabelled("译文", favorite.translatedText)
                     }
                 }
-                val language = LanguageCode.fromTag(word.language) ?: LanguageCode.JAPANESE
-                ReviewAnswerArea(revealed = revealed, revealTitle = "显示释义", onReveal = onReveal) {
-                    word.reviewReading?.let { Text(it, style = JerreaderLearningType.title3, color = secondary) }
-                    Text(
-                        word.definitionsText.replace(LearningRecordRepository.DEFINITION_SEPARATOR, "；"),
-                        style = JerreaderLearningType.body
-                    )
-                    if (encounter != null) {
-                        if (crop != null && !sentence.isNullOrBlank()) ReviewLabelled("识字原文", sentence)
-                        com.jerreader.shared.learning.LearningSessionRules.sentenceTranslation(
-                            encounter.translation, word.definitionsText.split(LearningRecordRepository.DEFINITION_SEPARATOR)
-                        )?.let { ReviewLabelled("译文", it) }
-                    }
-                    ReviewAnswerActions(
-                        speakWord = if (language == LanguageCode.JAPANESE) word.surfaceForm else null,
-                        speakSentence = sentence.takeIf { language == LanguageCode.JAPANESE },
-                        language = language,
-                        openTarget = openTarget,
-                        onSpeak = onSpeak,
-                        onOpenSource = onOpenSource
-                    )
-                    ReviewGradeButtons(saving = saving, onGrade = onGrade)
-                }
             }
-            is ReviewSubject.Sentence -> {
-                val favorite = subject.favorite
-                val crop = favorite.cropFileName
-                val title = favorite.bookTitle?.takeIf(String::isNotBlank)
-                if (crop != null) {
-                    LearningCropImage(graph, crop, modifier = Modifier.testTag("review-crop"), maxHeight = 300.dp)
-                } else {
-                    Text(
-                        text = favorite.sourceText,
-                        modifier = Modifier.fillMaxWidth(),
-                        style = JerreaderLearningType.title3.copy(
-                            fontFamily = jerreaderSerifFamily(favorite.sourceText),
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    )
-                    title?.let { ReviewBookCaption(it) }
-                }
-                val language = LanguageCode.fromTag(favorite.sourceLanguage) ?: LanguageCode.JAPANESE
-                ReviewAnswerArea(revealed = revealed, revealTitle = "显示译文", onReveal = onReveal) {
-                    if (crop != null) ReviewLabelled("识字原文", favorite.sourceText)
-                    ReviewLabelled("译文", favorite.translatedText)
-                    if (crop != null && title != null) ReviewBookCaption(title)
-                    ReviewAnswerActions(
-                        speakWord = null,
-                        speakSentence = favorite.sourceText.takeIf { language == LanguageCode.JAPANESE },
-                        language = language,
-                        openTarget = openTarget,
-                        onSpeak = onSpeak,
-                        onOpenSource = onOpenSource
-                    )
-                    ReviewGradeButtons(saving = saving, onGrade = onGrade)
-                }
+        }
+        if (!revealed) {
+            LearningButton(onClick = onReveal, modifier = Modifier.testTag("review-reveal"),
+                kind = LearningButtonKind.FILLED, fullWidth = true) {
+                Text(if (card.subject is ReviewSubject.Sentence) "显示译文" else "显示释义")
             }
+        } else {
+            when (val subject = card.subject) {
+                is ReviewSubject.Word -> {
+                    val language = LanguageCode.fromTag(subject.word.language) ?: LanguageCode.JAPANESE
+                    ReviewAnswerActions(subject.word.surfaceForm.takeIf { language == LanguageCode.JAPANESE },
+                        card.encounter?.sentence.takeIf { language == LanguageCode.JAPANESE },
+                        language, openTarget, onSpeak, onOpenSource, saving)
+                }
+                is ReviewSubject.Sentence -> {
+                    val language = LanguageCode.fromTag(subject.favorite.sourceLanguage) ?: LanguageCode.JAPANESE
+                    ReviewAnswerActions(null, subject.favorite.sourceText.takeIf { language == LanguageCode.JAPANESE },
+                        language, openTarget, onSpeak, onOpenSource, saving)
+                }
+                is ReviewSubject.Grammar ->
+                    ReviewAnswerActions(null, subject.example?.sourceText, LanguageCode.fromTag(subject.point.language)
+                        ?: LanguageCode.JAPANESE, openTarget, onSpeak, onOpenSource, saving)
+            }
+            ReviewGradeButtons(saving, onGrade)
         }
     }
 }
 
-/** The back grows in from 96% at its top while the reveal button fades, as the old review card did. */
 @Composable
-private fun ReviewAnswerArea(
-    revealed: Boolean,
-    revealTitle: String,
-    onReveal: () -> Unit,
-    back: @Composable () -> Unit
+private fun ReviewDeck(
+    depth: Int, revealed: Boolean, saving: Boolean, leaving: ReviewGrade?, progress: () -> Float,
+    saveFailures: Int, onGrade: (ReviewGrade) -> Unit, content: @Composable () -> Unit
 ) {
-    AnimatedContent(
-        targetState = revealed,
-        modifier = Modifier.fillMaxWidth(),
-        transitionSpec = {
-            val origin = TransformOrigin(0.5f, 0f)
-            val motion = if (targetState) {
-                (fadeIn(JerreaderLearningMotion.stateChange()) +
-                    scaleIn(JerreaderLearningMotion.stateChange(), initialScale = 0.96f, transformOrigin = origin))
-                    .togetherWith(fadeOut(JerreaderLearningMotion.stateChange()))
-            } else {
-                fadeIn(JerreaderLearningMotion.stateChange())
-                    .togetherWith(
-                        fadeOut(JerreaderLearningMotion.stateChange()) +
-                            scaleOut(JerreaderLearningMotion.stateChange(), targetScale = 0.96f, transformOrigin = origin)
-                    )
+    val paper = jerreaderPalette.store
+    val shape = RoundedCornerShape(paper.radii.reviewCard.dp)
+    val reduced = LocalJerreaderReduceMotion.current
+    val haptics = LocalHapticFeedback.current
+    val grade by rememberUpdatedState(onGrade)
+    var drag by remember { mutableFloatStateOf(0f) }
+    var reset by remember { mutableIntStateOf(0) }
+    var tracking by remember { mutableStateOf(false) }
+    LaunchedEffect(reset, saveFailures, tracking) {
+        if (!tracking && drag != 0f) {
+            if (reduced) drag = 0f
+            else Animatable(drag).animateTo(0f, spring(dampingRatio = 0.74246f, stiffness = 200f)) { drag = value }
+        }
+    }
+    val face = Modifier.fillMaxSize().shadow(6.dp, shape).clip(shape).background(paper.homePaper)
+        .then(if (LocalJerreaderBackdropGlow.current) Modifier.storeTexture("paper", 0.26f) else Modifier)
+        .border(0.7.dp, paper.separator, shape)
+    val touch = Modifier.pointerInput(revealed, saving) {
+        if (!revealed || saving) return@pointerInput
+        awaitEachGesture {
+            val first = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            val tracker = VelocityTracker()
+            tracker.addPosition(first.uptimeMillis, first.position)
+            var past = false
+            var accepted = false
+            try {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val pointer = event.changes.singleOrNull()?.takeIf { it.id == first.id && !it.isConsumed } ?: break
+                    val x = (pointer.position.x - first.position.x) / density
+                    val y = (pointer.position.y - first.position.y) / density
+                    tracker.addPosition(pointer.uptimeMillis, pointer.position)
+                    if (!tracking && maxOf(abs(x), abs(y)) > 12f) {
+                        if (!LearningLoop.horizontal(x, y)) break
+                        tracking = true
+                    }
+                    if (tracking) {
+                        pointer.consume()
+                        drag = x
+                        if (!past && abs(x) > 80f) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                        past = abs(x) > 80f
+                    }
+                    if (!pointer.pressed) {
+                        val direction = LearningLoop.swipe(tracking, x, y, tracker.calculateVelocity().x / density)
+                        if (direction != 0) {
+                            accepted = true
+                            grade(if (direction > 0) ReviewGrade.KNOWN else ReviewGrade.UNKNOWN)
+                        }
+                        break
+                    }
+                }
+            } finally {
+                if (tracking && !accepted) { tracking = false; reset++ }
             }
-            motion.using(SizeTransform { _, _ -> JerreaderLearningMotion.stateChange() })
-        },
-        label = "review-answer"
-    ) { shown ->
-        if (shown) {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) { back() }
-        } else {
-            LearningButton(
-                onClick = onReveal,
-                modifier = Modifier.testTag("review-reveal"),
-                kind = LearningButtonKind.FILLED,
-                fullWidth = true
-            ) { Text(revealTitle) }
+        }
+    }
+    LaunchedEffect(saveFailures) { if (saveFailures > 0) tracking = false }
+    val height = if (LocalConfiguration.current.screenHeightDp < 500) 215.dp else 372.dp
+    Box(Modifier.fillMaxWidth().padding(bottom = (depth * 14).dp).height(height).then(touch)) {
+        for (i in depth downTo 1) {
+            Box(Modifier.graphicsLayer {
+                val level = i - if (reduced) 0f else progress()
+                scaleX = 1f - 0.055f * level
+                scaleY = scaleX
+                translationY = 25f * density * level
+            }.then(face))
+        }
+        CompositionLocalProvider(LocalContentColor provides paper.paperText) {
+            Column(Modifier.testTag("review-sheet").graphicsLayer {
+                val p = progress()
+                val direction = when (leaving) { ReviewGrade.KNOWN -> 1; ReviewGrade.UNKNOWN -> -1; else -> 0 }
+                if (reduced) alpha = 1f - p
+                else {
+                    translationX = drag * density * (1f - p) + direction * (size.width + 200f * density) * p
+                    rotationZ = drag * 0.045f * (1f - p) + direction * 24f * p
+                    if (leaving == ReviewGrade.FUZZY) { translationY = 440f * density * p; alpha = 1f - p }
+                }
+            }.then(face).verticalScroll(rememberScrollState(), enabled = !saving).padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) { content() }
         }
     }
 }
@@ -751,18 +845,19 @@ private fun ReviewAnswerActions(
     language: LanguageCode,
     openTarget: ReviewOpenTarget?,
     onSpeak: (String, LanguageCode) -> Unit,
-    onOpenSource: (ReviewOpenTarget) -> Unit
+    onOpenSource: (ReviewOpenTarget) -> Unit,
+    saving: Boolean
 ) {
     LearningActions {
         if (speakWord != null) {
-            LearningButton(onClick = { onSpeak(speakWord, language) }, kind = LearningButtonKind.TINTED) { Text("朗读单词") }
+            LearningButton(enabled = !saving, onClick = { onSpeak(speakWord, language) }, kind = LearningButtonKind.TINTED) { Text("朗读单词") }
         }
         if (!speakSentence.isNullOrBlank()) {
-            LearningButton(onClick = { onSpeak(speakSentence, language) }, kind = LearningButtonKind.TINTED) { Text("朗读原句·跟读") }
+            LearningButton(enabled = !saving, onClick = { onSpeak(speakSentence, language) }, kind = LearningButtonKind.TINTED) { Text("朗读原句·跟读") }
         }
         if (openTarget != null) {
             LearningButton(
-                onClick = { onOpenSource(openTarget) },
+                enabled = !saving, onClick = { onOpenSource(openTarget) },
                 modifier = Modifier.testTag("review-open-source"),
                 kind = LearningButtonKind.TINTED
             ) { Text("回到原文") }

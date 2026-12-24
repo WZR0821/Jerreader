@@ -51,7 +51,7 @@ internal fun Modifier.storeScene(home: Boolean, desk: Boolean = false, lintel: B
     }.clip(RectangleShape)
 }
 
-internal fun Modifier.storeTexture(name: String, alpha: Float = 1f): Modifier = composed {
+fun Modifier.storeTexture(name: String, alpha: Float = 1f): Modifier = composed {
     val tile = if (currentGlassLevel() != GlassLevel.Opaque) storeTile(name) else null
     if (tile == null) Modifier else Modifier.drawWithCache {
         val step = IntSize(max(1, (tile.width * density / 3).roundToInt()), max(1, (tile.height * density / 3).roundToInt()))

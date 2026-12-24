@@ -1,5 +1,6 @@
 import SwiftData
 import SwiftUI
+import UIKit
 
 /// What one review group is made of (2.7.0): the words and sentences of
 /// `LearningStore.reviewSession`, one card at a time, with each card's front
@@ -58,6 +59,14 @@ struct ReviewSessionView: View {
     @State private var bookVotes: [UUID: Int] = [:]
     @State private var current: ReviewCardContext?
     @State private var revealed = false
+    @State private var locked = false
+    @State private var shift = CGSize.zero
+    @State private var leaving = false
+    @State private var horizontal: Bool?
+    @State private var pastLine = false
+    @GestureState private var touching = false
+    @Environment(\.verticalSizeClass) private var heightClass
+    private var appearance = StoreAppearance()
     @State private var moreRemain = false
     @State private var error: String?
     @State private var reader: LearningReaderRequest?
@@ -183,20 +192,108 @@ struct ReviewSessionView: View {
 
     @ViewBuilder
     private var running: some View {
-        if let current {
-            LearningCard {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("本组已完成 \(completed) / \(planned)")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(JerreaderTheme.secondaryText)
-                        .accessibilityIdentifier("review-progress")
-                    JerreaderProgressBar(progress: planned > 0 ? Double(completed) / Double(planned) : 0)
-                }
-                card(for: current)
+        if let item = current {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("本组已完成 \(completed) / \(planned)")
+                    .font(.caption.weight(.semibold)).foregroundStyle(JerreaderTheme.secondaryText)
+                    .accessibilityIdentifier("review-progress")
+                JerreaderProgressBar(progress: planned > 0 ? Double(completed) / Double(planned) : 0)
+                deck(item)
+                pinnedControls(item)
             }
-            .id(current.id)
-            .animation(stateAnimation, value: revealed)
+            .id(item.id)
+            .disabled(locked)
         }
+    }
+
+    private var paper: some View {
+        let shape = RoundedRectangle(cornerRadius: appearance.palette.radii.reviewCard, style: .continuous)
+        return shape.fill(JerreaderTheme.paper)
+            .overlay { if appearance.scenes { StoreTexture(name: "paper").opacity(0.26).clipShape(shape) } }
+            .overlay { shape.strokeBorder(JerreaderTheme.color(\.separator), lineWidth: 0.7) }
+            .shadow(color: .black.opacity(appearance.dark ? 0.26 : 0.12), radius: 6, y: 4)
+            .accessibilityHidden(true)
+    }
+
+    private func deck(_ item: ReviewCardContext) -> some View {
+        let depth = min(max(queue.count - 1, 0), 2)
+        let tilt = leaving ? (shift.width > 0 ? 24.0 : shift.width < 0 ? -24.0 : 0.0) : shift.width * 0.045
+        return ZStack {
+            ForEach(Array((0..<depth).reversed()), id: \.self) { index in
+                let level = CGFloat(index + 1) - (leaving && !reduceMotion ? 1 : 0)
+                paper.scaleEffect(1 - 0.055 * level).offset(y: 25 * level)
+            }
+            ScrollView {
+                card(for: item)
+                    .foregroundStyle(JerreaderTheme.color(\.paperText))
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(20)
+                    .animation(stateAnimation, value: revealed)
+            }
+            .scrollDisabled(horizontal == true || locked)
+            .background { paper }
+            .contentShape(Rectangle())
+            .accessibilityIdentifier("review-sheet")
+            .simultaneousGesture(swipe, isEnabled: revealed && !locked)
+            .onChange(of: touching) { _, active in
+                if !active && !locked && horizontal != nil { returnToDeck() }
+            }
+            .rotationEffect(.degrees(reduceMotion ? 0 : tilt))
+            .offset(reduceMotion ? .zero : shift)
+            .opacity(leaving && (reduceMotion || shift.height > 0) ? 0 : 1)
+        }
+        .frame(height: heightClass == .compact ? 215 : 372)
+        .padding(.bottom, 14 * CGFloat(depth))
+    }
+
+    private var swipe: some Gesture {
+        DragGesture(minimumDistance: 12, coordinateSpace: .global)
+            .updating($touching) { _, active, _ in active = true }
+            .onChanged { event in
+                guard revealed && !locked else { return }
+                let x = event.translation.width, y = event.translation.height
+                if horizontal == nil {
+                    guard max(abs(x), abs(y)) > 12 else { return }
+                    horizontal = LearningLoop.horizontal(x: x, y: y)
+                }
+                guard horizontal == true else { return }
+                shift.width = x
+                if abs(x) > 80 && !pastLine { UISelectionFeedbackGenerator().selectionChanged() }
+                pastLine = abs(x) > 80
+            }
+            .onEnded { event in
+                guard !locked else { return }
+                let direction = LearningLoop.swipe(open: revealed && horizontal == true,
+                    x: event.translation.width, y: event.translation.height, velocity: event.velocity.width)
+                horizontal = nil
+                pastLine = false
+                if direction == 0 { returnToDeck() }
+                else { answer(direction > 0 ? .known : .unknown) }
+            }
+    }
+
+    private func returnToDeck() {
+        horizontal = nil
+        pastLine = false
+        withAnimation(reduceMotion ? nil : .interpolatingSpring(stiffness: 200, damping: 21)) { shift = .zero }
+    }
+
+    @ViewBuilder
+    private func pinnedControls(_ item: ReviewCardContext) -> some View {
+        if revealed {
+            switch item.subject {
+            case let .grammar(point, example, _):
+                answerActions(item, speakWord: nil, speakSentence: example?.sourceText,
+                              language: LanguageCode(rawValue: point.language) ?? .japanese)
+            case let .word(word):
+                answerActions(item, speakWord: word.language == .japanese ? word.surfaceForm : nil,
+                              speakSentence: item.encounter?.sentence, language: word.language)
+            case let .sentence(favorite):
+                answerActions(item, speakWord: nil, speakSentence: favorite.sourceText,
+                              language: favorite.sourceLanguage ?? .japanese)
+            }
+            gradeButtons()
+        } else if case .sentence = item.subject { revealButton("显示译文") }
+        else { revealButton("显示释义") }
     }
 
     @ViewBuilder
@@ -206,15 +303,16 @@ struct ReviewSessionView: View {
         case let .sentence(favorite): sentenceCard(favorite, item)
         case let .grammar(point, example, _):
             VStack(alignment: .leading, spacing: 12) {
+                LearningChip(text: item.status.title, tint: item.status.tint)
                 Text(point.canonical).font(.title.weight(.semibold))
-                if let example { Text(example.sourceText) }
+                if let example {
+                    Text(example.sourceText)
+                    if let title = example.bookTitle, !title.isEmpty { bookCaption(title) }
+                }
                 if revealed {
                     labelled("用法", point.meaning)
                     if let example { labelled("译文", example.translatedText) }
-                    answerActions(item, speakWord: nil, speakSentence: example?.sourceText,
-                                  language: LanguageCode(rawValue: point.language) ?? .japanese)
-                    gradeButtons()
-                } else { revealButton("显示释义") }
+                }
             }
         }
     }
@@ -231,6 +329,7 @@ struct ReviewSessionView: View {
             if let encounter = item.encounter {
                 if let crop = encounter.cropFileName {
                     LearningCropImage(fileName: crop, maxHeight: 260, identifier: "review-crop")
+                    if let title = encounter.bookTitle, !title.isEmpty { bookCaption(title) }
                 } else if let sentence = encounter.sentence {
                     LearningSentenceText(sentence: sentence, surface: encounter.surface, word: word.surfaceForm)
                     if let title = encounter.bookTitle, !title.isEmpty { bookCaption(title) }
@@ -251,25 +350,18 @@ struct ReviewSessionView: View {
                             labelled("译文", translation)
                         }
                     }
-                    answerActions(
-                        item,
-                        speakWord: word.language == .japanese ? word.surfaceForm : nil,
-                        speakSentence: item.encounter?.sentence,
-                        language: word.language
-                    )
-                    gradeButtons()
                 }
                 .transition(answerTransition)
-            } else {
-                revealButton("显示释义")
             }
         }
     }
 
     private func sentenceCard(_ favorite: TranslationFavoriteRecord, _ item: ReviewCardContext) -> some View {
         VStack(alignment: .leading, spacing: 12) {
+            LearningChip(text: item.status.title, tint: item.status.tint)
             if let crop = favorite.cropFileName {
-                LearningCropImage(fileName: crop, maxHeight: 300, identifier: "review-crop")
+                LearningCropImage(fileName: crop, maxHeight: 260, identifier: "review-crop")
+                if let title = favorite.bookTitle, !title.isEmpty { bookCaption(title) }
             } else {
                 Text(favorite.sourceText)
                     .font(.system(.title3, design: .serif, weight: .semibold))
@@ -281,16 +373,8 @@ struct ReviewSessionView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     if favorite.cropFileName != nil { labelled("识字原文", favorite.sourceText) }
                     labelled("译文", favorite.translatedText)
-                    if favorite.cropFileName != nil, let title = favorite.bookTitle, !title.isEmpty { bookCaption(title) }
-                    answerActions(
-                        item, speakWord: nil, speakSentence: favorite.sourceText,
-                        language: favorite.sourceLanguage ?? .japanese
-                    )
-                    gradeButtons()
                 }
                 .transition(answerTransition)
-            } else {
-                revealButton("显示译文")
             }
         }
     }
@@ -393,9 +477,14 @@ struct ReviewSessionView: View {
     }
 
     private func answer(_ grade: ReviewGrade) {
-        guard revealed, let item = current else { return }
+        guard revealed, !locked, let item = current else { return }
+        locked = true
+        horizontal = nil
+        pastLine = false
         do {
             guard try item.applyIfCurrent(grade, in: context) else {
+                locked = false
+                shift = .zero
                 if !queue.isEmpty { queue.removeFirst() }
                 planned = max(planned - 1, completed)
                 revealed = false
@@ -406,10 +495,35 @@ struct ReviewSessionView: View {
             }
         } catch {
             context.rollback()
+            locked = false
+            returnToDeck()
             self.error = "复习进度未能保存，请重试。"
             return
         }
         error = nil
+        let duration = reduceMotion ? 0.18 : 0.43
+        withAnimation(.easeIn(duration: duration), completionCriteria: .logicallyComplete) {
+            leaving = true
+            switch grade {
+            case .fuzzy: shift = CGSize(width: 0, height: 440)
+            case .known: shift = CGSize(width: 1150, height: 0)
+            case .unknown: shift = CGSize(width: -1150, height: 0)
+            }
+        } completion: {
+            guard locked, current?.id == item.id else { return }
+            var reset = Transaction()
+            reset.disablesAnimations = true
+            withTransaction(reset) {
+                leaving = false
+                shift = .zero
+                locked = false
+                advance(item, grade)
+            }
+            if current == nil { finish() }
+        }
+    }
+
+    private func advance(_ item: ReviewCardContext, _ grade: ReviewGrade) {
         if !queue.isEmpty { queue.removeFirst() }
         completed += 1
         tally.add(grade)
@@ -418,7 +532,6 @@ struct ReviewSessionView: View {
         loadCurrent()
         gradeEvent = ReviewGradeEvent(count: gradeEvent.count + 1, grade: grade, finishesGroup: current == nil)
         LearningChange.post()
-        if current == nil { finish() }
     }
 
     private func finish() {
