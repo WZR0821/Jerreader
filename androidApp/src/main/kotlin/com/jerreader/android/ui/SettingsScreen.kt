@@ -1,7 +1,6 @@
 package com.jerreader.android.ui
 
 import com.jerreader.shared.ai.LearningProactivity
-import com.jerreader.shared.translation.ReaderEdgeMode
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
@@ -890,7 +889,7 @@ private fun SettingsSyncedRow(text: String, modifier: Modifier = Modifier) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .heightIn(min = 44.dp)
+                .heightIn(min = FormRowMinHeight)
                 .padding(horizontal = 20.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp)
@@ -1467,13 +1466,9 @@ private fun TranslationSettings(
                 onSelect = actions.updateQuickUnit,
                 enabled = quick
             )
-            SettingsPillRow(
-                title = "边缘轻点翻页",
-                options = ReaderEdgeMode.entries.map { it to it.title },
-                selected = preferences.readerEdgeMode,
-                onSelect = store::updateEdgeMode,
-                enabled = true
-            )
+            SettingsInsetRow {
+                ReaderEdgeModeRow(preferences.readerEdgeMode, store::updateEdgeMode)
+            }
             SettingsFootnote(
                 if (quick) {
                     quickTranslationDescription(preferences)
@@ -1484,7 +1479,7 @@ private fun TranslationSettings(
         } else {
             // The reader's 阅读与翻译 sheet has these switches in its own
             // 阅读交互 section; iOS says this here instead.
-            SettingsFootnote("PDF 可轻点句子或段落直接翻译；没有文字层的扫描页会在本机按需 OCR。长按仍可精确框选已有文字层的内容。")
+            SettingsFootnote("PDF 可轻点句子或段落直接翻译；没有文字层的扫描页会在本机按需 OCR。")
         }
 
         SettingsMenuRow(
@@ -1678,7 +1673,7 @@ private fun fallbackDescription(
 
 /** `NavigationLink { LabeledContent(title) { value } }`: a row that opens a page. */
 @Composable
-internal fun SettingsLinkRow(title: String, value: String, onClick: () -> Unit, showDivider: Boolean = true, minHeight: Dp = 44.dp) {
+internal fun SettingsLinkRow(title: String, value: String, onClick: () -> Unit, showDivider: Boolean = true, minHeight: Dp = FormRowMinHeight) {
     Column(Modifier.fillMaxWidth()) {
         Row(
             Modifier
@@ -1717,7 +1712,7 @@ private fun SettingsFieldRow(
 ) {
     Column(Modifier.fillMaxWidth()) {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 20.dp, vertical = 4.dp),
+            Modifier.fillMaxWidth().heightIn(min = FormRowMinHeight).padding(horizontal = 20.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             AITextField(

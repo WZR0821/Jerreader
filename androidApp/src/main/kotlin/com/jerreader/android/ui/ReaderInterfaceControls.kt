@@ -1,5 +1,10 @@
 package com.jerreader.android.ui
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -8,6 +13,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.jerreader.android.reader.ReaderSheetCard
 import com.jerreader.android.reader.ReaderSheetDivider
@@ -18,7 +24,10 @@ import com.jerreader.android.reader.ReaderSheetToggleRow
 import com.jerreader.android.settings.AndroidAppSettingsStore
 import com.jerreader.shared.library.ReaderInterfaceDefaults
 import com.jerreader.shared.library.ReaderLayoutMode
+import com.jerreader.shared.translation.ReaderEdgeMode
 import com.jerreader.shared.ui.JerreaderPillOption
+import com.jerreader.shared.ui.JerreaderSegmentedPicker
+import com.jerreader.shared.ui.jerreaderPalette
 import kotlin.math.roundToInt
 
 /**
@@ -73,6 +82,29 @@ fun ReaderInterfaceSection(
     }
 }
 
+/** iOS `ReaderEdgeModePicker`: its name, the system segments and what the choice does. */
+@Composable
+internal fun ReaderEdgeModeRow(selected: ReaderEdgeMode, onSelect: (ReaderEdgeMode) -> Unit, modifier: Modifier = Modifier) {
+    // The picker's 44dp box holds a 32dp track, so 2dp here reads as iOS's 8.
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text("边缘轻点翻页", style = MaterialTheme.typography.bodyLarge)
+        JerreaderSegmentedPicker(
+            options = ReaderEdgeMode.entries.map { it to it.title },
+            selected = selected,
+            onSelect = onSelect
+        )
+        Text(
+            when (selected) {
+                ReaderEdgeMode.OFF -> "轻扫或用上下页按钮翻页。"
+                ReaderEdgeMode.BLANK -> "仅点按两侧空白处翻页。点到文字仍可查词或翻译。"
+                ReaderEdgeMode.FULL -> "点按两侧翻页，正文中间可查词或翻译。"
+            },
+            style = MaterialTheme.typography.labelMedium,
+            color = jerreaderPalette.secondaryText
+        )
+    }
+}
+
 /** 翻页效果 (3.0.0 §9.5): one choice for comics and for the paged text of a book. */
 @Composable
 private fun TurnEffectRow() {
@@ -89,7 +121,7 @@ private fun TurnEffectRow() {
             prefs.edit().putInt("turnEffect", it).apply()
         },
         modifier = Modifier.testTag("comic-paper-turn"),
-        detail = "正文马上生效，漫画和图片 PDF 重开后生效。选“无动画”，点边缘和按钮直接换页，正文用手指拖仍跟手。滚动阅读、条漫和文字版 PDF 不卷页。开了减少动态效果，仿真翻页改为直接换页；低内存设备用普通翻页。"
+        detail = "正文马上生效，漫画和图片 PDF 重开后生效。选“无动画”，点边缘和按钮直接换页，正文用手指拖仍跟手。滚动阅读、条漫和文字版 PDF 不卷页。开了减少动态效果，仿真翻页改为直接换页；内存较小的设备改用滑动。"
     )
 }
 

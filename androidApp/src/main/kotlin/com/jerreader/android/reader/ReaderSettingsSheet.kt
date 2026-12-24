@@ -1,6 +1,5 @@
 package com.jerreader.android.reader
 
-import com.jerreader.shared.translation.ReaderEdgeMode
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -882,7 +881,7 @@ private fun ReadingModeSection(
                 "论文双栏模式",
                 appearance.pdfPaperModeEnabled,
                 { onChange(appearance.copy(pdfPaperModeEnabled = it)) },
-                detail = "开启后，轻点识别句子、段落或 OCR 文字时只使用所点的左栏或右栏，避免选区横跨中缝。系统长按手柄仍保持原生规则。"
+                detail = "开启后，轻点识别句子、段落或 OCR 文字时只使用所点的左栏或右栏，避免选区横跨中缝。"
             )
         } else {
             ReaderSheetPillRow(
@@ -945,9 +944,9 @@ private fun InteractionSection(graph: AppGraph, isReflowable: Boolean) {
             !quick && isReflowable ->
                 "已关闭：轻点词语直接查词并记入学习记录，轻点空白处显示或隐藏阅读界面；长按选词、拖动选区仍可翻译。"
             !quick -> "快速翻译已关闭。轻点可识别的词语查词，轻点页面中间的空白处显示或隐藏工具栏。"
-            preferences.readerEdgeMode == ReaderEdgeMode.OFF -> "轻点正文翻译$target，轻扫或使用底部按钮翻页。"
-            preferences.readerEdgeMode == ReaderEdgeMode.BLANK -> "轻点两侧空白处翻页，点到文字仍可翻译。"
-            else -> "轻点正文中间翻译$target，轻点左右边缘翻页。"
+            // Edge taps are explained under their picker below, as on iOS. A PDF has no long press here.
+            isReflowable -> "轻点正文翻译$target，长按并拖动手柄调整范围。"
+            else -> "轻点正文翻译$target。"
         }
     ) {
         ReaderSheetToggleRow("轻点正文快速翻译", quick, store::updateQuickTranslationEnabled)
@@ -963,13 +962,7 @@ private fun InteractionSection(graph: AppGraph, isReflowable: Boolean) {
             enabled = quick
         )
         ReaderSheetDivider()
-        ReaderSheetPillRow(
-            title = "边缘轻点翻页",
-            options = ReaderEdgeMode.entries.map { JerreaderPillOption(it, it.title) },
-            selected = preferences.readerEdgeMode,
-            onSelect = store::updateEdgeMode,
-            enabled = true
-        )
+        com.jerreader.android.ui.ReaderEdgeModeRow(preferences.readerEdgeMode, store::updateEdgeMode, Modifier.readerSheetRow())
     }
 }
 
