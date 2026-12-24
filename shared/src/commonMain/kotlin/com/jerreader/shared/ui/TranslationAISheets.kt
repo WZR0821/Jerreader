@@ -39,18 +39,11 @@ fun AISetupSheet(
     message: String?,
     onSignIn: () -> Unit,
     onEnterKey: () -> Unit,
-    onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colors = jerreaderPalette
     val shape = RoundedCornerShape(JerreaderRadius.card)
-    CompanionSheet(
-        title = "先接入一个 AI 模型",
-        actionTitle = "取消",
-        onAction = onDismiss,
-        modifier = modifier.testTag("ai_setup_sheet"),
-        actionCancels = true
-    ) {
+    CompanionSheet(modifier = modifier.testTag("ai_setup_sheet")) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -110,15 +103,9 @@ private fun AISetupRow(
 fun AISourceSheet(
     source: AIAnswerSource,
     sourceText: String,
-    onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    CompanionSheet(
-        title = "发送给模型的内容",
-        actionTitle = "完成",
-        onAction = onDismiss,
-        modifier = modifier.testTag("ai_source_sheet")
-    ) {
+    CompanionSheet(modifier = modifier.testTag("ai_source_sheet")) {
         AISheetSection("模型", source.modelName.trim().ifEmpty { source.badge })
         AISheetSection("原文", sourceText.trim())
         source.sentContext?.trim()?.takeIf { source.isAIModel && it.isNotEmpty() }?.let { context ->
@@ -127,20 +114,13 @@ fun AISourceSheet(
     }
 }
 
-/** 展开看全文 (2.1.0 §4): a whole AI result under its result title. */
+/** 展开看全文 (2.1.0 §4): a whole AI result; the sheet's title is its result title. */
 @Composable
 fun AIFullTextSheet(
-    title: String,
     text: String,
-    onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    CompanionSheet(
-        title = title,
-        actionTitle = "完成",
-        onAction = onDismiss,
-        modifier = modifier.testTag("ai_full_text_sheet")
-    ) {
+    CompanionSheet(modifier = modifier.testTag("ai_full_text_sheet")) {
         SelectionContainer {
             Text(text.trim(), modifier = Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodyLarge)
         }

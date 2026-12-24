@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -46,13 +45,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jerreader.shared.learning.ReadingCompanionMode
@@ -96,19 +93,19 @@ private val AIReadingLensSheetState.phaseKey: String
 
 /**
  * iOS `ReaderContextExplanationSheet` as AI 解读 (2.5.0; AI 阅读透镜 before),
- * opened from the translation card's 更多: the inline title with
- * 完成, the lens capsules over a hairline, then the request's loading card,
- * answer or failure card, each fading in with a slight scale from the top.
+ * opened from the translation card's 更多: the lens capsules over a
+ * hairline, then the request's loading card, answer or failure card, each
+ * fading in with a slight scale from the top.
  * With [companionMode] a second row chooses 按小说读 or 按非虚构读.
  * [saveGrammarNote] is the 保存到语法知识库 button, shown for 日语语法 only;
  * [onAnswered] is the success haptic of iOS `sensoryFeedback(.success)`.
+ * It is the body of a [JerreaderSheet], which draws the title and 完成.
  */
 @Composable
 fun AIReadingLensSheet(
     state: AIReadingLensSheetState,
     onSelectMode: (AIReadingLensMode) -> Unit,
     onRetry: () -> Unit,
-    onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     saveGrammarNote: (@Composable (AIReadingLensSheetState.Success) -> Unit)? = null,
     onAnswered: () -> Unit = {},
@@ -125,17 +122,9 @@ fun AIReadingLensSheet(
     }
     Column(
         modifier = modifier
-            .fillMaxWidth()
-            // iOS opens the sheet at its medium detent.
-            .fillMaxHeight(LensSheetHeightFraction)
-            .jerreaderCanvasBackground()
+            .fillMaxSize()
             .testTag("ai_reading_lens_sheet")
     ) {
-        CompanionSheetBar(
-            title = if (state.mode == null) "AI 句子结构分析" else "AI 解读",
-            actionTitle = "完成",
-            onAction = onDismiss
-        )
         state.mode?.let { active ->
             LensSelector(active = active, onSelect = onSelectMode)
             if (companionMode != null) {
@@ -169,9 +158,6 @@ fun AIReadingLensSheet(
         }
     }
 }
-
-/** How much of the window the sheet takes, as iOS's medium detent. */
-private const val LensSheetHeightFraction = 0.62f
 
 /** iOS `lensSelector`: switching lens asks the same passage another question. */
 @Composable
@@ -438,91 +424,27 @@ private fun CompanionModePicker(
 }
 
 /**
- * The frame of a companion sheet, as the iOS NavigationStack sheets: an
- * inline title with its action, then the content scrolling on the canvas with
- * 20dp margins, no wider than 720dp.
+ * The body of an AI sheet inside a [JerreaderSheet]: the content scrolling
+ * with 20dp margins, no wider than 720dp.
  */
 @Composable
 internal fun CompanionSheet(
-    title: String,
-    actionTitle: String,
-    onAction: () -> Unit,
     modifier: Modifier = Modifier,
-    actionCancels: Boolean = false,
-    spacing: Dp = JerreaderSpacing.md,
     content: @Composable ColumnScope.() -> Unit
 ) {
     Column(
         modifier = modifier
-            .fillMaxWidth()
-            .heightIn(max = 720.dp)
-            .jerreaderCanvasBackground()
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        CompanionSheetBar(title = title, actionTitle = actionTitle, onAction = onAction, actionCancels = actionCancels)
         Column(
             modifier = Modifier
-                .weight(1f, fill = false)
+                .widthIn(max = 720.dp)
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState()),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Column(
-                modifier = Modifier
-                    .widthIn(max = 720.dp)
-                    .fillMaxWidth()
-                    .padding(JerreaderSpacing.lg),
-                verticalArrangement = Arrangement.spacedBy(spacing),
-                content = content
-            )
-        }
-    }
-}
-
-/**
- * The inline bar: the centred title, a confirming action at the end in
- * semibold accent, or a cancelling one at the start in regular weight, as
- * SwiftUI places `confirmationAction` and `cancellationAction`.
- */
-@Composable
-private fun CompanionSheetBar(
-    title: String,
-    actionTitle: String,
-    onAction: () -> Unit,
-    modifier: Modifier = Modifier,
-    actionCancels: Boolean = false
-) {
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .padding(horizontal = JerreaderSpacing.xs)
-    ) {
-        Text(
-            title,
-            modifier = Modifier
-                .align(Alignment.Center)
-                .widthIn(max = 200.dp)
-                .semantics { heading() },
-            style = MaterialTheme.typography.titleMedium,
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+                .padding(JerreaderSpacing.lg),
+            verticalArrangement = Arrangement.spacedBy(JerreaderSpacing.md),
+            content = content
         )
-        Box(
-            modifier = Modifier
-                .align(if (actionCancels) Alignment.CenterStart else Alignment.CenterEnd)
-                .heightIn(min = 44.dp)
-                .clickable(role = Role.Button, onClick = onAction)
-                .padding(horizontal = JerreaderSpacing.xs),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                actionTitle,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = if (actionCancels) FontWeight.Normal else FontWeight.SemiBold,
-                color = jerreaderPalette.accent,
-                maxLines = 1
-            )
-        }
     }
 }

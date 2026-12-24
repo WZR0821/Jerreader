@@ -4864,7 +4864,12 @@ class ReaderActivity : AppCompatActivity() {
                 sourceLanguage = translationSourceLanguage(translation)
             )
         )
-        showComposeDialog(sheet = true) { dialog ->
+        showSheetDialog(
+            liveTitle = {
+                val state by readingLens.state.collectAsState()
+                if (state != null && state?.mode == null) "AI 句子结构分析" else "AI 解读"
+            }
+        ) {
             val state by readingLens.state.collectAsState()
             val preferences by graph.translationSettings.preferences.collectAsState()
             state?.let { shown ->
@@ -4872,7 +4877,6 @@ class ReaderActivity : AppCompatActivity() {
                     state = shown,
                     onSelectMode = readingLens::select,
                     onRetry = readingLens::retry,
-                    onDismiss = dialog::dismiss,
                     companionMode = companionMode.takeIf { book != null },
                     onSelectCompanionMode = { mode ->
                         persistCompanionMode(mode)
@@ -5048,7 +5052,12 @@ class ReaderActivity : AppCompatActivity() {
     private fun showAISetupSheet(onReady: () -> Unit) {
         var busy by mutableStateOf(false)
         var message by mutableStateOf<String?>(null)
-        showComposeDialog(sheet = true) { dialog ->
+        showSheetDialog(
+            title = "先接入一个 AI 模型",
+            actionLabel = null,
+            leadingLabel = "取消",
+            canDismiss = { !busy }
+        ) { dialog ->
             AISetupSheet(
                 busy = busy,
                 message = message,
@@ -5079,8 +5088,7 @@ class ReaderActivity : AppCompatActivity() {
                     showAIModelsPage(onClosed = {
                         if (graph.translationSettings.isAIFeatureConfigured()) onReady()
                     })
-                },
-                onDismiss = dialog::dismiss
+                }
             )
         }
     }
@@ -5152,15 +5160,15 @@ class ReaderActivity : AppCompatActivity() {
 
     /** 发送给模型的内容 behind a source badge (2.1.0 §6). */
     private fun showAISource(sourceText: String, source: AIAnswerSource) {
-        showComposeDialog(sheet = true) { dialog ->
-            AISourceSheet(source = source, sourceText = sourceText, onDismiss = dialog::dismiss)
+        showSheetDialog(title = "发送给模型的内容") {
+            AISourceSheet(source = source, sourceText = sourceText)
         }
     }
 
     /** 展开看全文 of an AI answer. */
     private fun showAIFullText(title: String, text: String) {
-        showComposeDialog(sheet = true) { dialog ->
-            AIFullTextSheet(title = title, text = text, onDismiss = dialog::dismiss)
+        showSheetDialog(title = title) {
+            AIFullTextSheet(text = text)
         }
     }
 
@@ -5502,7 +5510,6 @@ class ReaderActivity : AppCompatActivity() {
         language: LanguageCode? = null
     ): WordAnalysis? = wordInteractionController?.analyzeSelectedTextForTesting(text, language)
 
-    /** [sheet] puts the dialog on the bottom edge, where iOS presents a half sheet. */
     /**
      * A [JerreaderSheet] in its own full-screen dialog window (2.10.0): the
      * window is transparent and as tall as the screen, the sheet inside
@@ -5511,6 +5518,12 @@ class ReaderActivity : AppCompatActivity() {
      */
     private fun showSheetDialog(
         title: String = "阅读导航",
+        actionLabel: String? = "完成",
+        leadingLabel: String? = null,
+        /** A title that follows what the sheet shows; it replaces [title]. */
+        liveTitle: (@androidx.compose.runtime.Composable () -> String)? = null,
+        /** False while the sheet must stay; read in composition. */
+        canDismiss: () -> Boolean = { true },
         content: @androidx.compose.runtime.Composable (Dialog) -> Unit
     ): Dialog {
         val dialog = ComponentDialog(this)
@@ -5520,9 +5533,14 @@ class ReaderActivity : AppCompatActivity() {
                 val density = LocalDensity.current
                 val compact = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 480
                 val needsHeight = compact || density.fontScale >= 1.45f || WindowInsets.ime.getBottom(density) > 0
+                val mayDismiss = canDismiss()
+                androidx.compose.runtime.SideEffect { dialog.setCancelable(mayDismiss) }
                 com.jerreader.shared.ui.JerreaderSheet(
-                    title = title,
+                    title = liveTitle?.invoke() ?: title,
                     onDismiss = { dialog.dismiss() },
+                    actionLabel = actionLabel,
+                    leadingLabel = leadingLabel,
+                    canDismiss = mayDismiss,
                     allowMedium = !needsHeight,
                     modifier = Modifier.imePadding(),
                     initialDetent = com.jerreader.shared.ui.JerreaderSheetDetent.Medium
@@ -5540,29 +5558,6 @@ class ReaderActivity : AppCompatActivity() {
                 // 2.10.0: iOS's sheets dim the page by 20% (measured 204/255 on white, medium and large).
                 window.setDimAmount(0.20f)
             }
-        }
-        dialog.show()
-        return dialog
-    }
-
-    private fun showComposeDialog(
-        sheet: Boolean = false,
-        content: @androidx.compose.runtime.Composable (Dialog) -> Unit
-    ): Dialog {
-        val dialog = ComponentDialog(this)
-        dialog.setContentView(dialogComposeView {
-            ReaderTheme {
-                ReaderDialogSurface(sheet) { content(dialog) }
-            }
-        })
-        clearDialogWindow(dialog)
-        dialog.setOnShowListener {
-            clearDialogWindow(dialog)
-            dialog.window?.setLayout(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-            if (sheet) dialog.window?.setGravity(Gravity.BOTTOM)
         }
         dialog.show()
         return dialog

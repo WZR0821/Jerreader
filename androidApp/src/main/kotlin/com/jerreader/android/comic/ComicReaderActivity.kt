@@ -39,14 +39,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -54,7 +52,6 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
@@ -146,10 +143,8 @@ import com.jerreader.android.reader.rememberReaderPaper
 import com.jerreader.android.reader.readerWindowPlacement
 import com.jerreader.android.reader.toNavigationItem
 import com.jerreader.android.translation.chatgptplan.ChatGPTPlanError
-import com.jerreader.android.ui.AIBarAction
 import com.jerreader.android.ui.AIModelsScreen
 import com.jerreader.android.ui.AIProviderRequests
-import com.jerreader.android.ui.AISheetBar
 import com.jerreader.android.ui.ChatGPTPlanActions
 import com.jerreader.android.ui.ContextualLookupSheet
 import com.jerreader.android.ui.GrammarNoteEditor
@@ -1785,22 +1780,22 @@ private fun ComicFloatingTranslationLayer(
     }
 
     session.aiSourceModal?.let { data ->
-        ComicBottomModal(onDismiss = { session.aiSourceModal = null }) {
-            AISourceSheet(
-                source = data.source,
-                sourceText = data.sourceText,
-                onDismiss = { session.aiSourceModal = null }
-            )
+        com.jerreader.shared.ui.JerreaderSheetDialog(
+            title = "发送给模型的内容",
+            onDismiss = { session.aiSourceModal = null },
+            initialDetent = com.jerreader.shared.ui.JerreaderSheetDetent.Medium
+        ) {
+            AISourceSheet(source = data.source, sourceText = data.sourceText)
         }
     }
 
     session.aiFullTextModal?.let { data ->
-        ComicBottomModal(onDismiss = { session.aiFullTextModal = null }) {
-            AIFullTextSheet(
-                title = data.title,
-                text = data.text,
-                onDismiss = { session.aiFullTextModal = null }
-            )
+        com.jerreader.shared.ui.JerreaderSheetDialog(
+            title = data.title,
+            onDismiss = { session.aiFullTextModal = null },
+            initialDetent = com.jerreader.shared.ui.JerreaderSheetDetent.Medium
+        ) {
+            AIFullTextSheet(text = data.text)
         }
     }
 
@@ -1808,7 +1803,14 @@ private fun ComicFloatingTranslationLayer(
         val scope = rememberCoroutineScope()
         var busy by remember { mutableStateOf(false) }
         var errorMessage by remember { mutableStateOf<String?>(null) }
-        ComicBottomModal(onDismiss = { if (!busy) session.aiSetupOnReady = null }) {
+        com.jerreader.shared.ui.JerreaderSheetDialog(
+            title = "先接入一个 AI 模型",
+            onDismiss = { session.aiSetupOnReady = null },
+            initialDetent = com.jerreader.shared.ui.JerreaderSheetDetent.Medium,
+            actionLabel = null,
+            leadingLabel = "取消",
+            canDismiss = !busy
+        ) {
             AISetupSheet(
                 busy = busy,
                 message = errorMessage,
@@ -1840,8 +1842,7 @@ private fun ComicFloatingTranslationLayer(
                     showStandaloneAIModels = {
                         if (graph.translationSettings.isAIFeatureConfigured()) onReady()
                     }
-                },
-                onDismiss = { session.aiSetupOnReady = null }
+                }
             )
         }
     }
@@ -2318,12 +2319,15 @@ private fun ComicFloatingTranslationLayer(
 
     // 更多 › AI 解读: iOS `ReaderContextExplanationSheet`.
     lensState?.let { shown ->
-        ComicBottomModal(onDismiss = session.readingLens::dismiss) {
+        com.jerreader.shared.ui.JerreaderSheetDialog(
+            title = if (shown.mode == null) "AI 句子结构分析" else "AI 解读",
+            onDismiss = session.readingLens::dismiss,
+            initialDetent = com.jerreader.shared.ui.JerreaderSheetDetent.Medium
+        ) {
             AIReadingLensSheet(
                 state = shown,
                 onSelectMode = session.readingLens::select,
                 onRetry = session.readingLens::retry,
-                onDismiss = session.readingLens::dismiss,
                 saveGrammarNote = { answer ->
                     session.grammarNoteDraft(answer.explanation)?.let { draft ->
                         SaveGrammarNoteButton(draft = draft, repository = graph.learningRecords)
@@ -2410,62 +2414,22 @@ private fun ComicBlockPictureDialog(session: ComicReaderSession, card: ComicCard
         value = session.blockPicture(card)
     }
     val shown = picture ?: return
-    ComicBottomModal(onDismiss = onDismiss) {
-        Column(
+    com.jerreader.shared.ui.JerreaderSheetDialog(
+        title = "原图",
+        onDismiss = onDismiss,
+        initialDetent = com.jerreader.shared.ui.JerreaderSheetDetent.Medium
+    ) {
+        Image(
+            bitmap = shown.asImageBitmap(),
+            contentDescription = "这一块的原图",
+            contentScale = ContentScale.Fit,
             modifier = Modifier
                 .fillMaxWidth()
-                // iOS opens it at the medium detent.
-                .fillMaxHeight(0.62f)
-        ) {
-            AISheetBar(
-                "原图",
-                trailing = AIBarAction("完成", emphasized = true, onClick = onDismiss)
-            )
-            Image(
-                bitmap = shown.asImageBitmap(),
-                contentDescription = "这一块的原图",
-                contentScale = ContentScale.Fit,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .padding(16.dp)
-                    .testTag("comic_partial_thumbnail")
-            )
-        }
-    }
-}
-
-@Composable
-private fun ComicBottomModal(
-    onDismiss: () -> Unit,
-    content: @Composable () -> Unit
-) {
-    Box(Modifier.fillMaxSize()) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.36f))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss
-                )
+                .weight(1f)
+                .padding(16.dp)
+                .testTag("comic_partial_thumbnail")
         )
-        Surface(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .widthIn(max = 640.dp)
-                .fillMaxWidth(),
-            // DESIGN_2.0 §4's bottom panel, as the book reader's sheets.
-            shape = RoundedCornerShape(topStart = JerreaderRadius.sheet, topEnd = JerreaderRadius.sheet),
-            color = jerreaderPalette.canvas
-        ) {
-            Box(Modifier.navigationBarsPadding()) {
-                content()
-            }
-        }
     }
-    BackHandler(onBack = onDismiss)
 }
 
 /**
