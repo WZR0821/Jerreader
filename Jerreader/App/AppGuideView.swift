@@ -98,22 +98,22 @@ struct AppGuideView: View {
         Section {
             GuideItem(
                 title: "翻页",
-                detail: "轻点页面左侧或右侧快速翻页，也可使用底部的大号翻页按钮。关闭点句翻译后，轻点正文中央可显示或隐藏阅读控制。",
+                detail: "左右轻扫，或点底栏的翻页按钮翻页；轻点页面两侧是否翻页，由“边缘轻点翻页”决定。带双箭头的按钮按章节跳转，进度条可拖到整本书的任意位置。沉浸布局下，轻点空白处显示或收起上下栏。",
                 systemImage: "rectangle.portrait.on.rectangle.portrait", tint: SettingsTint.reading
             )
             GuideItem(
                 title: "点句或点段翻译",
-                detail: "工具栏中的“字”图标为开启状态时，可在阅读设置的“翻译范围”选择句子或段落，再轻点正文翻译；开启翻页保护时，滑动仍可翻页，点按不会同时触发翻页。",
+                detail: "底栏中间的翻译开关打开时，轻点正文即可翻译，范围在阅读设置的“翻译范围”里选句子或段落；日文的「」与『』会连同“と／って”等引用表达一起判断句界。滑动照常翻页，轻点两侧是否翻页由“边缘轻点翻页”决定。",
                 systemImage: "character.bubble.fill", tint: SettingsTint.translation
             )
             GuideItem(
                 title: "精确框选",
-                detail: "长按后先智能补全单词或句子；日文的「」与『』会连同“と／って”等引用表达正确判断句界。一旦拖动选区手柄，Jerreader会严格采用你最后框选的文字。",
+                detail: "长按正文会先选中一个词并直接打开译文窗；拖动手柄调整范围，窗口跟着更新，翻译的是你最后框选的文字。",
                 systemImage: "selection.pin.in.out", tint: SettingsTint.reading
             )
             GuideItem(
                 title: "只读打开",
-                detail: "打开、阅读、选区和翻译不会改写导入后的书籍文件，也不会刷新它的文件修改时间；阅读位置、最近阅读时间、书签和批注会另存到 App 数据库。",
+                detail: "打开、阅读、选区和翻译不会改写导入后的书籍文件，也不会刷新它的文件修改时间；阅读位置、最近阅读时间、书签和批注会另存到应用数据库。",
                 systemImage: "lock.doc.fill", tint: SettingsTint.reading
             )
             GuideItem(
@@ -123,7 +123,7 @@ struct AppGuideView: View {
             )
             GuideItem(
                 title: "PDF 翻译",
-                detail: "打开点句翻译后，直接轻点 PDF 句子即可翻译。双栏论文可在阅读设置开启“论文双栏模式”，自动点句、点段和 OCR 会只读取点击的左栏或右栏；横跨整页的标题与图注仍按普通版式处理。长按手柄框选始终使用 PDFKit 原生规则，不受该开关影响。",
+                detail: "开启轻点翻译后，直接轻点 PDF 句子即可翻译。双栏论文可在阅读设置开启“论文双栏模式”，自动点句、点段和文字识别会只读取点击的左栏或右栏；横跨整页的标题与图注仍按普通版式处理。长按框选按 PDFKit 原生规则，不受该开关影响，选好后从弹出菜单选“翻译”。",
                 systemImage: "doc.richtext", tint: SettingsTint.reading
             )
         } header: {
@@ -133,14 +133,14 @@ struct AppGuideView: View {
 
     private var featureSection: some View {
         Section {
-            GuideItem(title: "界面主题", detail: "设置 → 界面主题有五个主题（玻璃书店、老图书馆、紫藤花廊、清水展厅、原生），轻点即换，页面顶部的预览会马上跟着变。外观模式可以跟随系统，也可以固定为浅色或深色；背景质感可以关掉，换成纯色背景。阅读页的纸张仍在默认阅读排版里单独设置。", systemImage: "paintpalette.fill", tint: JerreaderTheme.accent)
+            GuideItem(title: "界面主题", detail: "设置 → 界面主题有五个主题（玻璃书店、老图书馆、紫藤花廊、清水展厅、原生），轻点即换。外观模式可以跟随系统，也可以固定为浅色或深色；背景质感可以关掉，换成纯色背景。阅读页的纸张仍在默认阅读排版里单独设置。", systemImage: "paintpalette.fill", tint: JerreaderTheme.accent)
             GuideItem(title: "阅读设置与选区色", detail: "每本书可独立保存字体、字号、背景、左右边距、行距、段距、翻页模式和选区颜色。浅色、护眼、冷灰、深色会自动采用适配的选区色；自定义背景可另选选区色。设置 → 默认阅读排版可决定新书样式，并用开关持续同步或立即应用到现有全部书籍。", systemImage: "textformat.size", tint: SettingsTint.reading)
-            GuideItem(title: "目录、进度与书签", detail: "阅读器顶部的目录按钮集中提供章节目录、全文搜索、书签和批注；底部进度条可直接拖到整本书的任意位置。", systemImage: "list.bullet.rectangle", tint: SettingsTint.reading)
+            GuideItem(title: "目录、搜索、书签与批注", detail: "点阅读器顶栏的书名（书名右边有个小箭头）打开“目录与阅读导航”，集中提供章节目录、全文搜索、书签和划线批注；点正文上的高亮可直接编辑该条批注。", systemImage: "list.bullet.rectangle", tint: SettingsTint.reading)
             GuideItem(title: "悬浮译文", detail: "译文框会与完整选区留出安全距离，框内则按实际译文收紧，不会为了段落模式强行留出大块空白；长译文达到高度上限后可在框内上下滑动。原版竖排时优先放在原文左侧或右侧；也可拖动顶部手柄手动调整。", systemImage: "rectangle.inset.filled.and.person.filled", tint: SettingsTint.translation)
             GuideItem(title: "独立翻译", detail: "“学习 → 翻译”提供词语和句子两种模式。原文可自动识别或手动选择中文、英语、日语，译文也可在三种语言间选择；页面顶部可单独选择 Apple 系统翻译、AI 大模型或 AI 代理，不会改动阅读器的翻译设置。词语模式会补充词典详情；日语原文或译文可开启“日语注音”，读音在本机生成，不改写原书。", systemImage: "character.bubble.fill", tint: SettingsTint.translation)
             GuideItem(title: "日语学习增强", detail: "日语词条会显示词典形、假名、词性、常见活用和例句；配置 AI 后可结合书中原句继续分析词语的语法角色与语境义。", systemImage: "text.book.closed.fill", tint: JerreaderTheme.jade)
             GuideItem(title: "AI 解读", detail: "译文浮窗“更多 → AI 解读”打开解读面板，先回答“读懂这段”，也可切换“语境词义”“省略与指代”“日语语法”，分析句意、关键词在此处的含义、省略的主语与指代，以及句子主干、助词和活用等语法点；需要先设置 AI 大模型或 AI 代理。", systemImage: "text.line.magnify", tint: SettingsTint.models)
-            GuideItem(title: "书籍管理与统计", detail: "书架上的“继续阅读”卡片一点即可回到上次打开的书；“阅读统计”汇总累计阅读时长、已开始的书和平均进度。每本书的更多菜单可更换封面，修改书名、作者、语言、系列、文件夹和标签。顶部批量整理可一次处理多本书，文件夹卡片可快速筛选。", systemImage: "chart.bar.doc.horizontal", tint: SettingsTint.backup)
+            GuideItem(title: "书籍管理与统计", detail: "首页桌上摊开的那本书，轻点就接着读；“学习 → 练习”的“阅读成长报告”里汇总累计阅读时长、已开始的书和平均进度。在书架上长按一本书可更换封面，修改书名、作者、语言、系列、文件夹和标签。书架的“更多”里可以批量整理多本书，全部页的文件夹标签可快速筛选。", systemImage: "chart.bar.doc.horizontal", tint: SettingsTint.backup)
             GuideItem(title: "离线能力", detail: "阅读、书架与已缓存的查询结果可离线使用；新翻译是否离线取决于所选服务和语言包。", systemImage: "wifi.slash", tint: SettingsTint.guide)
         } header: {
             Text("功能介绍").settingsHeader()
@@ -223,7 +223,7 @@ struct AppGuideView: View {
                     { "translatedText": "译文" }
                     """)
 
-                    Text("如填写了代理访问凭据，客户端会使用 Authorization: Bearer <token>。代理应在 30 秒内返回 2xx 与 JSON。401/403 会显示鉴权失败，其他异常可以在翻译卡片中重试。")
+                    Text("如填写了代理访问凭据，客户端会使用 Authorization: Bearer <token>。代理应在 30 秒内返回 2xx 与 JSON。401/403 按鉴权失败处理，其他异常可以在翻译卡片中重试。")
                         .font(.caption)
                         .foregroundStyle(JerreaderTheme.secondaryText)
                 }
@@ -316,7 +316,7 @@ struct AppGuideView: View {
                 detail: "重装或重签后点“从备份文件夹恢复”，选择原来的目录，确认恢复最新有效备份。恢复成功后会继续使用这个目录；也可展开“更多备份选项”选择单个备份文件。恢复只做合并，较新的本机进度会保留。",
                 systemImage: "arrow.counterclockwise", tint: SettingsTint.backup
             )
-            Text("文件夹授权只保存在当前安装中，不进入备份；重装后需要再次选择同一文件夹。API Key 和代理访问凭据也不进入备份。自动备份受 iOS 生命周期限制，App 完全未运行时不能保证准点执行。")
+            Text("文件夹授权只保存在当前安装中，不进入备份；重装后需要再次选择同一文件夹。API Key 和代理访问凭据也不进入备份。App 完全未运行时，自动备份不能保证准点执行。")
                 .font(.caption)
                 .foregroundStyle(JerreaderTheme.secondaryText)
         } header: {
