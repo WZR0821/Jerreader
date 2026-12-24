@@ -2489,7 +2489,7 @@ private fun ComicBookmarksSheet(
             searchQuery = query,
             searchResults = emptyList(),
             isSearching = false,
-            searchMessage = "这份文档暂时不支持全文搜索。扫描 PDF 需要先有可搜索文字层。",
+            searchMessage = com.jerreader.shared.ui.SEARCH_UNAVAILABLE_MESSAGE,
             phase = searchPhase,
             onSearchQueryChange = {
                 query = it

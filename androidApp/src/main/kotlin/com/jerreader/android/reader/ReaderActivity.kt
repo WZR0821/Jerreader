@@ -2875,8 +2875,7 @@ class ReaderActivity : AppCompatActivity() {
             try {
                 val iterator = source.search(query)
                 if (iterator == null) {
-                    publish(BookSearchPhase.UNSUPPORTED, if (pdfPublicationOpen)
-                        "此 PDF 没有可搜索的文字层，可在页面上框选识字。" else "阅读引擎未提供这本书的文字索引。")
+                    publish(BookSearchPhase.UNSUPPORTED, com.jerreader.shared.ui.SEARCH_UNAVAILABLE_MESSAGE)
                     return@launch
                 }
                 try {

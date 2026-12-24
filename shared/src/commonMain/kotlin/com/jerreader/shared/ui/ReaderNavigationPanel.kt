@@ -69,6 +69,9 @@ import kotlinx.coroutines.launch
 
 enum class BookSearchPhase { IDLE, SEARCHING, MORE, RESULTS, EMPTY, UNSUPPORTED, FAILED }
 
+/** iOS `ReaderSearchError.unavailable`. */
+const val SEARCH_UNAVAILABLE_MESSAGE = "这份文档暂时不支持全文搜索。扫描 PDF 需要先有可搜索文字层。"
+
 private enum class NavigationSection(val title: String, val icon: JerreaderIcon) {
     Contents("目录", JerreaderIcon.TABLE_OF_CONTENTS),
     Search("搜索", JerreaderIcon.SEARCH),
@@ -369,8 +372,8 @@ private fun SearchSection(
                 CircularProgressIndicator(Modifier.size(28.dp), color = colors.accent, strokeWidth = 2.5.dp)
             }
             phase == BookSearchPhase.EMPTY -> NavigationEmpty(JerreaderIcon.SEARCH, "没有找到匹配结果", "试试更短的词或检查输入。")
-            phase == BookSearchPhase.UNSUPPORTED -> NavigationEmpty(JerreaderIcon.SEARCH, "当前内容不支持搜索", message.orEmpty())
-            phase == BookSearchPhase.FAILED -> NavigationEmpty(JerreaderIcon.SEARCH, "无法搜索", message.orEmpty())
+            phase == BookSearchPhase.UNSUPPORTED || phase == BookSearchPhase.FAILED ->
+                NavigationEmpty(JerreaderIcon.SEARCH, "无法搜索", message.orEmpty())
             else -> NavigationEmpty(JerreaderIcon.TEXT_LINE_MAGNIFY, "搜索书中内容", "输入词语或句子，可从结果直接跳转到原文位置。")
         }
     }
