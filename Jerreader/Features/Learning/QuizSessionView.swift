@@ -270,12 +270,16 @@ struct QuizSessionView: View {
         requestID = token; explaining = true; failure = nil
         let chosen = payload.isOrder ? picks.compactMap { payload.parts.indices.contains($0) ? payload.parts[$0] : nil }.joined() : picks.first.flatMap { payload.options.indices.contains($0) ? payload.options[$0] : nil } ?? picks.map(String.init).joined(separator: ",")
         let correctText = payload.isOrder ? payload.order.compactMap { payload.parts.indices.contains($0) ? payload.parts[$0] : nil }.joined() : payload.answer.flatMap { payload.options.indices.contains($0) ? payload.options[$0] : nil } ?? ""
-        let user = "题：\(payload.prompt)\n\(payload.sentence ?? "")\n选项：\(payload.options.joined(separator: " / "))\n正确：\(correctText)\n我选的：\(chosen)"
+        var lines = ["题：\(payload.prompt)"]
+        if let sentence = payload.sentence, !sentence.isEmpty { lines.append(sentence) }
+        lines += ["选项：\(payload.options.joined(separator: " / "))", "正确：\(correctText)", "我选的：\(chosen)"]
+        let user = lines.joined(separator: "\n")
         let port = LearningTextPorts.make(in: modelContext)
         Task {
             let text = await port.run(
-                feature: .quizExplain, system: "用中文简短讲解这道题：答案为什么对，我的选择错在哪。不超过120字。",
-                user: user, maxOutputTokens: 300, auto: false
+                feature: .quizExplain,
+                system: "你是语言老师。用中文三句内讲清这题为什么选这个、我的选择错在哪；最后一行写一个好记的抓手，以“记：”开头。",
+                user: user, maxOutputTokens: 450, auto: false
             )
             guard requestID == token, currentQuestion?.id == question.id else { return }
             explaining = false
