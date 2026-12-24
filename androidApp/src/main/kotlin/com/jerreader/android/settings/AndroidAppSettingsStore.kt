@@ -237,6 +237,13 @@ class AndroidAppSettingsStore(context: Context) {
         storage.edit { if (uri.isNullOrBlank()) remove(KEY_IMPORT_FOLDER_URI) else putString(KEY_IMPORT_FOLDER_URI, uri) }
     }
 
+    /** 只看指定格式 was how the last book came in; same key as iOS. Not part of backups. */
+    fun importDirectoryMode(): Boolean = storage.getBoolean(KEY_IMPORT_DIRECTORY_MODE, false)
+
+    fun updateImportDirectoryMode(on: Boolean) {
+        storage.edit { putBoolean(KEY_IMPORT_DIRECTORY_MODE, on) }
+    }
+
     fun updateApplyReaderDefaultsToExistingBooks(value: Boolean) {
         storage.edit {
             putBoolean(KEY_APPLY_TO_EXISTING, value)
@@ -397,6 +404,7 @@ class AndroidAppSettingsStore(context: Context) {
         const val KEY_FURIGANA = "translation.japaneseFuriganaEnabled"
         const val KEY_IMMERSIVE = "reader.immersiveReading"
         const val KEY_IMPORT_FOLDER_URI = "library.importFolderUri"
+        const val KEY_IMPORT_DIRECTORY_MODE = "library.directoryMode"
         // Same key and raw values as iOS `ReaderInterfaceDefaults.layoutModeKey`.
         const val KEY_LAYOUT_MODE = "reader.layoutMode"
         const val KEY_APPLY_TO_EXISTING = "reader.applyDefaultsToExisting"

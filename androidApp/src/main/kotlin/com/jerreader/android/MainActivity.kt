@@ -230,7 +230,7 @@ class MainActivity : ComponentActivity() {
             val request = viewModel.takePendingImport()
             if (uris.isEmpty() || request == null) return@registerForActivityResult
             // A wrong file is answered on the import page, which stays; a right one closes it (R2, R1-导入-1).
-            viewModel.importFromPicker(uris, request)
+            viewModel.importFromPicker(uris, request) { graph.appSettings.updateImportDirectoryMode(false) }
         }
 
     // 从文件夹里找 (2.10.0 §2.5): the folder the user grants once (the read
@@ -291,7 +291,10 @@ class MainActivity : ComponentActivity() {
                 // Said on the list, which stays for another pick.
                 importFolder.problem = problem
             } else {
+                graph.appSettings.updateImportDirectoryMode(true)
                 importFolder.close()
+                // The import page is still open under the list.
+                viewModel.closeImportPage()
                 viewModel.importPicked(uri, request)
             }
         }
@@ -523,6 +526,7 @@ class MainActivity : ComponentActivity() {
                             }
                         },
                         onImportFromFolder = { request -> beginImportFromFolder(request) },
+                        initialImportDirectoryMode = graph.appSettings::importDirectoryMode,
                         onImportScreenshotFolder = { runCatching { chooseScreenshotFolder.launch(null) } },
                         photoScan = PhotoScanImportActions(
                             canTakePhoto = PhotoScanCapture.hasCamera(this@MainActivity),
@@ -716,7 +720,7 @@ class MainActivity : ComponentActivity() {
                     },
                     onForget = {
                         val tree = importFolder.treeUri
-                        importFolder.close()
+                        importFolder.forget()
                         graph.appSettings.updateImportFolderUri(null)
                         if (tree != null) runCatching {
                             contentResolver.releasePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION)

@@ -218,15 +218,16 @@ class LibraryViewModel(
     }
 
     /** A batch never opens a reader or interrupts the next file with a dialog. */
-    fun importFromPicker(sources: List<Uri>, request: LibraryImportRequest) {
+    fun importFromPicker(sources: List<Uri>, request: LibraryImportRequest, onAccepted: () -> Unit = {}) {
         if (sources.isEmpty() || operation.value.isImporting) return
         if (sources.size == 1) {
-            importFromPicker(sources.first(), request)
+            importFromPicker(sources.first(), request, onAccepted)
             return
         }
         importGeneration++
         operation.value = LibraryOperationState(isImporting = true)
         importPage.value = ImportPageState(closings = importPage.value.closings + 1)
+        onAccepted()
         viewModelScope.launch {
             var imported = 0
             var duplicates = 0
@@ -286,7 +287,7 @@ class LibraryViewModel(
      * [request] is answered on the import page, which stays open for another pick; one that can closes the
      * page and goes the way [importPicked] does.
      */
-    fun importFromPicker(source: Uri, request: LibraryImportRequest) {
+    fun importFromPicker(source: Uri, request: LibraryImportRequest, onAccepted: () -> Unit = {}) {
         if (operation.value.isImporting) return
         val generation = ++importGeneration
         viewModelScope.launch {
@@ -297,6 +298,7 @@ class LibraryViewModel(
                 return@launch
             }
             importPage.value = ImportPageState(problem = null, closings = importPage.value.closings + 1)
+            onAccepted()
             importPublication(source, asComic = request.asComic, shelfAtImport = request.shelf, opensAfterImport = false)
         }
     }

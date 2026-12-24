@@ -20,7 +20,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -33,6 +32,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -178,10 +178,12 @@ fun BookImportOptionsSheet(
      */
     onChoosePhotos: ((LibraryImportRequest) -> Unit)? = null,
     /**
-     * 从文件夹里找 (2.10.0 §2.5): the app lists the chosen folder's files of
-     * the chosen format, so only those can be picked. Null hides the card.
+     * 只看指定格式 (2.10.0 §2.5): the app lists the chosen folder's files of
+     * the chosen format, so only those can be picked. Null hides the switch.
      */
     onChooseFolder: ((LibraryImportRequest) -> Unit)? = null,
+    /** Whether the page opens on 只看指定格式. */
+    initialDirectoryMode: () -> Boolean = { false },
     /** 截图／图片: every picture of one folder. Null hides the card. */
     onChooseScreenshotFolder: (() -> Unit)? = null,
     /** 拍照扫描 (2.10.0 R5), on 漫画 only; null hides the button. */
@@ -197,7 +199,9 @@ fun BookImportOptionsSheet(
     val colors = LocalJerreaderColors.current
     val choices = LibraryShelfPolicy.importChoices(shelf)
     var selectedId by rememberSaveable(shelf) { mutableStateOf(LibraryImportChoice.ALL.id) }
-    var directory by rememberSaveable(shelf) { mutableStateOf(false) }
+    var directory by rememberSaveable { mutableStateOf(initialDirectoryMode()) }
+    val browsing = directory && onChooseFolder != null
+    val columns = if ((LocalHomeWindowDensity.current ?: LocalDensity.current).fontScale >= 28f / 17f) 1 else 3
     val selected = LibraryImportChoice.fromId(selectedId)?.takeIf { it in choices } ?: LibraryImportChoice.ALL
     val photoScanOffered = photoScan != null && shelf == LibraryShelfKind.COMICS
     val isPhotoScan = photoScanOffered && selectedId == PHOTO_SCAN_CHOICE_ID
@@ -239,27 +243,36 @@ fun BookImportOptionsSheet(
 
                 ImportPaperCard {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (onChooseFolder != null) Row {
-                        TextButton(onClick = { directory = false }) { Text(if (!directory) "✓ 系统文件" else "系统文件") }
-                        TextButton(onClick = { directory = true }) { Text(if (directory) "✓ 只看指定格式" else "只看指定格式") }
-                    }
+                    if (onChooseFolder != null) JerreaderPillPicker(
+                        options = listOf(JerreaderPillOption(false, "系统文件"), JerreaderPillOption(true, "只看指定格式")),
+                        selected = directory,
+                        onSelect = { directory = it }
+                    )
                         Text("先选择文件格式", style = MaterialTheme.typography.titleMedium)
                         Text(
                             IMPORT_PICKER_NOTE,
                             style = MaterialTheme.typography.labelMedium,
                             color = colors.secondaryText
                         )
-                        if (!directory && !isPhotoScan && selected != LibraryImportChoice.SCREENSHOTS) Text(
+                        if (!browsing && !isPhotoScan && selected != LibraryImportChoice.SCREENSHOTS) Text(
                             "可多选文件。多选时逐本导入，完成后显示结果，不自动打开。",
                             style = MaterialTheme.typography.labelMedium,
                             color = colors.secondaryText
+                        )
+                        // A pick that cannot be imported: said here, on the page that stays open for another.
+                        if (importProblem != null) Text(
+                            importProblem,
+                            modifier = Modifier.fillMaxWidth().testTag("import-pick-problem")
+                                .semantics { liveRegion = LiveRegionMode.Polite },
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.error
                         )
                         // 拍照扫描 goes last, beside 截图／图片.
                         val cells = buildList<LibraryImportChoice?> {
                             addAll(choices)
                             if (photoScanOffered) add(null)
                         }
-                        cells.chunked(3).forEach { row ->
+                        cells.chunked(columns).forEach { row ->
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 row.forEach { format ->
                                     if (format == null) {
@@ -281,27 +294,16 @@ fun BookImportOptionsSheet(
                                             onClearImportProblem()
                                             if (!isImporting && format != LibraryImportChoice.ALL && format != LibraryImportChoice.SCREENSHOTS) {
                                                 val request = LibraryImportRequest(shelf, format)
-                                                if (directory && onChooseFolder != null) onChooseFolder(request)
+                                                if (browsing) onChooseFolder?.invoke(request)
                                                 else onChooseFile(format.preciseTypes(shelf), request)
                                             }
                                         }
                                     }
                                 }
-                                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                                repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                             }
                         }
                     }
-                }
-
-                if (importProblem != null) {
-                    // A pick that cannot be imported: said here, on the page that stays open for another.
-                    Text(
-                        importProblem,
-                        modifier = Modifier.fillMaxWidth().testTag("import-pick-problem")
-                            .semantics { liveRegion = LiveRegionMode.Polite },
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.error
-                    )
                 }
 
                 if (isPhotoScan) {
@@ -362,28 +364,26 @@ fun BookImportOptionsSheet(
                     }
                 } else {
                     TransferMethodCard(
-                        title = "选择${selected.filePickerTitle(shelf)}",
-                        description = "从“文件”、云盘、下载目录或外接存储中选择。系统会交给 Jerreader 一个只读副本，不会直接打开或写回原文件；当前支持 ${selected.filePickerDescription(shelf)}；$IMPORT_PICKER_NOTE",
+                        title = if (browsing) "浏览文件夹" else "选择${selected.filePickerTitle(shelf)}",
+                        description = if (browsing) {
+                            "选择并授权一个文件夹，按格式查找文件。可以包含子文件夹，选中的文件会复制到本机。"
+                        } else {
+                            "从“文件”、云盘、下载目录或外接存储中选择。系统会交给 Jerreader 一个只读副本，不会直接打开或写回原文件；当前支持 ${selected.filePickerDescription(shelf)}；$IMPORT_PICKER_NOTE"
+                        },
                         icon = JerreaderIcon.FOLDER,
                         showsDisclosure = true,
                         enabled = !isImporting,
-                        onClick = { onChooseFile(selected.preciseTypes(shelf), LibraryImportRequest(shelf, selected)) }
+                        onClick = {
+                            val request = LibraryImportRequest(shelf, selected)
+                            if (browsing) onChooseFolder?.invoke(request)
+                            else onChooseFile(selected.preciseTypes(shelf), request)
+                        }
                     )
                     TransferMethodCard(
-                        title = "兼容模式", description = "包含类型未知的文件，导入前仍会检查文件名和内容。",
+                        title = "兼容模式", description = "包含类型未知的文件，导入前仍会检查格式及内容。",
                         icon = JerreaderIcon.FOLDER, showsDisclosure = true, enabled = !isImporting,
                         onClick = { onChooseFile(listOf("*/*"), LibraryImportRequest(shelf, selected)) }
                     )
-                    if (onChooseFolder != null) {
-                        TransferMethodCard(
-                            title = "从文件夹里找",
-                            description = "选一个文件夹（授权一次，之后直接用），Jerreader 列出里面的 ${selected.filePickerDescription(shelf)}，包括子文件夹，新的在前，点哪个导入哪个。只读取，不会改动原文件。",
-                            icon = JerreaderIcon.FOLDER,
-                            showsDisclosure = true,
-                            enabled = !isImporting,
-                            onClick = { onChooseFolder(LibraryImportRequest(shelf, selected)) }
-                        )
-                    }
                     TransferMethodCard(
                         title = "其他 App 与分享",
                         description = "在微信、浏览器、邮件或文件管理器收到支持的文档后，选择“用其他应用打开”或“分享”，再选 Jerreader 即可导入。",
