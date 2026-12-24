@@ -491,13 +491,12 @@ internal fun bandColor(tone: CardBandTone, palette: JerreaderColors): Color {
 
 /**
  * The header (2.8.0): 原文 on the left, a grabber in the middle, 更多 and 关闭
- * on the right, over a drag zone that fills it. Everything the caption said
+ * on the right; only the grabber and 12 around it drag (2.10.0, as iOS). Everything the caption said
  * since 2.5.0 (the direction, who translated) is the
  * first group of 更多 ([captionGroup]), visible as soon as it opens; TalkBack
  * hears it from one node over the grabber, which draws nothing and takes no
- * touch. The buttons take their taps; a touch anywhere else in the header
- * reaches the drag zone, so the targets cannot overlap however narrow the
- * card is ([TranslationCardHeaderMetrics]).
+ * touch. The buttons are drawn over the drag zone and take their own taps
+ * ([TranslationCardHeaderMetrics]).
  *
  * A card narrower than [TranslationCardHeaderMetrics.sourceToggleLeastCardWidth]
  * (the side card beside a vertical column) has 更多 where 原文 would be, on
@@ -621,7 +620,10 @@ private fun TranslationCardHeader(
                     onDrag = onDrag,
                     onDraggingChange = onDraggingChange,
                     onDragEnd = onDragEnd,
-                    modifier = Modifier.matchParentSize()
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .offset(x = handleOffset)
+                        .size(width = metrics.dragZoneWidth, height = metrics.dragZoneHeight)
                 )
                 // The 36×5 grabber that shows the card can be moved, centred
                 // both ways in the header (2.8.0; the caption no longer needs

@@ -186,8 +186,11 @@ fun ReaderWordWindowCard(
                     .windowFootFade(scrollState)
                     .verticalScroll(scrollState)
                     .steppedWindowText(sized)
-                    .padding(start = JerreaderSpacing.md, end = JerreaderSpacing.md, top = 2.dp, bottom = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(
+                        start = JerreaderSpacing.md, end = JerreaderSpacing.md, top = 2.dp,
+                        bottom = if (ReaderWordWindowFooter.isOffered(phase)) 4.dp else 12.dp
+                    ),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 when (phase) {
                     ReaderWordWindowPhase.LOADING -> WordWindowLoading(state.analysis.surfaceForm)
@@ -252,7 +255,10 @@ private fun ReaderWordWindowHeader(
                     onDrag = onDrag,
                     onDraggingChange = onDraggingChange,
                     onDragEnd = onDragEnd,
-                    modifier = Modifier.matchParentSize().testTag("word-window-drag-handle")
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(width = metrics.dragZoneWidth, height = metrics.dragZoneHeight)
+                        .testTag("word-window-drag-handle")
                 )
                 Box(
                     modifier = Modifier
@@ -298,12 +304,7 @@ private fun WordWindowHeadword(word: String, modifier: Modifier = Modifier) {
     Text(
         text = word,
         modifier = modifier.semantics { heading() }.testTag("word-window-headword"),
-        style = JerreaderLearningType.title2.copy(
-            fontSize = 24.sp,
-            lineHeight = 30.sp,
-            fontWeight = FontWeight.Bold,
-            fontFamily = jerreaderSerifFamily(word)
-        )
+        style = JerreaderLearningType.title2.copy(fontWeight = FontWeight.Bold)
     )
 }
 
@@ -338,6 +339,8 @@ private fun WordWindowEntry(
     isHomograph: Boolean = false
 ) {
     val palette = jerreaderPalette
+    // iOS `titleBlock`: the reading row 3 under the headword.
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
     WordWindowHeadword(content.headword)
     if (content.reading != null || content.partOfSpeech != null || isHomograph) {
         Row(
@@ -377,6 +380,7 @@ private fun WordWindowEntry(
                 )
             }
         }
+    }
     }
     // A text view: a long press selects any part of the meanings, with the system's own menu.
     CardParagraphText(
@@ -526,7 +530,7 @@ private fun wordFooterWordsFit(width: Dp?, addTitle: String, speaks: Boolean): B
 
 /**
  * 发音 as iOS `ReaderCardIconButtonStyle(isOn: speaking, circle: 32)`: a 32 circle in a 44 target, the text
- * colour at 6% (12% pressed) behind a secondary glyph; while speaking the accent wash behind an accent stop.
+ * colour at 6% (12% pressed) behind a glyph in the text colour; while speaking the accent wash behind an accent stop.
  */
 @Composable
 private fun WordWindowSpeakButton(isSpeaking: Boolean, onClick: () -> Unit) {
@@ -560,8 +564,8 @@ private fun WordWindowSpeakButton(isSpeaking: Boolean, onClick: () -> Unit) {
         ) {
             JerreaderGlyph(
                 icon = if (isSpeaking) JerreaderIcon.STOP else JerreaderIcon.SPEAKER,
-                tint = if (isSpeaking) palette.accent else palette.secondaryText,
-                modifier = Modifier.size(15.dp)
+                tint = if (isSpeaking) palette.accent else MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(14.dp)
             )
         }
     }
@@ -569,7 +573,7 @@ private fun WordWindowSpeakButton(isSpeaking: Boolean, onClick: () -> Unit) {
 
 /**
  * A capsule button as iOS `addButton` / `detailButton`: footnote semibold, 12 either side, 36 high in a
- * 44 target; the accent on the accent wash ([accented]), or secondary text on the text colour at 6%.
+ * 44 target; the accent on the accent wash ([accented]), or the text colour on its own 6%.
  * [spoken] is what TalkBack reads (the title may be shorter: 已加入).
  */
 @Composable
@@ -587,7 +591,7 @@ private fun WordWindowCapsule(
 ) {
     val palette = jerreaderPalette
     val source = remember { MutableInteractionSource() }
-    val tint = if (accented) palette.accent else palette.secondaryText
+    val tint = if (accented) palette.accent else MaterialTheme.colorScheme.onSurface
     val fill = if (accented) palette.accentFill else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
     Box(
         modifier = Modifier

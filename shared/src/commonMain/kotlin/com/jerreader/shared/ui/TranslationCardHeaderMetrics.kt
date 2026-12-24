@@ -49,6 +49,10 @@ object TranslationCardHeaderMetrics {
     val grabberWidth: Dp = 36.dp
     val grabberHeight: Dp = 5.dp
 
+    /** 2.10.0, as iOS: only the grabber and 12 around it drag the window. */
+    val dragZoneWidth: Dp = grabberWidth + 24.dp
+    val dragZoneHeight: Dp = grabberHeight + 24.dp
+
     /**
      * The semantics-only node TalkBack finds the caption at (2.8.0), over the
      * grabber: it draws nothing and takes no touch (iOS: 36 × 20).
