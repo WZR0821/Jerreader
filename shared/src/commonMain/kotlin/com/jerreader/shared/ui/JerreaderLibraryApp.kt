@@ -789,7 +789,7 @@ fun JerreaderLibraryApp(
                         Text("正在导入书籍…", style = MaterialTheme.typography.titleMedium)
                         Text(
                             "正在校验格式，并把阅读副本与封面保存到本机",
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center
                         )
