@@ -256,7 +256,8 @@ fun TodayAIBlock(
             onDismiss = { askConsent = false },
             allowMedium = false,
             actionLabel = null,
-            leadingLabel = "取消"
+            leadingLabel = "取消",
+            scene = true
         ) {
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp)) {
                 SettingsGroup("") {
