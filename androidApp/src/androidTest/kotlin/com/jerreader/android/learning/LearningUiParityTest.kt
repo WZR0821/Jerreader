@@ -1984,13 +1984,13 @@ class LearningUiParityTest {
             waitFor(note)
             for ((i, term) in listOf("日本語の本", "中日阅读练习", "阅读动词", "#focus").withIndex()) {
                 setInput(term + "xyz")
-                waitFor("没有找到笔记")
+                waitFor("没有匹配的笔记。")
                 setInput(term)
                 waitFor(note)
                 capture("saved-note-match-$i")
             }
             setInput("options")
-            waitFor("没有找到笔记")
+            waitFor("没有匹配的笔记。")
             setInput("")
             waitFor(note)
         }

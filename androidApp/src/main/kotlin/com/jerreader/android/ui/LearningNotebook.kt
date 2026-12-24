@@ -1255,14 +1255,14 @@ private fun QuizNotebook(graph: AppGraph, search: String, setSearch: (String) ->
         return
     }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), contentPadding = PaddingValues(bottom = 108.dp)) {
-        item { JerreaderSearchField(value = search, onValueChange = setSearch, placeholder = "搜索书名、笔记、原题、讲解或 #标签",
+        item { JerreaderSearchField(value = search, onValueChange = setSearch, placeholder = "搜索书名、笔记、标签、原题或讲解",
             modifier = Modifier.fillMaxWidth().testTag("quiz-note-search")) }
         items(cards, key = { it.key }) { note -> CardNoteButton(graph, note, preview = true) }
-        if (notes.isEmpty() && cards.isEmpty()) item { Text(if (search.isBlank()) "在词条、收藏句或答题讲解中保存笔记后，可在这里查看。" else "没有找到笔记",
+        if (notes.isEmpty() && cards.isEmpty()) item { Text(if (search.isBlank()) "在词条、收藏句或答题讲解中保存笔记后，可在这里查看。" else "没有匹配的笔记。",
             modifier = Modifier.padding(vertical = 20.dp)) }
         items(notes, key = { it.answer.id }) { row ->
             Column(Modifier.fillMaxWidth().clickable { current = row.answer.id }.padding(vertical = 14.dp)) {
-                Text(QuizQuestionView.parse(row.type, row.payloadJson)?.prompt ?: "答题笔记", style = JerreaderLearningType.headline)
+                Text(QuizQuestionView.parse(row.type, row.payloadJson)?.prompt ?: "笔记详情", style = JerreaderLearningType.headline)
                 Text(readerAnswerDisplay(row.answer.explanationNote.orEmpty()), maxLines = 3, overflow = TextOverflow.Ellipsis)
             }
         }
@@ -1346,6 +1346,7 @@ internal fun QuizNoteEditor(graph: AppGraph, row: LearningAnswer, back: String =
         contentPadding = PaddingValues(bottom = com.jerreader.shared.ui.LocalDockClearance.current)) {
         item { TextButton(onClick = close) { Text(back) } }
         if (view != null) item {
+            Text("原题", style = JerreaderLearningType.caption)
             Text(view.prompt, style = JerreaderLearningType.headline)
             if (view is QuizQuestionView.Choice) view.sentence?.let { Text(it) }
             Text("我的回答：" + QuizRepository.chosenText(answer))
@@ -1364,11 +1365,14 @@ internal fun QuizNoteEditor(graph: AppGraph, row: LearningAnswer, back: String =
         answer.explanationText?.let { item { Text("AI 讲解", style = JerreaderLearningType.headline); Text(it) } }
         item {
             androidx.compose.material3.OutlinedTextField(value = draft, onValueChange = { draft = it },
-                label = { Text("我的笔记 · 可写 #标签") }, minLines = 4, modifier = Modifier.fillMaxWidth())
+                label = { Text("我的笔记") }, minLines = 4, modifier = Modifier.fillMaxWidth())
+            Text("可在正文中写 #标签，方便查找。", style = JerreaderLearningType.caption)
             if (failed) Text("笔记未保存，请重试。")
             Row {
                 TextButton(onClick = { save(draft) }, enabled = draft.isNotBlank()) { Text("保存") }
-                TextButton(onClick = { remove = true }) { Text("删除笔记") }
+                if (answer.explanationNote != null) TextButton(onClick = { remove = true }) {
+                    Text("删除笔记", color = androidx.compose.material3.MaterialTheme.colorScheme.error)
+                }
             }
         }
     }
