@@ -12,6 +12,14 @@ class U6ShotsCase: XCTestCase {
     private(set) var dark = false
     private var misses: [String] = []
     private var taken = 0
+    /// During a partial reshoot the runner lists only already verified attachments.
+    /// An ordinary run has no exclusions.
+    private let completed = Set((ProcessInfo.processInfo.environment["JERREADER_U6_COMPLETED"] ?? "")
+        .split(separator: ",").map(String.init))
+
+    func needsShot(_ id: String, _ name: String, _ state: String = "default") -> Bool {
+        !completed.contains("\(id)-\(name)__\(state)\(dark ? "-dark" : "")__ios")
+    }
 
     override func setUp() async throws {
         continueAfterFailure = true
@@ -125,7 +133,7 @@ class U6ShotsCase: XCTestCase {
         for _ in 0..<swipes {
             if target.exists && target.isHittable { return true }
             // Above the screen: go back up; otherwise on down.
-            if target.exists && target.frame.midY < app.frame.height * 0.2 { scroll(down: false) }
+            if target.exists && target.frame.midY < app.frame.height * 0.2 { if !scroll(down: false) { break } }
             else if !scroll(down: true) { break }
         }
         if target.exists && target.isHittable { return true }
@@ -133,25 +141,58 @@ class U6ShotsCase: XCTestCase {
         return false
     }
 
-    /// One drag of under half a screen, held at the end so that it does not fling. False when nothing moved.
-    @discardableResult
-    func scroll(down: Bool = true, distance: CGFloat = 0.45) -> Bool {
-        let before = XCUIScreen.main.screenshot().pngRepresentation
-        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: down ? 0.72 : 0.72 - distance))
-        let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: down ? 0.72 - distance : 0.72))
-        from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.3)
-        Thread.sleep(forTimeInterval: 0.6)
-        return XCUIScreen.main.screenshot().pngRepresentation != before
+    // Ignore the changing clock, scroll indicator, dock and PNG metadata.
+    // A bottomed-out list may bounce but its content returns to the same place.
+    private func scrollSample() -> [UInt8]? {
+        guard let image = XCUIScreen.main.screenshot().image.cgImage else { return nil }
+        let width = CGFloat(image.width), height = CGFloat(image.height)
+        guard let content = image.cropping(to: CGRect(x: width * 0.04, y: height * 0.20,
+            width: width * 0.92, height: height * 0.55)) else { return nil }
+        var pixels = [UInt8](repeating: 0, count: 64 * 80)
+        let drawn = pixels.withUnsafeMutableBytes { bytes -> Bool in
+            guard let context = CGContext(data: bytes.baseAddress, width: 64, height: 80,
+                bitsPerComponent: 8, bytesPerRow: 64, space: CGColorSpaceCreateDeviceGray(),
+                bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+            context.interpolationQuality = .medium
+            context.draw(content, in: CGRect(x: 0, y: 0, width: 64, height: 80))
+            return true
+        }
+        return drawn ? pixels : nil
     }
 
-    /// Brings a section's header into the upper third (or as far up as the page goes).
+    /// Hold after dragging so the page does not coast past the next heading.
+    @discardableResult
+    func scroll(down: Bool = true, distance: CGFloat = 0.45) -> Bool {
+        let before = scrollSample()
+        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: down ? 0.72 : 0.72 - distance))
+        let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: down ? 0.72 - distance : 0.72))
+        from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .fast, thenHoldForDuration: 0.3)
+        Thread.sleep(forTimeInterval: 0.35)
+        guard let before, let after = scrollSample() else { return true }
+        return zip(before, after).filter { abs(Int($0.0) - Int($0.1)) > 4 }.count > 12
+    }
+
+    /// Stop at the end of a list even when the last title cannot reach the upper third.
     @discardableResult
     func section(_ title: String, swipes: Int = 16) -> Bool {
         let header = text(title)
+        let height = app.frame.height
+        var previous: CGFloat?
         for _ in 0..<swipes {
-            if header.exists && header.frame.minY < app.frame.height * 0.36 { return true }
-            let near = header.exists && header.frame.minY < app.frame.height * 0.7
-            if !scroll(down: true, distance: near ? 0.2 : 0.45) { break }
+            if header.exists {
+                let y = header.frame.midY
+                if y >= height * 0.10 && y < height * 0.86 {
+                    if y < height * 0.36 || previous.map({ abs($0 - y) < 2 }) == true {
+                        if header.isHittable { return true }
+                    }
+                }
+                previous = y
+                let above = y < height * 0.10
+                if !scroll(down: !above, distance: above || y < height * 0.7 ? 0.2 : 0.45) { break }
+            } else {
+                previous = nil
+                if !scroll() { break }
+            }
         }
         if header.exists && header.isHittable { return true }
         miss(title, "section not reached")
@@ -180,6 +221,7 @@ class U6ShotsCase: XCTestCase {
     /// `darkToo` says the colours of this state differ.
     func shot(_ id: String, _ name: String, _ state: String = "default", darkToo: Bool = false) {
         if dark && state != "default" && !darkToo { return }
+        guard needsShot(id, name, state) else { return }
         // The tab bar shrinks a few seconds after the last touch; open it so that timing does not show.
         let bead = element("home-bead")
         if bead.exists && bead.isHittable { bead.tap() }

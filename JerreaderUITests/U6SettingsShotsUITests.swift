@@ -35,7 +35,7 @@ final class U6SettingsShotsUITests: U6ShotsCase {
             shot("G03", "reader-defaults")
             if !dark {
                 for (title, state) in [("字体与字号", "font"), ("间距", "spacing"), ("背景", "background"),
-                                       ("日文原版排版", "orientation")] where section(title) {
+                                       ("日文原版排版", "orientation")] where needsShot("G03", "reader-defaults", state) && section(title) {
                     shot("G03", "reader-defaults", state)
                 }
             }
@@ -52,7 +52,7 @@ final class U6SettingsShotsUITests: U6ShotsCase {
 
     func testReaderDefaultsVariantsAndFailure() {
         eachAppearance {
-            if !dark {
+            if !dark && (needsShot("G04", "apply-existing", "failed") || needsShot("G03", "reader-defaults", "sync-on")) {
                 open("readerDefaultsLink", environment: ["JERREADER_U6_FAIL_DEFAULTS": "1"])
                 if tap(button("立即应用到书架中的现有书籍"), "apply to books"), tap(button("应用到 10 本书"), "apply dialog"),
                    wait(text("排版保存失败"), "failure box") {
@@ -65,8 +65,16 @@ final class U6SettingsShotsUITests: U6ShotsCase {
                                               "reader.defaults.customSelectionColorHex": "#317DC2"])
             if section("背景") {
                 shot("G03", "reader-defaults", "custom-colors", darkToo: true)
-                if tap(button(beginning: "选择背景颜色"), "colour picker") {
-                    shot("G05", "color-picker")
+                let color = button(beginning: "选择背景颜色")
+                if reveal(color, "colour picker") {
+                    // ColorPicker only opens from the colour well, not the form label.
+                    let frame = color.frame
+                    let x = frame.width > 80 ? 1 - 15 / frame.width : 0.5
+                    color.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.5)).tap()
+                    let picker = app.descendants(matching: .any).matching(NSPredicate(
+                        format: "label IN %@", ["颜色", "Colors", "网格", "光谱", "Grid", "Spectrum"]
+                    )).firstMatch
+                    if wait(picker, "system colour picker", timeout: 5) { shot("G05", "color-picker") }
                 }
             }
         }
@@ -133,21 +141,36 @@ final class U6SettingsShotsUITests: U6ShotsCase {
         }
     }
 
+    /// Do not pan the list under a menu. The menu entries can be exposed as
+    /// buttons, menu items or the label nested inside the menu item.
+    private func chooseMenuEntry(_ title: String) -> Bool {
+        let entry = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@", title)).firstMatch
+        guard wait(entry, "menu entry " + title, timeout: 3) else { return false }
+        entry.tap()
+        return true
+    }
+
     func testLearningAIDialogs() {
         eachAppearance {
             learningAI()
-            if toggle(element("learning-auto-quiz"), "auto quiz") {
+            if !dark, needsShot("G08", "consent", "auto-quiz"), toggle(element("learning-auto-quiz"), "auto quiz") {
                 if wait(button("同意并继续"), "auto quiz box") { shot("G08", "consent", "auto-quiz") }
                 cancel()
             }
-            if tap(element("learning-clear-sentences"), "clear all") {
+            if needsShot("G09", "clear-sentences"), tap(element("learning-clear-sentences"), "clear all") {
                 if wait(text("清空读过的句子？"), "clear dialog") { shot("G09", "clear-sentences") }
                 cancel()
             }
             if !dark {
-                if tap(element("learning-clear-book"), "clear by book") {
-                    shot("G09", "clear-sentences", "book-menu")
-                    if tap(button("中日阅读练习"), "book in menu") {
+                let books = element("learning-clear-book")
+                if reveal(books, "clear by book") {
+                    let title = "中日阅读练习"
+                    let item = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", title)).firstMatch
+                    books.coordinate(withNormalizedOffset: CGVector(dx: 0.14, dy: 0.5)).tap()
+                    if wait(item, "book in menu", timeout: 4) {
+                        shot("G09", "clear-sentences", "book-menu")
+                        item.tap()
                         if wait(button("清空这本书"), "book dialog") { shot("G09", "clear-sentences", "book") }
                         cancel()
                     }
@@ -164,11 +187,12 @@ final class U6SettingsShotsUITests: U6ShotsCase {
             wait(button("立即备份"), "backup page")
             shot("G12", "backup")
             if !dark {
-                for (title, state) in [("恢复", "restore"), ("当前文件夹中的备份", "list")] where section(title) {
+                for (title, state) in [("恢复", "restore"), ("当前文件夹中的备份", "list")] where needsShot("G12", "backup", state) && section(title) {
                     shot("G12", "backup", state)
                 }
             }
-            if section("翻译缓存") {
+            let cacheFrames = dark ? ["default", "confirm"] : ["default", "limit-menu", "confirm", "cleared"]
+            if cacheFrames.contains(where: { needsShot("G10", "translation-cache", $0) }), section("翻译缓存") {
                 shot("G10", "translation-cache")
                 if !dark, tap(element("cache-limit"), "cache limit") {
                     shot("G10", "translation-cache", "limit-menu")
@@ -185,7 +209,7 @@ final class U6SettingsShotsUITests: U6ShotsCase {
                     }
                 }
             }
-            if !dark, section("重要说明") { shot("G12", "backup", "notes") }
+            if !dark, needsShot("G12", "backup", "notes"), section("重要说明") { shot("G12", "backup", "notes") }
         }
     }
 
@@ -215,10 +239,10 @@ final class U6SettingsShotsUITests: U6ShotsCase {
 
     func testBackupRowsAndResults() {
         eachAppearance {
-            if firstRow() {
+            if needsShot("G13", "backup-menu") || needsShot("G14", "delete-backup") || needsShot("G15", "restore-backup"), firstRow() {
                 if tap(rowMenu, "row menu") {
                     shot("G13", "backup-menu")
-                    if tap(button("删除"), "delete in menu") {
+                    if chooseMenuEntry("删除") {
                         if wait(text("删除这份备份？"), "delete dialog") { shot("G14", "delete-backup") }
                         cancel()
                     }
@@ -229,6 +253,7 @@ final class U6SettingsShotsUITests: U6ShotsCase {
                 }
             }
             for result in dark ? ["done"] : ["done", "failed"] {
+                guard needsShot("G16", "backup-result", result == "done" ? "default" : "failed") else { continue }
                 open("backupSettingsLink", environment: ["JERREADER_U6_BACKUP": result])
                 if tap(button("立即备份"), "back up now"), wait(button("好"), "result box") {
                     shot("G16", "backup-result", result == "done" ? "default" : "failed")
@@ -275,16 +300,14 @@ final class U6SettingsShotsUITests: U6ShotsCase {
                         if !scroll() { break }
                         shot("G18", "guide", "\(entry.1)-\(page)")
                     }
+                    if entry.1 == "api" { openDisclosures() }
                 }
-                openDisclosures()
             }
         }
     }
 
     /// The three ways to translate, folded until tapped.
     private func openDisclosures() {
-        open("guideSettingsLink")
-        guard section("翻译 API 如何使用", swipes: 30) else { return }
         for (number, label) in ["方案一", "方案二", "方案三"].enumerated() {
             let row = button(beginning: label)
             guard tap(row, label) else { continue }
