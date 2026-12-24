@@ -1114,9 +1114,8 @@ internal fun ComicPage(
                         style = MaterialTheme.typography.bodyMedium,
                         color = palette.secondaryText
                     )
-                    TextButton(onClick = { reloadAttempt += 1 }) {
-                        Text("重新加载")
-                    }
+                    // iOS: a tinted capsule.
+                    com.jerreader.shared.ui.JerreaderTintedButton(text = "重新加载", onClick = { reloadAttempt += 1 })
                 }
             }
             return@BoxWithConstraints
