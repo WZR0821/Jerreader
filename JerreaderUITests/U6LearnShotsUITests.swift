@@ -287,6 +287,17 @@ final class U6LearnShotsUITests: U6ShotsCase {
     }
 
     func testNotebookWords() {
+        if !needsShot("N00", "notebook", "words") {
+            if needsShot("N02", "word-row-actions", "long-press") {
+                open("词句本")
+                contextAction(text("食べる"), "word-row-actions")
+            }
+            if needsShot("N02", "word-row-actions", "swipe-right") {
+                open("词句本")
+                revealFavoriteAction()
+            }
+            return
+        }
         eachAppearance {
             open("词句本")
             wait(element("notebook-filter-menu"), "notebook")
@@ -303,21 +314,36 @@ final class U6LearnShotsUITests: U6ShotsCase {
                 text("食べる").swipeLeft()
                 pause()
                 shot("N02", "word-row-actions", "swipe-left", darkToo: true)
-                cancel()
                 if !dark {
-                    text("食べる").press(forDuration: 1.2)
-                    pause()
-                    shot("N02", "word-row-actions", "long-press")
-                    cancel()
+                    open("词句本")
+                    contextAction(text("食べる"), "word-row-actions")
                 }
             }
-            if !dark, tap(element("notebook-filter-menu"), "filter menu"), tap(button("最近查过"), "最近查过"),
-               reveal(text("食べる"), "食べる in history") {
-                text("食べる").swipeRight()
-                pause()
-                shot("N02", "word-row-actions", "swipe-right")
+            if !dark {
+                open("词句本")
+                revealFavoriteAction()
             }
         }
+    }
+
+    private func contextAction(_ target: XCUIElement, _ name: String) {
+        guard reveal(target, name) else { return }
+        target.press(forDuration: 1.2)
+        if wait(button("取消收藏"), "取消收藏菜单") {
+            shot("N02", name, "long-press")
+        }
+    }
+
+    private func revealFavoriteAction() {
+        guard tap(element("notebook-filter-menu"), "filter menu"), tap(button("最近查过"), "最近查过"),
+              reveal(text("食べる"), "食べる in history") else { return }
+        let y = text("食べる").frame.midY / app.frame.height
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.24, dy: y))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.54, dy: y))
+        start.press(forDuration: 0.08, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
+        pause()
+        guard button("收藏").exists || button("取消收藏").exists else { miss("N02", "no leading action"); return }
+        shot("N02", "word-row-actions", "swipe-right")
     }
 
     func testWordDetailAndNotes() {
@@ -357,6 +383,13 @@ final class U6LearnShotsUITests: U6ShotsCase {
     }
 
     func testNotebookSentencesAndGrammar() {
+        if !needsShot("N00", "notebook", "sentences") {
+            open("词句本")
+            if tap(segment("notebook-segments", "句子与台词"), "句子与台词") {
+                contextAction(text("町には昔の面影が残っている。"), "sentence-row-actions")
+            }
+            return
+        }
         eachAppearance {
             open("词句本")
             if tap(segment("notebook-segments", "句子与台词"), "句子与台词") {
@@ -372,11 +405,10 @@ final class U6LearnShotsUITests: U6ShotsCase {
                         line.swipeLeft()
                         pause()
                         shot("N02", "sentence-row-actions", "swipe-left")
-                        cancel()
-                        line.press(forDuration: 1.2)
-                        pause()
-                        shot("N02", "sentence-row-actions", "long-press")
-                        cancel()
+                        open("词句本")
+                        if tap(segment("notebook-segments", "句子与台词"), "句子与台词") {
+                            contextAction(line, "sentence-row-actions")
+                        }
                     }
                 }
             }
@@ -624,6 +656,7 @@ final class U6LearnShotsUITests: U6ShotsCase {
 
     func testTranslateWordAndNoAI() {
         eachAppearance {
+            guard needsShot("T02", "translate", "word-added") || needsShot("T02", "translate", "no-ai") else { return }
             open("翻译")
             mode("词语")
             shot("T02", "translate", "word", darkToo: true)
@@ -632,12 +665,20 @@ final class U6LearnShotsUITests: U6ShotsCase {
             if wait(element("standalone-translation-result"), "word result") {
                 reveal(element("standalone-translation-add"), "加入生词本")
                 shot("T02", "translate", "word-result", darkToo: true)
-                pages("T02", "translate", most: 3)
-                if tap(element("standalone-translation-add"), "加入生词本") {
-                    pause()
+                // Scrolling through details can remove the row from the lazy view hierarchy.
+                if needsShot("T02", "translate", "word-result") {
+                    pages("T02", "translate", most: 3)
+                    for _ in 0..<2 {
+                        let add = element("standalone-translation-add")
+                        if add.exists && add.isHittable { break }
+                        if !scroll(down: false) { break }
+                    }
+                }
+                if tap(element("standalone-translation-add"), "加入生词本"), wait(button("已加入生词本"), "已加入生词本") {
                     shot("T02", "translate", "word-added", darkToo: true)
                 }
             }
+            guard needsShot("T02", "translate", "no-ai") else { return }
             open("翻译", pins: ["translation.provider": "directAPI"], environment: ["JERREADER_U6_NO_KEY": "1"])
             mode("句子")
             enter("雨がやんだら、散歩に行こう。")
