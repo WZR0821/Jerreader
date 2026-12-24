@@ -805,9 +805,39 @@ private func checkWordEncounter() throws {
     print("checked \(root.key.count) key, \(root.prune.count) prune, \(root.best.count) best, \(root.belongs.count) belongs, \(root.rotate.count) rotate cases")
 }
 
+private func checkQuizQuality() throws {
+    struct Fixture: Decodable {
+        struct Gate: Decodable { let source, translation, language: String; let allowed: Bool }
+        struct Focus: Decodable { let source, part: String; let valid: Bool }
+        struct Choices: Decodable { let options: [String]; let valid: Bool }
+        struct Broken: Decodable { let text: String; let ids: [Int] }
+        let system, audit: String
+        let gate: [Gate], equivalent: [[String]], focus: [Focus], choices: [Choices], broken: [Broken]
+    }
+    let cases = try load("quiz_quality.json", as: Fixture.self)
+    expect(QuizAuthorPrompt.system, cases.system, "quiz author prompt")
+    expect(QuizAuthorPrompt.audit, cases.audit, "blind review prompt")
+    expect(cases.gate.count >= 60, true, "gate coverage")
+    for c in cases.gate {
+        expect(QuizTextGate.admits(c.source, c.translation, c.language), c.allowed, c.source + " / " + c.translation)
+    }
+    for group in cases.equivalent { expect(Set(group.map(QuizTextGate.key)).count, 1, group.joined()) }
+    for c in cases.focus { expect(QuizTextGate.contains(c.source, c.part), c.valid, c.part) }
+    for c in cases.choices { expect(QuizTextGate.distinct(c.options), c.valid, c.options.joined()) }
+    for c in cases.broken {
+        let ids = QuizTextGate.recover(c.text)?["x"]?.arrayValue?.compactMap { row -> Int? in
+            if case .int(let n) = row["i"] { return n }
+            return nil
+        }
+        expect(ids ?? [], c.ids, "recover " + c.text)
+    }
+    print("checked \(cases.gate.count) quiz sources, \(cases.broken.count) damaged replies, options, focus and both prompts")
+}
+
 @main
 struct ParityFixtureTests {
     static func main() throws {
+        try checkQuizQuality()
         struct Quotations: Decodable {
             struct Sample: Decodable {
                 let name, text: String

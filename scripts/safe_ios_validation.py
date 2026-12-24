@@ -1679,6 +1679,8 @@ class Supervisor:
                                         "Jerreader/Core/Services/AIUsage.swift"], "test_chatgpt_plan"))
         # Same cases as the Android ParityFixturesTest, read from shared/parity/.
         suites.append(("parity-fixtures", ["Jerreader/Features/Library/QuotationColumns.swift",
+                                           "Jerreader/Core/Services/QuizQuality.swift",
+                                           "Jerreader/Core/Services/JerreaderStrictJSON.swift",
                                            learning + "WordReviewState.swift", learning + "SentencePractice.swift",
                                            "Jerreader/Data/Services/LibraryBackupPruner.swift",
                                            "Jerreader/Core/Models/LanguageCode.swift",
@@ -1811,7 +1813,7 @@ class Supervisor:
         # 2.10.0 R3 batch 2: the prompts, validators and planner of 整理、备题、分级 (the system sentences are compared with
         # Android's Kotlin file), 主动度, English exam levels, the JLPT list and its pinned hash, the reminder times, the
         # limits, the FSRS conversion of old records, and the structured-call flow over the real validators.
-        suites.append(("learning-tasks", ["Jerreader/Core/Services/LearningTaskLogic.swift",
+        suites.append(("learning-tasks", ["Jerreader/Core/Services/QuizQuality.swift", "Jerreader/Core/Services/LearningTaskLogic.swift",
                                           "Jerreader/Core/Services/ExamTags.swift",
                                           "Jerreader/Core/Services/LearningFoundationRules.swift",
                                           "Jerreader/Core/Services/JerreaderFSRS.swift",
@@ -1825,7 +1827,7 @@ class Supervisor:
         # the settings copy, the privacy facts, the sense-follow rules and the quiz scope.
         suites.append(("learning-ui-logic", ["Jerreader/Core/Services/LearningUIRules.swift",
                                              "Jerreader/Core/Services/QuizScope.swift",
-                                             "Jerreader/Core/Services/LearningTaskLogic.swift",
+                                             "Jerreader/Core/Services/QuizQuality.swift", "Jerreader/Core/Services/LearningTaskLogic.swift",
                                              "Jerreader/Core/Services/ExamTags.swift",
                                              "Jerreader/Core/Services/LearningFoundationRules.swift",
                                              "Jerreader/Core/Services/JerreaderFSRS.swift",

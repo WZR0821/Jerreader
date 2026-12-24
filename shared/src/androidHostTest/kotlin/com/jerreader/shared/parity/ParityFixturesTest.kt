@@ -60,6 +60,34 @@ import org.json.JSONObject
  * does not make fails one of the two.
  */
 class ParityFixturesTest {
+    @Test fun quizQuality() {
+        val rows = fixture("quiz_quality.json")
+        val gate = com.jerreader.shared.ai.QuizTextGate
+        assertEquals(rows.getString("system"), com.jerreader.shared.ai.QuizAuthorPrompt.SYSTEM)
+        assertEquals(rows.getString("audit"), com.jerreader.shared.ai.QuizAuthorPrompt.AUDIT)
+        assertEquals(true, rows.getJSONArray("gate").length() >= 60)
+        rows.getJSONArray("gate").objects().forEach { c ->
+            assertEquals(c.getBoolean("allowed"), gate.admits(c.getString("source"), c.getString("translation"),
+                c.getString("language")), c.toString())
+        }
+        val groups = rows.getJSONArray("equivalent")
+        repeat(groups.length()) {
+            val group = groups.getJSONArray(it).strings()
+            assertEquals(1, group.map(gate::key).distinct().size, group.toString())
+        }
+        rows.getJSONArray("focus").objects().forEach { c ->
+            assertEquals(c.getBoolean("valid"), gate.contains(c.getString("source"), c.getString("part")), c.toString())
+        }
+        rows.getJSONArray("choices").objects().forEach { c ->
+            assertEquals(c.getBoolean("valid"), gate.distinct(c.getJSONArray("options").strings()), c.toString())
+        }
+        rows.getJSONArray("broken").objects().forEach { c ->
+            val ids = c.getJSONArray("ids")
+            val result = gate.recover(c.getString("text"))?.array("x")?.map { ((it as JsonValue.Obj)["i"] as JsonValue.Num).raw.toInt() }
+            assertEquals(List(ids.length()) { ids.getInt(it) }, result, c.toString())
+        }
+    }
+
     @Test fun verticalQuotations() {
         fixture("home_quotation.json").getJSONArray("cases").objects().forEach { row ->
             val result = com.jerreader.shared.ui.QuotationColumns.fit(row.getString("text"),
