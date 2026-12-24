@@ -69,6 +69,7 @@ struct LearningActionStyle: ButtonStyle {
     enum Kind { case plain, filled, tinted }
     var kind: Kind = .plain
     var horizontalInset: CGFloat = 18
+    var minHeight: CGFloat = 44
     var appearance = StoreAppearance()
     @Environment(\.isEnabled) private var enabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -87,7 +88,7 @@ struct LearningActionStyle: ButtonStyle {
             .foregroundStyle(ink)
             .padding(.horizontal, kind == .plain ? 0 : horizontalInset)
             .padding(.vertical, 8)
-            .frame(minHeight: 44)
+            .frame(minHeight: minHeight)
             .background {
                 switch kind {
                 case .filled:

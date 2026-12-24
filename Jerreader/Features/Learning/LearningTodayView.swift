@@ -592,8 +592,17 @@ struct RecentPracticePanel: View {
     }
 
     @Environment(\.accessibilityReduceMotion) private var reduce
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var swap: Task<Void, Never>?
     @State private var turning = false
+    private var barInk: Color {
+        barLook.dark ? JerreaderTheme.text : barLook.palette.shelfLabelText.storeColor
+    }
+
+    private func secondaryLabel(_ title: String) -> some View {
+        Text(title).lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: .infinity)
+    }
+
     private var sample: String {
         cacheLines.dropFirst(cacheOffset).first?.sourceText ?? filtered.first?.sourceText ?? "雨がやんだ。"
     }
@@ -630,11 +639,17 @@ struct RecentPracticePanel: View {
                 NavigationLink { AppGuideView(learning: true) } label: { Text("使用说明").underline() }
                     .accessibilityIdentifier("practice-help")
             }.font(.subheadline.weight(.semibold)).padding(.horizontal, 10).frame(minHeight: 44)
-                .foregroundStyle(barLook.palette.shelfLabelText.storeColor)
-                .tint(barLook.palette.shelfLabelText.storeColor)
-                .background(StorePanel(kind: .label))
+                // In the dark the clip bar is a board of the theme, not the pale label.
+                .foregroundStyle(barInk)
+                .tint(barInk)
+                .background(StorePanel(kind: barLook.dark ? .panel : .label))
+            PracticeManuscript(source: sample, prompt: cacheLines.dropFirst(cacheOffset).first?.translatedText ?? filtered.first?.translatedText ?? "雨停了。").modifier(PaperTurn(degrees: turning ? 88 : 0))
             HStack(spacing: 8) {
-                PracticeManuscript(source: sample, prompt: cacheLines.dropFirst(cacheOffset).first?.translatedText ?? filtered.first?.translatedText ?? "雨停了。").modifier(PaperTurn(degrees: turning ? 88 : 0))
+                Button { launch = PracticeLaunch(sentences: Array(filtered.prefix(5))) } label: {
+                    Text("练最近译句").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(LearningActionStyle(kind: .filled, minHeight: 46))
+                .disabled(filtered.isEmpty || turning).accessibilityIdentifier("practice-recent")
                 if cacheLines.count > 5 {
                     Button(action: shuffle) {
                         Image(systemName: "arrow.triangle.2.circlepath").font(.title3)
@@ -642,26 +657,31 @@ struct RecentPracticePanel: View {
                     }.accessibilityLabel("换一组").disabled(turning)
                 }
             }
-            LearningActions {
-                Button("练最近译句") { launch = PracticeLaunch(sentences: Array(filtered.prefix(5))) }
-                    .buttonStyle(LearningActionStyle(kind: .filled)).disabled(filtered.isEmpty).accessibilityIdentifier("practice-recent")
+            // Two to a row at one width; large text takes a single column.
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: typeSize >= .xxLarge ? 1 : 2), spacing: 8) {
                 if !cacheLines.isEmpty {
-                    Button("从翻译缓存出题 · 本机练习") {
+                    Button {
                         cacheOffset = 0
                         launch = PracticeLaunch(sentences: Array(cacheLines.prefix(5)))
-                    }.accessibilityIdentifier("practice-cache")
+                    } label: { secondaryLabel("从翻译缓存出题 · 本机练习") }
+                    .accessibilityIdentifier("practice-cache")
                 }
                 if !recent.isEmpty {
-                    Button("本周重练") { launch = PracticeLaunch(sentences: thisWeek) }.disabled(thisWeek.isEmpty)
+                    Button { launch = PracticeLaunch(sentences: thisWeek) } label: { secondaryLabel("本周重练") }
+                        .disabled(thisWeek.isEmpty)
                 }
                 if !due.isEmpty {
-                    Button("今天复习 · 已译句 \(due.count)") { launch = PracticeLaunch(sentences: due, reviewing: true) }
+                    Button { launch = PracticeLaunch(sentences: due, reviewing: true) } label: {
+                        secondaryLabel("今天复习 · 已译句 \(due.count)")
+                    }
                 }
-                Button("试一题") {
+                Button {
                     launch = PracticeLaunch(sentences: [.init(sourceText: "雨がやんだ。", translatedText: "雨停了。",
                         sourceLanguage: "ja", targetLanguage: "zh-Hans", providerIdentifier: "demo")])
-                }.accessibilityIdentifier("practice-try")
-            }.buttonStyle(LearningActionStyle(kind: .tinted)).disabled(turning)
+                } label: { secondaryLabel("试一题") }
+                .accessibilityIdentifier("practice-try")
+            }
+            .buttonStyle(LearningActionStyle(kind: .tinted, horizontalInset: 6, minHeight: 36)).disabled(turning)
         }
         .tint(JerreaderTheme.text).buttonStyle(.borderless)
         .padding(12).background(StorePanel(kind: .hero))
