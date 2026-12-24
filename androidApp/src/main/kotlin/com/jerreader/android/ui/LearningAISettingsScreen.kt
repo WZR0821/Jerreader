@@ -129,7 +129,7 @@ internal fun LearningAISettingsPage(
         pendingAction = null
         if (!granted) {
             if (action == "reminder") setSettings { it.copy(reminderEnabled = false) }
-            notice = "没有通知权限，复习提醒没有开启。可以在系统设置里允许通知后再试。"
+            notice = "通知没有开启。请到 系统设置 › 通知 › Jerreader 允许后再打开。"
         } else when (action) {
             "reminder" -> { setSettings { it.copy(reminderEnabled = true) }; notice = null }
             "test" -> { notice = if (reminder.sendTestNotification()) null else "通知被系统关闭了，没有发出测试通知。" }

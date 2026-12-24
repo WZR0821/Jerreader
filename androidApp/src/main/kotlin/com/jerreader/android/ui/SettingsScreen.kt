@@ -1376,11 +1376,7 @@ internal fun learningProactivityTitle(value: LearningProactivity): String = when
 /** iOS `quickSentenceInteractionDescription`. */
 private fun quickTranslationDescription(preferences: TranslationPreferences): String {
     val target = if (preferences.quickTranslationUnit == QuickTranslationUnit.SENTENCE) "句子" else "段落"
-    return when (preferences.readerEdgeMode) {
-        ReaderEdgeMode.OFF -> "轻点正文翻译当前$target，轻扫或用上下页按钮翻页。"
-        ReaderEdgeMode.BLANK -> "只在两侧空白处轻点翻页，文字仍可查词或翻译。"
-        ReaderEdgeMode.FULL -> "轻点正文中间翻译当前$target，点按两侧翻页。"
-    }
+    return "轻点正文翻译当前$target。长按可智能补全，拖动手柄后按最终框选内容翻译。"
 }
 
 @Composable
