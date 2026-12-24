@@ -860,13 +860,27 @@ internal class LibraryBookActions(
 }
 
 @Composable
-internal fun LibraryBookMenu(expanded: Boolean, dismiss: () -> Unit, actions: LibraryBookActions) {
+internal fun LibraryBookMenu(
+    expanded: Boolean,
+    dismiss: () -> Unit,
+    actions: LibraryBookActions,
+    /** 首页的书：iOS 用确认菜单，顶上是书名、各项不带图标；网格里的长按菜单带图标、没有书名。 */
+    title: String? = null
+) {
     if (!expanded) return
     DropdownMenu(expanded = true, onDismissRequest = dismiss) {
+        if (title != null) Text(
+            title,
+            style = MaterialTheme.typography.labelMedium,
+            color = jerreaderPalette.secondaryText,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp).semantics { heading() }
+        )
         actions.entries().forEach { item ->
             val ink = if (item.destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
             DropdownMenuItem(text = { Text(item.name, color = ink) },
-                leadingIcon = { JerreaderGlyph(item.icon, ink, Modifier.size(18.dp)) },
+                leadingIcon = if (title != null) null else ({ JerreaderGlyph(item.icon, ink, Modifier.size(18.dp)) }),
                 onClick = { dismiss(); item.perform() })
         }
     }

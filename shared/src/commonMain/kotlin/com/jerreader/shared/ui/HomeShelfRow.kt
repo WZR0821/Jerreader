@@ -306,7 +306,7 @@ internal fun HomeShelfRow(
                                 rotationZ = angle
                                 transformOrigin = TransformOrigin(.5f, 1f)
                             }) {
-                            if (menuId == s.book.id) LibraryBookMenu(true, { menuId = null }, operations)
+                            if (menuId == s.book.id) LibraryBookMenu(true, { menuId = null }, operations, title = s.book.title)
                             if (i != active && transfer.hidden != s.book.id) {
                                 BookBinding(s, if (s.face) 1f else 0f, s.width / 2, 0f, column, cover)
                                 val progress = s.book.lastReadProgress

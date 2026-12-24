@@ -145,7 +145,7 @@ internal fun HomeDeskView(
                             CustomAccessibilityAction("下一本") { swap(1); true }
                         ) + actions.spoken()
                     }, contentAlignment = Alignment.TopCenter) {
-                    if (actions != null && menuVisible) LibraryBookMenu(true, { menuVisible = false }, actions)
+                    if (actions != null && menuVisible) LibraryBookMenu(true, { menuVisible = false }, actions, title = book?.title)
                     for (i in layers downTo 1) {
                         Spacer(Modifier.offset((sign * 1.15f * i).dp, (i * 1.15f).dp).matchParentSize()
                             .background(p.pageEdges[(i - 1) % p.pageEdges.size], RoundedCornerShape(JerreaderRadius.leaf)))
