@@ -5,6 +5,8 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.jerreader.android.LibraryEvent
+import com.jerreader.android.LibraryPrompt
 import com.jerreader.android.LibraryViewModel
 import com.jerreader.android.comic.ComicBookStateStore
 import com.jerreader.android.data.JerreaderDatabase
@@ -26,6 +28,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -63,7 +67,7 @@ class ImportFileSelectionTest {
             scope.launch { viewModel.uiState.collect { latest.set(it) } }
         }
 
-        /** Hands [uri] to the entrance of a pick and waits for the shelf's say. */
+        /** Hands [uri] to the entrance of a pick and waits for the shelf's say: an alert, or the bottom notice. */
         fun pick(uri: Uri, request: LibraryImportRequest): LibraryUiState {
             clear()
             viewModel.importPicked(uri, request)
@@ -77,15 +81,21 @@ class ImportFileSelectionTest {
             return settled()
         }
 
-        private fun clear() {
+        fun clear() {
             viewModel.clearMessage()
+            viewModel.dismissPrompt()
             waitFor("the old message to go") { latest.get().message == null && !latest.get().isImporting }
         }
 
         private fun settled(): LibraryUiState {
-            waitFor("the shelf's message") { latest.get().message != null && !latest.get().isImporting }
+            waitFor("the shelf's answer") {
+                (viewModel.prompt.value != null || latest.get().message != null) && !latest.get().isImporting
+            }
             return latest.get()
         }
+
+        /** The alert on the shelf; a test failure when there is none. */
+        fun notice(): LibraryPrompt.Notice = viewModel.prompt.value as LibraryPrompt.Notice
 
         val books get() = latest.get().books
 
@@ -153,10 +163,12 @@ class ImportFileSelectionTest {
                 { library.handedOver(file) }
             )) {
                 val state = action()
-                assertEquals("导入中断，请检查文件、访问权限和可用空间后重试。", state.message)
+                assertEquals("无法导入文档", library.notice().title)
+                assertEquals("无法读取所选文件。请确认文件仍在“文件”App 中并重新选择。", library.notice().message)
                 assertTrue(state.books.isEmpty())
                 assertTrue(library.root.walkTopDown().none { it.isFile && it.name.endsWith(".part") })
             }
+            library.clear()
             library.viewModel.importFromPicker(listOf(file, fileUri("样本.txt")), request)
             library.until("batch after read error") {
                 it.importPageClosings == 1 && !it.isImporting && library.viewModel.prompt.value != null
@@ -212,7 +224,9 @@ class ImportFileSelectionTest {
                 assertTrue(sample.reportedType in LibraryImportChoice.ALL.mimeTypes(request.shelf))
 
                 val state = library.pick(uri, request)
-                assertTrue("${sample.name}: ${state.message}", state.message!!.endsWith("已导入。"))
+                assertEquals(sample.name, "导入成功", library.notice().title)
+                assertTrue("${sample.name}: ${library.notice().message}", library.notice().message.endsWith("加入书架。"))
+                assertNull(sample.name, state.message)
                 imported += 1
                 val shelf = library.booksAfterSettling(imported)
                 assertEquals(sample.name, expectedSourceFormat.getValue(extension), shelf.maxByOrNull { it.importedAtEpochMillis }!!.sourceFormat)
@@ -230,12 +244,14 @@ class ImportFileSelectionTest {
                 assertEquals(expectedMessage, ImportFileCheck.mismatchMessage(extension))
 
                 val state = library.pick(fileUri(sample.name), requestFor(extension))
-                assertEquals(sample.name, expectedMessage, state.message)
+                assertEquals(sample.name, "无法导入文档", library.notice().title)
+                assertEquals(sample.name, expectedMessage, library.notice().message)
                 assertTrue(sample.name, state.books.isEmpty())
                 // 全部 asks the same question of the same file.
                 val shelf = requestFor(extension).shelf
                 val all = library.pick(fileUri(sample.name), LibraryImportRequest(shelf, LibraryImportChoice.ALL))
-                assertEquals(sample.name, expectedMessage, all.message)
+                assertEquals(sample.name, "无法导入文档", library.notice().title)
+                assertEquals(sample.name, expectedMessage, library.notice().message)
                 assertTrue(all.books.isEmpty())
             }
             assertTrue(library.books.isEmpty())
@@ -272,7 +288,11 @@ class ImportFileSelectionTest {
             library.until("the reason gone for the new pick") { it.importProblem == null }
             // A good file: the page is asked to close, and the book imports through the same entrance.
             library.viewModel.importFromPicker(fileUri("样本.epub"), epub)
-            val good = library.until("the import's message") { it.message?.endsWith("已导入。") == true }
+            val good = library.until("the import's alert") {
+                library.viewModel.prompt.value != null && !it.isImporting
+            }
+            assertEquals("导入成功", library.notice().title)
+            assertTrue(library.notice().message, library.notice().message.endsWith("加入书架。"))
             assertNull(good.importProblem)
             assertEquals(closings + 1, good.importPageClosings)
             library.booksAfterSettling(1)
@@ -287,11 +307,16 @@ class ImportFileSelectionTest {
     fun theSameCheckRunsForABookAnotherAppHandsOver() {
         Harness(context).use { library ->
             val refused = library.handedOver(fileUri("冒充.epub"))
-            assertEquals("这不是 EPUB 文件，请重新选择。", refused.message)
+            assertEquals("无法导入文档", library.notice().title)
+            assertEquals("这不是 EPUB 文件，请重新选择。", library.notice().message)
             assertTrue(refused.books.isEmpty())
-            val accepted = library.handedOver(fileUri("样本.epub"))
-            assertTrue(accepted.message!!, accepted.message!!.endsWith("已导入。"))
-            library.booksAfterSettling(1)
+            // An accepted one says nothing and opens, as on iOS.
+            library.clear()
+            library.viewModel.importPublication(fileUri("样本.epub"))
+            val opened = runBlocking { withTimeout(120_000) { library.viewModel.events.first() } }
+            val book = library.booksAfterSettling(1).single()
+            assertEquals(book.id, (opened as LibraryEvent.OpenBook).bookId)
+            assertNull(library.viewModel.prompt.value)
         }
     }
 
@@ -329,9 +354,11 @@ class ImportFileSelectionTest {
             for (file in bookScan.files) {
                 val state = library.pick(ImportFolderScanner.fileUri(tree, file), books)
                 if (file.name == "冒充.epub") {
-                    assertEquals("这不是 EPUB 文件，请重新选择。", state.message)
+                    assertEquals("无法导入文档", library.notice().title)
+                    assertEquals("这不是 EPUB 文件，请重新选择。", library.notice().message)
                 } else {
-                    assertTrue("${file.name}: ${state.message}", state.message!!.endsWith("已导入。"))
+                    assertEquals(file.name, "导入成功", library.notice().title)
+                    assertNull(file.name, state.message)
                     imported += 1
                 }
                 library.booksAfterSettling(imported)
@@ -341,8 +368,8 @@ class ImportFileSelectionTest {
             val comicFiles = ImportFolderScanner.scan(resolver, tree, ImportFolderScanner.extensionsFor(comics)).files
                 .filter { it.extension == "azw3" || it.extension == "cbz" }
             for (file in comicFiles) {
-                val state = library.pick(ImportFolderScanner.fileUri(tree, file), comics)
-                assertTrue("${file.name}: ${state.message}", state.message!!.endsWith("已导入。"))
+                library.pick(ImportFolderScanner.fileUri(tree, file), comics)
+                assertEquals(file.name, "导入成功", library.notice().title)
             }
             val shelf = library.booksAfterSettling(6)
             assertNotNull(shelf.firstOrNull { it.sourceFormat == "comic" })

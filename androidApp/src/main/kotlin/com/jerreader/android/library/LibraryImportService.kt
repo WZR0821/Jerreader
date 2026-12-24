@@ -147,13 +147,15 @@ class LibraryImportService(
         var coverFileName: String? = null
         try {
             val asset = readium.assetRetriever.retrieve(staged.file).getOrElse {
-                throw LibraryImportException.InvalidEpub
+                throw if (sourceFormat == BookFormat.PDF) LibraryImportException.InvalidPdf
+                    else LibraryImportException.InvalidEpub
             }
             val publication = readium.publicationOpener.open(
                 asset,
                 allowUserInteraction = false
             ).getOrElse {
-                throw LibraryImportException.InvalidEpub
+                throw if (sourceFormat == BookFormat.PDF) LibraryImportException.InvalidPdf
+                    else LibraryImportException.InvalidEpub
             }
 
             var publicationClosed = false
@@ -253,15 +255,16 @@ object ImportSizeLimits {
 }
 
 sealed class LibraryImportException(message: String) : Exception(message) {
-    data object InvalidEpub : LibraryImportException("文件已损坏或无法解析。")
-    data object InvalidDocument : LibraryImportException("DOCX 文档已损坏或无法读取。")
-    data object EmptyDocument : LibraryImportException("文档中没有可阅读的正文。")
-    data object RestrictedPublication : LibraryImportException("该出版物受保护，Jerreader 不会尝试绕过 DRM。")
-    data object UnsupportedFormat : LibraryImportException("仅支持 EPUB、PDF、DOCX、TXT，以及 AZW3、MOBI、CBZ 漫画。")
+    data object InvalidEpub : LibraryImportException("这个文件不是有效的 EPUB，或文件已经损坏。")
+    data object InvalidPdf : LibraryImportException("这个文件不是有效的 PDF，或文件已经损坏。")
+    data object InvalidDocument : LibraryImportException("无法读取这个 DOCX。请确认文件没有损坏，并且不是旧式 .doc 文件。")
+    data object EmptyDocument : LibraryImportException("文档中没有找到可以阅读的正文。")
+    data object RestrictedPublication : LibraryImportException("这本电子书受 DRM 或其他加密保护，Jerreader不会尝试绕过保护。")
+    data object UnsupportedFormat : LibraryImportException("请选择 EPUB、PDF、DOCX、TXT，或 AZW3、MOBI、CBZ 漫画文件。")
     // 2.2.0 comics, in iOS `BookImportError`'s words.
     data object NotImageComic : LibraryImportException("这本 EPUB 的页面是文字，不是一页一张图的漫画。文字书请切到“小说”再导入。")
-    data object TextMobiUnsupported : LibraryImportException("这本 AZW3/MOBI 是文字书。Jerreader 目前只把 AZW3/MOBI 当漫画导入；文字书请先转换成 EPUB。")
-    data object InvalidComic : LibraryImportException("这本漫画无法读取，文件可能已经损坏或里面没有图片。")
+    data object TextMobiUnsupported : LibraryImportException("这本 AZW3/MOBI 是文字书。Jerreader 只把漫画类的 AZW3/MOBI 导入成漫画；文字书请先用 Calibre 等工具转成 EPUB 再导入。")
+    data object InvalidComic : LibraryImportException("没能从这个文件里读出漫画页面，文件可能已经损坏。")
     data object FileTooLarge : LibraryImportException("文件过大。当前上限为 TXT 20 MB、DOCX 100 MB、EPUB/PDF 300 MB、漫画 600 MB。")
 
     /**

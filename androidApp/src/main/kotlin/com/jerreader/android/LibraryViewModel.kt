@@ -203,14 +203,18 @@ class LibraryViewModel(
     /**
      * A file picked after "+" (2.5.0). Its name must fit the format chosen in
      * the import sheet: the picker can only let AZW3 and MOBI through as any
-     * binary data. On 漫画 an EPUB or PDF is read as a comic.
+     * binary data. On 漫画 an EPUB or PDF is read as a comic. A name that does
+     * not fit is a notice on the shelf, as on iOS; a file that is not what its
+     * name says fails the import itself.
      */
     fun importPicked(source: Uri, request: LibraryImportRequest) {
         if (operation.value.isImporting) return
         viewModelScope.launch {
-            val problem = checkPicked(source, request)
-            if (problem != null) {
-                operation.value = LibraryOperationState(message = problem)
+            val name = pickedName(source)
+            if (name != null && !LibraryShelfPolicy.accepts(request.choice, request.shelf, name)) {
+                operation.value = LibraryOperationState(
+                    message = LibraryShelfPolicy.wrongFileMessage(request.choice, request.shelf)
+                )
                 return@launch
             }
             importPublication(source, asComic = request.asComic, shelfAtImport = request.shelf, opensAfterImport = false)
@@ -360,16 +364,22 @@ class LibraryViewModel(
             // ends here, so the first-bytes check of 2.10.0 §2.5 is made here too.
             operation.value = LibraryOperationState(isImporting = true)
             importService.contentMismatch(source)?.let { message ->
-                operation.value = LibraryOperationState(message = message)
+                importFailed(message)
                 return@launch
             }
             runCatching { importService.importPublication(source, asComic, keepsOriginalLayout) }
                 .onSuccess { outcome ->
+                    // A pick of a book already on the shelf is refused, as on
+                    // iOS; one handed over by another app just opens it.
+                    if (outcome is LibraryImportOutcome.AlreadyImported && !opensAfterImport) {
+                        importFailed("这本电子书已经在书架中，无需重复导入。")
+                        return@onSuccess
+                    }
                     // The shelf follows the book to its section (2.5.0); an
                     // EPUB imported on 书籍 that turned out to be pictures
-                    // says so once the reader it opens closes.
+                    // says so, once the reader closes if it was opened.
                     landOn(LibraryShelfKind.of(outcome.book.sourceFormat))
-                    noticeAfterReader = (outcome as? LibraryImportOutcome.Imported)?.let { imported ->
+                    val notice = (outcome as? LibraryImportOutcome.Imported)?.let { imported ->
                         val sourceName = runCatching { importService.displayName(source) }.getOrDefault("")
                         LibraryShelfPolicy.importNotice(
                             shelfAtImport = shelfAtImport,
@@ -378,14 +388,20 @@ class LibraryViewModel(
                             importedSourceFormat = imported.book.sourceFormat
                         )
                     }
-                    operation.value = LibraryOperationState(
-                        message = when (outcome) {
-                            is LibraryImportOutcome.Imported -> "《${outcome.book.title}》已导入。"
-                            is LibraryImportOutcome.AlreadyImported -> "该文件已在书架中。"
-                        }
-                    )
-                    if (opensAfterImport || outcome is LibraryImportOutcome.AlreadyImported) {
+                    noticeAfterReader = notice.takeIf { opensAfterImport }
+                    operation.value = LibraryOperationState(message = notice.takeUnless { opensAfterImport })
+                    if (opensAfterImport) {
                         eventChannel.send(LibraryEvent.OpenBook(outcome.book.id))
+                    } else {
+                        val format = when (outcome.book.sourceFormat.lowercase()) {
+                            "comic" -> "漫画"
+                            "text" -> "TXT"
+                            else -> outcome.book.sourceFormat.uppercase()
+                        }
+                        promptState.value = LibraryPrompt.Notice(
+                            "导入成功",
+                            "《${outcome.book.title}》已作为 $format 加入书架。"
+                        )
                     }
                 }
                 .onFailure { error ->
@@ -394,16 +410,26 @@ class LibraryViewModel(
                         operation.value = LibraryOperationState()
                         promptState.value = LibraryPrompt.OpenOriginalLayout(source, error.message.orEmpty())
                     } else {
-                        operation.value = LibraryOperationState(
-                            message = when (error) {
-                                is java.io.IOException, is SecurityException -> "导入中断，请检查文件、访问权限和可用空间后重试。"
-                                else -> error.message ?: "无法导入该电子书。"
-                            }
-                        )
+                        importFailed(importFailureMessage(error))
                     }
                 }
         }
     }
+
+    /** One file that could not be imported: iOS's 无法导入文档. */
+    private fun importFailed(message: String) {
+        operation.value = LibraryOperationState()
+        promptState.value = LibraryPrompt.Notice("无法导入文档", message)
+    }
+
+    /** iOS `BookImportError`'s words for what Android throws as something else. */
+    private fun importFailureMessage(error: Throwable): String = when {
+        error is LibraryImportException -> error.message
+        error.message?.contains("ENOSPC") == true -> "无法将电子书保存到本机。请检查可用空间后重试。"
+        error is java.io.IOException || error is SecurityException ->
+            "无法读取所选文件。请确认文件仍在“文件”App 中并重新选择。"
+        else -> null
+    } ?: "导入过程中出现问题，请稍后重试。"
 
     /**
      * 截图成册 finished (2.6.0): a new comic lands on 漫画 and opens, as an
@@ -414,11 +440,15 @@ class LibraryViewModel(
             landOn(LibraryShelfKind.COMICS)
             when (finish) {
                 is ScreenshotImportFinish.Created -> {
-                    operation.value = LibraryOperationState(message = "《${finish.book.title}》已生成。")
+                    noticeAfterReader = "《${finish.book.title}》已生成。"
                     eventChannel.send(LibraryEvent.OpenBook(finish.book.id))
                 }
                 is ScreenshotImportFinish.Appended -> {
-                    operation.value = LibraryOperationState(message = finish.result.message)
+                    if (finish.result.stateSaved) {
+                        operation.value = LibraryOperationState(message = finish.result.message)
+                    } else {
+                        promptState.value = LibraryPrompt.Notice("已加入新页", finish.result.message)
+                    }
                 }
             }
         }

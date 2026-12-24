@@ -44,9 +44,7 @@ class ImmutablePublicationStore(
         checkCancelled: () -> Unit = {}
     ): StagedPublication {
         val displayName = resolvedDisplayName(source)
-        val format = requireNotNull(BookFormat.fromFileName(displayName)) {
-            "仅支持 EPUB、PDF、DOCX、TXT 和 AZW3、MOBI、CBZ 漫画。"
-        }
+        val format = BookFormat.fromFileName(displayName) ?: throw LibraryImportException.UnsupportedFormat
         val limit = maximumBytes(format)
         // A size the provider reports refuses the file without copying it;
         // the copy itself still counts, as a provider may not know or be wrong.
@@ -63,9 +61,8 @@ class ImmutablePublicationStore(
         )
 
         try {
-            val input = checkNotNull(context.contentResolver.openInputStream(source)) {
-                "无法读取所选文件。"
-            }
+            val input = context.contentResolver.openInputStream(source)
+                ?: throw java.io.IOException("无法读取所选文件。")
             val snapshot = input.use { sourceStream ->
                 PublicationIntegrity.copyAndCapture(sourceStream, stagedFile, checkCancelled, limit)
             }
