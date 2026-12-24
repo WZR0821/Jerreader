@@ -5314,7 +5314,9 @@ class ReaderActivity : AppCompatActivity() {
                     language = translationSourceLanguage(state)
                 )
                 if (expansion == null) {
-                    readerAlertMessage = "未找到可确认的跨页完整句段，请在页边界附近重新选择。"
+                    // iOS words a PDF's apart: it has no further text to look in.
+                    readerAlertMessage = if (pdfController != null) "当前选区附近没有更多可扩展的完整句段。"
+                    else "未找到可确认的跨页完整句段，请在页边界附近重新选择。"
                     return@launch
                 }
                 // The completed passage reaches past the selection, so there
