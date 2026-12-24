@@ -764,6 +764,8 @@ class ComicReaderSession(
         loadState = ComicLoadState.Ready(opened.pageCount)
         if (initialLocatorJson == null) {
             saveProgress(immediate = true)
+        } else if (rawPageIndex(initialLocatorJson, opened.pageCount) == null) {
+            alertMessage = "保存的原句位置已失效，已打开书籍首页。"
         }
         flashRegionJson?.let { flashLearningRegion(it, currentPage) }
     }
@@ -801,7 +803,7 @@ class ComicReaderSession(
         appearance = next
         val encoded = encodeStoredReaderPreferences(next, storedEpubPreferences)
         graph.applicationScope.launch {
-            runCatching { graph.repository.updatePreferences(bookId, encoded) }
+            noteSave(runCatching { graph.repository.updatePreferences(bookId, encoded) })
         }
     }
 
@@ -3011,6 +3013,19 @@ class ComicReaderSession(
         }
     }
 
+    private var reportedSaveFailure = false
+
+    /** iOS `saveModelChanges`: the first save that fails is said once, until one lands again. */
+    private fun noteSave(result: Result<*>) {
+        val error = result.exceptionOrNull()
+        if (error == null) {
+            reportedSaveFailure = false
+        } else if (error !is kotlinx.coroutines.CancellationException && !reportedSaveFailure) {
+            reportedSaveFailure = true
+            alertMessage = "阅读进度或设置暂时无法保存。请检查本机存储空间；App 会在下一次进度更新时继续尝试。"
+        }
+    }
+
     private fun saveProgress(immediate: Boolean = false) {
         val count = (loadState as? ComicLoadState.Ready)?.pageCount ?: return
         val page = currentPage
@@ -3021,16 +3036,16 @@ class ComicReaderSession(
         saveJob?.cancel()
         if (immediate) {
             graph.applicationScope.launch {
-                runCatching {
+                noteSave(runCatching {
                     graph.repository.updateReadingProgress(bookId, locator, System.currentTimeMillis(), progress)
-                }
+                })
             }
         } else {
             saveJob = scope.launch {
                 delay(700)
-                runCatching {
+                noteSave(runCatching {
                     graph.repository.updateReadingProgress(bookId, locator, System.currentTimeMillis(), progress)
-                }
+                })
             }
         }
     }

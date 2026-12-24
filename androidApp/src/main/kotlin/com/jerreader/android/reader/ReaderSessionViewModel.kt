@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import com.jerreader.shared.library.LibraryRepository
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
  * The part of a reading session that is not tied to the Readium fragment.
@@ -20,10 +21,18 @@ class ReaderSessionViewModel(
     repository: LibraryRepository,
     writeScope: CoroutineScope
 ) : ViewModel() {
+    /** iOS `hasReportedPersistenceFailure`: set by a save that fails, cleared by the next one that lands. */
+    internal val saveFailed = MutableStateFlow(false)
+
     internal val recorder = ReadingSessionRecorder(
         repository = repository,
         writeScope = writeScope,
-        onWriteFailure = { what, error -> Log.w(TAG, "Unable to save $what", error) }
+        onPositionSaved = { saveFailed.value = false },
+        onWriteFailure = { what, error ->
+            Log.w(TAG, "Unable to save $what", error)
+            // The reading time is not the place or the settings; iOS says nothing for it.
+            if (what == ReadingSessionRecorder.PROGRESS_WRITE) saveFailed.value = true
+        }
     )
 
     override fun onCleared() {

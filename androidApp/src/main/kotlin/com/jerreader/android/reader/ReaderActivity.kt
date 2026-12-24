@@ -926,6 +926,12 @@ class ReaderActivity : AppCompatActivity() {
         updateSystemBarAppearance()
         installBackToCloseWindow()
         lifecycleScope.launch { resolveAndOpenPublication() }
+        // Said once for a run of failed saves; the flag clears with the next one that lands.
+        lifecycleScope.launch {
+            session.saveFailed.collect { failed ->
+                if (failed) readerAlertMessage = "阅读进度或设置暂时无法保存。请检查本机存储空间；App 会在下一次进度更新时继续尝试。"
+            }
+        }
         // 本章还剩约 N 分钟 also moves while the reader stays on one page.
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -1877,6 +1883,7 @@ class ReaderActivity : AppCompatActivity() {
         rootView?.setBackgroundColor(pageColorArgb())
         updateSystemBarAppearance()
 
+        noteStaleLocator()
         when {
             openedPublication.conformsTo(Publication.Profile.EPUB) -> {
                 val outline = withContext(Dispatchers.IO) {
@@ -2770,8 +2777,17 @@ class ReaderActivity : AppCompatActivity() {
 
         val bookId = book?.id ?: return
         val serialized = encodeStoredReaderPreferences(appearance, updated)
+        val saveFailed = session.saveFailed
         graph.applicationScope.launch {
-            graph.repository.updatePreferences(bookId, serialized)
+            try {
+                graph.repository.updatePreferences(bookId, serialized)
+                saveFailed.value = false
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                android.util.Log.w("JerreaderReader", "Unable to save reader settings", error)
+                saveFailed.value = true
+            }
         }
     }
 
@@ -3488,7 +3504,8 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     private fun saveAnnotation(
-        target: PendingAnnotation, note: String, color: String, onSaved: () -> Unit = {}
+        target: PendingAnnotation, note: String, color: String,
+        failure: String = "暂时无法保存笔记，请稍后重试。", onSaved: () -> Unit = {}
     ) {
         val libraryBook = book ?: return
         lifecycleScope.launch {
@@ -3509,7 +3526,7 @@ class ReaderActivity : AppCompatActivity() {
                 )
             } }.isSuccess
             if (!saved) {
-                readerAlertMessage = "暂时无法保存笔记，请稍后重试。"
+                readerAlertMessage = failure
                 return@launch
             }
             onSaved()
@@ -4854,7 +4871,10 @@ class ReaderActivity : AppCompatActivity() {
             annotateTranslatedText(text)
             return
         }
-        val pageLocator = pdfSelectionLocator() ?: latestLocator ?: return
+        val pageLocator = pdfSelectionLocator() ?: latestLocator ?: run {
+            readerAlertMessage = HIGHLIGHT_INVALID_SELECTION
+            return
+        }
         val geometryJson = pdfTranslationController?.selectionGeometry()?.let { geometry ->
             JSONArray().put(
                 JSONObject()
@@ -4877,7 +4897,7 @@ class ReaderActivity : AppCompatActivity() {
                 otherTexts = listOfNotNull(selected?.text?.highlight),
                 geometryJson = geometryJson
             )
-            saveAnnotation(draft, note = "", color = draft.color) { showCardToast("已划线") }
+            saveAnnotation(draft, note = "", color = draft.color, failure = HIGHLIGHT_SAVE_FAILED) { showCardToast("已划线") }
         }
     }
 
@@ -5440,7 +5460,10 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     private fun annotateTranslatedText(text: String) {
-        val pageLocator = pdfSelectionLocator() ?: latestLocator ?: return
+        val pageLocator = pdfSelectionLocator() ?: latestLocator ?: run {
+            readerAlertMessage = NOTE_NO_SELECTION
+            return
+        }
         val geometryJson = pdfTranslationController?.selectionGeometry()?.let { geometry ->
             JSONArray().put(
                 JSONObject()
@@ -6135,6 +6158,15 @@ class ReaderActivity : AppCompatActivity() {
         return PublicationSnapshot(path, sha256, lastModified)
     }
 
+    /** 回到原文 to a place this book no longer has: it opens at the first page, and says so (as iOS). */
+    private fun noteStaleLocator() {
+        val json = intent.getStringExtra(EXTRA_INITIAL_LOCATOR) ?: return
+        val href = runCatching { Locator.fromJSON(JSONObject(json)) }.getOrNull()?.href?.toString()?.substringBefore('#')
+        if (href == null || readingOrder.none { it.url().toString().substringBefore('#') == href }) {
+            readerAlertMessage = "保存的原句位置已失效，已打开书籍首页。"
+        }
+    }
+
     private fun parseLocator(json: String): Locator? = runCatching {
         Locator.fromJSON(JSONObject(json))
     }.getOrNull()?.let { locator ->
@@ -6205,6 +6237,9 @@ class ReaderActivity : AppCompatActivity() {
         /** iOS `ReadingAnnotationError.invalidSelection`. */
         private const val NOTE_INVALID_SELECTION = "当前选区暂时无法保存，请重新选择文字后再试。"
         private const val VOCABULARY_FAILED = "暂时无法加入生词本，请稍后重试。"
+        private const val HIGHLIGHT_INVALID_SELECTION = "当前选区暂时无法划线，请重新选择文字后再试。"
+        private const val HIGHLIGHT_SAVE_FAILED = "暂时无法保存划线，请稍后重试。"
+        private const val NOTE_NO_SELECTION = "当前选区暂时无法添加笔记，请重新选择文字后再试。"
         /** iOS `manualRetryCooldown`. */
         private const val RETRY_COOLDOWN_MILLIS = 5_000L
         /** The system text size from which 原文修订 opens in a dialog, as the comic reader's. */

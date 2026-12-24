@@ -27,6 +27,7 @@ internal class ReadingSessionRecorder(
     private val writeScope: CoroutineScope,
     private val clock: () -> Long = System::currentTimeMillis,
     private val debounceMillis: Long = PROGRESS_SAVE_DEBOUNCE_MILLIS,
+    private val onPositionSaved: () -> Unit = {},
     private val onWriteFailure: (what: String, error: Throwable) -> Unit = { _, _ -> }
 ) {
     private data class Position(
@@ -139,10 +140,11 @@ internal class ReadingSessionRecorder(
                         )
                     }.onSuccess {
                         lastWrittenSequence = next.sequence
+                        onPositionSaved()
                     }.onFailure { error ->
                         // Keep it for the next pause unless a newer position came in.
                         synchronized(lock) { if (pending == null) pending = next }
-                        onWriteFailure("reading progress", error)
+                        onWriteFailure(PROGRESS_WRITE, error)
                     }
                 }
             }
@@ -162,6 +164,7 @@ internal class ReadingSessionRecorder(
 
     companion object {
         const val PROGRESS_SAVE_DEBOUNCE_MILLIS = 500L
+        const val PROGRESS_WRITE = "reading progress"
         const val MINIMUM_RECORDED_READING_SECONDS = 3.0
     }
 }
