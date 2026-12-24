@@ -359,7 +359,7 @@ fun TranslationCardText(
         if ((coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f) <= 0f) return@LaunchedEffect
         pulse.animateTo(
             targetValue = 0.35f,
-            animationSpec = infiniteRepeatable(tween(durationMillis = 450, easing = FastOutSlowInEasing), RepeatMode.Reverse)
+            animationSpec = infiniteRepeatable(tween(durationMillis = 900, easing = FastOutSlowInEasing), RepeatMode.Reverse)
         )
     }
     val showsDot = isStreaming || presence > 0f

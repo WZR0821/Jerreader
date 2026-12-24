@@ -560,7 +560,7 @@ fun ReaderLoadingView(title: String, detail: String, modifier: Modifier = Modifi
     Column(
         modifier = modifier
             .padding(28.dp)
-            .jerreaderPaperCard(RoundedCornerShape(JerreaderRadius.hero))
+            .jerreaderPaperCard(RoundedCornerShape(JerreaderRadius.hero), raised = true)
             .padding(26.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp)

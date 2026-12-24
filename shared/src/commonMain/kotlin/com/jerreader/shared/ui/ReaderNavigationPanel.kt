@@ -386,7 +386,7 @@ private fun SearchSection(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)
             ) {
-                CircularProgressIndicator(Modifier.size(28.dp), color = colors.accent, strokeWidth = 2.5.dp)
+                CircularProgressIndicator(Modifier.size(20.dp), color = colors.accent, strokeWidth = 2.dp)
                 Text("正在搜索整本书…", style = MaterialTheme.typography.bodyMedium, color = colors.secondaryText)
             }
             phase == BookSearchPhase.EMPTY -> NavigationEmpty(JerreaderIcon.SEARCH, "没有找到匹配结果", "试试更短的词或检查输入。")

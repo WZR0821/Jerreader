@@ -484,9 +484,11 @@ private fun ComicReaderScreen(
                 .padding(top = topReservedDp, bottom = bottomReservedDp)
         ) {
             when (load) {
-                ComicLoadState.Loading -> CircularProgressIndicator(
-                    modifier = Modifier.align(Alignment.Center),
-                    color = palette.accent
+                // iOS opens a comic behind the same card as any book.
+                ComicLoadState.Loading -> com.jerreader.shared.ui.ReaderLoadingView(
+                    title = session.title.takeIf(String::isNotEmpty)?.let { "正在打开《$it》" } ?: "正在打开…",
+                    detail = "正在由 Readium 解析 漫画 内容",
+                    modifier = Modifier.align(Alignment.Center)
                 )
                 is ComicLoadState.Failed -> ReaderFailureView(
                     message = load.message,
@@ -729,7 +731,8 @@ private fun ComicReaderScreen(
                         ComicPillAction("停止", session.pageTranslation::stop, tag = "comic-page-translate-stop")
                     ),
                     modifier = Modifier.testTag("comic-page-translate-progress"),
-                    endPadding = 8.dp
+                    endPadding = 8.dp,
+                    spacing = 10.dp
                 )
                 pageFailure != null -> ComicNoticePill(
                     message = ComicPageTranslationPolicy.FAILURE_MESSAGE,
@@ -921,7 +924,9 @@ private fun ComicNoticePill(
     busy: Boolean = false,
     actions: List<ComicPillAction> = emptyList(),
     /** iOS trails 整页翻译's progress with 8, every other bar with 16. */
-    endPadding: Dp = 16.dp
+    endPadding: Dp = 16.dp,
+    /** iOS sets 整页翻译's progress 10 apart, every other bar 12. */
+    spacing: Dp = 12.dp
 ) {
     val palette = jerreaderPalette
     val pillShape = CircleShape
@@ -932,10 +937,10 @@ private fun ComicNoticePill(
         shape = pillShape,
         color = Color.Transparent
     ) {
-        // iOS: caption semibold, the actions bold accent, 12 apart, 16 at the sides, 42 high.
+        // iOS: caption semibold, the actions bold accent, 16 at the sides, 42 high.
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(spacing),
             modifier = Modifier
                 .heightIn(min = 42.dp)
                 .padding(start = 16.dp, end = endPadding)
@@ -1120,9 +1125,10 @@ internal fun ComicPage(
         val image = bitmap
         if (image == null) {
             if (loadingPage) {
+                // iOS: the system's grey spinner.
                 CircularProgressIndicator(
                     modifier = Modifier.align(Alignment.Center),
-                    color = palette.accent
+                    color = palette.secondaryText
                 )
             } else {
                 Column(
