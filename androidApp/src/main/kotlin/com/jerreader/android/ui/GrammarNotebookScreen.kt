@@ -79,8 +79,11 @@ fun GrammarNotebookScreen(graph: AppGraph) {
     } }
     val filtered = remember(notes, search) { notes.filter { search.isBlank() || listOf(it.title, it.sentence, it.explanation, it.tags,
         it.language, learningLanguageName(it.language)).any { value -> value.contains(search, ignoreCase = true) } } }
+    // Empty, the guidance moves onto the empty card instead of lying on the scene.
+    val bare = search.isEmpty() && filtered.isEmpty() && visible.isEmpty()
+    val guidance = "在解析结果中保存已有解释，可在这里编辑标题、语言、解释和标签。"
     LearningPage {
-        item(key = "hint") { LearningHint("在解析结果中保存已有解释，可在这里编辑标题、语言、解释和标签。") }
+        if (!bare) item(key = "hint") { LearningHint(guidance) }
         item(key = "search") {
             LearningTextField("搜索标题、原句、解释或标签", search, icon = JerreaderIcon.SEARCH) { search = it }
         }
@@ -138,6 +141,7 @@ fun GrammarNotebookScreen(graph: AppGraph) {
                         JerreaderIconTile(if (notes.isEmpty()) JerreaderIcon.NOTE else JerreaderIcon.SEARCH)
                         Text(if (search.isEmpty()) "还没有语法点或收藏。" else "没有找到匹配的语法。", color = secondary)
                     }
+                    if (bare) LearningHint(guidance)
                 }
             }
         }

@@ -580,7 +580,7 @@ fun ReviewSessionScreen(
                 }
             }
         }
-        if (showsManage) {
+        if (showsManage && manageRows.isNotEmpty()) {
             item(key = "manage-heading", contentType = "heading") { JerreaderLearningSectionHeading(title = "管理复习") }
             items(manageRows, key = { "manage:${it.first.lookupKey}" }, contentType = { "manage" }) { (word, state) ->
                 LearningCard {

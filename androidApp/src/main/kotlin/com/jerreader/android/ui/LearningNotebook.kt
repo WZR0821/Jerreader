@@ -104,6 +104,7 @@ import com.jerreader.android.learning.EncounterSummary
 import com.jerreader.shared.learning.VocabularyStatus
 import com.jerreader.shared.ui.JerreaderLearningChip
 import com.jerreader.shared.ui.JerreaderEmptyState
+import com.jerreader.shared.ui.JerreaderIconTile
 import com.jerreader.shared.ui.JerreaderGlyph
 import com.jerreader.shared.ui.JerreaderIcon
 import com.jerreader.shared.ui.JerreaderKindDot
@@ -440,7 +441,9 @@ private fun NotebookWordsList(
             shelfSection()
             item(key = "controls", contentType = "controls") {
                 var filterOpen by remember { mutableStateOf(false) }
-                NotebookControlsRow(listOf(selectedBookId, status, menu, level, wordSource)) {
+                // With no cabinet above it, the search strip is the top of the paper.
+                NotebookControlsRow(listOf(selectedBookId, status, menu, level, wordSource),
+                    first = data.shelf.isEmpty() && menu != NotebookWordMenuFilter.NONE && menu != NotebookWordMenuFilter.SOUND_EFFECT) {
                     JerreaderSearchField(
                         value = search,
                         onValueChange = onSearch,
@@ -489,13 +492,15 @@ private fun NotebookWordsList(
             }
             if (rows.isEmpty()) {
                 item(key = "empty", contentType = "empty") {
-                    NotebookWordsEmpty(
-                        bookSelected = selectedBookId != null && search.isEmpty() && menu == NotebookWordMenuFilter.NONE && status == null,
-                        search = search,
-                        menu = menu,
-                        status = status,
-                        onContinue = { selectedBookId?.let(onContinueSelected) }
-                    )
+                    Box(Modifier.notebookPaper(last = true)) {
+                        NotebookWordsEmpty(
+                            bookSelected = selectedBookId != null && search.isEmpty() && menu == NotebookWordMenuFilter.NONE && status == null,
+                            search = search,
+                            menu = menu,
+                            status = status,
+                            onContinue = { selectedBookId?.let(onContinueSelected) }
+                        )
+                    }
                 }
             } else if (menu == NotebookWordMenuFilter.RECENT) {
                 days.forEach { day ->
@@ -751,7 +756,9 @@ private fun NotebookSentencesList(
             shelfSection()
             item(key = "controls", contentType = "controls") {
                 var sourceOpen by remember { mutableStateOf(false) }
-                NotebookControlsRow(listOf(bookId, source)) {
+                // Cards follow as sheets of their own, so a bare strip also closes its bottom before them.
+                NotebookControlsRow(listOf(bookId, source), first = data.shelf.isEmpty(),
+                    last = data.shelf.isEmpty() && rows.isNotEmpty()) {
                     JerreaderSearchField(
                         value = search,
                         onValueChange = onSearch,
@@ -779,22 +786,24 @@ private fun NotebookSentencesList(
             }
             if (rows.isEmpty()) {
                 item(key = "empty", contentType = "empty") {
-                    if (bookId != null && search.isEmpty() && source == NotebookSentenceSource.ALL) {
-                        Text(
-                            "这本还没有收下的词句",
-                            Modifier.fillMaxWidth().padding(vertical = 40.dp).testTag("notebook-empty-book"),
-                            style = JerreaderLearningType.headline,
-                            textAlign = TextAlign.Center
-                        )
-                    } else {
-                        val searching = search.isNotEmpty()
-                        JerreaderEmptyState(
-                            title = if (searching) "没有匹配内容" else "还没有收藏的句子",
-                            message = if (searching) "请尝试搜索其他原文、译文或书名。"
-                            else "阅读中在译文卡片的“更多”里点“收藏译文”，原句或漫画台词就会出现在这里。",
-                            icon = if (searching) JerreaderIcon.SEARCH else JerreaderIcon.SENTENCES,
-                            modifier = Modifier.padding(vertical = 40.dp)
-                        )
+                    Box(Modifier.notebookPaper(last = true)) {
+                        if (bookId != null && search.isEmpty() && source == NotebookSentenceSource.ALL) {
+                            Text(
+                                "这本还没有收下的词句",
+                                Modifier.fillMaxWidth().padding(vertical = 40.dp).testTag("notebook-empty-book"),
+                                style = JerreaderLearningType.headline,
+                                textAlign = TextAlign.Center
+                            )
+                        } else {
+                            val searching = search.isNotEmpty()
+                            JerreaderEmptyState(
+                                title = if (searching) "没有匹配内容" else "还没有收藏的句子",
+                                message = if (searching) "请尝试搜索其他原文、译文或书名。"
+                                else "阅读中在译文卡片的“更多”里点“收藏译文”，原句或漫画台词就会出现在这里。",
+                                icon = if (searching) JerreaderIcon.SEARCH else JerreaderIcon.SENTENCES,
+                                modifier = Modifier.padding(vertical = 40.dp)
+                            )
+                        }
                     }
                 }
             } else {
@@ -1063,11 +1072,12 @@ private fun NotebookShelfChip(
 // region 共同的部分
 
 @Composable
-private fun Modifier.notebookPaper(last: Boolean = false): Modifier {
+private fun Modifier.notebookPaper(last: Boolean = false, first: Boolean = false): Modifier {
     val palette = jerreaderPalette
     val radius = if (last) palette.store.radii.drawer.dp else 0.dp
+    val top = if (first) palette.store.radii.drawer.dp else 0.dp
     return fillMaxWidth().padding(horizontal = 31.dp)
-        .clip(RoundedCornerShape(bottomStart = radius, bottomEnd = radius))
+        .clip(RoundedCornerShape(topStart = top, topEnd = top, bottomStart = radius, bottomEnd = radius))
         .background(palette.store.homePaper).drawWithContent {
             drawContent()
             if (!last) drawLine(palette.line, androidx.compose.ui.geometry.Offset(10.dp.toPx(), size.height - .5f),
@@ -1076,7 +1086,8 @@ private fun Modifier.notebookPaper(last: Boolean = false): Modifier {
 }
 
 @Composable
-private fun NotebookControlsRow(filter: Any? = null, content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
+private fun NotebookControlsRow(filter: Any? = null, first: Boolean = false, last: Boolean = false,
+                                content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
     val offset = remember { Animatable(0f) }
     val reduced = LocalJerreaderReduceMotion.current
     var previous by remember { mutableStateOf(filter) }
@@ -1089,7 +1100,7 @@ private fun NotebookControlsRow(filter: Any? = null, content: @Composable androi
         }
     }
     Row(
-        Modifier.notebookPaper().graphicsLayer { translationY = offset.value * density }
+        Modifier.notebookPaper(last = last, first = first).graphicsLayer { translationY = offset.value * density }
             .padding(horizontal = 8.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1304,8 +1315,15 @@ private fun QuizNotebook(graph: AppGraph, search: String, setSearch: (String) ->
         item { LearningTextField("搜索书名、笔记、标签、原题或讲解", search, Modifier.fillMaxWidth().testTag("quiz-note-search"),
             icon = JerreaderIcon.SEARCH, onValueChange = setSearch) }
         items(cards, key = { it.key }) { note -> CardNoteButton(graph, note, preview = true) }
-        if (notes.isEmpty() && cards.isEmpty()) item { Text(if (search.isBlank()) "在词条、收藏句或答题讲解中保存笔记后，可在这里查看。" else "没有匹配的笔记。",
-            color = MaterialTheme.colorScheme.plainSecondary) }
+        if (notes.isEmpty() && cards.isEmpty()) item {
+            LearningCard {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    JerreaderIconTile(if (search.isBlank()) JerreaderIcon.NOTE else JerreaderIcon.SEARCH)
+                    Text(if (search.isBlank()) "在词条、收藏句或答题讲解中保存笔记后，可在这里查看。" else "没有匹配的笔记。",
+                        color = MaterialTheme.colorScheme.plainSecondary)
+                }
+            }
+        }
         items(notes, key = { it.answer.id }) { row ->
             LearningCard(Modifier.clickable { current = row.answer.id }) {
                 QuizQuestionView.parse(row.type, row.payloadJson)?.let {
