@@ -653,6 +653,114 @@ class ReaderActivity : AppCompatActivity() {
     private var previousChapterEnd: String? = null
     private val pageContainer get() = readerContainerView as? VerticalPageContainer
 
+    private var paperTurn: ReaderPaperTurn? = null
+
+    // Kept in a field: the preferences hold their listeners weakly.
+    private val turnEffectListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == "turnEffect") paperTurn?.forget()
+    }
+
+    /** 仿真翻页 for the paged text of an EPUB (3.0.0 §9.5); a PDF keeps its own scrolling. */
+    private val paperHost = object : ReaderPaperTurn.Host {
+        override val mode: ReaderPaperTurnPolicy.Mode
+            get() = when {
+                getSharedPreferences("reader.surface", 0).getInt("turnEffect", 1) != 2 ||
+                    navigator == null || currentAppearance.scroll ||
+                    publication?.metadata?.layout == org.readium.r2.shared.publication.Layout.FIXED ->
+                    ReaderPaperTurnPolicy.Mode.OFF
+                systemReducesMotion() -> ReaderPaperTurnPolicy.Mode.INSTANT
+                // PixelCopy came with Android 8.
+                Build.VERSION.SDK_INT < 26 ||
+                    getSystemService(android.app.ActivityManager::class.java)?.isLowRamDevice != false ->
+                    ReaderPaperTurnPolicy.Mode.OFF
+                else -> ReaderPaperTurnPolicy.Mode.CURL
+            }
+        override val blocked: Boolean
+            get() = isReaderWindowOpen() || tapTranslationController?.selecting == true || frameListener != null
+        // The picture is taken from the window, so nothing may float over the page.
+        override val showsPlainPage: Boolean
+            get() = !isFinishing && cardToast == null && !isExpandingCrossPage &&
+                (layoutMode == ReaderLayoutMode.STANDARD || topChromeView?.visibility != View.VISIBLE &&
+                    !(isQuickTranslationIndicatorVisible &&
+                        graph.translationSettings.preferences.value.quickTranslationEnabled))
+        override val rightToLeft: Boolean
+            get() = navigator?.settings?.value?.readingProgression ==
+                org.readium.r2.navigator.preferences.ReadingProgression.RTL
+        override val paperColor: Int get() = pageColorArgb()
+
+        override fun web(): android.webkit.WebView? = visibleEpubWebView() as? android.webkit.WebView
+
+        override suspend fun picture(web: android.webkit.WebView): android.graphics.Bitmap? {
+            if (Build.VERSION.SDK_INT < 26) return null
+            val at = IntArray(2)
+            web.getLocationInWindow(at)
+            val area = android.graphics.Rect(at[0], at[1], at[0] + web.width, at[1] + web.height)
+            if (at[0] < 0 || at[1] < 0 || area.right > window.decorView.width ||
+                area.bottom > window.decorView.height) return null
+            val bitmap = android.graphics.Bitmap.createBitmap(
+                area.width(), area.height(), android.graphics.Bitmap.Config.ARGB_8888
+            )
+            val copied = kotlinx.coroutines.CompletableDeferred<Boolean>()
+            try {
+                android.view.PixelCopy.request(
+                    window, area, bitmap,
+                    { result -> copied.complete(result == android.view.PixelCopy.SUCCESS) },
+                    android.os.Handler(android.os.Looper.getMainLooper())
+                )
+            } catch (_: IllegalArgumentException) {
+                return null // The window has no surface yet, or no longer.
+            }
+            return if (copied.await()) bitmap else null
+        }
+
+        override suspend fun reach(
+            web: android.webkit.WebView
+        ): Pair<ReaderPaperTurn.Reach, ReaderPaperTurn.Reach>? {
+            val chapter = chapterForTurn()
+            fun kind(inside: Boolean, step: Int) = when {
+                inside -> ReaderPaperTurn.Reach.PAGE
+                chapter + step in readingOrder.indices -> ReaderPaperTurn.Reach.CHAPTER
+                else -> ReaderPaperTurn.Reach.NONE
+            }
+            if (web !== verticalPage()) {
+                val on = if (rightToLeft) -1 else 1
+                return kind(web.canScrollHorizontally(-on), -1) to kind(web.canScrollHorizontally(on), 1)
+            }
+            val answer = kotlinx.coroutines.CompletableDeferred<String?>()
+            web.evaluateJavascript(
+                "(()=>{const p=window.__jrPages;return p?[p.nearest(),p.cuts.length]:null})()"
+            ) { answer.complete(it) }
+            val raw = answer.await() ?: return null
+            val cut = runCatching { org.json.JSONArray(raw) }.getOrNull() ?: return null
+            val index = cut.optInt(0)
+            return kind(index > 0, -1) to kind(index < cut.optInt(1) - 1, 1)
+        }
+
+        override fun jump(forward: Boolean, chapter: Boolean) {
+            val step = if (forward) 1 else -1
+            if (chapter && verticalPage() != null) turnAcrossSpine(chapterForTurn(), step)
+            else if (forward) turnToNextPage() else turnToPreviousPage()
+        }
+
+        override suspend fun drawn() {
+            delay(40)
+            kotlinx.coroutines.withTimeoutOrNull(2_500L) { while (frameListener != null) delay(16) }
+            val page = web() ?: return
+            val painted = kotlinx.coroutines.CompletableDeferred<Unit>()
+            page.postVisualStateCallback(2L, object : android.webkit.WebView.VisualStateCallback() {
+                override fun onComplete(requestId: Long) {
+                    painted.complete(Unit)
+                }
+            })
+            kotlinx.coroutines.withTimeoutOrNull(400L) { painted.await() }
+            delay(32)
+        }
+
+        override fun decided() {
+            pageContainer?.alignSoon()
+        }
+    }
+
     private fun verticalPage(): android.webkit.WebView? {
         if (currentAppearance.scroll || !publicationWritingModeIsVertical ||
             publication?.metadata?.layout == org.readium.r2.shared.publication.Layout.FIXED) return null
@@ -723,6 +831,7 @@ class ReaderActivity : AppCompatActivity() {
         val rotated = viewportOrientation != newConfig.orientation
         viewportOrientation = newConfig.orientation
         super.onConfigurationChanged(newConfig)
+        paperTurn?.forget()
         // A configuration update for night mode or the keyboard must not
         // start navigation. A chapter jump already owns its visual callback.
         if (rotated && navigator != null && frameListener == null) {
@@ -839,8 +948,14 @@ class ReaderActivity : AppCompatActivity() {
         super.onPause()
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) paperTurn?.drop()
+    }
+
     @SuppressLint("LogNotTimber")
     override fun onDestroy() {
+        paperTurn?.drop()
         finishFrameWait()
         stopSearch()
         searchFlash?.cancel()
@@ -1003,6 +1118,14 @@ class ReaderActivity : AppCompatActivity() {
         root.addView(chapterPaper, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
         ))
+        // The curling sheet lies over the page and under the bars.
+        val paperView = ReaderPaperView(this)
+        root.addView(paperView, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+        paperTurn = ReaderPaperTurn(lifecycleScope, paperView, paperHost)
+        readerContainer.paperTurn = paperTurn
+        getSharedPreferences("reader.surface", 0).registerOnSharedPreferenceChangeListener(turnEffectListener)
         // EPUB keeps the loading card until the central document can draw.
         root.addView(
             readerComposeView {
@@ -1465,6 +1588,7 @@ class ReaderActivity : AppCompatActivity() {
                 if (!visible) bar.visibility = View.INVISIBLE
             }
         }
+        paperTurn?.pageSettled()
         val showsRevealZones = layoutMode == ReaderLayoutMode.IMMERSIVE && !visible
         listOfNotNull(revealTopView, revealBottomView).forEach { zone ->
             zone.visibility = if (showsRevealZones) View.VISIBLE else View.GONE
@@ -2219,6 +2343,7 @@ class ReaderActivity : AppCompatActivity() {
     // offset of the aligned column using the same units as revealProgress.
     private fun recordVerticalCut(web: android.webkit.WebView, fraction: Double) {
         val current = latestLocator ?: return
+        if (paperTurn?.undecided == true) return
         if (web !== verticalPage() || pendingJump() != null || isFinishing || isDestroyed) return
         val href = current.href.toString().substringBefore('#')
         val path = href.toUri().path?.trimStart('/') ?: return
@@ -2246,6 +2371,7 @@ class ReaderActivity : AppCompatActivity() {
                 // Every persisted PDF locator derives from this one; the marker
                 // tells later reads it already uses Readium 3.4 page positions.
                 if (pageContainer?.dragging == true) return@collect
+                paperTurn?.awaitDecision()
                 val locator = if (pdfPublicationOpen) PdfLocatorFormat.mark(emitted) else emitted
                 val jump = pendingJump()
                 jump?.let { target ->
@@ -2283,6 +2409,7 @@ class ReaderActivity : AppCompatActivity() {
                 rulerState.arrived(
                     "${locator.href}|${locator.locations.progression}|${locator.locations.position}"
                 )
+                paperTurn?.pageSettled()
                 currentChapterName = currentChapterTitle(locator)
                 // A repaired EPUB outline can name a chapter even if the raw locator
                 // merely repeats the book title. Resolve the same row as navigation.
@@ -2413,12 +2540,20 @@ class ReaderActivity : AppCompatActivity() {
     // there. Readium did exactly that for these buttons before its page turns
     // were switched off for scrolling, and iOS does the same.
     private fun goToPreviousPage() {
+        if (paperTurn?.turnPage(forward = false) != true) turnToPreviousPage()
+    }
+
+    private fun goToNextPage() {
+        if (paperTurn?.turnPage(forward = true) != true) turnToNextPage()
+    }
+
+    private fun turnToPreviousPage() {
         if (pageContainer?.step(-1) == true) return
         if (scrollModeBlocksPageTurns()) return goToAdjacentChapter(-1)
         navigator?.goBackward(animated = false) ?: pdfNavigator?.goBackward(animated = false)
     }
 
-    private fun goToNextPage() {
+    private fun turnToNextPage() {
         if (pageContainer?.step(1) == true) return
         if (scrollModeBlocksPageTurns()) return goToAdjacentChapter(1)
         navigator?.goForward(animated = false) ?: pdfNavigator?.goForward(animated = false)
@@ -2548,6 +2683,7 @@ class ReaderActivity : AppCompatActivity() {
             ?: "阅读位置"
 
     internal fun applyAppearance(appearance: ReaderAppearance) {
+        paperTurn?.forget()
         val previous = currentAppearance
         val previousOrientation = previous.orientation
         previousChapterEnd = null
@@ -3154,6 +3290,7 @@ class ReaderActivity : AppCompatActivity() {
                 )
             }
             decorable.applyDecorations(decorations, ANNOTATION_DECORATION_GROUP)
+            paperTurn?.forget()
         }
     }
 

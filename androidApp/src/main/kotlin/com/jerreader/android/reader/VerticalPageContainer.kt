@@ -38,8 +38,20 @@ internal class VerticalPageContainer(
     private var landOnLast = false
     var dragging = false
         private set
+    /** 仿真翻页 (3.0.0 §9.5), asked first about every touch. */
+    var paperTurn: ReaderPaperTurn? = null
 
     override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+        val paperTook = paperTurn?.touch(e) {
+            val stop = MotionEvent.obtain(e)
+            stop.action = MotionEvent.ACTION_CANCEL
+            super@VerticalPageContainer.dispatchTouchEvent(stop)
+            stop.recycle()
+        } == true
+        if (paperTook) {
+            release()
+            return true
+        }
         if (e.actionMasked == MotionEvent.ACTION_DOWN) {
             release()
             consumed = false

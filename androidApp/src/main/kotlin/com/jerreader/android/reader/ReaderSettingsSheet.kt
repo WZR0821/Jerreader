@@ -148,7 +148,6 @@ import com.jerreader.shared.ui.JerreaderIconTile
 import com.jerreader.shared.ui.JerreaderMotion
 import com.jerreader.shared.ui.JerreaderPillOption
 import com.jerreader.shared.ui.JerreaderPillPicker
-import com.jerreader.shared.ui.JerreaderSegmentedPicker
 import com.jerreader.shared.ui.JerreaderRadius
 import com.jerreader.shared.ui.JerreaderRowSeparator
 import com.jerreader.shared.ui.JerreaderSpacing
@@ -1599,23 +1598,11 @@ private fun ComicBookSection(comic: ComicSheetSettings, bookTitle: String) {
             JerreaderPillOption(value = dir, title = dir.shortTitle, testTag = "comic-direction-${dir.storageValue}")
         }
     }
-    val prefs = androidx.compose.ui.platform.LocalContext.current.getSharedPreferences("reader.surface", 0)
-    var effect by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(prefs.getInt("turnEffect", 1)) }
     val reading = "点对白、旁白或拟声词就在本机识字并翻译；长按文字选一个词或一行，拖动两端调整；长按空白处可以拖出一个框，只框住要翻的字。"
     ReaderSheetCard(title = "漫画阅读", footer = "这一组的改动只作用于《$bookTitle》。") {
         Column(Modifier.readerSheetRow(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             ReaderSheetControlTitle("阅读方式")
             JerreaderPillPicker(options = directionOptions, selected = comic.direction, onSelect = comic.onDirectionChange)
-            JerreaderSegmentedPicker(
-                options = listOf(0 to "无动画", 1 to "滑动", 2 to "仿真翻页"),
-                selected = effect,
-                onSelect = {
-                    effect = it
-                    prefs.edit().putInt("turnEffect", it).apply()
-                },
-                modifier = Modifier.testTag("comic-paper-turn")
-            )
-            ReaderSheetDetail("重开漫画或图片 PDF 后生效。条漫、减少动态效果和低内存设备使用普通翻页。")
             ReaderSheetDetail(
                 if (comic.direction.isWebtoon) {
                     "只对这本漫画生效。页面按屏宽上下相接，上下滑动连续阅读；点空白处显示或隐藏工具栏；$reading"

@@ -2,7 +2,12 @@ package com.jerreader.android.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.jerreader.android.reader.ReaderSheetCard
 import com.jerreader.android.reader.ReaderSheetDivider
@@ -18,7 +23,7 @@ import kotlin.math.roundToInt
 
 /**
  * 阅读与翻译 › 阅读界面, as the iOS 2.0 `ReaderSettingsView.interfaceSection`:
- * a card with the 界面布局 pills (标准 and 沉浸, tagged `readerLayout-<mode>`
+ * a card with 翻页效果 and the 界面布局 pills (标准 and 沉浸, tagged `readerLayout-<mode>`
  * like the iOS identifiers) over what the layout does, the status-bar switch
  * (the immersive layout always hides the status bar, so the switch shows in
  * the standard one only, coming and going with the card's spring), the two
@@ -51,6 +56,8 @@ fun ReaderInterfaceSection(
             onSelect = store::updateLayoutMode,
             detail = state.layoutMode.detail
         )
+        ReaderSheetDivider()
+        TurnEffectRow()
         ReaderSheetRows(visible = state.layoutMode == ReaderLayoutMode.STANDARD) {
             ReaderSheetDivider()
             ReaderSheetToggleRow("隐藏状态栏", state.immersiveReading, store::updateImmersiveReading)
@@ -64,6 +71,26 @@ fun ReaderInterfaceSection(
         ReaderSheetDivider()
         ReaderSheetToggleRow("日语注音", state.japaneseFuriganaEnabled, store::updateJapaneseFurigana)
     }
+}
+
+/** 翻页效果 (3.0.0 §9.5): one choice for comics and for the paged text of a book. */
+@Composable
+private fun TurnEffectRow() {
+    val prefs = LocalContext.current.getSharedPreferences("reader.surface", 0)
+    var effect by remember { mutableIntStateOf(prefs.getInt("turnEffect", 1)) }
+    ReaderSheetPillRow(
+        title = "翻页效果",
+        options = listOf("无动画", "滑动", "仿真翻页").mapIndexed { value, name ->
+            JerreaderPillOption(value, name, testTag = "readerTurnEffect-$value")
+        },
+        selected = effect,
+        onSelect = {
+            effect = it
+            prefs.edit().putInt("turnEffect", it).apply()
+        },
+        modifier = Modifier.testTag("comic-paper-turn"),
+        detail = "正文马上生效，漫画和图片 PDF 重开后生效。选“无动画”，点边缘和按钮直接换页，正文用手指拖仍跟手。滚动阅读、条漫和文字版 PDF 不卷页。开了减少动态效果，仿真翻页改为直接换页；低内存设备用普通翻页。"
+    )
 }
 
 /** The slider reads as the share of the bar left see-through, in steps of 5%. */
