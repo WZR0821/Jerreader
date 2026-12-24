@@ -559,8 +559,8 @@ final class U6HomeShotsUITests: U6ShotsCase {
         let containers = URL(fileURLWithPath: NSHomeDirectory()).deletingLastPathComponent()
         for container in (try? manager.contentsOfDirectory(at: containers, includingPropertiesForKeys: nil)) ?? [] {
             let info = container.appendingPathComponent(".com.apple.mobile_container_manager.metadata.plist")
-            guard NSDictionary(contentsOf: info)?["MCMMetadataIdentifier"] as? String == "com.raydon.Jerreader"
-            else { continue }
+            let properties = NSDictionary(contentsOf: info) as? [String: Any]
+            guard properties?["MCMMetadataIdentifier"] as? String == "com.raydon.Jerreader" else { continue }
             let folder = container.appendingPathComponent("Documents/u6-files")
             do {
                 try manager.createDirectory(at: folder, withIntermediateDirectories: true)
