@@ -213,7 +213,7 @@ SCREEN_CLASSES = [
         "textPages", "picturePages", "translationWindow", "sourceSection", "readerLargeFontRevise",
         "cardFailureAndLoading", "cardLongAndResize", "wordWindow", "previousEncounter", "aiReading",
         "aiReadingStates", "navigationEmpty", "navigationRecords", "navigationSearch", "ruler", "settings",
-        "settingsMenus", "settingsPages", "comicWindow", "comicNavigationAndSettings", "comicPageTranslation",
+        "settingsMenus", "settingsPages", "settingsSubpages", "comicWindow", "comicNavigationAndSettings", "comicPageTranslation",
         "comicAlreadyChinese", "textPdf", "scannedPdf", "openFailure")),
 ]
 # The instrumentation runner of the test package (androidApp/src/androidTest/.../test/JerreaderTestRunner.kt).

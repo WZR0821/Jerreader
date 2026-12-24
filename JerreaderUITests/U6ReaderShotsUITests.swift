@@ -568,14 +568,23 @@ final class U6ReaderShotsUITests: U6ShotsCase {
         }
     }
 
+    private func openTranslationPage() -> Bool {
+        open(.text)
+        guard openSettings() else { return false }
+        return tap(button(beginning: "翻译与 AI"), "翻译与 AI")
+    }
+
+    private func shootSubpages(_ pages: [(String, String)]) {
+        for (row, name) in pages {
+            guard openTranslationPage(), tap(button(beginning: row), row) else { continue }
+            pause(1)
+            shot("D52", name)
+        }
+    }
+
     func testSettingsPages() {
         eachAppearance {
-            func translationPage() -> Bool {
-                open(.text)
-                guard openSettings() else { return false }
-                return tap(button(beginning: "翻译与 AI"), "翻译与 AI")
-            }
-            if translationPage() {
+            if openTranslationPage() {
                 pause(1)
                 shot("D51", "settings-translation-page")
                 if !dark {
@@ -585,13 +594,12 @@ final class U6ReaderShotsUITests: U6ShotsCase {
                     }
                 }
             }
-            for (row, name) in [("学习与 AI", "settings-learning"), ("离线资源", "settings-offline"),
-                                ("AI 大模型", "settings-models")] {
-                guard translationPage(), tap(button(beginning: row), row) else { continue }
-                pause(1)
-                shot("D52", name)
-            }
+            shootSubpages([("学习与 AI", "settings-learning")])
         }
+    }
+
+    func testSettingsSubpages() {
+        eachAppearance { shootSubpages([("离线资源", "settings-offline"), ("AI 大模型", "settings-models")]) }
     }
 
     // MARK: Comic

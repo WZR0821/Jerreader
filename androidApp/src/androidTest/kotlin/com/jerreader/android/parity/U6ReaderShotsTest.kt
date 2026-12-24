@@ -935,13 +935,23 @@ class U6ReaderShotsTest : U6ShotsCase() {
         }
     }
 
+    private fun openTranslationPage(): Boolean {
+        open(Book.TEXT)
+        return openSettings() && tap("翻译与 AI")
+    }
+
+    private fun shootSubpages(vararg pages: Pair<String, String>) {
+        for ((row, name) in pages) {
+            if (openTranslationPage() && tap(row)) {
+                SystemClock.sleep(1_000)
+                shot("D52", name)
+            }
+        }
+    }
+
     @Test
     fun settingsPages() = eachAppearance {
-        fun translationPage(): Boolean {
-            open(Book.TEXT)
-            return openSettings() && tap("翻译与 AI")
-        }
-        if (translationPage()) {
+        if (openTranslationPage()) {
             SystemClock.sleep(1_000)
             shot("D51", "settings-translation-page")
             if (!dark) for (page in 2..4) {
@@ -949,12 +959,12 @@ class U6ReaderShotsTest : U6ShotsCase() {
                 shot("D51", "settings-translation-page", "scroll-$page")
             }
         }
-        for ((row, name) in listOf("学习与 AI" to "settings-learning", "离线资源" to "settings-offline", "AI 大模型" to "settings-models")) {
-            if (translationPage() && tap(row)) {
-                SystemClock.sleep(1_000)
-                shot("D52", name)
-            }
-        }
+        shootSubpages("学习与 AI" to "settings-learning")
+    }
+
+    @Test
+    fun settingsSubpages() = eachAppearance {
+        shootSubpages("离线资源" to "settings-offline", "AI 大模型" to "settings-models")
     }
 
     // ----- comic -----------------------------------------------------------------------------------
