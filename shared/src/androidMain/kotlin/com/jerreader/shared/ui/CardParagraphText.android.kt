@@ -42,14 +42,15 @@ internal actual fun CardParagraphText(
     inkDotAlpha: (() -> Float)?,
     highlights: List<IntRange>,
     onTapOffset: ((Int) -> Unit)?,
-    onCompareSelection: ((Int, Int) -> Unit)?
+    onCompareSelection: ((Int, Int) -> Unit)?,
+    lineHeightSp: Float
 ) {
     val callbacks = remember { CardTextCallbacks() }
     callbacks.onTapOffset = onTapOffset
     callbacks.onCompareSelection = onCompareSelection
     val density = LocalDensity.current
     val textSize = with(density) { CardBodyText.SIZE_SP.sp.toPx() }
-    val lineHeight = with(density) { CardBodyText.LINE_HEIGHT_SP.sp.toPx() }
+    val lineHeight = with(density) { lineHeightSp.sp.toPx() }
     val color = MaterialTheme.colorScheme.onSurface.toArgb()
     val accent = jerreaderPalette.accent.toArgb()
     val edge = LocalCardInkEdge.current.toArgb()

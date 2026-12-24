@@ -34,7 +34,8 @@ internal actual fun CardParagraphText(
     inkDotAlpha: (() -> Float)?,
     highlights: List<IntRange>,
     onTapOffset: ((Int) -> Unit)?,
-    onCompareSelection: ((Int, Int) -> Unit)?
+    onCompareSelection: ((Int, Int) -> Unit)?,
+    lineHeightSp: Float
 ) {
     val accent = jerreaderPalette.accent
     val showsDot = inkDotAlpha != null

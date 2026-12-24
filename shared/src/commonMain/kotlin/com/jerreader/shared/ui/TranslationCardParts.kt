@@ -384,11 +384,10 @@ fun TranslationCardText(
 }
 
 /**
- * While the translation loads (2.6.0): two skeleton lines the shape of a
- * translation (100% and 62%, 12 high, on the 25.5 line), a sweep of light
- * across them only after 0.5 s, and [detail] only after 2 s — in the second
- * line's place, so the card does not grow by more than the skeleton (6 over
- * the 2.5.0 spinner). TalkBack reads [title].
+ * While the translation loads (2.6.0), as iOS `ReaderCardSkeleton`: two
+ * skeleton lines the shape of a translation (100% and 62%, 12 high) in a 44
+ * box, a sweep of light across them only after 0.5 s, and [detail] in their
+ * place after 2 s. TalkBack reads [title].
  */
 @Composable
 internal fun TranslationSkeleton(detail: String, title: String, modifier: Modifier = Modifier) {
@@ -440,15 +439,14 @@ internal fun TranslationSkeleton(detail: String, title: String, modifier: Modifi
         )
     }
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .clearAndSetSemantics { contentDescription = title.trimEnd('…') }
+            .heightIn(min = SkeletonHeight)
+            .clearAndSetSemantics { contentDescription = title.trimEnd('…') },
+        contentAlignment = Alignment.CenterStart
     ) {
-        Spacer(Modifier.height(SkeletonLeading))
-        SkeletonLine(1f)
         if (showsDetail) {
-            Spacer(Modifier.height(6.dp))
             Text(
                 detail,
                 modifier = Modifier.graphicsLayer { alpha = detailAlpha },
@@ -458,15 +456,20 @@ internal fun TranslationSkeleton(detail: String, title: String, modifier: Modifi
                 overflow = TextOverflow.Ellipsis
             )
         } else {
-            Spacer(Modifier.height(SkeletonGap))
-            SkeletonLine(0.62f)
+            Column(Modifier.fillMaxWidth().align(Alignment.TopStart)) {
+                Spacer(Modifier.height(SkeletonLeading))
+                SkeletonLine(1f)
+                Spacer(Modifier.height(SkeletonGap))
+                SkeletonLine(0.62f)
+            }
         }
     }
 }
 
 /** A 12-high line centred on the 25.5 line of a translation: 6.75 above it, 13.5 to the next. */
+private val SkeletonHeight = 44.dp
 private val SkeletonLineHeight = 12.dp
-private val SkeletonLeading = 6.75.dp
+private val SkeletonLeading = 6.dp
 private val SkeletonGap = 13.5.dp
 
 /**
@@ -762,8 +765,7 @@ internal fun TranslationCardSourceSection(
             .testTag("translation-card-source-section")
             .bringIntoViewRequester(sectionRequester)
             .graphicsLayer { alpha = entrance.value.coerceIn(0f, 1f) }
-            // 14 under the translation, as on iOS (the body's items are 10 apart).
-            .padding(top = if (showsHairline) 4.dp else 0.dp)
+            // The body's items are 10 apart; iOS has the hairline 8 under the translation.
     ) {
         if (showsHairline) {
             JerreaderDivider(color = palette.line)
@@ -794,7 +796,7 @@ internal fun TranslationCardSourceSection(
                     bottomRequester = editorRequester
                 )
             } else {
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     TranslationCardSourceReading(source)
                     source.languages?.let { languages -> TranslationCardLanguageRow(languages) }
                     TranslationCardSourceActions(source)
@@ -875,6 +877,8 @@ private fun TranslationCardSourceReading(source: TranslationCardSource) {
             language = source.language ?: LanguageCode.JAPANESE,
             accessibilityText = "原文：$text",
             modifier = Modifier.fillMaxWidth().testTag("translation-card-source-text"),
+            // iOS: 3 between the reading's lines, the translation has 5.
+            lineHeightSp = CardBodyText.READING_LINE_HEIGHT_SP,
             highlights = alignment?.highlights.orEmpty(),
             onTapOffset = alignment?.onTap,
             onCompareSelection = alignment?.onCompare
@@ -900,7 +904,7 @@ private fun TranslationCardSourceActions(source: TranslationCardSource) {
         if (source.offersFurigana && toggleFurigana != null) {
             TranslationCardTextButton(
                 title = "注音",
-                icon = JerreaderIcon.TEXT_FORMAT,
+                icon = JerreaderIcon.TEXTFORMAT_SIZE_SMALLER,
                 onClick = toggleFurigana,
                 tag = "translation-card-source-furigana-toggle",
                 isOn = source.showsFurigana,

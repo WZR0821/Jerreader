@@ -35,6 +35,8 @@ import com.jerreader.shared.domain.LanguageCode
 object CardBodyText {
     const val SIZE_SP = 17f
     const val LINE_HEIGHT_SP = 25.5f
+    /** The 原文 reading's lines, as iOS sets them closer than the translation's. */
+    const val READING_LINE_HEIGHT_SP = 23.5f
 }
 
 @Composable
@@ -52,7 +54,8 @@ internal expect fun CardParagraphText(
     /** A single tap on a character: its UTF-16 offset in [text] (the selection keeps working). Null leaves taps alone. */
     onTapOffset: ((Int) -> Unit)? = null,
     /** 对照 in the selection menu (after 拷贝、全选、翻译): the selected [start, end). Null adds no item. */
-    onCompareSelection: ((Int, Int) -> Unit)? = null
+    onCompareSelection: ((Int, Int) -> Unit)? = null,
+    lineHeightSp: Float = CardBodyText.LINE_HEIGHT_SP
 )
 
 /**

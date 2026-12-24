@@ -150,7 +150,6 @@ object TranslationCardLanguagePolicy {
 @Composable
 internal fun TranslationCardLanguageRow(languages: TranslationCardLanguages, modifier: Modifier = Modifier) {
     val policy = TranslationCardLanguagePolicy
-    val palette = jerreaderPalette
     val change by rememberUpdatedState(languages.onChange)
     val current = languages.pair
     Column(
@@ -168,7 +167,7 @@ internal fun TranslationCardLanguageRow(languages: TranslationCardLanguages, mod
                     modifier = Modifier.semantics { heading() },
                     style = MaterialTheme.typography.labelMedium.copy(lineHeight = 16.sp),
                     fontWeight = FontWeight.SemiBold,
-                    color = palette.secondaryText,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1
                 )
             }
@@ -187,13 +186,14 @@ internal fun TranslationCardLanguageRow(languages: TranslationCardLanguages, mod
             Row(
                 modifier = Modifier.heightIn(min = TranslationCardHeaderMetrics.buttonHitSize),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
                     "→",
                     modifier = Modifier.clearAndSetSemantics {},
                     style = MaterialTheme.typography.labelMedium.copy(lineHeight = 16.sp),
-                    color = palette.secondaryText,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1
                 )
                 TranslationCardLanguageMenu(
@@ -216,7 +216,7 @@ internal fun TranslationCardLanguageRow(languages: TranslationCardLanguages, mod
             val done = policy.bookAlreadyUses(languages)
             TranslationCardTextButton(
                 title = policy.USE_FOR_BOOK,
-                icon = if (done) JerreaderIcon.CHECK else null,
+                icon = if (done) JerreaderIcon.CHECK else JerreaderIcon.BOOKS,
                 onClick = { useForBook(bookSource) },
                 enabled = !done,
                 tag = "translation-card-source-language-for-book",
@@ -231,7 +231,7 @@ internal fun TranslationCardLanguageRow(languages: TranslationCardLanguages, mod
 }
 
 /**
- * One language menu: a capsule 32 high in a 44 target, the value over a ⌄, in
+ * One language menu: a capsule 30 high in a 44 target, the value over a ⌄, in
  * the text colour at 6% like the header's buttons. It opens the options with
  * a check on the current one; TalkBack reads 「[spokenName]，值」.
  */
@@ -277,21 +277,21 @@ private fun <T> TranslationCardLanguageMenu(
         ) {
             Row(
                 modifier = Modifier
-                    .height(32.dp)
+                    .height(30.dp)
                     .background(fill, CircleShape)
-                    .padding(horizontal = 12.dp),
+                    .padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
                     title,
-                    style = MaterialTheme.typography.labelLarge.copy(lineHeight = 18.sp),
-                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                JerreaderGlyph(JerreaderIcon.CHEVRON_DOWN, palette.secondaryText, Modifier.size(9.dp))
+                JerreaderGlyph(JerreaderIcon.CHEVRON_DOWN, MaterialTheme.colorScheme.onSurface, Modifier.size(9.dp))
             }
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {

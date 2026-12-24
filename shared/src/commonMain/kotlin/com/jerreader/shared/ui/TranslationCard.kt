@@ -789,7 +789,12 @@ private fun TranslationCardBody(
             .windowFootFade(scrollState)
             .verticalScroll(scrollState)
             .steppedWindowText(LocalReaderWindowSized.current)
-            .padding(start = JerreaderSpacing.md, end = JerreaderSpacing.md, top = 2.dp, bottom = 14.dp),
+            .padding(
+                start = JerreaderSpacing.md, end = JerreaderSpacing.md, top = 2.dp,
+                // iOS: 8 under a translation that ends the window, 14 under anything else.
+                bottom = if (sourceSection == null && belowTranslation == null && state is TranslationCardState.Success &&
+                    (state.isStreaming || state.result.translatedText.isNotBlank())) 8.dp else 14.dp
+            ),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         if (showsPhase) key(phase) {
