@@ -345,11 +345,25 @@ final class U6SettingsShotsUITests: U6ShotsCase {
     /// The three ways to translate, folded until tapped.
     private func openDisclosures() {
         for (number, label) in ["方案一", "方案二", "方案三"].enumerated() {
+            let state = "api-open-\(number + 1)"
+            guard needsShot("G18", "guide", state) else { continue }
             let row = button(beginning: label)
             guard tap(row, label) else { continue }
-            let shift = min(0.36, row.frame.midY / app.frame.height - 0.21)
-            if shift > 0.06 { moveGuide(by: shift) }
-            shot("G18", "guide", "api-open-\(number + 1)")
+            // The expanded row can scroll itself while it is laying out.
+            // Measure the title again after settling, above the expanded text.
+            Thread.sleep(forTimeInterval: 0.7)
+            let height = app.frame.height
+            for _ in 0 ..< 3 {
+                let y = row.frame.minY / height
+                print("guide \(state) title y=\(y)")
+                if (0.13 ... 0.31).contains(y) && row.isHittable { break }
+                moveGuide(by: min(0.4, max(-0.30, y - 0.19)))
+            }
+            if row.isHittable, (0.12 ... 0.45).contains(row.frame.minY / height) {
+                shot("G18", "guide", state)
+            } else {
+                miss(state, "expanded title not visible")
+            }
             if reveal(row, label) { row.tap() }
         }
     }
