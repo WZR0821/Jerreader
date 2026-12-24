@@ -236,7 +236,9 @@ internal fun WordEntryCard(
             if (!lemma.isNullOrBlank() && lemma != surfaceForm) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     JerreaderGlyph(JerreaderIcon.SWAP, MaterialTheme.colorScheme.onSurface, Modifier.size(18.dp))
-                    SelectionContainer { Text("基本形：$lemma" + (reading?.takeIf(String::isNotBlank)?.let { "（$it）" } ?: ""), style = JerreaderLearningType.headline) }
+                    // iOS `reviewReading ?? "基本形：…"`: here the lemma differs, so a reading belongs to the lemma.
+                    val line = reading?.takeIf(String::isNotBlank)?.let { "基本形 $lemma（$it）" } ?: "基本形：$lemma"
+                    SelectionContainer { Text(line, style = JerreaderLearningType.headline) }
                 }
             }
             val shownReading = com.jerreader.shared.learning.LearningSessionRules.faceReading(surfaceForm, lemma, reading)

@@ -1483,7 +1483,7 @@ internal fun CardNoteButton(graph: AppGraph, seed: PersonalCardNote, preview: Bo
             Text(seed.text, maxLines = 3, overflow = TextOverflow.Ellipsis)
         }
     } else {
-        TextButton(onClick = { editing = true }) { Text(if (seed.word) "个人笔记与标签" else "笔记") }
+        TextButton(onClick = { editing = true }) { Text(if (seed.word) "个人笔记与标签" else "笔记", style = JerreaderLearningType.body) }
     }
     if (!editing) return
     val dao = graph.database.sessionDao()
