@@ -27,6 +27,7 @@ import androidx.compose.ui.input.nestedscroll.*
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import com.jerreader.shared.library.LibraryBook
@@ -220,23 +221,30 @@ fun HomeBookSearch(books: List<LibraryBook>, dismiss: () -> Unit, open: (String)
         }
     }
     Column(Modifier.fillMaxSize().graphicsLayer { translationX = size.width * .28f * drag; alpha = 1f - .3f * drag }
-        .storeScene(home = false).statusBarsPadding().imePadding().navigationBarsPadding().padding(horizontal = 16.dp)) {
-        LazyColumn(Modifier.weight(1f).fillMaxWidth().nestedScroll(release), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (groups.all { it.second.isEmpty() }) item {
-                Text(if (query.isEmpty()) "还没有在读的书" else "没有匹配的书籍", Modifier.padding(16.dp), color = p.text)
+        .storeScene(home = false).statusBarsPadding().imePadding().navigationBarsPadding()) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp).nestedScroll(release),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (query.isNotEmpty() && groups.all { it.second.isEmpty() }) item {
+                Text("没有匹配的书籍", Modifier.padding(16.dp), color = p.text)
             }
             groups.forEach { (title, rows) ->
-                if (rows.isNotEmpty()) {
-                    item { Text(title, Modifier.padding(vertical = 4.dp), color = p.text, fontSize = 17.sp) }
+                // 在读 keeps its heading with nothing under it, as on iOS.
+                if (query.isEmpty() || rows.isNotEmpty()) {
+                    item {
+                        Text(title, Modifier.padding(vertical = 4.dp), color = p.text,
+                            style = MaterialTheme.typography.titleMedium)
+                    }
+                    if (rows.isEmpty()) item { Text("还没有在读的书", Modifier.padding(16.dp), color = p.text) }
                     items(rows, key = { it.id }) { book ->
                         val row = RoundedCornerShape(p.radii.searchRow.dp)
                         val coverRadius = JerreaderRadius.inner(p.radii.searchRow, 5f, p.theme)
                         Row(Modifier.fillMaxWidth().storePanel(customShape = row).clip(row)
                             .clickable { open(book.id) }.padding(5.dp),
-                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Box(Modifier.size(31.dp, 44.dp).clip(RoundedCornerShape(coverRadius.dp))) { cover(book) }
                             Column(Modifier.weight(1f)) {
-                                Text(book.title, maxLines = 1, fontSize = 15.sp, color = p.text, overflow = TextOverflow.Ellipsis)
+                                Text(book.title, maxLines = 1, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = p.text,
+                                    overflow = TextOverflow.Ellipsis)
                                 Text(book.author.orEmpty(), maxLines = 1, fontSize = 12.sp, color = p.text.copy(alpha = .88f), overflow = TextOverflow.Ellipsis)
                             }
                             JerreaderGlyph(JerreaderIcon.CHEVRON_RIGHT, p.text, Modifier.size(14.dp))
@@ -245,16 +253,16 @@ fun HomeBookSearch(books: List<LibraryBook>, dismiss: () -> Unit, open: (String)
                 }
             }
         }
-        Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f).heightIn(min = 46.dp)
                 .storePanel(customShape = RoundedCornerShape(p.radii.searchField.dp)).padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 JerreaderGlyph(JerreaderIcon.SEARCH, p.text, Modifier.size(18.dp))
                 BasicTextField(text, { text = it }, Modifier.weight(1f).focusRequester(focus).testTag("home-search"),
-                    singleLine = true, cursorBrush = SolidColor(p.accent), textStyle = TextStyle(color = p.text, fontSize = 16.sp)) { field ->
+                    singleLine = true, cursorBrush = SolidColor(p.accent), textStyle = TextStyle(color = p.text, fontSize = 17.sp)) { field ->
                     Box {
                         if (text.isEmpty()) Text("搜索书名、作者、系列、文件夹或标签", maxLines = 1,
-                            color = p.secondaryText, fontSize = 14.sp, overflow = TextOverflow.Ellipsis)
+                            color = p.secondaryText, fontSize = 17.sp, overflow = TextOverflow.Ellipsis)
                         field()
                     }
                 }
@@ -263,7 +271,10 @@ fun HomeBookSearch(books: List<LibraryBook>, dismiss: () -> Unit, open: (String)
                     JerreaderGlyph(JerreaderIcon.CLOSE_CIRCLE, p.text, Modifier.size(20.dp))
                 }
             }
-            TextButton(onClick = dismiss) { Text("取消", color = p.text) }
+            TextButton(onClick = dismiss, contentPadding = PaddingValues(start = 8.dp),
+                modifier = Modifier.widthIn(min = 44.dp).heightIn(min = 44.dp)) {
+                Text("取消", color = p.text, style = MaterialTheme.typography.bodyLarge)
+            }
         }
     }
     LaunchedEffect(Unit) { focus.requestFocus() }
