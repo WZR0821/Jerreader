@@ -507,7 +507,7 @@ struct LearningTagLabel: View {
                 Text("＋").font(.subheadline.weight(.bold)).foregroundStyle(JerreaderTheme.accent)
             }
         }
-        .foregroundStyle(selected ? Color.white : JerreaderTheme.text)
+        .foregroundStyle(selected ? JerreaderTheme.onPrimaryAction : JerreaderTheme.text)
         .padding(.horizontal, 10)
         .frame(minHeight: 32)
         .background(selected ? JerreaderTheme.accent : JerreaderTheme.accent.opacity(0.10), in: Capsule())

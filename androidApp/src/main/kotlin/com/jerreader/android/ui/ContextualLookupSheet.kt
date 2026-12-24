@@ -63,6 +63,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -710,6 +711,7 @@ private fun LookupAIText(text: String, expanded: Boolean, onToggle: () -> Unit, 
             modifier = Modifier
                 .fillMaxWidth()
                 .lookupDimmingClick(onToggle)
+                .semantics { stateDescription = if (expanded) "已展开" else "已收起" }
                 .heightIn(min = 44.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
