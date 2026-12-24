@@ -1781,6 +1781,8 @@ class Supervisor:
         suites.append(("reader-window", ["Jerreader/Features/Reader/ReaderWindowPlacement.swift",
                                          "Jerreader/Features/Reader/ReaderTapArbitration.swift"],
                        "test_reader_window"))
+        # The chapter ruler (3.0.0 SPEC 9.6), against shared/parity/reader_ruler.json.
+        suites.append(("reader-ruler", ["Jerreader/Features/Reader/ReaderRuler.swift"], "test_reader_ruler"))
         # Tags typed into the batch organizer or the book editor (2.10.0): the four separators,
         # the same ones Android's batch organizer splits on.
         suites.append(("book-tags", ["Jerreader/Core/Services/BookTagInput.swift"], "test_book_tags"))
