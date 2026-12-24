@@ -124,14 +124,16 @@ class LibraryBackupService(
 
     suspend fun backup(
         scopes: Set<LibraryBackupScope>,
-        nowEpochMillis: Long = System.currentTimeMillis()
+        nowEpochMillis: Long = System.currentTimeMillis(),
+        automatic: Boolean = false
     ): BackupResult = lock.withLock {
         withContext(Dispatchers.IO) {
             if (scopes.isEmpty()) throw BackupFailure("请至少选择一项要备份的内容。")
             val directory = directoryStore.directory()
                 ?: throw BackupFailure("备份文件夹不可用，请重新选择文件夹。")
 
-            val name = "Jerreader-${timestamp(nowEpochMillis)}.jerbackup.zip"
+            // Named as on iOS; listing goes by the suffix alone, so older names still count.
+            val name = archiveName(if (automatic) "自动备份" else "手动备份", nowEpochMillis)
             val target = directory.createFile("application/zip", name)
                 ?: throw BackupFailure("备份文件没有生成成功，请重试。")
 
@@ -208,7 +210,7 @@ class LibraryBackupService(
             return null
         }
         val result = try {
-            backup(policy.automaticScopes, nowEpochMillis)
+            backup(policy.automaticScopes, nowEpochMillis, automatic = true)
         } catch (cancel: kotlin.coroutines.cancellation.CancellationException) {
             throw cancel
         } catch (error: Exception) {
@@ -960,25 +962,28 @@ class LibraryBackupService(
         context.packageManager.getPackageInfo(context.packageName, 0).versionName
     }.getOrNull().orEmpty()
 
-    private fun timestamp(epochMillis: Long): String {
-        val format = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US)
-        return format.format(java.util.Date(epochMillis))
-    }
+    companion object {
+        /** iOS `<kind>-yyyyMMdd-HHmmss-XXXXXX`, with this app's own suffix. */
+        fun archiveName(prefix: String, epochMillis: Long): String {
+            val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US)
+                .format(java.util.Date(epochMillis))
+            val tag = java.util.UUID.randomUUID().toString().take(6).uppercase()
+            return "$prefix-$stamp-$tag$ARCHIVE_SUFFIX"
+        }
 
-    private companion object {
-        const val ARCHIVE_FORMAT = "jerreader.backup"
-        const val ARCHIVE_VERSION = 1
-        const val ARCHIVE_SUFFIX = ".jerbackup.zip"
-        const val ENTRY_MANIFEST = "manifest.json"
-        const val ENTRY_BOOKS = "library/books.json"
+        private const val ARCHIVE_FORMAT = "jerreader.backup"
+        private const val ARCHIVE_VERSION = 1
+        private const val ARCHIVE_SUFFIX = ".jerbackup.zip"
+        private const val ENTRY_MANIFEST = "manifest.json"
+        private const val ENTRY_BOOKS = "library/books.json"
         /** Optional key of [ENTRY_BOOKS] (2.10.0): the kept records of 截图成册 / 拍照导入 comics. */
-        const val KEY_SCREENSHOT_COMICS = "screenshotComics"
-        const val ENTRY_READING = "reading/records.json"
-        const val ENTRY_LEARNING = "learning/records.json"
-        const val ENTRY_SETTINGS = "settings/preferences.json"
-        const val DIRECTORY_PUBLICATIONS = "library/publications/"
-        const val DIRECTORY_COVERS = "library/covers/"
-        const val DIRECTORY_LEARNING_MEDIA = "learning/media/"
+        private const val KEY_SCREENSHOT_COMICS = "screenshotComics"
+        private const val ENTRY_READING = "reading/records.json"
+        private const val ENTRY_LEARNING = "learning/records.json"
+        private const val ENTRY_SETTINGS = "settings/preferences.json"
+        private const val DIRECTORY_PUBLICATIONS = "library/publications/"
+        private const val DIRECTORY_COVERS = "library/covers/"
+        private const val DIRECTORY_LEARNING_MEDIA = "learning/media/"
     }
 }
 

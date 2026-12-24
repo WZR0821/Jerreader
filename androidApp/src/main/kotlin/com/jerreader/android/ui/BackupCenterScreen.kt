@@ -149,9 +149,8 @@ fun BackupCenterScreen(
                     alert = BackupAlert("手动备份完成", buildString {
                         append("已保存 ${result.archiveName}，文件大小 ${formatBytes(result.sizeBytes)}。")
                         if (result.removedCount > 0) append(" 同时按保留规则清理了 ${result.removedCount} 份旧备份。")
-                        if (result.isOverLimit) append("最新一份自身已超过容量上限，因此仍被保留。")
                     })
-                }.onFailure { alert = BackupAlert("手动备份没有完成", it.message ?: "请稍后重试。") }
+                }.onFailure { alert = BackupAlert("手动备份没有完成", backupErrorMessage(it)) }
             reload(); busy = false; creatingManual = false
         }
     }
@@ -171,7 +170,7 @@ fun BackupCenterScreen(
                     .onSuccess { newest ->
                         if (newest == null) alert = BackupAlert("没有找到备份", "请选择实际保存 Jerreader 备份的文件夹。")
                         else { restoringFolder = uri; pendingRestore = newest }
-                    }.onFailure { alert = BackupAlert("无法读取备份文件夹", it.message ?: "请稍后重试。") }
+                    }.onFailure { alert = BackupAlert("无法读取备份文件夹", backupErrorMessage(it)) }
                 busy = false
                 return@launch
             }
@@ -226,7 +225,7 @@ fun BackupCenterScreen(
                         graph.backupService.writeArchiveTo(output, scopes)
                     } ?: throw BackupFailure("导出文件没有生成成功，请重试。")
                 }
-            }.onFailure { alert = BackupAlert("导出没有完成", it.message ?: "请稍后重试。") }
+            }.onFailure { alert = BackupAlert("导出没有完成", backupErrorMessage(it)) }
             busy = false; exportingManual = false
         }
     }
@@ -247,7 +246,7 @@ fun BackupCenterScreen(
                         graph.backupService.copyBackupTo(target.name, output)
                     } ?: throw BackupFailure("导出文件没有生成成功，请重试。")
                 }
-            }.onFailure { alert = BackupAlert("无法导出备份", it.message ?: "请稍后重试。") }
+            }.onFailure { alert = BackupAlert("无法导出备份", backupErrorMessage(it)) }
             busy = false
         }
     }
@@ -375,8 +374,8 @@ fun BackupCenterScreen(
             }, enabled = manualScopes.isNotEmpty() && !busy, icon = JerreaderIcon.DOWNLOAD, working = creatingManual)
             SettingsActionRow("导出到其他位置",
                 {
-                    runCatching { exportPicker.launch("Jerreader备份-${java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())}.jerbackup.zip") }
-                        .onFailure { alert = BackupAlert("导出没有完成", it.message ?: "请稍后重试。") }
+                    runCatching { exportPicker.launch(com.jerreader.android.backup.LibraryBackupService.archiveName("Jerreader备份", System.currentTimeMillis())) }
+                        .onFailure { alert = BackupAlert("导出没有完成", backupErrorMessage(it)) }
                 },
                 enabled = manualScopes.isNotEmpty() && !busy, showDivider = false, icon = JerreaderIcon.SHARE, working = exportingManual)
         }
@@ -428,7 +427,7 @@ fun BackupCenterScreen(
                     scope.launch {
                         busy = true
                         runCatching { graph.backupService.deleteBackup(target.name) }
-                            .onFailure { alert = BackupAlert("删除没有完成", it.message ?: "请稍后重试。") }
+                            .onFailure { alert = BackupAlert("删除没有完成", backupErrorMessage(it)) }
                         backups = runCatching { graph.backupService.listBackups() }
                             .getOrDefault(emptyList())
                         busy = false
@@ -559,16 +558,26 @@ private suspend fun restoreArchive(
                 false
             )
         }
-        .onFailure { onResult(it.message ?: "恢复没有完成，请稍后重试。", true) }
+        .onFailure { onResult(backupErrorMessage(it), true) }
     onBusy(false)
 }
 
-private fun formatBytes(bytes: Long): String = when {
-    bytes >= 1024L * 1024 * 1024 -> "${bytes / (1024L * 1024 * 1024)} GB"
-    bytes >= 1024L * 1024 -> "${bytes / (1024L * 1024)} MB"
-    bytes >= 1024L -> "${bytes / 1024L} KB"
-    else -> "$bytes B"
+/** iOS `ByteCountFormatter` `.file`: units of 1000, whole KB, MB to one place, GB to two, no trailing zeros. */
+private fun formatBytes(bytes: Long): String {
+    val value = bytes.coerceAtLeast(0L)
+    if (value < 1_000L) return "$value 字节"
+    val kilo = (value + 500L) / 1_000L
+    if (kilo < 1_000L) return "$kilo KB"
+    fun trimmed(number: Double, places: Int) =
+        String.format(java.util.Locale.US, "%.${places}f", number).trimEnd('0').trimEnd('.')
+    return if (value < 999_950_000L) "${trimmed(value / 1_000_000.0, 1)} MB"
+    else "${trimmed(value / 1_000_000_000.0, 2)} GB"
 }
+
+/** iOS `backupErrorMessage`: our own words when there are some, otherwise one plain line. */
+private fun backupErrorMessage(error: Throwable): String =
+    error.message?.takeIf { text -> text.any { it in '\u4e00'..'\u9fff' } }
+        ?: "请稍后重试，并确认本机有足够的可用空间。"
 
 private fun formatTimestamp(epochMillis: Long): String {
     // iOS `.abbreviated` date and `.shortened` time.
