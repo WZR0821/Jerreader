@@ -40,6 +40,8 @@ import com.jerreader.android.translation.StructuredModelChoice
 import com.jerreader.shared.domain.LanguageCode
 import com.jerreader.shared.ui.jerreaderPalette
 import com.jerreader.shared.ui.JerreaderSheetDialog
+import com.jerreader.shared.ui.JerreaderGlyph
+import com.jerreader.shared.ui.JerreaderIcon
 import com.jerreader.shared.ui.SettingsGroup
 import com.jerreader.shared.ui.SettingsValueRow
 import com.jerreader.shared.ui.plainSecondary
@@ -150,7 +152,6 @@ internal fun RecentPracticePanel(graph: AppGraph, onGuide: () -> Unit) {
     val dueKeys = states.filter { it.dueAtEpochMillis <= now }.map { it.itemKey }.toSet()
     val due = filtered.filter { it.key in dueKeys }
     fun start(selection: List<PracticeLine>, review: Boolean = false) { playing = selection; reviewing = review }
-    val sceneColors = ButtonDefaults.textButtonColors(contentColor = jerreaderPalette.store.text)
     val reduce = LocalJerreaderReduceMotion.current
     val rotation = remember { Animatable(0f) }
     val turnScope = rememberCoroutineScope()
@@ -160,10 +161,11 @@ internal fun RecentPracticePanel(graph: AppGraph, onGuide: () -> Unit) {
     Column(Modifier.fillMaxWidth().storePanel(StorePanelKind.HERO).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val labelColors = ButtonDefaults.textButtonColors(contentColor = jerreaderPalette.store.shelfLabelText)
-        Row(Modifier.fillMaxWidth().storePanel(StorePanelKind.LABEL), verticalAlignment = Alignment.CenterVertically) {
+        val labelStyle = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+        Row(Modifier.fillMaxWidth().storePanel(StorePanelKind.LABEL).heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
             if (lines.isNotEmpty()) {
                 Box(Modifier.weight(1f)) {
-                    TextButton(colors = labelColors, onClick = { menu = true }) { Text(if (filter == null) "按书练" else filtered.firstOrNull()?.title ?: "清除筛选", maxLines = 1) }
+                    TextButton(colors = labelColors, onClick = { menu = true }) { Text(if (filter == null) "按书练" else filtered.firstOrNull()?.title ?: "清除筛选", style = labelStyle, maxLines = 1) }
                     DropdownMenu(menu, { menu = false }) {
                         DropdownMenuItem({ Text("全部书籍") }, { filter = null; menu = false })
                         lines.filter { it.bookId != null }.distinctBy { it.bookId }.forEach { item ->
@@ -171,10 +173,10 @@ internal fun RecentPracticePanel(graph: AppGraph, onGuide: () -> Unit) {
                         }
                     }
                 }
-                TextButton(colors = labelColors, onClick = { listing = true }) { Text("已译句") }
+                TextButton(colors = labelColors, onClick = { listing = true }) { Text("已译句", style = labelStyle) }
             } else Spacer(Modifier.weight(1f))
             TextButton(colors = labelColors, onClick = onGuide, modifier = Modifier.testTag("practice-help")) {
-                Text("使用说明", textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline)
+                Text("使用说明", style = labelStyle, textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline)
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -193,25 +195,25 @@ internal fun RecentPracticePanel(graph: AppGraph, onGuide: () -> Unit) {
                 }
             }, enabled = !rotation.isRunning, shape = CircleShape,
                 modifier = Modifier.size(46.dp).semantics { contentDescription = "换一组" }) {
-                Text("↻", style = MaterialTheme.typography.titleLarge)
+                JerreaderGlyph(JerreaderIcon.ARROW_TRIANGLE_CIRCLEPATH, LocalContentColor.current, Modifier.size(22.dp))
             }
         }
-        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Button(onClick = { start(filtered.take(5)) }, enabled = filtered.isNotEmpty(),
+        LearningActions {
+            LearningButton(onClick = { start(filtered.take(5)) }, enabled = filtered.isNotEmpty(), kind = LearningButtonKind.FILLED,
                 modifier = Modifier.testTag("practice-recent")) { Text("练最近译句") }
-            if (cacheLines.isNotEmpty()) TextButton(colors = sceneColors, onClick = {
+            if (cacheLines.isNotEmpty()) LearningButton(onClick = {
                 cacheOffset = 0
                 start(cacheLines.take(5))
-            }, modifier = Modifier.testTag("practice-cache")) { Text("从翻译缓存出题 · 本机练习") }
+            }, kind = LearningButtonKind.TINTED, modifier = Modifier.testTag("practice-cache")) { Text("从翻译缓存出题 · 本机练习") }
             if (lines.isNotEmpty()) {
                 val monday = LocalDate.now().with(java.time.DayOfWeek.MONDAY).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
                 val week = filtered.filter { it.at >= monday }.take(5)
-                TextButton(colors = sceneColors, onClick = { start(week) }, enabled = week.isNotEmpty()) { Text("本周重练") }
+                LearningButton(onClick = { start(week) }, enabled = week.isNotEmpty(), kind = LearningButtonKind.TINTED) { Text("本周重练") }
             }
-            if (due.isNotEmpty()) TextButton(colors = sceneColors, onClick = { start(due, true) }) { Text("今天复习 · 已译句 ${due.size}") }
-            TextButton(colors = sceneColors, onClick = {
+            if (due.isNotEmpty()) LearningButton(onClick = { start(due, true) }, kind = LearningButtonKind.TINTED) { Text("今天复习 · 已译句 ${due.size}") }
+            LearningButton(onClick = {
                 start(listOf(PracticeLine("雨がやんだ。", TranslationResult("雨停了。", LanguageCode.JAPANESE, LanguageCode.CHINESE_SIMPLIFIED, "demo"))))
-            }, modifier = Modifier.testTag("practice-try")) { Text("试一题") }
+            }, kind = LearningButtonKind.TINTED, modifier = Modifier.testTag("practice-try")) { Text("试一题") }
         }
     }
     // 已译句: a picked line is practised inside the same sheet, and 完成 there returns to the list (iOS pushes it).
