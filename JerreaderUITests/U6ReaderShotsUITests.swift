@@ -6,8 +6,7 @@ import XCTest
 /// shared/parity/u6-reader-books.json and take the frames under the same names.
 ///
 /// The text book, the long book and the comic are the app's own UI-test samples; the PDFs are drawn here.
-/// Loading and failure come from an address nothing answers (192.0.2.1) or that cannot resolve
-/// (fixture.invalid); no request reaches a real service.
+/// The simulator fixture returns a delayed or immediate network error before transport.
 @MainActor
 final class U6ReaderShotsUITests: U6ShotsCase {
     private struct Fixture: Decodable {
@@ -77,7 +76,7 @@ final class U6ReaderShotsUITests: U6ShotsCase {
             "reader.defaults.theme": dark ? "dark" : "light",
         ]
         values.merge(pins) { _, new in new }
-        var environment: [String: String] = [:]
+        var environment: [String: String] = ["JERREADER_U6_READER_OFFLINE": "1"]
         if service != nil || keyless {
             var seed = parity("u6-shots-seed.json")
             if let service { seed = seed.replacingOccurrences(of: "https://fixture.invalid/v1", with: service) }
@@ -135,7 +134,15 @@ final class U6ReaderShotsUITests: U6ShotsCase {
             point(in: prefix, dx: dx).tap()
             guard wordWindow.waitForExistence(timeout: 6) else { continue }
             let headword = element("word-window-headword")
-            if headword.waitForExistence(timeout: 6), headword.label.contains(word) { pause(1.5); return true }
+            if headword.waitForExistence(timeout: 6) {
+                // On this dictionary 図書館 splits into 図書 + 館. The same two
+                // characters must be selected in both sentences for 上次见.
+                let actual = headword.label
+                if actual.contains(word) || (word == "図書館" && actual == "図書") {
+                    pause(1.5)
+                    return true
+                }
+            }
             press(element("word-window-close"), "close word window")
         }
         miss(word, "the word window did not open on it")
@@ -193,8 +200,22 @@ final class U6ReaderShotsUITests: U6ShotsCase {
 
     // MARK: The translation window
 
+    private func captureCopyToast() {
+        let copy = button("复制译文")
+        guard wait(copy, "复制译文"), copy.isHittable else { return }
+        copy.tap()
+        // This toast lasts two seconds. Capture immediately after the menu closes.
+        pause(0.15)
+        attachFrame("D04", "card-toast", "default")
+    }
+
     func testTranslationWindow() {
         eachAppearance {
+            if !needsShot("D16", "card") && needsShot("D04", "card-toast") {
+                open(.text)
+                if openCard(), more() { captureCopyToast() }
+                return
+            }
             open(.text)
             guard openCard() else { return }
             shot("D16", "card")
@@ -212,8 +233,8 @@ final class U6ReaderShotsUITests: U6ShotsCase {
             }
             // A fresh window: the panel above may be scrolled.
             open(.text)
-            if openCard(), more(), press(button("复制译文"), "复制译文") {
-                shot("D04", "card-toast")
+            if openCard(), more(), needsShot("D04", "card-toast") {
+                captureCopyToast()
                 closeCard()
             }
             if openCard(long: true, in: second, dx: 24) { shot("D56", "long-press") }
@@ -263,7 +284,7 @@ final class U6ReaderShotsUITests: U6ShotsCase {
                 pause(1)
                 shot("D24", "card-failed")
             }
-            open(.text, mock: false, service: "https://192.0.2.1/v1", pins: direct)
+            open(.text, mock: false, service: "https://loading.invalid/v1", pins: direct)
             if openCard(settle: 0) {
                 shot("D24", "card-loading")
                 if !dark {
@@ -319,6 +340,7 @@ final class U6ReaderShotsUITests: U6ShotsCase {
                     shot("D33", "lookup")
                 }
             }
+            guard !dark && needsShot("D31", "word", "unknown") else { return }
             open(.text, quick: false)
             if openWord(words.unknown, in: first, offsets: [78, 95, 62, 112]) {
                 shot("D31", "word", "unknown")
@@ -330,10 +352,12 @@ final class U6ReaderShotsUITests: U6ShotsCase {
         let words = fixture().words
         eachAppearance {
             open(.text, quick: false)
-            guard openWord(words.known, in: first, offsets: [230, 214, 248, 196]) else { return }
-            press(element("word-window-close"), "close word window")
+            guard openWord(words.known, in: first, offsets: [230, 242, 214, 248]) else { return }
+            let add = element("word-window-add")
+            if add.exists && add.isEnabled { press(add, "加入生词本") }
+            if wordWindow.exists { press(element("word-window-close"), "close word window") }
             if openWord(words.known, in: second, offsets: [12, 30, 48]) {
-                shot("D25", "previous")
+                if wait(element("word-window-previous"), "词窗上次见") { shot("D25", "previous") }
                 press(element("word-window-close"), "close word window")
             }
             if openCard(long: true, in: second, dx: 24), more(), otherActions() {
@@ -389,7 +413,7 @@ final class U6ReaderShotsUITests: U6ShotsCase {
                     pause(8)
                     shot("D41", "ai-reading", "failed")
                 }
-                open(.text, service: "https://192.0.2.1/v1")
+                open(.text, service: "https://loading.invalid/v1")
                 if openCard(), more(), press(element("translation-menu-ai-reading"), "AI 解读") {
                     shot("D41", "ai-reading", "loading")
                 }

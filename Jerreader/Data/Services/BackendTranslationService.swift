@@ -56,7 +56,21 @@ struct URLSessionBackendTranslationHTTPClient: BackendTranslationHTTPClient, Cha
         self.streamingSession = streamingSession
     }
 
+    #if DEBUG && targetEnvironment(simulator)
+    /// Drive the reader's real loading and retry states without a DNS lookup or a network connection.
+    private func simulateReaderFailure(_ request: URLRequest) async throws {
+        let process = ProcessInfo.processInfo
+        guard process.arguments.contains("--jerreader-learning-ui-fixture"),
+              process.environment["JERREADER_U6_READER_OFFLINE"] == "1" else { return }
+        if request.url?.host == "loading.invalid" { try await Task.sleep(for: .seconds(40)) }
+        throw URLError(.notConnectedToInternet)
+    }
+    #endif
+
     func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        #if DEBUG && targetEnvironment(simulator)
+        try await simulateReaderFailure(request)
+        #endif
         let (data, response) = try await session.data(for: request)
         guard let response = response as? HTTPURLResponse else {
             throw ServiceError.temporarilyUnavailable
@@ -69,6 +83,9 @@ struct URLSessionBackendTranslationHTTPClient: BackendTranslationHTTPClient, Cha
         response: (HTTPURLResponse) async throws -> Void,
         line: (String) async throws -> Bool
     ) async throws {
+        #if DEBUG && targetEnvironment(simulator)
+        try await simulateReaderFailure(request)
+        #endif
         let (bytes, urlResponse) = try await streamingSession.bytes(for: request)
         let task = bytes.task
         var finished = false
