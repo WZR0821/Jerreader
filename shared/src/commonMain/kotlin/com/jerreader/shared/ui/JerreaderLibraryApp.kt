@@ -47,7 +47,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -1073,7 +1072,7 @@ private fun BookEditDialog(
                                 if (candidate != null && coverDraftContent != null) coverDraftContent(candidate)
                                 else if (coverContent != null) coverContent(book) else JerreaderBookPlaceholder(book)
                             }
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Surface(shape = RoundedCornerShape(8.dp), color = LocalJerreaderColors.current.accentFill,
                                     modifier = Modifier.clickable(enabled = onPickCover != null) {
                                         onPickCover?.invoke { uri -> pendingCover = uri }
@@ -1095,7 +1094,8 @@ private fun BookEditDialog(
                     }
                     // iOS starts this separator under the button's title.
                     JerreaderRowSeparator(start = 174.dp)
-                    SettingsTextFieldRow("书名", title, { title = it })
+                    // iOS: `TextField(axis: .vertical).lineLimit(1...4)`.
+                    SettingsTextFieldRow("书名", title, { title = it }, maxLines = 4)
                     SettingsTextFieldRow("作者", author, { author = it })
                     val languageOptions = listOf("" to "未指定", "ja" to "日语", "en" to "英语", "zh-Hans" to "简体中文")
                     SettingsMenuRow("语言", if (languageOptions.none { it.first == language }) languageOptions + (language to language) else languageOptions,
@@ -1114,11 +1114,16 @@ private fun BookEditDialog(
                     if (existingFolders.isNotEmpty()) SettingsInsetRow {
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             existingFolders.forEach { folder ->
-                                OutlinedButton(
-                                    onClick = { category = folder },
-                                    modifier = Modifier.height(32.dp),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
-                                ) { Text(folder, style = MaterialTheme.typography.labelLarge, maxLines = 1) }
+                                // iOS `.buttonStyle(.bordered).controlSize(.small)`: a tinted capsule, no outline.
+                                Surface(
+                                    shape = RoundedCornerShape(50), color = LocalJerreaderColors.current.accentFill,
+                                    modifier = Modifier.clickable { category = folder }
+                                ) {
+                                    Box(Modifier.heightIn(min = 28.dp).padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
+                                        Text(folder, style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.primary, maxLines = 1)
+                                    }
+                                }
                             }
                         }
                     }
@@ -1244,21 +1249,19 @@ private fun BatchBookEditDialog(
                                 Box(
                                     Modifier.size(22.dp).border(
                                         1.5.dp,
-                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                        LocalJerreaderColors.current.secondaryText,
                                         androidx.compose.foundation.shape.CircleShape
                                     )
                                 )
                             }
                             Column(Modifier.weight(1f)) {
-                                Text(book.title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(book.title, style = MaterialTheme.typography.bodyLarge)
                                 val author = book.author.orEmpty()
                                 if (author.isNotBlank()) {
                                     Text(
                                         author,
                                         style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
