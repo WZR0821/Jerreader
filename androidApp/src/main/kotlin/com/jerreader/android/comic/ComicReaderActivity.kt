@@ -135,6 +135,7 @@ import com.jerreader.android.JerreaderApplication
 import com.jerreader.android.lexical.DefaultLexicalLookupService
 import com.jerreader.android.reader.ComicSheetSettings
 import com.jerreader.android.reader.PreviousEncounterRow
+import com.jerreader.android.reader.PreviousEncounterWordDetail
 import com.jerreader.android.reader.ReaderAIActions
 import com.jerreader.android.reader.ReaderSettingsSheet
 import com.jerreader.android.reader.ReaderWindowLayoutRequest
@@ -733,6 +734,16 @@ private fun ComicReaderScreen(
 
     if (session.showsBookmarks) {
         ComicBookmarksSheet(session = session, onDismiss = { session.showsBookmarks = false })
+    }
+
+    session.previousEncounterWordKey?.let { key ->
+        com.jerreader.shared.ui.JerreaderSheetDialog(
+            title = "词条详情",
+            onDismiss = { session.previousEncounterWordKey = null },
+            allowMedium = false
+        ) {
+            PreviousEncounterWordDetail(session.graph, key)
+        }
     }
 
     session.pageTranslation.confirmation?.let { asked ->
@@ -1682,7 +1693,6 @@ private fun ComicFloatingTranslationLayer(
     val aiSnapshot by session.aiActions.snapshots.collectAsState()
     val lensState by session.readingLens.state.collectAsState()
     val view = LocalView.current
-    val learningContext = LocalContext.current
 
     val cardState = session.card
     val placement = remember { ComicFloatingPlacement() }
@@ -2268,20 +2278,14 @@ private fun ComicFloatingTranslationLayer(
                 isRetryCoolingDown = session.isRetryCoolingDown,
                 // The caption's 第 N 次查 of a one-word card, as on the reader's card.
                 lookupHint = session.lookupHint?.takeIf { it.first == cardState.id }?.second,
-                // 上次见 (2.7.0): another place the word was met; a tap opens the word in 学习
-                // on top of the comic, so back returns to the page.
+                // 上次见 (2.7.0): another place the word was met; a tap opens its detail over the comic.
                 previousEncounterRow = session.previousEncounter?.takeIf { it.first == cardState.id }?.second?.let { line ->
                     @Composable {
                         val crop = remember(line.cropFileName) { graph.learningRecords.cropFile(line.cropFileName) }
                         PreviousEncounterRow(
                             line = line,
                             cropFile = crop,
-                            onClick = {
-                                learningContext.startActivity(
-                                    android.content.Intent(learningContext, com.jerreader.android.MainActivity::class.java)
-                                        .putExtra(com.jerreader.android.MainActivity.EXTRA_OPEN_LEARNING_WORD, line.lookupKey)
-                                )
-                            }
+                            onClick = { session.previousEncounterWordKey = line.lookupKey }
                         )
                     }
                 },

@@ -300,6 +300,9 @@ class ComicReaderSession(
     var openSettingsAtTranslation by mutableStateOf(false)
         private set
     var showsBookmarks by mutableStateOf(false)
+
+    /** The word whose detail 上次见 has open over the page. */
+    var previousEncounterWordKey by mutableStateOf<String?>(null)
     var prescans by mutableStateOf(graph.comicDefaults.prescansBalloons)
         private set
     var showsMarkers by mutableStateOf(graph.comicDefaults.showsBalloonMarkers)

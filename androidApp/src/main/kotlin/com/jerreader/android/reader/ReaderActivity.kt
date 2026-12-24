@@ -3079,16 +3079,7 @@ class ReaderActivity : AppCompatActivity() {
             annotationDialog = null
             pendingAnnotation = null
         }
-        clearDialogWindow(dialog)
-        dialog.setOnShowListener {
-            clearDialogWindow(dialog)
-            dialog.window?.let { window ->
-                androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
-                window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-                window.setDimAmount(0.20f)
-            }
-        }
-        dialog.show()
+        showFullScreenDialog(dialog)
     }
 
     /**
@@ -4294,7 +4285,7 @@ class ReaderActivity : AppCompatActivity() {
         null
     }
 
-    /** The 上次见 line of a word card: a tap opens the word's detail in 学习 (2.7.0). */
+    /** The 上次见 line of a word card: a tap opens the word's detail over the page. */
     @androidx.compose.runtime.Composable
     private fun previousEncounterRowOf(tally: LookupTally?): (@androidx.compose.runtime.Composable () -> Unit)? {
         val line = tally?.previous ?: return null
@@ -4306,15 +4297,36 @@ class ReaderActivity : AppCompatActivity() {
         }
     }
 
-    /**
-     * 上次见 opens the word in 学习 on top of the book, so back returns to
-     * the page (2.7.0): [MainActivity] reads the key and shows its detail.
-     */
+    /** 上次见 opens 词条详情 as a large sheet over the page, as iOS does. */
     private fun openLearningWord(lookupKey: String) {
-        startActivity(
-            Intent(this, MainActivity::class.java)
-                .putExtra(MainActivity.EXTRA_OPEN_LEARNING_WORD, lookupKey)
-        )
+        val dialog = ComponentDialog(this)
+        dialog.setContentView(dialogComposeView {
+            ReaderTheme {
+                com.jerreader.shared.ui.JerreaderSheet(
+                    title = "词条详情",
+                    onDismiss = { dialog.dismiss() },
+                    allowMedium = false,
+                    modifier = Modifier.imePadding()
+                ) {
+                    PreviousEncounterWordDetail(graph, lookupKey)
+                }
+            }
+        })
+        showFullScreenDialog(dialog)
+    }
+
+    /** A window as tall as the screen for a [com.jerreader.shared.ui.JerreaderSheet], dimmed as iOS dims. */
+    private fun showFullScreenDialog(dialog: Dialog) {
+        clearDialogWindow(dialog)
+        dialog.setOnShowListener {
+            clearDialogWindow(dialog)
+            dialog.window?.let { window ->
+                androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
+                window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                window.setDimAmount(0.20f)
+            }
+        }
+        dialog.show()
     }
 
     /** Where a word was met in this book (2.7.0 spec 2.1): [sentence], the card's [translation] and the page's locator. */
