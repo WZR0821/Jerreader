@@ -386,6 +386,8 @@ struct LearningTodayView: View {
                 .disabled(!row.canPractice)
                 .accessibilityIdentifier("practice-\(book.title)")
             }
+            .padding(.leading, typeSize.isAccessibilitySize ? 0 : 70)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)

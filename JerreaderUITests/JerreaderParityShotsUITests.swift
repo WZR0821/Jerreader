@@ -670,6 +670,41 @@ final class JerreaderParityShotsUITests: XCTestCase {
     func testStudyOfflineQuizToSingleBookReview() throws {
         executionTimeAllowance = 360
         setAppearance(dark: false)
+        try replayFromCache()
+    }
+
+    func testStudyRevisedGlass() throws { try revisedPanels(dark: false) }
+    func testStudyRevisedLibrary() throws { try revisedPanels(dark: true) }
+
+    private func revisedPanels(dark: Bool) throws {
+        executionTimeAllowance = 510
+        setAppearance(dark: dark)
+        let theme = dark ? "amber" : "ocean"
+        let prefix = dark ? "u4-library-dark-portrait-" : "u4-glass-light-portrait-"
+        storeLaunch(theme, "today")
+        XCTAssertTrue(element("today-ring").waitForExistence(timeout: 8))
+        attach(prefix + "today")
+        tab("词句本")
+        XCTAssertTrue(element("shelf-all").waitForExistence(timeout: 8))
+        attach(prefix + "notebook")
+        tab("翻译")
+        let note = element("standalone-translation-provider-help")
+        XCTAssertTrue(note.waitForExistence(timeout: 8))
+        attach(prefix + "translate")
+        XCTAssertLessThanOrEqual(note.frame.maxY, app.frame.maxY - 83)
+        storeLaunch(theme, "settings")
+        element("themeSettingsLink").tap()
+        XCTAssertTrue(element("themeSwatch-" + theme).waitForExistence(timeout: 8))
+        attach(prefix + "themes")
+        backIfThere()
+        element("guideSettingsLink").tap()
+        XCTAssertTrue(element("guide-learning").waitForExistence(timeout: 8))
+        storeScroll()
+        attach(prefix + "guide")
+        try replayFromCache(theme: theme, prefix: prefix)
+    }
+
+    private func replayFromCache(theme: String? = nil, prefix: String = "u4-replay-") throws {
         let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "quiz_replay", withExtension: "json"))
         let json = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
         let cases = try XCTUnwrap(json["cases"] as? [[String: Any]])
@@ -682,6 +717,10 @@ final class JerreaderParityShotsUITests: XCTestCase {
             app = XCUIApplication()
             app.launchArguments = ["--jerreader-learning-ui-fixture", "--jerreader-learning-ui-empty",
                 "--jerreader-learning-ui-open", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+            if let theme {
+                app.launchArguments += ["-appearance.theme-color", theme, "-appearance.backdrop-glow", "YES"]
+                if dark { app.launchArguments.append("--jerreader-learning-ui-dark") }
+            }
             app.launchEnvironment["JERREADER_QUIZ_STORE"] = store
             app.launchEnvironment["JERREADER_QUIZ_REPLAY"] = value
             app.launch()
@@ -698,12 +737,12 @@ final class JerreaderParityShotsUITests: XCTestCase {
         for (i, answer) in choices.enumerated() {
             let button = app.buttons.matching(NSPredicate(format: "label == %@", answer)).firstMatch
             XCTAssertTrue(button.waitForExistence(timeout: 8))
-            attach("u4-replay-question-\(i + 1)")
+            if theme == nil { attach("u4-replay-question-\(i + 1)") }
             try press(button, answer)
             let feedback = element("quiz-result")
             XCTAssertTrue(feedback.waitForExistence(timeout: 8))
             XCTAssertEqual(feedback.label, [1, 2].contains(i) ? "答错了" : "答对了")
-            if i == 2 { attach("u4-replay-explanation") }
+            if i == 2 && theme == nil { attach("u4-replay-explanation") }
             try press(element("quiz-next"), "下一题")
         }
         XCTAssertTrue(element("quiz-score").waitForExistence(timeout: 8))
@@ -711,14 +750,14 @@ final class JerreaderParityShotsUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["最薄弱的点"].exists)
         try press(app.buttons["取消选择無茶"].firstMatch, "只收任せる")
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "收这个词：任せる")).firstMatch.exists)
-        attach("u4-replay-result")
+        attach(prefix + "result")
         try press(element("quiz-review-add"), "加入今天")
         XCTAssertTrue(element("quiz-review-undo").waitForExistence(timeout: 4))
-        attach("u4-replay-added")
+        if theme == nil { attach("u4-replay-added") }
         try press(element("quiz-done"), "完成")
         XCTAssertTrue(element("today-start-review").waitForExistence(timeout: 8))
         XCTAssertEqual(element("today-due-new").label, "到期 1 · 新 0")
-        attach("u4-replay-due")
+        if theme == nil { attach("u4-replay-due") }
         try press(element("today-manual-review"), "自己选")
         try press(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "按书")).firstMatch, "按书")
         try press(app.buttons["中日阅读练习"].firstMatch, "中日阅读练习")
@@ -728,7 +767,8 @@ final class JerreaderParityShotsUITests: XCTestCase {
             // Dock height 62, lower edge 21 from the screen bottom, then a 12 pt gap.
             XCTAssertLessThanOrEqual(start.frame.maxY, app.frame.maxY - 95 + 0.5)
         }
-        attach("u4-replay-picker")
+        attach(prefix + "picker")
+        if theme != nil { return }
         try press(element("review-manual-start"), "开始复习")
         try press(element("review-reveal"), "显示释义")
         attach("u4-replay-review")
@@ -940,7 +980,12 @@ final class JerreaderParityShotsUITests: XCTestCase {
             let known = app.buttons["认识"].firstMatch
             XCTAssertTrue(known.waitForExistence(timeout: 6))
             attach(prefix + "back")
-            for label in ["不认识", "模糊", "认识"] { XCTAssertTrue(app.buttons[label].firstMatch.isHittable, label) }
+            let bottom = compact ? app.frame.midY + 667.0 / 2 : app.frame.maxY
+            for label in ["不认识", "模糊", "认识"] {
+                let button = app.buttons[label].firstMatch
+                XCTAssertTrue(button.isHittable, label)
+                XCTAssertLessThanOrEqual(button.frame.maxY, bottom - 83, label)
+            }
             sheet.swipeUp()
             XCTAssertTrue(known.isHittable)
             sheet.swipeRight()

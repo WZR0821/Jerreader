@@ -6,7 +6,7 @@ struct AppGuideView: View {
 
     var body: some View {
         ScrollViewReader { proxy in
-            List {
+            StoreSettingsList {
                 quickStartSection
                 learningSection
                 importSection

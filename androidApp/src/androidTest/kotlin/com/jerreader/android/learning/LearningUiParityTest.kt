@@ -771,7 +771,28 @@ class LearningUiParityTest {
     @Test fun studyResultAndPickerPaper() = replayFromCache(paperOnly = true)
     @Test fun studyOfflineQuizToSingleBookReview() = replayFromCache(paperOnly = false)
 
-    private fun replayFromCache(paperOnly: Boolean) {
+    @Test fun studyTodayAndScoreOrder() {
+        val context = instrumentation.targetContext
+        val settings = (context.applicationContext as com.jerreader.android.JerreaderApplication).graph.appSettings
+        val original = settings.preferences.value
+        try {
+            settings.updateTheme(JerreaderAccent.OCEAN)
+            settings.updateAppearanceMode(JerreaderAppearanceMode.LIGHT)
+            settings.updateBackdropGlow(true)
+            launch().use {
+                waitFor("开始复习 · 5")
+                waitFor("在读")
+                capture("u4-glass-light-today")
+            }
+            replayFromCache(paperOnly = true, scoreOnly = true)
+        } finally {
+            settings.updateTheme(original.theme)
+            settings.updateAppearanceMode(original.appearanceMode)
+            settings.updateBackdropGlow(original.backdropGlow)
+        }
+    }
+
+    private fun replayFromCache(paperOnly: Boolean, scoreOnly: Boolean = false) {
         val replay = instrumentation.context.assets.open("quiz_replay.json").bufferedReader().use {
             org.json.JSONObject(it.readText()).getJSONArray("cases").getJSONObject(1)
         }
@@ -801,11 +822,13 @@ class LearningUiParityTest {
                     if (i == 2 && !paperOnly) capture("u4-replay-explanation")
                     tap(next)
                 }
-                waitFor("对了 6 / 8 道")
+                waitFor("答对 6 / 8")
+                waitFor("做完了")
                 waitFor("答错或用过提示")
                 reveal("收这个词：任せる")
                 assertNull("only two distinct mistakes", find("最薄弱的点"))
                 capture("u4-replay-result")
+                if (scoreOnly) return
                 fun checked(node: AccessibilityNodeInfo?): List<AccessibilityNodeInfo> {
                     if (node == null) return emptyList()
                     if (node.isCheckable && node.isChecked && node.isClickable) return listOf(node)

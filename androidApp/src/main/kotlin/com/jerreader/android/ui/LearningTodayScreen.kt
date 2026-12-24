@@ -188,33 +188,33 @@ fun LearningTodayScreen(
                     TodayAIBlock(graph, suggested, configured = aiConfigured,
                         proactivity = aiSettings.proactivity, consented = aiSettings.sentencesConsent,
                         onOpenAISettings = onOpenAISettings, pageEmpty = data.isEmpty,
+                        reading = {
+                            TodayReadingSection(
+                                graph = graph,
+                                rows = data.books,
+                                onContinue = { row ->
+                                    scope.launch {
+                                        if (!openLearningSource(context, graph, row.book.id, null)) {
+                                            Toast.makeText(context, "这本书已不在书架上", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                },
+                                onPractice = { row -> onStartReview(row.book.id, row.book.title) }
+                            )
+                            TodayRecentSection(
+                                overview = data,
+                                onOpenWord = onOpenWord,
+                                onCollect = { tag ->
+                                    graph.applicationScope.launch { graph.learningRecords.setWordFavorite(tag.lookupKey, true) }
+                                }
+                            )
+                            TodayNotebookRow(data, onOpenNotebook)
+                        },
                         shortcuts = {
                             LearningButton(onClick = onOpenPractice, kind = LearningButtonKind.OUTLINE, compact = true) { Text(com.jerreader.shared.learning.LearningLoop.LOCAL) }
                             LearningButton(onClick = onOpenGrowth, kind = LearningButtonKind.OUTLINE, compact = true) { Text("成长报告") }
                             LearningButton(onClick = onOpenSettings, kind = LearningButtonKind.OUTLINE, compact = true) { Text("学习设置") }
                         })
-                    if (!data.isEmpty) {
-                        TodayReadingSection(
-                            graph = graph,
-                            rows = data.books,
-                            onContinue = { row ->
-                                scope.launch {
-                                    if (!openLearningSource(context, graph, row.book.id, null)) {
-                                        Toast.makeText(context, "这本书已不在书架上", Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            },
-                            onPractice = { row -> onStartReview(row.book.id, row.book.title) }
-                        )
-                        TodayRecentSection(
-                            overview = data,
-                            onOpenWord = onOpenWord,
-                            onCollect = { tag ->
-                                graph.applicationScope.launch { graph.learningRecords.setWordFavorite(tag.lookupKey, true) }
-                            }
-                        )
-                        TodayNotebookRow(data, onOpenNotebook)
-                    }
                 }
             }
         }

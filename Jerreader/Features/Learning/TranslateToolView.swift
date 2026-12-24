@@ -412,6 +412,7 @@ struct TranslateToolView: View {
     @State private var sweep = 1.0
     @State private var outputVisible = true
     @State private var receipt = 0
+    @Environment(\.phoneDockInset) private var dockInset
     private var storeLook = StoreAppearance()
     @FocusState private var isInputFocused: Bool
 
@@ -474,7 +475,7 @@ struct TranslateToolView: View {
             }
             .padding(.horizontal, JerreaderTheme.pagePadding)
             .padding(.top, 12)
-            .padding(.bottom, 16)
+            .padding(.bottom, 16 + dockInset)
             .frame(maxWidth: 1040)
             .frame(maxWidth: .infinity)
         }

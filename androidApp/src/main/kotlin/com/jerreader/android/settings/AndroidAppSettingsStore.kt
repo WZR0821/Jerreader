@@ -256,7 +256,9 @@ class AndroidAppSettingsStore(context: Context) {
         val appearance = payload.optJSONObject("readerAppearance")
         val restored = AndroidAppPreferences(
             growthEnabled = payload.optBoolean("growthEnabled", current.growthEnabled),
-            theme = enumValue(payload.optString("theme"), current.theme),
+            theme = if (payload.has("theme")) {
+                enumValue(payload.optString("theme"), JerreaderAccent.OCEAN)
+            } else current.theme,
             topBarTransparency = payload.optDouble("topBarTransparency", current.topBarTransparency.toDouble()).toFloat(),
             bottomBarTransparency = payload.optDouble("bottomBarTransparency", current.bottomBarTransparency.toDouble()).toFloat(),
             japaneseFuriganaEnabled = payload.optBoolean("japaneseFuriganaEnabled", current.japaneseFuriganaEnabled),

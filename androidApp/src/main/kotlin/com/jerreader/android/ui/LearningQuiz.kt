@@ -262,12 +262,18 @@ fun LearningQuizScreen(
                     scope.launch { stage = QuizStage.Done(current.session.set.id, result) }
                 }
             )
-            is QuizStage.Done -> QuizResultPage(
-                modifier = modifier, result = current.result, graph = graph, setId = current.setId, onReview = onReview,
-                onRetry = { repository.retryWrong(current.setId)?.let { open(it); true } ?: false },
-                onAgain = { stage = QuizStage.Setup },
-                onClose = onClose, onHistory = { QuizHistory(graph, current.setId, ::open) }
-            )
+            is QuizStage.Done -> {
+                androidx.compose.runtime.DisposableEffect(current.setId) {
+                    onPlayTitle("做完了")
+                    onDispose { onPlayTitle(null) }
+                }
+                QuizResultPage(
+                    modifier = modifier, result = current.result, graph = graph, setId = current.setId, onReview = onReview,
+                    onRetry = { repository.retryWrong(current.setId)?.let { open(it); true } ?: false },
+                    onAgain = { stage = QuizStage.Setup },
+                    onClose = onClose, onHistory = { QuizHistory(graph, current.setId, ::open) }
+                )
+            }
         }
     }
 }
@@ -889,11 +895,9 @@ private fun QuizResultPage(modifier: Modifier, result: QuizSetResult, graph: App
     LearningPage(modifier) {
         item(key = "result") {
             LearningCard(Modifier.testTag("quiz-result")) {
-                Text("这一组做完了", style = JerreaderLearningType.headline)
-                Text(if (result.total == 0) "无有效题" else "对了 ${result.correct} / ${result.total} 道", style = JerreaderLearningType.title3.copy(fontWeight = FontWeight.Bold), modifier = Modifier.testTag("quiz-result-score"))
+                Text(if (result.total == 0) "本组已无有效题" else "答对 ${result.correct} / ${result.total}", style = JerreaderLearningType.title2.copy(fontWeight = FontWeight.Bold), modifier = Modifier.testTag("quiz-result-score"))
                 if (result.hinted > 0) Text("其中 ${result.hinted} 道看了提示", style = JerreaderLearningType.footnote, color = secondary)
-                if (result.total > 0 && result.total == result.correct) Text("没有答错的点。", style = JerreaderLearningType.subheadline, color = secondary)
-                Text("练习只记录答题结果，复习进度由正式复习中的自评更新。", style = JerreaderLearningType.footnote, color = secondary)
+                if (result.total > 0 && result.total == result.correct) Text("这组没有错题。", style = JerreaderLearningType.subheadline, color = secondary)
             }
         }
         item(key = "next") {
@@ -902,7 +906,7 @@ private fun QuizResultPage(modifier: Modifier, result: QuizSetResult, graph: App
         item(key = "actions") {
             LearningActions {
                 if (result.total > 0) LearningButton(onClick = { history = true }, kind = LearningButtonKind.PLAIN) { Text("查看答卷") }
-                LearningButton(onClick = onAgain, kind = if (result.total > result.correct) LearningButtonKind.TINTED else LearningButtonKind.FILLED, modifier = Modifier.testTag("quiz-again")) { Text(if (result.total == 0) "换个范围" else "再来一组") }
+                LearningButton(onClick = onAgain, kind = LearningButtonKind.TINTED, modifier = Modifier.testTag("quiz-again")) { Text(if (result.total == 0) "换个范围" else "再来一组") }
                 LearningButton(onClick = onClose, kind = LearningButtonKind.TINTED, modifier = Modifier.testTag("quiz-done")) { Text("完成") }
             }
         }

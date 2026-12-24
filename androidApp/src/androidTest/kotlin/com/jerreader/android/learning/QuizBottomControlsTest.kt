@@ -123,7 +123,7 @@ class QuizBottomControlsTest {
                 press("确定", "order-ready")
                 waitForNode("排序判对") { it.says("答对了") }
                 press("看结果", "end")
-                waitForNode("本次三题") { it.says("对了 2 / 3 道") }
+                waitForNode("本次三题") { it.says("答对 2 / 3") }
                 capture("quiz-edge-score")
             }
         }

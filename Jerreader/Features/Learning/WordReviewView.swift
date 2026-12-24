@@ -39,6 +39,7 @@ private struct CardNavigation: UIViewControllerRepresentable {
 /// `LearningStore.reviewSession`, one card at a time, with each card's front
 /// taken from where the reader met it (SPEC §7.2 table).
 struct ReviewSessionView: View {
+    @Environment(\.phoneDockInset) private var dockInset
     @Environment(\.dockSession) private var dockSession
     enum Mode {
         /// 今天: words and sentences, by book.
@@ -278,6 +279,7 @@ struct ReviewSessionView: View {
                         .frame(height: 16).allowsHitTesting(false).accessibilityHidden(true)
                 }
             }
+            .clipShape(RoundedRectangle(cornerRadius: appearance.palette.radii.reviewCard, style: .continuous))
             .scrollDisabled(horizontal == true || locked)
             .background { paper }
             .contentShape(Rectangle())
@@ -290,7 +292,7 @@ struct ReviewSessionView: View {
             .offset(reduceMotion ? .zero : shift)
             .opacity(leaving && (reduceMotion || shift.height > 0) ? 0 : 1)
         }
-        .frame(height: min(460, max(240, viewport - (bookTitle == nil ? 262 : 298))))
+        .frame(height: min(460, max(240, viewport - dockInset - (bookTitle == nil ? 262 : 298))))
         .padding(.bottom, 14 * CGFloat(depth))
     }
 
@@ -460,19 +462,36 @@ struct ReviewSessionView: View {
     private func answerActions(
         _ item: ReviewCardContext, speakWord: String?, speakSentence: String?, language: LanguageCode
     ) -> some View {
-        LearningActions {
+        ViewThatFits(in: .horizontal) {
+            answerRow(item, word: speakWord, sentence: speakSentence, language: language)
+                .labelStyle(.titleOnly).fixedSize(horizontal: true, vertical: false)
+            answerRow(item, word: speakWord, sentence: speakSentence, language: language)
+                .labelStyle(.iconOnly)
+        }
+        .buttonStyle(LearningActionStyle(kind: .tinted, horizontalInset: 8))
+    }
+
+    private func answerRow(_ item: ReviewCardContext, word: String?, sentence: String?, language: LanguageCode) -> some View {
+        HStack(spacing: JerreaderSpacing.xs) {
             if language == .japanese, SpeechFeatureAvailability.learningReviewIsEnabled {
-                if let speakWord { Button("朗读单词") { speak(speakWord, language: language) } }
-                if let speakSentence, !ReadingCompanionText.isBlank(speakSentence) {
-                    Button("朗读原句·跟读") { speak(speakSentence, language: language) }
+                if let word {
+                    Button { speak(word, language: language) } label: {
+                        Label("朗读单词", systemImage: "speaker.wave.2").frame(minWidth: 28)
+                    }
+                }
+                if let sentence, !ReadingCompanionText.isBlank(sentence) {
+                    Button { speak(sentence, language: language) } label: {
+                        Label("朗读原句·跟读", systemImage: "waveform").frame(minWidth: 28)
+                    }
                 }
             }
             if let request = item.openRequest(shelfIDs: shelfIDs) {
-                Button("回到原文") { reader = request }
-                    .accessibilityIdentifier("review-open-source")
+                Button { reader = request } label: {
+                    Label("回到原文", systemImage: "book").frame(minWidth: 28)
+                }
+                .accessibilityIdentifier("review-open-source")
             }
         }
-        .buttonStyle(LearningActionStyle(kind: .tinted))
     }
 
     private func gradeButtons() -> some View {
@@ -914,6 +933,7 @@ struct ReviewPickerView: View {
                     .font(.footnote).foregroundStyle(JerreaderTheme.secondaryText)
             }
             .padding(12).background(StorePanel()).padding(.vertical, 12)
+            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
             .listRowSeparator(.hidden).listRowBackground(Color.clear)
             Section {
                 if failed { Text("未能载入复习内容。").foregroundStyle(.red) }
@@ -929,9 +949,14 @@ struct ReviewPickerView: View {
                             if row.due { Text("到期").font(.caption) }
                         }
                     }.buttonStyle(.plain)
+                    .listRowInsets(EdgeInsets(top: 10, leading: 28, bottom: 10, trailing: 28))
+                    .listRowBackground(StoreGroupPanel(top: row.id == options.first?.id,
+                                                       bottom: row.id == options.last?.id,
+                                                       paper: true).padding(.horizontal, 16))
+                    .listRowSeparator(row.id == options.last?.id ? .hidden : .visible, edges: .bottom)
                 }
             }
-            .listRowBackground(JerreaderTheme.paper.padding(.horizontal, 10))
+            .listSectionSeparator(.hidden)
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)

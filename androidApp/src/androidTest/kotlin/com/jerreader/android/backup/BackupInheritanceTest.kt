@@ -234,6 +234,26 @@ class BackupInheritanceTest {
     }
 
     @Test
+    fun unknownStorefrontFallsBackButAnAbsentSettingKeepsTheCurrentTheme() {
+        val store = AndroidAppSettingsStore(context)
+        val initial = store.preferences.value.theme
+        val storage = context.getSharedPreferences("jerreader_app_settings", Context.MODE_PRIVATE)
+        try {
+            storage.edit().putString("app.theme", "FUTURE_THEME").apply()
+            val ocean = com.jerreader.shared.ui.JerreaderAccent.OCEAN
+            assertEquals(ocean, AndroidAppSettingsStore(context).preferences.value.theme)
+            val amber = com.jerreader.shared.ui.JerreaderAccent.AMBER
+            store.updateTheme(amber)
+            store.restoreFromBackup(JSONObject())
+            assertEquals(amber, AndroidAppSettingsStore(context).preferences.value.theme)
+            store.restoreFromBackup(JSONObject().put("theme", "FUTURE_THEME"))
+            assertEquals(ocean, AndroidAppSettingsStore(context).preferences.value.theme)
+        } finally {
+            store.updateTheme(initial)
+        }
+    }
+
+    @Test
     fun interfaceOptionsRestoreAndSurviveAnOlderSettingsPayload() = runBlocking {
         val original = AndroidAppSettingsStore(context).preferences.value
         try {

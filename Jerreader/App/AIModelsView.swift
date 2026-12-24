@@ -1,24 +1,5 @@
 import SwiftUI
 
-private struct AIGroupPaper: View {
-    let top: Bool
-    let bottom: Bool
-    private var look = StoreAppearance()
-
-    init(top: Bool = false, bottom: Bool = false) {
-        self.top = top
-        self.bottom = bottom
-    }
-
-    var body: some View {
-        let radius = look.palette.radii.panel
-        StorePanel()
-            .padding(.top, top ? 0 : -radius)
-            .padding(.bottom, bottom ? 0 : -radius)
-            .clipped()
-    }
-}
-
 /// The active model and configured providers share the storefront’s ordinary panels.
 struct AIModelsView: View {
     @ObservedObject var store: TranslationSettingsStore
@@ -34,7 +15,7 @@ struct AIModelsView: View {
     private var activeHasKey: Bool { store.keyedProviderIDs.contains(providers.activeID) }
 
     var body: some View {
-        List {
+        StoreSettingsList {
             Section {
                 ProviderHeader(provider: active.kind, name: active.name, caption: "Jerreader 正在用",
                                title: activeModel.isEmpty ? "还没有选模型" : store.modelTitle(activeModel, in: active),
@@ -42,12 +23,12 @@ struct AIModelsView: View {
                     // The line under the card runs its whole width, not from the text beside the icon.
                     .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
                     .accessibilityIdentifier("activeModelCard")
-                    .listRowBackground(AIGroupPaper(top: true))
+
                 // 2.9.0: today's and the month's tokens, and DeepSeek's balance.
                 AIUsageSummaryRow(store: store)
-                    .listRowBackground(AIGroupPaper())
+
                 Button("换模型") { showSwitcher = true }.accessibilityIdentifier("switchModelButton")
-                    .listRowBackground(AIGroupPaper(bottom: !(activeHasKey && store.provider != .directAPI)))
+
                 if activeHasKey, store.provider != .directAPI {
                     Button("用它翻译") {
                         store.provider = .directAPI
@@ -55,7 +36,7 @@ struct AIModelsView: View {
                         error = nil
                     }
                     .accessibilityIdentifier("useAIModelsButton")
-                    .listRowBackground(AIGroupPaper(bottom: true))
+
                 }
             } footer: { activeFooter.id(activeHasKey) }
 
@@ -63,7 +44,7 @@ struct AIModelsView: View {
                 ForEach(providers.entries) { entry in
                     NavigationLink { ProviderDetailView(store: store, entryID: entry.id) } label: { providerLabel(entry) }
                         .accessibilityIdentifier("provider-" + entry.id)
-                        .listRowBackground(AIGroupPaper(top: entry.id == providers.entries.first?.id))
+
                 }
                 Button { showAdd = true } label: {
                     HStack(spacing: 13) {
@@ -75,16 +56,13 @@ struct AIModelsView: View {
                     }
                 }
                 .accessibilityIdentifier("addProviderButton")
-                .listRowBackground(AIGroupPaper(top: providers.entries.isEmpty, bottom: true))
+
             } header: { Text("供应商").sectionTitle() } footer: {
                 Text("每个供应商各自保存密钥、地址和模型。点开可以增删模型，或改接口格式和思考强度。")
             }
         }
-        .listStyle(.plain)
-        .listSectionSpacing(18)
         .scrollContentBackground(.hidden)
         .scrollDismissesKeyboard(.interactively)
-        .padding(.horizontal, 18)
         .frame(maxWidth: 720).frame(maxWidth: .infinity)
         .background(JerreaderCanvasBackground())
         .tint(JerreaderTheme.accent)

@@ -283,7 +283,7 @@ private struct AppThemeColorSettingsView: View {
     private static let swatchColumns = Array(repeating: GridItem(.flexible(), spacing: 10), count: 2)
 
     var body: some View {
-        Form {
+        StoreSettingsList {
             Section {
                 if typeSize.isAccessibilitySize {
                     // Large text: one row per mode, as the system lists them.
@@ -491,7 +491,7 @@ private struct GlobalReaderDefaultsView: View {
     @State private var synchronizationTask: Task<Void, Never>?
 
     var body: some View {
-        Form {
+        StoreSettingsList {
             Section {
                 Toggle(
                     "同步应用到现有全部书籍",
@@ -856,7 +856,7 @@ struct TranslationSettingsDetailView: View {
     var showsAIActionBarToggle = false
 
     var body: some View {
-        Form {
+        StoreSettingsList {
             TranslationPreferencesSection(
                 settings: settings,
                 quickSentenceEnabled: $quickSentenceEnabled,
@@ -894,7 +894,7 @@ struct TranslationSettingsDetailView: View {
 
 private struct DataPrivacySettingsView: View {
     var body: some View {
-        Form {
+        StoreSettingsList {
             Section {
                 fact("书籍、书架与学习记录默认只保存在本机", icon: "books.vertical", tint: JerreaderTheme.accent)
                 fact("API Key 只保存在本机安全存储", icon: "lock", tint: SettingsTint.guide)
@@ -1450,5 +1450,56 @@ extension View {
             }
             .ignoresSafeArea(.container, edges: .bottom)
         }
+    }
+}
+
+/// Keep each row as a real list cell. The material continues through
+/// neighboring cells, with only the first and last pair of corners exposed.
+struct StoreGroupPanel: View {
+    let top: Bool
+    let bottom: Bool
+    var paper = false
+    var look = StoreAppearance()
+
+    var body: some View {
+        let radius = look.palette.radii.panel
+        Group {
+            if paper {
+                RoundedRectangle(cornerRadius: radius, style: .continuous).fill(JerreaderTheme.paper)
+            } else {
+                StorePanel()
+            }
+        }
+        .padding(.top, top ? 0 : -radius)
+        .padding(.bottom, bottom ? 0 : -radius)
+        .clipped()
+        .accessibilityHidden(true)
+    }
+}
+
+struct StoreSettingsList<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        List {
+            ForEach(sections: content) { section in
+                Section {
+                    ForEach(subviews: section.content) { row in
+                        row.listRowBackground(StoreGroupPanel(
+                            top: row.id == section.content.first?.id,
+                            bottom: row.id == section.content.last?.id
+                        ))
+                    }
+                } header: {
+                    section.header
+                } footer: {
+                    section.footer
+                }
+                .listSectionSeparator(.hidden)
+            }
+        }
+        .listStyle(.grouped)
+        .listSectionSpacing(18)
+        .padding(.horizontal, 16)
     }
 }

@@ -307,7 +307,7 @@ class FirstGroupUiTest {
             tap("确定")
             waitFor("答对了")
             tap("看结果")
-            waitFor("对了 2 / 3 道")
+            waitFor("答对 2 / 3")
             tap("查看答卷")
             waitFor("朝早く起きて、公園を散歩した。")
             waitFor("彼は＿＿を守る人だと思う。")

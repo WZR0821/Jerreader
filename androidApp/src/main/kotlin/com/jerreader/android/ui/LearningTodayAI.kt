@@ -82,6 +82,7 @@ fun TodayAIBlock(
     onOpenAISettings: () -> Unit,
     /** The page is the empty guide page: iOS puts 演示 right under the guide there, and after 一组 otherwise. */
     pageEmpty: Boolean = false,
+    reading: @Composable () -> Unit,
     shortcuts: @Composable () -> Unit = {}
 ) {
     val dao = remember(graph) { graph.database.learningAiDao() }
@@ -246,6 +247,7 @@ fun TodayAIBlock(
     suggestionsCard()
     organizeCard()
     if (!pageEmpty && demoPresent) demoCard()
+    if (!pageEmpty) reading()
     androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         shortcuts()
         if (!pageEmpty && demoOffered && !demoPresent) {

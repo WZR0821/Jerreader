@@ -92,7 +92,7 @@ struct LibraryBackupSettingsView: View {
     }
 
     var body: some View {
-        Form {
+        StoreSettingsList {
             backupLocationSection
             automaticStatusSection
             // The page's one primary action, as a full-width capsule on the canvas.

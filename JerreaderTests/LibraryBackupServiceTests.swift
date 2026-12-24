@@ -9,6 +9,17 @@ import XCTest
 
 @MainActor
 final class LibraryBackupServiceTests: XCTestCase {
+    func testAnUnknownStorefrontFallsBackButAMissingPreferenceKeepsTheCurrentTheme() {
+        let target = isolatedDefaults()
+        defer { clear(target) }
+        let key = JerreaderThemePreferences.storageKey
+        target.set("amber", forKey: key)
+        LibraryBackupService.restoreDefaults([:], defaults: target)
+        XCTAssertEqual(JerreaderThemePreferences.current(defaults: target), .amber)
+        LibraryBackupService.restoreDefaults([key: .string("future-theme")], defaults: target)
+        XCTAssertEqual(JerreaderThemePreferences.current(defaults: target), .ocean)
+    }
+
     func testVersion1UpgradePreservesFavoritesAndAddsEmptyLearningState() throws {
         let directory = temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

@@ -222,7 +222,7 @@ struct VocabularyView: View {
                     layout {
                         ScrollView(.horizontal, showsIndicators: false) {
                             LazyHStack(alignment: .bottom, spacing: 3) {
-                                Button { bookID = nil } label: { NotebookSpine(selected: bookID == nil) }
+                                Button { bookID = nil } label: { NotebookSpine(selected: bookID == nil).padding(.bottom, 10) }
                                     .accessibilityIdentifier("shelf-all")
                                     .accessibilityLabel("全部书籍")
                                 ForEach(data.shelf) { entry in
@@ -287,7 +287,7 @@ struct VocabularyView: View {
                         }
                     Text("\(entry.count)").font(.caption2.monospacedDigit()).lineLimit(1)
                 } else {
-                    Text("全\n部").font(.footnote.bold()).frame(width: 32, height: 105)
+                    Text("全\n部").font(.footnote.bold()).frame(width: 32, height: 96)
                         .background(JerreaderTheme.paper, in: RoundedRectangle(cornerRadius: 4))
                 }
             }
