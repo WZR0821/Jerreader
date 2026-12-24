@@ -61,8 +61,8 @@ fun AISetupSheet(
                 modifier = Modifier
                     .padding(horizontal = JerreaderSpacing.xxs)
                     .semantics { liveRegion = LiveRegionMode.Polite },
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.error
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.vermilion
             )
         }
     }

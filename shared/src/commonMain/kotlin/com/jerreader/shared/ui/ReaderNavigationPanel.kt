@@ -60,6 +60,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.jerreader.shared.library.ReaderAnnotationColor
 import androidx.compose.ui.platform.testTag
 import kotlin.math.abs
@@ -76,7 +77,7 @@ private enum class NavigationSection(val title: String, val icon: JerreaderIcon)
     Contents("目录", JerreaderIcon.TABLE_OF_CONTENTS),
     Search("搜索", JerreaderIcon.SEARCH),
     Bookmarks("书签", JerreaderIcon.BOOKMARK_OUTLINE),
-    Annotations("批注", JerreaderIcon.PENCIL_LINE)
+    Annotations("批注", JerreaderIcon.HIGHLIGHTER)
 }
 
 /**
@@ -144,15 +145,16 @@ fun ReaderNavigationPanel(
 
 @Composable
 private fun NavigationEmpty(icon: JerreaderIcon, title: String, description: String) {
+    // iOS `ContentUnavailableView`: centred in what is left, the title in title2 bold.
     Column(
         Modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Top
+        verticalArrangement = Arrangement.Center
     ) {
-        Spacer(Modifier.size(48.dp))
-        JerreaderGlyph(icon, jerreaderPalette.secondaryText, Modifier.size(40.dp))
+        JerreaderGlyph(icon, jerreaderPalette.secondaryText, Modifier.size(48.dp))
         Spacer(Modifier.size(12.dp))
-        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+        Text(title, style = MaterialTheme.typography.titleLarge.copy(fontSize = 22.sp, lineHeight = 28.sp),
+            fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
         Spacer(Modifier.size(6.dp))
         Text(
             description,
@@ -218,38 +220,39 @@ private fun ContentsSection(
                     .semantics { selected = isCurrent }
             ) {
                 Row(
-                    Modifier.fillMaxWidth().heightIn(min = 46.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+                    Modifier.fillMaxWidth().heightIn(min = 46.dp).padding(horizontal = 16.dp, vertical = 1.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    // iOS indents the whole row, the bar included, 16 a level.
+                    Spacer(Modifier.width((chapter.depth.coerceAtMost(5) * 16).dp))
                     // A filled bar rather than a check: "you are here", not "done".
                     Box(
-                        Modifier.size(3.dp, 22.dp)
+                        Modifier.size(3.dp, 44.dp)
                             .background(if (isCurrent) colors.accent else Color.Transparent, RoundedCornerShape(1.5.dp))
                     )
-                    Spacer(Modifier.width(10.dp + (chapter.depth.coerceAtMost(5) * 16).dp))
+                    Spacer(Modifier.width(6.dp))
                     if (chapter.id in parents) {
                         val folded = chapter.id in collapsed
-                        Box(Modifier.size(44.dp)
+                        Box(Modifier.size(40.dp, 44.dp)
                             .clickable(onClickLabel = if (folded) "展开" else "收起") { onToggleChapter(chapter.id) }
                             .semantics { contentDescription = (if (folded) "展开" else "收起") + chapter.title }
                             .testTag("reader-fold-${chapter.id}"), contentAlignment = Alignment.Center) {
                             JerreaderGlyph(if (folded) JerreaderIcon.CHEVRON_RIGHT else JerreaderIcon.CHEVRON_DOWN,
-                                colors.secondaryText, Modifier.size(14.dp))
+                                MaterialTheme.colorScheme.onSurface, Modifier.size(12.dp))
                         }
+                        Spacer(Modifier.width(6.dp))
                     }
                     Text(
                         chapter.title,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).padding(vertical = 8.dp),
                         color = if (isCurrent) colors.accent else MaterialTheme.colorScheme.onSurface,
-                        fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                        fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal
                     )
                     // iOS: the chapter's start in the book, caption monospaced digits, secondary.
                     chapter.startProgress?.let { start ->
                         Text(
                             "${(start * 100).roundToInt()}%",
-                            modifier = Modifier.padding(start = 10.dp).testTag("reader-nav-chapter-percent"),
+                            modifier = Modifier.padding(start = 8.dp).testTag("reader-nav-chapter-percent"),
                             style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                             color = colors.secondaryText
                         )
@@ -283,7 +286,7 @@ private fun SearchSection(
                 .fillMaxWidth()
                 .padding(14.dp)
                 .background(colors.paper, RoundedCornerShape(14.dp))
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -311,6 +314,7 @@ private fun SearchSection(
             Text(
                 if (isSearching) "搜索中…" else "搜索",
                 color = if (query.isNotBlank() && !isSearching) colors.accent else colors.secondaryText,
+                style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.clickable(enabled = query.isNotBlank() && !isSearching) { submit() }
             )
@@ -321,7 +325,7 @@ private fun SearchSection(
         }
         when {
             results.isNotEmpty() -> {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp),
+                Row(Modifier.fillMaxWidth().heightIn(min = 32.dp).padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Text(when (phase) {
                         BookSearchPhase.RESULTS -> "找到 ${results.size} 处匹配"
@@ -331,14 +335,15 @@ private fun SearchSection(
                     if (isSearching) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                     else if (phase == BookSearchPhase.MORE || phase == BookSearchPhase.FAILED) {
                         Text(if (phase == BookSearchPhase.MORE) "继续加载" else "重试",
-                            Modifier.clickable(onClick = onLoadMore).padding(8.dp), color = colors.accent)
+                            Modifier.clickable(onClick = onLoadMore).padding(8.dp), color = colors.accent,
+                            style = MaterialTheme.typography.bodyMedium)
                     }
                 }
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = state) {
                     items(results, key = ReaderSearchResultItem::id) { result ->
                         Column(Modifier.fillMaxWidth().clickable { onSelect(result.id) }.testTag("hit-${result.id}")) {
                             Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                verticalArrangement = Arrangement.spacedBy(7.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(result.chapterTitle?.takeIf(String::isNotBlank) ?: "正文", Modifier.weight(1f),
                                         style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold,
@@ -406,7 +411,7 @@ private fun BookmarksSection(
                 SwipeActionRow(onClick = { onSelect(bookmark.id) }, onDelete = { onDelete(bookmark.id) }) {
                     Column(
                         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                        verticalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
@@ -468,7 +473,7 @@ private fun AnnotationsSection(
                     ) {
                         Box(Modifier.padding(top = 6.dp).size(9.dp).background(tint, CircleShape))
                         Spacer(Modifier.width(11.dp))
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
                                     annotation.chapterTitle, modifier = Modifier.weight(1f),
