@@ -345,7 +345,7 @@ struct LibraryBackupSettingsView: View {
 
             Picker("总容量上限", selection: $policy.maximumTotalBytes) {
                 ForEach(LibraryBackupPolicyStore.sizeChoices, id: \.self) {
-                    Text($0 == 0 ? "不限容量" : byteCount($0)).tag($0)
+                    Text($0 == 0 ? "不限容量" : capacityTitle($0)).tag($0)
                 }
             }
             .accessibilityIdentifier("backup-capacity-picker")
@@ -461,7 +461,8 @@ struct LibraryBackupSettingsView: View {
                 } else if !backups.isEmpty {
                     Text("\(backups.count) 份 · \(byteCount(totalBackupBytes))")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        // The colour itself: in a header `.secondary` is a step below the header's own.
+                        .foregroundStyle(Color.secondary)
                 }
             }
         } footer: {
@@ -938,7 +939,7 @@ private struct ManagedBackupRow: View {
                         .joined(separator: "、")
                 )
                 .font(.caption2)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
                 .lineLimit(2)
             }
             Spacer(minLength: 8)
@@ -1001,6 +1002,13 @@ private func backupFileStamp(for date: Date) -> String {
         components.minute ?? 0,
         components.second ?? 0
     )
+}
+
+/// The capacity choices are multiples of 1024 and read as whole numbers;
+/// `byteCount` counts in thousands, which made 2 GB read 2.15 GB.
+private func capacityTitle(_ bytes: Int64) -> String {
+    let megabytes = bytes / 1_048_576
+    return megabytes < 1_024 ? "\(megabytes) MB" : "\(megabytes / 1_024) GB"
 }
 
 private func byteCount(_ bytes: Int64) -> String {
