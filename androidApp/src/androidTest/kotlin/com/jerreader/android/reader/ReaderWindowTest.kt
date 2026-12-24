@@ -616,6 +616,7 @@ class ReaderWindowTest {
                     if (view is ViewGroup) for (i in 0 until view.childCount) paper(view.getChildAt(i))?.let { return it }
                     return null
                 }
+                waitUntil("picture of the page", activity, 15_000) { activity.isPaperReady }
                 val down = SystemClock.uptimeMillis()
                 send(MotionEvent.ACTION_DOWN, start, down, down)
                 var current = start
@@ -639,12 +640,20 @@ class ReaderWindowTest {
                 } finally {
                     send(MotionEvent.ACTION_UP, current, down, SystemClock.uptimeMillis())
                 }
+                // A software-rendered guest draws about two frames a second.
                 delay(1500)
+                waitUntil("cancelled drag back on its page", activity, 10_000) {
+                    activity.isPaperReady && abs(locatorProgress(activity) - before) < 0.0001
+                }
+                delay(800)
                 assertEquals("A cancelled drag must restore progress", before, locatorProgress(activity), 0.0001)
                 suspend fun advance() {
                     // Leave enough mid-turn frames for the software-rendered screen recording.
+                    waitUntil("picture of the next page", activity, 15_000) { activity.isPaperReady }
+                    val last = locatorProgress(activity)
                     drag(start, end, 850)
                     delay(1300)
+                    waitUntil("next page", activity, 10_000) { locatorProgress(activity) > last }
                 }
                 if (!vertical) clip("u5-page-turn") { advance(); advance() } else advance()
                 val after = locatorProgress(activity)
@@ -657,7 +666,9 @@ class ReaderWindowTest {
                         val last = locatorProgress(activity)
                         drag(start, end, 275)
                         delay(650)
-                        waitUntil("paper turn ${index + 3}", activity, 5000) { locatorProgress(activity) > last }
+                        waitUntil("paper turn ${index + 3}", activity, 15_000) {
+                            locatorProgress(activity) > last && activity.isPaperReady
+                        }
                         if ((index + 3) % 5 == 0) {
                             val memory = android.os.Debug.MemoryInfo()
                             android.os.Debug.getMemoryInfo(memory)

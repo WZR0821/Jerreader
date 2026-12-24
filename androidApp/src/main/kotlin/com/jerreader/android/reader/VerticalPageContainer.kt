@@ -203,6 +203,15 @@ internal class VerticalPageContainer(
         place(web, "progress", 0, destination = "index=p.nearest(root.scrollWidth * ${fraction.coerceIn(0.0, 1.0)});", settled = settled)
     }
 
+    /** Exactly this page of the chapter on screen, however often it is asked for. */
+    fun revealPage(index: Int) {
+        val web = page() ?: return
+        if (dragging) return
+        removeCallbacks(align)
+        landOnLast = false
+        place(web, "progress", 0, destination = "index=$index;")
+    }
+
     // Only clip the incomplete column at either edge. The text, anchor IDs,
     // WebView dimensions and Readium's progression scale remain unchanged.
     private fun place(

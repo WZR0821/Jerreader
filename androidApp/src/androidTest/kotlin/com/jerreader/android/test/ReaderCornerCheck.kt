@@ -27,13 +27,14 @@ internal suspend fun checkReaderCorners(kind: String, frame: suspend () -> RectF
         }
         error("$kind window lost its frame")
     }
-    fun finger(x: Float, y: Float, dx: Float = 0f, dy: Float = 0f) {
+    // [wait] false: the next touch keeps its own time however late the app sees this one.
+    fun finger(x: Float, y: Float, dx: Float = 0f, dy: Float = 0f, wait: Boolean = true) {
         val start = SystemClock.uptimeMillis()
         fun send(action: Int, part: Float) {
             val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action,
                 x + part * dx, y + part * dy, 0)
             event.source = InputDevice.SOURCE_TOUCHSCREEN
-            try { check(runner.uiAutomation.injectInputEvent(event, true)) } finally { event.recycle() }
+            try { check(runner.uiAutomation.injectInputEvent(event, wait)) } finally { event.recycle() }
         }
         send(MotionEvent.ACTION_DOWN, 0f)
         if (dx != 0f || dy != 0f) for (i in 1..12) {
@@ -106,10 +107,10 @@ internal suspend fun checkReaderCorners(kind: String, frame: suspend () -> RectF
         }
         val endX = outside(changed)
         val endY = bottom(changed)
-        finger(endX, endY)
+        finger(endX, endY, wait = false)
         SystemClock.sleep(74)
-        finger(endX, endY)
-        delay(350)
+        finger(endX, endY, wait = false)
+        delay(1200)
         val reset = settled()
         check(near(reset.width(), initial.width()) && near(reset.height(), initial.height()) &&
             near(reset.left, initial.left) && near(reset.top, initial.top)) { "$kind reset $initial -> $reset" }

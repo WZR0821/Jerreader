@@ -19,6 +19,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * 仿真翻页 for a paged book (3.0.0 SPEC 9.5, A.5). The numbers are the same as
@@ -61,6 +62,9 @@ internal class ReaderPaperTurn(
 ) {
     enum class Reach { NONE, PAGE, CHAPTER }
 
+    /** What lies one page back and one page on, and which page of its chapter a vertical page is. */
+    data class Around(val back: Reach, val on: Reach, val page: Int = 0)
+
     interface Host {
         val mode: ReaderPaperTurnPolicy.Mode
         /** A selection, its handles or a window: the paper stays put. */
@@ -71,10 +75,12 @@ internal class ReaderPaperTurn(
         val paperColor: Int
         fun web(): WebView?
         suspend fun picture(web: WebView): Bitmap?
-        /** What lies one page back and one page on; null when the page cannot say. */
-        suspend fun reach(web: WebView): Pair<Reach, Reach>?
+        /** Null when the page cannot say. */
+        suspend fun reach(web: WebView): Around?
         /** One page on or back, without animation. */
         fun jump(forward: Boolean, chapter: Boolean)
+        /** Back to exactly the page left by a jump inside the same chapter. */
+        fun back(to: Place, page: Int)
         /** Returns once the page jumped to has been drawn. */
         suspend fun drawn()
         /** The page under the paper is the one that stays. */
@@ -91,8 +97,7 @@ internal class ReaderPaperTurn(
         val left: Float,
         val top: Float,
         val place: Place,
-        val back: Reach,
-        val on: Reach
+        val around: Around
     ) {
         /** The page this one was turned over to. */
         var following: Place? = null
@@ -133,6 +138,9 @@ internal class ReaderPaperTurn(
     /** A finger holds a page it has not turned yet: its position is not the reader's. */
     val undecided: Boolean get() = decision != null
 
+    /** The page on screen has its picture. */
+    val pictured: Boolean get() = current?.place?.matches(here()) == true
+
     suspend fun awaitDecision() {
         decision?.await()
     }
@@ -145,9 +153,12 @@ internal class ReaderPaperTurn(
         capture = null
         if (host.mode != ReaderPaperTurnPolicy.Mode.CURL) return
         capture = scope.launch {
-            for (wait in longArrayOf(after, 400L, 800L, 1600L, 3200L)) {
-                delay(wait)
-                if (takePicture()) break
+            delay(after)
+            // A page still being laid out or a finger on it: look again soon, so
+            // the picture is there by the next turn.
+            repeat(48) {
+                if (takePicture()) return@launch
+                delay(250L)
             }
         }
     }
@@ -162,10 +173,14 @@ internal class ReaderPaperTurn(
     fun drop() {
         capture?.cancel()
         capture = null
-        if (turn != null) {
+        turn?.let { falling ->
             turn = null
             sheet.clear()
-            decide()
+            if (decision == null) return@let
+            enqueue {
+                if (falling.committed != true) putBack(falling)
+                decide()
+            }
         }
         current = null
         trail.clear()
@@ -207,7 +222,7 @@ internal class ReaderPaperTurn(
         val web = host.web() ?: return false
         val place = placeOf(web) ?: return false
         if (current?.place?.matches(place) == true) return true
-        val (back, on) = host.reach(web) ?: return false
+        val around = host.reach(web) ?: return false
         sheetGone()
         if (!resting) return false
         val webAt = IntArray(2).also(web::getLocationInWindow)
@@ -218,7 +233,7 @@ internal class ReaderPaperTurn(
             return false
         }
         val shot = Shot(
-            bitmap, (webAt[0] - sheetAt[0]).toFloat(), (webAt[1] - sheetAt[1]).toFloat(), place, back, on
+            bitmap, (webAt[0] - sheetAt[0]).toFloat(), (webAt[1] - sheetAt[1]).toFloat(), place, around
         )
         bitmap.prepareToDraw()
         pictures += shot
@@ -232,10 +247,27 @@ internal class ReaderPaperTurn(
 
     private fun here(): Place? = host.web()?.let(::placeOf)
 
+    /** Waits for the page to have moved; a slow page takes its time. */
+    private suspend fun until(limit: Long, done: () -> Boolean) {
+        withTimeoutOrNull(limit) { while (!done()) delay(16L) }
+    }
+
+    /** The finger let the page fall back: the book returns to the page it was on. */
+    private suspend fun putBack(falling: Turn) {
+        repeat(3) {
+            val at = here() ?: return
+            val origin = falling.origin
+            // Turned to landscape meanwhile: the old place means nothing any more.
+            if (origin.matches(at) || at.url != origin.url || at.width != origin.width || at.height != origin.height) return
+            host.back(falling.origin, falling.shot.around.page)
+            until(800L) { falling.origin.matches(here()) }
+        }
+    }
+
     private fun curl(forward: Boolean): Plan.Curl? {
         val at = here() ?: return null
         val shown = current?.takeIf { it.place.matches(at) } ?: return null
-        val reach = if (forward) shown.on else shown.back
+        val reach = if (forward) shown.around.on else shown.around.back
         if (reach == Reach.NONE) return null
         if (forward) return Plan.Curl(true, reach == Reach.CHAPTER, shown)
         val last = trail.lastOrNull()?.takeIf { it.following?.matches(at) == true } ?: return null
@@ -276,6 +308,8 @@ internal class ReaderPaperTurn(
         decision = CompletableDeferred()
         enqueue {
             host.jump(forward = true, chapter = false)
+            // Until it has left there is nothing to go back from either.
+            until(2_500L) { !origin.matches(here()) }
             host.drawn()
             if (turn === started) sheet.uncover()
         }
@@ -312,6 +346,7 @@ internal class ReaderPaperTurn(
             current = null
             enqueue {
                 host.jump(forward = false, chapter = falling.chapter)
+                until(if (falling.chapter) 0L else 2_500L) { falling.shot.place.matches(here()) }
                 host.drawn()
                 if (falling.shot.place.matches(here()) && trail.lastOrNull() === falling.shot) {
                     trail.removeLast()
@@ -327,7 +362,7 @@ internal class ReaderPaperTurn(
         enqueue {
             if (falling.forward && falling.committed == false && !falling.chapter) {
                 if (!falling.origin.matches(here())) {
-                    host.jump(forward = false, chapter = false)
+                    putBack(falling)
                     host.drawn()
                 }
                 if (turn === falling) decide()

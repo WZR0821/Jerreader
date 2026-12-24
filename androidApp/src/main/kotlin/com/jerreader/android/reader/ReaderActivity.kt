@@ -662,6 +662,7 @@ class ReaderActivity : AppCompatActivity() {
     private val pageContainer get() = readerContainerView as? VerticalPageContainer
 
     private var paperTurn: ReaderPaperTurn? = null
+    internal val isPaperReady: Boolean get() = paperTurn?.pictured == true
 
     // Kept in a field: the preferences hold their listeners weakly.
     private val turnEffectListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
@@ -721,9 +722,7 @@ class ReaderActivity : AppCompatActivity() {
             return if (copied.await()) bitmap else null
         }
 
-        override suspend fun reach(
-            web: android.webkit.WebView
-        ): Pair<ReaderPaperTurn.Reach, ReaderPaperTurn.Reach>? {
+        override suspend fun reach(web: android.webkit.WebView): ReaderPaperTurn.Around? {
             val chapter = chapterForTurn()
             fun kind(inside: Boolean, step: Int) = when {
                 inside -> ReaderPaperTurn.Reach.PAGE
@@ -732,7 +731,9 @@ class ReaderActivity : AppCompatActivity() {
             }
             if (web !== verticalPage()) {
                 val on = if (rightToLeft) -1 else 1
-                return kind(web.canScrollHorizontally(-on), -1) to kind(web.canScrollHorizontally(on), 1)
+                return ReaderPaperTurn.Around(
+                    kind(web.canScrollHorizontally(-on), -1), kind(web.canScrollHorizontally(on), 1)
+                )
             }
             val answer = kotlinx.coroutines.CompletableDeferred<String?>()
             web.evaluateJavascript(
@@ -741,13 +742,20 @@ class ReaderActivity : AppCompatActivity() {
             val raw = answer.await() ?: return null
             val cut = runCatching { org.json.JSONArray(raw) }.getOrNull() ?: return null
             val index = cut.optInt(0)
-            return kind(index > 0, -1) to kind(index < cut.optInt(1) - 1, 1)
+            return ReaderPaperTurn.Around(
+                kind(index > 0, -1), kind(index < cut.optInt(1) - 1, 1), index
+            )
         }
 
         override fun jump(forward: Boolean, chapter: Boolean) {
             val step = if (forward) 1 else -1
             if (chapter && verticalPage() != null) turnAcrossSpine(chapterForTurn(), step)
             else if (forward) turnToNextPage() else turnToPreviousPage()
+        }
+
+        override fun back(to: ReaderPaperTurn.Place, page: Int) {
+            if (verticalPage() != null) pageContainer?.revealPage(page)
+            else web()?.let { it.scrollTo(to.x, it.scrollY) }
         }
 
         override suspend fun drawn() {

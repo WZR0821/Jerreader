@@ -3,7 +3,6 @@ package com.jerreader.android.reader
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.absoluteOffset
@@ -125,15 +124,14 @@ internal fun BoxScope.ReaderWindowCorners(
                         }
                     else Modifier
                 )
-                .pointerInput(userSize) {
-                    detectTapGestures(onDoubleTap = {
-                        userSize.clear()
-                        reset()
-                    })
-                }
                 .pointerInput(userSize, window, scale) {
+                    // Counted between the touches themselves: a busy page may see them late.
+                    var tapped = 0L
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
+                        down.consume()
+                        val again = down.uptimeMillis - tapped < viewConfiguration.doubleTapTimeoutMillis
+                        tapped = 0L
                         pressed = true
                         var start: ReaderWindowPlacement.Rect? = null
                         var total = Offset.Zero
@@ -150,6 +148,15 @@ internal fun BoxScope.ReaderWindowCorners(
                                 start?.let { from ->
                                     change.consume()
                                     resize(from, corner, (total.x / scale).toDouble(), (total.y / scale).toDouble())
+                                }
+                                if (!change.pressed && start == null && !change.isConsumed) {
+                                    change.consume()
+                                    if (again) {
+                                        userSize.clear()
+                                        reset()
+                                    } else if (change.uptimeMillis - down.uptimeMillis < viewConfiguration.longPressTimeoutMillis) {
+                                        tapped = change.uptimeMillis
+                                    }
                                 }
                             } while (change.pressed)
                         } finally {
