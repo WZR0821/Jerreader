@@ -336,13 +336,18 @@ private fun SearchSection(
                 }
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = state) {
                     items(results, key = ReaderSearchResultItem::id) { result ->
-                        Column(Modifier.fillMaxWidth().background(if (result.id == selectedHit) colors.accent.copy(alpha = 0.1f)
-                            else Color.Transparent).clickable { onSelect(result.id) }.testTag("hit-${result.id}")) {
+                        Column(Modifier.fillMaxWidth().clickable { onSelect(result.id) }.testTag("hit-${result.id}")) {
                             Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                result.chapterTitle?.takeIf(String::isNotBlank)?.let {
-                                    Text(it, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold,
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(result.chapterTitle?.takeIf(String::isNotBlank) ?: "正文", Modifier.weight(1f),
+                                        style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold,
                                         color = colors.secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    result.progress?.let {
+                                        Text("${(it * 100).roundToInt()}%",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                            color = colors.secondaryText.copy(alpha = 0.7f))
+                                    }
                                 }
                                 val word = query.trim()
                                 val excerpt = result.excerpt
@@ -351,7 +356,7 @@ private fun SearchSection(
                                     if (word.isNotEmpty()) {
                                         var offset = excerpt.indexOf(word, ignoreCase = true)
                                         while (offset >= 0) {
-                                            addStyle(androidx.compose.ui.text.SpanStyle(color = colors.accent, fontWeight = FontWeight.Bold),
+                                            addStyle(androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.Bold),
                                                 offset, offset + word.length)
                                             offset = excerpt.indexOf(word, offset + word.length, ignoreCase = true)
                                         }
@@ -368,8 +373,13 @@ private fun SearchSection(
                     }
                 }
             }
-            isSearching -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            isSearching -> Column(
+                Modifier.fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)
+            ) {
                 CircularProgressIndicator(Modifier.size(28.dp), color = colors.accent, strokeWidth = 2.5.dp)
+                Text("正在搜索整本书…", style = MaterialTheme.typography.bodyMedium, color = colors.secondaryText)
             }
             phase == BookSearchPhase.EMPTY -> NavigationEmpty(JerreaderIcon.SEARCH, "没有找到匹配结果", "试试更短的词或检查输入。")
             phase == BookSearchPhase.UNSUPPORTED || phase == BookSearchPhase.FAILED ->
@@ -400,7 +410,8 @@ private fun BookmarksSection(
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                bookmark.title, modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold,
+                                bookmark.title, modifier = Modifier.weight(1f),
+                                style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis
                             )
                             Text(
@@ -411,7 +422,7 @@ private fun BookmarksSection(
                         }
                         bookmark.detail?.let {
                             Text(
-                                it, style = MaterialTheme.typography.bodySmall,
+                                it, style = MaterialTheme.typography.labelMedium,
                                 color = colors.secondaryText, maxLines = 2, overflow = TextOverflow.Ellipsis
                             )
                         }
@@ -478,7 +489,7 @@ private fun AnnotationsSection(
                                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                     JerreaderGlyph(JerreaderIcon.NOTE, colors.secondaryText, Modifier.padding(top = 2.dp).size(13.dp))
                                     Text(
-                                        annotation.noteText, style = MaterialTheme.typography.bodySmall,
+                                        annotation.noteText, style = MaterialTheme.typography.labelMedium,
                                         color = colors.secondaryText, maxLines = 2, overflow = TextOverflow.Ellipsis
                                     )
                                 }

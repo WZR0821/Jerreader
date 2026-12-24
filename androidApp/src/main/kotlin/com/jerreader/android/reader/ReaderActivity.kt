@@ -3108,15 +3108,18 @@ class ReaderActivity : AppCompatActivity() {
                                 limit += SEARCH_RESULT_LIMIT
                             }
                             val id = "search-${rows.size}"
-                            val excerpt = (locator.text.before.orEmpty().takeLast(30) +
-                                locator.text.highlight.orEmpty() + locator.text.after.orEmpty().take(30))
+                            // iOS keeps 14 characters before the hit so it stays inside the three lines.
+                            val before = locator.text.before.orEmpty()
+                            val excerpt = ((if (before.length > 14) "…" + before.takeLast(14) else before) +
+                                locator.text.highlight.orEmpty() + locator.text.after.orEmpty().take(120))
                                 .trim().ifBlank { "此处没有预览 · 点按跳转" }
                             val chapter = if (pdfPublicationOpen) locator.locations.position?.let { "第 ${it} 页" } else
                                 tableOfContentsLinks.values.firstOrNull {
                                     it.url().toString().substringBefore('#') == locator.href.toString()
                                 }?.title
                             searchLocators[id] = locator
-                            rows += ReaderSearchResultItem(id, excerpt, chapter ?: currentChapterTitle(locator))
+                            rows += ReaderSearchResultItem(id, excerpt, chapter ?: currentChapterTitle(locator),
+                                locator.locations.totalProgression)
                         }
                         kotlinx.coroutines.yield()
                     }

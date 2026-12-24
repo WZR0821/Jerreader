@@ -74,7 +74,9 @@ data class ReaderAnnotationItem(
 data class ReaderSearchResultItem(
     val id: String,
     val excerpt: String,
-    val chapterTitle: String?
+    val chapterTitle: String?,
+    /** iOS: how far into the book the hit is, shown at the row's end. */
+    val progress: Double? = null
 )
 
 /** Slim reader header: only what has to stay visible while reading. */
