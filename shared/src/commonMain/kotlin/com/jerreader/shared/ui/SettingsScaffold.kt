@@ -51,6 +51,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
@@ -670,6 +671,7 @@ fun SettingsDisclosureGroup(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable { expanded = !expanded }
+                .semantics { stateDescription = if (expanded) "已展开" else "已收起" }
                 .heightIn(min = FormRowMinHeight)
                 .padding(rowPadding),
             verticalAlignment = Alignment.CenterVertically

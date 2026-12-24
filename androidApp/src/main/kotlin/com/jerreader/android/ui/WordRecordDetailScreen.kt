@@ -34,6 +34,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -310,7 +312,8 @@ internal fun WordEntryDisclosure(
     val accent = jerreaderPalette.accent
     Column(modifier.fillMaxWidth()) {
         Row(
-            Modifier.fillMaxWidth().clickable(role = Role.Button) { expanded = !expanded },
+            Modifier.fillMaxWidth().clickable(role = Role.Button) { expanded = !expanded }
+                .semantics { stateDescription = if (expanded) "已展开" else "已收起" },
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(title, Modifier.weight(1f), style = JerreaderLearningType.body, color = accent)

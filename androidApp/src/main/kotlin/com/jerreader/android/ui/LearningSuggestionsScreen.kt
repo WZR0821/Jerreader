@@ -39,6 +39,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -217,6 +218,7 @@ private fun SuggestionSwipeRow(
                     .fillMaxWidth()
                     .testTag("suggestion-${item.itemKey}")
                     .semantics {
+                        stateDescription = if (expanded) "已展开" else "已收起"
                         customActions = listOf(
                             CustomAccessibilityAction(acceptLabel) { decide(true); true },
                             CustomAccessibilityAction("忽略") { decide(false); true }

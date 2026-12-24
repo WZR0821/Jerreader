@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
@@ -428,7 +429,11 @@ private fun QuizSetup(
                     LearningButton(onClick = { onRange(QuizScope(source = range.source)) }, kind = LearningButtonKind.PLAIN) { Text("清空筛选") }
                 }
                 if (!materials.isNullOrEmpty()) {
-                    LearningButton(onClick = { showing = !showing }, kind = LearningButtonKind.PLAIN) {
+                    LearningButton(
+                        onClick = { showing = !showing },
+                        modifier = Modifier.semantics { stateDescription = if (showing) "已展开" else "已收起" },
+                        kind = LearningButtonKind.PLAIN
+                    ) {
                         Text(if (showing) "收起材料" else "查看将发送的材料（${materials.size} 条）")
                     }
                     if (showing) materials.forEach { row ->
