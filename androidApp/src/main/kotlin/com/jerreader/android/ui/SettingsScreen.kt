@@ -1588,7 +1588,7 @@ private fun TranslationSettings(
 
             when (preferences.providerMode) {
                 TranslationProviderMode.ON_DEVICE -> SettingsFootnote(
-                    "无需账号或 API Key。基础查词开箱可用；句段翻译请先在‘离线资源’中准备语言包。",
+                    "无需账号或 API Key。基础查词开箱可用；句段翻译请先在“离线资源”中准备语言包。",
                     showDivider = false
                 )
 
