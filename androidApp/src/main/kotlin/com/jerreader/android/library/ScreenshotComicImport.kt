@@ -6,17 +6,16 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -29,12 +28,14 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.animation.core.Animatable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -49,6 +50,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -61,7 +63,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -90,6 +91,9 @@ import com.jerreader.shared.ui.JerreaderGlyph
 import com.jerreader.shared.ui.JerreaderIcon
 import com.jerreader.shared.ui.JerreaderPillOption
 import com.jerreader.shared.ui.JerreaderPillPicker
+import com.jerreader.shared.ui.jerreaderPaperCard
+import com.jerreader.shared.ui.jerreaderCardClickable
+import com.jerreader.shared.ui.JerreaderTintedButton
 import com.jerreader.shared.ui.LocalJerreaderColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -513,23 +517,11 @@ fun ScreenshotComicImportScreen(model: ScreenshotComicImportViewModel) {
 @Composable
 private fun ScreenshotImportStage(stage: ScreenshotComicImportViewModel.Stage, model: ScreenshotComicImportViewModel) {
         when (stage) {
-            is ScreenshotComicImportViewModel.Stage.Reading -> ScreenshotProgressPage(
-                title = "正在读取图片",
-                detail = if (stage.total > 0) "第 ${minOf(stage.done + 1, stage.total)} / ${stage.total} ${if (model.source == ScreenshotComicSource.PHOTO) "页" else "张"}" else "",
-                fraction = if (stage.total > 0) stage.done.toFloat() / stage.total else 0f,
-                onCancel = model::cancel
-            )
+            is ScreenshotComicImportViewModel.Stage.Reading -> ScreenshotProgressPage(stage, model)
             is ScreenshotComicImportViewModel.Stage.ChoosingTarget -> ScreenshotTargetPage(stage, model)
-            ScreenshotComicImportViewModel.Stage.Reviewing -> ScreenshotReviewPage(model)
-            is ScreenshotComicImportViewModel.Stage.Writing -> {
-                val saving = stage.total > 0 && stage.done >= stage.total
-                ScreenshotProgressPage(
-                    title = if (saving) "正在保存…" else "正在生成漫画",
-                    detail = if (stage.total > 0 && !saving) "第 ${stage.done + 1} / ${stage.total} 页" else "",
-                    fraction = if (stage.total > 0) stage.done.toFloat() / stage.total else 0f,
-                    onCancel = if (saving) null else model::cancel
-                )
-            }
+            // One call for both, so the page keeps its place under the writing card.
+            ScreenshotComicImportViewModel.Stage.Reviewing, is ScreenshotComicImportViewModel.Stage.Writing ->
+                ScreenshotReviewPage(model, stage as? ScreenshotComicImportViewModel.Stage.Writing)
             is ScreenshotComicImportViewModel.Stage.Failed -> ScreenshotFailurePage(stage.message, model)
             ScreenshotComicImportViewModel.Stage.Idle -> Unit
         }
@@ -560,7 +552,7 @@ private fun ScreenshotFailurePage(message: String, model: ScreenshotComicImportV
         ScreenshotTopBar(title = if (model.source == ScreenshotComicSource.PHOTO) "拍照成册" else "截图成册", onCancel = model::cancel)
         Column(
             Modifier.fillMaxSize().padding(20.dp).testTag("screenshot-comic-failed"),
-            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+            verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             JerreaderGlyph(JerreaderIcon.WARNING, colors.secondaryText, Modifier.size(34.dp))
@@ -570,35 +562,54 @@ private fun ScreenshotFailurePage(message: String, model: ScreenshotComicImportV
     }
 }
 
+/** Reading the pictures: iOS's plain spinner and one line under the bar. */
 @Composable
-private fun ScreenshotProgressPage(title: String, detail: String, fraction: Float, onCancel: (() -> Unit)?) {
+private fun ScreenshotProgressPage(stage: ScreenshotComicImportViewModel.Stage.Reading, model: ScreenshotComicImportViewModel) {
     val colors = LocalJerreaderColors.current
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    Column(Modifier.fillMaxSize()) {
+        ScreenshotTopBar(title = if (model.source == ScreenshotComicSource.PHOTO) "拍照成册" else "截图成册", onCancel = model::cancel)
         Column(
-            Modifier
-                .padding(32.dp)
-                .widthIn(max = 320.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(colors.paper)
-                .border(0.75.dp, colors.line, RoundedCornerShape(16.dp))
-                .padding(24.dp),
+            Modifier.fillMaxSize().padding(20.dp).semantics(mergeDescendants = true) {},
+            verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            CircularProgressIndicator(Modifier.size(28.dp), color = colors.secondaryText, strokeWidth = 3.dp)
+            Text(
+                if (stage.total > 0) "正在读取图片 ${stage.done} / ${stage.total}" else "正在读取图片",
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.secondaryText,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+/** 正在生成漫画 (取消 goes back to the page under it), then 正在保存…, which is not cancelled. */
+@Composable
+private fun ScreenshotWritingOverlay(stage: ScreenshotComicImportViewModel.Stage.Writing, onCancel: () -> Unit) {
+    val colors = LocalJerreaderColors.current
+    val saving = stage.total > 0 && stage.done >= stage.total
+    Box(
+        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.16f)).pointerInput(Unit) { detectTapGestures { } },
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            Modifier.padding(32.dp).widthIn(max = 280.dp).fillMaxWidth().jerreaderPaperCard().padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            JerreaderGlyph(JerreaderIcon.PHOTO, colors.accent, Modifier.size(34.dp))
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            if (detail.isNotEmpty()) {
-                Text(detail, style = MaterialTheme.typography.bodySmall, color = colors.secondaryText)
+            if (saving) {
+                CircularProgressIndicator(Modifier.size(28.dp), color = colors.secondaryText, strokeWidth = 3.dp)
+            } else {
+                LinearProgressIndicator(
+                    progress = { if (stage.total > 0) (stage.done.toFloat() / stage.total).coerceIn(0f, 1f) else 0f },
+                    modifier = Modifier.width(200.dp),
+                    color = colors.accent,
+                    trackColor = colors.accentFill
+                )
             }
-            LinearProgressIndicator(
-                progress = { fraction.coerceIn(0f, 1f) },
-                modifier = Modifier.fillMaxWidth(),
-                color = colors.accent,
-                trackColor = colors.accentFill
-            )
-            if (onCancel != null) {
-                TextButton(onClick = onCancel) { Text("取消") }
-            }
+            Text(if (saving) "正在保存…" else "正在生成漫画", style = MaterialTheme.typography.titleMedium)
+            if (!saving) JerreaderTintedButton(text = "取消", onClick = onCancel, modifier = Modifier.testTag("screenshot-import-stop"))
         }
     }
 }
@@ -615,8 +626,8 @@ private fun ScreenshotTargetPage(
             Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("放到哪里", style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold))
@@ -635,14 +646,14 @@ private fun ScreenshotTargetPage(
             )
             Text(
                 if (model.source == ScreenshotComicSource.PHOTO) "加到已有的截图／拍照漫画" else "加到已有的截图漫画",
-                style = MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.padding(top = 8.dp)
             )
             stage.targets.forEach { target ->
                 ScreenshotChoiceRow(
                     title = target.title,
                     detail = "${target.pageCount} 页 · ${target.direction.shortTitle}",
-                    icon = JerreaderIcon.BOOK_CLOSED,
+                    icon = JerreaderIcon.PHOTO_FILLED,
                     tag = "screenshot-target-${target.bookId}",
                     onClick = { model.choose(target) }
                 )
@@ -654,32 +665,29 @@ private fun ScreenshotTargetPage(
 @Composable
 private fun ScreenshotChoiceRow(title: String, detail: String, icon: JerreaderIcon, tag: String, onClick: () -> Unit) {
     val colors = LocalJerreaderColors.current
-    val shape = RoundedCornerShape(16.dp)
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(shape)
-            .background(colors.paper)
-            .border(0.75.dp, colors.line, shape)
-            .clickable(role = Role.Button, onClick = onClick)
+            .jerreaderCardClickable(onClick = onClick)
+            .jerreaderPaperCard()
             .padding(16.dp)
             .testTag(tag),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(Modifier.size(40.dp).background(colors.accentFill, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(44.dp).background(colors.accentFill, RoundedCornerShape(13.dp)), contentAlignment = Alignment.Center) {
             JerreaderGlyph(icon, colors.accent, Modifier.size(20.dp))
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(detail, style = MaterialTheme.typography.bodySmall, color = colors.secondaryText)
+            Text(detail, style = MaterialTheme.typography.bodyMedium, color = colors.secondaryText)
         }
-        JerreaderGlyph(JerreaderIcon.CHEVRON_RIGHT, colors.secondaryText, Modifier.size(13.dp))
+        JerreaderGlyph(JerreaderIcon.CHEVRON_RIGHT, colors.secondaryText.copy(alpha = 0.6f), Modifier.size(13.dp))
     }
 }
 
 @Composable
-private fun ScreenshotReviewPage(model: ScreenshotComicImportViewModel) {
+private fun ScreenshotReviewPage(model: ScreenshotComicImportViewModel, writing: ScreenshotComicImportViewModel.Stage.Writing?) {
     val read = model.analysis ?: return
     val colors = LocalJerreaderColors.current
     val target = read.target
@@ -700,17 +708,22 @@ private fun ScreenshotReviewPage(model: ScreenshotComicImportViewModel) {
             title = if (model.source == ScreenshotComicSource.PHOTO) "确认照片" else "确认截图",
             onCancel = model::cancel,
             action = if (target is ScreenshotComicTarget.Existing) "加入" else "生成",
-            actionEnabled = model.includedCount > 0,
+            actionEnabled = model.includedCount > 0 && writing == null,
             onAction = model::confirm
         )
+        val largeText = LocalConfiguration.current.fontScale >= 28f / 17f
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+        // iOS: at most 720 wide; one column at accessibility sizes, two under 310.
+        val side = maxOf(20.dp, (maxWidth - 720.dp) / 2)
+        val columns = if (largeText) 1 else if (maxWidth - side * 2 < 310.dp) 2 else 3
         LazyVerticalGrid(
-            columns = GridCells.Fixed(3),
+            columns = GridCells.Fixed(columns),
             state = gridState,
             // A picture being dragged moves; the page does not scroll under it.
             userScrollEnabled = dragged == null,
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
+            contentPadding = PaddingValues(start = side, end = side, top = 8.dp, bottom = 24.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier
                 .fillMaxSize()
                 .testTag("screenshot-comic-grid")
@@ -775,7 +788,7 @@ private fun ScreenshotReviewPage(model: ScreenshotComicImportViewModel) {
                     read.source
                 )
                 // iOS: the count line is a headline, the lines under it subheadlines in grey; it comes first.
-                Column(Modifier.padding(top = 6.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(Modifier.padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     lines.forEachIndexed { index, line ->
                         Text(
                             line,
@@ -802,8 +815,7 @@ private fun ScreenshotReviewPage(model: ScreenshotComicImportViewModel) {
             )
             if (notices.isNotEmpty()) item(key = "notices", span = { GridItemSpan(maxLineSpan) }) {
                 Column(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(colors.paper)
-                        .border(0.75.dp, colors.line, RoundedCornerShape(16.dp)).padding(12.dp),
+                    Modifier.padding(bottom = 8.dp).fillMaxWidth().jerreaderPaperCard().padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     notices.forEach { line ->
@@ -846,26 +858,22 @@ private fun ScreenshotReviewPage(model: ScreenshotComicImportViewModel) {
                 Box(Modifier.padding(top = 8.dp)) { ScreenshotReviewSettings(model, read) }
             }
         }
+        if (writing != null) ScreenshotWritingOverlay(writing, model::cancel)
+        }
     }
 }
 
 @Composable
 private fun ScreenshotReviewSettings(model: ScreenshotComicImportViewModel, read: ScreenshotAnalysis) {
     val colors = LocalJerreaderColors.current
-    val shape = RoundedCornerShape(16.dp)
     Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(bottom = 6.dp)
-            .clip(shape)
-            .background(colors.paper)
-            .border(0.75.dp, colors.line, shape)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        Modifier.fillMaxWidth().jerreaderPaperCard().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         when (val target = read.target) {
             ScreenshotComicTarget.New -> {
                 // iOS: 阅读方式, 书名, 语言, each a semibold subheadline over its control.
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("阅读方式", style = MaterialTheme.typography.titleSmall)
                 JerreaderPillPicker(
                     options = (if (read.source == ScreenshotComicSource.PHOTO) ScreenshotComicPlanning.photoDirections else ScreenshotComicPlanning.directions).map {
@@ -880,9 +888,11 @@ private fun ScreenshotReviewSettings(model: ScreenshotComicImportViewModel, read
                         model.direction.isWebtoon -> "竖向条漫：把截图上下拼成一条，去掉相邻截图重复的部分，再按空白处切页。"
                         else -> "每张截图一页，裁掉状态栏和黑边、白边。"
                     },
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.labelMedium,
                     color = colors.secondaryText
                 )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("书名", style = MaterialTheme.typography.titleSmall)
                 // No floating label: the grey placeholder is the default title, as iOS's rounded field.
                 OutlinedTextField(
@@ -893,12 +903,15 @@ private fun ScreenshotReviewSettings(model: ScreenshotComicImportViewModel, read
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxWidth().testTag("screenshot-comic-title")
                 )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("语言", style = MaterialTheme.typography.titleSmall)
                 JerreaderPillPicker(
                     options = ScreenshotComicPlanning.languages.map { JerreaderPillOption(it.code, it.title) },
                     selected = model.language,
                     onSelect = { model.language = it }
                 )
+                }
             }
             is ScreenshotComicTarget.Existing -> {
                 Text("加到《${target.title}》", style = MaterialTheme.typography.titleMedium)
@@ -908,7 +921,7 @@ private fun ScreenshotReviewSettings(model: ScreenshotComicImportViewModel, read
                         target.direction.isWebtoon -> "这本是竖向条漫：新截图接在条漫后面，和前一页重复的部分会去掉，再按空白处切页。原有的页不变。"
                         else -> "每张截图一页，原有的页不变。"
                     },
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.labelMedium,
                     color = colors.secondaryText
                 )
                 // Only when the page being read is not the last: otherwise both places are the same.
@@ -938,13 +951,14 @@ private fun ScreenshotTile(
 ) {
     val colors = LocalJerreaderColors.current
     val shape = RoundedCornerShape(10.dp)
-    val mark = ScreenshotComicPlanning.mark(batchItem, source)
     val explanation = ScreenshotComicPlanning.explanation(batchItem, source)
     val unit = if (source == ScreenshotComicSource.PHOTO) "页" else "张"
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
     Box(
-        modifier
+        Modifier
             // 2.10.0 (A2): iOS's cell is a 150-high grey rounded square with no outline.
-            .aspectRatio(0.82f)
+            .fillMaxWidth()
+            .height(150.dp)
             .clip(shape)
             .background(colors.mutedSurface)
             .clickable(enabled = interactive, role = Role.Checkbox, onClick = onToggle)
@@ -965,12 +979,12 @@ private fun ScreenshotTile(
                 bitmap = thumbnail.asImageBitmap(),
                 contentDescription = null,
                 contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize().alpha(if (included) 1f else 0.4f)
+                modifier = Modifier.fillMaxSize().padding(3.dp)
             )
         }
         // What is cut away (status bar, tool bars, black edges), dimmed.
         val box = batchItem.box
-        Canvas(Modifier.fillMaxSize()) {
+        Canvas(Modifier.fillMaxSize().padding(3.dp)) {
             val fit = minOf(size.width / pictureWidth, size.height / pictureHeight)
             val drawnWidth = pictureWidth * fit
             val drawnHeight = pictureHeight * fit
@@ -986,9 +1000,21 @@ private fun ScreenshotTile(
             if (box.x0 > 0) drawRect(shade, Offset(left, boxTop), Size(boxLeft - left, boxBottom - boxTop))
             if (box.x1 < pictureWidth) drawRect(shade, Offset(boxRight, boxTop), Size(left + drawnWidth - boxRight, boxBottom - boxTop))
         }
+        if (!included) {
+            Box(Modifier.fillMaxSize().background(colors.canvas.copy(alpha = 0.62f)), contentAlignment = Alignment.Center) {
+                Text(
+                    "不收",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier
+                        .background(colors.paper.copy(alpha = 0.9f), CircleShape)
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+            }
+        }
         Text(
             "$number",
-            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
             color = colors.onAccent,
             textAlign = TextAlign.Center,
             modifier = Modifier
@@ -996,7 +1022,7 @@ private fun ScreenshotTile(
                 .padding(5.dp)
                 .widthIn(min = 20.dp)
                 .background(if (included) colors.accent else colors.secondaryText, CircleShape)
-                .padding(horizontal = 5.dp, vertical = 1.dp)
+                .padding(horizontal = 6.dp, vertical = 2.dp)
         )
         Box(
             Modifier
@@ -1015,37 +1041,13 @@ private fun ScreenshotTile(
                 JerreaderGlyph(JerreaderIcon.CLOSE, Color.White, Modifier.size(10.dp))
             }
         }
-        if (mark != null || !included) {
-            Column(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(5.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                if (mark != null) {
-                    Text(
-                        mark,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White,
-                        maxLines = 1,
-                        modifier = Modifier
-                            .background(
-                                if (batchItem.kept) colors.gold.copy(alpha = 0.92f) else colors.vermilion.copy(alpha = 0.92f),
-                                RoundedCornerShape(6.dp)
-                            )
-                            .padding(horizontal = 6.dp, vertical = 1.dp)
-                    )
-                }
-                if (!included) {
-                    Text(
-                        "不收",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier
-                            .background(colors.paper.copy(alpha = 0.9f), RoundedCornerShape(6.dp))
-                            .padding(horizontal = 6.dp, vertical = 1.dp)
-                    )
-                }
-            }
-        }
+    }
+    Text(
+        explanation ?: " ",
+        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+        color = if (batchItem.kept) colors.gold else colors.secondaryText,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis
+    )
     }
 }
