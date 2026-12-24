@@ -545,7 +545,9 @@ private struct GlobalReaderDefaultsView: View {
                 )
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("翻页方式")
-                Text(readingModeBinding.wrappedValue.detail)
+                // A new book may be vertical, where the text scrolls sideways.
+                Text(readingModeBinding.wrappedValue == .scrolling ? "沿书籍的排版方向连续滚动阅读"
+                    : readingModeBinding.wrappedValue.detail)
                     .font(.caption)
                     .foregroundStyle(JerreaderTheme.secondaryText)
                 Toggle("显示可拖动阅读进度", isOn: $showsReadingProgress)

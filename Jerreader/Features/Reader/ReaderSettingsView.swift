@@ -141,7 +141,7 @@ struct ReaderSettingsView: View {
             hasRows: model.book.format == .pdf || model.isReflowableBook
         ) {
             if model.book.format == .pdf {
-                detailText("PDF 按单页显示：点按左右边缘翻页，点正文句子翻译；没有文字层的扫描页会在本机按页 OCR。")
+                detailText("PDF 按单页显示。边缘轻点翻页遵循阅读交互设置。没有文字层的扫描页会在本机按页识别。")
                     .readerSettingsRow()
 
                 ReaderSettingsDivider()
@@ -162,7 +162,9 @@ struct ReaderSettingsView: View {
                         },
                         selection: readingModeBinding
                     )
-                    detailText(model.readingMode.detail)
+                    // Vertical text scrolls sideways (Android shows the same words).
+                    detailText(model.readingMode == .scrolling && model.publicationLayout.verticalText
+                        && model.textOrientation != .horizontal ? "左右连续滚动阅读" : model.readingMode.detail)
                 }
                 .readerSettingsRow()
             }
@@ -786,7 +788,7 @@ struct ReaderTurnEffectPicker: View {
             )
             .accessibilityElement(children: .contain)
             .accessibilityLabel("翻页效果")
-            Text("正文马上生效，漫画和图片 PDF 重开后生效。选“无动画”，点边缘和按钮直接换页，正文用手指拖仍跟手。滚动阅读、条漫和文字版 PDF 不卷页。开了减少动态效果，仿真翻页改为直接换页；低电量模式改用滑动。")
+            Text("正文马上生效，漫画和图片 PDF 重开后生效。选“无动画”，点边缘和按钮直接换页，正文用手指拖仍跟手。滚动阅读、条漫和文字版 PDF 不卷页。开了减少动态效果，仿真翻页改为直接换页；内存较小的设备改用滑动；低电量模式也改用滑动。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
