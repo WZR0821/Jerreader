@@ -13,6 +13,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.jerreader.android.AppGraph
 import com.jerreader.android.data.BookEntity
+import com.jerreader.android.data.WordLookupEntity
+import com.jerreader.android.learning.LearningRecordRepository
 import com.jerreader.android.learning.QuizQuestionView
 import com.jerreader.android.learning.QuizReview
 import com.jerreader.android.learning.QuizReviewCandidate
@@ -22,11 +24,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun QuizReviewResult(
     graph: AppGraph, setId: String, wrong: Int, onReview: () -> Unit, onRetry: suspend () -> Boolean
 ) {
-    val review = remember(graph) { QuizReview(graph.database) }
+    val review = remember(graph) { QuizReview(graph.database, graph.bundledDictionaries) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var rows by remember(setId) { mutableStateOf(emptyList<QuizReviewCandidate>()) }
@@ -74,7 +77,10 @@ internal fun QuizReviewResult(
                         unchecked = if (checked) unchecked - row.id else unchecked + row.id
                     }, enabled = !added && !busy, modifier = Modifier.testTag("quiz-select-" + row.question.position))
                     TextButton(onClick = { detail = row }, modifier = Modifier.weight(1f)) {
-                        Text(row.label, modifier = Modifier.weight(1f))
+                        Column(Modifier.weight(1f)) {
+                            Text(row.label)
+                            Text(row.preview, style = MaterialTheme.typography.bodyMedium)
+                        }
                         Text(if (row.correct) "用过提示" else "答错了", style = MaterialTheme.typography.labelMedium)
                     }
                 }
@@ -115,8 +121,26 @@ internal fun QuizReviewResult(
         val book = row.origin?.bookId ?: row.favorite?.bookId
         val locator = row.origin?.locatorJson ?: row.favorite?.locatorJson
         val page = row.origin?.pageIndex ?: row.favorite?.pageIndex
-        AlertDialog(onDismissRequest = { detail = null }, title = { Text(name) }, text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        val key = row.entry?.let { LearningRecordRepository.wordKey(it) } ?: row.word?.lookupKey
+        var record by remember(row.id) { mutableStateOf<WordLookupEntity?>(null) }
+        var loaded by remember(row.id) { mutableStateOf(false) }
+        LaunchedEffect(key) {
+            if (row.kind == "w" && key != null) record = graph.database.learningDao().word(key)
+            loaded = true
+        }
+        ModalBottomSheet(onDismissRequest = { detail = null }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+            val word = record
+            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                TextButton({ detail = null }) { Text("完成") }
+            }
+            if (!loaded) LinearProgressIndicator()
+            else if (word != null) WordRecordDetailScreen(word, graph.learningRecords, graph) { favorite ->
+                graph.learningRecords.setWordFavorite(word.lookupKey, favorite)
+                record = graph.database.learningDao().word(word.lookupKey)
+            }
+            else Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (row.focus.isNotEmpty()) Text(row.focus + " · " + row.meaning)
                 Text(row.source)
                 if (row.translation.isNotBlank()) Text(row.translation)
@@ -125,11 +149,10 @@ internal fun QuizReviewResult(
                     question.options.forEachIndexed { i, option -> Text(if (i == question.answer) "✓ $option" else option) }
                     question.explanation?.let { Text(it) }
                 }
+                if (book != null && (page != null || locator != null)) TextButton({
+                    perform { openLearningSource(context, graph, book, locator, row.origin?.regionJson ?: row.favorite?.regionJson, page) }
+                }) { Text("回到原文") }
             }
-        }, confirmButton = { TextButton({ detail = null }) { Text("完成") } }, dismissButton = {
-            if (book != null && (page != null || locator != null)) TextButton({
-                perform { openLearningSource(context, graph, book, locator, row.origin?.regionJson ?: row.favorite?.regionJson, page) }
-            }) { Text("回到原文") }
-        })
+        }
     }
 }

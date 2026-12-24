@@ -1,6 +1,8 @@
 package com.jerreader.android.learning
 
 import androidx.room.withTransaction
+import com.jerreader.android.lexical.BundledDictionaryStore
+import com.jerreader.shared.lexical.WordExplanation
 import com.jerreader.android.data.JerreaderDatabase
 import com.jerreader.android.data.QuizQuestionEntity
 import com.jerreader.android.data.ReadSentenceEntity
@@ -15,11 +17,12 @@ import com.jerreader.shared.learning.LearningLoop
 internal data class QuizReviewCandidate(
     val question: QuizQuestionEntity, val correct: Boolean, val hint: Boolean, val kind: String, val focus: String,
     val source: String, val translation: String, val meaning: String, val language: String,
-    val origin: ReadSentenceEntity?, val favorite: TranslationFavoriteEntity?, val word: WordLookupEntity?
+    val origin: ReadSentenceEntity?, val favorite: TranslationFavoriteEntity?, val word: WordLookupEntity?,
+    val entry: WordExplanation? = null
 ) {
     val id get() = question.id
     val label get() = if (kind == "w" || kind == "g") focus else source
-    val isWord get() = LearningLoop.target(correct, hint, true, kind) == "word"
+    val preview get() = entry?.lemma?.let { "收这个词：$it" } ?: "收这句：$source"
 }
 
 internal class QuizReviewUndo(private val db: JerreaderDatabase, private val actions: List<suspend () -> Unit>) {
@@ -30,7 +33,7 @@ internal class QuizReviewUndo(private val db: JerreaderDatabase, private val act
     }
 }
 
-internal class QuizReview(private val db: JerreaderDatabase) {
+internal class QuizReview(private val db: JerreaderDatabase, private val dictionary: BundledDictionaryStore) {
     private val ai = db.learningAiDao()
     private val store = db.learningDao()
 
@@ -53,6 +56,17 @@ internal class QuizReview(private val db: JerreaderDatabase) {
             QuizReviewCandidate(q, answer.correct, answer.usedHint, kind, focus, source, translation, meaning,
                 language, origin, favorite, word)
         }
+    }.map { row ->
+        // Dictionary installation and queries must not hold a Room transaction.
+        if (LearningLoop.target(row.correct, row.hint, true, row.kind) != "word") return@map row
+        val hit = when (row.language) {
+            "ja" -> dictionary.lookupJapanese(row.focus, row.source)
+            "en" -> dictionary.lookupEnglish(row.focus, row.source)
+            else -> null
+        }
+        val lemma = hit?.lemma
+        if (hit == null || lemma.isNullOrBlank() || hit.definitions.isEmpty()) row
+        else row.copy(entry = hit.copy(surfaceForm = lemma))
     }
 
     /** Do not call the grade path. Both schedule stores retain their last review and interval. */
@@ -75,16 +89,17 @@ internal class QuizReview(private val db: JerreaderDatabase) {
         for (row in rows) {
             val book = row.origin?.bookId ?: row.favorite?.bookId ?: row.word?.sourceBookId
             val title = row.origin?.bookTitle ?: row.favorite?.bookTitle ?: row.word?.sourceBookTitle
-            if (row.isWord) {
-                if (row.focus.isBlank()) continue
-                val key = row.word?.lookupKey ?: row.language + "|" + row.focus.trim().lowercase()
+            val hit = row.entry
+            if (hit != null) {
+                val key = LearningRecordRepository.wordKey(hit)
                 if (!changed.add("word|$key")) continue
                 val existing = store.word(key)
                 val word = existing ?: WordLookupEntity(
-                    lookupKey = key, surfaceForm = row.focus, lemma = null, reading = null, language = row.language,
-                    partOfSpeech = null, definitionsText = row.meaning, inflectionNote = null, usageNote = null, aiAnalysis = null,
+                    lookupKey = key, surfaceForm = hit.surfaceForm, lemma = hit.lemma, reading = hit.reading, language = row.language,
+                    partOfSpeech = hit.partOfSpeech, definitionsText = hit.definitions.joinToString(LearningRecordRepository.DEFINITION_SEPARATOR),
+                    inflectionNote = hit.inflectionNote, usageNote = hit.usageNote, aiAnalysis = null,
                     aiProviderIdentifier = null, sentenceContext = row.source, sourceBookId = book, sourceBookTitle = title,
-                    providerIdentifier = "quiz", lookupCount = 0, createdAtEpochMillis = now, lastLookedUpAtEpochMillis = now,
+                    providerIdentifier = hit.providerIdentifier, lookupCount = 0, createdAtEpochMillis = now, lastLookedUpAtEpochMillis = now,
                     isFavorite = true, isInHistory = false)
                 val saved = word.copy(isFavorite = true, reviewJson = advance(word.reviewJson, FsrsRows.WORD, key))
                 store.upsertWord(saved)

@@ -466,6 +466,7 @@ struct QuizReviewResult: View {
                         } label: {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(row.label).multilineTextAlignment(.leading)
+                                Text(row.preview).font(.subheadline).multilineTextAlignment(.leading)
                                 Text(row.correct ? "用过提示" : "答错了").font(.caption).foregroundStyle(JerreaderTheme.secondaryText)
                             }
                             Spacer()
@@ -517,14 +518,15 @@ struct QuizReviewResult: View {
             default: EmptyView()
             }
         }
-        .onAppear {
+        .task {
             refresh()
             guard !loaded else { return }
             do {
-                rows = try QuizReviewCandidate.candidates(set, in: context)
+                rows = try await QuizReviewCandidate.candidates(set, in: context)
                 selected = Set(rows.map(\.id))
                 loaded = true
-            } catch { failure = "未能读取答卷，请重新打开。" }
+            } catch is CancellationError { return }
+            catch { failure = "未能读取答卷，请重新打开。" }
         }
         .task(id: undo?.start) {
             guard undo != nil else { return }
@@ -548,7 +550,7 @@ struct QuizReviewDetail: View {
 
     var body: some View {
         let page = LearningLoop.detail(row.kind)
-        if page == "word", let word = row.originalWord ?? WordLookupStore.find(key: row.language.rawValue + "|" + row.focus.lowercased(), in: context) {
+        if page == "word", let word = row.entry.flatMap({ WordLookupStore.find(key: WordLookupRecord.makeLookupKey(for: $0), in: context) }) ?? row.originalWord {
             WordRecordDetailView(record: word)
         } else {
             List {

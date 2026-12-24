@@ -831,17 +831,32 @@ struct QuizReviewCandidate: Identifiable {
 
     var id: UUID { question.id }
     var label: String { kind == "w" || kind == "g" ? focus : source }
-    var isWord: Bool { LearningLoop.target(correct: correct, hint: hint, selected: true, kind: kind) == "word" }
+    let entry: WordExplanation?
+    var preview: String { entry.map { "收这个词：" + ($0.lemma ?? $0.surfaceForm) } ?? ("收这句：" + source) }
 
-    @MainActor static func candidates(_ set: QuizSetRecord, in context: ModelContext) throws -> [Self] {
+    static func lookup(_ focus: String, language: LanguageCode, source: String) async -> WordExplanation? {
+        let hit: BundledDictionaryEntry?
+        switch language {
+        case .english: hit = await BundledDictionaryStore.shared.english(focus)
+        case .japanese: hit = await BundledDictionaryStore.shared.japanese(focus)
+        case .simplifiedChinese: hit = nil
+        }
+        guard let hit, !hit.lemma.isEmpty, !hit.definitions.isEmpty else { return nil }
+        return WordExplanation(surfaceForm: hit.lemma, lemma: hit.lemma, reading: hit.reading, language: language,
+            partOfSpeech: hit.partOfSpeech, definitions: hit.definitions, inflectionNote: hit.inflectionNote,
+            usageNote: hit.usageNote, sentenceContext: source, examTags: hit.examTags, entryID: hit.entryID)
+    }
+
+    @MainActor static func candidates(_ set: QuizSetRecord, in context: ModelContext) async throws -> [Self] {
         let group = set.id
         let answers = try context.fetch(FetchDescriptor<QuizAnswerRecord>(predicate: #Predicate { $0.setId == group },
             sortBy: [SortDescriptor(\.answeredAt)]))
         let byID = Dictionary(answers.map { ($0.questionId, $0) }, uniquingKeysWith: { first, _ in first })
-        return try QuizAnswering(context: context).snapshot(set).questions.compactMap { q in
+        var rows: [Self] = []
+        for q in try QuizAnswering(context: context).snapshot(set).questions {
             guard let answer = byID[q.id], !answer.correct || answer.usedHint,
                   let payload = JerreaderStrictJSON.parse(q.payloadJson),
-                  let source = QuizTextGate.original(payload) else { return nil }
+                  let source = QuizTextGate.original(payload) else { continue }
             let key = q.sentenceKey ?? ""
             let origin = try context.fetch(FetchDescriptor<ReadSentenceRecord>(predicate: #Predicate { $0.sentenceKey == key })).first
             var favorite: TranslationFavoriteRecord?
@@ -863,10 +878,14 @@ struct QuizReviewCandidate: Identifiable {
             else { meaning = "" }
             let translation = favorite?.translatedText ?? origin?.translatedText ?? payload["translation"]?.stringValue ??
                 (kind == "m" && q.type == QuizTypes.wordMeaning ? meaning : payload["y"]?.stringValue ?? "")
-            return Self(question: q, correct: answer.correct, hint: answer.usedHint, kind: kind, focus: focus,
+            let target = LearningLoop.target(correct: answer.correct, hint: answer.usedHint, selected: true, kind: kind)
+            let entry = target == "word" ? await lookup(focus, language: language, source: source) : nil
+            try Task.checkCancellation()
+            rows.append(Self(question: q, correct: answer.correct, hint: answer.usedHint, kind: kind, focus: focus,
                         source: source, translation: translation, meaning: meaning, language: language, origin: origin,
-                        originalFavorite: favorite, originalWord: word)
+                        originalFavorite: favorite, originalWord: word, entry: entry))
         }
+        return rows
     }
 }
 
@@ -906,13 +925,10 @@ extension QuizAnswering {
                 let location = QuizSourceLink.request(candidate.question, in: context)
                 let book = candidate.origin?.bookID ?? candidate.originalFavorite?.bookID ?? location?.bookID ?? candidate.originalWord?.sourceBookID
                 let title = candidate.origin?.bookTitle ?? candidate.originalFavorite?.bookTitle ?? candidate.originalWord?.sourceBookTitle
-                if candidate.isWord {
-                    guard !candidate.focus.isEmpty else { continue }
-                    let explanation = WordExplanation(surfaceForm: candidate.focus, lemma: nil, reading: nil, language: candidate.language,
-                        partOfSpeech: nil, definitions: [candidate.meaning], usageNote: nil, sentenceContext: candidate.source)
-                    let key = candidate.originalWord?.lookupKey ?? WordLookupRecord.makeLookupKey(for: explanation)
+                if let explanation = candidate.entry {
+                    let key = WordLookupRecord.makeLookupKey(for: explanation)
                     guard changed.insert("word|" + key).inserted else { continue }
-                    let existing = candidate.originalWord ?? WordLookupStore.find(key: key, in: context)
+                    let existing = WordLookupStore.find(key: key, in: context)
                     let row = existing ?? WordLookupRecord(explanation: explanation, sourceBookID: book, sourceBookTitle: title,
                         lookupCount: 0, createdAt: stamp, lastLookedUpAt: stamp, isFavorite: true, isInHistory: false)
                     let old = row.reviewData, saved = row.isFavorite, last = row.lastLookedUpAt
