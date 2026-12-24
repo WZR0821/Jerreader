@@ -20,11 +20,12 @@ import com.jerreader.android.learning.QuizReview
 import com.jerreader.android.learning.QuizReviewCandidate
 import com.jerreader.android.learning.QuizReviewUndo
 import com.jerreader.shared.learning.LearningLoop
+import com.jerreader.shared.ui.JerreaderNavigationBar
+import com.jerreader.shared.ui.jerreaderCanvasBackground
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun QuizReviewResult(
     graph: AppGraph, setId: String, wrong: Int, onReview: () -> Unit, onRetry: suspend () -> Boolean
@@ -131,30 +132,37 @@ internal fun QuizReviewResult(
             if (row.kind == "w" && key != null) record = graph.database.learningDao().word(key)
             loaded = true
         }
-        ModalBottomSheet(onDismissRequest = { detail = null }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-            val word = record
-            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                TextButton({ detail = null }) { Text("完成") }
-            }
-            if (!loaded) LinearProgressIndicator()
-            else if (word != null) WordRecordDetailScreen(word, graph.learningRecords, graph) { favorite ->
-                graph.learningRecords.setWordFavorite(word.lookupKey, favorite)
-                record = graph.database.learningDao().word(word.lookupKey)
-            }
-            else Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (row.focus.isNotEmpty()) Text(row.focus + " · " + row.meaning)
-                Text(row.source)
-                if (row.translation.isNotBlank()) Text(row.translation)
-                if (question is QuizQuestionView.Choice) {
-                    Text(question.prompt)
-                    question.options.forEachIndexed { i, option -> Text(if (i == question.answer) "✓ $option" else option) }
-                    question.explanation?.let { Text(it) }
+        // iOS pushes a page. A dialog window reads the system density again, so hand the app's in.
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        androidx.compose.ui.window.Dialog(onDismissRequest = { detail = null },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+            CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides density) {
+                Scaffold(modifier = Modifier.jerreaderCanvasBackground(), containerColor = androidx.compose.ui.graphics.Color.Transparent,
+                    contentColor = MaterialTheme.colorScheme.onBackground,
+                    topBar = { JerreaderNavigationBar(name, "", { detail = null }) }) { padding ->
+                    Box(Modifier.fillMaxSize().padding(padding)) {
+                        val word = record
+                        if (!loaded) LinearProgressIndicator()
+                        else if (word != null) WordRecordDetailScreen(word, graph.learningRecords, graph) { favorite ->
+                            graph.learningRecords.setWordFavorite(word.lookupKey, favorite)
+                            record = graph.database.learningDao().word(word.lookupKey)
+                        }
+                        else Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (row.focus.isNotEmpty()) Text(row.focus + " · " + row.meaning)
+                            Text(row.source)
+                            if (row.translation.isNotBlank()) Text(row.translation)
+                            if (question is QuizQuestionView.Choice) {
+                                Text(question.prompt)
+                                question.options.forEachIndexed { i, option -> Text(if (i == question.answer) "✓ $option" else option) }
+                                question.explanation?.let { Text(it) }
+                            }
+                            if (book != null && (page != null || locator != null)) TextButton({
+                                perform { openLearningSource(context, graph, book, locator, row.origin?.regionJson ?: row.favorite?.regionJson, page) }
+                            }) { Text("回到原文") }
+                        }
+                    }
                 }
-                if (book != null && (page != null || locator != null)) TextButton({
-                    perform { openLearningSource(context, graph, book, locator, row.origin?.regionJson ?: row.favorite?.regionJson, page) }
-                }) { Text("回到原文") }
             }
         }
     }
