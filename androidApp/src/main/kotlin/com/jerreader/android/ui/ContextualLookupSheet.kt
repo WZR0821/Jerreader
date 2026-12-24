@@ -153,6 +153,7 @@ fun ContextualLookupSheet(
     var result by remember { mutableStateOf<WordExplanation?>(null) }
     var record by remember { mutableStateOf<WordLookupEntity?>(null) }
     var relookupApplied by remember { mutableStateOf(false) }
+    var wasKnown by remember { mutableStateOf(false) }
     var ai by remember { mutableStateOf<String?>(null) }
     var status by remember { mutableStateOf<String?>(null) }
     var contextExpanded by remember { mutableStateOf(false) }
@@ -205,6 +206,7 @@ fun ContextualLookupSheet(
                 if (revision == token) {
                     record = saved; ai = saved.aiAnalysis
                     relookupApplied = recorded?.relookupApplied == true
+                    wasKnown = recorded?.wasKnown == true
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) { if (revision == token) status = if (result != null) "历史保存失败，释义仍可查看；可点击收藏重试。" else error.message ?: "查词失败，请修改词语后重试。" }
@@ -386,7 +388,7 @@ fun ContextualLookupSheet(
                                 value = value,
                                 favorite = saved?.isFavorite == true,
                                 lookupCount = saved?.lookupCount,
-                                relookupApplied = relookupApplied,
+                                relookupApplied = relookupApplied, wasKnown = wasKnown,
                                 canChangeSense = choices.isNotEmpty(),
                                 favoriteEnabled = !loading && !analyzing,
                                 isSpeaking = com.jerreader.android.speech.SpeechFeatureAvailability.IS_ENABLED &&
@@ -586,6 +588,7 @@ private fun LookupResultCard(
     favorite: Boolean,
     lookupCount: Int?,
     relookupApplied: Boolean,
+    wasKnown: Boolean,
     canChangeSense: Boolean,
     favoriteEnabled: Boolean,
     isSpeaking: Boolean,
@@ -599,7 +602,11 @@ private fun LookupResultCard(
     LearningCard(modifier) {
         if (lookupCount != null && lookupCount >= com.jerreader.shared.learning.LookupHintPolicy.MINIMUM_HINT_COUNT) {
             Text(
-                text = "第 $lookupCount 次查" + if (relookupApplied) " · 已排进今天的复习" else "",
+                text = "第 $lookupCount 次查" + when {
+                    relookupApplied && wasKnown -> " · " + com.jerreader.shared.learning.LearningLoop.relookup(true, true)
+                    relookupApplied -> " · 已排进今天的复习"
+                    else -> ""
+                },
                 style = JerreaderLearningType.caption,
                 color = jerreaderPalette.accent
             )

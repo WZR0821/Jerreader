@@ -4,6 +4,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import com.jerreader.shared.learning.LearningLoop
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -74,11 +76,23 @@ fun LearningPracticeScreen(
     counts: LearningRecordRepository.ReviewCounts?,
     modifier: Modifier = Modifier,
     confusion: ReadingConfusionMap? = null,
+    favorites: Set<String> = emptySet(),
+    openWord: (String) -> Unit = {},
     onOpen: (String) -> Unit
 ) {
     val palette = jerreaderPalette
     LearningPage(modifier) {
-        item(key = "local") { RecentPracticePanel(graph) }
+        item(key = "local") {
+            Column {
+                Text(LearningLoop.LOCAL, style = JerreaderLearningType.headline)
+                RecentPracticePanel(graph)
+                PracticeToolRow(
+                    "原句挖空", "用收藏的原句回忆词语与表达", JerreaderIcon.NOTE, palette.vermilion,
+                    { onOpen(LearningPracticeTool.CLOZE) }, Modifier.testTag("practice-cloze")
+                )
+            }
+        }
+        item(key = "ai-label") { Text(LearningLoop.AI, style = JerreaderLearningType.headline) }
         item(key = "tools") {
             val shape = RoundedCornerShape(JerreaderRadius.card)
             Column(Modifier.fillMaxWidth().jerreaderPaperCard(shape).clip(shape)) {
@@ -108,18 +122,17 @@ fun LearningPracticeScreen(
                 )
                 PracticeToolDivider()
                 PracticeToolRow(
-                    "原句挖空", "用收藏的原句回忆词语与表达", JerreaderIcon.NOTE, palette.vermilion,
-                    { onOpen(LearningPracticeTool.CLOZE) }, Modifier.testTag("practice-cloze")
-                )
-                PracticeToolDivider()
-                PracticeToolRow(
                     "阅读成长报告", "回顾本周阅读与复习记录", JerreaderIcon.CHART, palette.gold,
                     { onOpen(LearningPracticeTool.GROWTH) }, Modifier.testTag("practice-growth")
                 )
             }
         }
         if (confusion != null) {
-            item(key = "confusion") { LearningConfusionMapCard(confusion) }
+            item(key = "confusion") {
+                LearningConfusionMapCard(confusion, favorites, openWord) { key ->
+                    graph.applicationScope.launch { graph.learningRecords.setWordFavorite(key, true) }
+                }
+            }
         }
     }
 }
@@ -129,7 +142,8 @@ fun LearningPracticeScreen(
  * item's book. The reader keeps its own card.
  */
 @Composable
-private fun LearningConfusionMapCard(confusion: ReadingConfusionMap, modifier: Modifier = Modifier) {
+private fun LearningConfusionMapCard(confusion: ReadingConfusionMap, favorites: Set<String>, openWord: (String) -> Unit,
+                                     modifier: Modifier = Modifier, saveWord: (String) -> Unit) {
     val palette = jerreaderPalette
     val secondary = MaterialTheme.colorScheme.plainSecondary
     Column(
@@ -149,7 +163,10 @@ private fun LearningConfusionMapCard(confusion: ReadingConfusionMap, modifier: M
         }
         confusion.items.forEach { item ->
             Box(Modifier.fillMaxWidth().height(0.5.dp).background(palette.line))
-            ConfusionMapItem(item)
+            ConfusionMapItem(item, Modifier.clickable(onClickLabel = "词语详情") { openWord(item.lookupKey) })
+            if (item.lookupKey !in favorites) LearningButton(onClick = { saveWord(item.lookupKey) }, kind = LearningButtonKind.TINTED) {
+                Text(LearningLoop.mapAction(false))
+            }
         }
         Text(
             text = "只根据重复查词、真实原句和复习结果生成，不调用网络。",

@@ -245,6 +245,8 @@ struct LearningHeroButtonStyle: ButtonStyle {
 /// The confusion map on the practice page, naming each item's book. The
 /// reader shows the same map with its own card.
 struct LearningConfusionMapCard: View {
+    @Environment(\.modelContext) private var context
+    @State private var saveFailed = false
     let confusion: ReadingConfusionMap
 
     var body: some View {
@@ -267,7 +269,10 @@ struct LearningConfusionMapCard: View {
                     .fill(JerreaderTheme.line)
                     .frame(height: 0.5)
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 6) {
+                NavigationLink {
+                    LearningWordDetailLoader(lookupKey: item.lookupKey)
+                } label: {
+                    VStack(alignment: .leading, spacing: 6) {
                     HStack(alignment: .firstTextBaseline, spacing: JerreaderSpacing.xs) {
                         Text(item.displayTerm)
                             .font(.body.weight(.semibold))
@@ -294,9 +299,18 @@ struct LearningConfusionMapCard: View {
                                     .accessibilityHidden(true)
                             }
                     }
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("词语详情")
+                if let word = WordLookupStore.find(key: item.lookupKey, in: context), !word.isFavorite {
+                    Button(LearningLoop.mapAction(saved: false)) {
+                        do { try WordLookupStore.setFavorite(true, for: word, in: context); LearningChange.post() }
+                        catch { saveFailed = true }
+                    }.buttonStyle(LearningActionStyle(kind: .tinted))
                 }
             }
-
+            if saveFailed { Text("未能加入生词本，请重试。").foregroundStyle(.red) }
             Text("只根据重复查词、真实原句和复习结果生成，不调用网络。")
                 .font(.caption2)
                 .foregroundStyle(JerreaderTheme.secondaryText)

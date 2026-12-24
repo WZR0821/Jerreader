@@ -136,14 +136,14 @@ class LearningRecordRepository(
         encounter: EncounterInput? = null
     ): RecordedLookup {
         val written = writeLookup(explanation, sourceBookId, sourceBookTitle, favorite, counted, encounter)
-        return RecordedLookup(written.record, written.relookupApplied)
+        return RecordedLookup(written.record, written.relookupApplied, written.wasKnown)
     }
 
     /** What [recordLookupWithFeedback] wrote, and whether 再查反馈 applied. */
-    data class RecordedLookup(val record: WordLookupEntity, val relookupApplied: Boolean)
+    data class RecordedLookup(val record: WordLookupEntity, val relookupApplied: Boolean, val wasKnown: Boolean = false)
 
     /** What [recordLookup] wrote, and whether the lookup also put a notebook word back into review (spec 7.1.4). */
-    private data class LookupWrite(val record: WordLookupEntity, val relookupApplied: Boolean)
+    private data class LookupWrite(val record: WordLookupEntity, val relookupApplied: Boolean, val wasKnown: Boolean)
 
     internal suspend fun demoFavorite(explanation: WordExplanation, itemId: String): String =
         writeLookup(explanation.copy(providerIdentifier = "demo"), null, DemoLearningData.BOOK_TITLE,
@@ -199,7 +199,7 @@ class LearningRecordRepository(
         )
         dao.upsertWord(record)
         if (encounter != null) recordEncounter(key, encounter)
-        return LookupWrite(record, relookup?.second == true)
+        return LookupWrite(record, relookup?.second == true, WordReviewCodec.decode(existing?.reviewJson).mark == "known")
     }
 
     /**
@@ -559,7 +559,11 @@ class LearningRecordRepository(
         return CountedLookup(
             key = key,
             count = recorded.lookupCount,
-            hint = hint?.let { statusHint(it, recorded) + if (written.relookupApplied) " · 已排进今天的复习" else "" },
+            hint = listOfNotNull(hint?.let { statusHint(it, recorded) }, when {
+                written.relookupApplied && written.wasKnown -> com.jerreader.shared.learning.LearningLoop.relookup(true, true)
+                written.relookupApplied -> "已排进今天的复习"
+                else -> null
+            }).joinToString(" · ").ifEmpty { null },
             isFavorite = recorded.isFavorite,
             relookupApplied = written.relookupApplied
         )

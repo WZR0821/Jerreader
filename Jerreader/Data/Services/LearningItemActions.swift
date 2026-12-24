@@ -274,7 +274,7 @@ struct QuizAnswering {
     }
 
     /// A grammar point has no word record: its FSRS row (kind "grammar", key = itemKey) is all there is.
-    private func gradeGrammar(itemKey: String, grade: ReviewGrade, at date: Date) {
+    func gradeGrammar(itemKey: String, grade: ReviewGrade, at date: Date) {
         let row = FSRSRows.row(kind: FSRSRows.grammar, key: itemKey, in: context) ?? {
             let created = FSRSStateRecord(itemKind: FSRSRows.grammar, itemKey: itemKey, at: date)
             context.insert(created)

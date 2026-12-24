@@ -73,6 +73,7 @@ import kotlinx.coroutines.withContext
 fun LearningTodayScreen(
     graph: AppGraph,
     onStartReview: (bookId: String?, bookTitle: String?) -> Unit,
+    onPickReview: () -> Unit = {},
     onOpenWord: (lookupKey: String) -> Unit,
     onOpenNotebook: () -> Unit,
     onGoLibrary: () -> Unit,
@@ -150,7 +151,7 @@ fun LearningTodayScreen(
                 if (data != null) {
                     val group = prepared
                     if (group?.status == "doing") TodayResumeRow(group) { onOpenQuiz(group.id) }
-                    if (!data.isEmpty) TodayReviewCard(data.summary) { onStartReview(null, null) }
+                    if (!data.isEmpty) TodayReviewCard(data.summary, onPickReview) { onStartReview(null, null) }
                     if (group?.status == "ready") TodayResumeRow(group) { onOpenQuiz(group.id) }
                     val sizes = totals
                     if (data.isEmpty && sizes == (0 to 0) && group == null) {
@@ -161,13 +162,13 @@ fun LearningTodayScreen(
                             sizes.first < 0 -> "材料未能读取，进入出题重新核对"
                             else -> "可用 · 翻译缓存 ${sizes.first} · 收藏 ${sizes.second}"
                         }
-                        TodayQuizRow("AI 出题", detail, "出题", "today-ai-quiz-make") { onOpenQuiz(null) }
+                        TodayQuizRow(com.jerreader.shared.learning.LearningLoop.AI, detail, "出题", "today-ai-quiz-make") { onOpenQuiz(null) }
                     }
                     TodayAIBlock(graph, suggested, configured = aiConfigured,
                         proactivity = aiSettings.proactivity, consented = aiSettings.sentencesConsent,
                         onOpenAISettings = onOpenAISettings, pageEmpty = data.isEmpty,
                         shortcuts = {
-                            LearningButton(onClick = onOpenPractice, kind = LearningButtonKind.OUTLINE, compact = true) { Text("本机练习") }
+                            LearningButton(onClick = onOpenPractice, kind = LearningButtonKind.OUTLINE, compact = true) { Text(com.jerreader.shared.learning.LearningLoop.LOCAL) }
                             LearningButton(onClick = onOpenGrowth, kind = LearningButtonKind.OUTLINE, compact = true) { Text("成长报告") }
                             LearningButton(onClick = onOpenSettings, kind = LearningButtonKind.OUTLINE, compact = true) { Text("学习设置") }
                         })
@@ -202,7 +203,7 @@ fun LearningTodayScreen(
 // MARK: 复习
 
 @Composable
-private fun TodayReviewCard(summary: LearningTodaySummary, onStart: () -> Unit) {
+private fun TodayReviewCard(summary: LearningTodaySummary, onPick: () -> Unit, onStart: () -> Unit) {
     val secondary = MaterialTheme.colorScheme.plainSecondary
     Column(
         Modifier
@@ -229,6 +230,9 @@ private fun TodayReviewCard(summary: LearningTodaySummary, onStart: () -> Unit) 
                     )
                 }
             }
+        }
+        LearningButton(onClick = onPick, kind = LearningButtonKind.TINTED, modifier = Modifier.testTag("today-manual-review")) {
+            Text("自己选")
         }
         if (summary.hasWork) LearningButton(
             onClick = onStart,

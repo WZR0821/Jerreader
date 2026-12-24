@@ -1,6 +1,6 @@
 package com.jerreader.shared.learning
 
-enum class ReviewItemKind { WORD, SENTENCE }
+enum class ReviewItemKind { WORD, SENTENCE, GRAMMAR }
 
 /** One word or saved sentence the review session may pick (2.7.0 spec 7.1.10). */
 data class ReviewCandidate(

@@ -192,7 +192,7 @@ enum ReviewSessionRules {
         var newSentences = 5
     }
 
-    enum Kind: String, Sendable { case word, sentence }
+    enum Kind: String, Sendable { case word, sentence, grammar }
 
     struct Item: Sendable {
         var id: String

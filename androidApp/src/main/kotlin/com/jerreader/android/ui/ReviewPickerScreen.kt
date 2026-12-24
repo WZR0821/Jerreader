@@ -1,0 +1,113 @@
+package com.jerreader.android.ui
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import com.jerreader.android.AppGraph
+import com.jerreader.android.learning.WordReviewCodec
+import com.jerreader.shared.learning.*
+
+internal data class ReviewPick(
+    val candidate: ReviewCandidate, val title: String, val books: Set<String>, val due: Boolean, val learning: Boolean
+) {
+    val key get() = candidate.kind.name + ":" + candidate.id
+}
+
+private suspend fun reviewOptions(graph: AppGraph): List<ReviewPick> {
+    val db = graph.database
+    val dao = db.learningDao()
+    val ai = db.learningAiDao()
+    val now = System.currentTimeMillis()
+    val words = dao.allWords().associateBy { it.lookupKey }
+    val sentences = dao.allTranslationFavorites().associateBy { it.favoriteKey }
+    val encounters = dao.allEncounters().groupBy { it.lookupKey }
+    val result = mutableListOf<ReviewPick>()
+    for (candidate in graph.learningRecords.reviewCandidates()) {
+        if (candidate.id.startsWith("demo|")) continue
+        val word = if (candidate.kind == ReviewItemKind.WORD) words[candidate.id] else null
+        val sentence = if (candidate.kind == ReviewItemKind.SENTENCE) sentences[candidate.id] else null
+        val state = WordReviewCodec.decode(word?.reviewJson ?: sentence?.reviewJson)
+        if (!reviewStateInQueue(state)) continue
+        val title = word?.lemma?.takeIf(String::isNotBlank) ?: word?.surfaceForm ?: sentence?.sourceText ?: continue
+        val books = if (word == null) setOfNotNull(sentence?.bookId) else
+            encounters[word.lookupKey].orEmpty().mapNotNull { it.bookId }.toSet() + setOfNotNull(word.sourceBookId)
+        result += ReviewPick(candidate, title, books, candidate.isDue(now), VocabularyStatusRules.of(state) == VocabularyStatus.LEARNING)
+    }
+    val sources = ai.allItemSources().groupBy { it.itemKey }
+    val byKey = ai.allSentences().associateBy { it.sentenceKey }
+    val states = ai.allFsrsStates().filter { it.itemKind == "grammar" }.associateBy { it.itemKey }
+    for (item in ai.allItems()) {
+        if (item.kind != "grammar" || item.status != "accepted" || item.itemKey.startsWith("demo|")) continue
+        val books = sources[item.itemKey].orEmpty().mapNotNull { byKey[it.sentenceKey]?.bookId }.toSet()
+        val schedule = states[item.itemKey]
+        val candidate = ReviewCandidate(item.itemKey, ReviewItemKind.GRAMMAR, books.firstOrNull(),
+            schedule?.reps ?: 0, schedule?.dueAtEpochMillis ?: Long.MAX_VALUE, item.createdAtEpochMillis)
+        result += ReviewPick(candidate, item.canonical, books, candidate.isDue(now), schedule != null && schedule.state != "review")
+    }
+    return result.sortedWith(compareByDescending<ReviewPick> { it.due }.thenBy { it.title })
+}
+
+@Composable
+internal fun ReviewPickerScreen(graph: AppGraph, start: (String?, List<ReviewCandidate>) -> Unit) {
+    var rows by remember { mutableStateOf(emptyList<ReviewPick>()) }
+    var shelf by remember { mutableStateOf(emptyList<Pair<String, String>>()) }
+    var chosen by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    var book by rememberSaveable { mutableStateOf("") }
+    var kind by rememberSaveable { mutableStateOf("") }
+    var filter by rememberSaveable { mutableStateOf("all") }
+    var expanded by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(true) }
+    LaunchedEffect(graph) {
+        rows = reviewOptions(graph)
+        shelf = graph.database.bookDao().allBooks().map { it.id to it.title }
+        loading = false
+    }
+    val visible = remember(rows, book, kind, filter) {
+        rows.filter { LearningLoop.matches(book, it.books, it.candidate.kind.name.lowercase(), kind, filter, it.due, it.learning) }
+    }
+    val selected = if (chosen.isEmpty()) visible else rows.filter { it.key in chosen }
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        Box {
+            TextButton({ expanded = true }) { Text(shelf.firstOrNull { it.first == book }?.second ?: "全部书籍") }
+            DropdownMenu(expanded, { expanded = false }) {
+                for ((id, title) in listOf("" to "全部书籍") + shelf)
+                    DropdownMenuItem({ Text(title) }, { book = id; expanded = false })
+            }
+        }
+        ReviewFilters(listOf("" to "全部", "word" to "词", "sentence" to "句子", "grammar" to "语法"), kind) { kind = it }
+        ReviewFilters(listOf("due" to "到期", "learning" to "学习中", "all" to "全部"), filter) { filter = it }
+        Text("可跨筛选勾选。不勾时复习当前筛选的全部卡片。", style = MaterialTheme.typography.bodySmall)
+        LazyColumn(Modifier.weight(1f)) {
+            if (loading) item { CircularProgressIndicator() }
+            else if (visible.isEmpty()) item { Text("这个范围内还没有卡片。") }
+            items(visible, key = { it.key }) { row ->
+                TextButton(onClick = { chosen = if (row.key in chosen) chosen - row.key else chosen + row.key }) {
+                    Checkbox(checked = row.key in chosen, onCheckedChange = null)
+                    Text(row.title, maxLines = 3, modifier = Modifier.weight(1f).padding(12.dp))
+                    if (row.due) Text("到期")
+                }
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (chosen.isNotEmpty()) TextButton({ chosen = emptyList() }) { Text("清空勾选") }
+            LearningButton(onClick = { start(book.ifBlank { null }, selected.map { it.candidate }) }, enabled = selected.isNotEmpty(),
+                kind = LearningButtonKind.FILLED, modifier = Modifier.testTag("review-manual-start")) {
+                Text("开始复习 · ${selected.size} 张")
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReviewFilters(options: List<Pair<String, String>>, selected: String, choose: (String) -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        for ((value, title) in options) FilterChip(selected == value, { choose(value) }, { Text(title) })
+    }
+}

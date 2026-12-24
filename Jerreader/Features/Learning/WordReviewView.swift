@@ -38,6 +38,7 @@ struct ReviewSessionView: View {
     var bookTitle: String?
     /// 练习 opens on a page that picks the scope; 今天 starts at once.
     var showsIntro: Bool
+    let selection: [LearningStore.SessionEntry]?
 
     @Environment(\.modelContext) private var context
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -65,7 +66,9 @@ struct ReviewSessionView: View {
     @State private var started = false
     @State private var resetWord: WordLookupRecord?
 
-    init(mode: Mode, bookID: UUID? = nil, bookTitle: String? = nil, showsIntro: Bool) {
+    init(mode: Mode, bookID: UUID? = nil, bookTitle: String? = nil, showsIntro: Bool,
+         selection: [LearningStore.SessionEntry]? = nil) {
+        self.selection = selection
         self.mode = mode
         self.bookID = bookID
         self.bookTitle = bookTitle
@@ -201,6 +204,18 @@ struct ReviewSessionView: View {
         switch item.subject {
         case let .word(word): wordCard(word, item)
         case let .sentence(favorite): sentenceCard(favorite, item)
+        case let .grammar(point, example, _):
+            VStack(alignment: .leading, spacing: 12) {
+                Text(point.canonical).font(.title.weight(.semibold))
+                if let example { Text(example.sourceText) }
+                if revealed {
+                    labelled("用法", point.meaning)
+                    if let example { labelled("译文", example.translatedText) }
+                    answerActions(item, speakWord: nil, speakSentence: example?.sourceText,
+                                  language: LanguageCode(rawValue: point.language) ?? .japanese)
+                    gradeButtons()
+                } else { revealButton("显示释义") }
+            }
         }
     }
 
@@ -352,7 +367,7 @@ struct ReviewSessionView: View {
     private func begin() {
         started = true
         error = nil
-        queue = LearningStore.reviewSession(bookID: scopeBookID, limits: mode.limits, in: context)
+        queue = selection ?? LearningStore.reviewSession(bookID: scopeBookID, limits: mode.limits, in: context)
         planned = queue.count
         completed = 0
         tally = ReviewTally()
@@ -407,7 +422,7 @@ struct ReviewSessionView: View {
     }
 
     private func finish() {
-        moreRemain = !LearningStore.reviewSession(bookID: scopeBookID, limits: mode.limits, in: context).isEmpty
+        moreRemain = selection == nil && !LearningStore.reviewSession(bookID: scopeBookID, limits: mode.limits, in: context).isEmpty
         withAnimation(stateAnimation) { phase = .finished }
         celebration += 1
     }
@@ -542,6 +557,7 @@ final class ReviewCardContext: Identifiable {
     enum Subject {
         case word(WordLookupRecord)
         case sentence(TranslationFavoriteRecord)
+        case grammar(LearningItemRecord, ReadSentenceRecord?, Date?)
     }
 
     let id: UUID
@@ -557,6 +573,7 @@ final class ReviewCardContext: Identifiable {
         switch subject {
         case let .word(word): presentedReview = word.reviewData
         case let .sentence(sentence): presentedReview = sentence.reviewData
+        case .grammar: presentedReview = nil
         }
         self.encounter = encounter
         self.status = status
@@ -577,6 +594,12 @@ final class ReviewCardContext: Identifiable {
             guard let sentence = try context.fetch(request).first, sentence.reviewData == presentedReview,
                   LearningStore.state(of: sentence).isInQueue else { return false }
             try LearningStore.grade(sentence, grade, in: context)
+        case let .grammar(point, _, revision):
+            guard let current = try context.fetch(FetchDescriptor<LearningItemRecord>(predicate: #Predicate { $0.id == recordID })).first,
+                  current.status == "accepted", current.kind == "grammar",
+                  FSRSRows.row(kind: FSRSRows.grammar, key: point.itemKey, in: context)?.updatedAt == revision else { return false }
+            QuizAnswering(context: context).gradeGrammar(itemKey: point.itemKey, grade: grade, at: Date())
+            try context.save()
         }
         return true
     }
@@ -587,6 +610,20 @@ final class ReviewCardContext: Identifiable {
     ) -> ReviewCardContext? {
         let id = entry.id
         switch entry.kind {
+        case .grammar:
+            guard let point = try? context.fetch(FetchDescriptor<LearningItemRecord>(predicate: #Predicate { $0.id == id })).first,
+                  point.status == "accepted", point.kind == "grammar" else { return nil }
+            let key = point.itemKey
+            let sources = (try? context.fetch(FetchDescriptor<LearningItemSourceRecord>(
+                predicate: #Predicate { $0.itemKey == key }, sortBy: [SortDescriptor(\.createdAt, order: .reverse)]))) ?? []
+            let examples = sources.compactMap { source -> ReadSentenceRecord? in
+                let sentenceKey = source.sentenceKey
+                return try? context.fetch(FetchDescriptor<ReadSentenceRecord>(predicate: #Predicate { $0.sentenceKey == sentenceKey })).first
+            }
+            let example = examples.first { scopeBookID == nil || $0.bookID == scopeBookID } ?? examples.first
+            let state = FSRSRows.row(kind: FSRSRows.grammar, key: key, in: context)
+            return ReviewCardContext(id: id, subject: .grammar(point, example, state?.updatedAt), encounter: nil,
+                status: state == nil ? .new : .learning, bookID: example?.bookID)
         case .word:
             var descriptor = FetchDescriptor<WordLookupRecord>(predicate: #Predicate { $0.id == id })
             descriptor.fetchLimit = 1
@@ -616,6 +653,11 @@ final class ReviewCardContext: Identifiable {
     /// 回到原文 for this card, when the book is on the shelf and the place is known.
     func openRequest(shelfIDs: Set<UUID>) -> LearningReaderRequest? {
         switch subject {
+        case let .grammar(_, example, _):
+            guard let example, let bookID = example.bookID, shelfIDs.contains(bookID),
+                  example.locatorJSON != nil || example.pageIndex != nil else { return nil }
+            return LearningReaderRequest(bookID: bookID, locatorJSON: example.locatorJSON, pageIndex: example.pageIndex,
+                                         region: LearningRegion.decode(example.regionJSON))
         case .word:
             guard let encounter,
                   LearningSourceAccess.canOpen(
@@ -653,5 +695,121 @@ private struct ReviewGradeEvent: Equatable {
         case .unknown?: return .warning
         default: return nil
         }
+    }
+}
+
+/// A manual group uses the same card and grade path as the daily queue, without the daily due cutoff.
+struct ReviewPickerView: View {
+    @Environment(\.modelContext) private var context
+    @Query(sort: \BookRecord.title) private var shelf: [BookRecord]
+    @State private var rows: [Pick] = []
+    @State private var book = ""
+    @State private var kind = ""
+    @State private var filter = "all"
+    @State private var chosen = Set<UUID>()
+    @State private var failed = false
+
+    struct Pick: Identifiable {
+        let entry: LearningStore.SessionEntry
+        let name: String
+        let books: Set<String>
+        let due: Bool
+        let learning: Bool
+        var id: UUID { entry.id }
+    }
+    private var visible: [Pick] {
+        rows.filter {
+            LearningLoop.matches(book: book, books: $0.books, kind: $0.entry.kind.rawValue, want: kind,
+                                 filter: filter, due: $0.due, learning: $0.learning)
+        }
+    }
+    var body: some View {
+        let options = visible
+        let selected = chosen.isEmpty ? options : rows.filter { chosen.contains($0.id) }
+        return List {
+            Section {
+                Picker("按书", selection: $book) {
+                    Text("全部书籍").tag("")
+                    ForEach(shelf) { Text($0.title).tag($0.id.uuidString) }
+                }
+                Picker("内容", selection: $kind) {
+                    Text("全部").tag("")
+                    Text("词").tag("word")
+                    Text("句子").tag("sentence")
+                    Text("语法").tag("grammar")
+                }.pickerStyle(.segmented)
+                Picker("进度", selection: $filter) {
+                    Text("到期").tag("due")
+                    Text("学习中").tag("learning")
+                    Text("全部").tag("all")
+                }.pickerStyle(.segmented)
+            }
+            Section {
+                if failed { Text("未能载入复习内容。").foregroundStyle(.red) }
+                else if options.isEmpty { Text("这个范围内还没有卡片。") }
+                ForEach(options) { row in
+                    Button {
+                        if !chosen.insert(row.id).inserted { chosen.remove(row.id) }
+                    } label: {
+                        HStack {
+                            Image(systemName: chosen.contains(row.id) ? "checkmark.circle.fill" : "circle")
+                            Text(row.name).lineLimit(3)
+                            Spacer()
+                            if row.due { Text("到期").font(.caption) }
+                        }
+                    }.buttonStyle(.plain)
+                }
+            } header: { Text("可跨筛选勾选。不勾时复习当前筛选的全部卡片。") }
+        }
+        .navigationTitle("自己选")
+        .safeAreaInset(edge: .bottom) {
+            HStack {
+                if !chosen.isEmpty { Button("清空勾选") { chosen.removeAll() } }
+                NavigationLink {
+                    ReviewSessionView(mode: .mixed, bookID: UUID(uuidString: book), showsIntro: false, selection: selected.map(\.entry))
+                } label: { Text("开始复习 · \(selected.count) 张") }
+                    .buttonStyle(LearningActionStyle(kind: .filled)).disabled(selected.isEmpty)
+                    .accessibilityIdentifier("review-manual-start")
+            }.padding().frame(maxWidth: .infinity).background(.regularMaterial)
+        }
+        .onAppear { load() }
+    }
+
+    private func load() {
+        do {
+            let now = Date()
+            let encounters = Dictionary(grouping: try context.fetch(FetchDescriptor<WordEncounterRecord>()), by: \.lookupKey)
+            var result: [Pick] = []
+            for word in try context.fetch(FetchDescriptor<WordLookupRecord>()) where word.isFavorite && !word.lookupKey.hasPrefix("demo|") {
+                let state = LearningStore.state(of: word)
+                guard state.isInQueue else { continue }
+                var books = Set((encounters[word.lookupKey] ?? []).compactMap { $0.bookID?.uuidString })
+                if let book = word.sourceBookID { books.insert(book.uuidString) }
+                result.append(Pick(entry: .init(kind: .word, id: word.id), name: word.displayTerm, books: books,
+                                   due: state.isDue(at: now), learning: VocabularyStatus.of(state) == .learning))
+            }
+            for row in try context.fetch(FetchDescriptor<TranslationFavoriteRecord>()) where !row.favoriteKey.hasPrefix("demo|") {
+                let state = LearningStore.state(of: row)
+                guard state.isInQueue else { continue }
+                result.append(Pick(entry: .init(kind: .sentence, id: row.id), name: row.sourceText,
+                    books: Set([row.bookID?.uuidString].compactMap { $0 }), due: state.isDue(at: now),
+                    learning: VocabularyStatus.of(state) == .learning))
+            }
+            let sources = Dictionary(grouping: try context.fetch(FetchDescriptor<LearningItemSourceRecord>()), by: \.itemKey)
+            let byKey = Dictionary(try context.fetch(FetchDescriptor<ReadSentenceRecord>()).map { ($0.sentenceKey, $0) },
+                                   uniquingKeysWith: { first, _ in first })
+            let schedules = Dictionary(try context.fetch(FetchDescriptor<FSRSStateRecord>()).filter { $0.itemKind == "grammar" }
+                .map { ($0.itemKey, $0) }, uniquingKeysWith: { first, _ in first })
+            for point in try context.fetch(FetchDescriptor<LearningItemRecord>()) where
+                point.kind == "grammar" && point.status == "accepted" && !point.itemKey.hasPrefix("demo|") {
+                let books = Set((sources[point.itemKey] ?? []).compactMap { byKey[$0.sentenceKey]?.bookID?.uuidString })
+                let schedule = schedules[point.itemKey]
+                result.append(Pick(entry: .init(kind: .grammar, id: point.id), name: point.canonical, books: books,
+                    due: (schedule?.dueAt ?? .distantFuture) <= now, learning: schedule != nil && schedule?.state != "review"))
+            }
+            rows = result.sorted { $0.due != $1.due ? $0.due : $0.name.localizedCompare($1.name) == .orderedAscending }
+            chosen.formIntersection(rows.map(\.id))
+            failed = false
+        } catch { failed = true }
     }
 }

@@ -755,10 +755,12 @@ struct LookupView: View {
                     )
                 }
                 // Looked up again in a reader: a word in 词句本 comes back into review (2.7.0 §7.1).
+                let wasKnown = LearningStore.state(of: savedRecord).mark == WordReviewState.markKnown
                 if counted, opensInReader,
                    LearningStore.applyRelookup(to: savedRecord, previousLookupAt: previous?.date, in: modelContext)
                 {
-                    lookupHintText = [lookupHintText, "已排进今天的复习"].compactMap { $0 }.joined(separator: " · ")
+                    let message = wasKnown ? LearningLoop.relookup(known: wasKnown, rescheduled: true) : "已排进今天的复习"
+                    lookupHintText = [lookupHintText, message].compactMap { $0 }.joined(separator: " · ")
                 }
                 if shouldAddToVocabulary, !savedRecord.isFavorite {
                     try WordLookupStore.setFavorite(true, for: savedRecord, in: modelContext)

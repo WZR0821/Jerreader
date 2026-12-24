@@ -44,7 +44,7 @@ struct LearningTodayView: View {
                 if let set = currentSet, set.status == "ready" { resumeCard(set) }
                 if loaded && overview.isEmpty && !hasMaterial && currentSet == nil { guideCard }
                 if hasMaterial || !overview.isEmpty || currentSet != nil {
-                    quizRow("AI 出题", detail: sourceDetail, action: "出题", id: "today-quiz-make") { QuizSetupView() }
+                    quizRow(LearningLoop.ai, detail: sourceDetail, action: "出题", id: "today-quiz-make") { QuizSetupView() }
                 }
                 if overview.isEmpty { demoCard }
                 suggestionsCard
@@ -210,7 +210,7 @@ struct LearningTodayView: View {
 
     private var shortcuts: some View {
         LearningFlowLayout(spacing: 8) {
-            Button("本机练习", action: openPractice).accessibilityIdentifier("today-local")
+            Button(LearningLoop.local, action: openPractice).accessibilityIdentifier("today-local")
             NavigationLink("成长报告") { ReadingGrowthView() }.accessibilityIdentifier("today-growth")
             if let translationSettings {
                 NavigationLink("学习设置") { LearningAISettingsView(translationSettings: translationSettings) }
@@ -287,6 +287,9 @@ struct LearningTodayView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            NavigationLink("自己选") { ReviewPickerView() }
+                .buttonStyle(LearningActionStyle(kind: .tinted))
+                .accessibilityIdentifier("today-manual-review")
             if summary.hasWork {
                 NavigationLink {
                     ReviewSessionView(mode: .mixed, bookID: nil, bookTitle: nil, showsIntro: false)

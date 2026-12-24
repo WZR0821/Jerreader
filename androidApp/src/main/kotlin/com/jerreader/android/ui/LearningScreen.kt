@@ -200,12 +200,13 @@ fun LearningScreen(
     var detailFromReader by rememberSaveable { mutableStateOf(initialWordKey != null) }
     // The review screen being shown, as the pieces of its request (all null: none).
     var reviewMode by rememberSaveable { mutableStateOf<String?>(if (openReview) ReviewMode.WORDS.name else null) }
+    var manualGroup by remember { mutableStateOf<List<com.jerreader.shared.learning.ReviewCandidate>?>(null) }
     var reviewBookId by rememberSaveable { mutableStateOf<String?>(null) }
     var reviewBookTitle by rememberSaveable { mutableStateOf<String?>(null) }
     var reviewIntro by rememberSaveable { mutableStateOf(false) }
     var historySet by rememberSaveable { mutableStateOf<String?>(null) }
     var quizAutoStart by rememberSaveable { mutableStateOf(false) }
-    val toolTitles = linkedMapOf("history" to "练习记录", "cloze" to "原句挖空", "growth" to "阅读成长报告", "quiz" to "AI 出题")
+    val toolTitles = linkedMapOf("pick" to "自己选", "history" to "练习记录", "cloze" to "原句挖空", "growth" to "阅读成长报告", "quiz" to "AI 出题")
     // iOS QuizSessionView: the bar title of a quiz in play is its position ("第 1 / 3 题"); null elsewhere.
     var quizPlayTitle by remember { mutableStateOf<String?>(null) }
     var tab by rememberSaveable {
@@ -226,6 +227,7 @@ fun LearningScreen(
         detailFromReader = false
     }
     fun openReview(mode: ReviewMode, bookId: String?, bookTitle: String?, showsIntro: Boolean) {
+        manualGroup = null
         reviewMode = mode.name
         reviewBookId = bookId
         reviewBookTitle = bookTitle
@@ -327,13 +329,17 @@ fun LearningScreen(
                         mode = mode,
                         bookId = reviewBookId,
                         bookTitle = reviewBookTitle,
-                        showsIntro = reviewIntro
+                        showsIntro = reviewIntro, selection = manualGroup
                     )
                 }
             }
         } else if (studyTool != null) {
             Box(Modifier.fillMaxSize().padding(padding)) {
                 when (studyTool) {
+                    "pick" -> ReviewPickerScreen(graph) { book, entries ->
+                        openReview(ReviewMode.MIXED, book, null, false)
+                        manualGroup = entries
+                    }
                     "cloze" -> SentencePracticeScreen(translationFavorites, graph.learningRecords, selectedSentence) { selectedSentence = it }
                     "growth" -> ReadingGrowthScreen(graph)
                     "history" -> QuizHistory(graph) { id ->
@@ -400,6 +406,7 @@ fun LearningScreen(
                                     tab = LearningTab.NOTEBOOK
                                 },
                                 onGoLibrary = onGoLibrary,
+                                onPickReview = { studyTool = "pick" },
                                 onOpenQuiz = { id -> historySet = id; quizAutoStart = false; studyTool = "quiz" },
                                 onOpenPractice = { tab = LearningTab.PRACTICE },
                                 onOpenGrowth = { studyTool = "growth" },
@@ -415,6 +422,8 @@ fun LearningScreen(
                                 graph = graph,
                                 counts = reviewCounts,
                                 confusion = confusion,
+                                favorites = words.filter { it.isFavorite }.map { it.lookupKey }.toSet(),
+                                openWord = { openWord(it) },
                                 onOpen = { tool ->
                                     when (tool) {
                                         LearningPracticeTool.REVIEW_WORDS -> openReview(ReviewMode.WORDS, null, null, true)

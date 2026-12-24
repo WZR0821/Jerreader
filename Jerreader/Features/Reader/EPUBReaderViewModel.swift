@@ -379,6 +379,7 @@ final class EPUBReaderViewModel {
     /// The card's lookup hint before the status and the review note (2.7.0).
     @ObservationIgnored private var currentLookupBaseHint: String?
     @ObservationIgnored private var currentLookupRelooked = false
+    @ObservationIgnored private var lookupWasKnown = false
     /// The card's own dictionary lookup of its word, which 加入生词本 waits
     /// for so the word is counted once.
     @ObservationIgnored private var cardLookupTask: (cardID: UUID, task: Task<Void, Never>)?
@@ -1932,6 +1933,7 @@ final class EPUBReaderViewModel {
                 sourceBookTitle: book.title,
                 in: modelContext
             )
+            let wasKnown = LearningStore.state(of: record).mark == WordReviewState.markKnown
             let relooked = LearningStore.applyRelookup(
                 to: record, previousLookupAt: previous?.date, in: modelContext
             )
@@ -1953,7 +1955,10 @@ final class EPUBReaderViewModel {
             if record.isFavorite, hint != nil {
                 hint? += " · " + LearningStore.status(of: record).title
             }
-            if relooked, hint != nil { hint? += " · 已排进今天的复习" }
+            if relooked {
+                let message = wasKnown ? LearningLoop.relookup(known: wasKnown, rescheduled: relooked) : "已排进今天的复习"
+                hint = [hint, message].compactMap { $0 }.joined(separator: " · ")
+            }
             wordWindowRecord = ReaderWordWindowRecord(
                 windowID: window.id, key: record.lookupKey, hint: hint
             )
@@ -3919,6 +3924,7 @@ final class EPUBReaderViewModel {
         cardPreviousEncounter = nil
         currentLookupBaseHint = nil
         currentLookupRelooked = false
+        lookupWasKnown = false
         currentLookupCount = 0
         cardAI.reset()
         translationThrottle?.throttle.cancel()
@@ -4001,6 +4007,7 @@ final class EPUBReaderViewModel {
             sourceBookTitle: book.title,
             in: modelContext
         )
+        let wasKnown = LearningStore.state(of: record).mark == WordReviewState.markKnown
         let relooked = LearningStore.applyRelookup(
             to: record, previousLookupAt: previous?.date, in: modelContext
         )
@@ -4015,6 +4022,7 @@ final class EPUBReaderViewModel {
             previousLookupAt: previous?.date
         )
         currentLookupRelooked = relooked
+        lookupWasKnown = wasKnown
         currentLookupHint = lookupHint(record: record)
         refreshPreviousEncounter(key: record.lookupKey)
         return record
@@ -4033,9 +4041,10 @@ final class EPUBReaderViewModel {
     /// 第 N 次查 · 上次 …, with the word's status when it is in 词句本 and a note
     /// when looking it up again put it into today's review (2.7.0 §1.2, §7.1).
     private func lookupHint(record: WordLookupRecord) -> String? {
-        guard var text = currentLookupBaseHint else { return nil }
+        let returned = LearningLoop.relookup(known: lookupWasKnown, rescheduled: currentLookupRelooked)
+        guard var text = currentLookupBaseHint else { return returned.isEmpty ? nil : returned }
         if record.isFavorite { text += " · " + LearningStore.status(of: record).title }
-        if currentLookupRelooked { text += " · 已排进今天的复习" }
+        if currentLookupRelooked { text += " · " + (returned.isEmpty ? "已排进今天的复习" : returned) }
         return text
     }
 

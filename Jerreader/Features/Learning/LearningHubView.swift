@@ -197,7 +197,15 @@ private struct LearningPracticeView: View {
         // viewport the top panel can otherwise repeatedly leave and re-enter
         // the lazy stack as its task refreshes during the first drag.
         LearningPage(embedded: true, lazyRows: false) {
+            Text(LearningLoop.local).font(.headline).frame(maxWidth: .infinity, alignment: .leading)
             RecentPracticePanel()
+            NavigationLink { SentencePracticeView() } label: {
+                    tool("原句挖空", detail: "用收藏的原句回忆词语与表达", icon: "note.text", tint: JerreaderTheme.vermilion)
+                }
+                .accessibilityIdentifier("practice-cloze")
+                .buttonStyle(LearningToolRowStyle())
+                .jerreaderPaperCard(padding: 0, radius: JerreaderRadius.card)
+            Text(LearningLoop.ai).font(.headline).frame(maxWidth: .infinity, alignment: .leading)
             VStack(spacing: 0) {
                 NavigationLink { QuizSetupView() } label: {
                     tool("AI 出题", detail: "选择翻译缓存或收藏，联网可能产生费用", icon: "questionmark.bubble", tint: JerreaderTheme.accent)
@@ -220,11 +228,6 @@ private struct LearningPracticeView: View {
                          icon: "text.quote", tint: JerreaderTheme.jade)
                 }
                 .accessibilityIdentifier("practice-sentences")
-                toolDivider
-                NavigationLink { SentencePracticeView() } label: {
-                    tool("原句挖空", detail: "用收藏的原句回忆词语与表达", icon: "note.text", tint: JerreaderTheme.vermilion)
-                }
-                .accessibilityIdentifier("practice-cloze")
                 toolDivider
                 NavigationLink { ReadingGrowthView() } label: {
                     tool("阅读成长报告", detail: "回顾本周阅读与复习记录", icon: "chart.bar", tint: JerreaderTheme.gold)

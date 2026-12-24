@@ -14,6 +14,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
+import androidx.room.withTransaction
+import com.jerreader.android.data.LearningItemEntity
+import com.jerreader.android.data.ReadSentenceEntity
+import com.jerreader.android.data.FsrsStateEntity
+import com.jerreader.android.learning.FsrsReviewService
+import com.jerreader.android.learning.FsrsRows
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -125,6 +131,7 @@ fun reviewStateInQueue(state: WordReviewState): Boolean =
 internal sealed interface ReviewSubject {
     data class Word(val word: WordLookupEntity) : ReviewSubject
     data class Sentence(val favorite: TranslationFavoriteEntity) : ReviewSubject
+    data class Grammar(val point: LearningItemEntity, val example: ReadSentenceEntity?, val schedule: FsrsStateEntity?) : ReviewSubject
 }
 
 /**
@@ -149,11 +156,13 @@ internal fun reviewOpenTarget(card: ReviewCard, shelfIds: Set<String>): ReviewOp
             val encounter = card.encounter ?: return null
             Triple(encounter.bookId, encounter.locatorJson, encounter.regionJson)
         }
+        is ReviewSubject.Grammar -> Triple(subject.example?.bookId, subject.example?.locatorJson, subject.example?.regionJson)
         is ReviewSubject.Sentence -> Triple(subject.favorite.bookId, subject.favorite.locatorJson, subject.favorite.regionJson)
     }
     val page = when (val subject = card.subject) {
         is ReviewSubject.Word -> card.encounter?.pageIndex
         is ReviewSubject.Sentence -> subject.favorite.pageIndex
+        is ReviewSubject.Grammar -> subject.example?.pageIndex
     }
     if (bookId == null || !notebookCanOpen(bookId, locator, shelfIds, page)) return null
     return ReviewOpenTarget(bookId, locator, region, page)
@@ -169,6 +178,16 @@ private suspend fun reviewBookOrder(graph: AppGraph): List<String> =
 private suspend fun loadReviewCard(graph: AppGraph, candidate: ReviewCandidate, scopeBookId: String?): ReviewCard? {
     val repository = graph.learningRecords
     return when (candidate.kind) {
+        ReviewItemKind.GRAMMAR -> {
+            val dao = graph.database.learningAiDao()
+            val point = dao.itemByKey(candidate.id)?.takeIf { it.status == "accepted" && it.kind == "grammar" } ?: return null
+            val keys = dao.allItemSources().filter { it.itemKey == point.itemKey }.map { it.sentenceKey }
+            val examples = keys.chunked(400).flatMap { dao.sentencesByKeys(it) }.sortedByDescending { it.lastReadAtEpochMillis }
+            val example = examples.firstOrNull { scopeBookId == null || scopeBookId == it.bookId } ?: examples.firstOrNull()
+            val state = dao.fsrsState(FsrsRows.key(FsrsRows.GRAMMAR, point.itemKey))
+            ReviewCard(point.itemKey, ReviewSubject.Grammar(point, example, state), null,
+                if (state == null) VocabularyStatus.NEW else VocabularyStatus.LEARNING, example?.bookId)
+        }
         ReviewItemKind.WORD -> {
             val word = repository.lookupRecord(candidate.id) ?: return null
             if (!word.isFavorite) return null
@@ -209,7 +228,8 @@ fun ReviewSessionScreen(
     mode: ReviewMode,
     bookId: String?,
     bookTitle: String?,
-    showsIntro: Boolean
+    showsIntro: Boolean,
+    selection: List<ReviewCandidate>? = null
 ) {
     val repository = graph.learningRecords
     val scope = rememberCoroutineScope()
@@ -256,7 +276,7 @@ fun ReviewSessionScreen(
     }
 
     suspend fun finish() {
-        moreRemain = plan().isNotEmpty()
+        moreRemain = selection == null && plan().isNotEmpty()
         phase = ReviewPhase.FINISHED
         celebration++
     }
@@ -268,7 +288,7 @@ fun ReviewSessionScreen(
         scope.launch {
             try {
                 error = null
-                val session = plan()
+                val session = selection ?: plan()
                 queue = session
                 planned = session.size
                 completed = 0
@@ -299,6 +319,14 @@ fun ReviewSessionScreen(
                     is ReviewSubject.Word -> {
                         // 2.10.0: the next due time comes from FSRS (the repository decides); the record keeps the answer as before.
                         repository.gradeWord(subject.word.lookupKey, grade, now, card.bookId, subject.word)
+                    }
+                    is ReviewSubject.Grammar -> graph.database.withTransaction {
+                        val dao = graph.database.learningAiDao()
+                        val key = subject.point.itemKey
+                        if (dao.itemByKey(key)?.status != "accepted" ||
+                            dao.fsrsState(FsrsRows.key(FsrsRows.GRAMMAR, key)) != subject.schedule) null
+                        else FsrsReviewService(dao).grade(FsrsRows.GRAMMAR, key, WordReviewState(
+                            lastScheduledAt = subject.schedule?.updatedAtEpochMillis), grade, now, card.bookId)
                     }
                     is ReviewSubject.Sentence -> repository.gradeFavorite(subject.favorite.favoriteKey, grade, now, subject.favorite)
                 }
@@ -577,6 +605,17 @@ private fun ReviewRunningCard(
             JerreaderProgressBar(progress = if (planned > 0) completed.toFloat() / planned else 0f)
         }
         when (val subject = card.subject) {
+            is ReviewSubject.Grammar -> {
+                Text(subject.point.canonical, style = JerreaderLearningType.title3)
+                subject.example?.let { Text(it.sourceText) }
+                ReviewAnswerArea(revealed = revealed, revealTitle = "显示释义", onReveal = onReveal) {
+                    ReviewLabelled("用法", subject.point.meaning)
+                    subject.example?.let { ReviewLabelled("译文", it.translatedText) }
+                    ReviewAnswerActions(null, subject.example?.sourceText, LanguageCode.fromTag(subject.point.language) ?: LanguageCode.JAPANESE,
+                        openTarget, onSpeak, onOpenSource)
+                    ReviewGradeButtons(saving = saving, onGrade = onGrade)
+                }
+            }
             is ReviewSubject.Word -> {
                 val word = subject.word
                 val encounter = card.encounter
