@@ -25,6 +25,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.jerreader.shared.translation.AIAnswerSource
 
 /**
@@ -122,7 +123,12 @@ fun AIFullTextSheet(
 ) {
     CompanionSheet(modifier = modifier.testTag("ai_full_text_sheet")) {
         SelectionContainer {
-            Text(text.trim(), modifier = Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodyLarge)
+            // iOS puts the whole answer on a paper card, with 5 between the lines.
+            Text(
+                text.trim(),
+                modifier = Modifier.fillMaxWidth().jerreaderPaperCard().padding(JerreaderSpacing.md),
+                style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.5.sp)
+            )
         }
     }
 }
