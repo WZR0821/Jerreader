@@ -103,7 +103,8 @@ struct QuizSessionView: View {
         LearningCard {
             Text(payload.prompt).font(.headline).accessibilityIdentifier("quiz-prompt")
             if let sentence = payload.sentence {
-                Text(sentence).font(.body).foregroundStyle(JerreaderTheme.text).accessibilityIdentifier("quiz-sentence")
+                Text(highlight(sentence, focus: payload.type == QuizTypes.cloze ? "＿＿" : payload.focus))
+                    .font(.body).foregroundStyle(JerreaderTheme.text).accessibilityIdentifier("quiz-sentence")
             }
         }
         if payload.isOrder { orderBody(payload) } else { choiceBody(payload) }
@@ -117,6 +118,17 @@ struct QuizSessionView: View {
 
     /// 看提示 (as Android): a choice loses two wrong options; an order question starts with its first piece. Either
     /// way the answer counts as 模糊.
+    private func highlight(_ sentence: String, focus: String?) -> AttributedString {
+        var text = AttributedString(sentence)
+        var start = text.startIndex
+        for part in (focus ?? "").split(whereSeparator: { $0 == "…" || $0 == "～" }) {
+            guard let range = text[start...].range(of: String(part)) else { break }
+            text[range].backgroundColor = JerreaderTheme.accent.opacity(0.17)
+            start = range.upperBound
+        }
+        return text
+    }
+
     private func takeHint(_ payload: QuizPayloadView) {
         guard !usedHint, answered == nil else { return }
         usedHint = true
@@ -205,7 +217,10 @@ struct QuizSessionView: View {
             if let question = currentQuestion, let source = QuizSourceLink.request(question, in: modelContext) {
                 Button("回到原文") { reader = source }
             }
-            if !correct || usedHint {
+            if let reason = payload.explanation {
+                Text(readerAnswerDisplay(reason)).font(.subheadline).accessibilityIdentifier("quiz-reason")
+            }
+            if !correct || usedHint || payload.explanation != nil {
                 if let explanation {
                     Text(readerAnswerDisplay(explanation)).font(.subheadline).accessibilityIdentifier("quiz-explanation")
                     Button(noteSaved ? "已存成笔记" : "存成笔记") {
@@ -224,7 +239,7 @@ struct QuizSessionView: View {
                         .buttonStyle(LearningActionStyle(kind: .plain)).disabled(explaining)
                 } else {
                     Text("发送本题、答案和所选项给 AI，可能产生费用。").font(.footnote).foregroundStyle(JerreaderTheme.secondaryText)
-                    Button(explaining ? "正在讲……" : "讲一下") { explain(payload) }
+                    Button(explaining ? "正在讲……" : (payload.explanation == nil ? "讲一下" : "讲细一点")) { explain(payload) }
                         .buttonStyle(LearningActionStyle(kind: .tinted)).disabled(explaining).accessibilityIdentifier("quiz-explain")
                 }
             }

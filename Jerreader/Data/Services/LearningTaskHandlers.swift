@@ -340,27 +340,57 @@ final class QuizPrepareTaskHandler {
         // 2.10.0 (R3 batch 3): a manual set can carry a scope (`QuizScope`, the same keys as Android); none is today's recommendation.
         let scope = QuizScope(payload: payload)
         let seeds = try QuizSources.seeds(scope ?? QuizScope(), in: context, now: now(), automatic: task.auto)
-        let materials = QuizPlanner.plan(seeds, count: count, requested: scope?.questionType)
+        let materials = QuizAuthor.plan(seeds, count: count, requested: scope?.questionType)
         if let expected = payload["digest"] as? String, expected != QuizSources.digest(materials) {
             throw LearningTaskFailure(category: "materialsChanged", retry: false)
         }
         if materials.count < Self.minQuestions { throw LearningTaskFailure(category: "notEnoughMaterial", retry: false) }
-        let claim = try LearningAttempt.begin(task, QuizPrompt.user(materials), in: context)
-        let response = await ai.run(
-            feature: .quiz, system: QuizPrompt.system, user: QuizPrompt.user(materials),
-            validator: QuizValidator(materials: materials, random: random), auto: task.auto, maxOutputTokens: QuizPrompt.maxOutputTokens
-        )
-        try LearningAttempt.validate(response, task, claim, in: context)
-        if let failure = learningFailure(of: response) { throw failure }
+        let legacy = scope?.questionType.map { QuizAuthor.legacy.contains($0) } ?? false
+        let batches = stride(from: 0, to: materials.count, by: 20).map { offset in
+            materials[offset..<min(offset + 20, materials.count)].enumerated().map { index, material in
+                var row = material
+                row.index = index
+                return row
+            }
+        }
+        let inputs = batches.map { legacy ? QuizPrompt.user($0) : QuizAuthor.user($0) }
+        let claim = try LearningAttempt.begin(task, inputs.joined(separator: "\n"), in: context)
+        var candidates: [QuizDraft] = []
+        for (batch, input) in zip(batches, inputs) {
+            try LearningAttempt.check(task)
+            let response: LearningAIResponse<QuizDraft>
+            if legacy {
+                response = await ai.run(feature: .quiz, system: QuizPrompt.system, user: input,
+                    validator: QuizValidator(materials: batch, random: random), auto: task.auto, maxOutputTokens: QuizPrompt.maxOutputTokens)
+            } else {
+                response = await ai.run(feature: .quiz, system: QuizAuthor.system(batch), user: input,
+                    validator: AuthoredQuizValidator(rows: batch, random: random), auto: task.auto, maxOutputTokens: 4096)
+            }
+            try LearningAttempt.validate(response, task, claim, in: context)
+            if let failure = learningFailure(of: response) {
+                if candidates.isEmpty { throw failure }
+                break
+            }
+            candidates += response.result?.items ?? []
+        }
+        if !legacy && !candidates.isEmpty {
+            try LearningAttempt.check(task)
+            let audit = QuizAudit(drafts: candidates)
+            let response = await ai.run(feature: .quiz, system: QuizAuthorPrompt.audit, user: audit.user,
+                validator: audit, auto: task.auto, maxOutputTokens: 1600)
+            try LearningAttempt.check(task)
+            if let result = response.result, result.outcome == .parsed, let accepted = result.items { candidates = accepted }
+        }
         let removed = removedHashes()
         var seen = Set<String>()
         var drafts: [QuizDraft] = []
-        for draft in response.result?.items ?? [] {
+        for draft in candidates {
             let hash = draft.questionHash
             if removed.contains(hash) || !seen.insert(hash).inserted { continue }
             drafts.append(draft)
+            if drafts.count == count { break }
         }
-        if drafts.isEmpty { throw LearningTaskFailure(category: "noQuestions") }
+        if drafts.isEmpty { throw LearningTaskFailure(category: "noQuestions", retry: false) }
         let stamp = now()
         let set = QuizSetRecord(at: stamp)
         set.scopeJson = Self.scopeJson(count: count, scope: scope)
@@ -462,8 +492,7 @@ enum QuizSources {
         var seen: [String: Int] = [:]
         func add(_ id: String, _ kind: String, _ language: String, _ text: String, _ fragment: String, _ meaning: String,
                  _ origin: UUID?, _ at: Date, _ sentenceKey: String, reading: String? = nil, level: String? = nil) {
-            guard LearningSessionRules.admits(book, origin?.uuidString, false), text.count <= 500,
-                  text.contains(where: { $0.isLetter }), !fragment.isEmpty, text.contains(fragment),
+            guard LearningSessionRules.admits(book, origin?.uuidString, false), QuizTextGate.admits(text, meaning, language), !fragment.isEmpty, text.contains(fragment),
                   scope.language == nil || scope.language == language else { return }
             if (scope.recent || scope.source == .recent7) && !(start...now).contains(at) { return }
             let state = states[id]

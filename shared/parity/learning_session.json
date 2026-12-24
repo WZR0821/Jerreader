@@ -16,7 +16,10 @@
     {"correct":"我会去。","others":["我会去！","我不会去。","我去了。"],"valid":false},
     {"correct":"他说走了。","others":["他说走啦","他说走呀","他说没走"],"valid":false},
     {"correct":"他会去。","others":["他不会去。","他去过。","他没去。"],"valid":true},
-    {"correct":"来吗？","others":["来！","不来。","去了。"],"valid":true}
+    {"correct":"来吗？","others":["来！","不来。","去了。"],"valid":false},
+    {"correct":"我也迟到了呀w","others":["我也迟到了w","他迟到了","我没有迟到"],"valid":false},
+    {"correct":"真的吗","others":["真的啊","真的呢","假的"],"valid":false},
+    {"correct":"他今天来吗？","others":["他明天来吗？","昨天来了吗？","她今天走吗？"],"valid":true}
   ],
   "reset": [
     {"paused":true, "mark":"known", "answers":2},

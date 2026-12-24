@@ -195,10 +195,13 @@ public protocol JerreaderStructuredValidator {
     /// Optional: names the field the model most often gets wrong. Added to the retry message after a badStructure
     /// failure only (R6-RM-1); nil = the generic reason alone.
     var badStructureHint: String? { get }
+    /// Optional salvage of independent rows. The transport envelope is always parsed strictly.
+    func recover(_ text: String) -> JerreaderJSONValue?
 }
 
 public extension JerreaderStructuredValidator {
     var badStructureHint: String? { nil }
+    func recover(_ text: String) -> JerreaderJSONValue? { nil }
 }
 
 /// The reference validator of the fixture (`validators.terms`).
@@ -322,8 +325,8 @@ public enum JerreaderStructuredCall {
     ) -> (JerreaderStructuredFailure?, [V.Item]?, [JerreaderDroppedItem]) {
         guard let body = JerreaderStrictJSON.parse(data) else { return (.notJSON, nil, []) }
         let text = JerreaderStructuredText.answerText(format: format, body: body)
-        guard let obj = JerreaderStructuredText.jsonObject(text) else { return (.notJSON, nil, []) }
-        switch validator.validate(obj.value) {
+        guard let obj = JerreaderStructuredText.jsonObject(text)?.value ?? validator.recover(text) else { return (.notJSON, nil, []) }
+        switch validator.validate(obj) {
         case .badStructure:
             return (.badStructure, nil, [])
         case .checked(let items, let dropped, let n):

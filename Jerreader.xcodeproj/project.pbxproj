@@ -287,6 +287,7 @@
 		F3A000000000000000000067 /* LearningFoundationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3A000000000000000000066 /* LearningFoundationTests.swift */; };
 		F3B000000000000000000011 /* LearningTaskLogic.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3B000000000000000000010 /* LearningTaskLogic.swift */; };
 		C3A000000000000000000071 /* QuizQuality.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3B000000000000000000071 /* QuizQuality.swift */; };
+		C3A000000000000000000072 /* QuizAuthor.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3B000000000000000000072 /* QuizAuthor.swift */; };
 		F3F000000000000000000008 /* LearningUIRules.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3F000000000000000000007 /* LearningUIRules.swift */; };
 		F3F000000000000000000006 /* QuizScope.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3F000000000000000000005 /* QuizScope.swift */; };
 		F3B000000000000000000013 /* ExamTags.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3B000000000000000000012 /* ExamTags.swift */; };
@@ -603,6 +604,7 @@
 		F3A000000000000000000066 /* LearningFoundationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LearningFoundationTests.swift; sourceTree = "<group>"; };
 		F3B000000000000000000010 /* LearningTaskLogic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LearningTaskLogic.swift; sourceTree = "<group>"; };
 		C3B000000000000000000071 /* QuizQuality.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuizQuality.swift; sourceTree = "<group>"; };
+		C3B000000000000000000072 /* QuizAuthor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuizAuthor.swift; sourceTree = "<group>"; };
 		F3F000000000000000000007 /* LearningUIRules.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LearningUIRules.swift; sourceTree = "<group>"; };
 		F3F000000000000000000005 /* QuizScope.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuizScope.swift; sourceTree = "<group>"; };
 		F3B000000000000000000012 /* ExamTags.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExamTags.swift; sourceTree = "<group>"; };
@@ -753,6 +755,7 @@
 				F3A000000000000000000052 /* LearningFoundationRules.swift */,
 				F3B000000000000000000010 /* LearningTaskLogic.swift */,
 				C3B000000000000000000071 /* QuizQuality.swift */,
+				C3B000000000000000000072 /* QuizAuthor.swift */,
 				F3F000000000000000000007 /* LearningUIRules.swift */,
 				F3F000000000000000000005 /* QuizScope.swift */,
 				F3B000000000000000000012 /* ExamTags.swift */,
@@ -1292,6 +1295,7 @@
 				F3A000000000000000000053 /* LearningFoundationRules.swift in Sources */,
 				F3B000000000000000000011 /* LearningTaskLogic.swift in Sources */,
 				C3A000000000000000000071 /* QuizQuality.swift in Sources */,
+				C3A000000000000000000072 /* QuizAuthor.swift in Sources */,
 				F3F000000000000000000008 /* LearningUIRules.swift in Sources */,
 				F3F000000000000000000006 /* QuizScope.swift in Sources */,
 				F3B000000000000000000013 /* ExamTags.swift in Sources */,

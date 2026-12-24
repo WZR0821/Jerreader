@@ -27,6 +27,7 @@ struct QuizPayloadView: Equatable, Sendable {
     var type: String
     var prompt: String
     var sentence: String?
+    var focus, explanation: String?
     var blank: String?
     var reading: String?
     var options: [String]
@@ -41,6 +42,8 @@ struct QuizPayloadView: Equatable, Sendable {
         self.type = type
         prompt = object["prompt"] as? String ?? ""
         sentence = object["sentence"] as? String
+        focus = object["focus"] as? String
+        explanation = object["y"] as? String
         blank = object["blank"] as? String
         reading = object["reading"] as? String
         options = object["options"] as? [String] ?? []

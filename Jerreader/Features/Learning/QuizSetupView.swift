@@ -154,7 +154,7 @@ struct QuizSetupView: View {
                 if let previewError { Text(previewError) }
                 else if available == 0 { Text("当前范围没有可出题的材料。请调整筛选，或先翻译、收藏。") }
                 else {
-                    Text("将从\(source == .favorites ? "收藏" : "翻译缓存")发送 \(available) 条材料的原文及相关释义给所选 AI，最多 \(available) 题。联网可能产生费用。")
+                    Text("将从\(source == .favorites ? "收藏" : "翻译缓存")发送 \(available) 条材料的原文及相关释义给所选 AI，最多 \(min(count, available)) 题。每次最多发 20 条，选择题另发一次核对，联网可能产生费用。")
                 }
             }
             Section {
@@ -162,12 +162,12 @@ struct QuizSetupView: View {
                     DisclosureGroup("查看将发送的材料（\(material.count) 条）") {
                         ForEach(material, id: \.index) { row in
                             VStack(alignment: .leading, spacing: 5) {
-                                Text(types.first { $0.0 == row.type }?.1 ?? row.type)
+                                Text(types.first { $0.0 == row.type }?.1 ?? (row.type == "auto" ? "自动选择题型" : row.type))
                                     .font(.caption).foregroundStyle(JerreaderTheme.secondaryText)
                                 Text(row.sentence)
-                                if row.fragment != row.sentence { Text("片段　" + row.fragment) }
+                                if !row.fragment.isEmpty && row.fragment != row.sentence { Text("片段　" + row.fragment) }
                                 if row.type == QuizTypes.contextSense, let second = row.secondSentence { Text("第二例句　" + second) }
-                                if row.type == QuizTypes.wordMeaning || row.type == QuizTypes.grammarChoice { Text("释义　" + row.meaning) }
+                                if !QuizAuthor.legacy.contains(row.type) { Text("释义　" + row.meaning) }
                                 if row.type == QuizTypes.kanjiReading, let reading = row.reading { Text("读音　" + reading) }
                             }
                         }
@@ -190,6 +190,9 @@ struct QuizSetupView: View {
             }
             Section {
                 if showingResult, let generated, Self.isOpen(generated) {
+                    if generated.questionCount < submittedCount {
+                        Text("这次出了 \(generated.questionCount) 道，另外几句不适合出题。").font(.footnote)
+                    }
                     NavigationLink { QuizSessionView(set: generated) } label: {
                         Text(generated.status == "doing" ? "继续答题" : "开始答题（\(generated.questionCount) 题）")
                             .frame(maxWidth: .infinity)
@@ -217,6 +220,14 @@ struct QuizSetupView: View {
                     Text("已发出的请求仍可能计费。").font(.caption).foregroundStyle(JerreaderTheme.secondaryText)
                 }
                 if cancelError { Text("取消未保存，请重试。").foregroundStyle(.red) }
+                if task?.lastError == "noQuestions" {
+                    Button("换个范围") {
+                        task = nil
+                        kinds.removeAll(); levels.removeAll(); states.removeAll()
+                        recent = false; language = nil; questionType = nil; bookID = nil
+                        source = source == .favorites ? .all : .favorites
+                    }
+                }
                 if let status = statusText {
                     Text(status).font(.footnote).foregroundStyle(JerreaderTheme.secondaryText).accessibilityIdentifier("quiz-status")
                         .id("quiz-status")
@@ -264,11 +275,11 @@ struct QuizSetupView: View {
         previewError = nil
         do {
             let seeds = try QuizSources.seeds(scope, in: modelContext)
-            let rows = QuizPlanner.plan(seeds, count: count, requested: scope.questionType)
+            let rows = QuizAuthor.plan(seeds, count: count, requested: scope.questionType)
             defer { initial = false }
             if initial && scope.isRecommendation && rows.isEmpty {
                 let saved = try QuizSources.seeds(QuizScope(source: .favorites), in: modelContext)
-                if !QuizPlanner.plan(saved, count: count).isEmpty { fallback = true; source = .favorites; return }
+                if !QuizAuthor.plan(saved, count: count, requested: nil).isEmpty { fallback = true; source = .favorites; return }
             }
             material = rows
             available = rows.count
@@ -308,7 +319,7 @@ struct QuizSetupView: View {
         if text.contains("notEnoughMaterial") { return "当前范围没有可用材料，请调整筛选。" }
         if text.contains("alreadyAttempted") { return "之前的请求结果未知，未自动重发。" }
         if text.contains("materialsChanged") { return "材料已变化，请重新核对范围。" }
-        if text.contains("noQuestions") { return "这次没有出成题，换个范围再试。" }
+        if text.contains("noQuestions") { return "没有题目通过材料和选项检查，请换个范围。" }
         if text.contains("dailyLimit") { return "今天的用量到上限了，明天再出，或在“学习与 AI”里调高上限。" }
         if text.contains("notConfigured") { return "还没有可用的 AI，请先配置。" }
         if text.contains("consent") || text.contains("Consent") { return "发送授权已变更，请重新确认本次范围。" }

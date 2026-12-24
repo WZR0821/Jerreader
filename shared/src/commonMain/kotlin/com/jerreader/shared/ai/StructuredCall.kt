@@ -135,6 +135,7 @@ fun interface StructuredValidator<T> {
      * failure only (R6-RM-1); null = the generic reason alone.
      */
     val badStructureHint: String? get() = null
+    fun recover(text: String): JsonValue.Obj? = null
 }
 
 enum class StructuredOutcome { Parsed, Degraded }
@@ -195,7 +196,7 @@ object StructuredCall {
     /** Steps 2-5 for one answer body: text, JSON, structure, local check. */
     fun <T> check(format: StructuredFormat, responseBody: String, validator: StructuredValidator<T>): ValidationResult<T> {
         val text = StructuredText.extract(format, StrictJson.parse(responseBody))
-        val root = JsonExtractor.extractObject(text) ?: return ValidationResult.Invalid(RetryReason.NotJson)
+        val root = JsonExtractor.extractObject(text) ?: validator.recover(text) ?: return ValidationResult.Invalid(RetryReason.NotJson)
         return validator.validate(root)
     }
 

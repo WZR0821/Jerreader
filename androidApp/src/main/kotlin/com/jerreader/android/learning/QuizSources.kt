@@ -25,8 +25,8 @@ class QuizSources(private val database: JerreaderDatabase) {
         val out = linkedMapOf<String, QuizSeed>()
         fun add(id: String, kind: String, language: String, text: String, fragment: String, meaning: String,
                 origin: String?, at: Long, sentenceKey: String, reading: String? = null, level: String? = null) {
-            if (!LearningSessionRules.admits(book, origin, false) || text.isBlank() || text.length > 500 ||
-                fragment.isBlank() || !text.contains(fragment) || !text.any(Char::isLetter)) return
+            if (!LearningSessionRules.admits(book, origin, false) || !com.jerreader.shared.ai.QuizTextGate.admits(text, meaning, language) ||
+                fragment.isBlank() || !text.contains(fragment)) return
             if (scope.language != null && language != scope.language) return
             if ((scope.recent || scope.source == QuizScope.SOURCE_RECENT7) && at !in start..now) return
             val state = schedules[id]

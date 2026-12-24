@@ -266,17 +266,18 @@ class FreshAuditTest {
             coverFileName = null, fingerprint = "a", fileSize = 1, publicationLastModified = 1,
             importedAtEpochMillis = 1, lastOpenedAtEpochMillis = null, locatorJson = null, preferencesJson = null, sourceFormat = "comic")
         db.bookDao().insertIgnoringExisting(listOf(book, book.copy(id = "b", fingerprint = "b", publicationFileName = "b.cbz")))
-        val sample = TranslationCacheEntity("1","雨だ。","JAPANESE","CHINESE_SIMPLIFIED","mock","下雨了。","offline",1,2)
+        val sample = TranslationCacheEntity("1","今朝は雨だ。","JAPANESE","CHINESE_SIMPLIFIED","mock","下雨了。","offline",1,2)
         val cache = db.translationCacheDao()
         cache.upsert(sample)
-        cache.upsert(sample.copy(cacheKey = "2", normalizedSourceText = "秘密だ。"))
-        cache.upsert(sample.copy(cacheKey = "3", normalizedSourceText = "無所属。"))
-        cache.upsert(sample.copy(cacheKey = "4", normalizedSourceText = "整頁。"))
-        val first = ReadSentenceEntity("x","line-a","a","A","comic","card","雨だ。","下雨了。","ja","zh-Hans",
+        cache.upsert(sample.copy(cacheKey = "2", normalizedSourceText = "これは秘密だ。"))
+        cache.upsert(sample.copy(cacheKey = "3", normalizedSourceText = "これは無所属。"))
+        cache.upsert(sample.copy(cacheKey = "4", normalizedSourceText = "これは整頁。"))
+        cache.upsert(sample.copy(cacheKey = "5", normalizedSourceText = "雨だ。"))
+        val first = ReadSentenceEntity("x","line-a","a","A","comic","card","今朝は雨だ。","下雨了。","ja","zh-Hans",
             "offline",null,4,null,null,1,2,1,false,null)
         dao.insertSentenceIgnoringExisting(first)
-        dao.insertSentenceIgnoringExisting(first.copy(id = "y", sentenceKey = "line-b", bookId = "b", sourceText = "秘密だ。"))
-        dao.insertSentenceIgnoringExisting(first.copy(id = "z", sentenceKey = "line-page", origin = "page", sourceText = "整頁。"))
+        dao.insertSentenceIgnoringExisting(first.copy(id = "y", sentenceKey = "line-b", bookId = "b", sourceText = "これは秘密だ。"))
+        dao.insertSentenceIgnoringExisting(first.copy(id = "z", sentenceKey = "line-page", origin = "page", sourceText = "これは整頁。"))
         upgradeLearning(db)
         assertEquals("line-a", db.sessionDao().value("cache:1:line-a"))
         val pool = QuizSources(db)
@@ -285,21 +286,24 @@ class FreshAuditTest {
         val scope = QuizScope(bookId = "a")
         assertTrue(pool.seeds(scope.copy(source = "favorites"), 100).isEmpty())
         assertTrue(pool.seeds(scope.copy(bookId = ""), 100).isEmpty())
-        val ai = MockStructuredAI { """{"x":[{"i":0,"d":["甲","乙","丙"]}]}""" }
-        val rows = QuizPlanner.plan(pool.seeds(scope, 100), 10)
+        val ai = MockStructuredAI { request ->
+            if (request.system == com.jerreader.shared.ai.QuizAuthorPrompt.AUDIT) null
+            else """{"x":[{"i":0,"t":"w","f":"雨","a":"雨","d":["雪","风","阳光"],"y":"描述天气。"}]}"""
+        }
+        val rows = com.jerreader.shared.ai.QuizAuthor.plan(pool.seeds(scope, 100), 10, null)
         val request = AITask("t","quiz_prepare","manual",AITrigger.Manual,QuizScopeJson.payload(10,scope,quizDigest(rows)),
             AITaskStatus.Running,1,1,1,lastError = null)
         val worker = QuizPrepareTaskHandler(dao,ai,clock = { 100L },sourceRows = pool::seeds,database = db)
         assertTrue(worker.handle(request).success)
-        val sent = ai.requests.single().user
-        assertTrue("雨だ。" in sent && "秘密" !in sent && "無所属" !in sent && "整頁" !in sent)
+        val sent = ai.requests.first().user
+        assertTrue("今朝は雨だ。" in sent && "秘密" !in sent && "無所属" !in sent && "整頁" !in sent)
         assertEquals("line-a", dao.allQuizQuestions().single().sentenceKey)
         cache.clear()
         assertEquals("materialsChanged", worker.handle(request).error)
-        assertEquals(1, ai.requests.size)
+        assertEquals(2, ai.requests.size)
         val result = TranslationResult("晴天", LanguageCode.JAPANESE, LanguageCode.CHINESE_SIMPLIFIED, "offline")
-        val key = records.saveTranslationFavorite("晴れだ。", result, "a", pageIndex = 4)
-        assertEquals(key, records.saveTranslationFavorite("晴れだ。", result.copy(translatedText = "晴了"), "a", pageIndex = 4))
+        val key = records.saveTranslationFavorite("今日も晴れだ。", result, "a", pageIndex = 4)
+        assertEquals(key, records.saveTranslationFavorite("今日も晴れだ。", result.copy(translatedText = "晴了"), "a", pageIndex = 4))
         val selected = scope.copy(source = "favorites")
         assertEquals(1, pool.seeds(selected, 100).size)
         assertTrue(pool.seeds(scope, 100).isEmpty())

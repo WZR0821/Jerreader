@@ -416,7 +416,7 @@ struct QuizValidator: JerreaderStructuredValidator, Sendable {
         }
     }
 
-    private func choice(
+    func choice(
         _ m: QuizMaterial, correct: String, distractors: [String]?, prompt: String, shown: String, blank: String?
     ) -> QuizDraft? {
         guard !LearningText.isBlank(correct), let distractors, distractors.count == 3 else { return nil }
@@ -424,12 +424,7 @@ struct QuizValidator: JerreaderStructuredValidator, Sendable {
             || Set(distractors).count != 3 || distractors.contains(correct) { return nil }
         // Reject superficial differences only for full translations, never for a reading or a cloze.
         if m.type == QuizTypes.wordMeaning, m.fragment == m.sentence {
-            let keys = (distractors + [correct]).map { value in
-                var text = value.filter { !$0.isWhitespace }
-                while let last = text.last, "。！？.!?…".contains(last) { text.removeLast() }
-                if let last = text.last, "呀啦啊".contains(last) { text.removeLast() }
-                return text
-            }
+            let keys = (distractors + [correct]).map(QuizTextGate.key)
             guard Set(keys).count == 4, let answer = keys.last, !answer.isEmpty else { return nil }
             // Reject numbered copies and isolated words pretending to be sentence translations.
             let choices = keys.dropLast()

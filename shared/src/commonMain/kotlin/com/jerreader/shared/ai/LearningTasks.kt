@@ -235,15 +235,12 @@ class QuizValidator(private val materials: List<QuizMaterial>, private val rando
         else -> null
     }
 
-    private fun choice(m: QuizMaterial, correct: String, distractors: List<String>?, prompt: String, shown: String, blank: String?): QuizDraft? {
+    internal fun choice(m: QuizMaterial, correct: String, distractors: List<String>?, prompt: String, shown: String, blank: String?): QuizDraft? {
         if (correct.isBlank() || distractors == null || distractors.size != 3) return null
         if (distractors.any { it.isBlank() || it.length > 80 } || distractors.toSet().size != 3 || correct in distractors) return null
         // Full translations only. Preserve the particles in cloze and reading questions.
         if (m.type == QuizTypes.WORD_MEANING && m.fragment == m.sentence) {
-            val keys = (distractors + correct).map { value ->
-                val text = value.filterNot { it.isWhitespace() }.trimEnd { it in "。！？.!?…" }
-                if (text.isNotEmpty() && text.last() in "呀啦啊") text.dropLast(1) else text
-            }
+            val keys = (distractors + correct).map(QuizTextGate::key)
             val answer = keys.last()
             if (keys.toSet().size != 4 || answer.isEmpty()) return null
             val choices = keys.dropLast(1)

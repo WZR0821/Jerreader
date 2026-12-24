@@ -48,11 +48,17 @@ class QuizScopeHandlerTest {
             }
         }
 
-    private val answer = """{"x":[{"i":0,"d":["a","b","c"]},{"i":1,"d":["a","b","c"]},{"i":2,"d":["a","b","c"]},{"i":3,"d":["x","y","z"]}]}"""
+    private fun mock() = MockStructuredAI { request ->
+        if (request.system == com.jerreader.shared.ai.QuizAuthorPrompt.AUDIT) null // transport unavailable
+        else request.user.lines().mapIndexed { index, line ->
+            val focus = line.substringAfterLast('\t')
+            """{"i":$index,"t":"w","f":"$focus","a":"词义","d":["古代","开门","衣服"],"y":"按原句判断。"}"""
+        }.joinToString(",", """{"x":[""", "]}")
+    }
 
     @Test fun aLevelScopeLeavesOutTheOtherLevelsAndIsStoredOnTheSet() = runBlocking<Unit> {
         material()
-        val ai = MockStructuredAI { answer }
+        val ai = mock()
         val payload = """{"count":10,"prepared":false,"scope":{"source":"all","kinds":["word"],"levels":["N5"],"states":[]}}"""
         val outcome = QuizPrepareTaskHandler(dao, ai, sourceRows = fixture(), clock = { 9L }).handle(task(payload))
         assertTrue(outcome.success)
@@ -66,16 +72,17 @@ class QuizScopeHandlerTest {
 
     @Test fun oneMatchingItemMakesOneQuestionWithoutExpandingTheBook() = runBlocking<Unit> {
         material()
-        val ai = MockStructuredAI { answer }
+        val ai = mock()
         val outcome = QuizPrepareTaskHandler(dao, ai, sourceRows = fixture()).handle(task("""{"count":10,"scope":{"source":"book","bookId":"b"}}"""))
         assertTrue(outcome.success)
-        assertEquals(1, ai.requests.size)
+        assertEquals(2, ai.requests.size)
+        assertEquals(com.jerreader.shared.ai.QuizAuthorPrompt.AUDIT, ai.requests.last().system)
         assertEquals("key3", dao.quizQuestions.values.single().sentenceKey)
     }
 
     @Test fun theFavoritesScopeAsksTheHostWhichWordsAreFavorites() = runBlocking<Unit> {
         material()
-        val ai = MockStructuredAI { answer }
+        val ai = mock()
         val handler = QuizPrepareTaskHandler(dao, ai, sourceRows = fixture(setOf("ja|走る", "ja|静か", "ja|学生")))
         val outcome = handler.handle(task("""{"count":10,"scope":{"source":"favorites"}}"""))
         assertTrue(outcome.success)

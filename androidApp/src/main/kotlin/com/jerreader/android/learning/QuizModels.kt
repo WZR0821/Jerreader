@@ -15,7 +15,9 @@ sealed class QuizQuestionView {
         val sentence: String?,
         val options: List<String>,
         val answer: Int,
-        val reading: String?
+        val reading: String?,
+        val focus: String? = null,
+        val explanation: String? = null
     ) : QuizQuestionView() {
         /** context_sense options are whole sentences; the others are short. */
         val optionsAreSentences: Boolean get() = type == "context_sense"
@@ -42,7 +44,8 @@ sealed class QuizQuestionView {
                 val options = strings(json.optJSONArray("options")) ?: return null
                 val answer = json.optInt("answer", -1)
                 if (options.size < 2 || answer !in options.indices) return null
-                Choice(type, prompt, json.optString("sentence").takeIf { it.isNotEmpty() }, options, answer, json.optString("reading").takeIf { it.isNotEmpty() })
+                Choice(type, prompt, json.optString("sentence").takeIf { it.isNotEmpty() }, options, answer, json.optString("reading").takeIf { it.isNotEmpty() },
+                    json.optString("focus").takeIf { it.isNotBlank() }, json.optString("y").takeIf { it.isNotBlank() })
             }
         }
 

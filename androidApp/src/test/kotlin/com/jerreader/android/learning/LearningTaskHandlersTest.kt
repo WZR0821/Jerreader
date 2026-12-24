@@ -170,10 +170,23 @@ class LearningTaskHandlersTest {
         val texts = listOf("彼は走っている。", "静かな部屋で本を読んだ。", "私は学生です。", "猫が好きです。")
         val seeds = texts.mapIndexed { n, text -> com.jerreader.shared.ai.QuizSeed(
             "sentence|$n", "sentence", "ja", text, null, "译$n", listOf("key$n" to text)) }
-        val ai = MockStructuredAI { """{"x":[{"i":0,"d":["a","b","c"]},{"i":1,"d":["a","b","c"]},{"i":2,"d":["a","b"]},{"i":3,"d":["x","y","z"]}]}""" }
+        val ai = MockStructuredAI { request ->
+            if (request.system == com.jerreader.shared.ai.QuizAuthorPrompt.AUDIT) {
+                request.user.lines().mapIndexed { i, line ->
+                    val option = line.split('\t').drop(3).indexOfFirst { ". 译" in it } + 1
+                    """{"i":${i+1},"ok":[$option]}"""
+                }.joinToString(",", """{"x":[""", "]}")
+            } else texts.indices.joinToString(",", """{"x":[""", "]}") { i ->
+                val bad = if (i == 2) """["甲","乙"]""" else """["甲","乙","丙"]"""
+                """{"i":$i,"t":"m","f":"","a":"译$i","d":$bad,"y":"本题解释"}"""
+            }
+        }
         val outcome = QuizPrepareTaskHandler(dao, ai, sourceRows = { _, _, _ -> seeds }, clock = { 9L }).handle(task("quiz_prepare", payload = """{"count":4}"""))
         assertTrue(outcome.success)
         val set = dao.quizSets.values.single()
+        assertEquals(2, ai.requests.size)
+        assertFalse(ai.requests.last().user.contains("本题解释"))
+        assertTrue(dao.quizQuestions.values.all { it.payloadJson.contains("本题解释") })
         assertEquals(3, set.questionCount); assertTrue(set.prepared); assertEquals("ready", set.status)
         assertEquals(3, dao.quizQuestions.size)
         assertTrue(dao.quizQuestions.values.all { it.sentenceKey != null && it.questionHash.length == 64 })

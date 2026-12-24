@@ -240,8 +240,12 @@ final class LearningTasksTests: XCTestCase {
     func testQuizPrepareUsesExactCacheRowsWithoutAcceptedItems() async throws {
         let context = try makeContext()
         let q = queue(context)
-        let ai = MockLearningAI { _ in
-            #"{"x":[{"i":0,"d":["甲","乙","丙"]},{"i":1,"d":["甲","乙","丙"]},{"i":2,"d":["甲","乙","丙"]}]}"#
+        let ai = MockLearningAI { request in
+            if request.system == QuizAuthorPrompt.audit { return nil } // a failed audit keeps the checked set
+            let rows = (0..<3).map { i in
+                #"{"i":\#(i),"t":"m","f":"","a":"译文","d":["甲","乙","丙"],"y":"核对解释。"}"#
+            }
+            return #"{"x":[\#(rows.joined(separator: ","))]}"#
         }
         let handler = QuizPrepareTaskHandler(context: context, ai: ai, random: QuizRandom(seed: 7))
         let early = try XCTUnwrap(q.enqueue(kind: .quizPrepare, dedupeKey: "early", payloadJson: #"{"count":10,"prepared":false}"#, auto: false))
@@ -262,8 +266,10 @@ final class LearningTasksTests: XCTestCase {
         _ = await q.runNext { try await handler.handle($0) }
         await fulfillment(of: [refreshed], timeout: 2)
         XCTAssertEqual(task.state, "succeeded")
-        XCTAssertEqual(ai.requests.count, 1)
-        XCTAssertEqual(ai.requests[0].system, QuizPrompt.system)
+        XCTAssertEqual(ai.requests.count, 2)
+        XCTAssertEqual(ai.requests[0].system, QuizAuthorPrompt.system)
+        XCTAssertEqual(ai.requests[1].system, QuizAuthorPrompt.audit)
+        XCTAssertFalse(ai.requests[1].user.contains("核对解释"))
         let sets = try context.fetch(FetchDescriptor<QuizSetRecord>())
         XCTAssertEqual(sets.count, 1)
         XCTAssertTrue(sets[0].prepared)
@@ -288,7 +294,7 @@ final class LearningTasksTests: XCTestCase {
 
     func testOneUnattributedCacheSentenceAndNoImplicitRepair() async throws {
         let context = try makeContext()
-        context.insert(TranslationCacheRecord(cacheKey: "one", sourceText: "猫だ。", translatedText: "是猫。",
+        context.insert(TranslationCacheRecord(cacheKey: "one", sourceText: "あれは猫だ。", translatedText: "那是猫。",
             sourceLanguage: .japanese, targetLanguage: .simplifiedChinese, providerIdentifier: "mock", providerVersion: "1"))
         try context.save()
         XCTAssertEqual(try QuizSources.seeds(QuizScope(), in: context).count, 1)

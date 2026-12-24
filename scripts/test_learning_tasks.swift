@@ -52,6 +52,7 @@ struct LearningTasksHostTests {
         organize()
         grading()
         quiz()
+        try author(root)
         try sentenceChoices(root)
         planner()
         proactivity()
@@ -171,6 +172,34 @@ struct LearningTasksHostTests {
         )
     }
 
+    static func author(_ root: URL) throws {
+        let fixture = parse(try String(contentsOf: root.appendingPathComponent("shared/parity/quiz_author.json"), encoding: .utf8))
+        let list = fixture["rows"]!.arrayValue!
+        let rows = list.indices.map { n in
+            QuizMaterial(index: n, type: "auto", itemKey: "sentence|\(n)", sentenceKey: "key\(n)",
+                         sentence: fixture["sentence"]!.stringValue!, fragment: "", meaning: fixture["translation"]!.stringValue!)
+        }
+        let validator = AuthoredQuizValidator(rows: rows, random: QuizRandom(seed: 3))
+        let drafts = items(validator.validate(.object(["x": .array(list)])))
+        expect(drafts.map { .int($0.material.index) } == fixture["accepted"]!.arrayValue!, "author keeps only locally checked choices")
+        guard let first = drafts.first, drafts.count == 5 else { return }
+        let audit = QuizAudit(drafts: drafts)
+        guard case .int(let answer) = parse(first.payloadJson)["answer"] else { return expect(false, "missing answer") }
+        expect(!audit.user.contains("今天的下一天") && !audit.user.contains("answer"), "blind audit")
+        let verdict = parse(#"{"x":[{"i":1,"ok":[\#(answer + 1)]},{"i":2,"ok":[1,2]},{"i":3,"ok":[]},{"i":4,"ok":[7]}]}"#)
+        expect(items(audit.validate(verdict)) == [first], "only a unique, correct choice passes")
+        let broken = #"{"x":[\#(list[0].serialized()),{"i":6,"d":bad},\#(list[2].serialized())]}"#
+        let data = Data(JerreaderJSONValue.object(["choices": .array([.object(["message": .object(["content": .string(broken)])])])]).serialized().utf8)
+        let (_, kept, _) = JerreaderStructuredCall.evaluate(format: .chatCompletions, data: data, validator: validator)
+        expect(kept?.map(\.material.index) == [0,2], "broken row does not poison surrounding rows")
+        let wrong = AuthoredQuizValidator(rows: [material(QuizTypes.cloze)], random: QuizRandom(seed: 3))
+        expect(items(wrong.validate(.object(["x": .array(list)]))).isEmpty, "honor requested type and focus")
+        let seeds = (0..<42).map { i in QuizSeed(itemKey: "s\(i)", kind: "sentence", language: "ja", fragment: "",
+            reading: nil, meaning: "译文", sentences: [("s\(i)", "明日の雨です\(i)")]) }
+        let planned = QuizAuthor.plan(seeds, count: 30, requested: QuizTypes.grammarChoice)
+        expect(planned.count == 39 && QuizAuthor.system(planned).hasSuffix("这组只出 g。"), "30% reserve and requested type")
+    }
+
     static func quizResult(_ m: QuizMaterial, _ json: String, seed: UInt64 = 1) -> JerreaderValidation<QuizDraft> {
         QuizValidator(materials: [m], random: QuizRandom(seed: seed)).validate(parse(json))
     }
@@ -193,7 +222,7 @@ struct LearningTasksHostTests {
             m.meaning = row.correct
             let options = String(decoding: try JSONEncoder().encode(row.others), as: UTF8.self)
             let result = quizResult(m, #"{"x":[{"i":0,"d":\#(options)}]}"#)
-            expect(items(result).count == (row.valid ? 1 : 0), "quiz: meaningful differences in sentence options")
+            expect(items(result).count == (row.valid ? 1 : 0), "quiz: meaningful differences in sentence options for " + row.correct)
         }
     }
 

@@ -60,6 +60,35 @@ import org.json.JSONObject
  * does not make fails one of the two.
  */
 class ParityFixturesTest {
+    @Test fun authoredQuestionsAndBlindAudit() {
+        val sample = fixture("quiz_author.json")
+        val list = sample.getJSONArray("rows")
+        val rows = List(list.length()) { i ->
+            com.jerreader.shared.ai.QuizMaterial(i, "auto", "sentence|$i", "key$i", sample.getString("sentence"),
+                fragment = "", meaning = sample.getString("translation"))
+        }
+        val validator = com.jerreader.shared.ai.AuthoredQuizValidator(rows, kotlin.random.Random(3))
+        val result = validator.validate(JsonValue.obj("x" to StrictJson.parse(list.toString())!!)) as ValidationResult.Valid
+        val expected = sample.getJSONArray("accepted")
+        assertEquals(List(expected.length()) { expected.getInt(it) }, result.items.map { it.material.index })
+        val first = result.items.first()
+        val audit = com.jerreader.shared.ai.QuizAudit(result.items)
+        val correct = JSONObject(first.payloadJson).getInt("answer") + 1
+        assertEquals(false, audit.user.contains("今天的下一天") || audit.user.contains("answer"))
+        val verdict = StrictJson.parse("""{"x":[{"i":1,"ok":[$correct]},{"i":2,"ok":[1,2]},{"i":3,"ok":[]},{"i":4,"ok":[7]}]}""") as JsonValue.Obj
+        assertEquals(listOf(first), (audit.validate(verdict) as ValidationResult.Valid).items)
+        val broken = """{"x":[${list.get(0)},{"i":6,"d":bad},${list.get(2)}]}"""
+        val body = JsonValue.obj("choices" to JsonValue.arr(JsonValue.obj("message" to JsonValue.obj("content" to JsonValue.str(broken)))))
+        val parsed = com.jerreader.shared.ai.StructuredCall.check(com.jerreader.shared.ai.StructuredFormat.ChatCompletions,
+            body.toJson(), validator) as ValidationResult.Valid
+        assertEquals(listOf(0, 2), parsed.items.map { it.material.index })
+        val seeds = List(42) { i -> com.jerreader.shared.ai.QuizSeed("s$i", "sentence", "ja", "", null, "译文",
+            listOf("s$i" to "明日の雨です$i")) }
+        val planned = com.jerreader.shared.ai.QuizAuthor.plan(seeds, 30, QuizTypes.GRAMMAR_CHOICE)
+        assertEquals(39, planned.size)
+        assertEquals(true, com.jerreader.shared.ai.QuizAuthor.system(planned).endsWith("这组只出 g。"))
+    }
+
     @Test fun quizQuality() {
         val rows = fixture("quiz_quality.json")
         val gate = com.jerreader.shared.ai.QuizTextGate

@@ -19,7 +19,11 @@ import com.jerreader.shared.ai.GradingValidator
 import com.jerreader.shared.ai.LearningProactivityRules
 import com.jerreader.shared.ai.OrganizePrompt
 import com.jerreader.shared.ai.OrganizeValidator
-import com.jerreader.shared.ai.QuizPlanner
+import com.jerreader.shared.ai.AuthoredQuizValidator
+import com.jerreader.shared.ai.QuizAudit
+import com.jerreader.shared.ai.QuizAuthor
+import com.jerreader.shared.ai.QuizAuthorPrompt
+import com.jerreader.shared.ai.QuizDraft
 import com.jerreader.shared.ai.QuizPrompt
 import com.jerreader.shared.ai.QuizSeed
 import com.jerreader.shared.ai.QuizValidator
@@ -217,20 +221,41 @@ class QuizPrepareTaskHandler(
         val prepared = payload.optBoolean("prepared", true)
         val scope = QuizScopeJson.parse(payload)?.takeIf { !it.isRecommendation }
         val seeds = sourceRows(scope ?: com.jerreader.shared.ai.QuizScope(), clock(), task.trigger == com.jerreader.shared.ai.AITrigger.Automatic)
-        val materials = QuizPlanner.plan(seeds, count, scope?.questionType)
+        val materials = QuizAuthor.plan(seeds, count, scope?.questionType)
         if (payload.has("digest") && payload.optString("digest") != quizDigest(materials))
             return LearningTaskOutcome.failedForGood("materialsChanged")
         if (materials.isEmpty()) return LearningTaskOutcome.failedForGood("notEnoughMaterial")
-        val response = ai.run(
-            StructuredAIRequest(
-                feature = AIFeature.QUIZ, system = QuizPrompt.SYSTEM, user = QuizPrompt.user(materials),
-                validator = QuizValidator(materials, random), trigger = task.trigger, maxOutputTokens = QuizPrompt.MAX_OUTPUT_TOKENS
+        val legacy = scope?.questionType in QuizAuthor.legacy
+        val candidates = mutableListOf<QuizDraft>()
+        for (batch in materials.chunked(20)) {
+            if (dao.task(task.id)?.state == "cancelled") return LearningTaskOutcome.failedForGood("cancelled")
+            val rows = batch.mapIndexed { index, m -> m.copy(index = index) }
+            val response = ai.run(
+                StructuredAIRequest(
+                    feature = AIFeature.QUIZ, trigger = task.trigger,
+                    system = if (legacy) QuizPrompt.SYSTEM else QuizAuthor.system(rows),
+                    user = if (legacy) QuizPrompt.user(rows) else QuizAuthor.user(rows),
+                    validator = if (legacy) QuizValidator(rows, random) else AuthoredQuizValidator(rows, random),
+                    maxOutputTokens = if (legacy) QuizPrompt.MAX_OUTPUT_TOKENS else 4096
+                )
             )
-        )
-        response.failureOutcome()?.let { return it }
+            val failure = response.failureOutcome()
+            if (failure != null) {
+                if (candidates.isEmpty()) return failure
+                break
+            }
+            candidates += response.result?.items.orEmpty()
+        }
+        val checked = if (!legacy && candidates.isNotEmpty()) {
+            if (dao.task(task.id)?.state == "cancelled") return LearningTaskOutcome.failedForGood("cancelled")
+            val audit = QuizAudit(candidates)
+            val reply = ai.run(StructuredAIRequest(feature = AIFeature.QUIZ, trigger = task.trigger,
+                system = QuizAuthorPrompt.AUDIT, user = audit.user, validator = audit, maxOutputTokens = 1600))
+            reply.result?.takeIf { it.outcome == StructuredOutcome.Parsed }?.items ?: candidates
+        } else candidates
         val removed = dao.removedQuestionHashes().toSet()
-        val drafts = response.result!!.items.orEmpty().distinctBy { it.questionHash }.filter { it.questionHash !in removed }
-        if (drafts.isEmpty()) return LearningTaskOutcome.failed("noQuestions")
+        val drafts = checked.distinctBy { it.questionHash }.filter { it.questionHash !in removed }.take(count)
+        if (drafts.isEmpty()) return LearningTaskOutcome.failedForGood("noQuestions")
         val now = clock()
         val setId = newId()
         suspend fun commit() {
