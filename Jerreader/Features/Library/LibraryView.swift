@@ -1140,7 +1140,19 @@ struct LibraryView: View {
                 try? fileManager.removeItem(at: url)
                 try fileManager.copyItem(at: placedBook, to: url)
             } else {
-                if ProcessInfo.processInfo.arguments.contains("--jerreader-search-batches") {
+                if ProcessInfo.processInfo.arguments.contains("--jerreader-long-turn-book") {
+                    // The short selection fixture fits on one iPad page in either direction.
+                    // Give each gesture test a fresh title so saved progress cannot leak across runs.
+                    url = temporary.appendingPathComponent("Jerreader-\(UUID().uuidString).txt")
+                    let vertical = ProcessInfo.processInfo.arguments.contains("--jerreader-sample-vertical-ui-test")
+                    let lines = (1...160).map { number in
+                        vertical
+                            ? "第\(number)段。風が止んだ。川の向こうの小さな駅で、始発の電車を待っていた。"
+                            : "Section \(number). The morning train crossed the bridge. A light came on in the station."
+                    }
+                    let body = (["第一章　朝の駅"] + lines + [url.lastPathComponent]).joined(separator: "\n\n")
+                    try body.write(to: url, atomically: true, encoding: .utf8)
+                } else if ProcessInfo.processInfo.arguments.contains("--jerreader-search-batches") {
                     // Keep the normal reading and pagination fixtures unchanged.
                     url = temporary.appendingPathComponent("Jerreader 搜索测试书.txt")
                     let lines = (1...165).map { "A lantern lights the platform at station \($0)." }

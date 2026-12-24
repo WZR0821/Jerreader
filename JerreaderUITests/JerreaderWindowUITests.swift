@@ -619,7 +619,8 @@ final class JerreaderWindowUITests: XCTestCase {
     private func checkPageCurl(vertical: Bool) throws {
         executionTimeAllowance = 240
         continueAfterFailure = false
-        launch(quickTranslation: true, vertical: vertical, extra: ["-reader.turnEffect", "2"])
+        launch(quickTranslation: true, vertical: vertical,
+               extra: ["-reader.turnEffect", "2", "--jerreader-long-turn-book"])
         defer { app.terminate() }
         XCTAssertTrue(page.waitForExistence(timeout: 15))
         Thread.sleep(forTimeInterval: 1.8)
@@ -700,7 +701,7 @@ final class JerreaderWindowUITests: XCTestCase {
         continueAfterFailure = false
         for kind in ["text", "pdf", "comic"] {
             switch kind {
-            case "text": launch(quickTranslation: true)
+            case "text": launch(quickTranslation: true, extra: ["--jerreader-long-turn-book"])
             case "pdf": try launchPaperPDF(pages: 6)
             default:
                 openPaperFixture(["--jerreader-sample-book-ui-test", "--jerreader-comic-ui-test", "--jerreader-comic-turn-test", "--jerreader-test-rtl-ruler"])
