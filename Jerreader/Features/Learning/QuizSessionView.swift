@@ -111,10 +111,14 @@ struct QuizSessionView: View {
         }
         if payload.isOrder { orderBody(payload) } else { choiceBody(payload) }
         if let correct = answered { feedback(payload, correct: correct) } else {
-            Button(usedHint ? QuizHintRules.usedTitle : QuizHintRules.title) { takeHint(payload) }
-                .buttonStyle(LearningActionStyle(kind: .plain))
-                .disabled(usedHint)
-                .accessibilityIdentifier("quiz-hint")
+            // A used hint only stops taking taps; its words stay readable.
+            Button { takeHint(payload) } label: {
+                Text(usedHint ? QuizHintRules.usedTitle : QuizHintRules.title)
+                    .foregroundStyle(usedHint ? JerreaderTheme.secondaryText : JerreaderTheme.text)
+            }
+            .buttonStyle(LearningActionStyle(kind: .tinted))
+            .allowsHitTesting(!usedHint)
+            .accessibilityIdentifier("quiz-hint")
         }
     }
 
@@ -144,20 +148,25 @@ struct QuizSessionView: View {
     private func choiceBody(_ payload: QuizPayloadView) -> some View {
         VStack(spacing: JerreaderSpacing.xs) {
             ForEach(Array(payload.options.enumerated()).filter { !hiddenOptions.contains($0.offset) }, id: \.offset) { offset, option in
+                let right = answered != nil && offset == payload.answer
+                let wrong = answered != nil && !right && picks.first == offset
+                let shape = RoundedRectangle(cornerRadius: JerreaderRadius.control, style: .continuous)
                 Button { choose(offset, payload: payload) } label: {
                     HStack {
                         Text(option)
+                            .foregroundStyle(answered == nil || right || wrong ? JerreaderTheme.text : JerreaderTheme.secondaryText)
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .multilineTextAlignment(.leading)
-                        if answered != nil, offset == payload.answer { Image(systemName: "checkmark.circle.fill").foregroundStyle(JerreaderTheme.jade) }
-                        else if answered != nil, picks.first == offset { Image(systemName: "xmark.circle.fill").foregroundStyle(JerreaderTheme.vermilion) }
+                        if right { Image(systemName: "checkmark.circle.fill").foregroundStyle(JerreaderTheme.jade) }
+                        else if wrong { Image(systemName: "xmark.circle.fill").foregroundStyle(JerreaderTheme.vermilion) }
                     }
                     .padding(JerreaderSpacing.sm)
                     .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-                    .background(JerreaderTheme.mutedSurface, in: RoundedRectangle(cornerRadius: JerreaderRadius.control, style: .continuous))
+                    .background(right ? JerreaderTheme.jade.opacity(0.14) : wrong ? JerreaderTheme.vermilion.opacity(0.14) : .clear, in: shape)
+                    .background(JerreaderTheme.mutedSurface, in: shape)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(QuizChoiceStyle())
                 .disabled(answered != nil)
                 .accessibilityIdentifier("quiz-option-\(offset)")
             }
@@ -165,7 +174,7 @@ struct QuizSessionView: View {
     }
 
     private func orderBody(_ payload: QuizPayloadView) -> some View {
-        VStack(alignment: .leading, spacing: JerreaderSpacing.sm) {
+        LearningCard {
             let placed = picks.map { payload.parts.indices.contains($0) ? payload.parts[$0] : "" }.joined()
             Text(placed.isEmpty ? "点下面的小段，按原句顺序排。" : placed)
                 .font(.body).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).padding(JerreaderSpacing.sm)
@@ -174,7 +183,7 @@ struct QuizSessionView: View {
             LearningFlowLayout(spacing: 8) {
                 ForEach(Array(payload.parts.enumerated()), id: \.offset) { offset, part in
                     Button { pickPart(offset) } label: { LearningTagLabel(text: part, selected: picks.contains(offset)) }
-                        .buttonStyle(.plain)
+                        .buttonStyle(QuizChoiceStyle())
                         .disabled(answered != nil)
                         .accessibilityIdentifier("quiz-part-\(offset)")
                         .accessibilityAddTraits(picks.contains(offset) ? .isSelected : [])
@@ -217,7 +226,7 @@ struct QuizSessionView: View {
     }
 
     private func feedback(_ payload: QuizPayloadView, correct: Bool) -> some View {
-        VStack(alignment: .leading, spacing: JerreaderSpacing.sm) {
+        LearningCard {
             Text(correct ? (usedHint ? "答对了（使用了提示）" : "答对了") : "答错了")
                 .font(.headline).foregroundStyle(correct ? JerreaderTheme.jade : JerreaderTheme.vermilion)
                 .accessibilityIdentifier("quiz-result")
@@ -344,6 +353,15 @@ struct QuizSessionView: View {
                 Button("完成") { dismiss() }.buttonStyle(LearningActionStyle(kind: .tinted)).accessibilityIdentifier("quiz-done")
             }
         }
+    }
+}
+
+/// A custom style does not fade a disabled button: an answered choice is locked but stays readable.
+private struct QuizChoiceStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .contentShape(Rectangle())
+            .opacity(configuration.isPressed ? 0.6 : 1)
     }
 }
 
