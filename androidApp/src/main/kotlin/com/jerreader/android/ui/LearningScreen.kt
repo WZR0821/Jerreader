@@ -350,7 +350,7 @@ private fun LearningContent(
                         graph.learningRecords.setWordFavorite(selected.lookupKey, favorite)
                         if (!favorite && !selected.isInHistory) closeWord()
                     }
-                ) else Text("词条已不可用，请返回学习列表。", Modifier.padding(20.dp))
+                ) else JerreaderEmptyState("这个词已不在词句本里", "", JerreaderIcon.QUESTION)
             }
         } else if (shownReviewMode != null) {
             Box(Modifier.fillMaxSize().padding(padding)) {
@@ -1131,7 +1131,15 @@ private fun TranslationTool(graph: AppGraph, showsChatGPTPlanIndicator: Boolean 
                     }
 
                     dictionaryNote?.let { note ->
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(
+                            Modifier.fillMaxWidth()
+                                .background(
+                                    palette.mutedSurface.copy(alpha = palette.mutedSurface.alpha * 0.72f),
+                                    RoundedCornerShape(14.dp)
+                                )
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalAlignment = Alignment.CenterVertically
