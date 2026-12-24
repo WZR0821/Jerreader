@@ -656,11 +656,7 @@ internal fun LibrarySortCapsule(
                         expanded = false
                         onSelect(order)
                     },
-                    trailingIcon = {
-                        if (order == selected) {
-                            JerreaderGlyph(JerreaderIcon.CHECK, MaterialTheme.colorScheme.primary, Modifier.size(18.dp))
-                        }
-                    }
+                    leadingIcon = { LibraryMenuCheck(order == selected) }
                 )
             }
         }

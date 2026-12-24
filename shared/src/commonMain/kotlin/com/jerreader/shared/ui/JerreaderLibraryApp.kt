@@ -457,9 +457,7 @@ fun JerreaderLibraryApp(
                             booksSortOrder = order
                             comicsSortOrder = order
                             isLibraryMenuExpanded = false
-                        }, trailingIcon = {
-                            if (order == sortOrder) JerreaderGlyph(JerreaderIcon.CHECK, jerreaderPalette.store.accent, Modifier.size(18.dp))
-                        })
+                        }, leadingIcon = { LibraryMenuCheck(order == sortOrder) })
                     }
                     HorizontalDivider()
                     LibraryShelfKind.entries.forEach { kind ->
@@ -513,22 +511,18 @@ fun JerreaderLibraryApp(
                         // iOS's ⋯ menu: the section's folders and formats, then
                         // its sort order and 批量整理 (2.5.0).
                         DropdownMenu(expanded = isLibraryMenuExpanded, onDismissRequest = { isLibraryMenuExpanded = false }) {
-                            // The filter in effect is ticked, like the sort order.
-                            val checkMark: @Composable (Boolean) -> Unit = { chosen ->
-                                if (chosen) JerreaderGlyph(JerreaderIcon.CHECK, MaterialTheme.colorScheme.primary, Modifier.size(18.dp))
-                            }
                             if (categories.isNotEmpty()) {
                                 LibraryMenuHeading("文件夹")
                                 DropdownMenuItem(
                                     text = { Text(shelfKind.allFolderTitle) },
                                     onClick = { setCategory(shelfKind, null); isLibraryMenuExpanded = false },
-                                    trailingIcon = { checkMark(selectedCategory == null) }
+                                    leadingIcon = { LibraryMenuCheck(selectedCategory == null) }
                                 )
                                 categories.forEach { category ->
                                     DropdownMenuItem(
                                         text = { Text(category) },
                                         onClick = { setCategory(shelfKind, category); isLibraryMenuExpanded = false },
-                                        trailingIcon = { checkMark(selectedCategory == category) }
+                                        leadingIcon = { LibraryMenuCheck(selectedCategory == category) }
                                     )
                                 }
                                 HorizontalDivider()
@@ -538,13 +532,13 @@ fun JerreaderLibraryApp(
                                 DropdownMenuItem(
                                     text = { Text("全部格式") },
                                     onClick = { setFormat(shelfKind, null); isLibraryMenuExpanded = false },
-                                    trailingIcon = { checkMark(selectedFormat == null) }
+                                    leadingIcon = { LibraryMenuCheck(selectedFormat == null) }
                                 )
                                 formatOptions.forEach { format ->
                                     DropdownMenuItem(
                                         text = { Text(LibraryShelfPolicy.formatLabel(format)) },
                                         onClick = { setFormat(shelfKind, format); isLibraryMenuExpanded = false },
-                                        trailingIcon = { checkMark(selectedFormat == format) }
+                                        leadingIcon = { LibraryMenuCheck(selectedFormat == format) }
                                     )
                                 }
                                 HorizontalDivider()
@@ -553,12 +547,14 @@ fun JerreaderLibraryApp(
                             LibrarySortOrder.entries.forEach { order ->
                                 DropdownMenuItem(text = { Text(order.title) }, onClick = {
                                     setSortOrder(shelfKind, order); isLibraryMenuExpanded = false
-                                }, trailingIcon = { checkMark(order == sortOrder) })
+                                }, leadingIcon = { LibraryMenuCheck(order == sortOrder) })
                             }
                             // 批量整理 is an action, not a fourth sort order.
                             HorizontalDivider()
                             DropdownMenuItem(text = { Text(shelfKind.batchTitle) }, enabled = sectionBooks.isNotEmpty(), onClick = {
                                 isBatchEditing = true; isLibraryMenuExpanded = false
+                            }, leadingIcon = {
+                                JerreaderGlyph(JerreaderIcon.CHECKLIST, MaterialTheme.colorScheme.onSurface, Modifier.size(18.dp))
                             })
                         }
                     }
@@ -978,6 +974,13 @@ private fun LibrarySearchField(value: String, onValueChange: (String) -> Unit) {
  * A group's small title in the shelf's ⋯ menu (文件夹, 格式, 排序方式): a
  * heading, not a greyed-out item.
  */
+/** The tick of a menu row, on the leading side as iOS 26 draws it; an unticked row keeps the same inset. */
+@Composable
+internal fun LibraryMenuCheck(chosen: Boolean) {
+    if (chosen) JerreaderGlyph(JerreaderIcon.CHECK, MaterialTheme.colorScheme.onSurface, Modifier.size(18.dp))
+    else Spacer(Modifier.size(18.dp))
+}
+
 @Composable
 private fun LibraryMenuHeading(title: String) {
     Text(
