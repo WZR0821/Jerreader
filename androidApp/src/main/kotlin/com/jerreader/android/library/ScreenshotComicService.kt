@@ -36,12 +36,12 @@ import kotlinx.coroutines.withContext
 
 /** Why pictures could not become a screenshot comic (2.6.0). */
 sealed class ScreenshotComicException(message: String) : Exception(message) {
-    class Unreadable(val name: String) : ScreenshotComicException("“$name”无法读取，可能不是图片，或已被移走。")
+    class Unreadable(val name: String) : ScreenshotComicException(if (name.isEmpty()) "有一张图片读不出来。" else "图片“$name”读不出来。")
     data object TooMany : ScreenshotComicException(ScreenshotComicPlanning.TOO_MANY_NOTICE)
-    data object FolderUnreadable : ScreenshotComicException("无法读取这个文件夹。请确认它还在，再重新选择。")
+    data object FolderUnreadable : ScreenshotComicException("无法读取这个文件夹。请确认它仍在“文件”App 中，再重新选择。")
     data object NoPictures : ScreenshotComicException("这里没有图片。")
     data object AllUnreadable : ScreenshotComicException("选中的图片都读不出来。")
-    data object NothingIncluded : ScreenshotComicException("没有要收入的图片。")
+    data object NothingIncluded : ScreenshotComicException("没有可以放进书里的图片：全是黑屏、空白或与书里已有的页完全相同。")
     data object BookMissing : ScreenshotComicException("书架中找不到这本截图漫画。")
     /** The comic's copy is not the one the pictures were compared with. */
     data object BookChanged : ScreenshotComicException("这本漫画在整理期间有了变化，请重新选择要加入的图片。")

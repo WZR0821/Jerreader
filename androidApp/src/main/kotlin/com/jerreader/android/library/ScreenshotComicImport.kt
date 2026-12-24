@@ -383,7 +383,7 @@ class ScreenshotComicImportViewModel(
 
     /** 读取或生成失败都换成一整页说明，和 iOS 的 `.failed` 一样。 */
     private fun fail(error: Throwable) {
-        stage = Stage.Failed(error.message?.takeIf(String::isNotBlank) ?: "没有完成，请稍后重试。")
+        stage = Stage.Failed(error.message?.takeIf(String::isNotBlank) ?: "没有生成成功，请稍后重试。")
     }
 
     /** [cancelled]: left without writing anything, so 拍照导入's review page is told to come back. */
