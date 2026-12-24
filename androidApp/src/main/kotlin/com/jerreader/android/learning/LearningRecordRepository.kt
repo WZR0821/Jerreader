@@ -136,14 +136,14 @@ class LearningRecordRepository(
         encounter: EncounterInput? = null
     ): RecordedLookup {
         val written = writeLookup(explanation, sourceBookId, sourceBookTitle, favorite, counted, encounter)
-        return RecordedLookup(written.record, written.relookupApplied, written.wasKnown)
+        return RecordedLookup(written.record, written.relookupApplied, written.wasKnown, written.countHint)
     }
 
     /** What [recordLookupWithFeedback] wrote, and whether 再查反馈 applied. */
-    data class RecordedLookup(val record: WordLookupEntity, val relookupApplied: Boolean, val wasKnown: Boolean = false)
+    data class RecordedLookup(val record: WordLookupEntity, val relookupApplied: Boolean, val wasKnown: Boolean = false, val countHint: String? = null)
 
     /** What [recordLookup] wrote, and whether the lookup also put a notebook word back into review (spec 7.1.4). */
-    private data class LookupWrite(val record: WordLookupEntity, val relookupApplied: Boolean, val wasKnown: Boolean)
+    private data class LookupWrite(val record: WordLookupEntity, val relookupApplied: Boolean, val wasKnown: Boolean, val countHint: String?)
 
     internal suspend fun demoFavorite(explanation: WordExplanation, itemId: String): String =
         writeLookup(explanation.copy(providerIdentifier = "demo"), null, DemoLearningData.BOOK_TITLE,
@@ -199,7 +199,11 @@ class LearningRecordRepository(
         )
         dao.upsertWord(record)
         if (encounter != null) recordEncounter(key, encounter)
-        return LookupWrite(record, relookup?.second == true, WordReviewCodec.decode(existing?.reviewJson).mark == "known")
+        // 第 N 次查 · 上次 …, only for a counted lookup: an uncounted one has no earlier date left to show.
+        val countHint = if (counted) com.jerreader.shared.learning.LookupHintPolicy.hint(
+            record.lookupCount, existing?.lastLookedUpAtEpochMillis?.let { calendarDay(it) }, calendarDay(timestamp)
+        ) else null
+        return LookupWrite(record, relookup?.second == true, WordReviewCodec.decode(existing?.reviewJson).mark == "known", countHint)
     }
 
     /**

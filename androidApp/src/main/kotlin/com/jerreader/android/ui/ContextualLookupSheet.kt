@@ -154,6 +154,7 @@ fun ContextualLookupSheet(
     var record by remember { mutableStateOf<WordLookupEntity?>(null) }
     var relookupApplied by remember { mutableStateOf(false) }
     var wasKnown by remember { mutableStateOf(false) }
+    var countHint by remember { mutableStateOf<String?>(null) }
     var ai by remember { mutableStateOf<String?>(null) }
     var status by remember { mutableStateOf<String?>(null) }
     var contextExpanded by remember { mutableStateOf(false) }
@@ -161,7 +162,7 @@ fun ContextualLookupSheet(
 
     fun invalidate() {
         revision++; lookupSession.invalidate(); aiSession.invalidate()
-        loading = false; analyzing = false; result = null; record = null; relookupApplied = false
+        loading = false; analyzing = false; result = null; record = null; relookupApplied = false; countHint = null
         ai = null; choices = emptyList(); status = null; details = false
     }
     fun submit(chosen: JapaneseChineseLexicon.Entry? = null) {
@@ -207,6 +208,7 @@ fun ContextualLookupSheet(
                     record = saved; ai = saved.aiAnalysis
                     relookupApplied = recorded?.relookupApplied == true
                     wasKnown = recorded?.wasKnown == true
+                    countHint = recorded?.countHint
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) { if (revision == token) status = if (result != null) "历史保存失败，释义仍可查看；可点击收藏重试。" else error.message ?: "查词失败，请修改词语后重试。" }
@@ -387,7 +389,7 @@ fun ContextualLookupSheet(
                             LookupResultCard(
                                 value = value,
                                 favorite = saved?.isFavorite == true,
-                                lookupCount = saved?.lookupCount,
+                                lookupCount = saved?.lookupCount, countHint = countHint,
                                 relookupApplied = relookupApplied, wasKnown = wasKnown,
                                 canChangeSense = choices.isNotEmpty(),
                                 favoriteEnabled = !loading && !analyzing,
@@ -587,6 +589,7 @@ private fun LookupResultCard(
     value: WordExplanation,
     favorite: Boolean,
     lookupCount: Int?,
+    countHint: String?,
     relookupApplied: Boolean,
     wasKnown: Boolean,
     canChangeSense: Boolean,
@@ -602,7 +605,7 @@ private fun LookupResultCard(
     LearningCard(modifier) {
         if (lookupCount != null && lookupCount >= com.jerreader.shared.learning.LookupHintPolicy.MINIMUM_HINT_COUNT) {
             Text(
-                text = "第 $lookupCount 次查" + when {
+                text = (countHint ?: "第 $lookupCount 次查") + when {
                     relookupApplied && wasKnown -> " · " + com.jerreader.shared.learning.LearningLoop.relookup(true, true)
                     relookupApplied -> " · 已排进今天的复习"
                     else -> ""
@@ -711,7 +714,7 @@ private fun LookupAIText(text: String, expanded: Boolean, onToggle: () -> Unit, 
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text(if (expanded) "收起 AI 语境建议" else "展开 AI 语境建议", Modifier.weight(1f), color = accent)
+            Text("AI 语境建议", Modifier.weight(1f), color = accent)
             JerreaderGlyph(JerreaderIcon.CHEVRON_FORWARD, accent, Modifier.size(13.dp).graphicsLayer { rotationZ = turn })
         }
         AnimatedVisibility(

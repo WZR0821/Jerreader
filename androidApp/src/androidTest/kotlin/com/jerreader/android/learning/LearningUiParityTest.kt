@@ -1463,7 +1463,9 @@ class LearningUiParityTest {
             tap("取消收藏"); waitFor("加入生词本")
             tap("复制词条"); waitFor("词条已复制。")
             reveal("开始解析"); tap("开始解析"); waitFor("重新解析")
-            reveal("展开 AI 语境建议"); tap("展开 AI 语境建议")
+            // The disclosure shares its title with the card above it: go to the end and take the lower one.
+            settleScreen(); repeat(4) { scrollForward() }
+            tap("AI 语境建议", last = true)
             reveal("这是离线测试的语境建议：原句描述已经发生的动作。")
             capture("android-contextual-ai")
         }
