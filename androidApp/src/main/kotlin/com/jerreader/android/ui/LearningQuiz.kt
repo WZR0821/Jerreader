@@ -177,28 +177,46 @@ fun LearningQuizScreen(
     val ready = made?.takeIf { showingResult && it.id == madeSet }
 
     var initial by rememberSaveable { mutableStateOf(true) }
+    var previewFailed by remember { mutableStateOf(false) }
     val preview by produceState<Pair<List<QuizMaterial>, String>?>(null, range, count, stage, books, rechecks) {
         value = null
+        previewFailed = false
         if (stage != QuizStage.Setup) return@produceState
-        val pool = QuizSources(graph.database)
-        val now = System.currentTimeMillis()
-        val rows = QuizAuthor.plan(pool.seeds(range, now), count, range.questionType)
-        if (initial && range.isRecommendation && rows.isEmpty()) {
-            val favorites = range.copy(source = QuizScope.SOURCE_FAVORITES)
-            if (QuizAuthor.plan(pool.seeds(favorites, now), count, null).isNotEmpty()) {
-                initial = false
-                fallback = true
-                range = favorites
-                return@produceState
+        try {
+            val pool = QuizSources(graph.database)
+            val now = System.currentTimeMillis()
+            val rows = QuizAuthor.plan(pool.seeds(range, now), count, range.questionType)
+            if (initial && range.isRecommendation && rows.isEmpty()) {
+                val favorites = range.copy(source = QuizScope.SOURCE_FAVORITES)
+                if (QuizAuthor.plan(pool.seeds(favorites, now), count, null).isNotEmpty()) {
+                    initial = false
+                    fallback = true
+                    range = favorites
+                    return@produceState
+                }
             }
+            initial = false
+            value = rows to quizDigest(rows)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            previewFailed = true
+            value = emptyList<QuizMaterial>() to ""
         }
-        initial = false
-        value = rows to quizDigest(rows)
     }
 
+    // iOS `QuizSessionView.load`: a set that cannot be read says so in place of the spinner.
+    var openFailed by remember { mutableStateOf(false) }
     fun open(setId: String) {
+        openFailed = false
         scope.launch {
-            val session = repository.open(setId)
+            val session = try { repository.open(setId) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) {
+                openFailed = true
+                stage = QuizStage.Restoring(setId)
+                return@launch
+            }
             session?.let {
                 initial = false
                 val saved = runCatching { org.json.JSONObject(it.set.scopeJson) }.getOrNull()
@@ -232,7 +250,7 @@ fun LearningQuizScreen(
                 madeSet = null
                 pendingTask = task.id
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-            catch (_: Exception) { message = "未能保存出题任务，请重试。" }
+            catch (_: Exception) { message = "出题任务未能保存，请重试。" }
             finally { starting = false }
         }
     }
@@ -280,7 +298,7 @@ fun LearningQuizScreen(
                 }, count = count, onCount = { count = it },
                 books = books, fallback = fallback, onClearFallback = { fallback = false },
                 bookRemoved = shelf != null && range.bookId != null && books.none { it.id == range.bookId }, configured = configured, prepared = prepared?.takeIf { !(showingResult && it.id == madeSet) }, message = message,
-                materials = preview?.first, onResume = { id -> open(id) }, onStart = ::start,
+                materials = preview?.first, materialsUnreadable = previewFailed, onResume = { id -> open(id) }, onStart = ::start,
                 waiting = pendingTask != null, showingResult = showingResult, ready = ready,
                 onCancel = {
                     pendingTask?.let { id ->
@@ -288,7 +306,15 @@ fun LearningQuizScreen(
                     }
                 }
             )
-            is QuizStage.Restoring -> Text("正在读取答卷…")
+            is QuizStage.Restoring -> Box(
+                modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
+                contentAlignment = Alignment.TopCenter
+            ) {
+                if (openFailed) Text("未能读取答卷，请返回重试。", color = jerreaderPalette.vermilion)
+                else androidx.compose.material3.CircularProgressIndicator(
+                    Modifier.size(20.dp), color = jerreaderPalette.accent, strokeWidth = 2.dp
+                )
+            }
             is QuizStage.Playing -> QuizPlay(
                 modifier = modifier, graph = graph, session = current.session, repository = repository,
                 onPlayTitle = onPlayTitle,
@@ -340,6 +366,7 @@ private fun QuizSetup(
     materials: List<QuizMaterial>?,
     onResume: (String) -> Unit,
     message: String?,
+    materialsUnreadable: Boolean,
     onStart: () -> Unit,
     waiting: Boolean,
     showingResult: Boolean,
@@ -447,7 +474,7 @@ private fun QuizSetup(
                     )
                 }
                 Text(
-                    when (available) {
+                    if (materialsUnreadable) "暂时无法读取材料，请稍后再试。" else when (available) {
                         null -> "正在核对材料…"
                         0 -> "当前范围没有可出题的材料。请调整筛选，或先翻译、收藏。"
                         else -> "将从${sourceTitle(range.source)}发送 $available 条材料的原文及相关释义给所选 AI，最多 ${minOf(count, available)} 题。每次最多发 20 条，选择题另发一次核对，联网可能产生费用。"
@@ -654,12 +681,16 @@ private fun QuizPlay(
     }
     val view = remember(current.id) { QuizQuestionView.parse(current.type, current.payloadJson) }
     if (view == null) {
-        LaunchedEffect(current.id) { advance(true) }
-        failure?.let { message ->
-            LearningPage(modifier) {
-                item { Text(message) }
-                item { LearningButton(onClick = { advance(true) }) { Text("重试") } }
-            }
+        // iOS asks before a question that cannot be read leaves the set.
+        var confirmRemoval by remember(current.id) { mutableStateOf(false) }
+        if (confirmRemoval) com.jerreader.shared.ui.JerreaderAlertDialog(onDismissRequest = { confirmRemoval = false },
+            title = { Text("移除此题？") }, text = { Text("此题将从当前题组和成绩中移除。已保存的笔记会保留。") },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { confirmRemoval = false; advance(true) }) { Text("确认移除", color = androidx.compose.material3.MaterialTheme.colorScheme.error) } },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { confirmRemoval = false }) { Text("取消") } })
+        LearningPage(modifier) {
+            failure?.let { message -> item { Text(message, color = jerreaderPalette.vermilion) } }
+            item { Text("这道题无法读取。") }
+            item { LearningButton(onClick = { confirmRemoval = true }, kind = LearningButtonKind.PLAIN) { Text("题有问题") } }
         }
         return
     }

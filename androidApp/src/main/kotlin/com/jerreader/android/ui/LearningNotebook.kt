@@ -123,6 +123,7 @@ import com.jerreader.shared.ui.plainSecondary
 import com.jerreader.shared.ui.plainTertiary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -1363,12 +1364,16 @@ internal fun QuizHistory(graph: AppGraph, resume: (String) -> Unit) {
 @Composable
 internal fun QuizAnswerSheet(graph: AppGraph, setId: String, close: () -> Unit) {
     val dao = graph.database.sessionDao()
-    val all by remember(dao, setId) { dao.answers(DemoLearningSeed.DEMO_SCOPE_JSON, setId) }.collectAsStateWithLifecycle(emptyList())
+    var unreadable by remember(setId) { mutableStateOf(false) }
+    val all by remember(dao, setId) {
+        dao.answers(DemoLearningSeed.DEMO_SCOPE_JSON, setId).catch { unreadable = true; emit(emptyList()) }
+    }.collectAsStateWithLifecycle(emptyList())
     var current by rememberSaveable { mutableStateOf<String?>(null) }
     val rows = all.filter { it.answer.setId == setId && it.status != "removed" }.distinctBy { it.answer.questionId }
     LearningFormPage("答卷", close) {
         Column {
-            if (rows.isEmpty()) GroupedListRow(true, true, null) { Text("没有有效答题记录。") }
+            if (unreadable) GroupedListRow(true, true, null) { Text("暂时无法读取答卷。") }
+            else if (rows.isEmpty()) GroupedListRow(true, true, null) { Text("没有有效答题记录。") }
             rows.forEachIndexed { index, row ->
                 val view = QuizQuestionView.parse(row.type, row.payloadJson)
                 val local = if (view == null) runCatching { org.json.JSONArray(row.payloadJson) }.getOrNull() else null
