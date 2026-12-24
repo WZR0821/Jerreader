@@ -1,6 +1,7 @@
 package com.jerreader.android.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -141,7 +142,13 @@ internal fun AIProviderUsageSection(entryID: String, baseURL: String, apiKey: St
                 // One row, as iOS: 余额, what it is, and a button that asks again.
                 AIRow(modifier = Modifier.testTag("provider-balance-row")) {
                     Text("余额", style = MaterialTheme.typography.bodyLarge)
-                    Text(
+                    // iOS: a spinner in place of the line until the first answer is in.
+                    val querying = balance == "余额 查询中…"
+                    if (querying) Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                        androidx.compose.material3.CircularProgressIndicator(
+                            Modifier.size(20.dp).semantics { contentDescription = "查询中" }, strokeWidth = 2.dp
+                        )
+                    } else Text(
                         balance?.removePrefix("余额 ") ?: "填写 API Key 后显示",
                         modifier = Modifier.weight(1f),
                         style = MaterialTheme.typography.bodyLarge,
@@ -153,7 +160,7 @@ internal fun AIProviderUsageSection(entryID: String, baseURL: String, apiKey: St
                         JerreaderIcon.ARROW_CLOCKWISE,
                         MaterialTheme.colorScheme.primary,
                         Modifier
-                            .clickable(enabled = balance != null, role = Role.Button) {
+                            .clickable(enabled = balance != null && !querying, role = Role.Button) {
                                 val service = AIUsageRecording.balance
                                 scope.launch { service?.refresh(entryID, baseURL, apiKey) }
                             }
