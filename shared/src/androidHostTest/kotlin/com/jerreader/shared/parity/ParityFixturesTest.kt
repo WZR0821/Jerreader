@@ -90,6 +90,12 @@ class ParityFixturesTest {
     }
 
     @Test fun quizQuality() {
+        fixture("quiz_history.json").getJSONArray("cases").objects().forEach { c ->
+            val payload = StrictJson.parse(c.getJSONObject("payload").toString()) as JsonValue.Obj
+            val gate = com.jerreader.shared.ai.QuizTextGate
+            assertEquals(c.getString("source"), gate.original(payload), c.getString("name"))
+            assertEquals(c.getBoolean("keep"), gate.keepUnstarted(payload), c.getString("name"))
+        }
         val rows = fixture("quiz_quality.json")
         val gate = com.jerreader.shared.ai.QuizTextGate
         assertEquals(rows.getString("system"), com.jerreader.shared.ai.QuizAuthorPrompt.SYSTEM)

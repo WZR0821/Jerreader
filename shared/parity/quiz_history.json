@@ -1,0 +1,12 @@
+{"cases":[
+ {"name":"cache","payload":{"type":"word_meaning","sentence":"オレも遅刻w","options":["我也迟到了呀w","我也迟到了w","他没迟到","我出发了"],"answer":0},"keep":false,"source":"オレも遅刻w"},
+ {"name":"old complete","payload":{"type":"word_meaning","sentence":"明日は帰る。","options":["明天回去","后天回去","昨天回去","永不回去"],"answer":0},"keep":true,"source":"明日は帰る。"},
+ {"name":"old junk","payload":{"type":"word_meaning","sentence":"書縺繧話。","options":["甲","乙","丙","丁"],"answer":2},"keep":false,"source":"書縺繧話。"},
+ {"name":"old short","payload":{"type":"word_meaning","sentence":"何？","options":["甲","乙","丙","丁"],"answer":2},"keep":false,"source":"何？"},
+ {"name":"old same","payload":{"type":"word_meaning","sentence":"これが答え","options":["甲","乙","これが答え","丁"],"answer":2},"keep":false,"source":"これが答え"},
+ {"name":"old gap","payload":{"type":"cloze","sentence":"まだ＿＿が降る","blank":"雨","options":["雨","猫","犬","牛"],"answer":0},"keep":true,"source":"まだ雨が降る"},
+ {"name":"old order","payload":{"type":"sentence_order","parts":["読む。","本を","彼が"],"order":[2,1,0]},"keep":true,"source":"彼が本を読む。"},
+ {"name":"old senses","payload":{"type":"context_sense","options":["僕は本を読む。","本を買った。"],"answer":1},"keep":true,"source":"本を買った。"},
+ {"name":"new question uses source","payload":{"type":"cloze","source":"走って帰った。","sentence":"＿＿帰った。","options":["走って","静か","眠る","雲"],"answer":0,"y":"说明"},"keep":true,"source":"走って帰った。"},
+ {"name":"skip invalid answer","payload":{"type":"cloze","sentence":"まだ＿＿が降る","blank":"雨","options":["雨","犬","猫","牛"],"answer":9},"keep":false,"source":"まだ雨が降る"}
+]}

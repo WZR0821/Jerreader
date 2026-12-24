@@ -25,6 +25,15 @@ data class OpenQuiz(
 
 @Dao
 interface LearningSessionDao {
+    @Query("SELECT `key` FROM learning_links WHERE `key` LIKE 'quizBlocked:%'")
+    suspend fun blockedSources(): List<String>
+
+    @Query("SELECT `key` FROM learning_links WHERE `key` LIKE 'quizBlocked:%'")
+    fun observeBlockedSources(): kotlinx.coroutines.flow.Flow<List<String>>
+
+    @Query("UPDATE quiz_questions SET payloadJson=:payload WHERE id=:id AND status='removed'")
+    suspend fun markReported(id: String, payload: String)
+
     @Query("""
         SELECT g.id, g.scopeJson, g.status, g.questionCount,
             (SELECT COUNT(*) FROM quiz_questions q WHERE q.setId=g.id AND q.status='answered') AS answered,

@@ -579,6 +579,7 @@ struct RecentPracticePanel: View {
     @State private var cacheOffset = 0
     @State private var demoRequested = false
     @State private var alternatives: [String: [ReadSentenceInput]] = [:]
+    @State private var playable = Set<String>()
     @State private var cacheLines: [ReadSentenceInput] = []
     @State private var recent: [ReadSentenceInput] = []
     @State private var due: [ReadSentenceInput] = []
@@ -586,7 +587,8 @@ struct RecentPracticePanel: View {
     @State private var book: UUID?
     @State private var help = false
     @State private var list = false
-    private var filtered: [ReadSentenceInput] { recent.filter { book == nil || $0.bookID == book } }
+    private var listed: [ReadSentenceInput] { recent.filter { book == nil || $0.bookID == book } }
+    private var filtered: [ReadSentenceInput] { listed.filter { playable.contains($0.practiceKey) } }
     private var thisWeek: [ReadSentenceInput] {
         var calendar = Calendar.current
         calendar.firstWeekday = 2
@@ -639,6 +641,7 @@ struct RecentPracticePanel: View {
         .tint(JerreaderTheme.text)
         .buttonStyle(.borderless).padding(.horizontal, 12).padding(.vertical, 4)
         .task(id: book) { refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: .learningDataChanged)) { _ in refresh() }
         .sheet(isPresented: $help, onDismiss: {
             if demoRequested {
                 demoRequested = false
@@ -659,12 +662,13 @@ struct RecentPracticePanel: View {
         }
         .sheet(isPresented: $list) {
             NavigationStack {
-                List(Array(filtered.enumerated()), id: \.offset) { _, row in
+                List(Array(listed.enumerated()), id: \.offset) { _, row in
                     NavigationLink {
                         PracticeSession(launch: PracticeLaunch(sentences: [row], locations: alternatives))
                     } label: {
                         VStack(alignment: .leading) { Text(row.sourceText).lineLimit(2); Text(row.bookTitle ?? "来源未知").font(.caption) }
                     }
+                .disabled(!playable.contains(row.practiceKey))
                 }.navigationTitle("已译句").toolbar { Button("完成") { list = false; refresh() } }
             }
         }
@@ -679,6 +683,10 @@ struct RecentPracticePanel: View {
         let rows = (try? context.fetch(request)) ?? []
         let states = (try? context.fetch(FetchDescriptor<FSRSStateRecord>(predicate: #Predicate { $0.itemKind == "direct" }))) ?? []
         let keys = Set(states.filter { $0.dueAt <= Date() }.map(\.itemKey))
+        let blocked = try? QuizSources.blocked(in: context)
+        func allows(_ text: String, _ translation: String, _ language: String) -> Bool {
+            QuizTextGate.admits(text, translation, language) && blocked?.contains(QuizTextGate.blockedKey(text)) == false
+        }
         let pages = Set(rows.filter { $0.origin == "page" }.map(\.sourceText))
         let history = rows.filter {
             $0.origin != "page" && $0.providerIdentifier != "demo" && !$0.sourceText.isEmpty && !$0.translatedText.isEmpty && $0.providerIdentifier != "local-dictionary"
@@ -693,7 +701,7 @@ struct RecentPracticePanel: View {
             let text = TranslationCacheStore.normalizedText(row.sourceText)
             guard row.providerIdentifier != "demo", !row.providerVersion.contains("|explain|"), row.providerIdentifier != "local-dictionary",
                   !text.isEmpty, !row.translatedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  row.translatedText != text, LanguageCode(rawValue: row.sourceLanguageRawValue) != nil,
+                  allows(text, row.translatedText, row.sourceLanguageRawValue), LanguageCode(rawValue: row.sourceLanguageRawValue) != nil,
                   LanguageCode(rawValue: row.targetLanguageRawValue) != nil else { return nil }
             let matches = places[text, default: []].filter { $0.translatedText == row.translatedText &&
                 $0.sourceLanguage == row.sourceLanguageRawValue && $0.targetLanguage == row.targetLanguageRawValue &&
@@ -712,13 +720,15 @@ struct RecentPracticePanel: View {
         seen.removeAll()
         if lastFirst?.practiceKey != cacheLines.first?.practiceKey || lastFirst?.date != cacheLines.first?.date { cacheOffset = 0 }
         recent = history.filter { seen.insert($0.practiceKey).inserted }
+        playable = Set(recent.filter { allows($0.sourceText, $0.translatedText, $0.sourceLanguage) }.map(\.practiceKey))
         var pending = rows.filter { keys.contains($0.sentenceKey) }
         let missing = keys.subtracting(pending.map(\.sentenceKey))
         if !missing.isEmpty {
             let extra = (try? context.fetch(FetchDescriptor<ReadSentenceRecord>())) ?? []
             pending.append(contentsOf: extra.filter { missing.contains($0.sentenceKey) })
         }
-        due = pending.filter { (book == nil || $0.bookID == book) && $0.providerIdentifier != "demo" }
+        due = pending.filter { (book == nil || $0.bookID == book) && $0.providerIdentifier != "demo" &&
+            allows($0.sourceText, $0.translatedText, $0.sourceLanguage) }
             .map(ReadSentenceInput.init(snapshot:))
     }
 }

@@ -237,6 +237,39 @@ final class LearningTasksTests: XCTestCase {
         try? context.save()
     }
 
+    func testUnstartedScreeningAndExplicitReportSurviveBackup() throws {
+        let context = try makeContext()
+        let repo = QuizAnswering(context: context)
+        let set = QuizSetRecord()
+        set.status = "ready"
+        set.questionCount = 2
+        context.insert(set)
+        let invalid = QuizQuestionRecord(setId: set.id)
+        invalid.type = "word_meaning"
+        invalid.payloadJson = #"{"type":"word_meaning","sentence":"オレも遅刻w","options":["我也迟到了呢","我也迟到了w","甲","乙"],"answer":0}"#
+        let valid = QuizQuestionRecord(setId: set.id)
+        valid.position = 1
+        valid.type = "word_meaning"
+        valid.payloadJson = #"{"type":"word_meaning","sentence":"明日は帰る。","options":["明天回去","今天回去","他要睡了","没有回去"],"answer":0}"#
+        context.insert(invalid)
+        context.insert(valid)
+        try context.save()
+        set.status = "doing"
+        try repo.recheckUnstarted(set)
+        XCTAssertEqual(try repo.snapshot(set).questions.count, 2)
+        set.status = "ready"
+        try repo.recheckUnstarted(set)
+        XCTAssertEqual(set.questionCount, 1)
+        XCTAssertEqual(invalid.status, "removed")
+        XCTAssertTrue(try QuizSources.blocked(in: context).isEmpty)
+        XCTAssertTrue(repo.removeQuestion(valid))
+        let restored = try makeContext()
+        _ = try LibraryBackupLearningFoundation.merge(LibraryBackupLearningFoundation.export(from: context),
+                                                      bookIDMap: [:], into: restored)
+        try restored.save()
+        XCTAssertEqual(try QuizSources.blocked(in: restored), [QuizTextGate.blockedKey("明日は帰る。")])
+    }
+
     func testQuizPrepareUsesExactCacheRowsWithoutAcceptedItems() async throws {
         let context = try makeContext()
         let q = queue(context)

@@ -814,6 +814,14 @@ private func checkQuizQuality() throws {
         let system, audit: String
         let gate: [Gate], equivalent: [[String]], focus: [Focus], choices: [Choices], broken: [Broken]
     }
+    let url = URL(fileURLWithPath: "shared/parity/quiz_history.json")
+    let history = JerreaderStrictJSON.parse(try String(contentsOf: url, encoding: .utf8))?["cases"]?.arrayValue ?? []
+    expect(history.count, 10, "old quiz coverage")
+    for row in history {
+        let payload = row["payload"] ?? .null
+        expect(QuizTextGate.original(payload), row["source"]?.stringValue, "recover original")
+        expect(QuizTextGate.keepUnstarted(payload), row["keep"]?.isTrue == true, row["name"]?.stringValue ?? "")
+    }
     let cases = try load("quiz_quality.json", as: Fixture.self)
     expect(QuizAuthorPrompt.system, cases.system, "quiz author prompt")
     expect(QuizAuthorPrompt.audit, cases.audit, "blind review prompt")

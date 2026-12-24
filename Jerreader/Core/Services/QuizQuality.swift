@@ -18,9 +18,12 @@ enum QuizTextGate {
     }
 
     static func admits(_ source: String, _ translation: String, _ language: String) -> Bool {
-        guard source.utf16.count <= 500, clean(source), clean(translation),
-              translation.contains(where: { $0.isLetter }),
-              source.trimmingCharacters(in: .whitespaces) != translation.trimmingCharacters(in: .whitespaces) else { return false }
+        admitsSource(source, language) && clean(translation) && translation.contains(where: { $0.isLetter }) &&
+            source.trimmingCharacters(in: .whitespaces) != translation.trimmingCharacters(in: .whitespaces)
+    }
+
+    private static func admitsSource(_ source: String, _ language: String) -> Bool {
+        guard source.utf16.count <= 500, clean(source) else { return false }
         let text = source.precomposedStringWithCompatibilityMapping
         if language.lowercased().hasPrefix("en") {
             return words.matches(in: text, range: NSRange(text.startIndex..., in: text))
@@ -86,4 +89,44 @@ enum QuizAuthorPrompt {
     文字里需要引号时用「」，不用英文双引号。
     """
     static let audit = "每行是一道选择题：题目、原句、四个选项。你来做题，不计较语气和说法，列出每题说得通的选项编号，可以不止一个，也可以没有；题目本身读不懂就给空。只输出JSON：{\"x\":[{\"i\":题号,\"ok\":[编号]}]}"
+}
+
+extension QuizTextGate {
+    static func original(_ payload: JerreaderJSONValue) -> String? {
+        if let source = payload["source"]?.stringValue { return source }
+        if let shown = payload["sentence"]?.stringValue {
+            if let blank = payload["blank"]?.stringValue, let gap = shown.range(of: "＿＿") {
+                return shown.replacingCharacters(in: gap, with: blank)
+            }
+            return shown
+        }
+        if let order = payload["order"]?.arrayValue, let parts = payload["parts"]?.arrayValue {
+            var original = ""
+            for index in order {
+                guard case .int(let n) = index, parts.indices.contains(n), let part = parts[n].stringValue else { return nil }
+                original += part
+            }
+            return original
+        }
+        if payload["type"]?.stringValue == "context_sense", case .int(let n) = payload["answer"] {
+            return payload["options"]?[n]?.stringValue
+        }
+        return nil
+    }
+
+    static func keepUnstarted(_ payload: JerreaderJSONValue) -> Bool {
+        guard let source = original(payload) else { return false }
+        if payload["y"]?.stringValue != nil { return true }
+        let english = source.allSatisfy { !$0.isLetter || $0.isASCII }
+        guard admitsSource(source, english ? "en" : "ja") else { return false }
+        if payload["type"]?.stringValue == "sentence_order" { return true }
+        guard let options = payload["options"]?.arrayValue, case .int(let n) = payload["answer"],
+              options.indices.contains(n), let correct = options[n].stringValue else { return false }
+        let choices = options.compactMap(\.stringValue)
+        if payload["type"]?.stringValue == "context_sense" {
+            return choices.count == 2 && Set(choices.map(key)).count == 2 && choices.allSatisfy(clean)
+        }
+        guard distinct(choices) else { return false }
+        return payload["type"]?.stringValue != "word_meaning" || admits(source, correct, english ? "en" : "ja")
+    }
 }

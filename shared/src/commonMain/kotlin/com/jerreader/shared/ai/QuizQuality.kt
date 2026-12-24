@@ -21,8 +21,12 @@ object QuizTextGate {
     private fun isLetter(point: Int) = if (point <= 0xffff) point.toChar().isLetter() else point in 0x20000..0x323af
 
     fun admits(source: String, translation: String, language: String): Boolean {
-        if (source.length > 500 || !clean(source) || !clean(translation) || source.trim() == translation.trim() ||
-            MangaUnicode.codePoints(translation).none(::isLetter)) return false
+        return admitsSource(source, language) && clean(translation) && source.trim() != translation.trim() &&
+            MangaUnicode.codePoints(translation).any(::isLetter)
+    }
+
+    private fun admitsSource(source: String, language: String): Boolean {
+        if (source.length > 500 || !clean(source)) return false
         val text = compatibilityComposed(source)
         if (language.startsWith("en", true))
             return words.findAll(text).count { word -> word.value.any { it != 'w' && it != 'W' } } >= 3
@@ -60,6 +64,47 @@ object QuizTextGate {
             row.takeIf { (it["i"] as? JsonValue.Num)?.isInteger == true }
         }
         return if (items.isEmpty()) null else JsonValue.obj("x" to JsonValue.Arr(items))
+    }
+
+    fun blockedKey(source: String) =
+        "quizBlocked:" + com.jerreader.shared.learning.Sha256.hex(source.trim().encodeToByteArray())
+
+    fun original(payload: JsonValue.Obj): String? {
+        payload.string("source")?.let { return it }
+        payload.string("sentence")?.let { shown ->
+            return payload.string("blank")?.let { shown.replaceFirst("＿＿", it) } ?: shown
+        }
+        val parts = payload.array("parts")
+        if (parts != null) {
+            val order = payload.array("order") ?: return null
+            return buildString {
+                for (index in order) {
+                    val n = (index as? JsonValue.Num)?.toLongOrNull() ?: return null
+                    if (n !in 0L until parts.size.toLong()) return null
+                    append((parts[n.toInt()] as? JsonValue.Str)?.value ?: return null)
+                }
+            }
+        }
+        if (payload.string("type") == "context_sense") {
+            val answer = (payload["answer"] as? JsonValue.Num)?.raw?.toIntOrNull() ?: return null
+            return (payload.array("options")?.getOrNull(answer) as? JsonValue.Str)?.value
+        }
+        return null
+    }
+
+    fun keepUnstarted(payload: JsonValue.Obj): Boolean {
+        val source = original(payload) ?: return false
+        if (payload.string("y") != null) return true
+        val language = if (source.all { !it.isLetter() || it.code < 128 }) "en" else "ja"
+        if (!admitsSource(source, language)) return false
+        if (payload.string("type") == "sentence_order") return true
+        val choices = payload.array("options")?.map { (it as? JsonValue.Str)?.value ?: return false } ?: return false
+        val answer = (payload["answer"] as? JsonValue.Num)?.raw?.toIntOrNull() ?: return false
+        if (answer !in choices.indices) return false
+        if (payload.string("type") == "context_sense") {
+            return choices.size == 2 && choices.map(::key).distinct().size == 2 && choices.all(::clean)
+        }
+        return distinct(choices) && (payload.string("type") != "word_meaning" || admits(source, choices[answer], language))
     }
 }
 

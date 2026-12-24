@@ -1,5 +1,6 @@
 package com.jerreader.android.learning
 
+import com.jerreader.shared.ai.QuizTextGate
 import com.jerreader.android.data.JerreaderDatabase
 import com.jerreader.shared.ai.QuizScope
 import com.jerreader.shared.ai.QuizSeed
@@ -12,6 +13,7 @@ class QuizSources(private val database: JerreaderDatabase) {
     suspend fun seeds(scope: QuizScope, now: Long, automatic: Boolean = false): List<QuizSeed> {
         val ai = database.learningAiDao()
         val store = database.learningDao()
+        val blocked = database.sessionDao().blockedSources().toSet()
         val book = scope.bookId
         if (scope.source == QuizScope.SOURCE_BOOK && book == null) return emptyList()
         if (book != null && (book.isBlank() || database.bookDao().findById(book) == null)) return emptyList()
@@ -25,7 +27,8 @@ class QuizSources(private val database: JerreaderDatabase) {
         val out = linkedMapOf<String, QuizSeed>()
         fun add(id: String, kind: String, language: String, text: String, fragment: String, meaning: String,
                 origin: String?, at: Long, sentenceKey: String, reading: String? = null, level: String? = null) {
-            if (!LearningSessionRules.admits(book, origin, false) || !com.jerreader.shared.ai.QuizTextGate.admits(text, meaning, language) ||
+            if (!LearningSessionRules.admits(book, origin, false) || !QuizTextGate.admits(text, meaning, language) ||
+                QuizTextGate.blockedKey(text) in blocked ||
                 fragment.isBlank() || !text.contains(fragment)) return
             if (scope.language != null && language != scope.language) return
             if ((scope.recent || scope.source == QuizScope.SOURCE_RECENT7) && at !in start..now) return

@@ -74,6 +74,7 @@ struct QuizSessionView: View {
             return
         }
         do {
+            try answering.recheckUnstarted(set)
             let state = try answering.snapshot(set)
             results = state.results
             let todo = Set(state.pending.map(\.id))
@@ -329,7 +330,7 @@ struct QuizSessionView: View {
             }
             HStack {
                 NavigationLink("查看答卷") { QuizAnswerSheet(set: set) }
-                NavigationLink("再来一组") { QuizSetupView(previous: set.scopeJson) }
+                NavigationLink(results.isEmpty ? "换个范围" : "再来一组") { QuizSetupView(previous: set.scopeJson) }
                 .buttonStyle(LearningActionStyle(kind: .tinted)).accessibilityIdentifier("quiz-again")
                 Button("完成") { dismiss() }.buttonStyle(LearningActionStyle(kind: .filled)).accessibilityIdentifier("quiz-done")
             }

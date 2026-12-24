@@ -900,7 +900,7 @@ private fun QuizResultPage(modifier: Modifier, result: QuizSetResult, weak: List
         item(key = "actions") {
             LearningActions {
                 if (result.total > 0) LearningButton(onClick = { history = true }, kind = LearningButtonKind.PLAIN) { Text("查看答卷") }
-                LearningButton(onClick = onAgain, kind = LearningButtonKind.FILLED, modifier = Modifier.testTag("quiz-again")) { Text("再来一组") }
+                LearningButton(onClick = onAgain, kind = LearningButtonKind.FILLED, modifier = Modifier.testTag("quiz-again")) { Text(if (result.total == 0) "换个范围" else "再来一组") }
                 LearningButton(onClick = onClose, kind = LearningButtonKind.TINTED, modifier = Modifier.testTag("quiz-done")) { Text("完成") }
             }
         }

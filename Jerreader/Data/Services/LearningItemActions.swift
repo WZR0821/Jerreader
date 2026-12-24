@@ -194,6 +194,26 @@ struct QuizAnswering {
         var results: [(itemKey: String, correct: Bool)]
     }
 
+    // Never touch a started set, even if its only answer was later reported.
+    func recheckUnstarted(_ set: QuizSetRecord) throws {
+        guard set.status == "ready", set.scopeJson != DemoLearningSeed.demoScopeJson else { return }
+        let group = set.id
+        let count = try context.fetchCount(FetchDescriptor<QuizAnswerRecord>(predicate: #Predicate { $0.setId == group }))
+        guard count == 0 else { return }
+        let questions = try snapshot(set).questions
+        guard questions.allSatisfy({ $0.status == "pending" }) else { return }
+        let blocked = try QuizSources.blocked(in: context)
+        for question in questions {
+            guard let payload = JerreaderStrictJSON.parse(question.payloadJson),
+                  QuizTextGate.keepUnstarted(payload), let source = QuizTextGate.original(payload),
+                  !blocked.contains(QuizTextGate.blockedKey(source)) else {
+                question.status = "removed"
+                continue
+            }
+        }
+        set.questionCount = questions.filter { $0.status != "removed" }.count
+    }
+
     func snapshot(_ set: QuizSetRecord) throws -> Snapshot {
         let group = set.id
         let questions = try context.fetch(FetchDescriptor<QuizQuestionRecord>(predicate: #Predicate {
@@ -249,6 +269,17 @@ struct QuizAnswering {
             }
             let questionID = question.id
             let answers = try context.fetch(FetchDescriptor<QuizAnswerRecord>(predicate: #Predicate { $0.questionId == questionID }))
+            if set.scopeJson != DemoLearningSeed.demoScopeJson,
+               context.container.schema.entities.contains(where: { $0.name == "LearningLink" }),
+               let payload = JerreaderStrictJSON.parse(question.payloadJson),
+               let source = QuizTextGate.original(payload), var fields = payload.objectValue {
+                try LearningUpgrade.put(QuizTextGate.blockedKey(source), "1", in: context)
+                // Carry explicit reports through existing backups. A local quality rejection has no marker.
+                let previousJSON = question.payloadJson
+                restore.append { question.payloadJson = previousJSON }
+                fields["reported"] = .bool(true)
+                question.payloadJson = JerreaderJSONValue.object(fields).serialized()
+            }
             question.status = "removed"
             if !answers.isEmpty, let key = question.itemKey,
                let item = try context.fetch(FetchDescriptor<LearningItemRecord>(predicate: #Predicate { $0.itemKey == key })).first {

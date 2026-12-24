@@ -218,6 +218,30 @@ class FreshAuditTest {
         assertTrue(dao.allQuizSets().isEmpty())
     }
 
+    @Test fun unstartedScreeningAndExplicitReportSurviveBackup() = runBlocking<Unit> {
+        val repo = QuizRepository(dao, records, actions, database = db)
+        val set = QuizSetEntity("old", 100L, "{}", "doing", 2, false, null, null, null)
+        val bad = QuizQuestionEntity("bad", set.id, 0, "word_meaning", null, null,
+            """{"type":"word_meaning","sentence":"オレも遅刻w","options":["我也迟到了呀w","我也迟到了w","甲","乙"],"answer":0}""",
+            "bad", "pending", 100L)
+        val good = bad.copy(id = "good", position = 1, questionHash = "good", payloadJson =
+            """{"type":"word_meaning","sentence":"明日は帰る。","options":["明天回去","今天回去","他要睡了","没有回去"],"answer":0}""")
+        dao.insertQuizSetsIgnoringExisting(listOf(set))
+        dao.insertQuizQuestionsIgnoringExisting(listOf(bad, good))
+        assertEquals(2, checkNotNull(repo.open(set.id)).questions.size)
+        dao.updateQuizSetStatus(set.id, "ready", null)
+        assertEquals(listOf(good.id), checkNotNull(repo.open(set.id)).questions.map { it.id })
+        assertTrue(db.sessionDao().blockedSources().isEmpty())
+        repo.remove(good)
+        val backup = com.jerreader.android.backup.LearningAIBackup
+        val exported = backup.putInto(org.json.JSONObject(), dao, db)
+        val restored = Room.inMemoryDatabaseBuilder(context, JerreaderDatabase::class.java).build()
+        try {
+            backup.restore(exported, restored.learningAiDao(), database = restored) { it }
+            assertEquals(listOf(com.jerreader.shared.ai.QuizTextGate.blockedKey("明日は帰る。")), restored.sessionDao().blockedSources())
+        } finally { restored.close() }
+    }
+
     @Test fun scoreExcludesReportedQuestion() = runBlocking<Unit> {
         demo().seed()
         val session = quiz.open(dao.allQuizSets().single().id)!!

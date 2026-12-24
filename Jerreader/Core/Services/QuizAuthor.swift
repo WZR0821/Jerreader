@@ -59,7 +59,7 @@ struct AuthoredQuizValidator: JerreaderStructuredValidator, Sendable {
         guard let code = row["t"]?.stringValue, source.type == "auto" || QuizAuthor.codes[source.type] == code,
               let focus = row["f"]?.stringValue, source.fragment.isEmpty || source.fragment == focus,
               let answer = row["a"]?.stringValue, let distractors = row["d"]?.arrayValue, distractors.count == 3,
-              let why = row["y"]?.stringValue, !LearningText.isBlank(why), why.count <= 500,
+              let why = row["y"]?.stringValue, !LearningText.isBlank(why), why.utf16.count <= 500,
               QuizTextGate.distinct([answer] + distractors.compactMap(\.stringValue)) else { return nil }
         var material = source
         var shown = source.sentence
@@ -125,5 +125,11 @@ struct QuizAudit: JerreaderStructuredValidator, Sendable {
         }
         let items = drafts.enumerated().compactMap { valid.contains($0.offset + 1) ? $0.element : nil }
         return .checked(items: items, dropped: [], modelItemCount: items.count)
+    }
+}
+
+extension QuizTextGate {
+    static func blockedKey(_ source: String) -> String {
+        "quizBlocked:" + LearningText.sha256Hex(source.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 }

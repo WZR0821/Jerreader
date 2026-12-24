@@ -1,5 +1,6 @@
 package com.jerreader.android.backup
 
+import com.jerreader.shared.ai.QuizTextGate
 import com.jerreader.android.data.JerreaderDatabase
 import com.jerreader.android.data.LearningLink
 import com.jerreader.android.data.PersonalCardNote
@@ -204,15 +205,22 @@ object LearningAIBackup {
                 else set.copy(scopeJson = fields.put("bookId", mapBook(fields.getString("bookId")) ?: "").toString())
             }
         ).count { it >= 0L }
-        others += dao.insertQuizQuestionsIgnoringExisting(
-            payload.objects(QUIZ_QUESTIONS).mapNotNull { runCatching { question(it) }.getOrNull() }
+        val restoredQuestions = payload.objects(QUIZ_QUESTIONS).mapNotNull { runCatching { question(it) }.getOrNull() }
                 .map { q ->
                     fun replace(key: String, prefix: String): String? = if (key.startsWith(prefix))
                         favorites[key.removePrefix(prefix)]?.let { prefix + it } else null
                     q.copy(itemKey = q.itemKey?.let { replace(it, "sentence|") ?: it },
                         sentenceKey = q.sentenceKey?.let { replace(it, "favorite:") ?: mappedSentence(it) })
                 }
-        ).count { it >= 0L }
+        val inserted = dao.insertQuizQuestionsIgnoringExisting(restoredQuestions)
+        others += inserted.count { it >= 0L }
+        if (database != null) for ((q, id) in restoredQuestions.zip(inserted)) {
+            if (id < 0L || q.status != "removed") continue
+            val data = com.jerreader.shared.ai.StrictJson.parse(q.payloadJson) as? com.jerreader.shared.ai.JsonValue.Obj ?: continue
+            if (data["reported"] != com.jerreader.shared.ai.JsonValue.bool(true)) continue
+            val source = QuizTextGate.original(data) ?: continue
+            database.sessionDao().save(LearningLink(QuizTextGate.blockedKey(source), "1"))
+        }
         others += dao.insertQuizAnswersIgnoringExisting(
             payload.objects(QUIZ_ANSWERS).mapNotNull { runCatching { answer(it) }.getOrNull() }
         ).count { it >= 0L }

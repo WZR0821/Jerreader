@@ -240,6 +240,11 @@ enum LibraryBackupLearningFoundation {
                 return keyMap[value] ?? value
             }
             record.payloadJson = item.payloadJson
+            if item.status == "removed", context.container.schema.entities.contains(where: { $0.name == "LearningLink" }),
+               let payload = JerreaderStrictJSON.parse(item.payloadJson), payload["reported"]?.isTrue == true,
+               let source = QuizTextGate.original(payload) {
+                try LearningUpgrade.put(QuizTextGate.blockedKey(source), "1", in: context)
+            }
             record.questionHash = item.questionHash
             record.status = item.status
             context.insert(record)

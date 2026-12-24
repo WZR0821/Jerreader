@@ -469,12 +469,19 @@ final class LearningTaskDispatcher {
 /// Reads the two explicit sources. A book filter applies to each individual example.
 @MainActor
 enum QuizSources {
+    static func blocked(in context: ModelContext) throws -> Set<String> {
+        guard context.container.schema.entities.contains(where: { $0.name == "LearningLink" }) else { return [] }
+        let rows = try context.fetch(FetchDescriptor<LearningLink>(predicate: #Predicate { $0.key.starts(with: "quizBlocked:") }))
+        return Set(rows.map(\.key))
+    }
+
     static func digest(_ materials: [QuizMaterial]) -> String {
         let bytes = Data(String(reflecting: materials).utf8)
         return Data(SHA256.hash(data: bytes)).base64EncodedString()
     }
 
     static func seeds(_ scope: QuizScope, in context: ModelContext, now: Date = Date(), automatic: Bool = false) throws -> [QuizSeed] {
+        let blocked = try blocked(in: context)
         let book = scope.bookId
         if scope.source == .book && book == nil { return [] }
         if let book {
@@ -492,7 +499,8 @@ enum QuizSources {
         var seen: [String: Int] = [:]
         func add(_ id: String, _ kind: String, _ language: String, _ text: String, _ fragment: String, _ meaning: String,
                  _ origin: UUID?, _ at: Date, _ sentenceKey: String, reading: String? = nil, level: String? = nil) {
-            guard LearningSessionRules.admits(book, origin?.uuidString, false), QuizTextGate.admits(text, meaning, language), !fragment.isEmpty, text.contains(fragment),
+            guard LearningSessionRules.admits(book, origin?.uuidString, false), QuizTextGate.admits(text, meaning, language),
+                  !blocked.contains(QuizTextGate.blockedKey(text)), !fragment.isEmpty, text.contains(fragment),
                   scope.language == nil || scope.language == language else { return }
             if (scope.recent || scope.source == .recent7) && !(start...now).contains(at) { return }
             let state = states[id]

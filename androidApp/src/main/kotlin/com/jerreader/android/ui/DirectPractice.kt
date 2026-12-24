@@ -1,5 +1,6 @@
 package com.jerreader.android.ui
 
+import com.jerreader.shared.ai.QuizTextGate
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -86,18 +87,23 @@ internal fun RecentPracticePanel(graph: AppGraph) {
     var menu by remember { mutableStateOf(false) }
     var help by remember { mutableStateOf(false) }
     var listing by remember { mutableStateOf(false) }
+    val reports by remember(graph) { graph.database.sessionDao().observeBlockedSources() }
+        .collectAsStateWithLifecycle(initialValue = null)
+    val blocked = remember(reports) { reports?.toSet() }
+    fun allows(text: String, translation: String, language: String) = blocked != null &&
+        QuizTextGate.admits(text, translation, language) && QuizTextGate.blockedKey(text) !in blocked
     val history = remember(rows) {
         rows.filter { it.origin != "page" && it.providerIdentifier !in setOf("local-dictionary", "demo") && it.sourceText.isNotBlank() && it.translatedText.isNotBlank() }
             .mapNotNull { it.practiceLine() }
     }
-    val cacheLines = remember(cached, history, filter, rows) {
+    val cacheLines = remember(cached, history, filter, rows, blocked) {
         val pages = rows.filter { it.origin == "page" }.map { it.sourceText }.toSet()
         val places = history.filter { it.bookId != null }.groupBy { it.source }
         cached.mapNotNull { row ->
             val src = LanguageCode.entries.firstOrNull { it.name == row.sourceLanguage || it.tag == row.sourceLanguage } ?: return@mapNotNull null
             val dst = LanguageCode.entries.firstOrNull { it.name == row.targetLanguage || it.tag == row.targetLanguage } ?: return@mapNotNull null
             val text = row.normalizedSourceText.trim()
-            if (text.isBlank() || row.translatedText.isBlank() || text == row.translatedText.trim()) return@mapNotNull null
+            if (!allows(text, row.translatedText, src.tag)) return@mapNotNull null
             val matches = places[text].orEmpty().filter { it.result.sourceLanguage == src && it.result.targetLanguage == dst &&
                 it.result.translatedText == row.translatedText && it.result.providerIdentifier == row.providerIdentifier &&
                 it.bookId != null && (filter == null || it.bookId == filter) }
@@ -113,7 +119,10 @@ internal fun RecentPracticePanel(graph: AppGraph) {
             (!it.locator.isNullOrBlank() || it.page != null) }.groupBy { it.source }
     }
     var cacheOffset by remember(cacheLines.firstOrNull()?.key, cacheLines.firstOrNull()?.at) { mutableIntStateOf(0) }
-    val filtered = remember(lines, filter) { lines.filter { filter == null || it.bookId == filter } }
+    val listed = remember(lines, filter) { lines.filter { filter == null || it.bookId == filter } }
+    val filtered = remember(listed, blocked) {
+        listed.filter { allows(it.source, it.result.translatedText, it.result.sourceLanguage.tag) }
+    }
     val now = learningClock()
     val dueKeys = states.filter { it.dueAtEpochMillis <= now }.map { it.itemKey }.toSet()
     val due = filtered.filter { it.key in dueKeys }
@@ -158,9 +167,9 @@ internal fun RecentPracticePanel(graph: AppGraph) {
             Column(Modifier.padding(16.dp)) {
                 TextButton({ listing = false }) { Text("完成") }
                 androidx.compose.foundation.lazy.LazyColumn {
-                    items(filtered.size) { i ->
-                        val item = filtered[i]
-                        TextButton({ start(listOf(item)) }) { Text(item.source + "\n" + (item.title ?: "来源未知"), maxLines = 3) }
+                    items(listed.size) { i ->
+                        val item = listed[i]
+                        TextButton({ start(listOf(item)) }, enabled = item in filtered) { Text(item.source + "\n" + (item.title ?: "来源未知"), maxLines = 3) }
                     }
                 }
             }

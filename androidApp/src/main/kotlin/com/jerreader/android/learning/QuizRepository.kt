@@ -1,5 +1,8 @@
 package com.jerreader.android.learning
 
+import com.jerreader.shared.ai.QuizTextGate
+import com.jerreader.shared.ai.StrictJson
+import com.jerreader.shared.ai.JsonValue
 import androidx.room.withTransaction
 import com.jerreader.android.data.LearningLink
 import com.jerreader.android.data.JerreaderDatabase
@@ -44,10 +47,34 @@ class QuizRepository(
     private val database: JerreaderDatabase? = null,
     private val clock: () -> Long = System::currentTimeMillis
 ) {
-    suspend fun open(setId: String): QuizSession? {
-        val set = dao.quizSet(setId) ?: return null
-        val questions = dao.quizQuestionsOfSet(setId).filter { it.status != "removed" }
+    suspend fun open(setId: String): QuizSession? =
+        if (database != null) database.withTransaction { load(setId) } else load(setId)
+
+    private suspend fun load(setId: String): QuizSession? {
+        var set = dao.quizSet(setId) ?: return null
+        var questions = dao.quizQuestionsOfSet(setId).filter { it.status != "removed" }
         val rows = dao.quizAnswersOfSet(setId)
+        if (set.status == "ready" && set.scopeJson != DemoLearningSeed.DEMO_SCOPE_JSON && rows.isEmpty() &&
+            questions.all { it.status == "pending" }) {
+            val blocked = database?.sessionDao()?.blockedSources().orEmpty().toSet()
+            questions = questions.filter { question ->
+                val payload = StrictJson.parse(question.payloadJson) as? JsonValue.Obj
+                val source = payload?.let(QuizTextGate::original)
+                val keep = payload != null && source != null && QuizTextGate.keepUnstarted(payload) &&
+                    QuizTextGate.blockedKey(source) !in blocked
+                if (!keep) dao.updateQuizQuestionStatus(question.id, "removed")
+                keep
+            }
+            if (set.questionCount != questions.size) {
+                dao.updateQuestionCount(setId, questions.size)
+                set = set.copy(questionCount = questions.size)
+            }
+            if (questions.isEmpty()) {
+                val now = clock()
+                dao.updateQuizSetStatus(setId, "done", now)
+                set = set.copy(status = "done", finishedAtEpochMillis = now)
+            }
+        }
         val answered = rows.map { it.questionId }.toSet()
         val marker = database?.sessionDao()?.value("feedback:$setId")
         val feedback = rows.firstOrNull { it.id == marker && set.status != "done" && questions.any { q -> q.id == it.questionId } }
@@ -117,6 +144,15 @@ class QuizRepository(
 
     /** 题有问题: gone from the set now, and its stem is not made again. */
     suspend fun remove(question: QuizQuestionEntity) = dao.reportQuiz(question.setId, question.id, clock()) {
+        if (database != null && dao.quizSet(question.setId)?.scopeJson != DemoLearningSeed.DEMO_SCOPE_JSON) {
+            val payload = StrictJson.parse(question.payloadJson) as? JsonValue.Obj
+            val source = payload?.let(QuizTextGate::original)
+            if (payload != null && source != null) {
+                val session = database.sessionDao()
+                session.save(LearningLink(QuizTextGate.blockedKey(source), "1"))
+                session.markReported(question.id, JsonValue.Obj(payload.fields + ("reported" to JsonValue.bool(true))).toJson())
+            }
+        }
         val removed = dao.quizAnswersOfSet(question.setId).filter { it.questionId == question.id }
         if (removed.isEmpty()) return@reportQuiz
         database?.sessionDao()?.let { session ->
