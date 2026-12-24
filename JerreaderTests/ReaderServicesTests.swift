@@ -58,6 +58,53 @@ final class ReaderServicesTests: XCTestCase {
         }
     }
 
+    func testBookSearchRetainsPartialRowsAndRetriesWithoutDuplicatingThem() async throws {
+        let controller = SearchingReaderController()
+        let search = ReaderSearchModel()
+        func settle() async throws {
+            for _ in 0..<200 where search.isSearching {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertFalse(search.isSearching)
+        }
+
+        controller.batchSizeForTest = 95
+        controller.failAfterBatch = true
+        search.search("雨", in: controller)
+        try await settle()
+        XCTAssertEqual(search.phase, .more)
+        XCTAssertEqual(search.results.count, 80)
+        search.loadMore(in: controller)
+        try await settle()
+        XCTAssertEqual(search.phase, .failed)
+        XCTAssertNotNil(search.errorMessage)
+        XCTAssertEqual(search.results.count, 95)
+        let first = search.results.first?.id
+        controller.failAfterBatch = false
+        controller.batchSizeForTest = 182
+        search.loadMore(in: controller)
+        try await settle()
+        XCTAssertEqual(search.phase, .more)
+        XCTAssertEqual(search.results.count, 175)
+        XCTAssertEqual(search.results.first?.id, first)
+        XCTAssertNil(search.errorMessage)
+        search.cancel()
+        XCTAssertEqual(search.results.count, 175)
+        search.loadMore(in: controller)
+        try await settle()
+        XCTAssertEqual(search.phase, .results)
+        XCTAssertEqual(search.results.count, 182)
+        XCTAssertEqual(controller.queries.count, 3)
+
+        search.search("空", in: controller)
+        try await settle()
+        XCTAssertEqual(search.phase, .more)
+        search.search("", in: controller)
+        XCTAssertEqual(search.phase, .idle)
+        XCTAssertTrue(search.results.isEmpty)
+        XCTAssertTrue(search.lastQuery.isEmpty)
+    }
+
     /// 2.0.1: closing the navigation panel before a book search answered
     /// left “无结果” behind on reopening. `EPUBReaderViewModel` reruns the
     /// search when `wasInterrupted` is set (`resumeInterruptedSearch`).
@@ -7985,6 +8032,20 @@ private final class TestTranslationCredentialStore: TranslationCredentialStoring
 /// Only `search` does anything: it answers at once, or waits until cancelled.
 @MainActor
 private final class SearchingReaderController: UIViewController, PublicationReaderController {
+    var batchSizeForTest = 1
+    var failAfterBatch = false
+
+    func searchInBatches(
+        _ query: String,
+        receive: @MainActor ([Locator]) async throws -> Void
+    ) async throws {
+        let hits = try await search(query)
+        if let row = hits.first {
+            try await receive(Array(repeating: row, count: batchSizeForTest))
+        }
+        if failAfterBatch { throw ReaderSearchError.failed }
+    }
+
     var answersAtOnce = true
     private(set) var queries: [String] = []
     private(set) var cancellations = 0

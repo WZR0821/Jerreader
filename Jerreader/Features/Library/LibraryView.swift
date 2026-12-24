@@ -1140,8 +1140,16 @@ struct LibraryView: View {
                 try? fileManager.removeItem(at: url)
                 try fileManager.copyItem(at: placedBook, to: url)
             } else {
-                url = temporary.appendingPathComponent("Jerreader 测试书.txt")
-                try SampleBookUITestText.body.write(to: url, atomically: true, encoding: .utf8)
+                if ProcessInfo.processInfo.arguments.contains("--jerreader-search-batches") {
+                    // Keep the normal reading and pagination fixtures unchanged.
+                    url = temporary.appendingPathComponent("Jerreader 搜索测试书.txt")
+                    let lines = (1...165).map { "A lantern lights the platform at station \($0)." }
+                    let body = (["第一章 雨夜", "A single beacon is visible."] + lines).joined(separator: "\n\n")
+                    try body.write(to: url, atomically: true, encoding: .utf8)
+                } else {
+                    url = temporary.appendingPathComponent("Jerreader 测试书.txt")
+                    try SampleBookUITestText.body.write(to: url, atomically: true, encoding: .utf8)
+                }
             }
         } catch {
             return

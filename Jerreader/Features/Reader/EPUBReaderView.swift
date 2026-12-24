@@ -3871,6 +3871,7 @@ private struct ReaderNavigationSheet: View {
                     .foregroundStyle(.secondary)
 
                 TextField("搜索整本书", text: $query)
+                    .accessibilityIdentifier("reader-search-query")
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .submitLabel(.search)
@@ -3889,6 +3890,7 @@ private struct ReaderNavigationSheet: View {
                 }
 
                 Button(model.isSearching ? "搜索中…" : "搜索") { model.search(query) }
+                    .accessibilityIdentifier("reader-search-submit")
                     .font(.subheadline.weight(.semibold))
                     .disabled(model.isSearching || query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }

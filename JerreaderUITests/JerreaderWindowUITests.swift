@@ -645,6 +645,56 @@ final class JerreaderWindowUITests: XCTestCase {
         XCTAssertEqual(progress(), original, "Previous page must recover original progress")
     }
 
+    func testBookSearchResumesAndChangesQuery() {
+        executionTimeAllowance = 260
+        continueAfterFailure = false
+        launch(quickTranslation: true, extra: ["--jerreader-search-batches"])
+        defer { app.terminate() }
+        XCTAssertTrue(page.waitForExistence(timeout: 25))
+        let query = app.textFields["reader-search-query"]
+        let more = app.buttons["继续加载"].firstMatch
+        let done = app.navigationBars["阅读导航"].buttons["完成"].firstMatch
+        func openSearch() {
+            let title = app.buttons["reader-title-button"]
+            XCTAssertTrue(title.waitForExistence(timeout: 10))
+            title.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            XCTAssertTrue(done.waitForExistence(timeout: 10))
+            if !query.exists {
+                let tab = app.buttons["搜索"].firstMatch
+                XCTAssertTrue(tab.waitForExistence(timeout: 8))
+                tab.tap()
+            }
+            XCTAssertTrue(query.waitForExistence(timeout: 8))
+        }
+        func submit(_ term: String) {
+            query.tap()
+            query.typeText(term)
+            app.buttons["reader-search-submit"].tap()
+        }
+        func expect(_ title: String) {
+            XCTAssertTrue(app.staticTexts[title].firstMatch.waitForExistence(timeout: 22), title)
+        }
+        openSearch()
+        submit("lantern")
+        expect("已显示 80 条")
+        attach("u5-search-first")
+        done.tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 8))
+        openSearch()
+        expect("已显示 80 条")
+        more.tap()
+        expect("已显示 160 条")
+        attach("u5-search-resume")
+        more.tap()
+        expect("找到 165 处匹配")
+        XCTAssertFalse(more.exists)
+        app.buttons["清除搜索"].firstMatch.tap()
+        submit("beacon")
+        expect("找到 1 处匹配")
+        XCTAssertFalse(app.staticTexts["找到 165 处匹配"].firstMatch.exists)
+        attach("u5-search-changed")
+    }
+
     func testRulerOnTextPDFAndComic() throws {
         executionTimeAllowance = 300
         continueAfterFailure = false
