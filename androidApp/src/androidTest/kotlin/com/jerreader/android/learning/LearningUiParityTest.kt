@@ -1482,7 +1482,7 @@ class LearningUiParityTest {
             waitFor("吃"); capture("android-contextual-result")
             reveal("加入生词本"); tap("加入生词本"); waitFor("取消收藏")
             tap("取消收藏"); waitFor("加入生词本")
-            tap("复制词条"); waitFor("词条已复制。")
+            tap("复制词条"); waitFor("词条内容已复制到剪贴板。"); tap("好")
             reveal("开始解析"); tap("开始解析"); waitFor("重新解析")
             // The disclosure shares its title with the card above it: go to the end and take the lower one.
             settleScreen(); repeat(4) { scrollForward() }
@@ -1522,7 +1522,7 @@ class LearningUiParityTest {
     }
     @Test fun contextualPersistenceFailure() {
         launchContextual(failSave = true).use {
-            waitFor("历史保存失败，释义仍可查看；可点击收藏重试。")
+            waitFor("释义仍可查看；可点击收藏重试保存。"); tap("好")
             waitFor("吃"); capture("android-contextual-save-failure")
         }
     }

@@ -160,6 +160,8 @@ fun ContextualLookupSheet(
     var status by remember { mutableStateOf<String?>(null) }
     var contextExpanded by remember { mutableStateOf(false) }
     var details by remember { mutableStateOf(false) }
+    // iOS `LearningAlert`: title and message with 好; what went wrong, and 已复制.
+    var alert by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     fun invalidate() {
         revision++; lookupSession.invalidate(); aiSession.invalidate()
@@ -168,14 +170,14 @@ fun ContextualLookupSheet(
     }
     fun submit(chosen: JapaneseChineseLexicon.Entry? = null) {
         val word = query.trim()
-        if (word.isEmpty() || textCharacterCount(word) > 80) { status = "请输入 1–80 个字符的词语或短语。"; return }
+        if (word.isEmpty() || textCharacterCount(word) > 80) { alert = "请输入词语" to "请输入 1–80 个字符的词语或短语。"; return }
         focus.clearFocus()
         invalidate()
         val token = revision
         val direction = language
         loading = true
         lookupSession.launch(timeoutMillis = 30_000,
-            onTimeout = { if (revision == token) { revision++; loading = false; status = "查词等待超时，请重试。" } },
+            onTimeout = { if (revision == token) { revision++; loading = false; alert = "查词等待超时" to "请检查网络后重试，本地词典仍可使用。" } },
             onFinished = { if (revision == token) loading = false }) {
             try {
                 val local = if (direction == LanguageCode.JAPANESE) withContext(Dispatchers.IO) { dictionary() } else null
@@ -212,19 +214,22 @@ fun ContextualLookupSheet(
                     countHint = recorded?.countHint
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (error: Exception) { if (revision == token) status = if (result != null) "历史保存失败，释义仍可查看；可点击收藏重试。" else error.message ?: "查词失败，请修改词语后重试。" }
+            catch (error: Exception) {
+                if (revision == token) alert = if (result != null) "历史保存失败" to "释义仍可查看；可点击收藏重试保存。"
+                else "无法完成查词" to (error.message ?: "请检查输入后重试。")
+            }
         }
     }
     fun copyEntry(value: WordExplanation) {
         clipboard.setText(AnnotatedString(value.surfaceForm + "\n" + value.contextualDictionaryEntry +
             value.sentenceContext?.let { "\n书中语境：$it" }.orEmpty()))
-        status = "词条已复制。"
+        alert = "已复制" to "词条内容已复制到剪贴板。"
     }
     fun toggleFavorite(value: WordExplanation) {
         val token = revision
         loading = true
         lookupSession.launch(timeoutMillis = 30_000,
-            onTimeout = { if (revision == token) { revision++; loading = false; status = "保存等待超时，请重试。" } },
+            onTimeout = { if (revision == token) { revision++; loading = false; alert = "无法更新收藏" to "保存等待超时，请重试。" } },
             onFinished = { if (revision == token) loading = false }) {
             try {
                 val snapshot = record ?: onRecord(value)
@@ -232,9 +237,9 @@ fun ContextualLookupSheet(
                 val favorite = !snapshot.isFavorite
                 check(onFavorite(snapshot, favorite)) { "词条已删除，请重新查询。" }
                 ensureActive()
-                if (revision == token) { record = snapshot.copy(isFavorite = favorite); status = if (favorite) "已加入生词本，保留本次原句。" else "已取消收藏。" }
+                if (revision == token) record = snapshot.copy(isFavorite = favorite)
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (error: Exception) { if (revision == token) status = error.message ?: "保存失败，请重试。" }
+            catch (error: Exception) { if (revision == token) alert = "无法更新收藏" to (error.message ?: "请稍后重试。") }
         }
     }
     fun analyse(value: WordExplanation) {
@@ -243,7 +248,7 @@ fun ContextualLookupSheet(
         val token = revision
         aiSession.invalidate(); analyzing = true
         aiSession.launch(timeoutMillis = 70_000,
-            onTimeout = { if (revision == token) { analyzing = false; status = "AI 解析等待超时，请重试。" } },
+            onTimeout = { if (revision == token) { analyzing = false; alert = "AI 解析等待超时" to "请检查网络后重试。词典释义仍可查看。" } },
             onFinished = { if (revision == token) analyzing = false }) {
             try {
                 val response = withContext(Dispatchers.IO) {
@@ -259,9 +264,9 @@ fun ContextualLookupSheet(
                     if (stored) ai = response.explanation
                     else status = "词条的原句已改变，请重新查询后解析。"
                 }
-            } catch (timeout: TimeoutCancellationException) { if (revision == token) status = "AI 解析等待超时，请重试。" }
+            } catch (timeout: TimeoutCancellationException) { if (revision == token) alert = "AI 解析等待超时" to "请检查网络后重试。词典释义仍可查看。" }
             catch (cancelled: CancellationException) { throw cancelled }
-            catch (error: Exception) { if (revision == token) status = error.message ?: "请先在设置中配置 AI 服务。" }
+            catch (error: Exception) { if (revision == token) alert = "AI 解析未完成" to (error.message ?: "请检查 API 配置或网络后重试。") }
         }
     }
     fun changeSense() {
@@ -287,7 +292,7 @@ fun ContextualLookupSheet(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                status = error.message ?: "无法朗读，请检查系统语音。"
+                alert = "无法播放发音" to (error.message ?: "系统语音暂时不可用。")
             }
         }
     }
@@ -431,6 +436,14 @@ fun ContextualLookupSheet(
             }
         }
       }
+    }
+    alert?.let { (title, message) ->
+        com.jerreader.shared.ui.JerreaderAlertDialog(
+            onDismissRequest = { alert = null },
+            title = { Text(title) },
+            text = { Text(message) },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { alert = null }) { Text("好") } }
+        )
     }
     }
 }
