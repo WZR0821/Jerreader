@@ -210,7 +210,7 @@ internal fun RecentPracticePanel(graph: AppGraph, onGuide: () -> Unit) {
         }
         // Two to a row at one width; large text takes a single column.
         val more = buildList {
-            if (cacheLines.isNotEmpty()) add(PracticeChoice("从翻译缓存出题 · 本机练习", "practice-cache") {
+            if (cacheLines.isNotEmpty()) add(PracticeChoice("从翻译缓存出题", "practice-cache") {
                 cacheOffset = 0
                 start(cacheLines.take(5))
             })

@@ -2036,7 +2036,7 @@ class LearningUiParityTest {
     @Test fun choosingEachMatchingCacheOriginRoutesToThatExactBook() {
         launch(locations = true).use {
             tap("练习")
-            val start = "从翻译缓存出题 · 本机练习"
+            val start = "从翻译缓存出题"
             reveal(start); tap(start)
             waitFor("练习 1 / 1")
             tapNode(waitForContaining("看").let { find("看答案") ?: find("看译文") ?: it })

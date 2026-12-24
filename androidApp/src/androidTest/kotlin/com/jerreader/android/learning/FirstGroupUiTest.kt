@@ -153,7 +153,7 @@ class FirstGroupUiTest {
         ActivityScenario.launch<LearningUiFixtureActivity>(Intent(instrumentation.targetContext, LearningUiFixtureActivity::class.java)
             .putExtra("empty", true).putExtra("cachePractice", true).putExtra("cachePaging", true)).use {
             tap("练习")
-            tap("从翻译缓存出题 · 本机练习")
+            tap("从翻译缓存出题")
             waitFor("雨停了。")
             tap("看答案")
             tap("模糊")
@@ -199,7 +199,7 @@ class FirstGroupUiTest {
         ActivityScenario.launch<LearningUiFixtureActivity>(Intent(instrumentation.targetContext, LearningUiFixtureActivity::class.java)
             .putExtra("empty", true).putExtra("cachePractice", true)).use {
             tap("练习")
-            tap("从翻译缓存出题 · 本机练习")
+            tap("从翻译缓存出题")
             waitFor("雨停了。")
             check(find("讲解") == null)
             capture("cache-cloze")
@@ -213,7 +213,7 @@ class FirstGroupUiTest {
             capture("cache-favorited")
             tap("完成")
             check(find("今天复习 · 已译句 1") == null)
-            tap("从翻译缓存出题 · 本机练习")
+            tap("从翻译缓存出题")
             tap("看答案")
             waitFor("取消收藏")
             tap("取消收藏")

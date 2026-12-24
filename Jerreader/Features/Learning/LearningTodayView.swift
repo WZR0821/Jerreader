@@ -663,7 +663,7 @@ struct RecentPracticePanel: View {
                     Button {
                         cacheOffset = 0
                         launch = PracticeLaunch(sentences: Array(cacheLines.prefix(5)))
-                    } label: { secondaryLabel("从翻译缓存出题 · 本机练习") }
+                    } label: { secondaryLabel("从翻译缓存出题") }
                     .accessibilityIdentifier("practice-cache")
                 }
                 if !recent.isEmpty {
