@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import android.view.KeyEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import com.jerreader.android.JerreaderApplication
@@ -118,18 +119,69 @@ class SinglePublicationEntryTest {
         Unit
     }
 
-    private suspend fun opened(tag: String, hash: String, format: String, count: Int, enter: suspend () -> Unit) {
+    private suspend fun pickedBook(name: String, tag: String, hash: String, format: String, count: Int) {
+        val before = graph.repository.observeBooks().first()
+        val existing = before.singleOrNull { it.sourceFingerprint == hash }
+        check(before.size == count - if (existing == null) 1 else 0)
+        val stored = existing?.let {
+            PublicationIntegrity.capture(graph.publicationStore.resolvePublication(it.publicationFileName))
+        }
+        opened(tag, hash, format, count) { monitor ->
+            pick(name, format == "comic", tag)
+            with(ui) {
+                val title = if (existing == null) "导入成功" else "无法导入文档"
+                waitForNode("import result") { it.says(title) }
+                val books = graph.repository.observeBooks().first()
+                check(books.size == count)
+                val book = books.single { it.sourceFingerprint == hash }
+                check(book.sourceFormat == format)
+                val message = if (existing == null) {
+                    check(book.lastOpenedAtEpochMillis == null)
+                    val kind = if (format == "comic") "漫画" else format.uppercase()
+                    "《${book.title}》已作为 $kind 加入书架。"
+                } else {
+                    check(book.id == existing.id && book.publicationFileName == existing.publicationFileName)
+                    check(PublicationIntegrity.isUnchanged(checkNotNull(stored)))
+                    "这本电子书已经在书架中，无需重复导入。"
+                }
+                waitForNode("import result detail") { it.says(message) }
+                capture("entry-$tag-notice")
+                click("好")
+                waitForGone("import result") { it.says(title) }
+                // Files with the same name can share a title. Only the new copy is unread.
+                fun spine(node: AccessibilityNodeInfo): Boolean {
+                    val label = node.contentDescription?.toString() ?: return false
+                    return label.startsWith(book.title + "，") &&
+                        (existing != null || label.endsWith("，还没读")) && node.isClickable
+                }
+                fun onDesk(node: AccessibilityNodeInfo) = spine(node) &&
+                    node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK && it.label?.toString() == "打开" }
+                val binding = waitForNode("imported book on shelf", ::spine)
+                if (!onDesk(binding)) click("put imported book on desk", ::spine)
+                waitForNode("imported book ready to open", ::onDesk)
+                check(monitor.hits == 0) { "Picking a file must not open the reader" }
+                click("open imported book", ::onDesk)
+            }
+        }
+    }
+
+    private suspend fun opened(
+        tag: String, hash: String, format: String, count: Int,
+        enter: suspend (android.app.Instrumentation.ActivityMonitor) -> Unit
+    ) {
         val comic = format == "comic"
         val target = if (comic) ComicReaderActivity::class.java else ReaderActivity::class.java
         val monitor = runner.addMonitor(target.name, null, false)
         try {
-            enter()
+            enter(monitor)
             val reader: Activity = checkNotNull(runner.waitForMonitorWithTimeout(monitor, 35_000))
             check(target.isInstance(reader))
             val books = graph.repository.observeBooks().first()
             check(books.size == count)
             val book = books.single { it.sourceFingerprint == hash }
             check(book.sourceFormat == format && book.title.isNotBlank())
+            val idKey = if (comic) ComicReaderActivity.EXTRA_BOOK_ID else ReaderActivity.EXTRA_BOOK_ID
+            check(reader.intent.getStringExtra(idKey) == book.id)
             val original = PublicationIntegrity.capture(graph.publicationStore.resolvePublication(book.publicationFileName))
             check(original.sha256 == book.fingerprint)
             check(original.byteCount == book.fileSize)
@@ -166,16 +218,14 @@ class SinglePublicationEntryTest {
         withSample("样本.epub") { name, _, hash ->
             pick(name, false, "cancel", cancel = true)
             check(graph.repository.observeBooks().first().isEmpty())
-            opened("epub", hash, "epub", 1) { pick(name, false, "epub") }
-            opened("repeat", hash, "epub", 1) { pick(name, false, "repeat") }
+            pickedBook(name, "epub", hash, "epub", 1)
+            pickedBook(name, "repeat", hash, "epub", 1)
         }
         for ((index, file) in listOf("新书.epub", "样本.pdf", "样本.txt", "样本.docx", "样本.cbz").withIndex()) {
             withSample(file) { name, _, hash ->
                 val ext = file.substringAfterLast('.')
                 val tag = if (index == 0) "same-name" else ext
-                opened(tag, hash, if (ext == "cbz") "comic" else ext, index + 2) {
-                    pick(name, ext == "cbz", tag)
-                }
+                pickedBook(name, tag, hash, if (ext == "cbz") "comic" else ext, index + 2)
             }
         }
     }
@@ -189,9 +239,12 @@ class SinglePublicationEntryTest {
         }
         withSample("冒充.epub") { _, uri, _ ->
             handOver(uri)
+            ui.waitForNode("import failure") { with(ui) { it.says("无法导入文档") } }
             ui.waitForNode("EPUB mismatch") { with(ui) { it.mentions("这不是 EPUB 文件") } }
             ui.capture("entry-view-invalid")
             check(graph.repository.observeBooks().first().isEmpty())
+            ui.click("好")
+            ui.waitForGone("import failure") { with(ui) { it.says("无法导入文档") } }
         }
         for ((index, ext) in listOf("epub", "pdf").withIndex()) {
             withSample("样本.$ext") { _, uri, hash ->
