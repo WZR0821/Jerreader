@@ -188,9 +188,17 @@ struct VocabularyView: View {
 
     private var sheetMargin: CGFloat { JerreaderTheme.pagePadding + 11 }
 
-    private func paperRow<Content: View>(last: Bool = false, @ViewBuilder _ content: () -> Content) -> some View {
+    /// The drawers stand in the cabinet even with no books yet.
+    private var showsDrawers: Bool { segment == .words && (menuFilter == .none || menuFilter == .soundEffect) }
+
+    /// With no cabinet above it, the search strip is the top of the paper and rounds its own corners.
+    private var paperIsBare: Bool { data.shelf.isEmpty && !showsDrawers }
+
+    private func paperRow<Content: View>(first: Bool = false, last: Bool = false, @ViewBuilder _ content: () -> Content) -> some View {
         let radius: CGFloat = last ? drawerLook.palette.radii.drawer : 0
-        let shape = UnevenRoundedRectangle(bottomLeadingRadius: radius, bottomTrailingRadius: radius)
+        let top: CGFloat = first ? drawerLook.palette.radii.drawer : 0
+        let shape = UnevenRoundedRectangle(topLeadingRadius: top, bottomLeadingRadius: radius,
+                                           bottomTrailingRadius: radius, topTrailingRadius: top)
         return content()
             .frame(maxWidth: .infinity, alignment: .leading)
             .listRowInsets(EdgeInsets(top: 0, leading: sheetMargin + 10, bottom: 0, trailing: sheetMargin + 10))
@@ -207,8 +215,8 @@ struct VocabularyView: View {
     /// The book and its cached spine stay identifiable after a filter change.
     @ViewBuilder
     private var shelfStrip: some View {
-        let drawers = segment == .words && (menuFilter == .none || menuFilter == .soundEffect)
-        if !data.shelf.isEmpty || drawers {
+        let drawers = showsDrawers
+        if !paperIsBare {
             Group {
                 let layout = sizeCategory >= .xxLarge ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
                 VStack(spacing: 0) {
@@ -332,7 +340,7 @@ struct VocabularyView: View {
         return List {
             shelfStrip
             bookHeader
-            paperRow {
+            paperRow(first: paperIsBare) {
                 HStack(spacing: JerreaderSpacing.xs) {
                     LearningSearchField(text: $searchText, prompt: "搜索词语、原文或译文")
                     Menu {
@@ -587,7 +595,8 @@ struct VocabularyView: View {
         return List {
             shelfStrip
             bookHeader
-            paperRow {
+            // Cards follow as sheets of their own, so a bare strip also closes its bottom before them.
+            paperRow(first: paperIsBare, last: paperIsBare && !items.isEmpty) {
                 HStack(spacing: JerreaderSpacing.xs) {
                     LearningSearchField(text: $searchText, prompt: "搜索原文、译文或书名")
                     Menu {
@@ -608,7 +617,7 @@ struct VocabularyView: View {
                 .offset(y: paperOffset).clipped()
             }
             if items.isEmpty {
-                controlRow {
+                paperRow(last: true) {
                     if bookID != nil, searchText.isEmpty, sentenceSource == .all {
                         Text("这本还没有收下的词句")
                             .font(.headline)
@@ -982,8 +991,13 @@ struct QuizNotesView: View {
                 }.buttonStyle(.plain)
             }
             if rows.isEmpty && cards.isEmpty {
-                Text(search.isEmpty ? "在词条、收藏句或答题讲解中保存笔记后，可在这里查看。" : "没有匹配的笔记。")
-                    .foregroundStyle(JerreaderTheme.secondaryText)
+                LearningCard {
+                    HStack(spacing: JerreaderSpacing.sm) {
+                        JerreaderIconTile(systemImage: search.isEmpty ? "note.text" : "magnifyingglass")
+                        Text(search.isEmpty ? "在词条、收藏句或答题讲解中保存笔记后，可在这里查看。" : "没有匹配的笔记。")
+                            .foregroundStyle(JerreaderTheme.secondaryText)
+                    }
+                }
             }
             ForEach(rows) { answer in
                 NavigationLink {

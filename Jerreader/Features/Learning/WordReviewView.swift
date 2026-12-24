@@ -652,28 +652,32 @@ struct ReviewSessionView: View {
 
     // MARK: 管理复习（词语）
 
+    @ViewBuilder
     private var manageSection: some View {
-        VStack(alignment: .leading, spacing: JerreaderSpacing.md) {
-            LearningSectionHeading(title: "管理复习")
-            ForEach(manageWords.filter { !$0.lookupKey.hasPrefix("demo|") }) { word in
-                let state = LearningStore.state(of: word)
-                LearningCard {
-                    Text(word.surfaceForm).font(.headline)
-                    HStack(spacing: 6) {
-                        LearningKindDot(tint: VocabularyStatus.of(state).tint)
-                        Text(manageStatusText(state))
-                            .font(.caption).foregroundStyle(JerreaderTheme.secondaryText)
+        let words = manageWords.filter { !$0.lookupKey.hasPrefix("demo|") }
+        if !words.isEmpty {
+            VStack(alignment: .leading, spacing: JerreaderSpacing.md) {
+                LearningSectionHeading(title: "管理复习")
+                ForEach(words) { word in
+                    let state = LearningStore.state(of: word)
+                    LearningCard {
+                        Text(word.surfaceForm).font(.headline)
+                        HStack(spacing: 6) {
+                            LearningKindDot(tint: VocabularyStatus.of(state).tint)
+                            Text(manageStatusText(state))
+                                .font(.caption).foregroundStyle(JerreaderTheme.secondaryText)
+                        }
+                        LearningActions {
+                            Button(state.paused ? "恢复" : "暂停") {
+                                var updated = state
+                                updated.paused.toggle()
+                                saveManaged(updated, word: word)
+                            }
+                            Button("重置进度") {
+                                resetWord = word
+                            }
+                        }.buttonStyle(LearningActionStyle(kind: .tinted))
                     }
-                    LearningActions {
-                        Button(state.paused ? "恢复" : "暂停") {
-                            var updated = state
-                            updated.paused.toggle()
-                            saveManaged(updated, word: word)
-                        }
-                        Button("重置进度") {
-                            resetWord = word
-                        }
-                    }.buttonStyle(LearningActionStyle(kind: .tinted))
                 }
             }
         }
@@ -936,8 +940,15 @@ struct ReviewPickerView: View {
             .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
             .listRowSeparator(.hidden).listRowBackground(Color.clear)
             Section {
-                if failed { Text("未能载入复习内容。").foregroundStyle(.red) }
-                else if options.isEmpty { Text("这个范围内还没有卡片。") }
+                if failed || options.isEmpty {
+                    Group {
+                        if failed { Text("未能载入复习内容。").foregroundStyle(.red) }
+                        else { Text("这个范围内还没有卡片。") }
+                    }
+                    .listRowInsets(EdgeInsets(top: 12, leading: 28, bottom: 12, trailing: 28))
+                    .listRowBackground(StoreGroupPanel(top: true, bottom: true, paper: true).padding(.horizontal, 16))
+                    .listRowSeparator(.hidden)
+                }
                 ForEach(options) { row in
                     Button {
                         if !chosen.insert(row.id).inserted { chosen.remove(row.id) }

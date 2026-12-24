@@ -30,8 +30,11 @@ struct GrammarNotebookView: View {
                 || LearningItemActions(context: context).sentences(of: item).contains { $0.sourceText.localizedCaseInsensitiveContains(search) }
         }
         let bookIDs = Set(books.map(\.id))
+        // Empty, the guidance moves onto the empty card instead of lying on the scene.
+        let bare = search.isEmpty && visibleNotes.isEmpty && visiblePoints.isEmpty
+        let guidance = "在解析结果中保存已有解释，可在这里编辑标题、语言、解释和标签。"
         LearningPage(embedded: embedded) {
-            LearningHint(text: "在解析结果中保存已有解释，可在这里编辑标题、语言、解释和标签。")
+            if !bare { LearningHint(text: guidance) }
             LearningTextField(title: "搜索标题、原句、解释或标签", text: $search, systemImage: "magnifyingglass")
                 .accessibilityIdentifier("grammar-search")
             GrammarPointLibrarySection(points: visiblePoints)
@@ -82,6 +85,7 @@ struct GrammarNotebookView: View {
                         Text(search.isEmpty ? "还没有语法点或收藏。" : "没有找到匹配的语法。")
                             .foregroundStyle(JerreaderTheme.secondaryText)
                     }
+                    if bare { LearningHint(text: guidance) }
                 }
             }
         }
