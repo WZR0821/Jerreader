@@ -28,13 +28,14 @@ data class QuizSession(val set: QuizSetEntity, val questions: List<QuizQuestionE
 /** 讲题 prompt (one question, plain text, short: the reader asked for it, so it costs a little). */
 object QuizExplainPrompt {
     const val MAX_OUTPUT_TOKENS = 450
-    const val SYSTEM = "你是语言老师。用中文三句内讲清这题为什么选这个；最后一行写一个好记的抓手，以“记：”开头。"
-    fun user(prompt: String, sentence: String?, correct: String, chosen: String): String =
+    const val SYSTEM = "你是语言老师。用中文三句内讲清这题为什么选这个、我的选择错在哪；最后一行写一个好记的抓手，以“记：”开头。"
+    fun user(prompt: String, sentence: String?, options: List<String>, correct: String, chosen: String): String =
         buildString {
             append("题：").append(prompt)
-            if (!sentence.isNullOrBlank()) append("\n句：").append(sentence)
+            if (!sentence.isNullOrBlank()) append("\n").append(sentence)
+            append("\n选项：").append(options.joinToString(" / "))
             append("\n正确：").append(correct)
-            append("\n我选：").append(chosen)
+            append("\n我选的：").append(chosen)
         }
 }
 
@@ -235,12 +236,13 @@ class QuizRepository(
 
     /** 讲一下: asks once, stores the text on the answer. Null when nothing could be asked or it failed. */
     suspend fun explain(ai: StructuredAIPort, answerId: String, view: QuizQuestionView, chosen: String): String? {
-        val (sentence, correct) = when (view) {
-            is QuizQuestionView.Choice -> view.sentence to view.correctText
-            is QuizQuestionView.Order -> null to view.correctText
+        val user = when (view) {
+            is QuizQuestionView.Choice -> QuizExplainPrompt.user(view.prompt, view.sentence, view.options, view.correctText, chosen)
+            // As iOS: an order question has no sentence and no options of its own.
+            is QuizQuestionView.Order -> QuizExplainPrompt.user(view.prompt, null, emptyList(), view.correctText, chosen)
         }
         val text = ai.runText(
-            AIFeature.QUIZ_EXPLAIN, QuizExplainPrompt.SYSTEM, QuizExplainPrompt.user(view.prompt, sentence, correct, chosen),
+            AIFeature.QUIZ_EXPLAIN, QuizExplainPrompt.SYSTEM, user,
             QuizExplainPrompt.MAX_OUTPUT_TOKENS, AITrigger.Manual, StructuredModelChoice.Learning, 0.2 // temperature as iOS (LearningItemActions)
         ) ?: return null
         if (text.isBlank() || dao.updateAnswerExplanation(answerId, text, null) != 1) return null

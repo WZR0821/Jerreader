@@ -292,7 +292,7 @@ fun SettingsNavigationRow(
 
 /** Read-only values use compact cards at the root and standard Form rows below it. */
 @Composable
-fun SettingsValueRow(label: String, value: String, modifier: Modifier = Modifier, highlightsValue: Boolean = false, compact: Boolean = true) {
+fun SettingsValueRow(label: String, value: String, modifier: Modifier = Modifier, highlightsValue: Boolean = false, compact: Boolean = true, showDivider: Boolean = true) {
     val content: @Composable RowScope.() -> Unit = {
         val style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge
         Text(label, modifier = Modifier.weight(1f), style = style)
@@ -307,7 +307,7 @@ fun SettingsValueRow(label: String, value: String, modifier: Modifier = Modifier
     if (compact) Row(
         modifier = modifier.fillMaxWidth().heightIn(min = 52.dp).padding(vertical = 8.dp, horizontal = 13.dp),
         verticalAlignment = Alignment.CenterVertically, content = content
-    ) else SettingsRowFrame(modifier = modifier, content = content)
+    ) else SettingsRowFrame(modifier = modifier, showDivider = showDivider, content = content)
 }
 
 /**

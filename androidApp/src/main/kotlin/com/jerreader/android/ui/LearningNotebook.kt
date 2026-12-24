@@ -57,6 +57,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.text.selection.SelectionContainer
+import com.jerreader.shared.ui.SettingsValueRow
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
@@ -1251,86 +1254,130 @@ private fun QuizNotebook(graph: AppGraph, search: String, setSearch: (String) ->
         }
     }
     var current by rememberSaveable { mutableStateOf<String?>(null) }
-    val selected = all.firstOrNull { it.answer.id == current && it.answer.explanationNote != null }
-    if (selected != null) {
-        QuizNoteEditor(graph, selected) { current = null }
-        return
-    }
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), contentPadding = PaddingValues(bottom = 108.dp)) {
+    // iOS `LearningPage`: the search field, then a paper card for every note, 16 apart.
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
+        contentPadding = PaddingValues(bottom = 108.dp)) {
         item { JerreaderSearchField(value = search, onValueChange = setSearch, placeholder = "搜索书名、笔记、标签、原题或讲解",
             modifier = Modifier.fillMaxWidth().testTag("quiz-note-search")) }
         items(cards, key = { it.key }) { note -> CardNoteButton(graph, note, preview = true) }
         if (notes.isEmpty() && cards.isEmpty()) item { Text(if (search.isBlank()) "在词条、收藏句或答题讲解中保存笔记后，可在这里查看。" else "没有匹配的笔记。",
-            modifier = Modifier.padding(vertical = 20.dp)) }
+            color = MaterialTheme.colorScheme.plainSecondary) }
         items(notes, key = { it.answer.id }) { row ->
-            Column(Modifier.fillMaxWidth().clickable { current = row.answer.id }.padding(vertical = 14.dp)) {
-                Text(QuizQuestionView.parse(row.type, row.payloadJson)?.prompt ?: "笔记详情", style = JerreaderLearningType.headline)
-                Text(readerAnswerDisplay(row.answer.explanationNote.orEmpty()), maxLines = 3, overflow = TextOverflow.Ellipsis)
+            LearningCard(Modifier.clickable { current = row.answer.id }) {
+                QuizQuestionView.parse(row.type, row.payloadJson)?.let {
+                    Text(it.prompt, style = JerreaderLearningType.headline, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+                row.bookTitle?.takeIf { it.isNotBlank() }?.let {
+                    Text(it, style = JerreaderLearningType.caption, color = MaterialTheme.colorScheme.plainSecondary)
+                }
+                Text(row.answer.explanationNote.orEmpty(), maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Text(java.text.SimpleDateFormat("yyyy年M月d日", java.util.Locale.CHINA).format(java.util.Date(row.answer.answeredAtEpochMillis)),
+                    style = JerreaderLearningType.caption, color = MaterialTheme.colorScheme.plainSecondary)
             }
+        }
+    }
+    all.firstOrNull { it.answer.id == current && it.answer.explanationNote != null }?.let { row ->
+        QuizNoteEditor(graph, row) { current = null }
+    }
+}
+
+/** A page iOS pushes, as a grouped form under a back button: a full-screen window over the page that opened it. */
+@Composable
+internal fun LearningFormPage(title: String, onBack: () -> Unit, content: @Composable () -> Unit) {
+    // A dialog window reads the system density again, so hand the app's in.
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onBack,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides density) {
+            SettingsPage(title = title, onBack = onBack, backTitle = "", content = content)
         }
     }
 }
 
+/** One row of an iOS inset-grouped `List`: the rows share a card, its ends rounded, inset hairlines between. */
 @Composable
-internal fun QuizHistory(graph: AppGraph, initialSet: String? = null, resume: (String) -> Unit) {
+private fun GroupedListRow(first: Boolean, last: Boolean, onClick: (() -> Unit)?, content: @Composable ColumnScope.() -> Unit) {
+    val top = if (first) com.jerreader.shared.ui.FormCardRadius else 0.dp
+    val bottom = if (last) com.jerreader.shared.ui.FormCardRadius else 0.dp
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(top, top, bottom, bottom)).background(jerreaderPalette.paper)
+        .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = com.jerreader.shared.ui.FormRowMinHeight).padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
+            if (onClick != null) com.jerreader.shared.ui.JerreaderNavigationChevron()
+        }
+        if (!last) com.jerreader.shared.ui.JerreaderRowSeparator(start = 20.dp)
+    }
+}
+
+@Composable
+internal fun QuizHistory(graph: AppGraph, resume: (String) -> Unit) {
     val dao = graph.database.sessionDao()
     val groups by remember(dao) { dao.history(DemoLearningSeed.DEMO_SCOPE_JSON) }.collectAsStateWithLifecycle(emptyList())
-    var group by rememberSaveable(initialSet) { mutableStateOf(initialSet) }
-    val requested = initialSet?.takeIf { it == group }
-    val all by remember(dao, requested) {
-        dao.answers(DemoLearningSeed.DEMO_SCOPE_JSON, requested)
-    }.collectAsStateWithLifecycle(emptyList())
-    var current by rememberSaveable { mutableStateOf<String?>(null) }
-    val selected = all.firstOrNull { it.answer.id == current && it.answer.setId == group }
-    if (selected != null) {
-        QuizNoteEditor(graph, selected, "返回答卷") { current = null }
-        return
+    var sheet by rememberSaveable { mutableStateOf<String?>(null) }
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp),
+        contentPadding = PaddingValues(top = 16.dp, bottom = com.jerreader.shared.ui.LocalDockClearance.current)) {
+        if (groups.isEmpty()) item {
+            GroupedListRow(true, true, null) { Text("练习后，答卷和讲解会保存在这里。", color = MaterialTheme.colorScheme.plainSecondary) }
+        }
+        itemsIndexed(groups, key = { _, set -> set.id }) { index, set ->
+            // iOS：本机练习和已译句复习只写名字，其余带题数。
+            val label = when (runCatching { org.json.JSONObject(set.scopeJson).optString("direct") }.getOrNull()) {
+                "review" -> "已译句复习"
+                "practice" -> "本机练习"
+                else -> (if (set.status == "done") "查看答卷" else "继续答题") + " · ${set.questionCount} 题"
+            }
+            GroupedListRow(index == 0, index == groups.lastIndex,
+                { if (set.status == "done") sheet = set.id else resume(set.id) }) {
+                Text(label)
+                Text(java.text.SimpleDateFormat("M月d日 HH:mm", java.util.Locale.CHINA).format(java.util.Date(set.createdAtEpochMillis)),
+                    style = JerreaderLearningType.caption, color = MaterialTheme.colorScheme.plainSecondary)
+            }
+        }
     }
-    androidx.activity.compose.BackHandler(enabled = group != null) { group = null }
-    val rows = all.filter { it.answer.setId == group && it.status != "removed" }.distinctBy { it.answer.questionId }
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(bottom = com.jerreader.shared.ui.LocalDockClearance.current)) {
-        if (group != null) {
-            item { TextButton(onClick = { group = null }) { Text("返回练习记录") } }
-            if (rows.isEmpty()) item { Text("没有有效答题记录。") }
-            items(rows, key = { it.answer.id }) { row ->
+    sheet?.let { QuizAnswerSheet(graph, it) { sheet = null } }
+}
+
+/** iOS `QuizAnswerSheet`, a pushed page over the history or the result. */
+@Composable
+internal fun QuizAnswerSheet(graph: AppGraph, setId: String, close: () -> Unit) {
+    val dao = graph.database.sessionDao()
+    val all by remember(dao, setId) { dao.answers(DemoLearningSeed.DEMO_SCOPE_JSON, setId) }.collectAsStateWithLifecycle(emptyList())
+    var current by rememberSaveable { mutableStateOf<String?>(null) }
+    val rows = all.filter { it.answer.setId == setId && it.status != "removed" }.distinctBy { it.answer.questionId }
+    LearningFormPage("答卷", close) {
+        Column {
+            if (rows.isEmpty()) GroupedListRow(true, true, null) { Text("没有有效答题记录。") }
+            rows.forEachIndexed { index, row ->
                 val view = QuizQuestionView.parse(row.type, row.payloadJson)
                 val local = if (view == null) runCatching { org.json.JSONArray(row.payloadJson) }.getOrNull() else null
-                LearningCard(Modifier.fillMaxWidth().clickable { current = row.answer.id }) {
-                    val title = (view as? QuizQuestionView.Choice)?.sentence?.takeIf { it.isNotBlank() }
-                        ?: view?.prompt ?: local?.optString(0).orEmpty()
-                    Text(title, style = JerreaderLearningType.headline)
-                    if (local != null) Text(local.optString(1))
-                    Text(if (row.answer.correct) "答对" else "答错",
-                        color = if (row.answer.correct) com.jerreader.shared.ui.jerreaderPalette.jade
-                            else com.jerreader.shared.ui.jerreaderPalette.vermilion)
-                    row.answer.explanationNote?.let { Text(it, maxLines = 2) }
-                }
-            }
-        } else {
-            if (groups.isEmpty()) item { Text("练习后，答卷和讲解会保存在这里。") }
-            items(groups, key = { it.id }) { set ->
-                // iOS：本机练习和已译句复习只写名字，其余带题数。
-                val label = when (runCatching { org.json.JSONObject(set.scopeJson).optString("direct") }.getOrNull()) {
-                    "review" -> "已译句复习"
-                    "practice" -> "本机练习"
-                    else -> (if (set.status == "done") "查看答卷" else "继续答题") + " · ${set.questionCount} 题"
-                }
-                LearningCard(Modifier.fillMaxWidth().clickable {
-                    if (set.status == "done") group = set.id else resume(set.id)
-                }) {
-                    Text(label, style = JerreaderLearningType.headline)
-                    Text(java.text.SimpleDateFormat("M月d日 HH:mm", java.util.Locale.CHINA).format(java.util.Date(set.createdAtEpochMillis)),
-                        style = JerreaderLearningType.caption)
+                val note = row.answer.explanationNote
+                // A local practice row opens only when it already carries a note, so that note stays reachable.
+                val open: (() -> Unit)? = if (view != null || note != null) ({ current = row.answer.id }) else null
+                GroupedListRow(index == 0, index == rows.lastIndex, open) {
+                    if (local != null) {
+                        Text(local.optString(0))
+                        Text(local.optString(1), color = MaterialTheme.colorScheme.plainSecondary)
+                        AnswerOrigin(graph, row)
+                    } else {
+                        Text((view as? QuizQuestionView.Choice)?.sentence?.takeIf { it.isNotBlank() } ?: view?.prompt.orEmpty())
+                        Text(if (row.answer.correct) "答对" else "答错",
+                            color = if (row.answer.correct) jerreaderPalette.jade else jerreaderPalette.vermilion)
+                    }
+                    note?.let { Text(readerAnswerDisplay(it), maxLines = 2, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.plainSecondary) }
                 }
             }
         }
     }
+    all.firstOrNull { it.answer.id == current && it.answer.setId == setId }?.let { row ->
+        QuizNoteEditor(graph, row) { current = null }
+    }
 }
 
 @Composable
-internal fun QuizNoteEditor(graph: AppGraph, row: LearningAnswer, back: String = "返回笔记", close: () -> Unit) {
-    androidx.activity.compose.BackHandler(onBack = close)
+internal fun QuizNoteEditor(graph: AppGraph, row: LearningAnswer, close: () -> Unit) {
     val scope = rememberCoroutineScope()
     val answer = row.answer
     val view = remember(row) { QuizQuestionView.parse(row.type, row.payloadJson) }
@@ -1346,38 +1393,61 @@ internal fun QuizNoteEditor(graph: AppGraph, row: LearningAnswer, back: String =
             catch (_: Exception) { failed = true }
         }
     }
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(bottom = com.jerreader.shared.ui.LocalDockClearance.current)) {
-        item { TextButton(onClick = close) { Text(back) } }
-        if (view != null) item {
-            Text("原题", style = JerreaderLearningType.caption)
-            Text(view.prompt, style = JerreaderLearningType.headline)
-            if (view is QuizQuestionView.Choice) view.sentence?.let { Text(it) }
-            Text("我的回答：" + QuizRepository.chosenText(answer))
-            Text("正确答案：" + when (view) {
-                is QuizQuestionView.Choice -> view.correctText
-                is QuizQuestionView.Order -> view.correctText
-            })
-            AnswerOrigin(graph, row)
+    // iOS `QuizNoteDetail`: a pushed `Form`.
+    LearningFormPage("笔记详情", close) {
+        val context = LocalContext.current
+        var missing by remember(answer.id) { mutableStateOf(false) }
+        val bookId = row.bookId
+        val hasSource = bookId != null && (!row.locator.isNullOrBlank() || row.page != null)
+        @Composable
+        fun source() {
+            if (bookId == null || !hasSource) return
+            if (missing) SettingsInsetRow(showDivider = false) { Text("这本书已不在书架上。") }
+            else SettingsActionRow("回到原文", onClick = {
+                scope.launch { missing = !openLearningSource(context, graph, bookId, row.locator, row.region, row.page) }
+            }, showDivider = false)
         }
-        if (view == null) item {
-            val pair = runCatching { org.json.JSONArray(row.payloadJson) }.getOrNull()
-            Text(pair?.optString(0).orEmpty())
-            Text(pair?.optString(1).orEmpty())
-            AnswerOrigin(graph, row)
-        }
-        answer.explanationText?.let { item { Text("AI 讲解", style = JerreaderLearningType.headline); Text(it) } }
-        item {
-            androidx.compose.material3.OutlinedTextField(value = draft, onValueChange = { draft = it },
-                label = { Text("我的笔记") }, minLines = 4, modifier = Modifier.fillMaxWidth())
-            Text("可在正文中写 #标签，方便查找。", style = JerreaderLearningType.caption)
-            if (failed) Text("笔记未保存，请重试。")
-            Row {
-                TextButton(onClick = { save(draft) }, enabled = draft.isNotBlank()) { Text("保存") }
-                if (answer.explanationNote != null) TextButton(onClick = { remove = true }) {
-                    Text("删除笔记", color = androidx.compose.material3.MaterialTheme.colorScheme.error)
+        if (view != null) SettingsGroup("原题") {
+            val chosen = QuizRepository.chosenText(answer)
+            val sentence = (view as? QuizQuestionView.Choice)?.sentence?.takeIf { it.isNotBlank() }
+            SettingsInsetRow { Text(view.prompt, style = MaterialTheme.typography.bodyLarge) }
+            sentence?.let {
+                SettingsInsetRow { SelectionContainer { Text(it, style = MaterialTheme.typography.bodyLarge) } }
+            }
+            if (chosen.isNotEmpty()) SettingsValueRow("我的回答", chosen, compact = false)
+            when (view) {
+                is QuizQuestionView.Choice -> SettingsValueRow("正确答案", view.correctText, compact = false, showDivider = hasSource)
+                is QuizQuestionView.Order -> SettingsInsetRow(showDivider = hasSource) {
+                    Text(view.correctText, style = MaterialTheme.typography.bodyLarge)
                 }
             }
+            source()
+        } else SettingsGroup("") {
+            val pair = runCatching { org.json.JSONArray(row.payloadJson) }.getOrNull()
+            SettingsInsetRow { Text(pair?.optString(0).orEmpty(), style = MaterialTheme.typography.bodyLarge) }
+            SettingsInsetRow(showDivider = hasSource) { Text(pair?.optString(1).orEmpty(), style = MaterialTheme.typography.bodyLarge) }
+            source()
+        }
+        answer.explanationText?.let { text ->
+            SettingsGroup("AI 讲解") {
+                SettingsInsetRow(showDivider = false) { SelectionContainer { Text(text, style = MaterialTheme.typography.bodyLarge) } }
+            }
+        }
+        SettingsGroup("我的笔记") {
+            SettingsInsetRow {
+                androidx.compose.foundation.text.BasicTextField(
+                    value = draft, onValueChange = { draft = it },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp).semantics { contentDescription = "我的笔记" },
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary)
+                )
+            }
+            SettingsInsetRow {
+                Text("可在正文中写 #标签，方便查找。", style = JerreaderLearningType.caption, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (failed) SettingsInsetRow { Text("笔记未保存，请重试。", color = MaterialTheme.colorScheme.error) }
+            SettingsActionRow("保存", onClick = { save(draft) }, enabled = draft.isNotBlank(), showDivider = answer.explanationNote != null)
+            if (answer.explanationNote != null) SettingsActionRow("删除笔记", onClick = { remove = true }, destructive = true, showDivider = false)
         }
     }
     if (remove) com.jerreader.shared.ui.JerreaderAlertDialog(onDismissRequest = { remove = false },
@@ -1390,9 +1460,9 @@ internal fun QuizNoteEditor(graph: AppGraph, row: LearningAnswer, back: String =
 internal fun CardNoteButton(graph: AppGraph, seed: PersonalCardNote, preview: Boolean = false) {
     var editing by rememberSaveable(seed.key) { mutableStateOf(false) }
     if (preview) {
-        Column(Modifier.fillMaxWidth().clickable { editing = true }.padding(vertical = 14.dp)) {
+        LearningCard(Modifier.clickable { editing = true }) {
             Text(seed.title, style = JerreaderLearningType.headline, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (seed.book.isNotBlank()) Text(seed.book, style = JerreaderLearningType.caption)
+            if (seed.book.isNotBlank()) Text(seed.book, style = JerreaderLearningType.caption, color = MaterialTheme.colorScheme.plainSecondary)
             Text(seed.text, maxLines = 3, overflow = TextOverflow.Ellipsis)
         }
     } else {
