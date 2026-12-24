@@ -298,7 +298,7 @@ fun ReaderBottomChrome(
     bottomInset: Dp = 0.dp,
     onInteraction: () -> Unit = {},
     onScrubbingChanged: (Boolean) -> Unit = {},
-    /** 本章还剩约 N 分钟 under the progress row (2.1.0 §9); null takes no room. */
+    /** 本章还剩约 N 分钟, after the chapter name over the ruler. */
     chapterEstimate: String? = null,
     /** False on comics where tapping a balloon always reads and translates. */
     showQuickTranslationToggle: Boolean = true,
@@ -423,67 +423,56 @@ fun ReaderBottomChrome(
                         sliding = sliding,
                         modifier = Modifier.matchParentSize()
                     )
-                    Column(Modifier.fillMaxWidth()) {
-                        // The row keeps the height it had; large text grows it.
-                        Box(Modifier.fillMaxWidth().heightIn(min = 32.dp)) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    // Room for the ticks, unless the estimate's line below gives it.
-                                    .padding(bottom = if (estimate == null) 15.dp else 0.dp)
-                                    .alpha(textAlpha),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                // A long chapter name leaves the estimate out first.
-                                Row(Modifier.weight(1f)) {
-                                    Text(
-                                        text = label,
-                                        modifier = Modifier.alignByBaseline().semantics { traversalIndex = -2f },
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = if (scrubbing == null) jerreaderPalette.secondaryText else jerreaderPalette.accent,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.MiddleEllipsis
-                                    )
-                                    if (estimate != null) {
-                                        Text(
-                                            text = " · ",
-                                            modifier = Modifier.alignByBaseline().clearAndSetSemantics {},
-                                            style = JerreaderLearningType.caption,
-                                            color = jerreaderPalette.secondaryText,
-                                            maxLines = 1
-                                        )
-                                        Text(
-                                            text = estimate,
-                                            modifier = Modifier
-                                                .weight(1f, fill = false)
-                                                .alignByBaseline()
-                                                .semantics { traversalIndex = -1f }
-                                                .testTag("reader_chapter_estimate"),
-                                            style = JerreaderLearningType.caption,
-                                            color = jerreaderPalette.secondaryText,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                                ReaderProgressPercent(
-                                    percent = percent,
-                                    rolls = scrubbing == null,
-                                    modifier = Modifier.semantics {
-                                        isTraversalGroup = true
-                                        traversalIndex = 1f
-                                    }
+                    // The row keeps the height it had, with or without the estimate; large text grows it.
+                    Box(Modifier.fillMaxWidth().heightIn(min = 32.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                // Room for the ticks.
+                                .padding(bottom = 15.dp)
+                                .alpha(textAlpha),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            // A long chapter name leaves the estimate out first.
+                            Row(Modifier.weight(1f)) {
+                                Text(
+                                    text = label,
+                                    modifier = Modifier.alignByBaseline().semantics { traversalIndex = -2f },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (scrubbing == null) jerreaderPalette.secondaryText else jerreaderPalette.accent,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.MiddleEllipsis
                                 )
+                                if (estimate != null) {
+                                    Text(
+                                        text = " · ",
+                                        modifier = Modifier.alignByBaseline().clearAndSetSemantics {},
+                                        style = JerreaderLearningType.caption,
+                                        color = jerreaderPalette.secondaryText,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = estimate,
+                                        modifier = Modifier
+                                            .weight(1f, fill = false)
+                                            .alignByBaseline()
+                                            .semantics { traversalIndex = -1f }
+                                            .testTag("reader_chapter_estimate"),
+                                        style = JerreaderLearningType.caption,
+                                        color = jerreaderPalette.secondaryText,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
-                        }
-                        // The estimate had a line of its own; its room stays, so the bar is as tall.
-                        if (estimate != null) {
-                            Text(
-                                text = estimate,
-                                modifier = Modifier.padding(bottom = 2.dp).alpha(0f).clearAndSetSemantics {},
-                                style = JerreaderLearningType.caption,
-                                maxLines = 1
+                            ReaderProgressPercent(
+                                percent = percent,
+                                rolls = scrubbing == null,
+                                modifier = Modifier.semantics {
+                                    isTraversalGroup = true
+                                    traversalIndex = 1f
+                                }
                             )
                         }
                     }
