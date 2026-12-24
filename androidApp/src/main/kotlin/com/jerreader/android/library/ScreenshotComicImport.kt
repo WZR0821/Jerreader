@@ -161,6 +161,9 @@ class ScreenshotComicImportViewModel(
         private set
 
     private var picks: List<ScreenshotPick> = emptyList()
+    /** 放到哪里 is answered while the pictures are still being read, as on iOS. */
+    private var picksReady = false
+    private var chosenEarly: ScreenshotComicTarget? = null
     /** 拍照导入: what the review page wants done when the flow is left before anything is written. */
     private var onPhotoCancelled: (() -> Unit)? = null
     private var job: Job? = null
@@ -218,13 +221,19 @@ class ScreenshotComicImportViewModel(
         leftOut = 0
         val current = ++run
         stage = Stage.Reading(0, total)
+        picksReady = false
+        chosenEarly = null
         job = viewModelScope.launch {
             try {
-                picks = read()
                 val targets = service.targets()
                 if (run != current) return@launch
-                if (targets.isEmpty()) {
-                    analyze(ScreenshotComicTarget.New, current)
+                if (targets.isNotEmpty()) stage = Stage.ChoosingTarget(total, targets)
+                picks = read()
+                if (run != current) return@launch
+                picksReady = true
+                val target = if (targets.isEmpty()) ScreenshotComicTarget.New else chosenEarly
+                if (target != null) {
+                    analyze(target, current)
                 } else {
                     stage = Stage.ChoosingTarget(picks.size, targets)
                 }
@@ -238,7 +247,12 @@ class ScreenshotComicImportViewModel(
 
     /** 新建一本, or one of the screenshot comics. */
     fun choose(target: ScreenshotComicTarget) {
-        if (stage !is Stage.ChoosingTarget) return
+        val asked = stage as? Stage.ChoosingTarget ?: return
+        if (!picksReady) {
+            chosenEarly = target
+            stage = Stage.Reading(0, asked.count)
+            return
+        }
         val current = ++run
         job = viewModelScope.launch {
             try {
@@ -573,7 +587,8 @@ private fun ScreenshotProgressPage(stage: ScreenshotComicImportViewModel.Stage.R
             verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            CircularProgressIndicator(Modifier.size(28.dp), color = colors.secondaryText, strokeWidth = 3.dp)
+            // iOS tints the sheet, its spinner included.
+            CircularProgressIndicator(Modifier.size(20.dp), color = colors.accent, strokeWidth = 2.dp)
             Text(
                 if (stage.total > 0) "正在读取图片 ${stage.done} / ${stage.total}" else "正在读取图片",
                 style = MaterialTheme.typography.bodyMedium,
@@ -594,12 +609,13 @@ private fun ScreenshotWritingOverlay(stage: ScreenshotComicImportViewModel.Stage
         contentAlignment = Alignment.Center
     ) {
         Column(
-            Modifier.padding(32.dp).widthIn(max = 280.dp).fillMaxWidth().jerreaderPaperCard().padding(24.dp),
+            // iOS: 280 for the content, the card's 24 around it, raised.
+            Modifier.padding(32.dp).widthIn(max = 328.dp).fillMaxWidth().jerreaderPaperCard(raised = true).padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             if (saving) {
-                CircularProgressIndicator(Modifier.size(28.dp), color = colors.secondaryText, strokeWidth = 3.dp)
+                CircularProgressIndicator(Modifier.size(20.dp), color = colors.accent, strokeWidth = 2.dp)
             } else {
                 LinearProgressIndicator(
                     progress = { if (stage.total > 0) (stage.done.toFloat() / stage.total).coerceIn(0f, 1f) else 0f },
@@ -632,7 +648,8 @@ private fun ScreenshotTargetPage(
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("放到哪里", style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold))
                 Text(
-                    if (model.source == ScreenshotComicSource.PHOTO) "共 ${stage.count} 页。" else "选了 ${stage.count} 张图片。",
+                    // A folder is not counted until it has been read.
+                    if (stage.count == 0) "正在读取图片" else if (model.source == ScreenshotComicSource.PHOTO) "共 ${stage.count} 页。" else "选了 ${stage.count} 张图片。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.secondaryText
                 )

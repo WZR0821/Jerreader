@@ -287,8 +287,9 @@ fun ImportFolderScreen(
                     Box(Modifier.fillMaxWidth().padding(top = 20.dp), contentAlignment = Alignment.Center) {
                         val doing = if (model.checking) "正在核对文件" else "正在查找文件"
                         CircularProgressIndicator(
-                            Modifier.size(28.dp).semantics { contentDescription = doing },
-                            color = colors.accent
+                            Modifier.size(20.dp).semantics { contentDescription = doing },
+                            color = colors.accent,
+                            strokeWidth = 2.dp
                         )
                     }
                 }
@@ -309,21 +310,28 @@ fun ImportFolderScreen(
                         }
                     }
                 }
+                // iOS: both are ordinary rows of the list, body text on a card.
                 if (listed?.reachedLimit == true) item {
-                    Text(
-                        "已达到扫描上限。可从以下结果选择，或打开子文件夹继续查找。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.secondaryText,
-                        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp)
-                    )
+                    SettingsGroup("", modifier = Modifier.padding(top = 20.dp)) {
+                        SettingsInsetRow(showDivider = false) {
+                            Text(
+                                "已达到扫描上限。可从以下结果选择，或打开子文件夹继续查找。",
+                                style = MaterialTheme.typography.bodyLarge,
+                                modifier = Modifier.padding(vertical = 8.dp)
+                            )
+                        }
+                    }
                 }
                 if (listed != null && model.treeUri != null && model.problem == null && files.isEmpty() && folders.isEmpty()) item {
-                    Text(
-                        "这里没有所选格式的文件",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.secondaryText,
-                        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp).testTag("import-folder-empty")
-                    )
+                    SettingsGroup("", modifier = Modifier.padding(top = 20.dp)) {
+                        SettingsInsetRow(showDivider = false) {
+                            Text(
+                                "这里没有所选格式的文件",
+                                style = MaterialTheme.typography.bodyLarge,
+                                modifier = Modifier.padding(vertical = 8.dp).testTag("import-folder-empty")
+                            )
+                        }
+                    }
                 }
                 val count = folders.size + files.size
                 if (count > 0) item { Spacer(Modifier.height(20.dp)) }

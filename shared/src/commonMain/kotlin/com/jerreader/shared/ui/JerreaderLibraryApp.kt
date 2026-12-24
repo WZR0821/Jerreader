@@ -781,9 +781,11 @@ fun JerreaderLibraryApp(
                     contentAlignment = Alignment.Center
                 ) {
                     Column(
+                        // iOS: 280 for the content, the card's 24 around it.
                         modifier = Modifier
                             .padding(32.dp)
-                            .widthIn(max = 280.dp)
+                            .widthIn(max = 328.dp)
+                            .fillMaxWidth()
                             .jerreaderPaperCard(raised = true)
                             .padding(24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
