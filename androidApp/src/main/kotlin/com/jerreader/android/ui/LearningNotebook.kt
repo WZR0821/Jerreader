@@ -613,7 +613,7 @@ private fun NotebookStatusBar(
 
 /**
  * A word of 词语: the word, its status chip (only for a word in the notebook), reading, meaning,
- * 在 X 本书里见过 Y 次, and the crop thumbnail when an encounter has one. A long press opens the row's menu.
+ * 在 X 本书里见过 Y 次, and the crop thumbnail when an encounter has one. A swipe or a long press for its actions.
  */
 @Composable
 private fun NotebookWordCard(
@@ -628,60 +628,72 @@ private fun NotebookWordCard(
     var menuOpen by remember(item.lookupKey) { mutableStateOf(false) }
     val secondary = MaterialTheme.colorScheme.plainSecondary
     val large = com.jerreader.shared.ui.largeInterfaceLayout
+    // The swipe buttons and the long-press menu hold the same entries (iOS has both).
+    val toggle: () -> Unit = {
+        graph.applicationScope.launch { graph.learningRecords.setWordFavorite(item.lookupKey, !item.isFavorite) }
+    }
+    val delete: () -> Unit = {
+        graph.applicationScope.launch {
+            if (recent) graph.learningRecords.removeFromHistory(item.lookupKey)
+            else graph.learningRecords.setWordFavorite(item.lookupKey, false)
+        }
+    }
+    val toggleTitle = if (item.isFavorite) "取消收藏" else "收藏"
+    val deleteTitle = if (recent) "删除历史" else "取消收藏"
     Box(Modifier.notebookPaper(last).testTag("notebook-word-"+item.lookupKey)) {
-        Row(Modifier.fillMaxWidth().combinedClickable(onClick = onOpen, onLongClick = { menuOpen = true })
-            .heightIn(min = 68.dp).padding(horizontal = 10.dp, vertical = 7.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                val marked: @Composable () -> Unit = {
-                    if (item.lookupKey.startsWith("demo|")) JerreaderLearningChip("演示", tint = jerreaderPalette.secondaryText)
-                    if (showsStatus) LearningStatusChip(item.status)
-                    item.levelLabel?.let {
-                        JerreaderLearningChip(it, Modifier.testTag("notebook-level-"+item.lookupKey), tint = jerreaderPalette.secondaryText)
+        SwipeActionRow(
+            leading = if (recent) SwipeAction(toggleTitle, if (item.isFavorite) JerreaderIcon.STAR_SLASH else JerreaderIcon.STAR_OUTLINE,
+                jerreaderPalette.accent, toggle) else null,
+            trailing = SwipeAction(deleteTitle, if (recent) JerreaderIcon.TRASH else JerreaderIcon.STAR_SLASH,
+                jerreaderPalette.vermilion, delete)
+            ) {
+            Row(Modifier.fillMaxWidth().combinedClickable(onClick = onOpen, onLongClick = { menuOpen = true })
+                .heightIn(min = 68.dp).padding(horizontal = 10.dp, vertical = 7.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    val marked: @Composable () -> Unit = {
+                        if (item.lookupKey.startsWith("demo|")) JerreaderLearningChip("演示", tint = jerreaderPalette.secondaryText)
+                        if (showsStatus) LearningStatusChip(item.status)
+                        item.levelLabel?.let {
+                            JerreaderLearningChip(it, Modifier.testTag("notebook-level-"+item.lookupKey), tint = jerreaderPalette.secondaryText)
+                        }
+                        if (item.isHomograph) JerreaderLearningChip(com.jerreader.shared.ai.WordCardRules.HOMOGRAPH_LABEL,
+                            Modifier.testTag("notebook-homograph-tag"), tint = jerreaderPalette.vermilion)
                     }
-                    if (item.isHomograph) JerreaderLearningChip(com.jerreader.shared.ai.WordCardRules.HOMOGRAPH_LABEL,
-                        Modifier.testTag("notebook-homograph-tag"), tint = jerreaderPalette.vermilion)
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (dotTint != null) JerreaderKindDot(dotTint)
-                    Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(item.surface, Modifier.weight(1.5f, fill = false), maxLines = if (large) 3 else 1,
-                            overflow = TextOverflow.Ellipsis, style = JerreaderLearningType.title3.copy(
-                                fontFamily = jerreaderSerifFamily(item.surface), fontWeight = FontWeight.Bold))
-                        item.reading?.takeIf(String::isNotBlank)?.let {
-                            Text(it, Modifier.weight(1f, fill = false), style = JerreaderLearningType.caption,
-                                color = secondary, maxLines = if (large) 2 else 1, overflow = TextOverflow.Ellipsis)
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (dotTint != null) JerreaderKindDot(dotTint)
+                        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(item.surface, Modifier.weight(1.5f, fill = false), maxLines = if (large) 3 else 1,
+                                overflow = TextOverflow.Ellipsis, style = JerreaderLearningType.title3.copy(
+                                    fontFamily = jerreaderSerifFamily(item.surface), fontWeight = FontWeight.Bold))
+                            item.reading?.takeIf(String::isNotBlank)?.let {
+                                Text(it, Modifier.weight(1f, fill = false), style = JerreaderLearningType.caption,
+                                    color = secondary, maxLines = if (large) 2 else 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        if (!large) marked()
+                    }
+                    if (large) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { marked() }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text(item.definition, Modifier.weight(1f), style = JerreaderLearningType.subheadline,
+                            maxLines = if (large) 3 else 1, overflow = TextOverflow.Ellipsis)
+                        learningSeenLine(item.bookCount, item.seenTotal)?.let { full ->
+                            Text("见过 " + item.seenTotal + " 次", style = JerreaderLearningType.caption, color = secondary,
+                                modifier = Modifier.semantics { contentDescription = full }.testTag("notebook-seen-line"))
                         }
                     }
-                    if (!large) marked()
                 }
-                if (large) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { marked() }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text(item.definition, Modifier.weight(1f), style = JerreaderLearningType.subheadline,
-                        maxLines = if (large) 3 else 1, overflow = TextOverflow.Ellipsis)
-                    learningSeenLine(item.bookCount, item.seenTotal)?.let { full ->
-                        Text("见过 " + item.seenTotal + " 次", style = JerreaderLearningType.caption, color = secondary,
-                            modifier = Modifier.semantics { contentDescription = full }.testTag("notebook-seen-line"))
-                    }
-                }
+                item.cropFileName?.let { crop -> LearningCropImage(graph, crop, thumbnail = true) }
             }
-            item.cropFileName?.let { crop -> LearningCropImage(graph, crop, thumbnail = true) }
         }
         NotebookMenu(expanded = menuOpen, onDismiss = { menuOpen = false }) {
-            if (recent) {
-                NotebookMenuItem(if (item.isFavorite) "取消收藏" else "收藏") {
-                    menuOpen = false
-                    graph.applicationScope.launch { graph.learningRecords.setWordFavorite(item.lookupKey, !item.isFavorite) }
-                }
-                NotebookMenuItem("删除历史", destructive = true) {
-                    menuOpen = false
-                    graph.applicationScope.launch { graph.learningRecords.removeFromHistory(item.lookupKey) }
-                }
-            } else {
-                NotebookMenuItem("取消收藏", destructive = true) {
-                    menuOpen = false
-                    graph.applicationScope.launch { graph.learningRecords.setWordFavorite(item.lookupKey, false) }
-                }
+            if (recent) NotebookMenuItem(toggleTitle) {
+                menuOpen = false
+                toggle()
+            }
+            NotebookMenuItem(deleteTitle, destructive = true) {
+                menuOpen = false
+                delete()
             }
         }
     }
@@ -795,65 +807,70 @@ private fun NotebookSentenceCard(
     var expanded by remember(item.favoriteKey) { mutableStateOf(false) }
     var sourceClipped by remember(item.sourceText) { mutableStateOf(false) }
     var translationClipped by remember(item.translatedText) { mutableStateOf(false) }
+    val delete: () -> Unit = {
+        graph.applicationScope.launch { graph.learningRecords.deleteTranslationFavorite(item.favoriteKey) }
+    }
     Box(Modifier.testTag("notebook-sentence-${item.favoriteKey}")) {
-        JerreaderRecordCard(onLongClick = { menuOpen = true }) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
-                item.cropFileName?.let { crop -> LearningCropImage(graph, crop, thumbnail = true) }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = item.sourceText,
-                        style = JerreaderLearningType.body.copy(
-                            fontFamily = jerreaderSerifFamily(item.sourceText),
-                            fontWeight = FontWeight.SemiBold
-                        ),
-                        maxLines = if (expanded) Int.MAX_VALUE else 3,
-                        onTextLayout = { if (!expanded) sourceClipped = it.hasVisualOverflow },
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = item.translatedText,
-                        style = JerreaderLearningType.subheadline,
-                        color = secondary,
-                        maxLines = if (expanded) Int.MAX_VALUE else 3,
-                        onTextLayout = { if (!expanded) translationClipped = it.hasVisualOverflow },
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (expanded || sourceClipped || translationClipped) {
-                        TextButton(onClick = { expanded = !expanded }) {
-                            Text(if (expanded) "收起原文" else "展开原文")
+        SwipeActionRow(leading = null, trailing = SwipeAction("取消收藏", JerreaderIcon.STAR_SLASH, jerreaderPalette.vermilion, delete)) {
+            JerreaderRecordCard(onLongClick = { menuOpen = true }) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
+                    item.cropFileName?.let { crop -> LearningCropImage(graph, crop, thumbnail = true) }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = item.sourceText,
+                            style = JerreaderLearningType.body.copy(
+                                fontFamily = jerreaderSerifFamily(item.sourceText),
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            maxLines = if (expanded) Int.MAX_VALUE else 3,
+                            onTextLayout = { if (!expanded) sourceClipped = it.hasVisualOverflow },
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = item.translatedText,
+                            style = JerreaderLearningType.subheadline,
+                            color = secondary,
+                            maxLines = if (expanded) Int.MAX_VALUE else 3,
+                            onTextLayout = { if (!expanded) translationClipped = it.hasVisualOverflow },
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (expanded || sourceClipped || translationClipped) {
+                            TextButton(onClick = { expanded = !expanded }) {
+                                Text(if (expanded) "收起原文" else "展开原文")
+                            }
                         }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (item.favoriteKey.startsWith("demo|")) JerreaderLearningChip("演示", tint = jerreaderPalette.secondaryText)
-                        if (!bookTitle.isNullOrBlank()) {
-                            Row(
-                                Modifier.weight(1f),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                JerreaderGlyph(JerreaderIcon.BOOK_CLOSED, tertiary, Modifier.size(13.dp))
-                                Text(
-                                    text = bookTitle,
-                                    style = JerreaderLearningType.caption,
-                                    color = tertiary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (item.favoriteKey.startsWith("demo|")) JerreaderLearningChip("演示", tint = jerreaderPalette.secondaryText)
+                            if (!bookTitle.isNullOrBlank()) {
+                                Row(
+                                    Modifier.weight(1f),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    JerreaderGlyph(JerreaderIcon.BOOK_CLOSED, tertiary, Modifier.size(13.dp))
+                                    Text(
+                                        text = bookTitle,
+                                        style = JerreaderLearningType.caption,
+                                        color = tertiary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            } else {
+                                Spacer(Modifier.weight(1f))
+                            }
+                            if (!item.favoriteKey.startsWith("demo|")) {
+                                CardNoteButton(graph, PersonalCardNote(false, item.favoriteKey, item.sourceText, bookTitle.orEmpty()))
+                            }
+                            if (canOpen) {
+                                NotebookOutlineButton(
+                                    text = "回到原文",
+                                    onClick = onOpen,
+                                    modifier = Modifier.testTag("notebook-open-source"),
+                                    minHeight = 34.dp,
+                                    compact = true
                                 )
                             }
-                        } else {
-                            Spacer(Modifier.weight(1f))
-                        }
-                        if (!item.favoriteKey.startsWith("demo|")) {
-                            CardNoteButton(graph, PersonalCardNote(false, item.favoriteKey, item.sourceText, bookTitle.orEmpty()))
-                        }
-                        if (canOpen) {
-                            NotebookOutlineButton(
-                                text = "回到原文",
-                                onClick = onOpen,
-                                modifier = Modifier.testTag("notebook-open-source"),
-                                minHeight = 34.dp,
-                                compact = true
-                            )
                         }
                     }
                 }
@@ -862,7 +879,7 @@ private fun NotebookSentenceCard(
         NotebookMenu(expanded = menuOpen, onDismiss = { menuOpen = false }) {
             NotebookMenuItem("取消收藏", destructive = true) {
                 menuOpen = false
-                graph.applicationScope.launch { graph.learningRecords.deleteTranslationFavorite(item.favoriteKey) }
+                delete()
             }
         }
     }
