@@ -479,6 +479,7 @@ class PhotoScanFlowTest {
             preview("restored")
             tap("撤销")
             preview("ink-again")
+            press("曲面展平")
             moveSlider("纸边", .32f)
             moveSlider("书沟", -.27f)
             moveSlider("书脊位置", .29f)

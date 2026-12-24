@@ -3,9 +3,11 @@ package com.jerreader.android.library
 import android.graphics.*
 import android.net.Uri
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -14,14 +16,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.jerreader.android.library.photoscan.PhotoImageIO
 import com.jerreader.shared.learning.ReaderPracticeRules
 import com.jerreader.shared.scan.*
+import com.jerreader.shared.ui.JerreaderDisclosureChevron
+import com.jerreader.shared.ui.JerreaderPillOption
+import com.jerreader.shared.ui.JerreaderPillPicker
+import com.jerreader.shared.ui.JerreaderSheetDialog
+import com.jerreader.shared.ui.JerreaderToggle
 import java.io.File
 import kotlin.math.*
 import kotlinx.coroutines.*
@@ -171,6 +178,9 @@ internal fun PageEditor(model: ScreenshotComicImportViewModel, close: () -> Unit
     var mode by remember { mutableIntStateOf(0) }
     var radius by remember { mutableFloatStateOf(.018f) }
     var saving by remember { mutableStateOf(false) }
+    var flattening by remember { mutableStateOf(false) }
+    // Where the brush is while it paints, in the preview's own pixels.
+    var touch by remember { mutableStateOf<Offset?>(null) }
     val scope = rememberCoroutineScope()
     val edits = model.edits
     val service = model.service
@@ -236,81 +246,117 @@ internal fun PageEditor(model: ScreenshotComicImportViewModel, close: () -> Unit
             }
         }
     }
-    Dialog({ if (!saving) close() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize()) {
-            if (saving) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-            else Column(Modifier.safeDrawingPadding().padding(14.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(close) { Text("取消") }
-                    Text("编辑页面")
-                    TextButton({ applyChanges() }) { Text("应用") }
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    TextButton({ index-- }, enabled = index > 0) { Text("上一页") }
-                    Text((index+1).toString() + " / " + rows.size)
-                    TextButton({ index++ }, enabled = index+1 < rows.size) { Text("下一页") }
-                }
-                BoxWithConstraints(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                    photo?.let { bitmap ->
-                        val ratio = bitmap.width.toFloat() / bitmap.height
-                        val w = minOf(maxWidth, maxHeight * ratio)
-                        Image(bitmap.asImageBitmap(), "预览", Modifier.width(w).height(w / ratio).pointerInput(mode, radius, comparing, draft) {
+    JerreaderSheetDialog(
+        title = "编辑页面",
+        onDismiss = close,
+        allowMedium = false,
+        leadingLabel = "取消",
+        actionLabel = "应用",
+        onAction = { applyChanges() },
+        actionEnabled = !saving,
+        canDismiss = !saving
+    ) {
+        if (saving) Column(Modifier.fillMaxSize(), Arrangement.spacedBy(12.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
+            CircularProgressIndicator()
+            Text("正在处理副本…")
+        }
+        else Column(Modifier.fillMaxSize().padding(14.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                TextButton({ index-- }, enabled = index > 0) { Text("上一页") }
+                Text((index+1).toString() + " / " + rows.size)
+                TextButton({ index++ }, enabled = index+1 < rows.size) { Text("下一页") }
+            }
+            BoxWithConstraints(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                photo?.let { bitmap ->
+                    val ratio = bitmap.width.toFloat() / bitmap.height
+                    val w = minOf(maxWidth, maxHeight * ratio)
+                    Box(Modifier.width(w).height(w / ratio)) {
+                        Image(bitmap.asImageBitmap(), "预览", Modifier.fillMaxSize().pointerInput(mode, radius, comparing, draft) {
                             if (comparing) return@pointerInput
                             val points = mutableListOf<Offset>()
                             fun add(p: Offset) {
                                 points.add(Offset((p.x / size.width).coerceIn(0f,1f), (p.y / size.height).coerceIn(0f,1f)))
                             }
-                            detectDragGestures(onDragStart = { points.clear(); add(it) },
-                                onDragEnd = { update(draft.copy(strokes = draft.strokes + BrushRun(points.toList(), radius, mode,
-                                    onSource = !draft.merge && !draft.scan && draft.edge == 0f && draft.gutter == 0f))) },
-                                onDrag = { change, _ -> change.consume(); add(change.position) })
+                            detectDragGestures(onDragStart = { points.clear(); add(it); touch = it },
+                                onDragEnd = {
+                                    touch = null
+                                    update(draft.copy(strokes = draft.strokes + BrushRun(points.toList(), radius, mode,
+                                        onSource = !draft.merge && !draft.scan && draft.edge == 0f && draft.gutter == 0f)))
+                                },
+                                onDragCancel = { touch = null },
+                                onDrag = { change, _ -> change.consume(); add(change.position); touch = change.position })
                         })
+                        // The brush's ring under the finger, as wide as what it paints.
+                        androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                            touch?.let {
+                                drawCircle(androidx.compose.ui.graphics.Color(0xFFFF9500), radius * size.minDimension,
+                                    Offset(it.x.coerceIn(0f, size.width), it.y.coerceIn(0f, size.height)), style = Stroke(2.dp.toPx()))
+                            }
+                        }
                     }
                 }
-                Row(Modifier.horizontalScroll(rememberScrollState())) {
-                    TextButton({ future.add(draft); draft = past.removeAt(past.lastIndex) }, enabled = past.isNotEmpty()) { Text("撤销") }
-                    TextButton({ past.add(draft); draft = future.removeAt(future.lastIndex) }, enabled = future.isNotEmpty()) { Text("重做") }
-                    TextButton({ comparing = !comparing }) { Text(if (comparing) "看效果" else "看原图") }
+            }
+            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                TextButton({ future.add(draft); draft = past.removeAt(past.lastIndex) }, enabled = past.isNotEmpty()) { Text("撤销") }
+                TextButton({ past.add(draft); draft = future.removeAt(future.lastIndex) }, enabled = future.isNotEmpty()) { Text("重做") }
+                TextButton({ comparing = !comparing }) { Text(if (comparing) "看效果" else "看原图") }
+            }
+            if (problem.isNotBlank()) Text(problem, color = MaterialTheme.colorScheme.error)
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                JerreaderPillPicker(
+                    options = listOf("消除", "邻色", "恢复").mapIndexed { i, name -> JerreaderPillOption(i, name) },
+                    selected = mode,
+                    onSelect = { mode = it }
+                )
+                EditSlider("笔宽", radius, .003f..0.08f, showsValue = false) { radius = it }
+                EditSlider("亮度", draft.light, -.4f..0.4f) { update(draft.copy(light = it)) }
+                EditSlider("对比度", draft.contrast, .5f..1.8f) { update(draft.copy(contrast = it)) }
+                EditToggle("扫描处理", draft.scan) { update(draft.copy(scan = it)) }
+                TextButton({ applyChanges(all = true) }) { Text("对全部收入页应用扫描和明暗") }
+                Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable { flattening = !flattening },
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text("曲面展平", Modifier.weight(1f))
+                    JerreaderDisclosureChevron(flattening)
                 }
-                if (problem.isNotBlank()) Text(problem, color = MaterialTheme.colorScheme.error)
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                    Row { listOf("消除", "邻色", "恢复").forEachIndexed { i, name ->
-                        FilterChip(mode == i, { mode = i }, { Text(name) })
-                    } }
-                    EditSlider("笔宽", radius, .003f..0.08f) { radius = it }
-                    EditSlider("亮度", draft.light, -.4f..0.4f) { update(draft.copy(light = it)) }
-                    EditSlider("对比度", draft.contrast, .5f..1.8f) { update(draft.copy(contrast = it)) }
-                    FilterChip(draft.scan, { update(draft.copy(scan = !draft.scan)) }, { Text("扫描处理") })
-                    TextButton({ applyChanges(all = true) }) { Text("对全部收入页应用扫描和明暗") }
-                    Text("曲面展平")
+                if (flattening) {
                     EditSlider("纸边", draft.edge, -.09f..0.09f) { update(draft.copy(edge = it)) }
                     EditSlider("书沟", draft.gutter, -.09f..0.09f) { update(draft.copy(gutter = it)) }
                     EditSlider("书脊位置", draft.spine, 0f..1f) { update(draft.copy(spine = it)) }
-                    if (index+1 < rows.size) {
-                        FilterChip(draft.merge, { update(draft.copy(merge = !draft.merge)) }, { Text("和下一页拼合") })
-                        if (draft.merge) {
-                            TextButton({ update(draft.copy(swap = !draft.swap)) }) { Text("交换左右") }
-                            EditSlider("重叠 / 留缝", draft.joint, -.2f..0.4f) { update(draft.copy(joint = it)) }
-                            EditSlider("上下对齐", draft.rise, -.25f..0.25f) { update(draft.copy(rise = it)) }
-                            EditSlider("右页缩放", draft.scale, .75f..1.25f) { update(draft.copy(scale = it)) }
-                            EditSlider("右页角度", draft.angle, -6f..6f) { update(draft.copy(angle = it)) }
-                        }
-                    }
-                    if (split != null) TextButton({ applyChanges(separate = true) }) { Text("拆回两页") }
-                    TextButton({ update(EditPage()) }) { Text("重置调整") }
                 }
+                if (index+1 < rows.size) {
+                    EditToggle("和下一页拼合", draft.merge) { update(draft.copy(merge = it)) }
+                    if (draft.merge) {
+                        TextButton({ update(draft.copy(swap = !draft.swap)) }) { Text("交换左右") }
+                        EditSlider("重叠 / 留缝", draft.joint, -.2f..0.4f) { update(draft.copy(joint = it)) }
+                        EditSlider("上下对齐", draft.rise, -.25f..0.25f) { update(draft.copy(rise = it)) }
+                        EditSlider("右页缩放", draft.scale, .75f..1.25f) { update(draft.copy(scale = it)) }
+                        EditSlider("右页角度", draft.angle, -6f..6f) { update(draft.copy(angle = it)) }
+                    }
+                }
+                if (split != null) TextButton({ applyChanges(separate = true) }) { Text("拆回两页") }
+                TextButton({ update(EditPage()) }) { Text("重置调整") }
             }
         }
     }
 }
 
 @Composable
-private fun EditSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit) {
+private fun EditToggle(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().toggleable(checked, role = Role.Switch, onValueChange = onChange),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f))
+        JerreaderToggle(checked, onChange, label = label)
+    }
+}
+
+@Composable
+private fun EditSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, showsValue: Boolean = true,
+                       onChange: (Float) -> Unit) {
     var sliding by remember { mutableStateOf<Float?>(null) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(label)
         Slider(sliding ?: value, { sliding = it }, modifier = Modifier.weight(1f).testTag("edit-$label"),
             valueRange = range, onValueChangeFinished = { sliding?.let(onChange); sliding = null })
-        Text("%.2f".format(sliding ?: value))
+        if (showsValue) Text("%.2f".format(sliding ?: value))
     }
 }
