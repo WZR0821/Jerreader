@@ -1,7 +1,13 @@
 package com.jerreader.shared.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,18 +30,27 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -42,10 +58,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.jerreader.shared.library.ReaderAnnotationColor
 import androidx.compose.ui.platform.testTag
+import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 
 enum class BookSearchPhase { IDLE, SEARCHING, MORE, RESULTS, EMPTY, UNSUPPORTED, FAILED }
 
@@ -370,11 +390,11 @@ private fun BookmarksSection(
     LazyColumn(Modifier.fillMaxSize()) {
         items(bookmarks, key = ReaderBookmarkItem::id) { bookmark ->
             Column(Modifier.fillMaxWidth()) {
-                Row(
-                    Modifier.fillMaxWidth().clickable { onSelect(bookmark.id) }.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                SwipeActionRow(onClick = { onSelect(bookmark.id) }, onDelete = { onDelete(bookmark.id) }) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 bookmark.title, modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold,
@@ -382,18 +402,21 @@ private fun BookmarksSection(
                             )
                             Text(
                                 "${(bookmark.progress * 100).roundToInt()}%",
-                                style = MaterialTheme.typography.labelMedium, color = colors.secondaryText
+                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                color = colors.secondaryText
+                            )
+                        }
+                        bookmark.detail?.let {
+                            Text(
+                                it, style = MaterialTheme.typography.bodySmall,
+                                color = colors.secondaryText, maxLines = 2, overflow = TextOverflow.Ellipsis
                             )
                         }
                         Text(
-                            bookmark.detail, style = MaterialTheme.typography.bodySmall,
-                            color = colors.secondaryText, maxLines = 2, overflow = TextOverflow.Ellipsis
+                            bookmark.time, style = MaterialTheme.typography.labelSmall,
+                            color = colors.secondaryText.copy(alpha = 0.7f)
                         )
                     }
-                    Text(
-                        "删除", color = colors.vermilion, style = MaterialTheme.typography.labelLarge,
-                        modifier = Modifier.clickable { onDelete(bookmark.id) }.padding(12.dp)
-                    )
                 }
                 HorizontalDivider(Modifier.padding(start = 16.dp), color = colors.line, thickness = 0.5.dp)
             }
@@ -418,38 +441,144 @@ private fun AnnotationsSection(
     LazyColumn(Modifier.fillMaxSize()) {
         items(annotations, key = ReaderAnnotationItem::id) { annotation ->
             val tint = ReaderAnnotationColor.entries.firstOrNull { it.id == annotation.color }
-                ?.let { Color(it.tintArgb) } ?: colors.accent
+                ?.let { Color(it.tintArgb).copy(alpha = 1f) } ?: colors.accent
             Column(Modifier.fillMaxWidth()) {
-                Row(
-                    Modifier.fillMaxWidth().clickable { onSelect(annotation.id) }.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.Top
+                SwipeActionRow(
+                    onClick = { onSelect(annotation.id) },
+                    onDelete = { onDelete(annotation.id) },
+                    onEdit = { onEdit(annotation.id) }
                 ) {
-                    Box(Modifier.padding(top = 7.dp).size(9.dp).background(tint, CircleShape))
-                    Spacer(Modifier.width(11.dp))
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Text(
-                            annotation.selectedText, style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 3, overflow = TextOverflow.Ellipsis
-                        )
-                        if (annotation.noteText.isNotBlank()) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Box(Modifier.padding(top = 6.dp).size(9.dp).background(tint, CircleShape))
+                        Spacer(Modifier.width(11.dp))
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    annotation.chapterTitle, modifier = Modifier.weight(1f),
+                                    style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold,
+                                    color = colors.secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    "${(annotation.progress * 100).roundToInt()}%",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                    color = colors.secondaryText.copy(alpha = 0.7f)
+                                )
+                            }
                             Text(
-                                annotation.noteText, style = MaterialTheme.typography.bodySmall,
-                                color = colors.secondaryText, maxLines = 2, overflow = TextOverflow.Ellipsis
+                                annotation.selectedText, style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 3, overflow = TextOverflow.Ellipsis
                             )
+                            if (annotation.noteText.isNotEmpty()) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    JerreaderGlyph(JerreaderIcon.NOTE, colors.secondaryText, Modifier.padding(top = 2.dp).size(13.dp))
+                                    Text(
+                                        annotation.noteText, style = MaterialTheme.typography.bodySmall,
+                                        color = colors.secondaryText, maxLines = 2, overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(
-                            "编辑", color = colors.accent, style = MaterialTheme.typography.labelLarge,
-                            modifier = Modifier.clickable { onEdit(annotation.id) }.padding(horizontal = 12.dp, vertical = 6.dp)
-                        )
-                        Text(
-                            "删除", color = colors.vermilion, style = MaterialTheme.typography.labelLarge,
-                            modifier = Modifier.clickable { onDelete(annotation.id) }.padding(horizontal = 12.dp, vertical = 6.dp)
-                        )
                     }
                 }
                 HorizontalDivider(Modifier.padding(start = 16.dp), color = colors.line, thickness = 0.5.dp)
+            }
+        }
+    }
+}
+
+/**
+ * iOS `swipeActions`: sliding left shows 删除, and going past most of the width
+ * runs it. With [onEdit], sliding right shows 编辑 (never run by the slide
+ * itself) and a long press offers 编辑批注.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun SwipeActionRow(
+    onClick: () -> Unit,
+    onDelete: () -> Unit,
+    onEdit: (() -> Unit)? = null,
+    content: @Composable () -> Unit
+) {
+    val colors = jerreaderPalette
+    val density = LocalDensity.current
+    val button = with(density) { 84.dp.toPx() }
+    val scope = rememberCoroutineScope()
+    val slide = remember { Animatable(0f) }
+    var rowWidth by remember { mutableIntStateOf(0) }
+    var menu by remember { mutableStateOf(false) }
+    fun close() { scope.launch { slide.animateTo(0f, JerreaderMotion.stateChange()) } }
+    val drag = rememberDraggableState { delta ->
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            slide.snapTo((slide.value + delta).coerceIn(-rowWidth.toFloat(), if (onEdit != null) button else 0f))
+        }
+    }
+    Box(Modifier.fillMaxWidth().onSizeChanged { rowWidth = it.width }) {
+        val shown = slide.value
+        if (shown != 0f) {
+            val editing = shown > 0f
+            Box(Modifier.matchParentSize()) {
+                Box(
+                    Modifier
+                        .align(if (editing) Alignment.CenterStart else Alignment.CenterEnd)
+                        .fillMaxHeight()
+                        .width(with(density) { abs(shown).toDp() })
+                        .clipToBounds()
+                        .background(if (editing) colors.accent else colors.vermilion)
+                        .clickable {
+                            close()
+                            if (editing) onEdit?.invoke() else onDelete()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        if (editing) "编辑" else "删除", color = if (editing) colors.onAccent else Color.White,
+                        style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false
+                    )
+                }
+            }
+        }
+        Box(
+            Modifier
+                .offset { IntOffset(slide.value.roundToInt(), 0) }
+                .fillMaxWidth()
+                .draggable(
+                    state = drag,
+                    orientation = Orientation.Horizontal,
+                    onDragStopped = { velocity ->
+                        val now = slide.value
+                        val flick = 1000f
+                        val target = when {
+                            now < 0f && velocity > flick -> 0f
+                            now > 0f && velocity < -flick -> 0f
+                            now < -rowWidth * 0.6f -> -rowWidth.toFloat()
+                            now < -button / 2 || (now < 0f && velocity < -flick) -> -button
+                            now > button / 2 || (now > 0f && velocity > flick) -> button
+                            else -> 0f
+                        }
+                        slide.animateTo(target, JerreaderMotion.stateChange())
+                        if (rowWidth > 0 && target == -rowWidth.toFloat()) onDelete()
+                    }
+                )
+                .combinedClickable(
+                    onLongClickLabel = if (onEdit != null) "编辑批注" else null,
+                    onLongClick = if (onEdit != null) ({ menu = true }) else null,
+                    onClick = { if (slide.value != 0f) close() else onClick() }
+                )
+                .semantics {
+                    customActions = listOfNotNull(
+                        onEdit?.let { edit -> CustomAccessibilityAction("编辑") { edit(); true } },
+                        CustomAccessibilityAction("删除") { onDelete(); true }
+                    )
+                }
+        ) {
+            content()
+        }
+        if (onEdit != null) {
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(text = { Text("编辑批注") }, onClick = { menu = false; onEdit() })
             }
         }
     }

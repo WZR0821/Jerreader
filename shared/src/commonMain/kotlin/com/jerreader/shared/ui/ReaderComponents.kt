@@ -49,8 +49,9 @@ data class ReaderChapter(
 data class ReaderBookmarkItem(
     val id: String,
     val title: String,
-    val detail: String,
-    val progress: Double
+    val detail: String?,
+    val progress: Double,
+    val time: String
 )
 
 data class ReaderAnnotationItem(
@@ -58,7 +59,8 @@ data class ReaderAnnotationItem(
     val selectedText: String,
     val noteText: String,
     val color: String,
-    val progress: Double
+    val progress: Double,
+    val chapterTitle: String
 )
 
 data class ReaderSearchResultItem(

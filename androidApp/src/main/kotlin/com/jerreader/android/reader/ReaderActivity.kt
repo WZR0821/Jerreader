@@ -148,7 +148,6 @@ import com.jerreader.shared.ui.ReaderChapterClosurePanel
 import com.jerreader.shared.ui.ReaderCompanionPanel
 import com.jerreader.shared.ui.ReaderAnnotationEditor
 import com.jerreader.shared.ui.ReaderAnnotationItem
-import com.jerreader.shared.ui.ReaderBookmarkItem
 import com.jerreader.shared.ui.ReaderChapter
 import com.jerreader.shared.ui.ReaderNavigationPanel
 import com.jerreader.shared.ui.BookSearchPhase
@@ -2725,22 +2724,15 @@ class ReaderActivity : AppCompatActivity() {
                 onLoadMore = ::loadMoreHits,
                 currentChapterTitle = visibleChapterTitle.takeIf { it.isNotBlank() },
                 chapters = tableOfContents,
-                bookmarks = bookmarks.map { record ->
-                    ReaderBookmarkItem(
-                        id = record.id,
-                        title = record.chapterTitle,
-                        detail = record.excerpt?.take(80)
-                            ?: "${(record.progress * 100).toInt()}%",
-                        progress = record.progress
-                    )
-                },
+                bookmarks = bookmarks.map { it.toNavigationItem() },
                 annotations = annotations.map { record ->
                     ReaderAnnotationItem(
                         id = record.id,
                         selectedText = record.selectedText,
                         noteText = record.noteText,
                         color = record.color,
-                        progress = record.progress
+                        progress = record.progress,
+                        chapterTitle = record.chapterTitle
                     )
                 },
                 searchQuery = searchQuery,
