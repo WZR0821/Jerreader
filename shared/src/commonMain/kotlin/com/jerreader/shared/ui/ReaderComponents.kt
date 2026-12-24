@@ -1,33 +1,41 @@
 package com.jerreader.shared.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Button
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -207,47 +215,89 @@ private fun ReaderBarButton(
 @Composable
 private fun LocalContentColorOrDefault() = androidx.compose.material3.LocalContentColor.current
 
+/**
+ * The body of 划线与笔记 as iOS `ReaderAnnotationEditor` forms it. The host is a
+ * [JerreaderSheet] that draws the title, 取消 and 保存, so it holds the draft.
+ * [onDelete] is null for a passage that has no saved marker yet.
+ */
 @Composable
 fun ReaderAnnotationEditor(
     selectedText: String,
-    initialNote: String = "",
-    initialColor: String = "yellow",
-    onSave: (String, String) -> Unit,
-    onCancel: () -> Unit,
+    note: String,
+    color: String,
+    onNoteChange: (String) -> Unit,
+    onColorChange: (String) -> Unit,
+    onDelete: (() -> Unit)?,
     modifier: Modifier = Modifier
 ) {
-    var note by remember { mutableStateOf(initialNote) }
-    var color by remember { mutableStateOf(initialColor) }
+    val colors = jerreaderPalette
     Column(
-        modifier = modifier.padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        modifier = modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+            .padding(start = 20.dp, end = 20.dp, top = 14.6.dp, bottom = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(PlainFormGroupSpacing)
     ) {
-        Text("划线与笔记", style = MaterialTheme.typography.headlineSmall)
-        Text(selectedText, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 5)
-        // Five labels do not fit one row on a phone; without scrolling the last
-        // chip wrapped its text vertically.
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            ReaderAnnotationColor.entries.forEach { option ->
-                FilterChip(
-                    selected = color == option.id,
-                    onClick = { color = option.id },
-                    label = { Text(option.title, maxLines = 1, softWrap = false) }
+        CompositionLocalProvider(LocalGroupedFormSpacing provides PlainFormSpacing) {
+            SettingsGroup("原文") {
+                SelectionContainer {
+                    Text(
+                        selectedText, Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
+                        style = MaterialTheme.typography.bodyLarge
+                    )
+                }
+            }
+            SettingsGroup("划线颜色") {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ReaderAnnotationColor.entries.forEach { option ->
+                        val selected = color == option.id
+                        Box(
+                            Modifier.size(44.dp)
+                                .selectable(selected = selected, role = Role.RadioButton) { onColorChange(option.id) }
+                                .semantics { contentDescription = option.title },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                Modifier.size(30.dp)
+                                    .background(Color(option.tintArgb).copy(alpha = 1f), CircleShape)
+                                    .border(
+                                        2.dp,
+                                        if (selected) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.42f) else Color.Transparent,
+                                        CircleShape
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (selected) JerreaderGlyph(JerreaderIcon.CHECK, Color.White, Modifier.size(14.dp))
+                            }
+                        }
+                    }
+                }
+            }
+            SettingsGroup("笔记") {
+                BasicTextField(
+                    value = note,
+                    onValueChange = onNoteChange,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                    cursorBrush = SolidColor(colors.accent),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 130.dp)
+                        .padding(horizontal = 20.dp, vertical = 14.dp)
+                        .semantics { contentDescription = "笔记内容" },
+                    // The whole 130-high box takes the tap, not only the first line.
+                    decorationBox = { field -> Box(Modifier.heightIn(min = 102.dp)) { field() } }
                 )
             }
-        }
-        OutlinedTextField(
-            value = note,
-            onValueChange = { note = it },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("笔记（可选）") },
-            minLines = 3
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { onSave(note, color) }) { Text("保存") }
-            TextButton(onClick = onCancel) { Text("取消") }
+            if (onDelete != null) {
+                SettingsGroup("") {
+                    Box(
+                        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onDelete)
+                            .heightIn(min = FormRowMinHeight).padding(horizontal = 20.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        Text("删除划线与笔记", style = MaterialTheme.typography.bodyLarge, color = colors.vermilion)
+                    }
+                }
+            }
         }
     }
 }

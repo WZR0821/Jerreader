@@ -3039,35 +3039,57 @@ class ReaderActivity : AppCompatActivity() {
         annotationDialog?.dismiss()
         val dialog = ComponentDialog(this)
         annotationDialog = dialog
-        dialog.setContentView(
-            dialogComposeView {
-                ReaderTheme {
-                    ReaderDialogSurface(sheet = false) {
-                        ReaderAnnotationEditor(
-                            selectedText = target.selectedText,
-                            initialNote = target.note,
-                            initialColor = target.color,
-                            onSave = { note, color ->
-                                saveAnnotation(target, note, color)
-                                dialog.dismiss()
-                            },
-                            onCancel = dialog::dismiss
-                        )
+        dialog.setContentView(dialogComposeView {
+            ReaderTheme {
+                var note by androidx.compose.runtime.remember { mutableStateOf(target.note) }
+                var color by androidx.compose.runtime.remember { mutableStateOf(target.color) }
+                val density = LocalDensity.current
+                val compact = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 480
+                val needsHeight = compact || density.fontScale >= 1.45f || WindowInsets.ime.getBottom(density) > 0
+                com.jerreader.shared.ui.JerreaderSheet(
+                    title = "划线与笔记",
+                    onDismiss = { dialog.dismiss() },
+                    allowMedium = !needsHeight,
+                    modifier = Modifier.imePadding(),
+                    initialDetent = com.jerreader.shared.ui.JerreaderSheetDetent.Medium,
+                    leadingLabel = "取消",
+                    actionLabel = "保存",
+                    onAction = {
+                        saveAnnotation(target, note, color)
+                        dialog.dismiss()
                     }
+                ) {
+                    ReaderAnnotationEditor(
+                        selectedText = target.selectedText,
+                        note = note,
+                        color = color,
+                        onNoteChange = { note = it },
+                        onColorChange = { color = it },
+                        onDelete = target.existingId?.let { id ->
+                            {
+                                lifecycleScope.launch { graph.readerRecords.deleteAnnotation(id) }
+                                dialog.dismiss()
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
-        )
+        })
         dialog.setOnDismissListener {
             annotationDialog = null
             pendingAnnotation = null
         }
         clearDialogWindow(dialog)
+        dialog.setOnShowListener {
+            clearDialogWindow(dialog)
+            dialog.window?.let { window ->
+                androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
+                window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                window.setDimAmount(0.20f)
+            }
+        }
         dialog.show()
-        clearDialogWindow(dialog)
-        dialog.window?.setLayout(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        )
     }
 
     /**
