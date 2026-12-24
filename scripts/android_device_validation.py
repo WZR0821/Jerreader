@@ -197,6 +197,11 @@ SCREEN_CLASSES = [
     # 2.10.0 R5: library-import-sheet / library-photo-review / library-photo-frame / library-screenshot-confirm.
     "library.PhotoScanFlowTest#importSheetOffersPhotoScanOnComics",
     "library.PhotoScanFlowTest#syntheticPhotosThroughReviewFrameRotateDeleteAndConfirm",
+    # 3.0.0 U6 page-by-page pictures of the settings area (parity/U6ShotsSupport.kt); each test walks light and dark
+    # on its own in-memory graph. One area alone runs by scope classes with JERREADER_ANDROID_PARITY_DISPLAY=1.
+    *("parity.U6SettingsShotsTest#" + name for name in (
+        "homeThemeAndFonts", "readerDefaults", "readerDefaultsVariantsAndFailure", "translation", "learningAI",
+        "learningAIDialogs", "backupPage", "backupMoreOptions", "backupRowsAndResults", "privacyAndPhotoScan", "guide")),
 ]
 # The instrumentation runner of the test package (androidApp/src/androidTest/.../test/JerreaderTestRunner.kt).
 TEST_RUNNER = "com.jerreader.android.test/com.jerreader.android.test.JerreaderTestRunner"
