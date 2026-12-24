@@ -138,7 +138,7 @@ struct LearningAISettingsView: View {
                 LabeledContent("学习用的模型") { Text(modelSummary).lineLimit(1).foregroundStyle(.secondary) }
             }
             .accessibilityIdentifier("learning-model")
-            NavigationLink("AI 大模型") { AIModelsView(store: translationSettings) }
+            NavigationLink("AI 大模型") { AIModelsView(store: translationSettings).settingsSubpage() }
                 .accessibilityIdentifier("learning-ai-models-link")
         } header: {
             Text("学习用的模型").settingsHeader()

@@ -479,6 +479,7 @@ struct ChatGPTPlanDetailView: View {
             }
         }
         .settingsList()
+        .settingsSubpage()
         .navigationTitle("ChatGPT 套餐").navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 0) {

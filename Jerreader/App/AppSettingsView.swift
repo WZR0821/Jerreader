@@ -79,6 +79,7 @@ struct AppSettingsView: View {
                 .contentMargins(.bottom, dockInset > 0 ? 25 : nil, for: .scrollContent)
             }
         }
+        .environment(\.inSettingsStack, true)
         .onChange(of: resetCount) { _, _ in
             if !settingsPath.isEmpty { settingsPath = NavigationPath() }
         }
@@ -362,7 +363,7 @@ private struct AppThemeColorSettingsView: View {
 
             Section {
                 NavigationLink {
-                    GlobalReaderDefaultsView()
+                    GlobalReaderDefaultsView().settingsSubpage()
                 } label: {
                     LabeledContent("阅读纸张") {
                         Text((ReaderThemeChoice(rawValue: readerThemeRawValue) ?? .light).title)
@@ -376,7 +377,7 @@ private struct AppThemeColorSettingsView: View {
             }
 
             Section {
-                NavigationLink("招牌字体开源许可") { StoreFontLicenses() }
+                NavigationLink("招牌字体开源许可") { StoreFontLicenses().settingsSubpage() }
             }
         }
         .scrollContentBackground(.hidden)
@@ -880,7 +881,7 @@ struct TranslationSettingsDetailView: View {
             // 2.10.0 (R3): the settings home is one fixed screen, so 学习与 AI is a row of this page.
             Section {
                 NavigationLink {
-                    LearningAISettingsView(translationSettings: settings)
+                    LearningAISettingsView(translationSettings: settings).settingsSubpage()
                 } label: {
                     LabeledContent("学习与 AI") {
                         Text(LearningSettingsOptions.proactivityTitle(LearningSettings(defaults: .standard).proactivity))
@@ -891,7 +892,7 @@ struct TranslationSettingsDetailView: View {
                 Text("主动度、每日用量、学习用的模型、复习提醒和读过的句子。")
             }
             Section {
-                NavigationLink("离线资源") { OfflineDictionaryView() }
+                NavigationLink("离线资源") { OfflineDictionaryView().settingsSubpage() }
             } footer: {
                 Text("基础查词无需下载。系统句段翻译的语言包由 iOS 在首次使用时管理，扩展词典在此按需准备。")
             }
@@ -1104,7 +1105,7 @@ struct TranslationPreferencesSection: View {
                 // Providers, keys and models live on their own page, as in the
                 // settings home's AI 大模型 row.
                 NavigationLink {
-                    AIModelsView(store: settings)
+                    AIModelsView(store: settings).settingsSubpage()
                 } label: {
                     LabeledContent("AI 大模型") {
                         Text(activeModelSummary).fixedSize(horizontal: false, vertical: true)
@@ -1452,7 +1453,24 @@ private struct StoreFontLicenses: View {
     }
 }
 
+extension EnvironmentValues {
+    /// True under 设置's own stack. The pages there also open from the reader
+    /// and 学习, which have no top fade.
+    @Entry var inSettingsStack = false
+}
+
+private struct SettingsSubpage: ViewModifier {
+    @Environment(\.inSettingsStack) private var inSettingsStack
+    func body(content: Content) -> some View {
+        if inSettingsStack { content.settingsTopFade() } else { content }
+    }
+}
+
 extension View {
+    /// For a page pushed from a settings page, so its bar looks like the first
+    /// level's (those get the fade at `navigationDestination`).
+    func settingsSubpage() -> some View { modifier(SettingsSubpage()) }
+
     func settingsTopFade() -> some View {
         mask {
             VStack(spacing: 0) {

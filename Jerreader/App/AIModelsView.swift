@@ -78,7 +78,11 @@ struct AIModelsView: View {
             ModelSwitcherView(store: store) { notice = $0; error = nil }
                 .jerreaderPageSheet()
         }
-        .sheet(isPresented: $showAdd) { AddProviderView(store: store) { notice = $0; error = nil } }
+        .sheet(isPresented: $showAdd) {
+            // A sheet inherits the environment; its own stack is not 设置's.
+            AddProviderView(store: store) { notice = $0; error = nil }
+                .environment(\.inSettingsStack, false)
+        }
         .sheet(isPresented: $showHelp) { AIHelpView() }
         .task { await ChatGPTPlanActions.sync(store: store) }
     }

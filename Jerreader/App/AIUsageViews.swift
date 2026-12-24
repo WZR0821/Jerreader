@@ -123,7 +123,7 @@ struct AIUsageSummaryRow: View {
         let today = AIUsageSummary.totals(loader.rows, in: .today, now: now)
         let month = AIUsageSummary.totals(loader.rows, in: .thisMonth, now: now)
         NavigationLink {
-            AIUsagePageView(store: store)
+            AIUsagePageView(store: store).settingsSubpage()
         } label: {
             VStack(alignment: .leading, spacing: 3) {
                 Text("今天 \(AIUsageNumber.tokens(today.totalTokens)) · 本月 \(AIUsageNumber.text(month.totalTokens))")
@@ -201,7 +201,7 @@ struct ProviderUsageSection: View {
                 .accessibilityIdentifier("providerUsage-" + range.title)
             }
             // One row carries the loading, so it runs once and not for every row.
-            NavigationLink("全部用量") { AIUsagePageView(store: store, providerID: entryID) }
+            NavigationLink("全部用量") { AIUsagePageView(store: store, providerID: entryID).settingsSubpage() }
                 .accessibilityIdentifier("providerUsageDetailLink")
                 .task {
                     loader.reload(from: modelContext)

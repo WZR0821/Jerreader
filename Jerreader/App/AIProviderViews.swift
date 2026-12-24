@@ -400,6 +400,8 @@ struct ProviderDetailView: View {
             }
         }
         .settingsList()
+        // Before the banner's inset: the fade must not wash the banner out.
+        .settingsSubpage()
         .navigationTitle(entry.displayName).navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .top, spacing: 0) { SettingsFeedback(error: error, notice: notice) }
         // 2.10.0: deleting a model left "已添加 …" on top of the page, about
@@ -738,6 +740,7 @@ struct ModelDetailView: View {
             }
         }
         .settingsList()
+        .settingsSubpage()
         .navigationTitle("模型").navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .top, spacing: 0) { SettingsFeedback(error: error, notice: nil) }
         .onDisappear { job?.cancel() }
