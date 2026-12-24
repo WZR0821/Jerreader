@@ -527,6 +527,13 @@ class U6ReaderShotsTest : U6ShotsCase() {
     private fun openNavigation() = press("目录与阅读导航") && see("完成") != null
     private fun openSettings() = press("阅读设置") && see("完成") != null
 
+    /** Drags a half-height sheet up by its title. */
+    private fun enlargeSheet(title: String) {
+        val node = see(title) ?: return
+        val from = PointF(screen.widthPixels / 2f, bounds(node).exactCenterY())
+        drag(from, PointF(from.x, from.y - 450 * density))
+    }
+
     /** One picture at once, for a state that does not last. */
     private fun quickShot(id: String, name: String, state: String = "default") {
         if (dark && state != "default") return
@@ -723,6 +730,10 @@ class U6ReaderShotsTest : U6ShotsCase() {
                 }
             }
             if (!dark && press("按非虚构读")) shot("D41", "ai-reading", "nonfiction")
+            if (!dark) {
+                enlargeSheet("AI 解读")
+                shot("D41", "ai-reading", "large")
+            }
             if (tap("保存到语法知识库")) {
                 SystemClock.sleep(1_000)
                 shot("D42", "grammar-editor")
@@ -749,6 +760,10 @@ class U6ReaderShotsTest : U6ShotsCase() {
         if (openCard() && more() && press("AI 解读")) {
             SystemClock.sleep(1_000)
             shot("D37", "ai-setup")
+            if (!dark) {
+                enlargeSheet("先接入一个 AI 模型")
+                shot("D37", "ai-setup", "large")
+            }
             if (press("填 API Key")) {
                 SystemClock.sleep(1_000)
                 shot("D38", "api-key")
@@ -767,12 +782,8 @@ class U6ReaderShotsTest : U6ShotsCase() {
             if (press("书签")) shot("D12", "nav-bookmarks")
             if (press("批注")) shot("D13", "nav-notes")
             if (!dark && press("目录")) {
-                see("阅读导航")?.let {
-                    val title = bounds(it)
-                    val from = PointF(screen.widthPixels / 2f, title.exactCenterY())
-                    drag(from, PointF(from.x, from.y - 450 * density))
-                    shot("D09", "nav", "large")
-                }
+                enlargeSheet("阅读导航")
+                shot("D09", "nav", "large")
             }
         }
     }
@@ -801,7 +812,13 @@ class U6ReaderShotsTest : U6ShotsCase() {
         if (openCard(SECOND, 1, long = true) && more() && otherActions() && press("划线与笔记")) {
             SystemClock.sleep(1_500)
             shot("D15", "annotate")
-            if (type(fixture.getString("note"))) shot("D15", "annotate", "typed")
+            if (type(fixture.getString("note"))) {
+                shot("D15", "annotate", "typed")
+                if (!dark) {
+                    enlargeSheet("划线与笔记")
+                    shot("D15", "annotate", "large")
+                }
+            }
             press("保存")
             SystemClock.sleep(1_000)
             if (there("关闭翻译", 1)) closeCard()
@@ -997,6 +1014,10 @@ class U6ReaderShotsTest : U6ShotsCase() {
         open(Book.COMIC, slowPages = true)
         if (press("整页翻译", 30) && see("只翻这一页") != null) {
             shot("D27", "page-translate-confirm")
+            if (!dark) {
+                enlargeSheet("整页翻译这一页？")
+                shot("D27", "page-translate-confirm", "large")
+            }
             press("只翻这一页")
             if (!dark) quickShot("D05", "comic-progress", "translating")
             if (see("原图／译文", 45) != null) {

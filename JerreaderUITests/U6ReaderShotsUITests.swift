@@ -156,6 +156,15 @@ final class U6ReaderShotsUITests: U6ShotsCase {
 
     private func closeSheet() { press(button("完成"), "完成") }
 
+    /// Drags a half-height sheet up by its title bar.
+    private func enlargeSheet() {
+        let bar = app.navigationBars.element(boundBy: app.navigationBars.count - 1)
+        guard wait(bar, "sheet title bar") else { return }
+        let from = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        from.press(forDuration: 0.1, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -500)))
+        pause(1.5)
+    }
+
     private func openSettings() -> Bool {
         press(app.buttons["阅读设置"], "阅读设置") && wait(app.navigationBars["阅读与翻译"], "settings sheet")
     }
@@ -361,6 +370,10 @@ final class U6ReaderShotsUITests: U6ShotsCase {
                 pause(2)
                 shot("D41", "ai-reading", "nonfiction")
             }
+            if !dark {
+                enlargeSheet()
+                shot("D41", "ai-reading", "large")
+            }
             if tap(button("保存到语法知识库"), "保存到语法知识库") {
                 pause(1)
                 shot("D42", "grammar-editor")
@@ -385,6 +398,10 @@ final class U6ReaderShotsUITests: U6ShotsCase {
             if openCard(), more(), press(element("translation-menu-ai-reading"), "AI 解读") {
                 pause(1)
                 shot("D37", "ai-setup")
+                if !dark {
+                    enlargeSheet()
+                    shot("D37", "ai-setup", "large")
+                }
                 if press(element("ai-setup-api-key"), "填 API Key") {
                     pause(1)
                     shot("D38", "api-key")
@@ -404,10 +421,7 @@ final class U6ReaderShotsUITests: U6ShotsCase {
             if press(button("书签"), "书签") { shot("D12", "nav-bookmarks") }
             if press(button("批注"), "批注") { shot("D13", "nav-notes") }
             if !dark, press(button("目录"), "目录") {
-                let bar = app.navigationBars["阅读导航"]
-                let from = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-                from.press(forDuration: 0.1, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -500)))
-                pause(1.5)
+                enlargeSheet()
                 shot("D09", "nav", "large")
             }
         }
@@ -428,6 +442,10 @@ final class U6ReaderShotsUITests: U6ShotsCase {
                 box.typeText(note)
                 pause(1)
                 shot("D15", "annotate", "typed")
+                if !dark {
+                    enlargeSheet()
+                    shot("D15", "annotate", "large")
+                }
             } else {
                 miss("note box", "not found")
             }
@@ -631,6 +649,16 @@ final class U6ReaderShotsUITests: U6ShotsCase {
                   wait(element("comic-page-translate-once"), "confirm") else { return }
             pause(1)
             shot("D27", "page-translate-confirm")
+            if !dark {
+                // This panel has no title bar; it is dragged by its title.
+                let title = element("comic-page-translate-title")
+                if wait(title, "confirm title") {
+                    let from = title.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                    from.press(forDuration: 0.1, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -500)))
+                    pause(1.5)
+                    shot("D27", "page-translate-confirm", "large")
+                }
+            }
             element("comic-page-translate-once").tap()
             if !dark, wait(element("comic-page-translate-progress"), "progress") {
                 shot("D05", "comic-progress", "translating")
