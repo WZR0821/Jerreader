@@ -606,7 +606,7 @@ private fun TranslationCardHeader(
             }
             val secondary = buildList {
                 addAll(menuGroups.drop(1))
-                captionGroup(captionParts.filter { it.text.startsWith("来源") || source?.hasReading != true })?.let { add(it) }
+                captionGroup(captionParts.filterNot { it.isDirection && source?.hasReading == true })?.let { add(it) }
             }
             if (onDrag != null) {
                 WindowDragZone(
@@ -670,6 +670,7 @@ private fun TranslationCardHeader(
                             var more by remember { mutableStateOf(false) }
                             if (more) {
                                 DropdownMenuItem(text = { Text("返回") }, onClick = { more = false })
+                                JerreaderDivider(color = palette.line)
                                 TranslationCardMenu(secondary) { menuExpanded = false }
                             } else {
                                 // A fixed width: a menu sizes itself to its widest row, and a slider has none.
@@ -845,7 +846,12 @@ private const val SourceSectionScrollKey = "translation-card-source-scroll"
  * full, and [spoken] as TalkBack reads it (the direction 「日语 → 简体中文」
  * is read 「日语译为简体中文」).
  */
-internal class CardCaptionPart(val text: String, val spoken: String)
+internal class CardCaptionPart(
+    val text: String,
+    val spoken: String,
+    /** The language direction, which 更多 leaves out on a card with a reading (iOS `translate`). */
+    val isDirection: Boolean = false
+)
 
 /**
  * The caption's parts (2.5.0 as a line in the header, since 2.8.0 the first
@@ -1229,10 +1235,11 @@ private fun translationMenuGroups(
     val main = translation + passage.filterNot {
         it.id() == "translation-menu-annotate" && onLookUpWord != null
     }
-    // 其他操作 in iOS's order (`secondaryActions`).
-    val extra = passage.filterNot { it in main } + selectionEntries + learning + speech + expansion + request +
-        subjectEntries
-    return listOf(TranslationMenuGroup(main), TranslationMenuGroup(extra))
+    // 其他操作 in iOS's order (`secondaryActions`), with its dividers: what is
+    // done with the passage, then what is asked for again, then the comic's block.
+    val extra = passage.filterNot { it in main } + selectionEntries + learning + speech + expansion
+    return listOf(TranslationMenuGroup(main)) +
+        listOf(extra, request, subjectEntries).filter { it.isNotEmpty() }.map { TranslationMenuGroup(it) }
 }
 
 private fun phaseIdentity(state: TranslationCardState): String {
@@ -1254,11 +1261,12 @@ private fun directionPart(
     requestTarget: LanguageCode?
 ): CardCaptionPart? = when (state) {
     is TranslationCardState.Loading -> requestTarget?.let { target ->
-        CardCaptionPart(directionText(requestSource, target), spokenDirection(requestSource, target))
+        CardCaptionPart(directionText(requestSource, target), spokenDirection(requestSource, target), true)
     }
     is TranslationCardState.Success -> CardCaptionPart(
         directionText(state.result.sourceLanguage, state.result.targetLanguage),
-        spokenDirection(state.result.sourceLanguage, state.result.targetLanguage)
+        spokenDirection(state.result.sourceLanguage, state.result.targetLanguage),
+        true
     )
     is TranslationCardState.Failure -> CardCaptionPart("翻译未完成", "翻译未完成")
 }
