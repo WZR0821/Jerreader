@@ -220,6 +220,14 @@ enum LearningUIFixture {
         if ProcessInfo.processInfo.arguments.contains("--jerreader-store-many") {
             let titles = ["银河铁道之夜", "山月记", "坊っちゃん", "风之又三郎", "雪国", "浮云",
                           "草枕", "竹取物语", "故乡", "月光下", "海边来信", "林间手记", "旅途", "夜行", "春天的河流"]
+            if ProcessInfo.processInfo.arguments.contains("--jerreader-store-comics") {
+                let comics = ["夏日信箱", "风的颜色", "夜班列车", "海边小镇", "山间邮局", "雪国日记", "月光船", "雨后"]
+                for (i, title) in comics.enumerated() {
+                    context.insert(BookRecord(title: title, author: "样书", language: "ja",
+                        sourceFormat: BookFormat.comic.rawValue, localFileName: "fixture-\(i).cbz",
+                        fileFingerprint: "comic-\(i)", importedAt: now.addingTimeInterval(-86_400 - Double(i + 1))))
+                }
+            }
             let count = ProcessInfo.processInfo.arguments.contains("--jerreader-store-300") ? 299 : titles.count
             for i in 0..<count {
                 let title = i < titles.count ? titles[i] : titles[i % titles.count] + " · " + String(i + 1)

@@ -849,8 +849,8 @@ final class JerreaderParityShotsUITests: XCTestCase {
         if UIDevice.current.userInterfaceIdiom == .pad {
             XCUIDevice.shared.orientation = dark ? .landscapeLeft : .portrait
         }
-        let prefix = "u4-native-" + (dark ? "dark-" : "light-")
-        shelfLaunch("native")
+        let prefix = "u5-native-" + (dark ? "dark-" : "light-")
+        shelfLaunch("native", motionFixture: ["--jerreader-store-comics"])
         // 原生 keeps the shared home: spines on both shelves and the book on the desk.
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label == %@", "银河铁道之夜，还没读")).firstMatch
             .waitForExistence(timeout: 8))
@@ -863,7 +863,6 @@ final class JerreaderParityShotsUITests: XCTestCase {
         XCTAssertTrue(element("review-reveal").waitForExistence(timeout: 8))
         element("review-reveal").tap()
         XCTAssertTrue(app.buttons["认识"].firstMatch.waitForExistence(timeout: 6))
-        attach(prefix + "review")
         // In iPad landscape the sidebar control precedes the navigation back button.
         let back = app.navigationBars.buttons["BackButton"].firstMatch
         XCTAssertTrue(back.waitForExistence(timeout: 6))
@@ -874,7 +873,7 @@ final class JerreaderParityShotsUITests: XCTestCase {
                                       ("翻译", "standalone-translation-input", "translate")] {
             tab(title)
             XCTAssertTrue(element(anchor).waitForExistence(timeout: 8), title)
-            attach(prefix + page)
+            if page == "notebook" { attach(prefix + page) }
         }
         storeLaunch("native", "settings", touchOnly: true)
         for link in ["themeSettingsLink", "readerDefaultsLink", "translationSettingsLink", "aiModelsSettingsLink",
@@ -886,7 +885,6 @@ final class JerreaderParityShotsUITests: XCTestCase {
         XCTAssertTrue(element("themeSwatch-native").waitForExistence(timeout: 8))
         XCTAssertTrue(element("themeSwatch-native").isSelected)
         XCTAssertFalse(app.switches["背景质感"].exists)
-        attach(prefix + "themes")
     }
 
     func testNativeThemeChoicesPersist() throws {

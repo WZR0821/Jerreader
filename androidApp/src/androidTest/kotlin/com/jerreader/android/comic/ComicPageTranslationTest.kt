@@ -240,6 +240,9 @@ class ComicPageTranslationTest {
                     assertEquals("A free strip fits the panel without moving the card",
                         frame, onMain { session.cardFrameForTesting })
                 }
+                com.jerreader.android.test.checkReaderCorners("comic") {
+                    onMain { session.cardFrameForTesting }
+                }
             }
 
             // 5. The comic opened again: the page is kept on this device, so

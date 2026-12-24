@@ -223,6 +223,23 @@ REAL_WINDOW_CLASS = "reader.ReaderRealBookWindowTest"
 PHOTO_DIR_DEVICE_PATH = "/data/local/tmp/jerreader-photos"
 
 
+def review_first_screenshots(output, timeout=180):
+    """Opt-in checkpoint inside the existing monitored job, scoped to its fresh output directory."""
+    pictures = output / "screenshots"
+    if not pictures.is_dir() or not any(pictures.glob("*.png")):
+        raise RuntimeError("First task supplied no screenshots to review")
+    approval = output / "screenshots-approved"
+    if approval.exists():
+        raise RuntimeError("Stale screenshot approval")
+    print("Review first screenshots in %s, then create %s within %ss" % (pictures, approval, timeout), flush=True)
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if approval.is_file() and not approval.is_symlink():
+            return
+        time.sleep(1)
+    raise RuntimeError("First screenshot review timed out")
+
+
 def preserve_screenshots(command, output, label):
     # Pull into a fresh path: adb nests the remote directory when its target
     # already exists. Merge only after a successful pull, keeping earlier
@@ -971,6 +988,10 @@ def main():
                         # A named class need not write pictures: nothing to pull is not a failure there.
                         if continue_on_failure: print("No pictures pulled for ui-%s: %s" % (index + 1, str(error)[:200]), flush=True)
                         elif scope != "classes" or ("does not exist" not in str(error) and "No such file" not in str(error)): raise
+                    if index == 0 and scope == "classes" and os.environ.get("JERREADER_ANDROID_REVIEW_FIRST") == "1":
+                        if continue_on_failure and class_results[-1][-1] != "ok":
+                            raise RuntimeError("First screenshot task failed")
+                        review_first_screenshots(output)
             finally:
                 if named_book:
                     try: command(["shell", "rm", "-f", REAL_RUBY_DEVICE_PATH], timeout=30)

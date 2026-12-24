@@ -871,17 +871,37 @@ class LearningUiParityTest {
     }
 
 
+    @Test fun nativeHomeBothAppearances() {
+        for (dark in listOf(false, true)) {
+            val prefix = if (dark) "u5-native-dark-" else "u5-native-light-"
+            ActivityScenario.launch<LearningUiFixtureActivity>(
+                homeIntent(JerreaderAccent.NATIVE).putExtra("dark", dark)
+                    .putExtra("storeIdle", true).putExtra("storeComics", true)
+            ).use {
+                waitFor("接着读")
+                waitFor("全部小说")
+                waitFor("全部漫画")
+                capture(prefix + "home")
+                waitFor("展开底栏")
+                capture(prefix + "bead")
+                tap("展开底栏")
+                waitFor("学习")
+                waitFor("接着读")
+            }
+        }
+    }
+
+    @Test fun nativeStudyBothAppearances() {
+        nativeScreens(false)
+        nativeScreens(true)
+    }
+
     @Test fun nativeLight() = nativeScreens(false)
     @Test fun nativeDark() = nativeScreens(true)
 
     private fun nativeScreens(dark: Boolean) {
         val choice = JerreaderAccent.NATIVE
         val context = instrumentation.targetContext
-        val prefix = if (dark) "u4-native-dark-" else "u4-native-light-"
-        ActivityScenario.launch<LearningUiFixtureActivity>(homeIntent(choice).putExtra("dark", dark)).use {
-            waitFor("接着读")
-            capture(prefix + "home")
-        }
         studyPages(choice, dark)
         ActivityScenario.launch<LearningUiFixtureActivity>(Intent(context, LearningUiFixtureActivity::class.java)
             .putExtra("storeChoice", choice.name).putExtra("dark", dark)).use {
@@ -889,7 +909,7 @@ class LearningUiParityTest {
             waitFor("本组已完成 0 / 5")
             tap("显示释义")
             waitFor("认识")
-            capture(prefix + "review")
+            waitFor("不认识")
         }
     }
 
@@ -984,7 +1004,8 @@ class LearningUiParityTest {
         val context = instrumentation.targetContext
         val settings = (context.applicationContext as com.jerreader.android.JerreaderApplication).graph.appSettings
         val original = settings.preferences.value
-        val name = "u4-" + choice.storefront.name.lowercase() + if (dark) "-dark-" else "-light-"
+        val native = choice == JerreaderAccent.NATIVE
+        val name = (if (native) "u5-" else "u4-") + choice.storefront.name.lowercase() + if (dark) "-dark-" else "-light-"
         try {
             settings.updateTheme(choice)
             settings.updateAppearanceMode(if (dark) JerreaderAppearanceMode.DARK else JerreaderAppearanceMode.LIGHT)
@@ -1007,7 +1028,7 @@ class LearningUiParityTest {
                     if (revised && find("展开底栏") != null) tap("展开底栏")
                     tap(tab)
                     waitFor(anchor)
-                    capture(name + page)
+                    if (!native || page == "notebook") capture(name + page)
                     if (revised) {
                         waitFor("展开底栏")
                         capture(name + page + "-bead")
@@ -1022,7 +1043,7 @@ class LearningUiParityTest {
                 if (!revised) capture(name + "settings")
                 tap("界面主题")
                 waitFor("外观模式")
-                capture(name + "themes")
+                if (!native) capture(name + "themes")
             }
         } finally {
             settings.updateTheme(original.theme)

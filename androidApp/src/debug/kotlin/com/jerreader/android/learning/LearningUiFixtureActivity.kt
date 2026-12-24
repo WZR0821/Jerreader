@@ -148,6 +148,16 @@ class LearningUiFixtureActivity : ComponentActivity() {
                     val original = requireNotNull(db.bookDao().findById(LearningUiFixtureSeed.BOOK_ID))
                     val titles = listOf("银河铁道之夜", "山月记", "坊っちゃん", "风之又三郎", "雪国", "浮云",
                         "草枕", "竹取物语", "故乡", "月光下", "海边来信", "林间手记", "旅途", "夜行", "春天的河流")
+                    if (intent.getBooleanExtra("storeComics", false)) {
+                        val comic = requireNotNull(db.bookDao().findById(LearningUiFixtureSeed.COMIC_ID))
+                        listOf("夏日信箱", "风的颜色", "夜班列车", "海边小镇", "山间邮局", "雪国日记", "月光船", "雨后").forEachIndexed { i, title ->
+                            db.bookDao().insert(comic.copy(id = "comic-$i", title = title,
+                                publicationFileName = "fixture-$i.cbz", fingerprint = "comic-$i",
+                                sourceFingerprint = "source-comic-$i",
+                                importedAtEpochMillis = comic.importedAtEpochMillis - 86_400_000L - 1000L * (i + 1),
+                                lastOpenedAtEpochMillis = null, lastReadProgress = 0.0, activityJson = null))
+                        }
+                    }
                     val count = if (intent.getBooleanExtra("store300", false)) 299 else titles.size
                     repeat(count) { index ->
                         val title = titles.getOrNull(index) ?: (titles[index % titles.size] + " · " + (index + 1))

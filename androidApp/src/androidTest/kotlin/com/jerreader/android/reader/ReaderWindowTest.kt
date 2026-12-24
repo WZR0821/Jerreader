@@ -452,6 +452,56 @@ class ReaderWindowTest {
         capture("android-window-text-selection")
     }
 
+    /** Compare a software draw of the actual Readium viewport to its on-screen pixels. Synthetic text only. */
+    @Test fun webViewBackgroundSample() = withReader(filler = 60) { activity ->
+        val screen = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
+        val info = withContext(Dispatchers.Main) {
+            val page = checkNotNull(pageWebView(activity))
+            val origin = IntArray(2).also { page.getLocationOnScreen(it) }
+            val visible = Rect()
+            check(page.getGlobalVisibleRect(visible))
+            check(visible.intersect(0, 0, screen.width, screen.height))
+            val bitmap = Bitmap.createBitmap(visible.width(), visible.height(), Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(bitmap)
+            canvas.translate((origin[0] - visible.left - page.scrollX).toFloat(),
+                (origin[1] - visible.top - page.scrollY).toFloat())
+            val start = SystemClock.elapsedRealtimeNanos()
+            page.draw(canvas)
+            Triple(visible, bitmap, (SystemClock.elapsedRealtimeNanos() - start) / 1_000_000.0)
+        }
+        val (bounds, sample, millis) = info
+        try {
+            val directory = File(instrumentation.targetContext.getExternalFilesDir(null), "learning-ui").apply { mkdirs() }
+            File(directory, "u5-webview-sample.png").outputStream().use { sample.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            File(directory, "u5-webview-screen.png").outputStream().use { screen.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            saveSummary("u5-webview-sample.json", JSONObject().put("x", bounds.left).put("y", bounds.top)
+                .put("width", sample.width).put("height", sample.height).put("drawMs", millis).toString())
+        } finally {
+            screen.recycle()
+            sample.recycle()
+        }
+    }
+
+    @Test fun dragBothTranslationCorners() = withReader { activity ->
+        tapElement(activity, "english-word")
+        waitForTranslation(activity)
+        val before = locatorProgress(activity)
+        com.jerreader.android.test.checkReaderCorners("novel") {
+            withContext(Dispatchers.Main) { activity.translationCardFrameForTesting }
+        }
+        assertEquals(before, locatorProgress(activity), 0.0001)
+    }
+
+    @Test fun dragBothWordCorners() = withReader(quick = false) { activity ->
+        tapWordIn(activity, "opened")
+        waitForNode("word window ready", activity) { it.says("详细") }
+        com.jerreader.android.test.checkReaderCorners("word") {
+            withContext(Dispatchers.Main) { activity.translationCardFrameForTesting }
+        }
+        waitForNode("word window restored", activity) { it.says("详细") }
+        Unit
+    }
+
     // MARK: opacity, flick
 
     /**

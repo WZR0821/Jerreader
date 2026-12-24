@@ -241,6 +241,9 @@ class ReaderPdfTapTranslationTest : PdfDeviceScenario() {
                 }
                 checkReaderPaper("pdf")
                 step("clear paper") { verifyClearPaper(paperBounds) }
+                com.jerreader.android.test.checkReaderCorners("pdf") {
+                    withContext(Dispatchers.Main) { activity.translationCardFrameForTesting }
+                }
 
                 // The end of page one in the upper third, page two below it:
                 // page two is Readium's current page.

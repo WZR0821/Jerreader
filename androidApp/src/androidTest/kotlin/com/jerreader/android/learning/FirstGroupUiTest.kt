@@ -225,6 +225,43 @@ class FirstGroupUiTest {
     private fun launchEmpty(): ActivityScenario<LearningUiFixtureActivity> =
         ActivityScenario.launch(Intent(instrumentation.targetContext, LearningUiFixtureActivity::class.java).putExtra("empty", true))
 
+    @Test fun suggestionsWaitForReleaseInBothDirections() {
+        launchEmpty().use {
+            tap("看演示")
+            waitFor("整理建议")
+            tap("查看")
+            waitFor("全部忽略")
+            val automation = instrumentation.uiAutomation
+            for (right in listOf(true, false)) {
+                val label = listOf("散歩", "約束", "守る", "試合", "手紙", "慣れる")
+                    .first { find(it)?.isVisibleToUser == true }
+                val target = android.graphics.Rect().also(waitFor(label)::getBoundsInScreen)
+                val screen = android.graphics.Rect().also(checkNotNull(automation.rootInActiveWindow)::getBoundsInScreen)
+                val down = SystemClock.uptimeMillis()
+                fun send(action: Int, progress: Float) {
+                    val fraction = if (right) 0.15f + progress else 0.85f - progress
+                    val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
+                        screen.left + screen.width() * fraction, target.exactCenterY(), 0)
+                    event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+                    try { check(automation.injectInputEvent(event, true)) } finally { event.recycle() }
+                }
+                send(MotionEvent.ACTION_DOWN, 0f)
+                try {
+                    for (i in 1..12) {
+                        SystemClock.sleep(35)
+                        send(MotionEvent.ACTION_MOVE, i * 0.048f)
+                    }
+                    SystemClock.sleep(650)
+                    check(find(label) != null) { "Suggestion $label was decided before release" }
+                } finally {
+                    send(MotionEvent.ACTION_UP, 0.576f)
+                }
+                waitGone(label)
+                SystemClock.sleep(450)
+            }
+        }
+    }
+
     @Test fun theDemoFromTheButtonToTheGrammarLibraryAndBack() {
         launchEmpty().use {
             waitFor("没有配置 AI？先看看整理出来是什么样")
