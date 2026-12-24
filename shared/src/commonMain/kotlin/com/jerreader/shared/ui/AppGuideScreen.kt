@@ -130,16 +130,16 @@ private fun LearningGuideSection() {
         GuideStepRow(3, "有空做一组题", "“练习”里的本机练习不花钱；AI 出题会用你填的密钥，从读过的句子里挑词和语法来考。")
         GuideStepRow(4, "错的自己挑", "做完会列出错题，勾上想再记的，加进今天的复习。做题本身不改变复习间隔。")
         GuideStepRow(5, "回到书里", "每张卡都能点“回到原文”。收下的词又查了一次，说明还没记牢，它会排回今天。")
-        GuideItem("四页各管什么", "今天：到期的复习、没做完的题、在读的书。词句本：收下的词、句子、语法和笔记，可以按书看，也能导出。练习：做题、挖空和阅读报告。翻译：不开书也能查词、译句子。", JerreaderIcon.DICTIONARY, GuideTint.learning)
-        GuideItem("为什么题目比选的少", "太短、认错字的句子不适合出题，会自动跳过。", JerreaderIcon.DICTIONARY, GuideTint.learning)
-        GuideItem("题目不对怎么办", "点“题有问题”，这道题会移出成绩，这句以后也不再出题。", JerreaderIcon.DICTIONARY, GuideTint.learning)
-        GuideItem("今天的进度", "打开学习先到今天。进度按今天已复习的张数占已复习、到期和今天还能新学的总数计算。这里还能看最近收下的词，在读的书和漫画可以点“继续读”或“练这本”。", JerreaderIcon.DICTIONARY, GuideTint.learning)
-        GuideItem("按书找词句", "在词句本选一本书，只看这本书里的词语、句子与台词、语法和笔记。词语分新词、学习中、熟悉、已掌握。筛选里还有已忽略、最近查过和拟声词。", JerreaderIcon.DICTIONARY, GuideTint.learning)
-        GuideItem("词典和出处", "在翻译页查日语或英语单词，可以看词典形、读音、词性、释义和例句。查过的词会留在历史里，点“加入生词本”就能收藏。词语详情会列出它出现过的书，可以标为已掌握、忽略，或左滑删除识错的出处。", JerreaderIcon.DICTIONARY, GuideTint.learning)
-        GuideItem("复习和原文", "练习里可以按书复习词语、句子与台词，也有原句挖空、阅读成长报告和困惑地图。卡片会展示原句或漫画那一格。看过答案后，点“回到原文”可以回到书中，有位置记录的漫画会框出气泡。", JerreaderIcon.DICTIONARY, GuideTint.learning)
-        GuideItem("本机练习", "从翻译缓存出题每组最多五句，看译文补全原句。没有可用模型时也能在本机练习。普通练习的自评不改变复习间隔。", JerreaderIcon.DICTIONARY, GuideTint.learning)
-        GuideItem("哪些内容会发送", "AI 可以从缓存和收藏出题。手动换题、译后自动出题会发送原句和译文，可能计费。自动出题默认关闭，与自动整理分开设置。漫画整页翻译只发送识别出的文字，另选看图才会请求图片授权。", JerreaderIcon.DICTIONARY, GuideTint.learning)
-        GuideItem("导出词句和笔记", "在词句本点搜索框旁的导出按钮，选 CSV、Markdown 或 Anki TSV，保存到文件或分享给其他应用。", JerreaderIcon.DICTIONARY, GuideTint.learning, showDivider = false)
+        GuideItem("四页各管什么", "今天：到期的复习、没做完的题、在读的书。词句本：收下的词、句子、语法和笔记，可以按书看，也能导出。练习：做题、挖空和阅读报告。翻译：不开书也能查词、译句子。", JerreaderIcon.INFO, GuideTint.learning)
+        GuideItem("为什么题目比选的少", "太短、认错字的句子不适合出题，会自动跳过。", JerreaderIcon.INFO, GuideTint.learning)
+        GuideItem("题目不对怎么办", "点“题有问题”，这道题会移出成绩，这句以后也不再出题。", JerreaderIcon.INFO, GuideTint.learning)
+        GuideItem("今天的进度", "打开学习先到今天。进度按今天已复习的张数占已复习、到期和今天还能新学的总数计算。这里还能看最近收下的词，在读的书和漫画可以点“继续读”或“练这本”。", JerreaderIcon.INFO, GuideTint.learning)
+        GuideItem("按书找词句", "在词句本选一本书，只看这本书里的词语、句子与台词、语法和笔记。词语分新词、学习中、熟悉、已掌握。筛选里还有已忽略、最近查过和拟声词。", JerreaderIcon.INFO, GuideTint.learning)
+        GuideItem("词典和出处", "在翻译页查日语或英语单词，可以看词典形、读音、词性、释义和例句。查过的词会留在历史里，点“加入生词本”就能收藏。词语详情会列出它出现过的书，可以标为已掌握、忽略，或左滑删除识错的出处。", JerreaderIcon.INFO, GuideTint.learning)
+        GuideItem("复习和原文", "练习里可以按书复习词语、句子与台词，也有原句挖空、阅读成长报告和困惑地图。卡片会展示原句或漫画那一格。看过答案后，点“回到原文”可以回到书中，有位置记录的漫画会框出气泡。", JerreaderIcon.INFO, GuideTint.learning)
+        GuideItem("本机练习", "从翻译缓存出题每组最多五句，看译文补全原句。没有可用模型时也能在本机练习。普通练习的自评不改变复习间隔。", JerreaderIcon.INFO, GuideTint.learning)
+        GuideItem("哪些内容会发送", "AI 可以从缓存和收藏出题。手动换题、译后自动出题会发送原句和译文，可能计费。自动出题默认关闭，与自动整理分开设置。漫画整页翻译只发送识别出的文字，另选看图才会请求图片授权。", JerreaderIcon.INFO, GuideTint.learning)
+        GuideItem("导出词句和笔记", "在词句本点搜索框旁的导出按钮，选 CSV、Markdown 或 Anki TSV，保存到文件或分享给其他应用。", JerreaderIcon.INFO, GuideTint.learning, showDivider = false)
         // END learning_guide.json
     }
 }
@@ -178,45 +178,33 @@ private fun ReadingSection(modifier: Modifier = Modifier) {
     GuideSection("如何阅读与翻译", modifier) {
         GuideItem(
             "翻页",
-            "使用工具栏的“上一页 / 下一页”按钮或左右滑动翻页；“上一章 / 下一章”按章节跳转，进度条可拖到整本书的任意位置。",
+            "左右轻扫，或点底栏的翻页按钮翻页；轻点页面两侧是否翻页，由“边缘轻点翻页”决定。带双箭头的按钮按章节跳转，进度条可拖到整本书的任意位置。沉浸布局下，轻点空白处显示或收起上下栏。",
             JerreaderIcon.GRID, GuideTint.reading
         )
         GuideItem(
             "点句或点段翻译",
-            "开启轻点翻译后，可在设置中选择句子或段落，再轻点正文翻译；开启翻页保护时，滑动仍可翻页，点按不会同时触发翻页。",
+            "底栏中间的翻译开关打开时，轻点正文即可翻译，范围在阅读设置的“翻译范围”里选句子或段落；日文的「」与『』会连同“と／って”等引用表达一起判断句界。滑动照常翻页，轻点两侧是否翻页由“边缘轻点翻页”决定。",
             JerreaderIcon.SPEECH_BUBBLE_FILLED, GuideTint.translation
         )
         GuideItem(
             "精确框选",
-            "长按进入系统选区，拖动手柄调整范围后，从弹出菜单选择“翻译”“查词”或“划线/批注”，应用会严格采用你最后框选的文字。",
+            "长按正文会先选中一个词并直接打开译文窗；拖动手柄调整范围，窗口跟着更新，翻译的是你最后框选的文字。",
             JerreaderIcon.HAND, GuideTint.reading
         )
         GuideItem(
             "只读打开",
-            "打开、阅读、选区和翻译不会改写导入后的书籍文件，也不会刷新它的文件修改时间；阅读位置、书签和批注会另存到应用数据库。",
+            "打开、阅读、选区和翻译不会改写导入后的书籍文件，也不会刷新它的文件修改时间；阅读位置、最近阅读时间、书签和批注会另存到应用数据库。",
             JerreaderIcon.LOCK, GuideTint.reading
         )
         GuideItem(
             "跨页句段",
-            "句子在页边界被截断时，译文卡片的“更多”里会出现“扩展跨页句段”；应用会先在本机补齐可确认的句子，再只请求一次翻译。",
+            "句子在页边界被截断时，译文卡片的“更多”里会出现“扩展跨页句段”；Jerreader会先在本机补齐可确认的句子，再只请求一次翻译。",
             JerreaderIcon.GRID, GuideTint.reading
         )
         GuideItem(
             "PDF 翻译",
-            "开启轻点翻译后，直接轻点 PDF 句子即可翻译。双栏论文可在阅读设置开启“论文双栏模式”，自动点句、点段和文字识别会只读取点击的左栏或右栏；横跨整页的标题与图注仍按普通版式处理。",
-            JerreaderIcon.NOTE, GuideTint.reading
-        )
-        // 2.2.3 §6.6: the same wording as iOS AppGuideView.
-        GuideItem(
-            "漫画",
-            "支持 $JERREADER_COMIC_FORMATS（在书架上切到“漫画”，再点 ＋ 导入）。点对白、旁白或拟声词，就在本机识字并翻译；长按文字选一个词或一行，拖动两端调整范围；长按空白处可以拖出一个框。点译卡上的“原文”可查看识别结果、加注音或修订。窗口较窄时，从“更多”里选“展开原文”。没有识别到文字时可手动输入。对识别出的文字块，点“更多”里的“其他操作”可选“这不是字”或“让 AI 看图”。",
-            JerreaderIcon.PHOTO, GuideTint.reading
-        )
-        // 2.5.0: the same words as iOS `JerreaderFormatCopy.comicPageTranslationGuide`.
-        GuideItem(
-            "整页翻译",
-            "点漫画顶栏的“整页翻译”，这一页对白框和旁白框里识别出的文字会一起翻译，译文直接排在原文的位置。本页全部命中本机缓存时可直接显示。需要联网时，每次开启前会提示预计字数和请求次数，确认后只发文字，不发图片。可以选“只翻这一页”，或“本次阅读一直开着”（翻到哪页翻哪页，再点一次按钮就关闭）；翻译中可以点进度条上的“停止”。翻过的页存在本机，回看不再消耗 token。底栏的“原图／译文”随时切换，长按选字时会自动切回原图。",
-            JerreaderIcon.TRANSLATION_BUBBLE_FILLED, GuideTint.reading, showDivider = false
+            "开启轻点翻译后，直接轻点 PDF 句子即可翻译。双栏论文可在阅读设置开启“论文双栏模式”，自动点句、点段和文字识别会只读取点击的左栏或右栏；横跨整页的标题与图注仍按普通版式处理。安卓版的 PDF 不支持长按框选。",
+            JerreaderIcon.NOTE, GuideTint.reading, showDivider = false
         )
     }
 }
@@ -226,7 +214,7 @@ private fun FeatureSection(modifier: Modifier = Modifier) {
     GuideSection("功能介绍", modifier) {
         GuideItem(
             "界面主题",
-            "设置 → 界面主题有五个主题（玻璃书店、老图书馆、紫藤花廊、清水展厅、原生），轻点即换，页面顶部的预览会马上跟着变。外观模式可以跟随系统，也可以固定为浅色或深色；背景质感可以关掉，换成纯色背景。阅读页的纸张仍在默认阅读排版里单独设置。",
+            "设置 → 界面主题有五个主题（玻璃书店、老图书馆、紫藤花廊、清水展厅、原生），轻点即换。外观模式可以跟随系统，也可以固定为浅色或深色；背景质感可以关掉，换成纯色背景。阅读页的纸张仍在默认阅读排版里单独设置。",
             JerreaderIcon.PALETTE, GuideTint.accent
         )
         GuideItem(
@@ -242,7 +230,7 @@ private fun FeatureSection(modifier: Modifier = Modifier) {
         GuideItem(
             "悬浮译文",
             "译文框会与完整选区留出安全距离，框内则按实际译文收紧，不会为了段落模式强行留出大块空白；长译文达到高度上限后可在框内上下滑动。原版竖排时优先放在原文左侧或右侧；也可拖动顶部手柄手动调整。",
-            JerreaderIcon.TRANSLATION_BUBBLE_FILLED, GuideTint.translation
+            JerreaderIcon.SPEECH_BUBBLE_FILLED, GuideTint.translation
         )
         GuideItem(
             "独立翻译",
@@ -261,12 +249,12 @@ private fun FeatureSection(modifier: Modifier = Modifier) {
         )
         GuideItem(
             "书籍管理与统计",
-            "书架上的“继续阅读”卡片一点即可回到上次打开的书；“阅读统计”汇总累计阅读时长、已开始的书和平均进度。每本书的更多菜单可更换封面，修改书名、作者、语言、系列、文件夹和标签。顶部批量整理可一次处理多本书，文件夹卡片可快速筛选。",
+            "首页桌上摊开的那本书，轻点就接着读；“学习 → 练习”的“阅读成长报告”里汇总累计阅读时长、已开始的书和平均进度。在书架上长按一本书可更换封面，修改书名、作者、语言、系列、文件夹和标签。书架的“更多”里可以批量整理多本书，全部页的文件夹标签可快速筛选。",
             JerreaderIcon.CHART, GuideTint.backup
         )
         GuideItem(
             "离线能力",
-            "阅读、书架、已缓存的翻译与查词结果可离线使用；默认的本机翻译在语言模型下载完成后也可离线运行。",
+            "阅读、书架与已缓存的查询结果可离线使用；新翻译是否离线取决于所选服务和语言包。",
             JerreaderIcon.EXTERNAL_DRIVE, GuideTint.guide, showDivider = false
         )
     }
@@ -277,8 +265,7 @@ private fun JapaneseSection(modifier: Modifier = Modifier) {
     GuideSection("日文版式", modifier) {
         GuideItem("原版", "保留出版物声明的横排、竖排和翻页方向；传统日文竖排书通常从右向左翻页。", JerreaderIcon.DICTIONARY, GuideTint.reading)
         GuideItem("横排", "把可重排日文 EPUB 统一改为横排，并让章节间和章节内都从左向右翻页。", JerreaderIcon.TEXT_FORMAT, GuideTint.reading)
-        GuideItem("竖排", "强制按竖排显示，适合排版信息缺失的日文书。", JerreaderIcon.TEXT_FORMAT, GuideTint.reading)
-        GuideFootnote("可在“设置 → 默认阅读排版”选择新书初始偏好，也可在某本书的阅读设置中单独覆盖。")
+        GuideFootnote("可在“设置 → 默认阅读排版”选择新书初始偏好，也可在某本书的阅读设置中单独覆盖。即使 EPUB 没写语言标签，Jerreader也会检查书内 CSS 来恢复原版竖排。")
     }
 }
 
@@ -301,11 +288,11 @@ private fun TranslationSection(modifier: Modifier = Modifier) {
         }
 
         GuideDisclosure("方案三：自建 AI 翻译代理（进阶）") {
-            GuideStepRow(1, "准备 HTTPS 代理", "代理由你自己控制，并在服务器端安全保存 OpenAI、Claude、Gemini 等供应商密钥。")
+            GuideStepRow(1, "准备 HTTPS 代理", "代理由你自己控制，并在服务器端安全保存 OpenAI、Claude、Gemini、DeepL 等供应商密钥。")
             GuideStepRow(2, "填写地址", "在“设置 → 翻译与 AI”选择“AI 代理”，填写完整的 https:// 地址。")
             GuideStepRow(3, "填写模型", "模型名称是可选项，例如由你的代理映射为实际供应商模型。")
             GuideStepRow(4, "填写访问凭据", "如果代理需要鉴权，可填写代理访问令牌；令牌只保存在本机的加密存储中。")
-            GuideStepRow(5, "开始翻译", "选择或点击正文后，应用只发送本次选中的文字、必要上下文和语言方向。")
+            GuideStepRow(5, "开始翻译", "选择或点击正文后，Jerreader只发送本次选中的文字、必要上下文和语言方向。")
             GuideHeading("代理请求 JSON")
             GuideCodeBlock(
                 """
@@ -321,12 +308,12 @@ private fun TranslationSection(modifier: Modifier = Modifier) {
             )
             GuideHeading("代理成功响应（二选一字段）")
             GuideCodeBlock("{ \"translatedText\": \"译文\" }")
-            GuideFootnote("如填写了代理访问凭据，客户端会使用 Authorization: Bearer <token>。代理应在 30 秒内返回 2xx 与 JSON。出错时显示代理返回的 error 信息，没有时显示 HTTP 状态码；失败的请求可以在翻译卡片中重试。")
+            GuideFootnote("如填写了代理访问凭据，客户端会使用 Authorization: Bearer <token>。代理应在 30 秒内返回 2xx 与 JSON。401/403 按鉴权失败处理，其他异常可以在翻译卡片中重试。")
         }
 
         // 2.0: a 16-point triangle beside the caption, both in orange.
         GuideLabel(
-            "AI 大模型适合个人自用；准备公开分发时，仍建议用自建代理，避免让共享密钥存在客户端。",
+            "AI 大模型适合个人自用；准备公开分发 App 时，仍建议用自建代理，避免让共享密钥存在客户端。",
             JerreaderIcon.WARNING, GuideTint.warning, iconSize = 16.dp
         )
     }
@@ -369,24 +356,20 @@ private fun BackupSection(modifier: Modifier = Modifier) {
         )
         GuideItem(
             "自动备份",
-            "开启后按所选间隔在打开 App 时检查是否到期；可单独选择自动备份包含哪几类内容，并按保存天数、最多份数和总容量从最旧的一份开始清理。",
+            "可分别选择间隔、保存天数、最多份数、总容量以及书籍、阅读、学习、设置四类范围。App 会在启动时检查是否到期，并写入当前选定的文件夹。",
             JerreaderIcon.CLOCK, GuideTint.backup
         )
         GuideItem(
             "手动备份",
-            "点“立即备份”直接保存到所选文件夹；首次使用会先让你选择目录。“更多备份选项”可调整范围、间隔和保留策略。包含书籍文件的备份明显更大，但重装后无需重新找书。",
+            "点“立即备份”直接保存到所选文件夹；首次使用会先让你选择目录。“更多备份选项”可调整范围、间隔和保留策略，也可导出单独副本。",
             JerreaderIcon.SHARE, GuideTint.backup
         )
         GuideItem(
-            "恢复",
-            "重装后点“从备份文件夹恢复”，选择原来的目录，确认恢复最新有效备份。恢复成功后会继续使用这个目录；也可展开“更多备份选项”选择单个备份文件。恢复只做合并，较新的本机进度会保留。",
+            "恢复与合并",
+            "重装或重签后点“从备份文件夹恢复”，选择原来的目录，确认恢复最新有效备份。恢复成功后会继续使用这个目录；也可展开“更多备份选项”选择单个备份文件。恢复只做合并，较新的本机进度会保留。",
             JerreaderIcon.RESTORE, GuideTint.backup
         )
-        GuideItem(
-            "不进入备份的内容",
-            "文件夹授权只保存在当前安装中，重装后需要再次选择同一文件夹。API Key、代理访问凭据和可再生的翻译缓存都不写入备份文件。",
-            JerreaderIcon.LOCK, GuideTint.backup, showDivider = false
-        )
+        GuideFootnote("文件夹授权只保存在当前安装中，不进入备份；重装后需要再次选择同一文件夹。API Key 和代理访问凭据也不进入备份。App 完全未运行时，自动备份不能保证准点执行。")
     }
 }
 
@@ -394,17 +377,21 @@ private fun BackupSection(modifier: Modifier = Modifier) {
 private fun FormatSection(modifier: Modifier = Modifier) {
     GuideSection("格式说明", modifier) {
         GuideValueRow("EPUB", "完整阅读与翻译")
-        GuideValueRow("PDF", "点句翻译＋本机文字识别")
+        GuideValueRow("PDF", "点句翻译＋本机 OCR")
         GuideValueRow("DOCX", "转换正文后阅读")
         GuideValueRow("TXT", "自动识别常用编码")
-        GuideFootnote("DOCX 会提取正文、段落和基础元数据后转换为本地可重排电子书；复杂分页、批注、修订、宏和嵌入对象不会原样保留。旧式 .doc 请先另存为 .docx。扫描 PDF 的文字识别在本机按需执行；倾斜、低清、手写体或复杂多栏版面可能需要重新点击或长按框选。")
+        GuideValueRow("漫画", "本机识字＋翻译")
+        GuideFootnote("DOCX 会提取正文、段落和基础元数据后转换为本地可重排电子书；复杂分页、批注、修订、宏和嵌入对象不会原样保留。旧式 .doc 请先在 Word 中另存为 .docx。扫描 PDF 的 OCR 在本机按需执行；倾斜、低清、手写体或复杂多栏版面可能需要重新点击或长按框选。", showDivider = true)
+        // iOS `JerreaderFormatCopy.comicGuide` and `.comicPageTranslationGuide`.
+        GuideFootnote("漫画：支持 $JERREADER_COMIC_FORMATS（在书架上切到“漫画”，再点 ＋ 导入）。点对白、旁白或拟声词，就在本机识字并翻译；长按文字选一个词或一行，拖动两端调整范围；长按空白处可以拖出一个框。点译卡上的“原文”可查看识别结果、加注音或修订。窗口较窄时，从“更多”里选“展开原文”。没有识别到文字时可手动输入。对识别出的文字块，点“更多”里的“其他操作”可选“这不是字”或“让 AI 看图”。", showDivider = true)
+        GuideFootnote("整页翻译：点漫画顶栏的“整页翻译”，这一页对白框和旁白框里识别出的文字会一起翻译，译文直接排在原文的位置。本页全部命中本机缓存时可直接显示。需要联网时，每次开启前会提示预计字数和请求次数，确认后只发文字，不发图片。可以选“只翻这一页”，或“本次阅读一直开着”（翻到哪页翻哪页，再点一次按钮就关闭）；翻译中可以点进度条上的“停止”。翻过的页存在本机，回看不再消耗 token。底栏的“原图／译文”随时切换，长按选字时会自动切回原图。")
     }
 }
 
 @Composable
 private fun GuideValueRow(title: String, detail: String, modifier: Modifier = Modifier) {
     Column(modifier) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 20.dp, vertical = 11.dp),
+        Row(Modifier.fillMaxWidth().heightIn(min = FormRowMinHeight).padding(horizontal = 20.dp, vertical = 11.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
             Text(detail, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -498,7 +485,7 @@ private fun GuideLabel(
     iconSize: Dp = 18.dp
 ) {
     Row(
-        modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 20.dp, vertical = 11.dp),
+        modifier.fillMaxWidth().heightIn(min = FormRowMinHeight).padding(horizontal = 20.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp)
     ) {
@@ -526,13 +513,16 @@ private fun GuideBody(text: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun GuideFootnote(text: String, modifier: Modifier = Modifier) {
-    Text(
-        text,
-        modifier = modifier.padding(horizontal = 20.dp, vertical = 11.dp),
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
-    )
+private fun GuideFootnote(text: String, modifier: Modifier = Modifier, showDivider: Boolean = false) {
+    Column(modifier) {
+        Text(
+            text,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 11.dp),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        if (showDivider) JerreaderListDivider(Modifier.padding(start = 20.dp))
+    }
 }
 
 @Composable
@@ -540,7 +530,7 @@ private fun GuideDisclosure(title: String, modifier: Modifier = Modifier, conten
     var expanded by remember { mutableStateOf(false) }
     Column(modifier) {
         Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }
-            .heightIn(min = 44.dp).padding(horizontal = 20.dp, vertical = 11.dp),
+            .heightIn(min = FormRowMinHeight).padding(horizontal = 20.dp, vertical = 11.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
             JerreaderDisclosureChevron(expanded)

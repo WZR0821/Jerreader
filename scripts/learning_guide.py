@@ -39,7 +39,7 @@ def render(swift):
         title, detail = literal(item["title"]), literal(item["detail"])
         divider = ", showDivider = false" if i == len(COPY["items"]) - 1 else ""
         rows.append(f'GuideItem(title: {title}, detail: {detail}, systemImage: "book.closed", tint: JerreaderTheme.jade)'
-                    if swift else f"GuideItem({title}, {detail}, JerreaderIcon.DICTIONARY, GuideTint.learning{divider})")
+                    if swift else f"GuideItem({title}, {detail}, JerreaderIcon.INFO, GuideTint.learning{divider})")
     return "".join(("            " if swift else "        ") + row + "\n" for row in rows)
 
 
