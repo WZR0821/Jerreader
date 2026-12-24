@@ -13,6 +13,13 @@ enum BundledDictionaryTests {
 
         // English: the exact entry, a recorded form, a capitalised form, a
         // plural, a rule-only inflection and a miss.
+        for (word, expected) in [("任せて", "任せる"), ("握れ", "握る"), ("しやがって", nil), ("握れそうにない", nil)] {
+            let entry = await store.japanese(word)
+            precondition(entry?.lemma == expected, "Unexpected headword for " + word + ": " + (entry?.lemma ?? "nil"))
+        }
+        let turned = await store.english("turned down")
+        precondition(turned == nil || turned?.lemma == "turn down")
+        print("quiz dictionary: 任せて → 任せる, 握れ → 握る, しやがって → sentence, 握れそうにない → sentence, turned down → " + (turned?.lemma ?? "sentence"))
         let run = await store.english("run")
         precondition(run?.lemma == "run", "run")
         precondition(run?.definitions.first?.hasPrefix("n.") == true, "run: first sense is n.")

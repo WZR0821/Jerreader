@@ -435,6 +435,7 @@ object JapaneseDeinflection {
         rule("よう", "る", verb, "意志形")
         for ((stem, base) in GODAN_O) rule(stem + "う", base, verb, "意志形")
         rule("ろ", "る", verb, "命令形")
+        for ((stem, base) in GODAN_E) rule(stem, base, verb, "命令形")
         // い adjectives.
         for ((from, reason) in listOf("かった" to "过去式", "くない" to "否定形", "くなかった" to "过去否定形",
             "くて" to "て形", "ければ" to "假定形", "く" to "连用形", "さ" to "名词化", "そう" to "样态",

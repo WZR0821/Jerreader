@@ -766,8 +766,8 @@ struct ReviewPickerView: View {
             HStack {
                 if !chosen.isEmpty { Button("清空勾选") { chosen.removeAll() } }
                 NavigationLink {
-                    ReviewSessionView(mode: .mixed, bookID: UUID(uuidString: book), showsIntro: false, selection: selected.map(\.entry))
-                } label: { Text("开始复习 · \(selected.count) 张") }
+                    ReviewSessionView(mode: .mixed, bookID: UUID(uuidString: book), showsIntro: false, selection: selected.prefix(LearningLoop.batchSize(selected.count)).map(\.entry))
+                } label: { Text(selected.count > LearningLoop.batchSize(selected.count) ? "先复习前 50 张" : "开始复习 · \(selected.count) 张") }
                     .buttonStyle(LearningActionStyle(kind: .filled)).disabled(selected.isEmpty)
                     .accessibilityIdentifier("review-manual-start")
             }.padding().frame(maxWidth: .infinity).background(.regularMaterial)

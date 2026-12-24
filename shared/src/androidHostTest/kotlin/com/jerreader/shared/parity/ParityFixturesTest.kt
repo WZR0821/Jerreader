@@ -145,6 +145,15 @@ class ParityFixturesTest {
     @Test fun learningLoop() {
         val loop = com.jerreader.shared.learning.LearningLoop
         val root = fixture("learning_loop.json")
+        val batches = root.getJSONArray("batch")
+        for (i in 0 until batches.length()) {
+            val pair = batches.getJSONArray(i)
+            assertEquals(pair.getInt(1), loop.batchSize(pair.getInt(0)))
+        }
+        root.getJSONArray("swipe").objects().forEach { c ->
+            assertEquals(c.getInt("grade"), loop.swipe(c.getBoolean("open"), c.getInt("x").toFloat(),
+                c.getInt("y").toFloat(), c.getInt("vx").toFloat()))
+        }
         root.getJSONArray("add").objects().forEach { c ->
             assertEquals(c.getString("target"), loop.target(c.getBoolean("correct"), c.getBoolean("hint"),
                 c.getBoolean("selected"), c.getString("kind")))

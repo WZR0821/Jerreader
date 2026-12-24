@@ -34,6 +34,15 @@ class BundledDictionaryStoreTest {
         return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
     }
 
+    @Test fun quizInflectionsUseInstalledDictionaries() = runBlocking<Unit> {
+        assertEquals("任せる", store.lookupJapanese("任せて", null)?.lemma)
+        assertEquals("握る", store.lookupJapanese("握れ", null)?.lemma)
+        assertNull(store.lookupJapanese("しやがって", null))
+        assertNull(store.lookupJapanese("握れそうにない", null))
+        val phrasal = store.lookupEnglish("turned down", null)
+        assertTrue(phrasal == null || phrasal.lemma == "turn down")
+    }
+
     @Test fun englishCommonWordsAndTheirForms() = runBlocking {
         val run = store.lookupEnglish("run", null)
         assertNotNull("run", run)

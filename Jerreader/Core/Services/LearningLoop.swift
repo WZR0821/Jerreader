@@ -5,6 +5,17 @@ enum LearningLoop {
     static let local = "本机练习，不花钱"
     static let ai = "AI 出题，会用你的密钥"
 
+    static func batchSize(_ count: Int) -> Int { min(count, 50) }
+
+    static func horizontal(x: Double, y: Double) -> Bool { abs(x) > 12 && abs(x) >= abs(y) * 1.5 }
+
+    /// 1 = known, -1 = unknown, 0 = return to the deck.
+    static func swipe(open: Bool, x: Double, y: Double, velocity: Double) -> Int {
+        guard open, horizontal(x: x, y: y),
+              abs(x) > 80 || (abs(x) > 20 && abs(velocity) > 800 && velocity * x > 0) else { return 0 }
+        return x > 0 ? 1 : -1
+    }
+
     static func target(correct: Bool, hint: Bool, selected: Bool, kind: String) -> String {
         guard selected, !correct || hint else { return "" }
         return kind == "w" ? "word" : "sentence"

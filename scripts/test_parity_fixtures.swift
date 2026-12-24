@@ -815,6 +815,13 @@ private func checkLearningLoop() throws {
         if case .int(let n) = value { return n }
         return -1
     }
+    for c in rows("batch") {
+        expect(LearningLoop.batchSize(number(c[0])), number(c[1]), "manual session size")
+    }
+    for c in rows("swipe") {
+        expect(LearningLoop.swipe(open: c["open"]!.isTrue, x: Double(number(c["x"])), y: Double(number(c["y"])),
+                                  velocity: Double(number(c["vx"]))), number(c["grade"]), "review gesture")
+    }
     for c in rows("add") {
         expect(LearningLoop.target(correct: c["correct"]!.isTrue, hint: c["hint"]!.isTrue,
             selected: c["selected"]!.isTrue, kind: c["kind"]!.stringValue!), c["target"]!.stringValue!, "selection")

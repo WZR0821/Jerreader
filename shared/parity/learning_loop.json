@@ -1,4 +1,29 @@
 {
+  "batch": [
+    [0, 0],
+    [1, 1],
+    [50, 50],
+    [51, 50],
+    [2300, 50]
+  ],
+  "swipe": [
+    {"open": false, "x": 100, "y": 0, "vx": 900, "grade": 0},
+    {"open": true, "x": 12, "y": 0, "vx": 980, "grade": 0},
+    {"open": true, "x": 18, "y": 13, "vx": 960, "grade": 0},
+    {"open": true, "x": 21, "y": 14, "vx": 810, "grade": 1},
+    {"open": true, "x": 20, "y": 0, "vx": 990, "grade": 0},
+    {"open": true, "x": 21, "y": 0, "vx": 800, "grade": 0},
+    {"open": true, "x": -21, "y": 0, "vx": -801, "grade": -1},
+    {"open": true, "x": 21, "y": 0, "vx": -920, "grade": 0},
+    {"open": true, "x": 80, "y": 0, "vx": 0, "grade": 0},
+    {"open": true, "x": 81, "y": 0, "vx": 0, "grade": 1},
+    {"open": true, "x": -81, "y": 0, "vx": 0, "grade": -1},
+    {"open": true, "x": -100, "y": 80, "vx": -900, "grade": 0},
+    {"open": true, "x": 100, "y": 1000, "vx": 1200, "grade": 0},
+    {"open": true, "x": -25, "y": 16, "vx": 920, "grade": 0},
+    {"open": true, "x": -90, "y": 60, "vx": 70, "grade": -1}
+  ],
+
   "add": [
     {"correct":false,"hint":false,"selected":true,"kind":"w","target":"word"},
     {"correct":true,"hint":true,"selected":true,"kind":"g","target":"sentence"},

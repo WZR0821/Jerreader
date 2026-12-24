@@ -136,7 +136,7 @@ private fun LearningGuideSection() {
         GuideItem("按书找词句", "在词句本选一本书，只看这本书里的词语、句子与台词、语法和笔记。词语分新词、学习中、熟悉、已掌握。筛选里还有已忽略、最近查过和拟声词。", JerreaderIcon.DICTIONARY, GuideTint.learning)
         GuideItem("词典和出处", "在翻译页查日语或英语单词，可以看词典形、读音、词性、释义和例句。查过的词会留在历史里，点“加入生词本”就能收藏。词语详情会列出它出现过的书，可以标为已掌握、忽略，或左滑删除识错的出处。", JerreaderIcon.DICTIONARY, GuideTint.learning)
         GuideItem("复习和原文", "练习里可以按书复习词语、句子与台词，也有原句挖空、阅读成长报告和困惑地图。卡片会展示原句或漫画那一格。看过答案后，点“回到原文”可以回到书中，有位置记录的漫画会框出气泡。", JerreaderIcon.DICTIONARY, GuideTint.learning)
-        GuideItem("本机练习和缓存", "每次点译都会更新缓存顺序。从翻译缓存出题每组最多五句，看译文补全原句。清空已译句后，仍可手动使用独立缓存。没有可用模型时也能在本机练习。普通练习的自评不改变复习间隔。", JerreaderIcon.DICTIONARY, GuideTint.learning)
+        GuideItem("本机练习", "从翻译缓存出题每组最多五句，看译文补全原句。没有可用模型时也能在本机练习。普通练习的自评不改变复习间隔。", JerreaderIcon.DICTIONARY, GuideTint.learning)
         GuideItem("哪些内容会发送", "AI 可以从缓存和收藏出题。手动换题、译后自动出题会发送原句和译文，可能计费。自动出题默认关闭，与自动整理分开设置。漫画整页翻译只发送识别出的文字，另选看图才会请求图片授权。", JerreaderIcon.DICTIONARY, GuideTint.learning)
         GuideItem("导出词句和笔记", "在词句本点搜索框旁的导出按钮，选 CSV、Markdown 或 Anki TSV，保存到文件或分享给其他应用。", JerreaderIcon.DICTIONARY, GuideTint.learning, showDivider = false)
         // END learning_guide.json

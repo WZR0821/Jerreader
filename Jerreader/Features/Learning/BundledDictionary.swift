@@ -517,6 +517,7 @@ enum JapaneseDeinflection {
         add("よう", "る", .verb, "意志形")
         for (stem, base) in godanO { add(stem + "う", base, .verb, "意志形") }
         add("ろ", "る", .verb, "命令形")
+        for (stem, base) in godanE { add(stem, base, .verb, "命令形") }
         // い adjectives.
         for (from, reason) in [("かった", "过去式"), ("くない", "否定形"), ("くなかった", "过去否定形"), ("くて", "て形"), ("ければ", "假定形"),
                                ("く", "连用形"), ("さ", "名词化"), ("そう", "样态"), ("すぎる", "过度"), ("かったら", "假定形")] {

@@ -97,9 +97,9 @@ internal fun ReviewPickerScreen(graph: AppGraph, start: (String?, List<ReviewCan
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (chosen.isNotEmpty()) TextButton({ chosen = emptyList() }) { Text("清空勾选") }
-            LearningButton(onClick = { start(book.ifBlank { null }, selected.map { it.candidate }) }, enabled = selected.isNotEmpty(),
+            LearningButton(onClick = { start(book.ifBlank { null }, selected.take(LearningLoop.batchSize(selected.size)).map { it.candidate }) }, enabled = selected.isNotEmpty(),
                 kind = LearningButtonKind.FILLED, modifier = Modifier.testTag("review-manual-start")) {
-                Text("开始复习 · ${selected.size} 张")
+                Text(if (selected.size > LearningLoop.batchSize(selected.size)) "先复习前 50 张" else "开始复习 · ${selected.size} 张")
             }
         }
     }

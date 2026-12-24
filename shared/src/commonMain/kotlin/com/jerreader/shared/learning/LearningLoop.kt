@@ -7,6 +7,18 @@ object LearningLoop {
     const val LOCAL = "本机练习，不花钱"
     const val AI = "AI 出题，会用你的密钥"
 
+    fun batchSize(count: Int) = minOf(count, 50)
+
+    fun horizontal(x: Float, y: Float) = kotlin.math.abs(x) > 12 && kotlin.math.abs(x) >= kotlin.math.abs(y) * 1.5f
+
+    fun swipe(open: Boolean, x: Float, y: Float, velocity: Float): Int {
+        if (!open || !horizontal(x, y)) return 0
+        val distance = kotlin.math.abs(x)
+        return if (distance > 80 || distance > 20 && kotlin.math.abs(velocity) > 800 && velocity * x > 0)
+            if (x > 0) 1 else -1
+        else 0
+    }
+
     fun target(correct: Boolean, hint: Boolean, selected: Boolean, kind: String): String {
         if (!selected || correct && !hint) return ""
         return if (kind == "w") "word" else "sentence"
