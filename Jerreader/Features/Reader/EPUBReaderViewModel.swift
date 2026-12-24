@@ -4406,7 +4406,7 @@ final class EPUBReaderViewModel {
         }
     }
 
-    private static func contextExplanationError(
+    static func contextExplanationError(
         for error: Error
     ) -> ReaderContextExplanationError {
         if let configuration = error as? AIProviderConfigurationError {

@@ -70,6 +70,8 @@
 		F25B00000000000000000002 /* ReaderSelectionOutline.swift in Sources */ = {isa = PBXBuildFile; fileRef = F25A00000000000000000001 /* ReaderSelectionOutline.swift */; };
 		F26B00000000000000000001 /* ReaderWindowPlacement.swift in Sources */ = {isa = PBXBuildFile; fileRef = F26A00000000000000000001 /* ReaderWindowPlacement.swift */; };
 		F26B00000000000000000003 /* ReaderRuler.swift in Sources */ = {isa = PBXBuildFile; fileRef = F26A00000000000000000003 /* ReaderRuler.swift */; };
+		F26B00000000000000000E01 /* StandaloneResultActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = F26A00000000000000000E01 /* StandaloneResultActions.swift */; };
+		F26B00000000000000000E02 /* StandaloneResultActionsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F26A00000000000000000E02 /* StandaloneResultActionsTests.swift */; };
 		F2CB00000000000000000001 /* ReaderPaperTurn.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2CA00000000000000000001 /* ReaderPaperTurn.swift */; };
 		F26B00000000000000000004 /* ReaderTapEffect.swift in Sources */ = {isa = PBXBuildFile; fileRef = F26A00000000000000000004 /* ReaderTapEffect.swift */; };
 		F26B00000000000000000005 /* ReaderWindowMotion.swift in Sources */ = {isa = PBXBuildFile; fileRef = F26A00000000000000000005 /* ReaderWindowMotion.swift */; };
@@ -393,6 +395,8 @@
 		F25A00000000000000000001 /* ReaderSelectionOutline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderSelectionOutline.swift; sourceTree = "<group>"; };
 		F26A00000000000000000001 /* ReaderWindowPlacement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderWindowPlacement.swift; sourceTree = "<group>"; };
 		F26A00000000000000000003 /* ReaderRuler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderRuler.swift; sourceTree = "<group>"; };
+		F26A00000000000000000E01 /* StandaloneResultActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StandaloneResultActions.swift; sourceTree = "<group>"; };
+		F26A00000000000000000E02 /* StandaloneResultActionsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StandaloneResultActionsTests.swift; sourceTree = "<group>"; };
 		F2CA00000000000000000001 /* ReaderPaperTurn.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderPaperTurn.swift; sourceTree = "<group>"; };
 		F26A00000000000000000004 /* ReaderTapEffect.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderTapEffect.swift; sourceTree = "<group>"; };
 		F26A00000000000000000005 /* ReaderWindowMotion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderWindowMotion.swift; sourceTree = "<group>"; };
@@ -906,6 +910,7 @@
 				EB2000000000000000000007 /* LearningDesignViews.swift */,
 				B00000000000000000000018 /* LookupView.swift */,
 				B000000000000000000000F4 /* TranslateToolView.swift */,
+				F26A00000000000000000E01 /* StandaloneResultActions.swift */,
 				B000000000000000000000F8 /* WordReviewState.swift */,
 				B000000000000000000000F9 /* WordReviewView.swift */,
 				B000000000000000000000FA /* SentencePractice.swift */,
@@ -1031,6 +1036,7 @@
 				B000000000000000000000F6 /* LibraryBackupServiceTests.swift */,
 				B0000000000000000000C0A1 /* ComicStateStoreTests.swift */,
 				B0000000000000000000001C /* WordLookupStoreTests.swift */,
+				F26A00000000000000000E02 /* StandaloneResultActionsTests.swift */,
 				B00000000000000000000028 /* ReaderServicesTests.swift */,
 				B0000000000000000000002B /* WiktionaryServiceTests.swift */,
 				B0000000000000000000D1C4 /* BundledDictionaryTests.swift */,
@@ -1492,6 +1498,7 @@
 				EA2000000000000000000008 /* ReaderChromeViews.swift in Sources */,
 				A00000000000000000000019 /* LookupView.swift in Sources */,
 				A000000000000000000000F4 /* TranslateToolView.swift in Sources */,
+				F26B00000000000000000E01 /* StandaloneResultActions.swift in Sources */,
 				A000000000000000000000F8 /* WordReviewState.swift in Sources */,
 				A000000000000000000000F9 /* WordReviewView.swift in Sources */,
 				A000000000000000000000FA /* SentencePractice.swift in Sources */,
@@ -1545,6 +1552,7 @@
 				A000000000000000000000F6 /* LibraryBackupServiceTests.swift in Sources */,
 				A0000000000000000000C0A1 /* ComicStateStoreTests.swift in Sources */,
 				A0000000000000000000001D /* WordLookupStoreTests.swift in Sources */,
+				F26B00000000000000000E02 /* StandaloneResultActionsTests.swift in Sources */,
 				A00000000000000000000028 /* ReaderServicesTests.swift in Sources */,
 				A0000000000000000000002B /* WiktionaryServiceTests.swift in Sources */,
 				A0000000000000000000D1C4 /* BundledDictionaryTests.swift in Sources */,

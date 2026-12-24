@@ -814,17 +814,7 @@ struct LookupView: View {
     }
 
     private var resolvedAIExplanationService: (any ContextExplanationService)? {
-        if translationSettings.provider == .backendProxy, let configuration = translationSettings.backendConfiguration {
-            return BackendTranslationService(configuration: configuration)
-        }
-        // An AI feature: a signed-in plan counts (2.1.0 §7).
-        if let configuration = translationSettings.aiFeatureConfiguration {
-            return DirectAITranslationService(configuration: configuration)
-        }
-        if let configuration = translationSettings.backendConfiguration {
-            return BackendTranslationService(configuration: configuration)
-        }
-        return nil
+        translationSettings.explanationService?.service
     }
 
     private func requestAIAnalysis(for record: WordLookupRecord) {

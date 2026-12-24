@@ -406,6 +406,15 @@ struct TranslateToolView: View {
     @State private var wordLookupErrorMessage: String?
     @State private var referenceDictionaryTerm: ReferenceDictionaryTerm?
     @State private var learningAlert: LearningAlert?
+    @State private var addedToVocabulary = false
+    @State private var analysis: String?
+    @State private var isAnalyzing = false
+    @State private var analysisTask: Task<Void, Never>?
+    @State private var analysisRequestID: UUID?
+    @State private var analysisWatchdog = StandaloneTranslationWatchdog(timing: .init(network: .seconds(70)))
+    /// Held by the page, not the button: the card is rebuilt when an iPad
+    /// turns, and the editor must stay open.
+    @State private var grammarDraft: GrammarNoteDraft?
     /// How far the swap arrows have turned, in degrees.
     @State private var swapTurn: Double = 0
     @State private var leaf = ""
@@ -489,6 +498,7 @@ struct TranslateToolView: View {
             SystemDictionaryView(term: item.term)
                 .presentationSizing(.page)
         }
+        .sheet(item: $grammarDraft) { GrammarNoteEditor(draft: $0) }
         .alert(item: $learningAlert) { item in
             Alert(
                 title: Text(item.title),
@@ -840,6 +850,9 @@ struct TranslateToolView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     outputText
+                    if let result, !isTranslating {
+                        learningActions(result)
+                    }
                     wordLookupContent
                 }.opacity(outputVisible || result == nil ? 1 : 0)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1059,6 +1072,149 @@ struct TranslateToolView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .buttonStyle(.plain)
         .foregroundStyle(JerreaderTheme.text)
+    }
+
+    /// 加入生词本（只在词语模式）、AI 结构分析和分析结果，在译文下面（同安卓）。
+    @ViewBuilder
+    private func learningActions(_ result: TranslationResult) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 18) { learningButtons(result) }
+            VStack(alignment: .leading, spacing: 4) { learningButtons(result) }
+        }
+        if let analysis {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("语法与结构分析")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                // 长按可以选中其中一部分，和译文卡同一个排版。
+                JerreaderParagraphText(
+                    text: String(readerAnswerDisplay(analysis).characters),
+                    language: .simplifiedChinese,
+                    identifier: "standalone-translation-analysis"
+                )
+                Button("保存到语法知识库", systemImage: "bookmark") {
+                    grammarDraft = StandaloneResultActions.grammarNoteDraft(for: result, explanation: analysis)
+                }
+                .buttonStyle(JerreaderTintedButtonStyle())
+                .accessibilityIdentifier("standalone-translation-save-grammar")
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    @ViewBuilder
+    private func learningButtons(_ result: TranslationResult) -> some View {
+        if mode == .word {
+            let added = addedToVocabulary || wordLookupResult?.isFavorite == true
+            learningButton(added ? "已加入生词本" : "加入生词本", symbol: "bookmark", enabled: !added) {
+                addToVocabulary(result)
+            }
+            .accessibilityIdentifier("standalone-translation-add")
+        }
+        learningButton(isAnalyzing ? "解析中…" : "AI 结构分析", symbol: "chart.line.uptrend.xyaxis", enabled: !isAnalyzing) {
+            requestAnalysis(result)
+        }
+        .accessibilityIdentifier("standalone-translation-analyse")
+    }
+
+    /// The look of 复制 and 收藏 under the result.
+    private func learningButton(
+        _ title: String, symbol: String, enabled: Bool, action: @escaping @MainActor () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Label {
+                Text(title).lineLimit(1)
+            } icon: {
+                Image(systemName: symbol)
+                    .foregroundStyle(enabled ? JerreaderTheme.accent : JerreaderTheme.secondaryText)
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(enabled ? JerreaderTheme.text : JerreaderTheme.secondaryText)
+            .frame(minHeight: 44)
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+    }
+
+    private func addToVocabulary(_ result: TranslationResult) {
+        errorMessage = nil
+        do {
+            try StandaloneResultActions.addToVocabulary(result, looked: wordLookupResult, in: modelContext)
+            addedToVocabulary = true
+        } catch {
+            errorMessage = "加入生词本失败：" + ((error as? LocalizedError)?.errorDescription ?? "请稍后重试。")
+        }
+    }
+
+    /// Only on a tap. The same sentence asked of the same model again is
+    /// answered from the kept explanations, as in the reader.
+    private func requestAnalysis(_ result: TranslationResult) {
+        cancelAnalysis(clearResult: false)
+        errorMessage = nil
+        guard let resolved = translationSettings.explanationService else {
+            errorMessage = ReaderContextExplanationError.configurationMissing.message
+            return
+        }
+        let request = ContextExplanationInputPolicy.prepared(ContextExplanationRequest(
+            focusedText: result.sourceText, contextText: nil,
+            sourceLanguage: result.sourceLanguage, responseLanguage: .simplifiedChinese
+        ))
+        let identity = ContextExplanationInputPolicy.semanticIdentity(
+            for: request, providerIdentifier: resolved.identifier, providerVersion: resolved.version
+        )
+        if let kept = ExplanationResultStore.result(forIdentity: identity, in: modelContext) {
+            analysis = kept.explanation
+            return
+        }
+
+        let currentRequestID = UUID()
+        analysisRequestID = currentRequestID
+        isAnalyzing = true
+        analysisWatchdog.start(id: currentRequestID, systemTranslation: false, restart: {}) { _ in
+            guard analysisRequestID == currentRequestID else { return }
+            cancelAnalysis(clearResult: false)
+            errorMessage = ReaderContextExplanationError.timedOut.message
+        }
+        analysisTask = Task { @MainActor in
+            defer {
+                if analysisRequestID == currentRequestID {
+                    analysisWatchdog.complete(id: currentRequestID)
+                    isAnalyzing = false
+                    analysisRequestID = nil
+                    analysisTask = nil
+                }
+            }
+            do {
+                // Counted under 讲解 (2.9.0).
+                let raw = try await AIUsageContext.$feature.withValue(.explain) {
+                    try await resolved.service.explain(request)
+                }
+                guard !Task.isCancelled, analysisRequestID == currentRequestID else { return }
+                guard let valid = ContextExplanationOutputPolicy.validated(raw) else {
+                    throw ServiceError.resultNotFound
+                }
+                ExplanationResultStore.store(
+                    valid, identity: identity, focusedText: request.focusedText,
+                    sourceLanguage: request.sourceLanguage, responseLanguage: request.responseLanguage,
+                    in: modelContext
+                )
+                analysis = valid.explanation
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled, analysisRequestID == currentRequestID else { return }
+                errorMessage = EPUBReaderViewModel.contextExplanationError(for: error).message
+            }
+        }
+    }
+
+    private func cancelAnalysis(clearResult: Bool) {
+        analysisWatchdog.cancel()
+        analysisTask?.cancel()
+        analysisTask = nil
+        analysisRequestID = nil
+        isAnalyzing = false
+        if clearResult { analysis = nil }
     }
 
     private var providerHelp: some View {
@@ -1374,10 +1530,12 @@ struct TranslateToolView: View {
         activeRequestID = nil
         isTranslating = false
         errorMessage = nil
+        cancelAnalysis(clearResult: clearResult)
         if clearResult {
             result = nil
             didCopy = false
             didSaveFavorite = false
+            addedToVocabulary = false
             cancelWordLookup(clearResult: true)
         }
     }
@@ -1480,6 +1638,8 @@ struct TranslateToolView: View {
 
     private func toggleWordFavorite(_ record: WordLookupRecord) {
         do {
+            // Unstarring on the card offers 加入生词本 again.
+            if record.isFavorite { addedToVocabulary = false }
             try WordLookupStore.setFavorite(
                 !record.isFavorite,
                 for: record,
