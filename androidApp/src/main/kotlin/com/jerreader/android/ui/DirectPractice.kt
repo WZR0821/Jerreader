@@ -224,7 +224,7 @@ internal fun RecentPracticePanel(graph: AppGraph, onGuide: () -> Unit) {
             }
         }
     }
-
+    if (playing.isNotEmpty()) PracticeDialog(graph, playing, reviewing, locations) { playing = emptyList() }
 }
 
 @Composable

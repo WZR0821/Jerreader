@@ -541,13 +541,14 @@ final class JerreaderParityShotsUITests: XCTestCase {
 
     private func storeLaunch(_ raw: String, _ page: String, many: Bool = false,
                              empty: Bool = false, texture: Bool = true, narrow: Bool = false, opaque: Bool = false, short: Bool = false,
-                             longCards: Bool = false, compactReview: Bool = false) {
+                             longCards: Bool = false, compactReview: Bool = false, touchOnly: Bool = false) {
         let reduction = short && page == "settings" ? max(0, Int(app.frame.height.rounded()) - 432) : 0
         app?.terminate()
         app = XCUIApplication()
         var args = ["--jerreader-learning-ui-fixture", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
                     "-ApplePersistenceIgnoreState", "YES", "-appearance.theme-color", raw,
                     "-appearance.backdrop-glow", texture ? "YES" : "NO", "-library.directoryMode", "NO"]
+        if touchOnly { args.append("--jerreader-touch-only") }
         if longCards { args.append("--jerreader-long-review") }
         if compactReview { args.append("--jerreader-compact-review") }
         if page == "today" { args.append("--jerreader-learning-ui-open") }
@@ -806,7 +807,8 @@ final class JerreaderParityShotsUITests: XCTestCase {
         for raw in (narrow || compact) ? ["ocean"] : ["ocean", "amber"] {
             let prefix = "u4-" + (raw == "ocean" ? "glass-" : "library-") + (dark ? "dark-" : "light-") +
                 (landscape ? "landscape-" : narrow ? "390pt-" : compact ? "375x667-" : "portrait-")
-            storeLaunch(raw, "today", narrow: narrow, compactReview: compact)
+            let touchOnly = !compact && !narrow && (raw == "ocean" ? !dark : dark)
+            storeLaunch(raw, "today", narrow: narrow, compactReview: compact, touchOnly: touchOnly)
             if landscape { XCTAssertGreaterThan(app.frame.width, app.frame.height) }
             XCTAssertTrue(element("today-ring").waitForExistence(timeout: 8))
             func dockShots(_ page: String) {
@@ -828,7 +830,7 @@ final class JerreaderParityShotsUITests: XCTestCase {
                 XCTAssertTrue(element(anchor).waitForExistence(timeout: 8), title)
                 dockShots(page)
             }
-            storeLaunch(raw, "settings", narrow: narrow, compactReview: compact)
+            storeLaunch(raw, "settings", narrow: narrow, compactReview: compact, touchOnly: touchOnly)
             attach(prefix + "settings")
             if tapIfThere(element("themeSettingsLink"), "themeSettingsLink") {
                 XCTAssertTrue(element("themeSwatch-ocean").waitForExistence(timeout: 8))
@@ -854,7 +856,7 @@ final class JerreaderParityShotsUITests: XCTestCase {
         for _ in 0..<8 where !first.isHittable { app.swipeUp() }
         XCTAssertTrue(first.exists)
         attach("u4-large-guide-start")
-        let last = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "导出词句和笔记")).firstMatch
+        let last = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "导出词句和笔记")).firstMatch
         for _ in 0..<18 where !last.isHittable { app.swipeUp() }
         XCTAssertTrue(last.exists)
         attach("u4-large-guide-end")
@@ -898,10 +900,15 @@ final class JerreaderParityShotsUITests: XCTestCase {
             XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 6), .completed, expected)
             element("review-reveal").tap()
             let sheet = element("review-sheet")
-            if index.isMultiple(of: 2) { sheet.swipeUp(velocity: .fast) } else { sheet.swipeDown(velocity: .fast) }
+            if index == 0 { attach("u4-stress-" + kind + "-before") }
+            sheet.swipeUp(velocity: .fast)
             XCTAssertEqual(progress.label, expected)
             XCTAssertTrue(app.buttons["认识"].firstMatch.isHittable)
-            if index == 0 { attach("u4-stress-" + kind) }
+            if index == 0 { attach("u4-stress-" + kind + "-inside") }
+            sheet.swipeDown(velocity: .fast)
+            XCTAssertEqual(progress.label, expected)
+            XCTAssertTrue(app.buttons["认识"].firstMatch.isHittable)
+            if index == 0 { attach("u4-stress-" + kind + "-returned") }
             if index.isMultiple(of: 2) { sheet.swipeRight(velocity: .fast) } else { sheet.swipeLeft(velocity: .fast) }
         }
         XCTAssertTrue(element("review-result").waitForExistence(timeout: 8))

@@ -237,7 +237,11 @@ class LearningUiFixtureActivity : ComponentActivity() {
                             AIModelsScreen(store, requests, backTitle = "设置", onBack = { finish() })
                         } else {
                             val fixtureTab = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(
-                                if (intent.getBooleanExtra("storeShelf", false)) AndroidAppTab.LIBRARY else AndroidAppTab.LEARNING
+                                when {
+                                    intent.getBooleanExtra("themeTouch", false) -> AndroidAppTab.SETTINGS
+                                    intent.getBooleanExtra("storeShelf", false) -> AndroidAppTab.LIBRARY
+                                    else -> AndroidAppTab.LEARNING
+                                }
                             ) }
                             val shelf by androidx.compose.runtime.remember(graph) { graph.repository.observeBooks() }.collectAsStateWithLifecycle(emptyList())
                             var searching by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
@@ -263,6 +267,23 @@ class LearningUiFixtureActivity : ComponentActivity() {
                                 com.jerreader.shared.ui.HomeBookSearch(shelf, { searching = false }, { searching = false }) {
                                     com.jerreader.shared.ui.JerreaderBookPlaceholder(it)
                                 }
+                            } else if (fixtureTab.value == AndroidAppTab.SETTINGS) {
+                                // Isolate the touch-only dock fixture from the host keyboard. Use the real settings route.
+                                val preferences by graph.appSettings.preferences.collectAsStateWithLifecycle()
+                                val translation by graph.translationSettings.preferences.collectAsStateWithLifecycle()
+                                val theme = JerreaderAccent.valueOf(intent.getStringExtra("storeChoice") ?: "OCEAN")
+                                com.jerreader.android.ui.SettingsScreen(
+                                    graph = graph, appPreferences = preferences.copy(theme = theme,
+                                        appearanceMode = if (intent.getBooleanExtra("dark", false))
+                                            com.jerreader.shared.ui.JerreaderAppearanceMode.DARK
+                                        else com.jerreader.shared.ui.JerreaderAppearanceMode.LIGHT),
+                                    route = com.jerreader.android.ui.SettingsRoute.THEME, onRouteChanged = { finish() },
+                                    onThemeChanged = {}, onDefaultReaderChanged = {}, onShowProgressChanged = {},
+                                    onApplyDefaultsAutomaticallyChanged = {}, onApplyDefaultsToExistingBooks = {},
+                                    preferences = translation, backendToken = "",
+                                    actions = com.jerreader.android.ui.translationSettingsActions(graph.translationSettings),
+                                    onTestConnection = { null }, bottomBar = bar
+                                )
                             } else if (fixtureTab.value == AndroidAppTab.LIBRARY) {
                                 com.jerreader.shared.ui.JerreaderLibraryApp(
                                     state = com.jerreader.shared.ui.LibraryUiState(

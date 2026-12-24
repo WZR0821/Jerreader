@@ -121,18 +121,18 @@ internal object LearningUiFixtureSeed {
             for (index in 1..20) {
                 when (stress) {
                     "line" -> dao.upsertTranslationFavorite(TranslationFavoriteEntity(
-                        favoriteKey = "stress-" + index, sourceText = text + index, translatedText = "我每天等车时都会读一会儿书。".repeat(10),
+                        favoriteKey = "stress-" + index, sourceText = text + index, translatedText = "我每天等车时都会读一会儿书。".repeat(18),
                         sourceLanguage = "ja", targetLanguage = "zh-Hans", providerIdentifier = "ui-fixture",
                         bookId = BOOK_ID, bookTitle = BOOK_TITLE, locatorJson = BOOK_LOCATOR,
                         createdAtEpochMillis = now - index, updatedAtEpochMillis = now - index))
                     "comic" -> {
                         val surface = "ドキドキ" + index
-                        val k = word(surface, "どきどき", "扑通，扑通。".repeat(15), surface, null, bookId = COMIC_ID, bookTitle = COMIC_TITLE)
+                        val k = word(surface, "どきどき", "扑通，扑通。".repeat(31), surface, null, bookId = COMIC_ID, bookTitle = COMIC_TITLE)
                         encounter("stress-" + index, k, COMIC_ID, COMIC_TITLE, surface, surface, "（心跳声）",
                             COMIC_LOCATOR, page = 2, region = REGION, crop = crop, sound = true, firstSeen = now - DAY)
                     }
                     else -> word("食べる" + index, "たべる", (1..6).joinToString(LearningRecordRepository.DEFINITION_SEPARATOR) {
-                        "第" + it + "义。用餐，引申为依靠某种工作维持生活。たとえば小説を書いて食べる。"
+                        "第" + it + "义。用餐，引申为依靠某种工作维持生活。たとえば小説を書いて食べる。另一个例句是「この町ではみんな農業で食べている」。这里指靠务农谋生。"
                     }, text, null)
                 }
             }

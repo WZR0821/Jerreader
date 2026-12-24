@@ -858,12 +858,26 @@ class LearningUiParityTest {
                 tap("界面主题")
                 waitFor("外观模式")
                 capture(name + "themes")
-                if (revised) {
-                    waitFor("展开底栏")
-                    capture(name + "themes-bead")
-                }
             }
-            if (revised) ActivityScenario.launch<LearningUiFixtureActivity>(Intent(context, LearningUiFixtureActivity::class.java)
+        } finally {
+            settings.updateTheme(original.theme)
+            settings.updateAppearanceMode(original.appearanceMode)
+            settings.updateBackdropGlow(original.backdropGlow)
+        }
+    }
+
+    @Test fun studyTouchThemeAndLongCard() {
+        val context = instrumentation.targetContext
+        for ((choice, dark) in listOf(JerreaderAccent.OCEAN to false, JerreaderAccent.AMBER to true)) {
+            val name = "u4-" + choice.storefront.name.lowercase() + if (dark) "-dark-" else "-light-"
+            ActivityScenario.launch<LearningUiFixtureActivity>(Intent(context, LearningUiFixtureActivity::class.java)
+                .putExtra("storeChoice", choice.name).putExtra("dark", dark)
+                .putExtra("themeTouch", true).putExtra("storeIdle", true)).use {
+                waitFor("外观模式")
+                waitFor("展开底栏")
+                capture(name + "themes-bead")
+            }
+            ActivityScenario.launch<LearningUiFixtureActivity>(Intent(context, LearningUiFixtureActivity::class.java)
                 .putExtra("storeChoice", choice.name).putExtra("dark", dark).putExtra("longCards", true)).use {
                 tap("开始复习 · 5")
                 waitFor("本组已完成 0 / 5")
@@ -871,10 +885,6 @@ class LearningUiParityTest {
                 waitFor("认识")
                 capture(name + "review")
             }
-        } finally {
-            settings.updateTheme(original.theme)
-            settings.updateAppearanceMode(original.appearanceMode)
-            settings.updateBackdropGlow(original.backdropGlow)
         }
     }
 
@@ -966,11 +976,16 @@ class LearningUiParityTest {
                 val x = screen.widthPixels * .5f
                 val y = boundsOf(waitFor(position)).bottom + 146f * screen.density
                 val side = if (i % 2 == 0) 1 else -1
-                val distance = 73f * screen.density * side
+                val distance = 73f * screen.density
+                if (i == 0) capture("u4-stress-" + kind + "-before")
                 drag(x, y + distance, x, y - distance)
                 waitFor(position)
                 waitFor("认识")
-                if (i == 0) capture("u4-stress-" + kind)
+                if (i == 0) capture("u4-stress-" + kind + "-inside")
+                drag(x, y - distance, x, y + distance)
+                waitFor(position)
+                waitFor("认识")
+                if (i == 0) capture("u4-stress-" + kind + "-returned")
                 drag(x, y, x + 124f * screen.density * side, y)
             }
             waitFor("本组 20 张 · 认识 10 · 模糊 0 · 不认识 10")

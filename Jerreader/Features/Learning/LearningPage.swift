@@ -260,7 +260,7 @@ enum LearningUIFixture {
             let record = WordLookupRecord(
                 explanation: WordExplanation(surfaceForm: surface, lemma: surface, reading: reading,
                     language: .japanese, partOfSpeech: nil, definitions: ProcessInfo.processInfo.environment["JERREADER_REVIEW_STRESS"] == "word" ?
-                        (1...6).map { "第" + String($0) + "义。用餐，引申为依靠某种工作维持生活。たとえば小説を書いて食べる。" } :
+                        (1...6).map { "第" + String($0) + "义。用餐，引申为依靠某种工作维持生活。たとえば小説を書いて食べる。另一个例句是「この町ではみんな農業で食べている」。这里指靠务农谋生。" } :
                         longCards && surface == "食べる" ? [
                         "吃，进食。朝ご飯を食べる，吃早饭。", "品尝，尝一尝刚端上来的菜肴。", "用餐，和朋友一起在车站附近的小店吃饭。",
                         "靠某种工作维持生活。小説を書いて食べる。", "消耗，耗费时间、金钱等资源。", "日常口语里也用于说吃点心或吃水果。"
@@ -293,12 +293,12 @@ enum LearningUIFixture {
             for index in 1...20 {
                 if exercise == "line" {
                     context.insert(TranslationFavoriteRecord(favoriteKey: "stress-\(index)", sourceText: text + String(index),
-                        translatedText: String(repeating: "我每天等车时都会读一会儿书。", count: 10),
+                        translatedText: String(repeating: "我每天等车时都会读一会儿书。", count: 18),
                         sourceLanguage: .japanese, targetLanguage: .simplifiedChinese, providerIdentifier: "UI fixture",
                         bookID: book.id, bookTitle: bookTitle, locatorJSON: bookLocator))
                 } else if exercise == "comic" {
                     let term = "ドキドキ" + String(index)
-                    let row = try word(term, reading: "どきどき", meaning: String(repeating: "扑通，扑通。", count: 15),
+                    let row = try word(term, reading: "どきどき", meaning: String(repeating: "扑通，扑通。", count: 31),
                                        sentence: term, review: nil)
                     row.sourceBookID = comic.id
                     row.sourceBookTitle = comic.title
