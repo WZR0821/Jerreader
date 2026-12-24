@@ -873,7 +873,7 @@ private fun ReadingModeSection(
     ) {
         if (isPdf) {
             ReaderSheetDetail(
-                "PDF 按单页显示：点按左右边缘翻页，点正文句子翻译；没有文字层的扫描页会在本机按页 OCR。",
+                "PDF 按单页显示。边缘轻点翻页遵循阅读交互设置。没有文字层的扫描页会在本机按页识别。",
                 Modifier.readerSheetRow()
             )
             ReaderSheetDivider()

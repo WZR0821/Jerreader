@@ -203,7 +203,7 @@ private fun ReadingSection(modifier: Modifier = Modifier) {
         )
         GuideItem(
             "PDF 翻译",
-            "开启轻点翻译后，直接轻点 PDF 句子即可翻译。双栏论文可在阅读设置开启“论文双栏模式”，自动点句、点段和文字识别会只读取点击的左栏或右栏；横跨整页的标题与图注仍按普通版式处理。安卓版的 PDF 不支持长按框选。",
+            "开启轻点翻译后，直接轻点 PDF 句子即可翻译。双栏论文可在阅读设置开启“论文双栏模式”，自动点句、点段和文字识别会只读取点击的左栏或右栏；横跨整页的标题与图注仍按普通版式处理。安卓版长按 PDF 会弹出“翻译”，不能拖动手柄框选。",
             JerreaderIcon.NOTE, GuideTint.reading, showDivider = false
         )
     }
