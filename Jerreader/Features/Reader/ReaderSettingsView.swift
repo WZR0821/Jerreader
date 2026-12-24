@@ -221,6 +221,10 @@ struct ReaderSettingsView: View {
             }
             .readerSettingsRow()
 
+            ReaderSettingsDivider()
+            ReaderTurnEffectPicker()
+                .readerSettingsRow()
+
             // The immersive layout always hides the status bar, so the switch
             // only means something in the standard one.
             if layoutMode == .standard {
@@ -760,6 +764,35 @@ struct ReaderEdgeModePicker: View {
                  ? "仅点按两侧空白处翻页。点到文字仍可查词或翻译。"
                  : "点按两侧翻页，正文中间可查词或翻译。")
                 .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// 翻页效果 (3.0.0 §9.5): one choice for comics and for the paged text of a book.
+struct ReaderTurnEffectPicker: View {
+    @AppStorage(ReaderPaperTurnPolicy.effectKey) private var effect = 1
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("翻页效果")
+                .font(.subheadline.weight(.semibold))
+                .accessibilityHidden(true)
+            JerreaderPillPicker(
+                options: ["无动画", "滑动", "仿真翻页"].enumerated().map { value, name in
+                    JerreaderPillPicker<Int>.Option(
+                        value: value, title: name, identifier: "readerTurnEffect-\(value)"
+                    )
+                },
+                selection: $effect
+            )
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("翻页效果")
+            Text("正文马上生效，漫画和图片 PDF 重开后生效。选“无动画”，点边缘和按钮直接换页，正文用手指拖仍跟手。滚动阅读、条漫和文字版 PDF 不卷页。开了减少动态效果，仿真翻页改为直接换页；低电量模式改用滑动。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .onChange(of: effect) {
+            NotificationCenter.default.post(name: .readerTurnEffectDidChange, object: nil)
         }
     }
 }

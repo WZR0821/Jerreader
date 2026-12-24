@@ -116,6 +116,11 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
         animatedTransition: false
     )
 
+    /// 仿真翻页 (3.0.0 §9.5); idle unless it is the chosen 翻页效果.
+    private var paperTurn: ReaderPaperTurn?
+    private var holdsLocation = false
+    private var heldLocation: Locator?
+
     var currentLocator: Locator? {
         navigator.currentLocation
     }
@@ -221,6 +226,7 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
             self?.onAnnotationActivated?(id)
         }
         navigationAdapter.bind(to: navigator)
+        if !isFixedLayout { paperTurn = ReaderPaperTurn(host: self) }
     }
 
     @available(*, unavailable)
@@ -242,7 +248,13 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
     private var rotationOrigin: CGSize?
     private var rotationPending: Bool { rotationOrigin != nil }
 
+    override func didReceiveMemoryWarning() {
+        super.didReceiveMemoryWarning()
+        paperTurn?.discard()
+    }
+
     override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        paperTurn?.forget()
         if isViewLoaded, abs(size.width - view.bounds.width) > 1 { passage = nil }
         if isViewLoaded, usesVerticalPageSnapping,
            abs(size.width - view.bounds.width) > 1,
@@ -383,6 +395,7 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
             scheduleOrientationReplay()
         }
         reportPaginationMode()
+        paperTurn?.pageSettled()
     }
 
     deinit {
@@ -408,6 +421,7 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
         customBackgroundHex: String,
         customSelectionColorHex: String = ""
     ) {
+        paperTurn?.forget()
         selectionVisualPalette = ReaderSelectionVisualStyle.palette(
             theme: theme,
             customBackgroundHex: customBackgroundHex,
@@ -656,13 +670,17 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
     }
 
     func navigateBackward() {
-        if stepVerticalPage(forward: false) { return }
-        Task { await navigator.goBackward(options: .animated) }
+        if paperTurn?.turnPage(forward: false) == true { return }
+        let slides = ReaderPaperTurnPolicy.tapsSlide
+        if stepVerticalPage(forward: false, animated: slides) { return }
+        Task { await navigator.goBackward(options: slides ? .animated : .none) }
     }
 
     func navigateForward() {
-        if stepVerticalPage(forward: true) { return }
-        Task { await navigator.goForward(options: .animated) }
+        if paperTurn?.turnPage(forward: true) == true { return }
+        let slides = ReaderPaperTurnPolicy.tapsSlide
+        if stepVerticalPage(forward: true, animated: slides) { return }
+        Task { await navigator.goForward(options: slides ? .animated : .none) }
     }
 
     /// Turns one page inside a vertical spread.
@@ -676,7 +694,7 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
     /// Returns false at the edges of the spread so the caller still hands over
     /// to Readium, which is what moves between chapters.
     @discardableResult
-    private func stepVerticalPage(forward: Bool) -> Bool {
+    private func stepVerticalPage(forward: Bool, animated: Bool = true) -> Bool {
         passage = nil
         forgetReflowPage()
         guard usesVerticalPageSnapping,
@@ -684,8 +702,19 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
         else { return false }
 
         verticalOffsetObservations.object(forKey: scrollView)?.tapAnchor = nil
+        guard let target = verticalStepTarget(in: scrollView, forward: forward) else { return false }
+
+        scrollView.setContentOffset(
+            CGPoint(x: target, y: scrollView.contentOffset.y),
+            animated: animated
+        )
+        return true
+    }
+
+    /// Where one page on or back lies; nil at the edge of the spread.
+    private func verticalStepTarget(in scrollView: UIScrollView, forward: Bool) -> CGFloat? {
         let width = scrollView.bounds.width
-        guard width > 1 else { return false }
+        guard width > 1 else { return nil }
 
         // `vertical-rl` begins at the right edge and advances leftwards, so for
         // a right-to-left publication "forward" means a decreasing x offset.
@@ -700,13 +729,8 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
         let target = readsRightToLeft ? maximumOffset - nextDistance : nextDistance
         // A chapter rarely fills an exact number of screens. Its partial last
         // page is still a page; only leave the resource once its edge is reached.
-        guard abs(target - scrollView.contentOffset.x) > 0.5 else { return false }
-
-        scrollView.setContentOffset(
-            CGPoint(x: target, y: scrollView.contentOffset.y),
-            animated: true
-        )
-        return true
+        guard abs(target - scrollView.contentOffset.x) > 0.5 else { return nil }
+        return target
     }
 
     private func handlePageTurnActivation(at point: CGPoint) async -> Bool {
@@ -723,6 +747,11 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
         // Reserve the adapter's wider edge even when this tap is outside our smaller zone.
         guard isPageTurnTap(point), ReaderEdgeMode.read() == .full,
               ProcessInfo.processInfo.systemUptime - annotationTapTime > 0.25 else { return true }
+        if let paperTurn, paperTurn.isOn, pendingSelectionRequestID == nil,
+           !selectionGestureGate.shouldSuppressTap(at: ProcessInfo.processInfo.systemUptime) {
+            let onLeft = point.x < navigator.view.bounds.midX
+            if paperTurn.turnPage(forward: onLeft == (navigator.settings.readingProgression == .rtl)) { return true }
+        }
         guard usesVerticalPageSnapping, isPageTurnTap(point) else {
             passage = nil
             return false
@@ -732,11 +761,12 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
         else { return true }
         let leftEdge = point.x < navigator.view.bounds.midX
         let forward = leftEdge == (navigator.settings.readingProgression == .rtl)
-        if stepVerticalPage(forward: forward) { return true }
+        let slides = ReaderPaperTurnPolicy.tapsSlide
+        if stepVerticalPage(forward: forward, animated: slides) { return true }
         // Readium's default adapter ignores taps while its settings say scroll.
         // In our vertical page mode only chapter transitions are handed to it.
-        if forward { await navigator.goForward(options: .animated) }
-        else { await navigator.goBackward(options: .animated) }
+        if forward { await navigator.goForward(options: slides ? .animated : .none) }
+        else { await navigator.goBackward(options: slides ? .animated : .none) }
         return true
     }
 
@@ -904,6 +934,7 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
         onSelectionFrameChange?(nil)
         selectionBridge.clear()
         navigator.clearSelection()
+        paperTurn?.pageSettled()
         if let highlightToken {
             Task { [weak self] in
                 await self?.clearQuickSentenceHighlight(matching: highlightToken)
@@ -950,6 +981,7 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
             decorations: decorations,
             in: Self.annotationDecorationGroup
         )
+        paperTurn?.forget()
     }
 
     func setQuickSentenceTranslationEnabled(_ enabled: Bool) {
@@ -989,6 +1021,10 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
     }
 
     func navigator(_ navigator: Navigator, locationDidChange locator: Locator) {
+        if holdsLocation { heldLocation = locator } else { receiveLocation(locator) }
+    }
+
+    private func receiveLocation(_ locator: Locator) {
         let shouldPreserveNativeSelection = pendingSelectionRequestID != nil
             || lastDeliveredSelectionSignature != nil
             || !selectionBridge.displayedRects.isEmpty
@@ -1011,6 +1047,7 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
         onLocationChange?(locator)
         isPaginated = self.resolvedIsPaginated
         reportPaginationMode()
+        paperTurn?.pageSettled()
         view.setNeedsLayout()
 #if DEBUG
         updateLayoutUITestDiagnosticAfterSettling()
@@ -1105,6 +1142,7 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
     /// without reloading it.
     func refreshContentInsets() {
         guard isViewLoaded else { return }
+        paperTurn?.forget()
         prepareTypographyChange()
         clearVerticalTapAnchors(keepingGlyph: true)
         guard !isFixedLayout else { return }
@@ -3616,6 +3654,61 @@ final class EPUBReaderViewController: UIViewController, EPUBNavigatorDelegate,
                 : (usesLightText ? .dark : .light),
             verticalText: resolvedVerticalText
         )
+    }
+}
+
+// MARK: 仿真翻页 (3.0.0 §9.5)
+
+extension EPUBReaderViewController: ReaderPaperTurnHost {
+    var paperSurface: UIView { view }
+    var paperColor: UIColor { navigator.view.backgroundColor ?? .white }
+    var paperRightToLeft: Bool { navigator.settings.readingProgression == .rtl }
+    var paperIsPaged: Bool { resolvedIsPaginated }
+    var paperWebView: WKWebView? { visibleContentWebViews().first }
+
+    var paperIsBlocked: Bool {
+        isWindowOpen?() == true || navigator.currentSelection != nil || nativeSelectionFallbackPoint != nil
+            || pendingSelectionRequestID != nil || quickSentenceHighlightToken != nil
+            || !selectionBridge.displayedRects.isEmpty
+    }
+
+    func paperReach(forward: Bool) -> ReaderPaperTurn.Reach {
+        guard let scroll = paperWebView?.scrollView, scroll.bounds.width > 1 else { return .none }
+        if usesVerticalPageSnapping {
+            if verticalStepTarget(in: scroll, forward: forward) != nil { return .page }
+        } else {
+            // The same sum as Readium's own step inside a chapter.
+            let step = forward == paperRightToLeft ? -scroll.bounds.width : scroll.bounds.width
+            let target = ((scroll.contentOffset.x + step) / step).rounded() * step
+            if target >= 0, target < scroll.contentSize.width { return .page }
+        }
+        guard let href = navigator.currentLocation?.href,
+              let index = publication.readingOrder.firstIndex(where: {
+                  $0.url().removingFragment().isEquivalentTo(href.removingFragment())
+              })
+        else { return .none }
+        return publication.readingOrder.indices.contains(index + (forward ? 1 : -1)) ? .chapter : .none
+    }
+
+    func paperJump(forward: Bool) async {
+        if stepVerticalPage(forward: forward, animated: false) { return }
+        if forward { await navigator.goForward(options: .none) }
+        else { await navigator.goBackward(options: .none) }
+    }
+
+    func paperReturn(toOffset x: CGFloat) async {
+        guard usesVerticalPageSnapping, let scroll = paperWebView?.scrollView else {
+            await navigator.goBackward(options: .none)
+            return
+        }
+        scroll.setContentOffset(CGPoint(x: x, y: scroll.contentOffset.y), animated: false)
+    }
+
+    func paperHoldsLocation(_ holds: Bool, delivers: Bool) {
+        holdsLocation = holds
+        let held = heldLocation
+        heldLocation = nil
+        if delivers, let held { receiveLocation(held) }
     }
 }
 

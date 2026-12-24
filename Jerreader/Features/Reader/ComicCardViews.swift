@@ -204,7 +204,6 @@ struct ReaderComicSoundLookupView: View {
 
 /// Book-scoped comic settings: page direction and resetting 原文修订 / not-text marks.
 struct ReaderComicBookSettingsRows: View {
-    @AppStorage("reader.turnEffect") private var turnEffect = 1
     let model: EPUBReaderViewModel
 
     var body: some View {
@@ -225,15 +224,6 @@ struct ReaderComicBookSettingsRows: View {
                     set: { model.setComicDirection($0) }
                 )
             )
-            Picker("翻页效果", selection: $turnEffect) {
-                Text("无动画").tag(0)
-                Text("滑动").tag(1)
-                Text("仿真翻页").tag(2)
-            }
-            .pickerStyle(.segmented)
-            .accessibilityIdentifier("comic-paper-turn")
-            Text("重开漫画或图片 PDF 后生效。条漫、减少动态效果和低电量模式使用普通翻页。")
-                .font(.caption).foregroundStyle(.secondary)
             Text(Self.note(for: model.comicReadingDirection ?? .rightToLeft))
                 .font(.caption)
                 .foregroundStyle(.secondary)
