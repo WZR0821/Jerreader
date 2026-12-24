@@ -166,7 +166,7 @@ UI_CLASSES = [
     "library.PhotoScanFlowTest#syntheticPhotosThroughReviewFrameRotateDeleteAndConfirm",
 ]
 # The UI tasks that run at the large system font; every other one runs at 1.0.
-LARGE_FONT_UI_CLASSES = ("#largeDarkLearningPages", "#contextualLargeFont", "#homeLargeFontHint")
+LARGE_FONT_UI_CLASSES = ("#largeDarkLearningPages", "#contextualLargeFont", "#homeLargeFontHint", "#readerLargeFontRevise")
 
 # 2026-12-10, 2.10.0 R2 SPEC 3.2/3.7: two scopes that run on the parity display (1080 x 2340 at
 # 440 dpi, the same 430 dp logical width as the iOS parity simulator), not the 1206 x 2622 / 480 of
@@ -208,6 +208,13 @@ SCREEN_CLASSES = [
         "practiceSession", "sentencePractice", "notebookMenus", "notebookWords", "wordDetailAndNotes", "notebookSentencesAndGrammar",
         "quizSetupHistoryAndAnswerSheet", "quizWalk", "reviewWords", "reviewSentencesAndComic", "reviewPicker",
         "translateSentence", "translateWordAndNoAI", "offlineResources", "contextualLookup")),
+    # The reader area (parity/U6ReaderShotsTest.kt); readerLargeFontRevise runs at the large system font.
+    *("parity.U6ReaderShotsTest#" + name for name in (
+        "textPages", "picturePages", "translationWindow", "sourceSection", "readerLargeFontRevise",
+        "cardFailureAndLoading", "cardLongAndResize", "wordWindow", "previousEncounter", "aiReading",
+        "aiReadingStates", "navigationEmpty", "navigationRecords", "navigationSearch", "ruler", "settings",
+        "settingsMenus", "settingsPages", "comicWindow", "comicNavigationAndSettings", "comicPageTranslation",
+        "comicAlreadyChinese", "textPdf", "scannedPdf", "openFailure")),
 ]
 # The instrumentation runner of the test package (androidApp/src/androidTest/.../test/JerreaderTestRunner.kt).
 TEST_RUNNER = "com.jerreader.android.test/com.jerreader.android.test.JerreaderTestRunner"

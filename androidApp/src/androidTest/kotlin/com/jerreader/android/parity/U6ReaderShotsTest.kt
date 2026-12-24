@@ -1,0 +1,1097 @@
+package com.jerreader.android.parity
+
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.PointF
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.graphics.pdf.PdfDocument
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.accessibility.AccessibilityNodeInfo
+import android.webkit.WebView
+import androidx.test.core.app.ActivityScenario
+import com.github.barteksc.pdfviewer.PDFView
+import com.jerreader.android.comic.ComicReaderActivity
+import com.jerreader.android.reader.ReaderActivity
+import com.jerreader.android.translation.AIProviderSettings
+import com.jerreader.shared.domain.LanguageCode
+import com.jerreader.shared.library.ReaderLayoutMode
+import com.jerreader.shared.library.ReaderTapArbitration
+import com.jerreader.shared.library.ReaderTextOrientation
+import com.jerreader.shared.library.ReaderThemeOption
+import com.jerreader.shared.translation.AIActionRequest
+import com.jerreader.shared.translation.AIActionResult
+import com.jerreader.shared.translation.AIReadingActionService
+import com.jerreader.shared.translation.AIReadingLensMode
+import com.jerreader.shared.translation.ContextExplanationRequest
+import com.jerreader.shared.translation.ContextExplanationResult
+import com.jerreader.shared.translation.MockPageTranslationService
+import com.jerreader.shared.translation.QuickTranslationUnit
+import com.jerreader.shared.translation.StreamingContextExplanationService
+import com.jerreader.shared.translation.StreamingTranslationService
+import com.jerreader.shared.translation.TranslationFailure
+import com.jerreader.shared.translation.TranslationRequest
+import com.jerreader.shared.translation.TranslationResult
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import org.json.JSONTokener
+import org.junit.After
+import org.junit.Test
+import org.readium.r2.navigator.epub.EpubNavigatorFragment
+import org.readium.r2.navigator.pdf.PdfNavigatorFragment
+import org.readium.r2.shared.ExperimentalReadiumApi
+
+private const val FIRST = "春の朝"
+private const val SECOND = "図書館の扉"
+
+private enum class U6ReaderAnswer { NORMAL, LONG, LOADING, FAIL }
+
+/** The offline answers iOS's debug services give (shared/parity/u6-reader-books.json). */
+private class U6ReaderService(private val fixture: JSONObject, private val answer: U6ReaderAnswer) :
+    StreamingTranslationService, StreamingContextExplanationService, AIReadingActionService {
+    override val identifier: String = "u6-reader"
+
+    private suspend fun gate() {
+        if (answer == U6ReaderAnswer.LOADING) awaitCancellation()
+        if (answer == U6ReaderAnswer.FAIL) throw TranslationFailure.ServiceUnavailable
+    }
+
+    private fun translationText(): String {
+        val text = fixture.getString("translation")
+        return if (answer != U6ReaderAnswer.LONG) text
+        else text + fixture.getString("longSentence").repeat(fixture.getInt("longRepeat"))
+    }
+
+    override suspend fun translate(request: TranslationRequest): TranslationResult {
+        gate()
+        return TranslationResult(
+            translatedText = translationText(), sourceLanguage = request.sourceLanguage ?: LanguageCode.JAPANESE,
+            targetLanguage = request.targetLanguage, providerIdentifier = identifier
+        )
+    }
+
+    override suspend fun translateStreaming(request: TranslationRequest, onPartial: (String) -> Unit): TranslationResult =
+        translate(request)
+
+    override suspend fun explain(request: ContextExplanationRequest): ContextExplanationResult {
+        gate()
+        val key = when (request.lens?.mode) {
+            AIReadingLensMode.COMPREHENSION -> "comprehension"
+            AIReadingLensMode.REFERENCE -> "reference"
+            else -> "grammar"
+        }
+        return ContextExplanationResult(
+            explanation = fixture.getString(key).replace("%s", request.focusedText.trim()),
+            providerIdentifier = identifier
+        )
+    }
+
+    override suspend fun explainStreaming(request: ContextExplanationRequest, onPartial: (String) -> Unit) =
+        explain(request)
+
+    override suspend fun perform(request: AIActionRequest, onPartial: (String) -> Unit): AIActionResult {
+        gate()
+        return AIActionResult(translationText())
+    }
+}
+
+/**
+ * 3.0.0 U6 page-by-page pictures of the reader (the lists out/reader*&#47;清单.md, numbers with a D in front). iOS's twin is
+ * JerreaderUITests/U6ReaderShotsUITests.swift; both open the books of shared/parity/u6-reader-books.json and take the
+ * frames under the same names. The books are imported into the test's own graph; every answer is offline.
+ */
+@OptIn(ExperimentalReadiumApi::class)
+class U6ReaderShotsTest : U6ShotsCase() {
+    private enum class Book { TEXT, VERTICAL, LONG, COMIC, COMIC_CHINESE, PDF_TEXT, PDF_SCAN }
+
+    private val fixture by lazy {
+        JSONObject(instrumentation.context.assets.open("u6-reader-books.json").bufferedReader().readText())
+    }
+    private val automation get() = instrumentation.uiAutomation
+    private val density get() = instrumentation.targetContext.resources.displayMetrics.density
+    private val screen get() = instrumentation.targetContext.resources.displayMetrics
+    private val sources get() = File(instrumentation.targetContext.cacheDir, "u6-reader-books").apply { mkdirs() }
+
+    private var reader: ActivityScenario<ReaderActivity>? = null
+    private var comic: ActivityScenario<ComicReaderActivity>? = null
+    private var activity: ReaderActivity? = null
+
+    /** Runs before the base's restore, which closes the database these screens read. */
+    @After
+    fun closeReader() {
+        leave()
+        sources.deleteRecursively()
+    }
+
+    private fun leave() {
+        reader?.close()
+        reader = null
+        comic?.close()
+        comic = null
+        activity = null
+    }
+
+    // ----- opening ---------------------------------------------------------------------------------
+
+    private fun open(
+        book: Book, quick: Boolean = true, answer: U6ReaderAnswer = U6ReaderAnswer.NORMAL, keyless: Boolean = false, slowPages: Boolean = false
+    ) {
+        leave()
+        var bookId = ""
+        val source = write(book)
+        launch {
+            translationSettings.updateQuickTranslationEnabled(quick)
+            translationSettings.updateQuickTranslationUnit(QuickTranslationUnit.SENTENCE)
+            translationSettings.updateDisablesTapPageTurns(true)
+            translationSettings.updateWindowOutsideTap(ReaderTapArbitration.OutsideTapSetting.CLOSE_ONLY)
+            if (keyless) translationSettings.changeProviders { AIProviderSettings("", emptyList()) }
+            appSettings.updateLayoutMode(ReaderLayoutMode.STANDARD)
+            appSettings.updateReaderAppearance(
+                appSettings.preferences.value.defaultReaderAppearance.copy(
+                    theme = if (dark) ReaderThemeOption.DARK else ReaderThemeOption.LIGHT,
+                    scroll = false,
+                    orientation = if (book == Book.VERTICAL) ReaderTextOrientation.VERTICAL
+                    else ReaderTextOrientation.PUBLICATION
+                )
+            )
+            translationService = U6ReaderService(fixture, answer)
+            pageTranslationService = MockPageTranslationService(
+                streams = slowPages, pieceDelayMillis = if (slowPages) 2_000L else 80L
+            )
+            bookId = importService.importPublication(Uri.fromFile(source)).book.id
+        }
+        val context = instrumentation.targetContext
+        if (book == Book.COMIC || book == Book.COMIC_CHINESE) {
+            comic = ActivityScenario.launch<ComicReaderActivity>(
+                Intent(context, ComicReaderActivity::class.java).putExtra(ComicReaderActivity.EXTRA_BOOK_ID, bookId)
+            )
+            see("整页翻译", 30)
+            SystemClock.sleep(3_000)
+        } else {
+            reader = ActivityScenario.launch<ReaderActivity>(
+                Intent(context, ReaderActivity::class.java).putExtra(ReaderActivity.EXTRA_BOOK_ID, bookId)
+            )
+            see("阅读设置", 30)
+            reader?.onActivity { activity = it }
+            if (book == Book.PDF_TEXT || book == Book.PDF_SCAN) waitForPdf()
+            // The page-turn protection window of the tap rules has to run out.
+            SystemClock.sleep(3_000)
+        }
+    }
+
+    private fun write(book: Book): File = when (book) {
+        Book.TEXT, Book.VERTICAL -> File(sources, fixture.getJSONObject("textBook").getString("file")).apply {
+            writeText(fixture.getJSONObject("textBook").getString("body"))
+        }
+        Book.LONG -> {
+            val row = fixture.getJSONObject("longBook")
+            val head = row.getJSONArray("head").strings()
+            val lines = (1..row.getInt("count")).map { row.getString("line").replace("%d", "$it") }
+            File(sources, row.getString("file")).apply { writeText((head + lines).joinToString("\n\n")) }
+        }
+        Book.COMIC -> writeComic(fixture.getJSONObject("comic").getString("reading"))
+        Book.COMIC_CHINESE -> writeComic(fixture.getJSONObject("comic").getString("chineseReading"))
+        Book.PDF_TEXT -> writePdf(scanned = false)
+        Book.PDF_SCAN -> writePdf(scanned = true)
+    }
+
+    /**
+     * iOS's comic page: two balloons on white. iOS draws hollow squares and reads them with a scripted recognizer;
+     * here the real one reads, so the same words are written where the squares are.
+     */
+    private fun writeComic(words: String): File {
+        val spec = fixture.getJSONObject("comic")
+        val bitmap = Bitmap.createBitmap(spec.getInt("width"), spec.getInt("height"), Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        canvas.drawColor(Color.WHITE)
+        val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 5f
+            color = Color.BLACK
+        }
+        val balloons = spec.getJSONArray("balloons")
+        for (index in 0 until balloons.length()) {
+            val box = balloons.getJSONArray(index)
+            val left = box.getDouble(0).toFloat()
+            val top = box.getDouble(1).toFloat()
+            canvas.drawOval(
+                RectF(left, top, left + box.getDouble(2).toFloat(), top + box.getDouble(3).toFloat()), outline
+            )
+        }
+        val cell = spec.getInt("cell")
+        val lettering = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.BLACK
+            textSize = 44f
+            typeface = Typeface.DEFAULT_BOLD
+            textAlign = Paint.Align.CENTER
+        }
+        val columns = spec.getJSONArray("columns")
+        for (index in 0 until columns.length()) {
+            val at = columns.getJSONArray(index)
+            words.forEachIndexed { row, character ->
+                canvas.drawText(
+                    character.toString(), at.getDouble(0).toFloat() + 22f, at.getDouble(1).toFloat() + row * cell + 38f, lettering
+                )
+            }
+        }
+        val png = ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        bitmap.recycle()
+        val file = File(sources, spec.getString("file"))
+        ZipOutputStream(file.outputStream()).use { zip ->
+            zip.putNextEntry(ZipEntry("page_01.png"))
+            zip.write(png)
+            zip.closeEntry()
+            zip.putNextEntry(ZipEntry("ComicInfo.xml"))
+            val title = spec.getString("file").substringBeforeLast('.')
+            zip.write(
+                """<?xml version="1.0" encoding="utf-8"?><ComicInfo><Title>$title</Title><LanguageISO>ja</LanguageISO></ComicInfo>"""
+                    .encodeToByteArray()
+            )
+            zip.closeEntry()
+        }
+        return file
+    }
+
+    private fun writePdf(scanned: Boolean): File {
+        val spec = fixture.getJSONObject("pdf")
+        val width = spec.getInt("width")
+        val height = spec.getInt("height")
+        val size = spec.getDouble("fontSize").toFloat()
+        val lines = spec.getJSONArray("lines").strings()
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.BLACK
+            textSize = size
+        }
+        fun draw(canvas: Canvas) = lines.forEachIndexed { index, line ->
+            // iOS places a line by its top, Android by its baseline.
+            val baseline = spec.getDouble("top") + index * spec.getDouble("lineHeight") + size
+            canvas.drawText(line, spec.getDouble("left").toFloat(), baseline.toFloat(), paint)
+        }
+        val folder = File(sources, if (scanned) "scan" else "text").apply { mkdirs() }
+        val file = File(folder, spec.getString("file"))
+        val document = PdfDocument()
+        try {
+            val page = document.startPage(PdfDocument.PageInfo.Builder(width, height, 1).create())
+            if (scanned) {
+                val picture = Bitmap.createBitmap(width * 3, height * 3, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(picture)
+                canvas.drawColor(Color.WHITE)
+                canvas.scale(3f, 3f)
+                draw(canvas)
+                page.canvas.drawBitmap(picture, null, Rect(0, 0, width, height), Paint(Paint.FILTER_BITMAP_FLAG))
+                picture.recycle()
+            } else {
+                draw(page.canvas)
+            }
+            document.finishPage(page)
+            file.outputStream().use(document::writeTo)
+        } finally {
+            document.close()
+        }
+        return file
+    }
+
+    // ----- finding in every window (cards, menus and pills are windows of their own) ---------------
+
+    private fun nodes(): List<AccessibilityNodeInfo> {
+        if (Build.VERSION.SDK_INT >= 33) automation.clearCache()
+        runCatching {
+            automation.serviceInfo = automation.serviceInfo.apply {
+                flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+            }
+        }
+        val found = mutableListOf<AccessibilityNodeInfo>()
+        fun visit(node: AccessibilityNodeInfo?) {
+            if (node == null) return
+            if (node.isVisibleToUser) found += node
+            for (index in 0 until node.childCount) visit(node.getChild(index))
+        }
+        val roots = automation.windows.mapNotNull { it.root }
+        if (roots.isEmpty()) visit(automation.rootInActiveWindow) else roots.forEach(::visit)
+        return found
+    }
+
+    private fun AccessibilityNodeInfo.reads(label: String): Boolean =
+        text?.toString()?.lineSequence()?.any { it.trim() == label } == true || contentDescription?.toString() == label
+
+    private fun AccessibilityNodeInfo.begins(prefix: String): Boolean =
+        text?.toString()?.startsWith(prefix) == true || contentDescription?.toString()?.startsWith(prefix) == true
+
+    private fun poll(seconds: Int, matches: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
+        val end = SystemClock.uptimeMillis() + seconds * 1000L
+        while (true) {
+            instrumentation.waitForIdleSync()
+            nodes().firstOrNull(matches)?.let { return it }
+            if (SystemClock.uptimeMillis() > end) return null
+            SystemClock.sleep(250)
+        }
+    }
+
+    private fun see(label: String, seconds: Int = 10): AccessibilityNodeInfo? =
+        poll(seconds) { it.reads(label) }.also { if (it == null) miss(label, "not on screen") }
+
+    private fun there(label: String, seconds: Int = 3): Boolean = poll(seconds) { it.reads(label) } != null
+
+    private fun click(node: AccessibilityNodeInfo, what: String): Boolean {
+        var item: AccessibilityNodeInfo? = node
+        while (item != null && !item.isClickable) item = item.parent
+        if (item?.performAction(AccessibilityNodeInfo.ACTION_CLICK) != true) {
+            miss(what, "could not tap")
+            return false
+        }
+        SystemClock.sleep(900)
+        instrumentation.waitForIdleSync()
+        return true
+    }
+
+    private fun press(label: String, seconds: Int = 8): Boolean = see(label, seconds)?.let { click(it, label) } == true
+
+    private fun pressStarting(prefix: String, seconds: Int = 8): Boolean {
+        val node = poll(seconds) { it.begins(prefix) && it.isClickable } ?: poll(1) { it.begins(prefix) }
+        if (node == null) {
+            miss(prefix, "not on screen")
+            return false
+        }
+        return click(node, prefix)
+    }
+
+    private fun bounds(node: AccessibilityNodeInfo) = Rect().also(node::getBoundsInScreen)
+
+    private fun type(value: String): Boolean {
+        val field = poll(8) { it.isEditable }
+        if (field == null) {
+            miss("text field", "not on screen")
+            return false
+        }
+        field.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        SystemClock.sleep(800)
+        val arguments = Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value)
+        }
+        val editable = poll(3) { it.isEditable } ?: field
+        if (!editable.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)) {
+            miss("text field", "could not type")
+            return false
+        }
+        SystemClock.sleep(800)
+        return true
+    }
+
+    /** The 搜索 beside the field, not the tab of the same name. */
+    private fun submitSearch() {
+        val field = poll(3) { it.isEditable } ?: return miss("search", "no field")
+        val row = bounds(field).centerY()
+        val button = nodes().firstOrNull {
+            !it.isEditable && it.reads("搜索") && kotlin.math.abs(bounds(it).centerY() - row) < 30 * density
+        } ?: return miss("search", "no button beside the field")
+        click(button, "搜索")
+    }
+
+    // ----- touches ---------------------------------------------------------------------------------
+
+    private fun touch(action: Int, point: PointF, down: Long) {
+        val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, point.x, point.y, 0)
+        event.source = InputDevice.SOURCE_TOUCHSCREEN
+        try { check(automation.injectInputEvent(event, true)) } finally { event.recycle() }
+    }
+
+    private fun tapAt(point: PointF, held: Long = 60) {
+        val down = SystemClock.uptimeMillis()
+        touch(MotionEvent.ACTION_DOWN, point, down)
+        SystemClock.sleep(held)
+        touch(MotionEvent.ACTION_UP, point, down)
+        instrumentation.waitForIdleSync()
+    }
+
+    private fun longPressAt(point: PointF) = tapAt(point, held = 1_200)
+
+    /** Puts a finger down at [from] and moves it to [to]; [during] runs before it lifts. */
+    private fun drag(from: PointF, to: PointF, during: () -> Unit = {}) {
+        val down = SystemClock.uptimeMillis()
+        touch(MotionEvent.ACTION_DOWN, from, down)
+        for (step in 1..12) {
+            SystemClock.sleep(40)
+            touch(MotionEvent.ACTION_MOVE, PointF(from.x + (to.x - from.x) * step / 12, from.y + (to.y - from.y) * step / 12), down)
+        }
+        SystemClock.sleep(350)
+        during()
+        touch(MotionEvent.ACTION_UP, to, down)
+        instrumentation.waitForIdleSync()
+        SystemClock.sleep(900)
+    }
+
+    // ----- the EPUB page ---------------------------------------------------------------------------
+
+    private fun navigator(activity: ReaderActivity): EpubNavigatorFragment? =
+        activity.supportFragmentManager.fragments.filterIsInstance<EpubNavigatorFragment>().firstOrNull { it.view != null }
+
+    private fun webView(activity: ReaderActivity): WebView? {
+        val found = mutableListOf<WebView>()
+        fun visit(view: View) {
+            if (view is WebView) found += view
+            if (view is ViewGroup) for (index in 0 until view.childCount) visit(view.getChildAt(index))
+        }
+        navigator(activity)?.publicationView?.let(::visit)
+        val rect = Rect()
+        return found.filter { it.isShown && it.getGlobalVisibleRect(rect) }
+            .maxByOrNull { if (it.getGlobalVisibleRect(rect)) rect.width() * rect.height() else 0 }
+    }
+
+    /** The screen point of the character [offset] places into the first [needle] on the page. */
+    private fun textPoint(needle: String, offset: Int): PointF? {
+        val shown = activity ?: return null
+        repeat(80) {
+            val point = runBlocking {
+                withContext(Dispatchers.Main) {
+                    val script = """
+                        (() => {
+                          const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+                          while (walker.nextNode()) {
+                            const node = walker.currentNode;
+                            const at = node.data.indexOf('$needle');
+                            if (at < 0) continue;
+                            const range = document.createRange();
+                            range.setStart(node, at + $offset);
+                            range.setEnd(node, at + $offset + 1);
+                            const rect = range.getBoundingClientRect();
+                            return JSON.stringify({x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, w: innerWidth});
+                          }
+                          return null;
+                        })()
+                    """.trimIndent()
+                    val raw = navigator(shown)?.evaluateJavascript(script) ?: return@withContext null
+                    val value = if (raw == "null") null else JSONTokener(raw).nextValue()
+                    val json = (value as? JSONObject) ?: (value as? String)?.let(::JSONObject) ?: return@withContext null
+                    val page = webView(shown) ?: return@withContext null
+                    val at = IntArray(2).also(page::getLocationOnScreen)
+                    val scale = page.width / json.getDouble("w").toFloat()
+                    PointF(at[0] + json.getDouble("x").toFloat() * scale, at[1] + json.getDouble("y").toFloat() * scale)
+                }
+            }
+            if (point != null) return point
+            SystemClock.sleep(100)
+        }
+        miss(needle, "not on the page")
+        return null
+    }
+
+    // ----- windows ---------------------------------------------------------------------------------
+
+    private fun openCard(needle: String = FIRST, offset: Int = 1, long: Boolean = false, settle: Long = 1_500): Boolean {
+        for (step in listOf(0, 1, 3)) {
+            val point = textPoint(needle, offset + step) ?: return false
+            if (long) longPressAt(point) else tapAt(point)
+            if (there("更多翻译操作", 8)) {
+                SystemClock.sleep(settle)
+                return true
+            }
+        }
+        miss("translation window", "did not open")
+        return false
+    }
+
+    private fun openWord(word: String, needle: String, offset: Int): Boolean {
+        val point = textPoint(needle, offset) ?: return false
+        tapAt(point)
+        if (there("发音", 8) && there(word, 5)) {
+            SystemClock.sleep(1_500)
+            return true
+        }
+        miss(word, "the word window did not open on it")
+        return false
+    }
+
+    private fun closeWord() { press("关闭查词") }
+    private fun closeCard() { press("关闭翻译") }
+    private fun more() = press("更多翻译操作")
+    private fun otherActions() = press("其他操作")
+    private fun openNavigation() = press("目录与阅读导航") && see("完成") != null
+    private fun openSettings() = press("阅读设置") && see("完成") != null
+
+    /** One picture at once, for a state that does not last. */
+    private fun quickShot(id: String, name: String, state: String = "default") {
+        if (dark && state != "default") return
+        val bitmap = checkNotNull(automation.takeScreenshot())
+        val folder = File(instrumentation.targetContext.getExternalFilesDir(null), "learning-ui").apply { mkdirs() }
+        try {
+            File(folder, "$id-${name}__$state${if (dark) "-dark" else ""}__android.png")
+                .outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        } finally { bitmap.recycle() }
+    }
+
+    // ----- body pages ------------------------------------------------------------------------------
+
+    @Test
+    fun textPages() = eachAppearance {
+        open(Book.TEXT)
+        shot("D00", "page-novel")
+        open(Book.VERTICAL)
+        shot("D00", "page-vertical")
+    }
+
+    @Test
+    fun picturePages() = eachAppearance {
+        open(Book.COMIC)
+        shot("D00", "page-comic")
+        open(Book.PDF_TEXT)
+        shot("D00", "page-pdf")
+    }
+
+    // ----- the translation window ------------------------------------------------------------------
+
+    @Test
+    fun translationWindow() = eachAppearance {
+        open(Book.TEXT)
+        if (openCard()) {
+            shot("D16", "card")
+            if (!dark && press("收藏译文")) shot("D16", "card", "favorite")
+            if (more()) {
+                shot("D17", "card-more")
+                if (otherActions()) {
+                    shot("D18", "card-other")
+                    see("重新翻译")?.let {
+                        val from = bounds(it)
+                        val start = PointF(from.exactCenterX(), from.exactCenterY())
+                        drag(start, PointF(start.x, start.y - 260 * density))
+                    }
+                    shot("D19", "card-caption")
+                }
+            }
+            // A fresh window: the panel above may be scrolled.
+            open(Book.TEXT)
+            if (openCard() && more() && press("复制译文")) {
+                quickShot("D04", "card-toast")
+                closeCard()
+            }
+            if (openCard(SECOND, 1, long = true)) shot("D56", "long-press")
+        }
+    }
+
+    @Test
+    fun sourceSection() = eachAppearance {
+        open(Book.TEXT)
+        if (openCard() && press("原文")) {
+            shot("D20", "card-source")
+            if (!dark && pressStarting("注音")) shot("D20", "card-source", "furigana")
+            if (pressStarting("源语言")) {
+                shot("D21", "card-language")
+                back()
+            }
+            if (pressStarting("原文修订")) {
+                SystemClock.sleep(1_000)
+                shot("D22", "card-revise")
+            }
+        }
+    }
+
+    /** Runs at the large system font (scripts/android_device_validation.py). */
+    @Test
+    fun readerLargeFontRevise() = eachAppearance {
+        open(Book.TEXT)
+        if (openCard()) {
+            if (there("原文")) press("原文") else if (more()) press("展开原文")
+            if (pressStarting("原文修订")) {
+                SystemClock.sleep(1_000)
+                shot("D23", "revise-dialog")
+            }
+        }
+    }
+
+    @Test
+    fun cardFailureAndLoading() = eachAppearance {
+        open(Book.TEXT, answer = U6ReaderAnswer.FAIL)
+        if (openCard() && see("重试", 20) != null) shot("D24", "card-failed")
+        open(Book.TEXT, answer = U6ReaderAnswer.LOADING)
+        if (openCard(settle = 0)) {
+            quickShot("D24", "card-loading")
+            if (!dark) {
+                SystemClock.sleep(3_000)
+                shot("D24", "card-loading", "explained")
+            }
+        }
+    }
+
+    @Test
+    fun cardLongAndResize() = eachAppearance {
+        open(Book.TEXT, answer = U6ReaderAnswer.LONG)
+        if (openCard()) {
+            shot("D24", "card-long")
+            fun handle(): Rect? = poll(5) { it.contentDescription?.toString()?.contains("调整窗口大小") == true }
+                ?.let(::bounds)
+            val first = handle()
+            if (first == null) {
+                miss("resize handle", "not on screen")
+            } else {
+                val outward = if (first.centerX() > screen.widthPixels / 2) 1f else -1f
+                val from = PointF(first.exactCenterX(), first.exactCenterY())
+                drag(from, PointF(from.x + 60 * density * outward, from.y + 110 * density))
+                shot("D26", "card-resize")
+                if (!dark) handle()?.let {
+                    val again = PointF(it.exactCenterX(), it.exactCenterY())
+                    drag(again, PointF(again.x - 130 * density * outward, again.y - 200 * density))
+                    shot("D26", "card-resize", "small")
+                }
+            }
+        }
+    }
+
+    // ----- words -----------------------------------------------------------------------------------
+
+    @Test
+    fun wordWindow() = eachAppearance {
+        val words = fixture.getJSONObject("words")
+        val known = words.getString("known")
+        open(Book.TEXT, quick = false)
+        if (openWord(known, SECOND, 1)) {
+            shot("D31", "word")
+            if (press("更多操作")) {
+                shot("D32", "word-more")
+                back()
+            }
+            if (!there("发音", 1)) openWord(known, SECOND, 1)
+            if (press("详细")) {
+                SystemClock.sleep(2_000)
+                shot("D33", "lookup")
+            }
+        }
+        open(Book.TEXT, quick = false)
+        val unknown = words.getString("unknown")
+        textPoint("${unknown}は駅前", 0)?.let {
+            tapAt(it)
+            if (see("发音") != null) {
+                SystemClock.sleep(1_500)
+                shot("D31", "word", "unknown")
+            }
+        }
+    }
+
+    @Test
+    fun previousEncounter() = eachAppearance {
+        val known = fixture.getJSONObject("words").getString("known")
+        open(Book.TEXT, quick = false)
+        if (openWord(known, "${known}へ", 1)) {
+            closeWord()
+            if (openWord(known, SECOND, 1)) {
+                shot("D25", "previous")
+                closeWord()
+            }
+            if (openCard(SECOND, 1, long = true) && more() && otherActions()) {
+                shot("D25", "previous", "card")
+                if (pressStarting("上次见")) {
+                    SystemClock.sleep(1_500)
+                    shot("D25", "previous", "detail", darkToo = true)
+                }
+            }
+        }
+    }
+
+    // ----- AI --------------------------------------------------------------------------------------
+
+    @Test
+    fun aiReading() = eachAppearance {
+        open(Book.TEXT)
+        if (openCard() && more() && press("AI 解读")) {
+            SystemClock.sleep(2_000)
+            shot("D41", "ai-reading")
+            val lenses = listOf(
+                "读懂这段" to "comprehension", "语境词义" to "context", "省略与指代" to "reference", "日语语法" to "grammar"
+            )
+            for ((title, state) in lenses) {
+                if (dark && state != "grammar") continue
+                if (press(title)) {
+                    SystemClock.sleep(1_500)
+                    shot("D41", "ai-reading", state)
+                }
+            }
+            if (!dark && press("按非虚构读")) shot("D41", "ai-reading", "nonfiction")
+            if (tap("保存到语法知识库")) {
+                SystemClock.sleep(1_000)
+                shot("D42", "grammar-editor")
+            }
+        }
+    }
+
+    @Test
+    fun aiReadingStates() = eachAppearance {
+        if (!dark) {
+            // The sentence has to be translated before 更多 offers AI 解读, so the answer changes afterwards.
+            for ((answer, state) in listOf(U6ReaderAnswer.FAIL to "failed", U6ReaderAnswer.LOADING to "loading")) {
+                open(Book.TEXT)
+                if (openCard()) {
+                    graph.translationService = U6ReaderService(fixture, answer)
+                    if (more() && press("AI 解读")) {
+                        SystemClock.sleep(2_000)
+                        shot("D41", "ai-reading", state)
+                    }
+                }
+            }
+        }
+        open(Book.TEXT, keyless = true)
+        if (openCard() && more() && press("AI 解读")) {
+            SystemClock.sleep(1_000)
+            shot("D37", "ai-setup")
+            if (press("填 API Key")) {
+                SystemClock.sleep(1_000)
+                shot("D38", "api-key")
+            }
+        }
+    }
+
+    // ----- navigation, bookmarks, notes ------------------------------------------------------------
+
+    @Test
+    fun navigationEmpty() = eachAppearance {
+        open(Book.TEXT)
+        if (openNavigation()) {
+            shot("D09", "nav")
+            shot("D10", "nav-contents")
+            if (press("书签")) shot("D12", "nav-bookmarks")
+            if (press("批注")) shot("D13", "nav-notes")
+            if (!dark && press("目录")) {
+                see("阅读导航")?.let {
+                    val title = bounds(it)
+                    val from = PointF(screen.widthPixels / 2f, title.exactCenterY())
+                    drag(from, PointF(from.x, from.y - 450 * density))
+                    shot("D09", "nav", "large")
+                }
+            }
+        }
+    }
+
+    /** The row of a bookmark or a note: the one long clickable thing under the tabs. */
+    private fun row(): Rect? {
+        val tabs = see("批注") ?: return null
+        val below = bounds(tabs).bottom
+        val node = poll(5) {
+            it.isClickable && bounds(it).top >= below && bounds(it).width() > screen.widthPixels * 0.7f &&
+                bounds(it).height() < screen.heightPixels / 4
+        }
+        if (node == null) miss("list row", "not on screen")
+        return node?.let(::bounds)
+    }
+
+    private fun swipe(row: Rect, left: Boolean) {
+        val from = PointF(row.left + row.width() * (if (left) 0.8f else 0.2f), row.exactCenterY())
+        drag(from, PointF(from.x + (if (left) -1 else 1) * row.width() * 0.3f, from.y))
+    }
+
+    @Test
+    fun navigationRecords() = eachAppearance {
+        open(Book.TEXT)
+        press("添加当前书签")
+        if (openCard(SECOND, 1, long = true) && more() && otherActions() && press("划线与笔记")) {
+            SystemClock.sleep(1_500)
+            shot("D15", "annotate")
+            if (type(fixture.getString("note"))) shot("D15", "annotate", "typed")
+            press("保存")
+            SystemClock.sleep(1_000)
+            if (there("关闭翻译", 1)) closeCard()
+            if (openNavigation()) {
+                if (press("书签")) row()?.let { bookmark ->
+                    shot("D12", "nav-bookmarks", "item", darkToo = true)
+                    if (!dark) {
+                        swipe(bookmark, left = true)
+                        shot("D12", "nav-bookmarks", "swipe")
+                        swipe(bookmark, left = false)
+                    }
+                }
+                if (press("批注")) row()?.let { note ->
+                    shot("D13", "nav-notes", "item", darkToo = true)
+                    if (!dark) {
+                        swipe(note, left = true)
+                        shot("D13", "nav-notes", "swipe-delete")
+                        swipe(note, left = false)
+                        swipe(note, left = false)
+                        shot("D13", "nav-notes", "swipe-edit")
+                        swipe(note, left = true)
+                        longPressAt(PointF(note.exactCenterX(), note.exactCenterY()))
+                        SystemClock.sleep(900)
+                        shot("D13", "nav-notes", "menu")
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun navigationSearch() = eachAppearance {
+        open(Book.TEXT)
+        if (openNavigation() && press("搜索")) {
+            shot("D11", "nav-search")
+            if (type(fixture.getJSONObject("words").getString("known"))) {
+                shot("D11", "nav-search", "keyboard")
+                submitSearch()
+                SystemClock.sleep(3_000)
+                shot("D11", "nav-search", "results", darkToo = true)
+            }
+            if (!dark) {
+                if (type("zzzz")) {
+                    submitSearch()
+                    SystemClock.sleep(3_000)
+                    shot("D11", "nav-search", "none")
+                }
+                open(Book.LONG)
+                if (openNavigation() && press("搜索") && type("lantern")) {
+                    submitSearch()
+                    SystemClock.sleep(4_000)
+                    shot("D11", "nav-search", "more")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun ruler() = eachAppearance {
+        open(Book.LONG)
+        val slider = poll(20) { it.contentDescription?.toString()?.contains("快速调整阅读进度") == true || it.rangeInfo != null }
+        if (slider == null) {
+            miss("ruler", "not on screen")
+        } else {
+            shot("D08", "ruler")
+            val frame = bounds(slider)
+            val y = frame.exactCenterY()
+            drag(PointF(frame.left + 11 * density, y), PointF(frame.left + frame.width() * 0.62f, y)) {
+                shot("D08", "ruler", "dragging")
+            }
+            SystemClock.sleep(1_500)
+            if (poll(8) { it.begins("回到原处") } != null) shot("D08", "ruler", "return", darkToo = true)
+            else miss("回到原处", "not on screen")
+        }
+    }
+
+    // ----- settings --------------------------------------------------------------------------------
+
+    @Test
+    fun settings() = eachAppearance {
+        open(Book.TEXT)
+        if (openSettings()) {
+            shot("D43", "settings")
+            val sections = listOf(
+                Triple("阅读方式", "D44", "settings-mode"), Triple("阅读界面", "D45", "settings-interface"),
+                Triple("阅读交互", "D46", "settings-interaction"), Triple("字体与字号", "D47", "settings-font"),
+                Triple("版面", "D48", "settings-layout"), Triple("背景", "D49", "settings-background"),
+                Triple("翻译", "D50", "settings-translation")
+            )
+            for ((title, id, name) in sections) if (section(title)) shot(id, name)
+        }
+    }
+
+    @Test
+    fun settingsMenus() {
+        open(Book.TEXT)
+        if (openSettings()) {
+            if (section("字体与字号") && tap("字体")) {
+                shot("D47", "settings-font", "menu")
+                back()
+            }
+            if (section("背景") && tap("自定义背景颜色")) {
+                SystemClock.sleep(1_000)
+                shot("D49", "settings-background", "custom")
+                if (tap("选择背景颜色")) {
+                    SystemClock.sleep(1_500)
+                    shot("D49", "settings-background", "picker")
+                }
+            }
+        }
+        open(Book.TEXT)
+        if (openSettings() && section("翻译") && tap("窗口打开时点别处")) {
+            shot("D50", "settings-translation", "outside-menu")
+        }
+    }
+
+    @Test
+    fun settingsPages() = eachAppearance {
+        fun translationPage(): Boolean {
+            open(Book.TEXT)
+            return openSettings() && tap("翻译与 AI")
+        }
+        if (translationPage()) {
+            SystemClock.sleep(1_000)
+            shot("D51", "settings-translation-page")
+            if (!dark) for (page in 2..4) {
+                if (!scroll()) break
+                shot("D51", "settings-translation-page", "scroll-$page")
+            }
+        }
+        for ((row, name) in listOf("学习与 AI" to "settings-learning", "离线资源" to "settings-offline", "AI 大模型" to "settings-models")) {
+            if (translationPage() && tap(row)) {
+                SystemClock.sleep(1_000)
+                shot("D52", name)
+            }
+        }
+    }
+
+    // ----- comic -----------------------------------------------------------------------------------
+
+    private val middle get() = PointF(screen.widthPixels / 2f, screen.heightPixels / 2f)
+
+    private fun tapBalloon(): Boolean {
+        tapAt(middle)
+        if (there("更多翻译操作", 30)) {
+            SystemClock.sleep(1_500)
+            return true
+        }
+        miss("comic balloon", "no window")
+        return false
+    }
+
+    @Test
+    fun comicWindow() = eachAppearance {
+        open(Book.COMIC)
+        if (tapBalloon()) {
+            shot("D28", "comic-card")
+            if (more() && otherActions()) {
+                shot("D28", "comic-card", "other")
+                if (pressStarting("让 AI 看图")) {
+                    SystemClock.sleep(8_000)
+                    shot("D30", "comic-vision")
+                }
+            }
+            open(Book.COMIC)
+            if (tapBalloon() && more() && otherActions() && pressStarting("这不是字")) {
+                if (poll(5) { it.begins("撤销") } != null) {
+                    shot("D06", "comic-notice")
+                    pressStarting("撤销")
+                } else {
+                    miss("comic notice", "not on screen")
+                }
+            }
+            if (!dark && press("框选识字")) shot("D05", "comic-progress")
+        }
+    }
+
+    @Test
+    fun comicNavigationAndSettings() = eachAppearance {
+        open(Book.COMIC)
+        if (press("书签列表") && see("完成") != null) {
+            shot("D14", "comic-nav")
+            press("完成")
+        }
+        if (openSettings()) {
+            shot("D53", "comic-settings")
+            if (section("所有漫画默认")) shot("D53", "comic-settings", "defaults")
+        }
+    }
+
+    @Test
+    fun comicPageTranslation() = eachAppearance {
+        open(Book.COMIC, slowPages = true)
+        if (press("整页翻译", 30) && see("只翻这一页") != null) {
+            shot("D27", "page-translate-confirm")
+            press("只翻这一页")
+            if (!dark) quickShot("D05", "comic-progress", "translating")
+            if (see("原图／译文", 45) != null) {
+                SystemClock.sleep(6_000)
+                shot("D27", "page-translate-done")
+            }
+        }
+    }
+
+    @Test
+    fun comicAlreadyChinese() = eachAppearance {
+        open(Book.COMIC_CHINESE)
+        if (tapBalloon()) shot("D24", "card-chinese")
+    }
+
+    // ----- PDF -------------------------------------------------------------------------------------
+
+    private fun pdfView(): PDFView? {
+        fun pagesIn(view: View): PDFView? {
+            if (view is PDFView) return view
+            if (view !is ViewGroup) return null
+            for (index in 0 until view.childCount) pagesIn(view.getChildAt(index))?.let { return it }
+            return null
+        }
+        return activity?.supportFragmentManager?.fragments?.filterIsInstance<PdfNavigatorFragment<*, *>>()
+            ?.firstOrNull { it.view != null }?.publicationView?.let(::pagesIn)
+    }
+
+    private fun waitForPdf() {
+        repeat(150) {
+            var ready = false
+            reader?.onActivity { ready = (pdfView()?.pageCount ?: 0) > 0 }
+            if (ready) return
+            SystemClock.sleep(100)
+        }
+        miss("PDF", "did not render")
+    }
+
+    /** The screen point near the start of line [line] of the first page. */
+    private fun pdfPoint(line: Int): PointF? {
+        val spec = fixture.getJSONObject("pdf")
+        var point: PointF? = null
+        reader?.onActivity {
+            val view = pdfView() ?: return@onActivity
+            val zoom = view.zoom
+            val size = view.getPageSize(0)
+            val at = IntArray(2).also(view::getLocationOnScreen)
+            val x = (spec.getDouble("left") + 60) / spec.getDouble("width")
+            val y = (spec.getDouble("top") + line * spec.getDouble("lineHeight") + spec.getDouble("fontSize") * 0.6) /
+                spec.getDouble("height")
+            point = PointF(
+                at[0] + view.currentXOffset + (x * size.width * zoom).toFloat(),
+                at[1] + view.currentYOffset + (y * size.height * zoom).toFloat()
+            )
+        }
+        if (point == null) miss("PDF", "no page to touch")
+        return point
+    }
+
+    @Test
+    fun textPdf() = eachAppearance {
+        open(Book.PDF_TEXT)
+        if (openSettings()) {
+            shot("D44", "settings-pdf")
+            press("完成")
+        }
+    }
+
+    @Test
+    fun scannedPdf() = eachAppearance {
+        open(Book.PDF_SCAN)
+        pdfPoint(3)?.let {
+            tapAt(it, held = 700)
+            if (see("翻译", 5) != null) shot("D54", "pdf-menu")
+        }
+        open(Book.PDF_SCAN)
+        pdfPoint(3)?.let {
+            tapAt(it)
+            SystemClock.sleep(200)
+            quickShot("D55", "pdf-ocr")
+            if (see("更多翻译操作", 40) != null) {
+                SystemClock.sleep(1_500)
+                shot("D55", "pdf-ocr", "card")
+            }
+        }
+    }
+
+    // ----- a book that cannot be opened ------------------------------------------------------------
+
+    @Test
+    fun openFailure() = eachAppearance {
+        leave()
+        // The seed's books are shelf records without files.
+        launch()
+        if (tapStarting("中日阅读练习") && see("返回书架", 30) != null) shot("D02", "open-failed")
+        back()
+    }
+}
