@@ -70,7 +70,7 @@ class U6SettingsShotsTest : U6ShotsCase() {
         }
         if (section("背景")) {
             shot("G03", "reader-defaults", "custom-colors", darkToo = true)
-            if (tap("选择背景颜色")) shot("G05", "color-picker")
+            if (tap("选择背景颜色") && waitFor("十六进制颜色 #RRGGBB", 5)) shot("G05", "color-picker")
         }
     }
 
@@ -144,7 +144,7 @@ class U6SettingsShotsTest : U6ShotsCase() {
             cancel()
         }
         if (!dark) {
-            if (tap("按书清空")) {
+            if (tap("按书清空") && waitFor("中日阅读练习", 5)) {
                 shot("G09", "clear-sentences", "book-menu")
                 if (tap("中日阅读练习")) {
                     if (waitFor("清空这本书")) shot("G09", "clear-sentences", "book")
@@ -269,7 +269,8 @@ class U6SettingsShotsTest : U6ShotsCase() {
                 if (section("翻译 API 如何使用", swipes = 30)) {
                     listOf("方案一", "方案二", "方案三").forEachIndexed { number, label ->
                         if (tapStarting(label)) {
-                            scroll()
+                            val y = findStarting(label)?.let { android.graphics.Rect().also(it::getBoundsInScreen).top }
+                            if (y != null && y > height * 0.32f) scroll((y.toFloat() / height - 0.2f).coerceAtMost(0.45f))
                             shot("G18", "guide", "api-open-${number + 1}")
                             tapStarting(label)
                         }

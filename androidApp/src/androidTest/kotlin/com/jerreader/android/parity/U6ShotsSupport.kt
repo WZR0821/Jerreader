@@ -298,7 +298,15 @@ abstract class U6ShotsCase {
         send(down, MotionEvent.ACTION_UP, x, from - by)
         instrumentation.waitForIdleSync()
         val after = stableFrame()
-        val moved = !after.sameAs(before)
+        // Ignore the clock, navigation bar and collapsing tab bar when detecting the end.
+        fun content(frame: Bitmap) = Bitmap.createBitmap(
+            frame, frame.width / 20, frame.height / 5, frame.width * 9 / 10, frame.height * 11 / 20
+        )
+        val oldContent = content(before)
+        val newContent = content(after)
+        val moved = !newContent.sameAs(oldContent)
+        oldContent.recycle()
+        newContent.recycle()
         before.recycle()
         after.recycle()
         return moved
@@ -308,10 +316,12 @@ abstract class U6ShotsCase {
     protected fun section(title: String, swipes: Int = 16): Boolean {
         val height = instrumentation.targetContext.resources.displayMetrics.heightPixels
         fun top() = find(title)?.let { node -> Rect().also(node::getBoundsInScreen).top }
+        var previous: Int? = null
         for (swipe in 0 until swipes) {
             val y = top()
-            if (y != null && y < height * 0.36f) return true
-            if (!scroll(if (y != null && y < height * 0.7f) 0.2f else 0.45f)) break
+            if (y != null && (y < height * 0.36f || previous?.let { kotlin.math.abs(it - y) < 3 } == true)) return true
+            previous = y
+            if (!scroll(if (y == null) 0.4f else (y.toFloat() / height - 0.23f).coerceIn(0.13f, 0.42f))) break
         }
         if (top() != null) return true
         miss(title, "section not reached")
