@@ -408,6 +408,11 @@ struct TranslateToolView: View {
     @State private var learningAlert: LearningAlert?
     /// How far the swap arrows have turned, in degrees.
     @State private var swapTurn: Double = 0
+    @State private var leaf = ""
+    @State private var sweep = 1.0
+    @State private var outputVisible = true
+    @State private var receipt = 0
+    private var storeLook = StoreAppearance()
     @FocusState private var isInputFocused: Bool
 
     private let lexicalLookupService: any LexicalLookupService
@@ -452,10 +457,10 @@ struct TranslateToolView: View {
     /// itself never moves. With the keyboard up, large text or a short screen
     /// it scrolls as usual.
     var body: some View {
-        OneScreenPage(identifier: "standalone-translation-page") { _ in
+        OneScreenPage(identifier: "standalone-translation-page") { room in
             FillStack {
                 modeAndProviderBar
-                translatorCard
+                translatorCard(wide: room.width >= 720 && !dynamicTypeSize.isAccessibilitySize)
                     .padding(.top, 12)
                     .stretch(.infinity)
                     .squeezes()
@@ -470,7 +475,7 @@ struct TranslateToolView: View {
             .padding(.horizontal, JerreaderTheme.pagePadding)
             .padding(.top, 12)
             .padding(.bottom, 16)
-            .frame(maxWidth: 720)
+            .frame(maxWidth: 1040)
             .frame(maxWidth: .infinity)
         }
         .scrollDismissesKeyboard(.interactively)
@@ -557,20 +562,61 @@ struct TranslateToolView: View {
     /// points apart. Spare height goes mostly to the result: the input grows
     /// a little, the output takes the rest. When height is short, the output
     /// gives way.
-    private var translatorCard: some View {
+    private var sourcePaper: some View {
+        let shape = RoundedRectangle(cornerRadius: storeLook.palette.radii.translateOuter)
+        return sourceInput
+            .foregroundStyle(JerreaderTheme.color(\.paperText))
+            .background {
+                ZStack {
+                    JerreaderTheme.paper
+                    if storeLook.scenes { StoreTexture(name: "paper").opacity(0.24) }
+                }.clipShape(shape)
+            }
+            .overlay { shape.strokeBorder(JerreaderTheme.line, lineWidth: 0.7) }
+            .overlay {
+                if !reduceMotion {
+                    GeometryReader { proxy in
+                        LinearGradient(colors: [.clear, JerreaderTheme.accent.opacity(0.14), .clear],
+                                       startPoint: .leading, endPoint: .trailing)
+                            .frame(width: proxy.size.width * 0.38)
+                            .offset(x: proxy.size.width * (1.38 * sweep - 0.38))
+                    }.clipShape(shape).allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }
+    }
+
+    private func glassPage(wide: Bool) -> some View {
+        translationOutput.background(StorePanel(kind: .hero, radius: storeLook.palette.radii.translateOuter))
+            .overlay {
+                if !reduceMotion {
+                    TranslationLeaf(degrees: swapTurn, text: leaf, wide: wide)
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }
+    }
+
+    @ViewBuilder private func translatorCard(wide: Bool) -> some View {
         FillStack {
             languageBar
-
-            sourceInput
-                .jerreaderPaperCard(padding: 0, radius: JerreaderRadius.card)
-                .padding(.top, 8)
-                .stretch(30)
-
-            translationOutput
-                .jerreaderPaperCard(padding: 0, radius: JerreaderRadius.card)
-                .padding(.top, 8)
-                .stretch(.infinity)
-                .squeezes()
+            if wide {
+                HStack(spacing: 8) {
+                    sourcePaper.frame(maxWidth: .infinity)
+                    translationBar(vertical: true)
+                    glassPage(wide: true).frame(maxWidth: .infinity)
+                }.padding(.top, 8).frame(minHeight: 310, maxHeight: .infinity).stretch(.infinity)
+            } else {
+                sourcePaper.padding(.top, 6).stretch(110)
+                translationBar(vertical: false).padding(.horizontal, 8).padding(.vertical, 4).zIndex(1)
+                glassPage(wide: false).stretch(.infinity).squeezes()
+            }
+        }
+        .task(id: receipt) {
+            guard receipt > 0 && !reduceMotion && result != nil else { outputVisible = true; return }
+            sweep = 0
+            withAnimation(.easeInOut(duration: 0.46)) { sweep = 1 }
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.34)) { outputVisible = true }
         }
     }
 
@@ -664,31 +710,7 @@ struct TranslateToolView: View {
                 }
             }
 
-            Button {
-                // Half a turn per swap; with Reduce Motion the arrows stay put.
-                if !reduceMotion {
-                    withAnimation(JerreaderMotion.stateChange) {
-                        swapTurn += 180
-                    }
-                }
-                swapLanguages()
-            } label: {
-                JerreaderSymbol(name: "arrow.left.arrow.right", size: 18)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(
-                        canSwapLanguages ? JerreaderTheme.accent : JerreaderTheme.secondaryText
-                    )
-                    .rotationEffect(.degrees(swapTurn))
-                    .frame(width: 44, height: 44)
-                    .background(
-                        canSwapLanguages ? JerreaderTheme.accentFill : JerreaderTheme.mutedSurface,
-                        in: Circle()
-                    )
-            }
-            .buttonStyle(JerreaderPressButtonStyle(pressedScale: 0.9))
-            .disabled(!canSwapLanguages)
-            .accessibilityLabel("互换原文与译文语言")
-
+            Image(systemName: "arrow.right").foregroundStyle(JerreaderTheme.secondaryText).accessibilityHidden(true)
             languageMenu(
                 title: targetLanguage.displayName,
                 accessibilityLabel: "译文语言"
@@ -709,6 +731,40 @@ struct TranslateToolView: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
         .jerreaderPaperCard(padding: 0, radius: JerreaderRadius.card)
+    }
+
+    private func translationBar(vertical: Bool) -> some View {
+        let column = vertical || dynamicTypeSize.isAccessibilitySize
+        let layout = column ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 8))
+        let shape = RoundedRectangle(cornerRadius: storeLook.palette.radii.translateBar)
+        return layout {
+            Button {
+                swapLanguages()
+            } label: {
+                JerreaderSymbol(name: "arrow.left.arrow.right", size: 18)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(
+                        canSwapLanguages ? JerreaderTheme.accent : JerreaderTheme.secondaryText
+                    )
+                    .rotationEffect(.degrees(swapTurn))
+                    .frame(width: 44, height: 44)
+                    .background(
+                        canSwapLanguages ? JerreaderTheme.accentFill : JerreaderTheme.mutedSurface,
+                        in: Circle()
+                    )
+            }
+            .buttonStyle(JerreaderPressButtonStyle(pressedScale: 0.9))
+            .disabled(!canSwapLanguages)
+            .accessibilityLabel("互换原文与译文语言")
+
+            inputCount
+            if !column { Spacer(minLength: 0) }
+            inputActions(vertical: column)
+        }
+        .padding(7)
+        .frame(maxWidth: vertical ? 112 : .infinity, maxHeight: vertical ? .infinity : nil)
+        .background(.regularMaterial, in: shape)
+        .overlay { shape.strokeBorder(JerreaderTheme.line, lineWidth: 0.7) }
     }
 
     private func languageMenu<Content: View>(
@@ -742,25 +798,11 @@ struct TranslateToolView: View {
 
             Spacer(minLength: 0)
 
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 10) {
-                    inputCount
-                    Spacer()
-                    inputActions
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    inputCount
-                    inputActions
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                }
-            }
         }
         .padding(16)
-        // The area takes the height the card hands it; the count and the
-        // translate button stay at its foot.
         .frame(
             maxWidth: .infinity,
-            minHeight: mode == .word ? 118 : 142,
+            minHeight: mode == .word ? 62 : 86,
             maxHeight: .infinity,
             alignment: .top
         )
@@ -786,7 +828,7 @@ struct TranslateToolView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     outputText
                     wordLookupContent
-                }
+                }.opacity(outputVisible || result == nil ? 1 : 0)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 16)
                 .padding(.bottom, 4)
@@ -919,8 +961,8 @@ struct TranslateToolView: View {
             )
     }
 
-    private var inputActions: some View {
-        let layout = dynamicTypeSize.isAccessibilitySize
+    private func inputActions(vertical: Bool) -> some View {
+        let layout = vertical
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
             : AnyLayout(HStackLayout(spacing: 10))
         return layout {
@@ -1033,15 +1075,16 @@ struct TranslateToolView: View {
 
     private func swapLanguages() {
         guard let source = sourceChoice.languageCode else { return }
-        withAnimation(reduceMotion ? nil : JerreaderMotion.stateChange) {
+        let next = result?.translatedText ?? inputText
+        clearStaleOutput()
+        leaf = next
+        withAnimation(reduceMotion ? nil : .timingCurve(0.45, 0.05, 0.2, 1, duration: 0.62)) {
+            if !reduceMotion { swapTurn += 180 }
             sourceChoice = TranslationSourceLanguageChoice.allCases.first {
                 $0.languageCode == targetLanguage
             } ?? .automatic
             targetLanguage = source
-            if let result {
-                inputText = result.translatedText
-            }
-            clearStaleOutput()
+            inputText = next
         }
     }
 
@@ -1074,6 +1117,8 @@ struct TranslateToolView: View {
             bookID: Self.standaloneBookID, sourceText: value.sourceText,
             sourceLanguage: value.sourceLanguage, targetLanguage: value.targetLanguage
         )
+        outputVisible = reduceMotion
+        receipt += 1
         result = value
         guard mode != .word, TranslationOutputPolicy.validated(value) != nil else { return }
         let input = ReadSentenceInput(sourceText: value.sourceText, translatedText: value.translatedText,
@@ -1973,5 +2018,23 @@ final class JerreaderParagraphTextView: UITextView {
         pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
         pulse.isRemovedOnCompletion = false
         dot.layer.add(pulse, forKey: "pulse")
+    }
+}
+
+/// Only the turning sheet is decorative. The original selectable output stays mounted.
+private struct TranslationLeaf: View, Animatable {
+    var degrees: Double
+    let text: String
+    let wide: Bool
+    var animatableData: Double { get { degrees } set { degrees = newValue } }
+    var body: some View {
+        let angle = degrees.truncatingRemainder(dividingBy: 180)
+        let axis = (x: CGFloat(wide ? 0 : 1), y: CGFloat(wide ? 1 : 0), z: CGFloat.zero)
+        Text(text).font(.body).foregroundStyle(JerreaderTheme.color(\.paperText))
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).padding(16)
+            .background(JerreaderTheme.paper, in: RoundedRectangle(cornerRadius: 12))
+            .rotation3DEffect(.degrees(angle > 90 ? 180 : 0), axis: axis, perspective: 0)
+            .rotation3DEffect(.degrees(wide ? angle : -angle), axis: axis, anchor: wide ? .leading : .top, perspective: 0.45)
+            .opacity(min(1, angle / 12, (180 - angle) / 22))
     }
 }

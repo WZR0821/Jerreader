@@ -140,7 +140,18 @@ import com.jerreader.shared.ui.JerreaderSwapButton
 import com.jerreader.shared.ui.JerreaderToolbarIconButton
 import com.jerreader.shared.ui.JerreaderTranslationFavoriteRow
 import com.jerreader.shared.ui.JerreaderTranslationResultHeader
-import com.jerreader.shared.ui.JerreaderTranslatorCard
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.clip
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
+import com.jerreader.shared.ui.glassSurface
+import com.jerreader.shared.ui.GlassRole
+import com.jerreader.shared.ui.LocalJerreaderReduceMotion
+import com.jerreader.shared.ui.LocalJerreaderBackdropGlow
+import com.jerreader.shared.ui.storeTexture
 import com.jerreader.shared.ui.JerreaderWordRecordRow
 import com.jerreader.shared.ui.StoreLintel
 import com.jerreader.shared.ui.StoreTitle
@@ -683,6 +694,22 @@ private fun TranslationTool(graph: AppGraph, showsChatGPTPlanIndicator: Boolean 
     val noteStyle = JerreaderLearningType.caption
     val noteLine = with(LocalDensity.current) { noteStyle.lineHeight.toDp() }
     val resultLeast = if (wordMode) 104.dp else 126.dp
+    val reducedMotion = LocalJerreaderReduceMotion.current
+    val sheetShape = RoundedCornerShape(palette.store.radii.translateOuter.dp)
+    var turnTarget by remember { mutableStateOf(0f) }
+    var turningText by remember { mutableStateOf("") }
+    val turn = remember { Animatable(0f) }
+    val sweep = remember { Animatable(1f) }
+    LaunchedEffect(turnTarget, reducedMotion) {
+        if (reducedMotion || turnTarget == 0f) turn.snapTo(turnTarget)
+        else turn.animateTo(turnTarget, tween(620, easing = CubicBezierEasing(.45f, .05f, .2f, 1f)))
+    }
+    LaunchedEffect(translated, reducedMotion) {
+        if (translated != null && !reducedMotion) {
+            sweep.snapTo(0f)
+            sweep.animateTo(1f, tween(460))
+        } else sweep.snapTo(1f)
+    }
 
     // The page fills the room between the section bar and the tab bar
     // exactly, as on iOS: the result card takes whatever height is left over,
@@ -735,22 +762,7 @@ private fun TranslationTool(graph: AppGraph, showsChatGPTPlanIndicator: Boolean 
                 modifier = Modifier.weight(1f),
                 accessibilityLabel = "原文语言：${sourceChoiceName(sourceChoice)}"
             )
-            JerreaderSwapButton(
-                enabled = sourceChoice.language != null,
-                onClick = onClick@{
-                    val previousSource = sourceChoice.language ?: return@onClick
-                    sourceChoice = when (targetLanguage) {
-                        LanguageCode.CHINESE_SIMPLIFIED -> TranslationSourceChoice.CHINESE_SIMPLIFIED
-                        LanguageCode.ENGLISH -> TranslationSourceChoice.ENGLISH
-                        LanguageCode.JAPANESE -> TranslationSourceChoice.JAPANESE
-                    }
-                    targetLanguage = previousSource
-                    // Swapping after a translation continues from the result,
-                    // the way the iOS tool hands the译文 back as the new原文.
-                    result?.let { input = it.translatedText }
-                    clearOutput()
-                }
-            )
+            Text("→", color = secondary)
             JerreaderInlineMenu(
                 options = LanguageCode.entries.map { it to languageName(it) },
                 selected = targetLanguage,
@@ -763,14 +775,22 @@ private fun TranslationTool(graph: AppGraph, showsChatGPTPlanIndicator: Boolean 
             )
         }
 
-        // The input grows by at most 30; the result card takes the rest of
-        // the spare height. The count and the buttons stay at the input's foot.
-        JerreaderTranslatorCard(Modifier.padding(top = 8.dp).stretch(30.dp)) {
+        Column(Modifier.padding(top = 6.dp).stretch(110.dp).fillMaxWidth().clip(sheetShape)
+            .background(palette.store.homePaper)
+            .then(if (LocalJerreaderBackdropGlow.current) Modifier.storeTexture("paper", .24f) else Modifier)
+            .drawWithContent {
+                drawContent()
+                if (sweep.value < 1f) {
+                    val x = (sweep.value * 1.38f - .38f) * size.width
+                    drawRect(androidx.compose.ui.graphics.Brush.horizontalGradient(
+                        listOf(Color.Transparent, palette.accent.copy(alpha = .14f), Color.Transparent), x, x + size.width * .38f))
+                }
+            }) {
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .heightIn(min = if (wordMode) 118.dp else 142.dp)
+                    .heightIn(min = if (wordMode) 62.dp else 86.dp)
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -800,12 +820,46 @@ private fun TranslationTool(graph: AppGraph, showsChatGPTPlanIndicator: Boolean 
                         minLines = if (wordMode) 1 else 3
                     )
                 }
-                InputFooter(Modifier.fillMaxWidth()) {
+
+            }
+            if (inputCharacterCount > mode.maximumCharacterCount) {
+                Text(
+                    "当前模式一次最多翻译 ${mode.maximumCharacterCount} 个字符，请缩短原文或切换模式。",
+                    color = palette.vermilion,
+                    style = JerreaderLearningType.footnote,
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
+                )
+            }
+        }
+
+        InputFooter(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)
+            .glassSurface(RoundedCornerShape(palette.store.radii.translateBar.dp), GlassRole.Track, palette.store.homePaper)
+            .padding(7.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            JerreaderSwapButton(
+                enabled = sourceChoice.language != null,
+                onClick = onClick@{
+                    val previousSource = sourceChoice.language ?: return@onClick
+                    val next = result?.translatedText ?: input
+                    clearOutput()
+                    turningText = next
+                    if (!reducedMotion) turnTarget += 180f
+                    sourceChoice = when (targetLanguage) {
+                        LanguageCode.CHINESE_SIMPLIFIED -> TranslationSourceChoice.CHINESE_SIMPLIFIED
+                        LanguageCode.ENGLISH -> TranslationSourceChoice.ENGLISH
+                        LanguageCode.JAPANESE -> TranslationSourceChoice.JAPANESE
+                    }
+                    targetLanguage = previousSource
+                    input = next
+                }
+            )
+
                     Text(
                         "${inputCharacterCount} / ${groupedCount(mode.maximumCharacterCount)}",
                         style = JerreaderLearningType.caption.jerreaderTabularDigits(),
                         color = if (inputCharacterCount > mode.maximumCharacterCount) palette.vermilion else secondary
                     )
+            }
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -834,18 +888,9 @@ private fun TranslationTool(graph: AppGraph, showsChatGPTPlanIndicator: Boolean 
                         }
                     }
                 }
-            }
-            if (inputCharacterCount > mode.maximumCharacterCount) {
-                Text(
-                    "当前模式一次最多翻译 ${mode.maximumCharacterCount} 个字符，请缩短原文或切换模式。",
-                    color = palette.vermilion,
-                    style = JerreaderLearningType.footnote,
-                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
-                )
-            }
-        }
-
-        JerreaderTranslatorCard(Modifier.padding(top = 8.dp).stretch().squeezes(8.dp + resultLeast)) {
+        Box(Modifier.fillMaxWidth().stretch().squeezes(resultLeast)) {
+            Column(Modifier.fillMaxWidth()
+                .glassSurface(sheetShape, GlassRole.Track, palette.store.homePaper, opacity = .74f).clip(sheetShape)) {
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -887,7 +932,8 @@ private fun TranslationTool(graph: AppGraph, showsChatGPTPlanIndicator: Boolean 
                 ) {
                     Crossfade(
                         targetState = output,
-                        animationSpec = JerreaderLearningMotion.stateChange(),
+                        animationSpec = if (translated != null && !reducedMotion) tween(340, delayMillis = 300)
+                            else JerreaderLearningMotion.stateChange(),
                         label = "translation-output"
                     ) { shown ->
                         when (shown) {
@@ -1178,6 +1224,20 @@ private fun TranslationTool(graph: AppGraph, showsChatGPTPlanIndicator: Boolean 
                         }
                         if (translated.isFromCache) JerreaderCacheChip()
                     }
+                }
+            }
+            }
+            if (!reducedMotion && turnTarget > 0f) {
+                Box(Modifier.matchParentSize().clearAndSetSemantics { }.graphicsLayer {
+                    val angle = turn.value % 180f
+                    transformOrigin = TransformOrigin(.5f, 0f)
+                    cameraDistance = 18f * density
+                    rotationX = -angle
+                    alpha = minOf(1f, angle / 12f, (180f - angle) / 22f)
+                }.clip(sheetShape).background(palette.store.homePaper)) {
+                    Text(turningText, Modifier.fillMaxSize().graphicsLayer {
+                        rotationX = if (turn.value % 180f > 90f) 180f else 0f
+                    }.padding(16.dp), color = palette.store.paperText, maxLines = 9)
                 }
             }
         }
