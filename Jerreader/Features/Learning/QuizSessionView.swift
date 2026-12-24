@@ -358,20 +358,26 @@ struct QuizHistoryView: View {
     @Query(sort: \QuizSetRecord.createdAt, order: .reverse) private var groups: [QuizSetRecord]
 
     var body: some View {
-        List {
-            if history.isEmpty { Text("练习后，答卷和讲解会保存在这里。").foregroundStyle(JerreaderTheme.secondaryText) }
-            ForEach(history) { group in
-                NavigationLink {
-                    if group.status == "done" { QuizAnswerSheet(set: group) }
-                    else { QuizSessionView(set: group) }
-                } label: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(label(group))
-                        Text(group.createdAt, format: .dateTime.month().day().hour().minute()).font(.caption).foregroundStyle(JerreaderTheme.secondaryText)
+        StoreSettingsList {
+            Section {
+                if history.isEmpty { Text("练习后，答卷和讲解会保存在这里。").foregroundStyle(JerreaderTheme.secondaryText) }
+                ForEach(history) { group in
+                    NavigationLink {
+                        if group.status == "done" { QuizAnswerSheet(set: group) }
+                        else { QuizSessionView(set: group) }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(label(group))
+                            Text(group.createdAt, format: .dateTime.month().day().hour().minute()).font(.caption).foregroundStyle(JerreaderTheme.secondaryText)
+                        }
                     }
                 }
             }
-        }.navigationTitle("练习记录")
+        }
+        .scrollContentBackground(.hidden)
+        .background(JerreaderCanvasBackground())
+        .navigationTitle("练习记录")
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     private var history: [QuizSetRecord] {
@@ -395,31 +401,38 @@ struct QuizAnswerSheet: View {
     @State private var reader: LearningReaderRequest?
 
     var body: some View {
-        List {
-            if failure { Text("暂时无法读取答卷。") }
-            else if rows.isEmpty { Text("没有有效答题记录。") }
-            ForEach(rows, id: \.answer.id) { row in
-                if let payload = QuizPayloadView(json: row.question.payloadJson) {
-                    NavigationLink {
-                        QuizNoteDetail(answer: row.answer, question: row.question)
-                    } label: {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(payload.sentence ?? payload.prompt)
-                            Text(row.answer.correct ? "答对" : "答错").foregroundStyle(row.answer.correct ? JerreaderTheme.jade : JerreaderTheme.vermilion)
-                            if let note = row.answer.explanationNote { Text(readerAnswerDisplay(note)).lineLimit(2).foregroundStyle(JerreaderTheme.secondaryText) }
+        StoreSettingsList {
+            Section {
+                if failure { Text("暂时无法读取答卷。") }
+                else if rows.isEmpty { Text("没有有效答题记录。") }
+                ForEach(rows, id: \.answer.id) { row in
+                    if let payload = QuizPayloadView(json: row.question.payloadJson) {
+                        NavigationLink {
+                            QuizNoteDetail(answer: row.answer, question: row.question)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(payload.sentence ?? payload.prompt)
+                                Text(row.answer.correct ? "答对" : "答错").foregroundStyle(row.answer.correct ? JerreaderTheme.jade : JerreaderTheme.vermilion)
+                                if let note = row.answer.explanationNote { Text(readerAnswerDisplay(note)).lineLimit(2).foregroundStyle(JerreaderTheme.secondaryText) }
+                            }
                         }
-                    }
-                } else if let pair = try? JSONDecoder().decode([String].self, from: Data(row.question.payloadJson.utf8)), pair.count == 2 {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(pair[0])
-                        Text(pair[1]).foregroundStyle(JerreaderTheme.secondaryText)
-                        if let request = QuizSourceLink.request(row.question, in: context) {
-                            Button("回到原文") { reader = request }
+                    } else if let pair = try? JSONDecoder().decode([String].self, from: Data(row.question.payloadJson.utf8)), pair.count == 2 {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(pair[0])
+                            Text(pair[1]).foregroundStyle(JerreaderTheme.secondaryText)
+                            if let request = QuizSourceLink.request(row.question, in: context) {
+                                Button("回到原文") { reader = request }
+                            }
                         }
                     }
                 }
             }
-        }.navigationTitle("答卷").learningReaderCover($reader)
+        }
+        .scrollContentBackground(.hidden)
+        .background(JerreaderCanvasBackground())
+        .navigationTitle("答卷")
+        .navigationBarTitleDisplayMode(.inline)
+        .learningReaderCover($reader)
         .task {
             do {
                 let id = set.id
@@ -572,7 +585,7 @@ struct QuizReviewDetail: View {
         if page == "word", let word = row.originalWord ?? row.entry.flatMap({ WordLookupStore.find(key: WordLookupRecord.makeLookupKey(for: $0), in: context) }) {
             WordRecordDetailView(record: word)
         } else {
-            List {
+            StoreSettingsList {
                 if page != "question" {
                     Section(row.focus) { Text(row.meaning) }
                 }
@@ -592,7 +605,10 @@ struct QuizReviewDetail: View {
                     }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(JerreaderCanvasBackground())
             .navigationTitle(page == "word" ? "词语详情" : page == "grammar" ? "语法详情" : "题目详情")
+            .navigationBarTitleDisplayMode(.inline)
             .learningReaderCover($reader)
         }
     }

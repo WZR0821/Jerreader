@@ -1004,7 +1004,7 @@ struct QuizNoteDetail: View {
     @State private var reader: LearningReaderRequest?
 
     var body: some View {
-        Form {
+        StoreSettingsList {
             if let question, let payload = QuizPayloadView(json: question.payloadJson) {
                 Section("原题") {
                     Text(payload.prompt)
@@ -1025,13 +1025,19 @@ struct QuizNoteDetail: View {
             if let text = answer.explanationText { Section("AI 讲解") { Text(text).textSelection(.enabled) } }
             Section("我的笔记") {
                 TextEditor(text: $draft).frame(minHeight: 120)
+                    .scrollContentBackground(.hidden)
+                    .padding(8)
+                    .background(JerreaderTheme.mutedSurface, in: RoundedRectangle(cornerRadius: JerreaderRadius.control, style: .continuous))
                 Text("可在正文中写 #标签，方便查找。").font(.caption).foregroundStyle(JerreaderTheme.secondaryText)
                 if let error { Text(error).foregroundStyle(.red) }
                 Button("保存") { save(draft) }.disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 if answer.explanationNote != nil { Button("删除笔记", role: .destructive) { deleting = true } }
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(JerreaderCanvasBackground())
         .navigationTitle("笔记详情")
+        .navigationBarTitleDisplayMode(.inline)
         .onAppear { if draft.isEmpty { draft = answer.explanationNote ?? "" } }
         .learningReaderCover($reader)
         .alert("只删除这条笔记，保留原题、讲解和评分。", isPresented: $deleting) {
@@ -1082,13 +1088,16 @@ struct CardNoteEditor: View {
     @State private var failed = false
 
     var body: some View {
-        Form {
+        StoreSettingsList {
             Section(seed.word ? "词" : "句子与台词") {
                 Text(seed.title)
                 if !seed.book.isEmpty { Text(seed.book).foregroundStyle(JerreaderTheme.secondaryText) }
             }
             Section("个人笔记") {
                 TextEditor(text: $draft).frame(minHeight: 120)
+                    .scrollContentBackground(.hidden)
+                    .padding(8)
+                    .background(JerreaderTheme.mutedSurface, in: RoundedRectangle(cornerRadius: JerreaderRadius.control, style: .continuous))
                 Text("用 #标签 方便查找。笔记不会发给 AI。").font(.caption).foregroundStyle(JerreaderTheme.secondaryText)
                 if failed { Text("无法读写笔记，请返回后重试。").foregroundStyle(.red) }
                 Button("保存修改") { save(draft) }.disabled(!loaded || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -1096,7 +1105,10 @@ struct CardNoteEditor: View {
                 if hasNote { Button("删除笔记", role: .destructive) { deleting = true } }
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(JerreaderCanvasBackground())
         .navigationTitle("个人笔记")
+        .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             guard !loaded else { return }
             do {

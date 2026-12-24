@@ -670,14 +670,26 @@ struct RecentPracticePanel: View {
         .onReceive(NotificationCenter.default.publisher(for: .learningDataChanged)) { _ in refresh() }
         .sheet(isPresented: $list) {
             NavigationStack {
-                List(Array(listed.enumerated()), id: \.offset) { _, row in
-                    NavigationLink {
-                        PracticeSession(launch: PracticeLaunch(sentences: [row], locations: alternatives))
-                    } label: {
-                        VStack(alignment: .leading) { Text(row.sourceText).lineLimit(2); Text(row.bookTitle ?? "来源未知").font(.caption) }
+                // Rows stay lazy: the history can run to thousands.
+                List {
+                    ForEach(Array(listed.enumerated()), id: \.offset) { i, row in
+                        NavigationLink {
+                            PracticeSession(launch: PracticeLaunch(sentences: [row], locations: alternatives))
+                        } label: {
+                            VStack(alignment: .leading) { Text(row.sourceText).lineLimit(2); Text(row.bookTitle ?? "来源未知").font(.caption) }
+                        }
+                        .disabled(!playable.contains(row.practiceKey))
+                        .listRowBackground(StoreGroupPanel(top: i == 0, bottom: i == listed.count - 1))
                     }
-                .disabled(!playable.contains(row.practiceKey))
-                }.navigationTitle("已译句").toolbar { Button("完成") { list = false; refresh() } }
+                    .listSectionSeparator(.hidden)
+                }
+                .listStyle(.grouped)
+                .padding(.horizontal, 16)
+                .scrollContentBackground(.hidden)
+                .background(JerreaderCanvasBackground())
+                .navigationTitle("已译句")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { Button("完成") { list = false; refresh() } }
             }
         }
         .sheet(item: $launch, onDismiss: refresh) { item in
@@ -773,108 +785,39 @@ struct PracticeSession: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     Text(input.bookTitle ?? "来源未知").font(.caption).foregroundStyle(JerreaderTheme.secondaryText)
-                    if pieces.isEmpty {
-                        if !revealed && !term.isEmpty {
-                            Text(input.translatedText).font(.title3)
-                            Text(input.sourceText.replacingOccurrences(of: term, with: "［____］"))
-                            TextField("按译文补全原句", text: $entry).textFieldStyle(.roundedBorder)
-                                .accessibilityIdentifier("practice-entry")
-                            Button("确认答案") {
-                                right = entry.trimmingCharacters(in: .whitespacesAndNewlines) == term
-                                revealed = true; version = UUID(); preparing = false
-                            }.disabled(entry.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        } else {
-                            Text(input.sourceText).font(.title3)
-                            if !revealed { Text("先想一想这句话的意思。").foregroundStyle(JerreaderTheme.secondaryText) }
-                        }
-                    } else {
-                        Text("排回书里的原句").font(.headline)
-                        Text(picks.map { pieces[$0] }.joined())
-                        ForEach(pieces.indices, id: \.self) { i in
-                            Button(pieces[i]) { picks.append(i) }.disabled(revealed || picks.contains(i))
-                        }
-                        if !revealed {
-                            Button("撤回") { _ = picks.popLast() }.disabled(picks.isEmpty)
-                            Button("确认答案") {
-                                right = picks.map { pieces[$0] }.joined() == input.sourceText
-                                revealed = true
-                            }.disabled(picks.count != pieces.count)
-                        }
-                    }
-                    if !revealed {
-                        if hint > 0 { Text(term.isEmpty ? "意思提示  " + String(input.translatedText.prefix(1)) + "…" : "首字  " + String(term.prefix(1))) }
-                        if hint > 1 { Text(term.isEmpty ? String(input.translatedText.prefix(3)) + "…" : "原句开头  " + String(input.sourceText.prefix(6)) + "…") }
-                        HStack {
-                            Button("提示") { hint += 1; version = UUID(); preparing = false }.disabled(hint == 2)
-                            Button(term.isEmpty && pieces.isEmpty ? "看译文" : "看答案") { revealed = true; version = UUID(); preparing = false }
-                                .accessibilityIdentifier("practice-reveal")
-                        }
-                        if !launch.reviewing && input.providerIdentifier != "demo" && ReaderPracticeRules.canOrder(input.sourceText) {
-                            Button(preparing ? "正在换题…" : "AI 换一道") {
-                                if entry.isEmpty && picks.isEmpty { replace() } else { confirmChange = true }
-                            }
-                            .disabled(preparing)
-                            .confirmationDialog("换题成功后放弃当前输入？", isPresented: $confirmChange, titleVisibility: .visible) {
-                                Button("确认换题") { replace() }
-                                Button("取消", role: .cancel) {}
-                            } message: { Text("将发送本句和译文，可能产生费用。换题失败会保留你的答案。") }
-                            Text("只发送原句与译文，可能计费。").font(.footnote)
-                        }
-                    } else {
-                        if !pieces.isEmpty { Text(input.sourceText) }
-                        if let right { Text(right ? (hint == 0 ? "与原句一致" : "提示后还原") : "与原句不同") }
-                        Text(input.translatedText).font(.headline)
-                        if !graded {
-                            Text(launch.reviewing ? "复习评级" : "本次自评，不调整复习间隔").font(.caption)
-                            HStack {
-                                Button("不认识") { rate(.unknown) }
-                                Button("模糊") { rate(.fuzzy) }
-                                Button("认识") { rate(.known) }
-                            }.accessibilityIdentifier("practice-rating")
-                        }
-                        if !launch.reviewing && input.providerIdentifier != "demo" {
-                            Button(saved ? "取消收藏" : "收藏译文") { favorite() }
-                                .accessibilityIdentifier("practice-favorite")
-                        }
-                        if let id = input.bookID, input.locatorJSON != nil || input.pageIndex != nil {
-                            Button("回到原文") {
-                                reader = LearningReaderRequest(bookID: id, locatorJSON: input.locatorJSON, pageIndex: input.pageIndex,
-                                                               region: LearningRegion.decode(input.regionJSON))
-                            }
-                        } else if let places = launch.locations[input.practiceKey], !places.isEmpty {
-                            Menu("选择出处") {
-                                ForEach(Array(places.enumerated()), id: \.offset) { i, place in
-                                    Button("\(i + 1) · \(place.bookTitle ?? "未命名")" + (place.pageIndex.map { " · 第 \($0 + 1) 页" } ?? "")) {
-                                        if let id = place.bookID {
-                                            reader = LearningReaderRequest(bookID: id, locatorJSON: place.locatorJSON,
-                                                                           pageIndex: place.pageIndex, region: LearningRegion.decode(place.regionJSON))
-                                        }
-                                    }
-                                }
-                            }
-                        } else { Text("没有原书位置，可继续练习。").font(.footnote) }
-                        if graded {
-                            if index + 1 < launch.sentences.count {
-                                Button("下一题") { index += 1; reset() }
-                            } else {
-                                Button("看结果") { showingResult = true }
-                            }
-                        }
-                    }
+                    questionPart
+                    if !revealed { helpActions } else { answerActions }
                     if let notice { Text(notice).font(.subheadline) }
-                }.buttonStyle(.bordered).padding().frame(maxWidth: .infinity, alignment: .leading)
-            }.navigationTitle("\(launch.reviewing ? "今天复习" : "练习") \(index + 1) / \(launch.sentences.count)")
+                }
+                .buttonStyle(LearningActionStyle(kind: .tinted))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(JerreaderSpacing.md)
+                .background(StorePanel())
+                .padding(.horizontal, JerreaderTheme.pagePadding)
+                .padding(.vertical, JerreaderSpacing.md)
+                .frame(maxWidth: 720)
+                .frame(maxWidth: .infinity)
+            }
+            .background(JerreaderCanvasBackground())
+            .navigationTitle("\(launch.reviewing ? "今天复习" : "练习") \(index + 1) / \(launch.sentences.count)")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { Button("完成") { dismiss() } }
         }
         .learningReaderCover($reader)
         .sheet(isPresented: $showingResult) {
             NavigationStack {
-                List {
-                    ForEach(["与原句一致", "提示后还原", "与原句不同", "只看答案后自评"], id: \.self) { label in
-                        LabeledContent(label, value: "\(outcomes.filter { $0 == label }.count)")
+                StoreSettingsList {
+                    Section {
+                        ForEach(["与原句一致", "提示后还原", "与原句不同", "只看答案后自评"], id: \.self) { label in
+                            LabeledContent(label, value: "\(outcomes.filter { $0 == label }.count)")
+                        }
                     }
-                }.navigationTitle("本次结果").toolbar { Button("返回") { showingResult = false } }
+                }
+                .scrollContentBackground(.hidden)
+                .background(JerreaderCanvasBackground())
+                .navigationTitle("本次结果")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { Button("返回") { showingResult = false } }
             }
         }
         .onAppear {
@@ -884,6 +827,120 @@ struct PracticeSession: View {
             }
         }
         .onDisappear { version = UUID() }
+    }
+
+    @ViewBuilder private var questionPart: some View {
+        if pieces.isEmpty {
+            if !revealed && !term.isEmpty {
+                Text(input.translatedText).font(.title3)
+                Text(input.sourceText.replacingOccurrences(of: term, with: "［____］"))
+                TextField("按译文补全原句", text: $entry)
+                    .padding(.horizontal, 14).padding(.vertical, 10).frame(minHeight: 44)
+                    .background(JerreaderTheme.mutedSurface, in: RoundedRectangle(cornerRadius: JerreaderRadius.control, style: .continuous))
+                    .accessibilityIdentifier("practice-entry")
+                Button {
+                    right = entry.trimmingCharacters(in: .whitespacesAndNewlines) == term
+                    revealed = true; version = UUID(); preparing = false
+                } label: { Text("确认答案").frame(maxWidth: .infinity) }
+                .buttonStyle(LearningActionStyle(kind: .filled))
+                .disabled(entry.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            } else {
+                Text(input.sourceText).font(.title3)
+                if !revealed { Text("先想一想这句话的意思。").foregroundStyle(JerreaderTheme.secondaryText) }
+            }
+        } else {
+            Text("排回书里的原句").font(.headline)
+            Text(picks.map { pieces[$0] }.joined())
+            LearningFlowLayout(spacing: 8) {
+                ForEach(pieces.indices, id: \.self) { i in
+                    Button(pieces[i]) { picks.append(i) }.disabled(revealed || picks.contains(i))
+                }
+            }
+            if !revealed {
+                HStack(spacing: 8) {
+                    Button { _ = picks.popLast() } label: { Text("撤回").frame(maxWidth: .infinity) }
+                        .disabled(picks.isEmpty)
+                    Button {
+                        right = picks.map { pieces[$0] }.joined() == input.sourceText
+                        revealed = true
+                    } label: { Text("确认答案").frame(maxWidth: .infinity) }
+                    .buttonStyle(LearningActionStyle(kind: .filled))
+                    .disabled(picks.count != pieces.count)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var helpActions: some View {
+        if hint > 0 { Text(term.isEmpty ? "意思提示  " + String(input.translatedText.prefix(1)) + "…" : "首字  " + String(term.prefix(1))) }
+        if hint > 1 { Text(term.isEmpty ? String(input.translatedText.prefix(3)) + "…" : "原句开头  " + String(input.sourceText.prefix(6)) + "…") }
+        HStack(spacing: 8) {
+            Button { hint += 1; version = UUID(); preparing = false } label: { Text("提示").frame(maxWidth: .infinity) }
+                .disabled(hint == 2)
+            Button { revealed = true; version = UUID(); preparing = false } label: {
+                Text(term.isEmpty && pieces.isEmpty ? "看译文" : "看答案").frame(maxWidth: .infinity)
+            }
+            // The main button only where there is no 确认答案 above.
+            .buttonStyle(LearningActionStyle(kind: term.isEmpty && pieces.isEmpty ? .filled : .tinted))
+            .accessibilityIdentifier("practice-reveal")
+        }
+        if !launch.reviewing && input.providerIdentifier != "demo" && ReaderPracticeRules.canOrder(input.sourceText) {
+            Button(preparing ? "正在换题…" : "AI 换一道") {
+                if entry.isEmpty && picks.isEmpty { replace() } else { confirmChange = true }
+            }
+            .disabled(preparing)
+            .confirmationDialog("换题成功后放弃当前输入？", isPresented: $confirmChange, titleVisibility: .visible) {
+                Button("确认换题") { replace() }
+                Button("取消", role: .cancel) {}
+            } message: { Text("将发送本句和译文，可能产生费用。换题失败会保留你的答案。") }
+            Text("只发送原句与译文，可能计费。").font(.footnote).foregroundStyle(JerreaderTheme.secondaryText)
+        }
+    }
+
+    @ViewBuilder private var answerActions: some View {
+        if !pieces.isEmpty { Text(input.sourceText) }
+        if let right { Text(right ? (hint == 0 ? "与原句一致" : "提示后还原") : "与原句不同") }
+        Text(input.translatedText).font(.headline)
+        if !graded {
+            Text(launch.reviewing ? "复习评级" : "本次自评，不调整复习间隔").font(.caption)
+            HStack(spacing: 8) {
+                Button { rate(.unknown) } label: { Text("不认识").frame(maxWidth: .infinity) }
+                Button { rate(.fuzzy) } label: { Text("模糊").frame(maxWidth: .infinity) }
+                Button { rate(.known) } label: { Text("认识").frame(maxWidth: .infinity) }
+            }.accessibilityIdentifier("practice-rating")
+        }
+        LearningActions {
+            if !launch.reviewing && input.providerIdentifier != "demo" {
+                Button(saved ? "取消收藏" : "收藏译文") { favorite() }
+                    .accessibilityIdentifier("practice-favorite")
+            }
+            if let id = input.bookID, input.locatorJSON != nil || input.pageIndex != nil {
+                Button("回到原文") {
+                    reader = LearningReaderRequest(bookID: id, locatorJSON: input.locatorJSON, pageIndex: input.pageIndex,
+                                                   region: LearningRegion.decode(input.regionJSON))
+                }
+            } else if let places = launch.locations[input.practiceKey], !places.isEmpty {
+                Menu("选择出处") {
+                    ForEach(Array(places.enumerated()), id: \.offset) { i, place in
+                        Button("\(i + 1) · \(place.bookTitle ?? "未命名")" + (place.pageIndex.map { " · 第 \($0 + 1) 页" } ?? "")) {
+                            if let id = place.bookID {
+                                reader = LearningReaderRequest(bookID: id, locatorJSON: place.locatorJSON,
+                                                               pageIndex: place.pageIndex, region: LearningRegion.decode(place.regionJSON))
+                            }
+                        }
+                    }
+                }
+            } else { Text("没有原书位置，可继续练习。").font(.footnote) }
+        }
+        if graded {
+            if index + 1 < launch.sentences.count {
+                Button { index += 1; reset() } label: { Text("下一题").frame(maxWidth: .infinity) }
+                    .buttonStyle(LearningActionStyle(kind: .filled))
+            } else {
+                Button { showingResult = true } label: { Text("看结果").frame(maxWidth: .infinity) }
+                    .buttonStyle(LearningActionStyle(kind: .filled))
+            }
+        }
     }
 
     private func reset() {
@@ -1007,23 +1064,28 @@ private struct OrganizeSelection: View {
         let per = OrganizePrompt.sentencesPerRequest
         let count = (chosen.count + per - 1) / per
         NavigationStack {
-            Form {
-                Picker("书籍", selection: $book) {
-                    Text("所有书籍（不限书）").tag(UUID?.none)
-                    ForEach(books) { Text($0.title).tag(UUID?.some($0.id)) }
+            StoreSettingsList {
+                Section {
+                    Picker("书籍", selection: $book) {
+                        Text("所有书籍（不限书）").tag(UUID?.none)
+                        ForEach(books) { Text($0.title).tag(UUID?.some($0.id)) }
+                    }
+                    Picker("时间", selection: $recent) {
+                        Text("不限时间").tag(false)
+                        Text("近七天").tag(true)
+                    }
+                    Text(chosen.isEmpty ? "此范围内没有待整理的译句。" :
+                        "本次发送 \(chosen.count) 句原文，最多 \(count) 批。提取词和语法点，可能产生费用。仅同意本次整理。")
+                    Button("确认发送") {
+                        submit(book, chosen, count)
+                        dismiss()
+                    }.disabled(chosen.isEmpty)
                 }
-                Picker("时间", selection: $recent) {
-                    Text("不限时间").tag(false)
-                    Text("近七天").tag(true)
-                }
-                Text(chosen.isEmpty ? "此范围内没有待整理的译句。" :
-                    "本次发送 \(chosen.count) 句原文，最多 \(count) 批。提取词和语法点，可能产生费用。仅同意本次整理。")
-                Button("确认发送") {
-                    submit(book, chosen, count)
-                    dismiss()
-                }.disabled(chosen.isEmpty)
             }
+            .scrollContentBackground(.hidden)
+            .background(JerreaderCanvasBackground())
             .navigationTitle("AI 整理")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
         }
     }
