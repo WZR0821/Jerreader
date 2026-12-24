@@ -288,13 +288,13 @@ final class StoreIris: NSObject {
         return CGPoint(x: center.x + [offset, -offset, 0, 0][i], y: center.y + [0, 0, offset, -offset][i])
     }
 
-    func fade() {
+    func fade(milliseconds: Int) {
         snapshot.layer.mask = nil
         finish = Task { @MainActor in
             await Task.yield()
             guard !Task.isCancelled else { return }
-            UIView.animate(withDuration: 0.18) { self.snapshot.alpha = 0 }
-            try? await Task.sleep(for: .milliseconds(190))
+            UIView.animate(withDuration: Double(milliseconds) / 1000) { self.snapshot.alpha = 0 }
+            try? await Task.sleep(for: .milliseconds(milliseconds + 10))
             if !Task.isCancelled { stop() }
         }
     }
@@ -351,7 +351,7 @@ final class StoreThemeChange {
     private var accents: CALayer?
 
     func select(_ choice: JerreaderThemeColorChoice, from anchor: UIView?, dark: Bool, textured: Bool,
-                reduced: Bool, apply: @escaping () -> Void) {
+                reduced: Bool, nativeChange: Bool, apply: @escaping () -> Void) {
         change?.cancel()
         accents?.removeFromSuperlayer()
         accents = nil
@@ -360,14 +360,14 @@ final class StoreThemeChange {
         let palette = StoreTheme.resolve(choice.rawValue).palette(dark: dark)
         change = Task { @MainActor [weak self, weak window] in
             guard let self, let window else { return }
-            if textured {
+            if textured && palette.theme != .native {
                 await StoreImages.shared.warm(palette, dark: dark, bounds: window.bounds.size, scale: window.screen.scale)
             }
             guard !Task.isCancelled else { return }
             // Capture before removing the previous mask, including an interrupted reveal.
             iris.capture(window, point: center)
             apply()
-            if reduced { iris.fade(); return }
+            if reduced || nativeChange { iris.fade(milliseconds: nativeChange ? 200 : 180); return }
             iris.start(duration: 0.88)
             do {
                 try await Task.sleep(for: .milliseconds(880))
@@ -459,8 +459,9 @@ struct StoreThemeButton<Label: View>: View {
         Button {
             guard !isSelected else { return }
             guard let change else { apply(); return }
-            change.select(choice, from: anchor, dark: appearance.dark, textured: appearance.scenes,
-                          reduced: reduced, apply: apply)
+            // Into or out of 原生 is a plain fade (reduced already covers leaving it).
+            change.select(choice, from: anchor, dark: appearance.dark, textured: appearance.artworkAllowed,
+                          reduced: reduced, nativeChange: appearance.plain || choice.storefront == .native, apply: apply)
         } label: {
             label().background(StoreTapSource(anchor: anchor).allowsHitTesting(false))
         }

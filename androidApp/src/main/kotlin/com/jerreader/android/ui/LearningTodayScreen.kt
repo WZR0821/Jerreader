@@ -1,5 +1,7 @@
 package com.jerreader.android.ui
 
+import com.jerreader.shared.ui.plain
+import com.jerreader.shared.ui.JerreaderProgressBar
 import android.widget.Toast
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
@@ -227,6 +229,10 @@ fun LearningTodayScreen(
 private fun TodayReviewCard(overview: LearningOverview, onPick: () -> Unit, onStart: () -> Unit) {
     val summary = overview.summary
     val p = jerreaderPalette.store
+    if (p.plain) {
+        PlainTodayReviewCard(overview, onPick, onStart)
+        return
+    }
     val reduced = LocalJerreaderReduceMotion.current
     val done = !summary.hasWork && summary.reviewed > 0
     val counts = listOf(summary.due, summary.new, summary.reviewed)
@@ -326,13 +332,50 @@ private fun TodayReviewCard(overview: LearningOverview, onPick: () -> Unit, onSt
     }
 }
 
+/** 原生: one card, no card box or dividers. */
+@Composable
+private fun PlainTodayReviewCard(overview: LearningOverview, onPick: () -> Unit, onStart: () -> Unit) {
+    val summary = overview.summary
+    val p = jerreaderPalette.store
+    val large = androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.3f
+    Column(Modifier.fillMaxWidth().storePanel(StorePanelKind.HERO).padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("今天复习", Modifier.weight(1f), style = JerreaderLearningType.title3, color = p.text)
+            Text("已复习 ${summary.reviewed} 张", style = JerreaderLearningType.subheadline, color = p.secondaryText)
+        }
+        if (!summary.hasWork && summary.reviewed > 0) Text("今天的做完了", Modifier.testTag("today-finished"),
+            style = JerreaderLearningType.title3, color = p.text)
+        Row(Modifier.testTag("today-due-new")
+            .clearAndSetSemantics { text = androidx.compose.ui.text.AnnotatedString(summary.detail) },
+            horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Text("到期 ${summary.due}", style = JerreaderLearningType.subheadline, color = p.text)
+            Text("新 ${summary.new}", style = JerreaderLearningType.subheadline, color = p.text)
+        }
+        Box(Modifier.testTag("today-ring")
+            .clearAndSetSemantics { contentDescription = "今天已复习 ${summary.reviewed} 张，共 ${summary.total} 张" }) {
+            JerreaderProgressBar(summary.fraction.toFloat(), Modifier.fillMaxWidth(), tint = p.accent, track = p.label.first())
+        }
+        FlowRow(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp), maxItemsInEachRow = if (large) 1 else 2) {
+            if (summary.hasWork) LearningButton(onClick = onStart,
+                modifier = Modifier.weight(1f).testTag("today-start-review"), kind = LearningButtonKind.FILLED,
+                fullWidth = true) { Text(summary.buttonTitle) }
+            LearningButton(onClick = onPick, kind = LearningButtonKind.TINTED, modifier = Modifier.testTag("today-manual-review")) {
+                Text("自己选")
+            }
+        }
+    }
+}
+
 @Composable
 private fun TodayHeading(title: String) {
     Text(
         title,
         modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 2.dp).semantics { heading() },
-        style = JerreaderLearningType.subheadline.copy(fontWeight = FontWeight.SemiBold),
-        color = jerreaderPalette.store.text
+        style = if (jerreaderPalette.store.plain) JerreaderLearningType.footnote
+            else JerreaderLearningType.subheadline.copy(fontWeight = FontWeight.SemiBold),
+        color = if (jerreaderPalette.store.plain) jerreaderPalette.store.secondaryText else jerreaderPalette.store.text
     )
 }
 

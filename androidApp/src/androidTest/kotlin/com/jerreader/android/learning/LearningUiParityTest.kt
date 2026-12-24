@@ -870,6 +870,71 @@ class LearningUiParityTest {
         } finally { movie?.finish() }
     }
 
+
+    @Test fun nativeLight() = nativeScreens(false)
+    @Test fun nativeDark() = nativeScreens(true)
+
+    private fun nativeScreens(dark: Boolean) {
+        val choice = JerreaderAccent.NATIVE
+        val context = instrumentation.targetContext
+        val prefix = if (dark) "u4-native-dark-" else "u4-native-light-"
+        ActivityScenario.launch<LearningUiFixtureActivity>(homeIntent(choice).putExtra("dark", dark)).use {
+            waitFor("接着读")
+            capture(prefix + "home")
+        }
+        studyPages(choice, dark)
+        ActivityScenario.launch<LearningUiFixtureActivity>(Intent(context, LearningUiFixtureActivity::class.java)
+            .putExtra("storeChoice", choice.name).putExtra("dark", dark)).use {
+            tap("开始复习 · 5")
+            waitFor("本组已完成 0 / 5")
+            tap("显示释义")
+            waitFor("认识")
+            capture(prefix + "review")
+        }
+    }
+
+    @Test fun nativeThemeChoicesPersist() {
+        val context = instrumentation.targetContext
+        val settings = (context.applicationContext as com.jerreader.android.JerreaderApplication).graph.appSettings
+        val original = settings.preferences.value.theme
+        fun openPage() {
+            tap("设置", last = true)
+            tap("界面主题")
+            waitFor("外观模式")
+        }
+        fun select(choice: JerreaderAccent) {
+            if (choice == JerreaderAccent.NATIVE) reveal(choice.title) else revealAbove(choice.title)
+            tap(choice.title)
+            val end = SystemClock.uptimeMillis() + 8000
+            while (SystemClock.uptimeMillis() < end) {
+                if (settings.preferences.value.theme == choice && find(choice.title)?.let(::isOn) == true) return
+                SystemClock.sleep(150)
+            }
+            assertEquals(choice, settings.preferences.value.theme)
+            assertTrue(isOn(waitFor(choice.title)))
+        }
+        fun start() = ActivityScenario.launch<com.jerreader.android.MainActivity>(
+            Intent(context, com.jerreader.android.MainActivity::class.java))
+        try {
+            settings.updateTheme(JerreaderAccent.NATIVE)
+            start().use {
+                openPage()
+                for (choice in JerreaderAccent.visible.filterNot { it == JerreaderAccent.NATIVE }) {
+                    select(choice)
+                    select(JerreaderAccent.NATIVE)
+                }
+            }
+            val stored = com.jerreader.android.settings.AndroidAppSettingsStore(context).preferences.value.theme
+            assertEquals(JerreaderAccent.NATIVE, stored)
+            start().use {
+                openPage()
+                reveal("原生")
+                assertTrue(isOn(waitFor("原生")))
+                assertNull(find("背景质感"))
+            }
+        } finally { settings.updateTheme(original) }
+    }
+
     @Test fun studyGlassLight() = studyPages(JerreaderAccent.OCEAN, false)
     @Test fun studyLibraryLight() = studyPages(JerreaderAccent.AMBER, false)
     @Test fun studyGlassDark() = studyPages(JerreaderAccent.OCEAN, true)
@@ -1317,7 +1382,7 @@ class LearningUiParityTest {
             setInput("practice draft")
             tap("设置"); waitFor("默认阅读排版"); capture("android-settings"); assertOneScreen("默认阅读排版", last = "Jerry Wong")
             tap("界面主题"); waitFor("玻璃书店"); waitFor("学习"); capture("android-settings-theme")
-            // 2.0.1: the page also carries 外观模式, four storefronts and 背景质感.
+            // 2.0.1: the page also carries 外观模式, five themes and 背景质感.
             waitFor("外观模式"); waitFor("跟随系统"); waitFor("紫藤花廊"); waitFor("清水展厅")
             tap("老图书馆"); tap("玻璃书店")
             reveal("背景质感"); capture("android-settings-theme-lower")

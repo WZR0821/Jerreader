@@ -240,14 +240,21 @@ class BackupInheritanceTest {
         val storage = context.getSharedPreferences("jerreader_app_settings", Context.MODE_PRIVATE)
         try {
             storage.edit().putString("app.theme", "FUTURE_THEME").apply()
-            val ocean = com.jerreader.shared.ui.JerreaderAccent.OCEAN
-            assertEquals(ocean, AndroidAppSettingsStore(context).preferences.value.theme)
+            val fallback = com.jerreader.shared.ui.JerreaderAccent.NATIVE
+            assertEquals(fallback, AndroidAppSettingsStore(context).preferences.value.theme)
+            storage.edit().remove("app.theme").apply()
+            assertEquals(fallback, AndroidAppSettingsStore(context).preferences.value.theme)
+            store.updateTheme(fallback)
+            assertEquals("native", storage.getString("app.theme", null))
             val amber = com.jerreader.shared.ui.JerreaderAccent.AMBER
             store.updateTheme(amber)
             store.restoreFromBackup(JSONObject())
             assertEquals(amber, AndroidAppSettingsStore(context).preferences.value.theme)
+            store.restoreFromBackup(JSONObject().put("theme", "native"))
+            assertEquals(fallback, AndroidAppSettingsStore(context).preferences.value.theme)
+            store.updateTheme(amber)
             store.restoreFromBackup(JSONObject().put("theme", "FUTURE_THEME"))
-            assertEquals(ocean, AndroidAppSettingsStore(context).preferences.value.theme)
+            assertEquals(fallback, AndroidAppSettingsStore(context).preferences.value.theme)
         } finally {
             store.updateTheme(initial)
         }

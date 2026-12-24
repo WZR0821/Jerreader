@@ -42,6 +42,11 @@ struct StoreSignboard: View {
         let small = title.secondary
         let size = small ? (title == .review ? p.reviewSize : p.allSize) : p.letterSize
         let spacing = small ? p.smallGap : p.gap
+        Group {
+        if p.sign == .plain {
+            Text(title.rawValue).font(.system(size: 34, weight: .bold))
+                .foregroundStyle(p.text.storeColor).fixedSize()
+        } else {
         HStack(spacing: spacing) {
             ForEach(Array(title.rawValue.enumerated()), id: \.offset) { i, letter in
                 glyph(String(letter), size: size, palette: p)
@@ -59,6 +64,8 @@ struct StoreSignboard: View {
         .padding(.horizontal, p.sign == .stand ? (small ? 13 : 15) : p.sign == .inlay ? (small ? 13 : 14) : 0)
         .frame(height: p.sign == .stand ? (small ? 38 : 43) : p.sign == .inlay ? (small ? 36 : 35) : nil)
         .background { backing(p, small: small) }
+        }
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(title.rawValue))
         .accessibilityAddTraits(.isHeader)
@@ -127,7 +134,7 @@ struct StoreSignboard: View {
                 .clipShape(shape)
                 .overlay { shape.stroke(p.edge.storeColor, lineWidth: 2.8) }
                 .overlay { shape.inset(by: -1.6).stroke(p.label[1].storeColor, lineWidth: 0.5) }
-        case .curtain, .cutout: EmptyView()
+        case .curtain, .cutout, .plain: EmptyView()
         }
     }
 }

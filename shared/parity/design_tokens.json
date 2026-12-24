@@ -1,6 +1,7 @@
 {
-  "_comment": "Jerreader 3.0.0. themes defines the four storefronts. accents retains all eight persisted names. appColors mirrors the default storefront. Reader papers are independent.",
+  "_comment": "Jerreader 3.0.0. themes covers four illustrated storefronts and native. accents includes the eight legacy names. appColors documents the original glass palette. Reader papers are independent.",
   "version": 2,
+  "defaultTheme": "native",
   "typography": {
     "largeTitle": {
       "size": 34,
@@ -287,6 +288,24 @@
         "hex": "#C3CAD4"
       },
       "theme": "concrete"
+    },
+    "native": {
+      "title": "原生",
+      "light": {
+        "r": 0.039,
+        "g": 0.373,
+        "b": 0.776,
+        "a": 1.0,
+        "hex": "#0A5FC6"
+      },
+      "dark": {
+        "r": 0.353,
+        "g": 0.663,
+        "b": 1.0,
+        "a": 1.0,
+        "hex": "#5AA9FF"
+      },
+      "theme": "native"
     },
     "_note": "Read legacy names without writing preferences. New selections use storedAs."
   },
@@ -3301,6 +3320,449 @@
             "#08ECF0F4",
             "#14ECF0F4",
             "#05ECF0F4"
+          ]
+        }
+      }
+    },
+    "native": {
+      "title": "原生",
+      "storedAs": "native",
+      "alsoReads": [],
+      "light": {
+        "accent": {
+          "r": 0.039,
+          "g": 0.373,
+          "b": 0.776,
+          "a": 1.0,
+          "hex": "#0A5FC6"
+        },
+        "text": {
+          "r": 0.11,
+          "g": 0.11,
+          "b": 0.118,
+          "a": 1.0,
+          "hex": "#1C1C1E"
+        },
+        "secondaryText": {
+          "r": 0.369,
+          "g": 0.369,
+          "b": 0.388,
+          "a": 1.0,
+          "hex": "#5E5E63"
+        },
+        "canvas": {
+          "r": 0.949,
+          "g": 0.949,
+          "b": 0.969,
+          "a": 1.0,
+          "hex": "#F2F2F7"
+        },
+        "homePaper": {
+          "r": 1.0,
+          "g": 1.0,
+          "b": 1.0,
+          "a": 1.0,
+          "hex": "#FFFFFF"
+        },
+        "ribbon": {
+          "r": 0.039,
+          "g": 0.373,
+          "b": 0.776,
+          "a": 1.0,
+          "hex": "#0A5FC6"
+        },
+        "pageEdges": [
+          {
+            "r": 0.871,
+            "g": 0.871,
+            "b": 0.89,
+            "a": 1.0,
+            "hex": "#DEDEE3"
+          },
+          {
+            "r": 0.949,
+            "g": 0.949,
+            "b": 0.969,
+            "a": 1.0,
+            "hex": "#F2F2F7"
+          }
+        ],
+        "separator": {
+          "r": 0.871,
+          "g": 0.871,
+          "b": 0.89,
+          "a": 1.0
+        },
+        "shelfLabelText": {
+          "r": 0.11,
+          "g": 0.11,
+          "b": 0.118,
+          "a": 1.0,
+          "hex": "#1C1C1E"
+        },
+        "veil": [
+          {
+            "r": 0.949,
+            "g": 0.949,
+            "b": 0.969,
+            "a": 0.0
+          },
+          {
+            "r": 0.949,
+            "g": 0.949,
+            "b": 0.969,
+            "a": 0.0
+          }
+        ],
+        "highlight": {
+          "r": 0.039,
+          "g": 0.373,
+          "b": 0.776,
+          "a": 0.16
+        },
+        "paperText": {
+          "r": 0.11,
+          "g": 0.11,
+          "b": 0.118,
+          "a": 1.0,
+          "hex": "#1C1C1E"
+        },
+        "placeholder": {
+          "r": 0.369,
+          "g": 0.369,
+          "b": 0.388,
+          "a": 1.0,
+          "hex": "#5E5E63"
+        },
+        "paperSecondary": {
+          "r": 0.369,
+          "g": 0.369,
+          "b": 0.388,
+          "a": 1.0,
+          "hex": "#5E5E63"
+        },
+        "danger": {
+          "r": 0.682,
+          "g": 0.255,
+          "b": 0.161,
+          "a": 1.0,
+          "hex": "#AE4129"
+        },
+        "success": {
+          "r": 0.141,
+          "g": 0.388,
+          "b": 0.271,
+          "a": 1.0,
+          "hex": "#246345"
+        },
+        "gold": {
+          "r": 0.478,
+          "g": 0.333,
+          "b": 0.063,
+          "a": 1.0,
+          "hex": "#7A5510"
+        },
+        "primaryButton": {
+          "stops": [
+            {
+              "color": {
+                "r": 0.039,
+                "g": 0.373,
+                "b": 0.776,
+                "a": 1.0,
+                "hex": "#0A5FC6"
+              },
+              "at": 0
+            }
+          ],
+          "text": {
+            "r": 1.0,
+            "g": 1.0,
+            "b": 1.0,
+            "a": 1.0,
+            "hex": "#FFFFFF"
+          },
+          "direction": "topToBottom"
+        }
+      },
+      "dark": {
+        "accent": {
+          "r": 0.353,
+          "g": 0.663,
+          "b": 1.0,
+          "a": 1.0,
+          "hex": "#5AA9FF"
+        },
+        "text": {
+          "r": 0.961,
+          "g": 0.961,
+          "b": 0.969,
+          "a": 1.0,
+          "hex": "#F5F5F7"
+        },
+        "secondaryText": {
+          "r": 0.663,
+          "g": 0.663,
+          "b": 0.686,
+          "a": 1.0,
+          "hex": "#A9A9AF"
+        },
+        "canvas": {
+          "r": 0.0,
+          "g": 0.0,
+          "b": 0.0,
+          "a": 1.0,
+          "hex": "#000000"
+        },
+        "homePaper": {
+          "r": 0.11,
+          "g": 0.11,
+          "b": 0.118,
+          "a": 1.0,
+          "hex": "#1C1C1E"
+        },
+        "ribbon": {
+          "r": 0.353,
+          "g": 0.663,
+          "b": 1.0,
+          "a": 1.0,
+          "hex": "#5AA9FF"
+        },
+        "pageEdges": [
+          {
+            "r": 0.0,
+            "g": 0.0,
+            "b": 0.0,
+            "a": 1.0,
+            "hex": "#000000"
+          },
+          {
+            "r": 0.22,
+            "g": 0.22,
+            "b": 0.227,
+            "a": 1.0,
+            "hex": "#38383A"
+          }
+        ],
+        "separator": {
+          "r": 0.22,
+          "g": 0.22,
+          "b": 0.227,
+          "a": 1.0
+        },
+        "shelfLabelText": {
+          "r": 0.961,
+          "g": 0.961,
+          "b": 0.969,
+          "a": 1.0,
+          "hex": "#F5F5F7"
+        },
+        "veil": [
+          {
+            "r": 0.0,
+            "g": 0.0,
+            "b": 0.0,
+            "a": 0.0
+          },
+          {
+            "r": 0.0,
+            "g": 0.0,
+            "b": 0.0,
+            "a": 0.0
+          }
+        ],
+        "highlight": {
+          "r": 0.353,
+          "g": 0.663,
+          "b": 1.0,
+          "a": 0.24
+        },
+        "paperText": {
+          "r": 0.961,
+          "g": 0.961,
+          "b": 0.969,
+          "a": 1.0,
+          "hex": "#F5F5F7"
+        },
+        "placeholder": {
+          "r": 0.663,
+          "g": 0.663,
+          "b": 0.686,
+          "a": 1.0,
+          "hex": "#A9A9AF"
+        },
+        "paperSecondary": {
+          "r": 0.663,
+          "g": 0.663,
+          "b": 0.686,
+          "a": 1.0,
+          "hex": "#A9A9AF"
+        },
+        "danger": {
+          "r": 0.941,
+          "g": 0.541,
+          "b": 0.431,
+          "a": 1.0,
+          "hex": "#F08A6E"
+        },
+        "success": {
+          "r": 0.447,
+          "g": 0.8,
+          "b": 0.62,
+          "a": 1.0,
+          "hex": "#72CC9E"
+        },
+        "gold": {
+          "r": 0.898,
+          "g": 0.737,
+          "b": 0.384,
+          "a": 1.0,
+          "hex": "#E5BC62"
+        },
+        "primaryButton": {
+          "stops": [
+            {
+              "color": {
+                "r": 0.353,
+                "g": 0.663,
+                "b": 1.0,
+                "a": 1.0,
+                "hex": "#5AA9FF"
+              },
+              "at": 0
+            }
+          ],
+          "text": {
+            "r": 0.024,
+            "g": 0.125,
+            "b": 0.247,
+            "a": 1.0,
+            "hex": "#06203F"
+          },
+          "direction": "topToBottom"
+        }
+      },
+      "radii": {
+        "primaryButton": "capsule",
+        "secondaryButton": "capsule",
+        "panel": 16,
+        "heroPanel": 16,
+        "cabinet": 16,
+        "drawer": 16,
+        "homeTranslation": 16,
+        "bookMat": 16,
+        "shelfLabel": 6,
+        "dock": 31,
+        "segmentBar": 10,
+        "segmentLens": 8,
+        "topCapsule": 22,
+        "secondarySegment": 8,
+        "pageBackButton": 22,
+        "searchField": 10,
+        "searchRow": 10,
+        "translateOuter": 16,
+        "translateInner": 16,
+        "translateBar": 10,
+        "swapButton": "capsule",
+        "shuffleButton": "capsule",
+        "reviewCard": 16,
+        "gradeButton": "capsule",
+        "settingsTile": 16,
+        "todayTabs": 10,
+        "readerCard": 16
+      },
+      "material": {
+        "sign": "plain",
+        "detail": "系统配色，不加场景和特效",
+        "shelfHeight": 0,
+        "railHeight": 0,
+        "texture": "",
+        "light": {
+          "board": [
+            "#FFFFFF",
+            "#FFFFFF"
+          ],
+          "edge": "#00000000",
+          "label": [
+            "#E9E9EE",
+            "#E9E9EE"
+          ],
+          "rail": [
+            "#00000000",
+            "#00000000",
+            "#00000000",
+            "#00000000"
+          ],
+          "letters": [
+            "#1C1C1E",
+            "#1C1C1E",
+            "#1C1C1E",
+            "#1C1C1E"
+          ],
+          "signFill": [
+            "#00000000",
+            "#00000000"
+          ],
+          "shelf": [
+            "#00000000",
+            "#00000000",
+            "#00000000",
+            "#00000000",
+            "#00000000"
+          ],
+          "frame": "#00000000",
+          "lens": "#E9E9EE",
+          "buttonEdge": "#00000000",
+          "shadow": "#00000000",
+          "mat": [
+            "#FFFFFF",
+            "#FFFFFF",
+            "#FFFFFF",
+            "#FFFFFF"
+          ]
+        },
+        "dark": {
+          "board": [
+            "#1C1C1E",
+            "#1C1C1E"
+          ],
+          "edge": "#00000000",
+          "label": [
+            "#2C2C2E",
+            "#2C2C2E"
+          ],
+          "rail": [
+            "#00000000",
+            "#00000000",
+            "#00000000",
+            "#00000000"
+          ],
+          "letters": [
+            "#F5F5F7",
+            "#F5F5F7",
+            "#F5F5F7",
+            "#F5F5F7"
+          ],
+          "signFill": [
+            "#00000000",
+            "#00000000"
+          ],
+          "shelf": [
+            "#00000000",
+            "#00000000",
+            "#00000000",
+            "#00000000",
+            "#00000000"
+          ],
+          "frame": "#00000000",
+          "lens": "#2C2C2E",
+          "buttonEdge": "#00000000",
+          "shadow": "#00000000",
+          "mat": [
+            "#1C1C1E",
+            "#1C1C1E",
+            "#1C1C1E",
+            "#1C1C1E"
           ]
         }
       }

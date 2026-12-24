@@ -76,7 +76,8 @@ struct ReviewSessionView: View {
     let selection: [LearningStore.SessionEntry]?
 
     @Environment(\.modelContext) private var context
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.storeReducedMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var systemReducesMotion
     @Query(sort: \BookRecord.title) private var books: [BookRecord]
     @Query(filter: #Predicate<WordLookupRecord> { $0.isFavorite }, sort: \WordLookupRecord.createdAt)
     private var manageWords: [WordLookupRecord]
@@ -251,13 +252,14 @@ struct ReviewSessionView: View {
         let shape = RoundedRectangle(cornerRadius: appearance.palette.radii.reviewCard, style: .continuous)
         return shape.fill(JerreaderTheme.paper)
             .overlay { if appearance.scenes { StoreTexture(name: "paper").opacity(0.26).clipShape(shape) } }
-            .overlay { shape.strokeBorder(JerreaderTheme.color(\.separator), lineWidth: 0.7) }
-            .shadow(color: .black.opacity(appearance.dark ? 0.26 : 0.12), radius: 6, y: 4)
+            .overlay { shape.strokeBorder(JerreaderTheme.color(\.separator), lineWidth: appearance.plain ? 0 : 0.7) }
+            .shadow(color: .black.opacity(appearance.plain ? 0 : appearance.dark ? 0.26 : 0.12), radius: 6, y: 4)
             .accessibilityHidden(true)
     }
 
     private func deck(_ item: ReviewCardContext) -> some View {
-        let depth = min(max(queue.count - 1, 0), 2)
+        // 原生 is one card with nothing behind it.
+        let depth = appearance.plain ? 0 : min(max(queue.count - 1, 0), 2)
         let tilt = leaving ? (shift.width > 0 ? 24.0 : shift.width < 0 ? -24.0 : 0.0) : shift.width * 0.045
         return ZStack {
             ForEach(Array((0..<depth).reversed()), id: \.self) { index in
@@ -289,7 +291,8 @@ struct ReviewSessionView: View {
                 if !active && !locked && horizontal != nil { returnToDeck() }
             }
             .rotationEffect(.degrees(reduceMotion ? 0 : tilt))
-            .offset(reduceMotion ? .zero : shift)
+            // 原生 still follows the finger (unless the system asks for less motion); it does not tilt.
+            .offset(reduceMotion && (!appearance.plain || systemReducesMotion) ? .zero : shift)
             .opacity(leaving && (reduceMotion || shift.height > 0) ? 0 : 1)
         }
         .frame(height: min(460, max(240, viewport - dockInset - (bookTitle == nil ? 262 : 298))))
@@ -574,11 +577,12 @@ struct ReviewSessionView: View {
         let duration = reduceMotion ? 0.18 : 0.43
         withAnimation(.easeIn(duration: duration), completionCriteria: .logicallyComplete) {
             leaving = true
-            switch grade {
+            // 原生 fades out where it was let go.
+            if !appearance.plain { switch grade {
             case .fuzzy: shift = CGSize(width: 0, height: 440)
             case .known: shift = CGSize(width: 1150, height: 0)
             case .unknown: shift = CGSize(width: -1150, height: 0)
-            }
+            } }
         } completion: {
             guard locked, current?.id == item.id else { return }
             var reset = Transaction()

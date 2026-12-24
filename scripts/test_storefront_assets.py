@@ -1,4 +1,4 @@
-"""Offline resource and code-generation contracts for the two storefronts."""
+"""Offline resource and code-generation contracts for the storefronts."""
 import json
 import math
 from pathlib import Path
@@ -10,6 +10,8 @@ import generate_storefront as generator
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "shared/data/Storefront"
+# 原生 draws no scene, desk or signboard, so it ships no artwork.
+PLAIN = {"native"}
 
 
 def jpeg_size(path):
@@ -37,13 +39,22 @@ class StorefrontAssets(unittest.TestCase):
         cls.titles = json.loads((ASSETS / "titles.json").read_text())
         cls.themes = cls.tokens["themes"]
 
+    def test_android_launch_background_matches_the_default(self):
+        from xml.etree import ElementTree
+        key = self.tokens["defaultTheme"]
+        self.assertEqual(key, "native")
+        for folder, mode in (("values", "light"), ("values-night", "dark")):
+            resource = ROOT / "androidApp/src/main/res" / folder / "colors.xml"
+            canvas = ElementTree.parse(resource).find("color[@name='jerreader_window_background']")
+            self.assertEqual(canvas.text, self.themes[key][mode]["canvas"]["hex"])
+
     def test_platform_sources_are_current(self):
         for path in [generator.SWIFT, generator.KOTLIN]:
             self.assertEqual((ROOT / path).read_text(), generator.generate(self.tokens, self.titles, path == generator.SWIFT))
 
-    def test_persisted_names_map_uniquely_to_the_four_choices(self):
+    def test_persisted_names_map_uniquely_to_the_five_choices(self):
         aliases = []
-        self.assertEqual(list(self.themes), ["glass", "library", "wisteria", "concrete"])
+        self.assertEqual(list(self.themes), ["glass", "library", "wisteria", "concrete", "native"])
         for key, theme in self.themes.items():
             for name in [theme["storedAs"], *theme["alsoReads"]]:
                 aliases.append(name)
@@ -52,12 +63,12 @@ class StorefrontAssets(unittest.TestCase):
                 for mode in ["light", "dark"]:
                     self.assertEqual(accent[mode], theme[mode]["accent"])
             self.assertNotIn(None, theme["radii"].values())
-        self.assertCountEqual(aliases, ["ocean", "forest", "wisteria", "amber", "berry", "teal", "terracotta", "graphite"])
+        self.assertCountEqual(aliases, ["ocean", "forest", "wisteria", "amber", "berry", "teal", "terracotta", "graphite", "native"])
 
     def test_scenes_and_desks_have_the_final_dimensions(self):
         dimensions = {"scene_phone": (1320, 2868), "scene_tablet": (2752, 2752),
                       "desk_phone": (1320, 1010), "desk_tablet": (2752, 1000)}
-        expected = {f"{theme}_{asset}_{mode}.jpg": size for theme in self.themes
+        expected = {f"{theme}_{asset}_{mode}.jpg": size for theme in self.themes if theme not in PLAIN
                     for asset, size in dimensions.items() for mode in ("light", "dark")}
         self.assertEqual({path.name: jpeg_size(path) for path in ASSETS.glob("*.jpg")}, expected)
 
@@ -70,7 +81,7 @@ class StorefrontAssets(unittest.TestCase):
 
     def test_all_six_signs_have_independent_parseable_cells(self):
         signs = ["书架", "学习", "设置", "今天复习", "全部小说", "全部漫画"]
-        self.assertEqual(set(self.titles["themes"]), set(self.themes))
+        self.assertEqual(set(self.titles["themes"]), set(self.themes) - PLAIN)
         for theme, font in self.titles["themes"].items():
             self.assertEqual(set(font["glyphs"]), set("".join(signs)))
             self.assertEqual(self.titles["metrics"][theme].get("strokeEm", 0), 30 if theme == "wisteria" else 0)

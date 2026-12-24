@@ -1,5 +1,17 @@
 package com.jerreader.shared.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import android.content.res.AssetManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -127,6 +139,17 @@ fun StoreThumbnail(choice: JerreaderAccent, modifier: androidx.compose.ui.Modifi
     val assets = LocalContext.current.assets
     val dark = jerreaderPalette.isDark
     val p = StoreTokens.palette(choice.storefront, dark)
+    if (p.plain) {
+        // 原生 has no picture: a small page of flat cards.
+        Column(modifier.background(p.canvas).padding(8.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Box(Modifier.weight(1f).fillMaxWidth().background(p.homePaper, RoundedCornerShape(7.dp)),
+                contentAlignment = Alignment.CenterStart) {
+                Box(Modifier.padding(start = 7.dp).size(30.dp, 7.dp).background(p.accent, CircleShape))
+            }
+            Box(Modifier.weight(1f).fillMaxWidth().background(p.homePaper, RoundedCornerShape(7.dp)))
+        }
+        return
+    }
     val name = p.asset + "_scene_phone_" + if (dark) "dark" else "light"
     val thumb = storeAsset(name, { SceneCache.cachedThumbnail(name) }) {
         SceneCache.thumbnail(assets, name)
@@ -192,6 +215,8 @@ internal actual fun storeGlyphs(theme: String): Map<String, String>? {
 suspend fun prewarmStore(assets: AssetManager, choice: JerreaderAccent, dark: Boolean, size: IntSize, tablet: Boolean) {
     if (size.width < 1 || size.height < 1) return
     val next = StoreTokens.palette(choice.storefront, dark)
+    // 原生 ships no artwork.
+    if (next.plain) return
     withContext(Dispatchers.IO) {
         for (desk in listOf(false, true)) {
             val name = listOf(next.asset, if (desk) "desk" else "scene", if (tablet) "tablet" else "phone",

@@ -33,12 +33,12 @@ struct ContentView: View {
     @State private var incomingBookURL: URL?
     @StateObject private var translationSettings = TranslationSettingsStore()
     @AppStorage(JerreaderThemePreferences.storageKey)
-    private var themeColorRawValue = JerreaderThemeColorChoice.ocean.rawValue
+    private var themeColorRawValue = JerreaderThemeColorChoice.native.rawValue
     @AppStorage(JerreaderThemePreferences.appearanceModeKey)
     private var appearanceModeRawValue = JerreaderAppearanceMode.system.rawValue
 
     private var themeColor: JerreaderThemeColorChoice {
-        JerreaderThemeColorChoice(rawValue: themeColorRawValue) ?? .ocean
+        JerreaderThemeColorChoice(rawValue: themeColorRawValue) ?? .native
     }
 
     /// 外观模式. The UI-test fixtures pin light or dark themselves
@@ -77,6 +77,7 @@ struct ContentView: View {
                 .accessibilityHidden(true)
             tabs
         }
+        .environment(\.storePlain, storefront.plain)
     }
 
     private var tabs: some View {
@@ -151,7 +152,8 @@ struct ContentView: View {
             .onChange(of: reduced, initial: true) { _, value in dock.reduced = value }
             .onReceive(NotificationCenter.default.publisher(for: .GCKeyboardDidConnect)) { _ in keyboardAttached = DockSession.hardwareKeyboard }
             .onReceive(NotificationCenter.default.publisher(for: .GCKeyboardDidDisconnect)) { _ in keyboardAttached = false }
-            .onChange(of: showsDock && !speaking && !switchControl && !keyboardAttached &&
+            // 原生 keeps the dock open: it never shrinks to the bead.
+            .onChange(of: showsDock && !storefront.plain && !speaking && !switchControl && !keyboardAttached &&
                       !dock.reading && !dock.reviewing && !reminderReview && scenePhase == .active,
                       initial: true) { _, allowed in
                 dock.allowed = allowed

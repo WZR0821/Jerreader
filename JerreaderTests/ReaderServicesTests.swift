@@ -4230,30 +4230,32 @@ final class ReaderServicesTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.removePersistentDomain(forName: suiteName)
 
-        XCTAssertEqual(JerreaderThemePreferences.current(defaults: defaults), .ocean)
+        XCTAssertEqual(JerreaderThemePreferences.current(defaults: defaults), .native)
         defaults.set(
             JerreaderThemeColorChoice.berry.rawValue,
             forKey: JerreaderThemePreferences.storageKey
         )
         XCTAssertEqual(JerreaderThemePreferences.current(defaults: defaults), .berry)
         defaults.set("not-a-theme", forKey: JerreaderThemePreferences.storageKey)
-        XCTAssertEqual(JerreaderThemePreferences.current(defaults: defaults), .ocean)
+        XCTAssertEqual(JerreaderThemePreferences.current(defaults: defaults), .native)
 
         // 2.0.1: three more colours, appended so the five stored names keep
         // their meaning. Android lists the same eight in the same order.
         XCTAssertEqual(
             JerreaderThemeColorChoice.allCases.map(\.rawValue),
-            ["ocean", "forest", "wisteria", "amber", "berry", "teal", "terracotta", "graphite"]
+            ["ocean", "forest", "wisteria", "amber", "berry", "teal", "terracotta", "graphite", "native"]
         )
         XCTAssertEqual(
             JerreaderThemeColorChoice.allCases.map(\.title),
-            ["玻璃书店", "老图书馆", "紫藤花廊", "老图书馆", "紫藤花廊", "玻璃书店", "老图书馆", "清水展厅"]
+            ["玻璃书店", "老图书馆", "紫藤花廊", "老图书馆", "紫藤花廊", "玻璃书店", "老图书馆", "清水展厅", "原生"]
         )
         defaults.set(
             JerreaderThemeColorChoice.graphite.rawValue,
             forKey: JerreaderThemePreferences.storageKey
         )
         XCTAssertEqual(JerreaderThemePreferences.current(defaults: defaults), .graphite)
+        defaults.set("native", forKey: JerreaderThemePreferences.storageKey)
+        XCTAssertEqual(JerreaderThemePreferences.current(defaults: defaults), .native)
     }
 
     func testAppearanceModeDefaultsToTheSystemAndFallsBackSafely() throws {

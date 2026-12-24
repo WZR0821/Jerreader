@@ -1,6 +1,6 @@
 import SwiftUI
 
-private extension BookRecord {
+extension BookRecord {
     var readingLabel: String {
         if lastOpenedAt == nil { return "还没读" }
         if homeVolume.finished { return "已读完" }

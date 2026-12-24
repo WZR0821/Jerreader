@@ -30,6 +30,8 @@ struct JerreaderApp: App {
             if ProcessInfo.processInfo.arguments.contains("--jerreader-learning-ui-fixture") {
                 // 2.10.0 (R3): every fixture launch starts without the demo flag, so 看演示 is offered again.
                 UserDefaults.standard.removeObject(forKey: DemoLearningData.flagKey)
+                // New installs open in 原生; fixtures written for 玻璃书店 keep it unless they pick another.
+                UserDefaults.standard.register(defaults: [JerreaderThemePreferences.storageKey: "ocean"])
                 let schema = Schema(versionedSchema: JerreaderSchemaV7.self)
                 let config: ModelConfiguration
                 if let name = ProcessInfo.processInfo.environment["JERREADER_QUIZ_STORE"], let id = UUID(uuidString: name) {

@@ -5,9 +5,10 @@ import UIKit
 struct AppSettingsView: View {
     @ObservedObject var translationSettings: TranslationSettingsStore
     var resetCount = 0
+    var look = StoreAppearance()
     @State private var settingsPath = NavigationPath()
     @AppStorage(JerreaderThemePreferences.storageKey)
-    private var themeColorRawValue = JerreaderThemeColorChoice.ocean.rawValue
+    private var themeColorRawValue = JerreaderThemeColorChoice.native.rawValue
     @AppStorage(ReaderAppearanceDefaults.themeKey)
     private var readerThemeRawValue = ReaderThemeChoice.light.rawValue
     @AppStorage(ReaderAppearanceDefaults.readingModeKey)
@@ -16,7 +17,7 @@ struct AppSettingsView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     private var themeColor: JerreaderThemeColorChoice {
-        JerreaderThemeColorChoice(rawValue: themeColorRawValue) ?? .ocean
+        JerreaderThemeColorChoice(rawValue: themeColorRawValue) ?? .native
     }
 
     @State private var sample = ReaderAppearanceDefaults.current()
@@ -27,27 +28,33 @@ struct AppSettingsView: View {
             OneScreenPage(identifier: "settingsHome") { size in
                 let margin: CGFloat = size.width >= 400 ? 20 : 16
                 let plates = typeSize >= .xxLarge ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
-                FillStack {
-                    header(tall: size.height > 660)
-                    plates {
-                        route("界面主题", value: themeColor.title, icon: "PALETTE_FILLED", id: "themeSettingsLink")
-                        route("默认阅读排版", value: readerDefaultsSummary, icon: "textformat.size", id: "readerDefaultsLink")
-                    }.padding(.top, 8).stretch(12)
-                    groupTitle("翻译")
-                    plates {
-                        route("翻译与 AI", value: translationSettings.provider.title, icon: "character.bubble.fill",
-                              id: "translationSettingsLink", prominent: true)
-                        route("AI 大模型", value: aiModelsSummary, warn: aiModelsNeedKey, icon: "SPARKLES",
-                              id: "aiModelsSettingsLink", prominent: true)
-                    }.frame(minHeight: size.height > 660 ? 112 : 70).stretch(18)
-                    groupTitle("数据与帮助")
-                    plates {
-                        route("备份与恢复", icon: "EXTERNAL_DRIVE_FILLED", id: "backupSettingsLink")
-                        route("数据与隐私", icon: "HAND_FILLED", id: "privacySettingsLink")
-                        route("操作指南", icon: "questionmark.circle", id: "guideSettingsLink")
-                    }.stretch(22)
-                    StoreShelf().padding(.horizontal, -margin).accessibilityHidden(true)
-                    credit
+                Group {
+                    if look.plain {
+                        plainHome
+                    } else {
+                        FillStack {
+                            header(tall: size.height > 660)
+                            plates {
+                                route("界面主题", value: themeColor.title, icon: "PALETTE_FILLED", id: "themeSettingsLink")
+                                route("默认阅读排版", value: readerDefaultsSummary, icon: "textformat.size", id: "readerDefaultsLink")
+                            }.padding(.top, 8).stretch(12)
+                            groupTitle("翻译")
+                            plates {
+                                route("翻译与 AI", value: translationSettings.provider.title, icon: "character.bubble.fill",
+                                      id: "translationSettingsLink", prominent: true)
+                                route("AI 大模型", value: aiModelsSummary, warn: aiModelsNeedKey, icon: "SPARKLES",
+                                      id: "aiModelsSettingsLink", prominent: true)
+                            }.frame(minHeight: size.height > 660 ? 112 : 70).stretch(18)
+                            groupTitle("数据与帮助")
+                            plates {
+                                route("备份与恢复", icon: "EXTERNAL_DRIVE_FILLED", id: "backupSettingsLink")
+                                route("数据与隐私", icon: "HAND_FILLED", id: "privacySettingsLink")
+                                route("操作指南", icon: "questionmark.circle", id: "guideSettingsLink")
+                            }.stretch(22)
+                            StoreShelf().padding(.horizontal, -margin).accessibilityHidden(true)
+                            credit
+                        }
+                    }
                 }
                 .onAppear { sample = ReaderAppearanceDefaults.current() }
                 .padding(.horizontal, margin)
@@ -87,6 +94,71 @@ struct AppSettingsView: View {
 
     @Environment(\.storeReducedMotion) private var reduceMotion
 
+    /// 原生: a system grouped list of the seven entries with their current values; no shop window.
+    private var plainHome: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            plainGroup {
+                plainRow("界面主题", value: themeColor.title, icon: "PALETTE_FILLED", id: "themeSettingsLink")
+                plainDivider
+                plainRow("默认阅读排版", value: readerDefaultsSummary, icon: "textformat.size", id: "readerDefaultsLink")
+            }
+            plainGroupTitle("翻译")
+            plainGroup {
+                plainRow("翻译与 AI", value: translationSettings.provider.title, icon: "character.bubble.fill",
+                         id: "translationSettingsLink")
+                plainDivider
+                plainRow("AI 大模型", value: aiModelsSummary, warn: aiModelsNeedKey, icon: "SPARKLES",
+                         id: "aiModelsSettingsLink")
+            }
+            plainGroupTitle("数据与帮助")
+            plainGroup {
+                plainRow("备份与恢复", icon: "EXTERNAL_DRIVE_FILLED", id: "backupSettingsLink")
+                plainDivider
+                plainRow("数据与隐私", icon: "HAND_FILLED", id: "privacySettingsLink")
+                plainDivider
+                plainRow("操作指南", icon: "questionmark.circle", id: "guideSettingsLink")
+            }
+            credit
+        }
+    }
+
+    private func plainGroup<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        VStack(spacing: 0, content: content)
+            .background(JerreaderTheme.paper)
+            .clipShape(RoundedRectangle(cornerRadius: look.palette.radii.panel, style: .continuous))
+    }
+
+    private var plainDivider: some View {
+        Rectangle().fill(JerreaderTheme.line).frame(height: 0.5).padding(.leading, 52).accessibilityHidden(true)
+    }
+
+    private func plainGroupTitle(_ title: String) -> some View {
+        StoreGroupLabel(text: title).padding(.horizontal, 16).padding(.top, 14)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func plainRow(_ title: String, value: String? = nil, warn: Bool = false, icon: String,
+                          id: String) -> some View {
+        NavigationLink(value: id) {
+            HStack(spacing: 12) {
+                JerreaderSymbol(name: icon, size: 20).frame(width: 26)
+                Text(title).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                if let value {
+                    Text(value).font(.subheadline).multilineTextAlignment(.trailing)
+                        .foregroundStyle(warn ? JerreaderTheme.gold : JerreaderTheme.secondaryText)
+                }
+                JerreaderSymbol(name: "chevron.forward", size: 13).foregroundStyle(.tertiary)
+            }
+            .foregroundStyle(JerreaderTheme.text)
+            .padding(.horizontal, 14).padding(.vertical, 6)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(id)
+    }
+
     private func header(tall: Bool) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
@@ -101,7 +173,7 @@ struct AppSettingsView: View {
                     ForEach(JerreaderThemeColorChoice.visible) { choice in windowBook(choice) }
                 }.fixedSize()
                 ReaderStoreSample(style: sample)
-                    .frame(maxWidth: 118).frame(height: tall ? 150 : 114)
+                    .frame(maxWidth: 96).frame(height: tall ? 124 : 94)
                     .rotationEffect(.degrees(3), anchor: .bottom)
                     .padding(.bottom, 3)
             }.frame(maxWidth: .infinity, alignment: .center)
@@ -117,17 +189,22 @@ struct AppSettingsView: View {
     private func windowBook(_ choice: JerreaderThemeColorChoice) -> some View {
         let picked = themeColor.canonical == choice
         let p = choice.storefront.palette(dark: colorScheme == .dark)
+        // 原生 stands in the window as a plain grey book.
+        let native = choice == .native
+        let spine = native ? (colorScheme == .dark ? Color(red: 58 / 255, green: 58 / 255, blue: 60 / 255)
+            : Color(red: 233 / 255, green: 233 / 255, blue: 238 / 255)) : (p.button.first ?? p.accent).storeColor
+        let ink = native ? p.text.storeColor : p.buttonText.storeColor
         return StoreThemeButton(choice: choice, isSelected: picked, apply: {
             themeColorRawValue = choice.rawValue
         }) {
             ZStack {
-                (p.button.first ?? p.accent).storeColor
+                spine
                 if picked {
                     StoreThumbnail(choice: choice, cover: true)
                 } else {
                     Text(choice.title.map { String($0) }.joined(separator: "\n"))
                         .font(.system(size: 14, weight: .semibold, design: .serif)).lineSpacing(2)
-                        .foregroundStyle(p.buttonText.storeColor)
+                        .foregroundStyle(ink)
                 }
                 HStack(spacing: 0) {
                     LinearGradient(colors: [.black.opacity(0.18), .clear, .white.opacity(0.12), .clear],
@@ -259,7 +336,7 @@ private struct ReaderStoreSample: View {
 /// Each storefront pairs its scene with the current reader paper.
 private struct AppThemeColorSettingsView: View {
     @AppStorage(JerreaderThemePreferences.storageKey)
-    private var selectedRawValue = JerreaderThemeColorChoice.ocean.rawValue
+    private var selectedRawValue = JerreaderThemeColorChoice.native.rawValue
     @AppStorage(JerreaderThemePreferences.appearanceModeKey)
     private var appearanceModeRawValue = JerreaderAppearanceMode.system.rawValue
     @AppStorage(JerreaderThemePreferences.backdropGlowKey)
@@ -270,7 +347,7 @@ private struct AppThemeColorSettingsView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private var selected: JerreaderThemeColorChoice {
-        (JerreaderThemeColorChoice(rawValue: selectedRawValue) ?? .ocean).canonical
+        (JerreaderThemeColorChoice(rawValue: selectedRawValue) ?? .native).canonical
     }
 
     private var appearanceMode: Binding<JerreaderAppearanceMode> {
@@ -344,13 +421,15 @@ private struct AppThemeColorSettingsView: View {
                 Text("切换主题会同时改变场景、按钮和卡片的样式。")
             }
 
-            Section {
-                Toggle("背景质感", isOn: $backdropGlow)
-                    .accessibilityIdentifier("themeBackdropGlow")
-            } header: {
-                Text("背景").settingsHeader()
-            } footer: {
-                Text("显示当前主题的场景和桌面。关闭后使用纯色背景。")
+            if selected != .native {
+                Section {
+                    Toggle("背景质感", isOn: $backdropGlow)
+                        .accessibilityIdentifier("themeBackdropGlow")
+                } header: {
+                    Text("背景").settingsHeader()
+                } footer: {
+                    Text("显示当前主题的场景和桌面。关闭后使用纯色背景。")
+                }
             }
 
             Section {
@@ -390,12 +469,12 @@ private struct AppThemeColorSettingsView: View {
                 HStack(spacing: 0) {
                     StoreThumbnail(choice: choice, cover: true)
                         .overlay(alignment: .bottom) {
-                            HStack(alignment: .bottom, spacing: 3) {
+                            if choice != .native { HStack(alignment: .bottom, spacing: 3) {
                                 ForEach(0..<4, id: \.self) { index in
                                     RoundedRectangle(cornerRadius: 1.5).fill([tint, JerreaderTheme.gold,
                                         JerreaderTheme.jade, tint][index]).frame(width: 11, height: CGFloat([36, 42, 33, 39][index]))
                                 }
-                            }.padding(.bottom, 8)
+                            }.padding(.bottom, 8) }
                         }
                     ReaderStoreSample(style: ReaderAppearanceDefaults.current())
                 }

@@ -42,6 +42,7 @@ enum JerreaderRadius {
         case .glass: 6
         case .library, .wisteria: 4
         case .concrete: 0
+        case .native: 6
         }
         return max(outer - gap, minimum)
     }

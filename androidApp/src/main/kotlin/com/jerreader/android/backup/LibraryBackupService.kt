@@ -871,7 +871,7 @@ class LibraryBackupService(
         val app = appSettings.preferences.value
         val appearance = app.defaultReaderAppearance
         return JSONObject()
-            .put("theme", app.theme.name)
+            .put("theme", app.theme.storageValue)
             .put("showReadingProgress", app.showReadingProgress)
             .put("topBarTransparency", app.topBarTransparency.toDouble())
             .put("bottomBarTransparency", app.bottomBarTransparency.toDouble())

@@ -25,14 +25,21 @@ import androidx.compose.ui.unit.Density
 
 /** Raw names and order are a storage contract, including pre-3.0 backups. */
 enum class JerreaderAccent {
-    OCEAN, FOREST, WISTERIA, AMBER, BERRY, TEAL, TERRACOTTA, GRAPHITE;
+    OCEAN, FOREST, WISTERIA, AMBER, BERRY, TEAL, TERRACOTTA, GRAPHITE,
+    /** 3.0.0: 原生, the storefront without scenes or effects. */
+    NATIVE;
 
+    // Preserve every pre-3.0 spelling on Android. The fifth choice has a shared raw id.
+    val storageValue: String get() = if (this == NATIVE) "native" else name
     val storefront: StoreTheme get() = StoreTokens.resolve(name.lowercase())
     val canonical: JerreaderAccent get() = valueOf(StoreTokens.palette(storefront, false).storedAs.uppercase())
     val title: String get() = StoreTokens.palette(storefront, false).title
     val detail: String get() = StoreTokens.palette(storefront, false).detail
 
     companion object {
+        fun fromStorage(raw: String?): JerreaderAccent =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: NATIVE
+
         val visible: List<JerreaderAccent> get() = StoreTheme.entries.map {
             valueOf(StoreTokens.palette(it, false).storedAs.uppercase())
         }
@@ -115,7 +122,7 @@ internal fun jerreaderHex(value: Long, alpha: Float = 1f): Color =
     Color(0xFF000000 or value).copy(alpha = alpha)
 
 val LocalJerreaderColors = staticCompositionLocalOf {
-    jerreaderColors(JerreaderAccent.OCEAN, dark = false)
+    jerreaderColors(JerreaderAccent.NATIVE, dark = false)
 }
 
 fun jerreaderColors(accent: JerreaderAccent, dark: Boolean, solid: Boolean = false): JerreaderColors {
@@ -127,9 +134,9 @@ fun jerreaderColors(accent: JerreaderAccent, dark: Boolean, solid: Boolean = fal
         canvas = p.canvas,
         paper = p.homePaper,
         raisedPaper = p.homePaper,
-        mutedSurface = p.canvas,
-        line = if (solid) p.separator.copy(alpha = p.separator.alpha * 2f) else p.separator,
-        onAccent = if (dark) jerreaderHex(0x0B0F14) else Color.White,
+        mutedSurface = if (p.plain) p.label.first() else p.canvas,
+        line = if (solid) p.separator.copy(alpha = (p.separator.alpha * 2f).coerceAtMost(1f)) else p.separator,
+        onAccent = if (p.plain) p.buttonText else if (dark) jerreaderHex(0x0B0F14) else Color.White,
         secondaryText = if (solid) p.text else p.secondaryText,
         accentDeep = StoreTokens.palette(accent.storefront, false).accent,
         ink = jerreaderHex(if (dark) 0x0B0E13 else 0x1B2433),
@@ -291,7 +298,7 @@ fun jerreaderInterfaceDensity(widthPx: Int, heightPx: Int, systemDensity: Float,
 
 @Composable
 fun JerreaderTheme(
-    accent: JerreaderAccent = JerreaderAccent.OCEAN,
+    accent: JerreaderAccent = JerreaderAccent.NATIVE,
     dark: Boolean = isSystemInDarkTheme(),
     backdropGlow: Boolean = true,
     /**
@@ -322,7 +329,9 @@ fun JerreaderTheme(
         LocalJerreaderColors provides colors,
         LocalGlassLevel provides glass,
         LocalDensity provides interfaceDensity,
-        LocalJerreaderBackdropGlow provides backdropGlow
+        // 原生 has no backdrop and takes the reduced-motion path.
+        LocalJerreaderBackdropGlow provides (backdropGlow && !colors.store.plain),
+        LocalJerreaderReduceMotion provides (LocalJerreaderReduceMotion.current || colors.store.plain)
     ) {
         MaterialTheme(
             colorScheme = scheme,

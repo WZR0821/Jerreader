@@ -840,7 +840,8 @@ class MainActivity : ComponentActivity() {
     private fun openBook(bookId: String, cover: androidx.compose.ui.geometry.Rect? = null, fromDesk: Boolean = false) {
         lifecycleScope.launch {
             val book = graph.repository.book(bookId)
-            val prepared = if (fromDesk && cover != null && book != null) {
+            val plain = graph.appSettings.preferences.value.theme == com.jerreader.shared.ui.JerreaderAccent.NATIVE
+            val prepared = if (!plain && fromDesk && cover != null && book != null) {
                 val appearance = com.jerreader.android.reader.decodeStoredReaderPreferences(
                     book.preferencesJson, graph.appSettings.preferences.value.defaultReaderAppearance
                 ).appearance
@@ -849,7 +850,9 @@ class MainActivity : ComponentActivity() {
                     com.jerreader.shared.library.ReaderInterfaceDefaults.pageColorArgb(appearance).toInt()
                 )
             } else false
-            val options = if (prepared) androidx.core.app.ActivityOptionsCompat
+            val options = if (plain) androidx.core.app.ActivityOptionsCompat
+                .makeCustomAnimation(this@MainActivity, android.R.anim.fade_in, android.R.anim.fade_out).toBundle()
+            else if (prepared) androidx.core.app.ActivityOptionsCompat
                 .makeCustomAnimation(this@MainActivity, 0, 0).toBundle()
             else cover?.takeIf { !fromDesk && it.width >= 1f && it.height >= 1f }?.let {
                 androidx.core.app.ActivityOptionsCompat.makeScaleUpAnimation(

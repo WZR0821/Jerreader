@@ -118,6 +118,7 @@ object JerreaderRadius {
             StoreTheme.GLASS -> 6f
             StoreTheme.LIBRARY, StoreTheme.WISTERIA -> 4f
             StoreTheme.CONCRETE -> 0f
+            StoreTheme.NATIVE -> 6f
         }
         return maxOf(outer - gap, minimum)
     }
@@ -596,7 +597,8 @@ fun <T> JerreaderPillPicker(
     val latestSelect by androidx.compose.runtime.rememberUpdatedState(select)
     BoxWithConstraints(
         modifier = modifier.fillMaxWidth()
-            .glassSurface(track, GlassRole.Track, colors.mutedSurface, sampleBackdrop = glass)
+            .then(if (p.plain && currentGlassLevel() != GlassLevel.Opaque) Modifier.background(p.label.first(), track)
+                else Modifier.glassSurface(track, GlassRole.Track, colors.mutedSurface, sampleBackdrop = glass))
             .padding(4.dp)
             .pointerInput(options.size) {
                 detectHorizontalDragGestures(
@@ -629,7 +631,7 @@ fun <T> JerreaderPillPicker(
                     .graphicsLayer {
                         scaleX = if (drag != null && !reduce) 1.04f else 1f
                         scaleY = if (drag != null && !reduce) 0.98f else 1f
-                    }.storeLens(sampleBackdrop = glass)
+                    }.storeLens(sampleBackdrop = glass, segment = true)
             )
         }
         val width = with(LocalDensity.current) { maxWidth.toPx() }

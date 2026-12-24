@@ -13,11 +13,14 @@ final class LibraryBackupServiceTests: XCTestCase {
         let target = isolatedDefaults()
         defer { clear(target) }
         let key = JerreaderThemePreferences.storageKey
+        XCTAssertEqual(JerreaderThemePreferences.current(defaults: target), .native)
+        LibraryBackupService.restoreDefaults([key: .string("native")], defaults: target)
+        XCTAssertEqual(target.string(forKey: key), "native")
         target.set("amber", forKey: key)
         LibraryBackupService.restoreDefaults([:], defaults: target)
         XCTAssertEqual(JerreaderThemePreferences.current(defaults: target), .amber)
         LibraryBackupService.restoreDefaults([key: .string("future-theme")], defaults: target)
-        XCTAssertEqual(JerreaderThemePreferences.current(defaults: target), .ocean)
+        XCTAssertEqual(JerreaderThemePreferences.current(defaults: target), .native)
     }
 
     func testVersion1UpgradePreservesFavoritesAndAddsEmptyLearningState() throws {

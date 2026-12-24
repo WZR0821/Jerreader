@@ -32,7 +32,12 @@ import org.readium.r2.navigator.epub.EpubNavigatorFragment
 
 class ReaderTapTranslationTest {
     @Test
-    fun tapTranslatesSentenceOrParagraphWithoutChangingEpub() = runBlocking {
+    fun tapTranslatesSentenceOrParagraphWithoutChangingEpub() = verifyTap(native = false)
+
+    @Test
+    fun nativeSentenceTapAndOriginalStayIntact() = verifyTap(native = true)
+
+    private fun verifyTap(native: Boolean) = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val application = context.applicationContext as JerreaderApplication
         val graph = application.graph
@@ -45,8 +50,10 @@ class ReaderTapTranslationTest {
         val stored = graph.publicationStore.resolvePublication(book.publicationFileName)
         val storedSnapshot = PublicationIntegrity.capture(stored)
         val originalLayout = graph.appSettings.preferences.value.layoutMode
+        val originalTheme = graph.appSettings.preferences.value.theme
 
         try {
+            if (native) graph.appSettings.updateTheme(com.jerreader.shared.ui.JerreaderAccent.NATIVE)
             graph.appSettings.updateLayoutMode(ReaderLayoutMode.STANDARD)
             graph.translationService = MockTranslationService()
             graph.translationSettings.updateQuickTranslationEnabled(true)
@@ -57,7 +64,7 @@ class ReaderTapTranslationTest {
             ActivityScenario.launch<ReaderActivity>(intent).use { scenario ->
                 val activity = waitForActivityAndNavigator(scenario)
                 val point = elementCenter(activity, "english-word")
-                captureReader("android-reader")
+                captureReader(if (native) "u4-native-reader" else "android-reader")
 
                 val sentence = withContext(Dispatchers.Main) {
                     activity.translateAtForTesting(point)
@@ -89,6 +96,10 @@ class ReaderTapTranslationTest {
                 )
                 fromDeviceTap as TranslationCardState.Success
                 assertEquals("She went home.", fromDeviceTap.sourceText)
+                if (native) {
+                    captureReader("u4-native-tap")
+                    return@use
+                }
                 captureReader("android-reader-translation")
                 verifySelectionFillAcrossThemes(activity, point)
                 verifyOverlayMatrix(activity)
@@ -99,6 +110,7 @@ class ReaderTapTranslationTest {
             assertTrue(PublicationIntegrity.isUnchanged(sourceSnapshot))
             assertTrue(PublicationIntegrity.isUnchanged(storedSnapshot))
         } finally {
+            if (native) graph.appSettings.updateTheme(originalTheme)
             graph.appSettings.updateLayoutMode(originalLayout)
             graph.translationService = originalService
             graph.translationSettings.updateQuickTranslationUnit(QuickTranslationUnit.SENTENCE)

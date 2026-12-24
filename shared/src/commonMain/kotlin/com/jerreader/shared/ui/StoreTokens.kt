@@ -3,8 +3,8 @@ package com.jerreader.shared.ui
 
 import androidx.compose.ui.graphics.Color
 
-enum class StoreSign { STAND, INLAY, CURTAIN, CUTOUT }
-enum class StoreTheme { GLASS, LIBRARY, WISTERIA, CONCRETE }
+enum class StoreSign { STAND, INLAY, CURTAIN, CUTOUT, PLAIN }
+enum class StoreTheme { GLASS, LIBRARY, WISTERIA, CONCRETE, NATIVE }
 
 data class StoreRadii(
     val primaryButton: Float,
@@ -94,7 +94,8 @@ object StoreTokens {
         "amber", "terracotta", "forest" -> StoreTheme.LIBRARY
         "wisteria", "berry" -> StoreTheme.WISTERIA
         "graphite" -> StoreTheme.CONCRETE
-        else -> StoreTheme.GLASS
+        "native" -> StoreTheme.NATIVE
+        else -> StoreTheme.NATIVE
     }
 
     fun palette(theme: StoreTheme, dark: Boolean): StorePalette = when (theme) {
@@ -102,6 +103,7 @@ object StoreTokens {
         StoreTheme.LIBRARY -> if (dark) libraryDark else libraryLight
         StoreTheme.WISTERIA -> if (dark) wisteriaDark else wisteriaLight
         StoreTheme.CONCRETE -> if (dark) concreteDark else concreteLight
+        StoreTheme.NATIVE -> if (dark) nativeDark else nativeLight
     }
 
     private val glassLight = StorePalette(
@@ -741,6 +743,166 @@ object StoreTokens {
             settingsTile = 2f,
             todayTabs = 2f,
             readerCard = 3f
+        )
+    )
+
+    private val nativeLight = StorePalette(
+        theme = StoreTheme.NATIVE,
+        sign = StoreSign.PLAIN,
+        asset = "native",
+        title = "原生",
+        detail = "系统配色，不加场景和特效",
+        storedAs = "native",
+        texture = "",
+        shelfHeight = 0f,
+        railHeight = 0f,
+        letterSize = 34f,
+        gap = 0f,
+        smallGap = 0f,
+        allSize = 34f,
+        reviewSize = 34f,
+        strokeEm = 0f,
+        accent = Color(0xFF0A5FC6),
+        text = Color(0xFF1C1C1E),
+        secondaryText = Color(0xFF5E5E63),
+        canvas = Color(0xFFF2F2F7),
+        homePaper = Color(0xFFFFFFFF),
+        ribbon = Color(0xFF0A5FC6),
+        pageEdges = listOf(Color(0xFFDEDEE3), Color(0xFFF2F2F7)),
+        separator = Color(0xFFDEDEE3),
+        shelfLabelText = Color(0xFF1C1C1E),
+        veil = listOf(Color(0x00F2F2F7), Color(0x00F2F2F7)),
+        highlight = Color(0x290A5FC6),
+        paperText = Color(0xFF1C1C1E),
+        placeholder = Color(0xFF5E5E63),
+        paperSecondary = Color(0xFF5E5E63),
+        danger = Color(0xFFAE4129),
+        success = Color(0xFF246345),
+        gold = Color(0xFF7A5510),
+        button = listOf(Color(0xFF0A5FC6)),
+        buttonText = Color(0xFFFFFFFF),
+        buttonMiddle = 0.5f,
+        diagonal = false,
+        board = listOf(Color(0xFFFFFFFF), Color(0xFFFFFFFF)),
+        edge = Color(0x00000000),
+        label = listOf(Color(0xFFE9E9EE), Color(0xFFE9E9EE)),
+        rail = listOf(Color(0x00000000), Color(0x00000000), Color(0x00000000), Color(0x00000000)),
+        letters = listOf(Color(0xFF1C1C1E), Color(0xFF1C1C1E), Color(0xFF1C1C1E), Color(0xFF1C1C1E)),
+        signFill = listOf(Color(0x00000000), Color(0x00000000)),
+        shelf = listOf(Color(0x00000000), Color(0x00000000), Color(0x00000000), Color(0x00000000), Color(0x00000000)),
+        frame = Color(0x00000000),
+        lens = Color(0xFFE9E9EE),
+        buttonEdge = Color(0x00000000),
+        shadow = Color(0x00000000),
+        mat = listOf(Color(0xFFFFFFFF), Color(0xFFFFFFFF), Color(0xFFFFFFFF), Color(0xFFFFFFFF)),
+        radii = StoreRadii(
+            primaryButton = 999f,
+            secondaryButton = 999f,
+            panel = 16f,
+            heroPanel = 16f,
+            cabinet = 16f,
+            drawer = 16f,
+            homeTranslation = 16f,
+            bookMat = 16f,
+            shelfLabel = 6f,
+            dock = 31f,
+            segmentBar = 10f,
+            segmentLens = 8f,
+            topCapsule = 22f,
+            secondarySegment = 8f,
+            pageBackButton = 22f,
+            searchField = 10f,
+            searchRow = 10f,
+            translateOuter = 16f,
+            translateInner = 16f,
+            translateBar = 10f,
+            swapButton = 999f,
+            shuffleButton = 999f,
+            reviewCard = 16f,
+            gradeButton = 999f,
+            settingsTile = 16f,
+            todayTabs = 10f,
+            readerCard = 16f
+        )
+    )
+
+    private val nativeDark = StorePalette(
+        theme = StoreTheme.NATIVE,
+        sign = StoreSign.PLAIN,
+        asset = "native",
+        title = "原生",
+        detail = "系统配色，不加场景和特效",
+        storedAs = "native",
+        texture = "",
+        shelfHeight = 0f,
+        railHeight = 0f,
+        letterSize = 34f,
+        gap = 0f,
+        smallGap = 0f,
+        allSize = 34f,
+        reviewSize = 34f,
+        strokeEm = 0f,
+        accent = Color(0xFF5AA9FF),
+        text = Color(0xFFF5F5F7),
+        secondaryText = Color(0xFFA9A9AF),
+        canvas = Color(0xFF000000),
+        homePaper = Color(0xFF1C1C1E),
+        ribbon = Color(0xFF5AA9FF),
+        pageEdges = listOf(Color(0xFF000000), Color(0xFF38383A)),
+        separator = Color(0xFF38383A),
+        shelfLabelText = Color(0xFFF5F5F7),
+        veil = listOf(Color(0x00000000), Color(0x00000000)),
+        highlight = Color(0x3D5AA9FF),
+        paperText = Color(0xFFF5F5F7),
+        placeholder = Color(0xFFA9A9AF),
+        paperSecondary = Color(0xFFA9A9AF),
+        danger = Color(0xFFF08A6E),
+        success = Color(0xFF72CC9E),
+        gold = Color(0xFFE5BC62),
+        button = listOf(Color(0xFF5AA9FF)),
+        buttonText = Color(0xFF06203F),
+        buttonMiddle = 0.5f,
+        diagonal = false,
+        board = listOf(Color(0xFF1C1C1E), Color(0xFF1C1C1E)),
+        edge = Color(0x00000000),
+        label = listOf(Color(0xFF2C2C2E), Color(0xFF2C2C2E)),
+        rail = listOf(Color(0x00000000), Color(0x00000000), Color(0x00000000), Color(0x00000000)),
+        letters = listOf(Color(0xFFF5F5F7), Color(0xFFF5F5F7), Color(0xFFF5F5F7), Color(0xFFF5F5F7)),
+        signFill = listOf(Color(0x00000000), Color(0x00000000)),
+        shelf = listOf(Color(0x00000000), Color(0x00000000), Color(0x00000000), Color(0x00000000), Color(0x00000000)),
+        frame = Color(0x00000000),
+        lens = Color(0xFF2C2C2E),
+        buttonEdge = Color(0x00000000),
+        shadow = Color(0x00000000),
+        mat = listOf(Color(0xFF1C1C1E), Color(0xFF1C1C1E), Color(0xFF1C1C1E), Color(0xFF1C1C1E)),
+        radii = StoreRadii(
+            primaryButton = 999f,
+            secondaryButton = 999f,
+            panel = 16f,
+            heroPanel = 16f,
+            cabinet = 16f,
+            drawer = 16f,
+            homeTranslation = 16f,
+            bookMat = 16f,
+            shelfLabel = 6f,
+            dock = 31f,
+            segmentBar = 10f,
+            segmentLens = 8f,
+            topCapsule = 22f,
+            secondarySegment = 8f,
+            pageBackButton = 22f,
+            searchField = 10f,
+            searchRow = 10f,
+            translateOuter = 16f,
+            translateInner = 16f,
+            translateBar = 10f,
+            swapButton = 999f,
+            shuffleButton = 999f,
+            reviewCard = 16f,
+            gradeButton = 999f,
+            settingsTile = 16f,
+            todayTabs = 10f,
+            readerCard = 16f
         )
     )
 }

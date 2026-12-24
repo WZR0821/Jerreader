@@ -9,8 +9,8 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * 界面主题 (2.0.1): the eight accents and the appearance mode. The accents are
- * stored by name and iOS keeps the same eight in the same order, so the order
+ * 界面主题 (2.0.1): the accents and the appearance mode. The accents are
+ * stored by name and iOS keeps the same nine in the same order, so the order
  * is part of the contract; each has to stay readable on the paper it is drawn
  * on and under the text drawn on it.
  */
@@ -19,19 +19,36 @@ class JerreaderThemeTests {
     @Test
     fun accentsKeepTheirStoredNamesAndOrder() {
         assertEquals(
-            listOf("OCEAN", "FOREST", "WISTERIA", "AMBER", "BERRY", "TEAL", "TERRACOTTA", "GRAPHITE"),
+            listOf("OCEAN", "FOREST", "WISTERIA", "AMBER", "BERRY", "TEAL", "TERRACOTTA", "GRAPHITE", "NATIVE"),
             JerreaderAccent.entries.map { it.name }
         )
         assertEquals(
-            listOf("玻璃书店", "老图书馆", "紫藤花廊", "老图书馆", "紫藤花廊", "玻璃书店", "老图书馆", "清水展厅"),
+            listOf("玻璃书店", "老图书馆", "紫藤花廊", "老图书馆", "紫藤花廊", "玻璃书店", "老图书馆", "清水展厅", "原生"),
             JerreaderAccent.entries.map { it.title }
         )
-        assertEquals(listOf("OCEAN", "AMBER", "WISTERIA", "GRAPHITE"), JerreaderAccent.visible.map { it.name })
-        assertEquals(listOf("OCEAN", "AMBER", "WISTERIA", "AMBER", "WISTERIA", "OCEAN", "AMBER", "GRAPHITE"),
+        assertEquals(listOf("OCEAN", "AMBER", "WISTERIA", "GRAPHITE", "NATIVE"), JerreaderAccent.visible.map { it.name })
+        assertEquals(listOf("OCEAN", "AMBER", "WISTERIA", "AMBER", "WISTERIA", "OCEAN", "AMBER", "GRAPHITE", "NATIVE"),
             JerreaderAccent.entries.map { it.canonical.name })
-        assertEquals(StoreTheme.GLASS, StoreTokens.resolve("unknown"))
+        assertEquals(StoreTheme.NATIVE, StoreTokens.resolve("unknown"))
         for (dark in listOf(false, true)) {
-            assertEquals(4, JerreaderAccent.entries.map { it.hex(dark) }.toSet().size)
+            assertEquals(5, JerreaderAccent.entries.map { it.hex(dark) }.toSet().size)
+        }
+    }
+
+    @Test
+    fun nativeIsTheDefaultAndOnlyNewRawId() {
+        assertEquals("native", JerreaderAccent.NATIVE.storageValue)
+        for (dark in listOf(false, true)) {
+            val colors = jerreaderColors(JerreaderAccent.NATIVE, dark)
+            assertEquals(jerreaderHex(if (dark) 0x2C2C2E else 0xE9E9EE), colors.mutedSurface)
+            assertEquals(jerreaderHex(if (dark) 0x06203F else 0xFFFFFF), colors.onAccent)
+        }
+        assertEquals(JerreaderAccent.NATIVE, JerreaderAccent.fromStorage(null))
+        assertEquals(JerreaderAccent.NATIVE, JerreaderAccent.fromStorage("future"))
+        for (accent in JerreaderAccent.entries) {
+            if (accent != JerreaderAccent.NATIVE) assertEquals(accent.name, accent.storageValue)
+            assertEquals(accent, JerreaderAccent.fromStorage(accent.storageValue))
+            assertEquals(accent, JerreaderAccent.fromStorage(accent.name))
         }
     }
 

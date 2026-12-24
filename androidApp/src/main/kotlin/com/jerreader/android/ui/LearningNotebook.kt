@@ -1,5 +1,9 @@
 package com.jerreader.android.ui
 
+import com.jerreader.shared.ui.plain
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
 import com.jerreader.shared.ui.readerAnswerDisplay
 import com.jerreader.android.data.toDomain
 import android.content.Context
@@ -295,8 +299,10 @@ fun LearningNotebookScreen(
                         onContinue = { entry -> openSource(entry.bookId, null, null, null) }
                     )
                 }
+                val bookMenu: @Composable () -> Unit = { NotebookBookMenu(data.shelf, bookId) { bookId = it } }
                 if (segment == NotebookSegment.WORDS) {
                     NotebookWordsList(
+                        bookMenu = bookMenu,
                         graph = graph,
                         data = data,
                         query = NotebookWordQuery(bookId, status, menu, search, wordLevel, wordSource),
@@ -324,6 +330,7 @@ fun LearningNotebookScreen(
                     )
                 } else {
                     NotebookSentencesList(
+                        bookMenu = bookMenu,
                         graph = graph,
                         data = data,
                         bookId = bookId,
@@ -389,7 +396,8 @@ private fun NotebookWordsList(
     level: String?,
     onLevel: (String?) -> Unit,
     wordSource: NotebookWordSource,
-    onWordSource: (NotebookWordSource) -> Unit
+    onWordSource: (NotebookWordSource) -> Unit,
+    bookMenu: @Composable () -> Unit
 ) {
     val palette = jerreaderPalette
     var askKnowAll by remember { mutableStateOf(false) }
@@ -432,6 +440,7 @@ private fun NotebookWordsList(
                         placeholder = "搜索词语、原文或译文",
                         modifier = Modifier.weight(1f).testTag("notebook-search")
                     )
+                    bookMenu()
                     Box {
                         NotebookFilterButton(
                             label = "筛选：${menu.title}",
@@ -559,6 +568,28 @@ private fun NotebookStatusBar(
     val palette = jerreaderPalette
     val p = palette.store
     val shape = RoundedCornerShape(p.radii.drawer.dp)
+    if (p.plain) {
+        // 原生: four counts side by side in one card; a tap filters, a second tap clears.
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(p.radii.heroPanel.dp)).background(p.homePaper)
+            .height(IntrinsicSize.Min)) {
+            learningStatusBarOrder.forEachIndexed { index, item ->
+                val isSelected = selected == item
+                val number = counts[item] ?: 0
+                if (index > 0) Box(Modifier.width(.5.dp).fillMaxHeight().background(p.separator))
+                Column(Modifier.weight(1f).heightIn(min = 74.dp).fillMaxHeight()
+                    .background(if (isSelected) p.label.first() else Color.Transparent)
+                    .clickable(role = Role.Button) { onSelect(if (isSelected) null else item) }
+                    .semantics { contentDescription = "${item.title} $number"; this.selected = isSelected }
+                    .testTag("notebook-status-${item.storageId}"),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                    Text("$number", style = JerreaderLearningType.title3.copy(fontWeight = FontWeight.Bold)
+                        .jerreaderTabularDigits(), color = p.text)
+                    Text(item.title, style = JerreaderLearningType.caption, color = p.secondaryText)
+                }
+            }
+        }
+        return
+    }
     val brass = p.theme == com.jerreader.shared.ui.StoreTheme.LIBRARY
     val handle = if (brass) p.gold else p.paperSecondary
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -699,7 +730,8 @@ private fun NotebookSentencesList(
     canExport: Boolean,
     onExport: (NotebookExportFormat) -> Unit,
     onOpenSource: (bookId: String, locatorJson: String?, regionJson: String?, page: Int?) -> Unit,
-    bookTitleOf: Map<String, String>
+    bookTitleOf: Map<String, String>,
+    bookMenu: @Composable () -> Unit
 ) {
     val palette = jerreaderPalette
     val rows = remember(data, bookId, source, search) { NotebookSentenceFilter.apply(data.sentences, bookId, source, search) }
@@ -718,6 +750,7 @@ private fun NotebookSentencesList(
                         placeholder = "搜索原文、译文或书名",
                         modifier = Modifier.weight(1f).testTag("notebook-search")
                     )
+                    bookMenu()
                     Box {
                         NotebookFilterButton(
                             label = "来源：${source.title}",
@@ -880,6 +913,13 @@ private fun LazyListScope.notebookShelfItems(
 ) {
     if (shelf.isNotEmpty() || counts != null) {
         item(key = "shelf", contentType = "shelf") {
+            // 原生 has no spine cabinet: books are chosen from the menu beside search.
+            if (jerreaderPalette.store.plain) {
+                if (counts != null) Box(Modifier.padding(start = 31.dp, end = 31.dp, bottom = 10.dp)) {
+                    NotebookStatusBar(counts, selectedStatus, onStatus)
+                }
+                return@item
+            }
             val books: @Composable (Modifier) -> Unit = { modifier ->
                 val state = rememberLazyListState()
                 LazyRow(
@@ -968,6 +1008,33 @@ private fun LazyListScope.notebookShelfItems(
     }
 }
 
+/** 原生's book filter: the same choices as the spine shelf. */
+@Composable
+private fun NotebookBookMenu(shelf: List<NotebookShelfEntry>, selectedBookId: String?, onSelectBook: (String?) -> Unit) {
+    val p = jerreaderPalette.store
+    if (!p.plain || shelf.isEmpty()) return
+    var open by remember { mutableStateOf(false) }
+    Box {
+        Row(Modifier.heightIn(min = 44.dp).widthIn(max = 128.dp).clip(RoundedCornerShape(10.dp)).background(p.label.first())
+            .clickable(role = Role.Button) { open = true }.testTag("notebook-book-menu").padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text(shelf.firstOrNull { it.bookId == selectedBookId }?.title ?: "全部书籍", Modifier.weight(1f, fill = false),
+                style = JerreaderLearningType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = p.text,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(" ▾", color = p.text)
+        }
+        NotebookMenu(expanded = open, onDismiss = { open = false }) {
+            NotebookMenuItem("全部书籍", selected = selectedBookId == null) { open = false; onSelectBook(null) }
+            shelf.forEach { entry ->
+                NotebookMenuItem("${entry.title}，${entry.count} 条", selected = entry.bookId == selectedBookId) {
+                    open = false
+                    onSelectBook(entry.bookId)
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun NotebookShelfChip(
     graph: AppGraph,
@@ -1013,11 +1080,12 @@ private fun NotebookShelfChip(
 // region 共同的部分
 
 @Composable
-private fun Modifier.notebookPaper(last: Boolean = false): Modifier {
+private fun Modifier.notebookPaper(last: Boolean = false, first: Boolean = false): Modifier {
     val palette = jerreaderPalette
     val radius = if (last) palette.store.radii.drawer.dp else 0.dp
+    val top = if (first && palette.store.plain) palette.store.radii.drawer.dp else 0.dp
     return fillMaxWidth().padding(horizontal = 31.dp)
-        .clip(RoundedCornerShape(bottomStart = radius, bottomEnd = radius))
+        .clip(RoundedCornerShape(topStart = top, topEnd = top, bottomStart = radius, bottomEnd = radius))
         .background(palette.store.homePaper).drawWithContent {
             drawContent()
             if (!last) drawLine(palette.line, androidx.compose.ui.geometry.Offset(10.dp.toPx(), size.height - .5f),
@@ -1039,7 +1107,7 @@ private fun NotebookControlsRow(filter: Any? = null, content: @Composable androi
         }
     }
     Row(
-        Modifier.notebookPaper().graphicsLayer { translationY = offset.value * density }
+        Modifier.notebookPaper(first = true).graphicsLayer { translationY = offset.value * density }
             .padding(horizontal = 8.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,

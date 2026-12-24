@@ -28,8 +28,11 @@ extension EnvironmentValues {
         let args = ProcessInfo.processInfo.arguments
         if args.contains("--jerreader-learning-ui-fixture") && args.contains("--jerreader-store-reduced") { return true }
         #endif
-        return accessibilityReduceMotion
+        return accessibilityReduceMotion || storePlain
     }
+
+    /// 原生 takes the reduced-motion path for the app's own effects. Set once by ContentView.
+    @Entry var storePlain = false
 
     @Entry var dockSession: DockSession? = nil
 }
@@ -145,7 +148,10 @@ struct HomeDock: View {
                     }
                 }
                 .jerreaderGlass(in: searchShape, interactive: true) { view in
-                    if appearance.solid { view.background(appearance.palette.homePaper.storeColor, in: searchShape) }
+                    if appearance.solid || appearance.plain {
+                        view.background(appearance.palette.homePaper.storeColor, in: searchShape)
+                            .overlay { searchShape.strokeBorder(appearance.palette.separator.storeColor, lineWidth: 0.5) }
+                    }
                     else {
                         view.background(appearance.palette.homePaper.storeColor.opacity(0.97), in: searchShape)
                             .background(.regularMaterial, in: searchShape)

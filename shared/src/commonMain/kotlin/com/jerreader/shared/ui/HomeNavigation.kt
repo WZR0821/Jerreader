@@ -62,9 +62,11 @@ fun <T> HomeNavigation(tabs: List<T>, selected: T, onSelect: (T) -> Unit, title:
     val clock = session ?: remember { DockIdle() }
     val selection by rememberUpdatedState(onSelect)
     var over by remember { mutableIntStateOf(-1) }
-    val small = clock.allowed && !clock.reviewing && clock.small && over < 0
-    LaunchedEffect(clock.lastTouch, clock.allowed, clock.held, clock.dragging, clock.small, clock.reviewing) {
-        if (clock.allowed && !clock.reviewing && !clock.held && !clock.dragging && !clock.small) {
+    // 原生 keeps the dock open: it never shrinks to the bead.
+    val small = !p.plain && clock.allowed && !clock.reviewing && clock.small && over < 0
+    LaunchedEffect(clock.lastTouch, clock.allowed, clock.held, clock.dragging, clock.small, clock.reviewing, p.plain) {
+        if (p.plain) clock.small = false
+        else if (clock.allowed && !clock.reviewing && !clock.held && !clock.dragging && !clock.small) {
             delay(4200)
             clock.small = true
         }
@@ -169,7 +171,9 @@ fun <T> HomeNavigation(tabs: List<T>, selected: T, onSelect: (T) -> Unit, title:
             }
             val room = if (reduced) { if (small) 0.dp else 74.dp } else track
             if (room > 0.dp) Box(Modifier.width(room).height(62.dp), contentAlignment = Alignment.CenterEnd) {
-            Box(Modifier.size(minOf(62.dp, room)).graphicsLayer { alpha = (room.value / 74f).coerceIn(0f, 1f) }.glassSurface(searchShape, GlassRole.Pill, p.homePaper, minimumFlatAlpha = .97f)
+            Box(Modifier.size(minOf(62.dp, room)).graphicsLayer { alpha = (room.value / 74f).coerceIn(0f, 1f) }
+                .then(if (p.plain) Modifier.background(p.homePaper, searchShape).border(0.5.dp, p.separator, searchShape)
+                    else Modifier.glassSurface(searchShape, GlassRole.Pill, p.homePaper, minimumFlatAlpha = .97f))
                 .then(if (p.sign == StoreSign.INLAY) Modifier.background(
                     p.homePaper.copy(alpha = if (jerreaderPalette.isDark) .46f else .66f), searchShape) else Modifier)
                 .clip(searchShape).semantics { contentDescription = "搜索书籍" }

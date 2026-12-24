@@ -26,6 +26,9 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.max
 import kotlin.math.roundToInt
 
+/** 原生: flat surfaces, no scene, shelf, signboard or shadow. */
+val StorePalette.plain: Boolean get() = sign == StoreSign.PLAIN
+
 @Composable internal expect fun storeImage(p: StorePalette, dark: Boolean, desk: Boolean, home: Boolean): ImageBitmap?
 @Composable internal expect fun storeTile(name: String): ImageBitmap?
 @Composable internal expect fun storeGlyphs(theme: String): Map<String, String>?
@@ -94,6 +97,9 @@ fun Modifier.storePanel(
     if (solid) {
         Modifier.background(if (kind == StorePanelKind.LABEL) p.label.first() else p.homePaper, shape)
             .border(2.dp, p.separator, shape)
+    } else if (p.plain) {
+        val filled = kind == StorePanelKind.LABEL || kind == StorePanelKind.TILE || kind == StorePanelKind.SECONDARY
+        Modifier.background(if (filled) p.label.first() else p.homePaper, shape)
     } else {
         val shade = if (kind == StorePanelKind.TILE || kind == StorePanelKind.SECONDARY) Modifier
         else Modifier.drawWithCache {
@@ -132,6 +138,11 @@ fun Modifier.storePanel(
 @Composable
 fun StoreGroupLabel(text: String, modifier: Modifier = Modifier) {
     val p = jerreaderPalette.store
+    // 原生: a system-style section caption, not a plate.
+    if (p.plain) {
+        Text(text, modifier, color = p.secondaryText, fontSize = 13.sp, lineHeight = 16.sp)
+        return
+    }
     Box(modifier.storePanel(StorePanelKind.LABEL).heightIn(min = if (p.radii.shelfLabel == 0f) 20.dp else 22.dp)
         .padding(horizontal = 9.dp), contentAlignment = Alignment.Center) {
         Text(text, color = p.shelfLabelText, fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold)
@@ -162,6 +173,8 @@ fun Modifier.storeButtonFill(): Modifier = composed {
 fun StoreShelf(modifier: Modifier = Modifier) {
     val p = jerreaderPalette.store
     val solid = currentGlassLevel() == GlassLevel.Opaque
+    // 原生 has no shelves and leaves no gap for one.
+    if (p.plain) return
     Box(modifier.fillMaxWidth().height(18.dp)) {
         val face = Modifier.fillMaxWidth().height(p.shelfHeight.dp).clip(RectangleShape)
         Box(if (solid) face.background(p.frame) else face.background(Brush.verticalGradient(p.shelf))
@@ -184,10 +197,13 @@ fun StoreDesk(modifier: Modifier = Modifier) {
     }
 }
 
-internal fun Modifier.storeLens(sampleBackdrop: Boolean = true): Modifier = composed {
+/** [segment]: the thumb of a segmented track, as opposed to the dock's selection. */
+internal fun Modifier.storeLens(sampleBackdrop: Boolean = true, segment: Boolean = false): Modifier = composed {
     val p = jerreaderPalette.store
     val shape = RoundedCornerShape(p.radii.segmentLens.dp)
     if (currentGlassLevel() == GlassLevel.Opaque) Modifier.background(p.homePaper, shape).border(2.dp, p.accent, shape)
+    else if (p.plain) Modifier.background(
+        if (!segment) p.lens else if (jerreaderPalette.isDark) Color(0xFF636366) else p.homePaper, shape)
     else Modifier.glassSurface(shape, GlassRole.Track, p.homePaper, opacity = 0.55f, sampleBackdrop = sampleBackdrop)
         .background(p.lens, shape).border(0.8.dp, p.edge, shape)
         .then(if (p.sign == StoreSign.CUTOUT) Modifier.drawWithCache {
@@ -207,7 +223,8 @@ fun StoreDock(collapsed: Boolean, modifier: Modifier = Modifier, content: @Compo
     val radius by animateDpAsState(if (collapsed) 25.dp else p.radii.dock.dp, motion, label = "dock corner")
     val shape = RoundedCornerShape(if (reduce) { if (collapsed) 25.dp else p.radii.dock.dp } else radius.coerceAtLeast(0.dp))
     Box(modifier.size(if (reduce) w else width.coerceAtLeast(1.dp), if (reduce) h else height.coerceAtLeast(1.dp))
-        .glassSurface(shape, GlassRole.Track, p.homePaper, minimumFlatAlpha = .97f)
+        .then(if (p.plain) Modifier.background(p.homePaper, shape).border(0.5.dp, p.separator, shape).clip(shape)
+            else Modifier.glassSurface(shape, GlassRole.Track, p.homePaper, minimumFlatAlpha = .97f))
         .then(if (p.sign == StoreSign.INLAY) Modifier.background(
             p.homePaper.copy(alpha = if (jerreaderPalette.isDark) .46f else .66f),
             shape) else Modifier),

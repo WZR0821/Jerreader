@@ -108,7 +108,7 @@ class DesignTokensTest {
     @Test
     fun nestedCornersRespectThemeAndCapsules() {
         val cases = fixture("nested_radius").rows("cases")
-        assertEquals(40, cases.size)
+        assertEquals(50, cases.size)
         for (pair in cases) {
             val theme = StoreTheme.valueOf(pair.getString("theme").uppercase())
             val result = com.jerreader.shared.ui.JerreaderRadius.inner(
@@ -166,6 +166,23 @@ class DesignTokensTest {
                 assertEquals(stops.length(), palette.button.size)
                 palette.button.forEachIndexed { index, color ->
                     assertEquals(hexOf(stops.getJSONObject(index).getJSONObject("color")), color.toArgb().toLong() and 0xFFFFFF)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun nativeThemeKeepsOldNamesAndReadsOnItsFill() {
+        val old = listOf("ocean", "forest", "wisteria", "amber", "berry", "teal", "terracotta", "graphite")
+        assertEquals(listOf(StoreTheme.GLASS, StoreTheme.LIBRARY, StoreTheme.WISTERIA, StoreTheme.LIBRARY,
+            StoreTheme.WISTERIA, StoreTheme.GLASS, StoreTheme.LIBRARY, StoreTheme.CONCRETE), old.map(StoreTokens::resolve))
+        assertEquals(StoreTheme.NATIVE, StoreTokens.resolve("native"))
+        assertEquals(StoreTheme.NATIVE, StoreTokens.resolve("a-newer-theme"))
+        for (dark in listOf(false, true)) {
+            val p = StoreTokens.palette(StoreTheme.NATIVE, dark)
+            for (surface in listOf(p.canvas, p.homePaper, p.label.first())) {
+                for (ink in listOf(p.text, p.secondaryText, p.accent, p.danger, p.success, p.gold)) {
+                    assertTrue(SpineArt.contrast(ink.toArgb(), surface.toArgb()) >= 4.5, "native dark=$dark $ink on $surface")
                 }
             }
         }

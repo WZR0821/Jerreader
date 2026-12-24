@@ -3,7 +3,7 @@ import UIKit
 import SwiftData
 
 struct LearningHubView: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.storeReducedMotion) private var reduceMotion
     @ObservedObject var translationSettings: TranslationSettingsStore
     @State private var section: LearningSection = .today
     @State private var translationDraft: TranslationToolDraft

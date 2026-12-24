@@ -65,7 +65,9 @@ fun StoreSignboard(title: StoreTitle, modifier: Modifier = Modifier) {
     }
     Box(modifier.clearAndSetSemantics { contentDescription = title.label; heading() }
         .pointerInput(title) { detectTapGestures(onLongPress = { large = true }) }) {
-        Row(frame, horizontalArrangement = Arrangement.spacedBy(gap.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (p.plain) Text(title.label, color = p.text, fontSize = 34.sp, lineHeight = 41.sp,
+            fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+        else Row(frame, horizontalArrangement = Arrangement.spacedBy(gap.dp), verticalAlignment = Alignment.CenterVertically) {
             title.label.forEachIndexed { i, letter ->
                 val path = remember(glyphs, letter) {
                     glyphs?.get(letter.toString())?.let { PathParser().parsePathString(it).toPath().also { path ->
@@ -147,6 +149,7 @@ fun StoreLintel(title: StoreTitle, modifier: Modifier = Modifier, home: Boolean 
             StoreSign.INLAY -> 53.dp
             StoreSign.STAND -> 48.dp
             StoreSign.CUTOUT -> 43.dp
+            StoreSign.PLAIN -> 43.dp
         }
         if (leading != null) {
             Box(Modifier.align(Alignment.BottomStart).padding(start = 20.dp, bottom = 10.dp)) { leading() }

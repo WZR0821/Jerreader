@@ -45,8 +45,13 @@ internal fun StoreReveal(textured: Boolean, apply: (AppThemeChoice) -> Unit, con
     val size = LocalWindowInfo.current.containerSize
     val tablet = with(LocalDensity.current) { size.width.toDp().value >= 600 }
     val dark = jerreaderPalette.isDark
+    val plain = jerreaderPalette.store.plain
     val reduced = LocalJerreaderReduceMotion.current
+    var fadeOnly by remember { mutableStateOf(false) }
     val change: (AppThemeChoice, Offset) -> Unit = { choice, point ->
+        // Into or out of 原生 is a plain fade (reduced already covers leaving it).
+        val nativeChange = plain || choice.storefront == StoreTheme.NATIVE
+        val fade = reduced || nativeChange
         reveal?.cancel()
         accent = null
         reveal = scope.launch {
@@ -55,14 +60,15 @@ internal fun StoreReveal(textured: Boolean, apply: (AppThemeChoice) -> Unit, con
                 ensureActive()
                 val image = layer.toImageBitmap()
                 ensureActive()
+                fadeOnly = fade
                 captured = image
                 center = point
                 progress.snapTo(0f)
                 apply(choice)
                 withFrameNanos { }
-                progress.animateTo(1f, tween(if (reduced) 180 else 880, easing = CubicBezierEasing(.42f, .04f, .22f, 1f)))
+                progress.animateTo(1f, tween(if (nativeChange) 200 else if (fade) 180 else 880, easing = CubicBezierEasing(.42f, .04f, .22f, 1f)))
                 captured = null
-                if (!reduced && textured) {
+                if (!fade && textured) {
                     after.snapTo(0f)
                     accent = choice.storefront
                     after.animateTo(1f, tween(if (choice.storefront == StoreTheme.WISTERIA) 4300 else 2000))
@@ -77,7 +83,7 @@ internal fun StoreReveal(textured: Boolean, apply: (AppThemeChoice) -> Unit, con
             layer.record {
                 this@drawWithContent.drawContent()
                 captured?.let { image ->
-                    if (reduced) drawImage(image, alpha = 1f - progress.value)
+                    if (fadeOnly) drawImage(image, alpha = 1f - progress.value)
                     else {
                         val end = hypot(max(center.x, this.size.width - center.x), max(center.y, this.size.height - center.y))
                         val radius = 20.dp.toPx() + progress.value * (end - 20.dp.toPx())

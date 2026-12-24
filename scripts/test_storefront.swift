@@ -78,7 +78,7 @@ enum StorefrontChecks {
             let cases: [Pair]
         }
         let nested: NestedCases = try fixture("nested_radius")
-        precondition(nested.cases.count == 40)
+        precondition(nested.cases.count == 50)
         for pair in nested.cases {
             guard let theme = StoreTheme(rawValue: pair.theme) else { fatalError(pair.theme) }
             let radius = JerreaderRadius.inner(outer: pair.outer, gap: pair.gap, floor: theme)
@@ -127,9 +127,10 @@ enum StorefrontChecks {
         let source = URL(fileURLWithPath: "shared/data/Storefront/titles.json")
         let signs = try JSONDecoder().decode(StoreTitlePaths.self, from: Data(contentsOf: source)).outlines()
         let required = Set("书架学习设置今天复习全部小说全部漫画".map { String($0) })
-        for theme in StoreTheme.allCases {
+        for theme in StoreTheme.allCases where theme != .native {
             precondition(Set((signs[theme.rawValue] ?? [:]).keys) == required)
         }
+        precondition(signs[StoreTheme.native.rawValue] == nil)
         precondition(StoreTitlePaths.parse("M 10 20 Q 1 Z") == nil)
         let file = URL(fileURLWithPath: "shared/parity/home_layout.json")
         let fixture = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: file))
@@ -144,9 +145,11 @@ enum StorefrontChecks {
         let keys = ["ocean", "forest", "wisteria", "amber", "berry", "teal", "terracotta", "graphite"]
         precondition(keys.map(StoreTheme.resolve) ==
             [.glass, .library, .wisteria, .library, .wisteria, .glass, .library, .concrete])
-        precondition(StoreTheme.resolve("") == .glass)
+        precondition(StoreTheme.resolve("") == .native)
+        precondition(StoreTheme.resolve("native") == .native)
+        precondition(StoreTheme.resolve("a-newer-theme") == .native)
         precondition(StoreTheme.allCases.map { $0.palette(dark: false).storedAs } ==
-            ["ocean", "amber", "wisteria", "graphite"])
+            ["ocean", "amber", "wisteria", "graphite", "native"])
         var minimum = Double.infinity
         for theme in StoreTheme.allCases {
             for dark in [true, false] {
@@ -169,8 +172,14 @@ enum StorefrontChecks {
                 check(p.paperSecondary, p.homePaper)
                 p.label.forEach { check(p.shelfLabelText, $0) }
                 p.button.forEach { check(p.buttonText, $0) }
+                // 原生 also sets text on its fill (chips, tracks, secondary buttons).
+                if theme == .native {
+                    for label in [p.text, p.secondaryText, p.accent, p.danger, p.success, p.gold] {
+                        check(label, p.label[0])
+                    }
+                }
             }
         }
-        print("20 home layouts, 8 stored names, 8 palettes. Minimum label contrast \(minimum)")
+        print("20 home layouts, 9 stored names, 10 palettes. Minimum label contrast \(minimum)")
     }
 }

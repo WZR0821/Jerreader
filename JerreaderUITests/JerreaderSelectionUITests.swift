@@ -1024,7 +1024,7 @@ final class JerreaderLearningUITests: XCTestCase {
         app.terminate()
     }
 
-    /// 界面主题 (2.0.1): the preview, 外观模式, four storefronts, 背景质感 and the
+    /// 界面主题 (2.0.1): the preview, 外观模式, five themes, 背景质感 and the
     /// way to the reader's paper. Choosing a colour moves the selection and
     /// the summary under the swatches.
     private func assertThemePage() {
@@ -1034,7 +1034,7 @@ final class JerreaderLearningUITests: XCTestCase {
             XCTAssertTrue(app.buttons["appearanceMode-" + mode].exists, "Missing 外观模式 option \(mode)")
         }
         XCTAssertTrue(app.buttons["appearanceMode-system"].isSelected)
-        let colours = ["ocean", "amber", "wisteria", "graphite"]
+        let colours = ["ocean", "amber", "wisteria", "graphite", "native"]
         for alias in ["forest", "berry", "teal", "terracotta"] {
             XCTAssertFalse(app.buttons["themeSwatch-" + alias].exists)
         }
@@ -3338,10 +3338,20 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
     /// 2.8.0: the card's text is set by UIKit to justify it, and a long
     /// press still selects part of it: a word, with the edit menu's 拷贝.
     /// The opened 原文 does the same. The card stays where it is.
+    func testNativeSentenceTapAndCardTextSelection() {
+        verifyTranslationSelection(native: true)
+    }
+
     func testCardTextSelectsPartOfItself() {
+        verifyTranslationSelection(native: false)
+    }
+
+    private func verifyTranslationSelection(native: Bool) {
         executionTimeAllowance = 180
-        launchSampleTextWithMockTranslation()
+        launchSampleTextWithMockTranslation(extraArguments: native ? ["-appearance.theme-color", "native"] : [])
+        if native { attach("u4-native-reader") }
         translateASentence()
+        if native { attach("u4-native-tap") }
         XCTAssertTrue(mockTranslation.waitForExistence(timeout: 5), "the card is open")
         let textFrame = settledFrame(of: mockTranslation)
         let copy = app.descendants(matching: .any).matching(NSPredicate(
@@ -3350,7 +3360,7 @@ final class JerreaderReaderLayoutUITests: XCTestCase {
 
         mockTranslation.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.25)).press(forDuration: 1.2)
         XCTAssertTrue(copy.waitForExistence(timeout: 5), "a long press on the translation offers 拷贝")
-        attach("card-translation-selection")
+        attach(native ? "u4-native-selection" : "card-translation-selection")
         XCTAssertEqual(mockTranslation.frame.minY, textFrame.minY, accuracy: 2, "the long press moved the card")
         XCTAssertTrue(app.buttons["关闭翻译"].exists, "the long press closed the card")
 

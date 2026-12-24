@@ -16,7 +16,7 @@ struct VocabularyView: View {
         var id: Self { self }
     }
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.storeReducedMotion) private var reduceMotion
     @Environment(\.modelContext) private var modelContext
     @Query(sort: \BookRecord.title) private var books: [BookRecord]
 
@@ -195,9 +195,13 @@ struct VocabularyView: View {
 
     private var sheetMargin: CGFloat { JerreaderTheme.pagePadding + 11 }
 
-    private func paperRow<Content: View>(last: Bool = false, @ViewBuilder _ content: () -> Content) -> some View {
+    private func paperRow<Content: View>(first: Bool = false, last: Bool = false,
+                                         @ViewBuilder _ content: () -> Content) -> some View {
         let radius: CGFloat = last ? drawerLook.palette.radii.drawer : 0
-        let shape = UnevenRoundedRectangle(bottomLeadingRadius: radius, bottomTrailingRadius: radius)
+        // 原生 has no drawer cabinet above the list, so its first row closes the card.
+        let top: CGFloat = first && drawerLook.plain ? drawerLook.palette.radii.drawer : 0
+        let shape = UnevenRoundedRectangle(topLeadingRadius: top, bottomLeadingRadius: radius,
+                                           bottomTrailingRadius: radius, topTrailingRadius: top)
         return content()
             .frame(maxWidth: .infinity, alignment: .leading)
             .listRowInsets(EdgeInsets(top: 0, leading: sheetMargin + 10, bottom: 0, trailing: sheetMargin + 10))
@@ -215,7 +219,15 @@ struct VocabularyView: View {
     @ViewBuilder
     private var shelfStrip: some View {
         let drawers = segment == .words && (menuFilter == .none || menuFilter == .soundEffect)
-        if !data.shelf.isEmpty || drawers {
+        if drawerLook.plain {
+            // 原生: the four counts in one card; books are chosen from the menu beside search.
+            if drawers {
+                plainStatusRow(NotebookWordFilter.statusCounts(data.words, bookID: bookID))
+                    .listRowInsets(EdgeInsets(top: 4, leading: sheetMargin, bottom: 10, trailing: sheetMargin))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+            }
+        } else if !data.shelf.isEmpty || drawers {
             Group {
                 let layout = sizeCategory >= .xxLarge ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
                 VStack(spacing: 0) {
@@ -339,9 +351,10 @@ struct VocabularyView: View {
         return List {
             shelfStrip
             bookHeader
-            paperRow {
+            paperRow(first: true) {
                 HStack(spacing: JerreaderSpacing.xs) {
                     LearningSearchField(text: $searchText, prompt: "搜索词语、原文或译文")
+                    plainBookMenu
                     Menu {
                         ForEach(NotebookWordMenuFilter.allCases) { filter in
                             Button { menuFilter = filter } label: { menuLabel(filter.title, selected: menuFilter == filter) }
@@ -408,6 +421,67 @@ struct VocabularyView: View {
     }
 
     var drawerLook = StoreAppearance()
+
+    private func plainStatusRow(_ counts: [VocabularyStatus: Int]) -> some View {
+        let p = drawerLook.palette
+        return HStack(spacing: 0) {
+            ForEach(VocabularyStatus.barOrder, id: \.self) { item in
+                let selected = status == item
+                let number = counts[item] ?? 0
+                Button {
+                    status = selected ? nil : item
+                } label: {
+                    VStack(spacing: 2) {
+                        Text("\(number)").font(.title3.weight(.bold)).monospacedDigit()
+                        Text(item.title).font(.caption).foregroundStyle(JerreaderTheme.secondaryText)
+                    }
+                    .foregroundStyle(JerreaderTheme.text)
+                    .frame(maxWidth: .infinity, minHeight: 74)
+                    .background(selected ? p.label[0].storeColor : Color.clear)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .overlay(alignment: .leading) {
+                    if item != VocabularyStatus.barOrder.first {
+                        Rectangle().fill(JerreaderTheme.line).frame(width: 0.5).accessibilityHidden(true)
+                    }
+                }
+                .accessibilityLabel("\(item.title) \(number)")
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .accessibilityIdentifier("status-\(item.rawValue)")
+            }
+        }
+        .background(p.homePaper.storeColor)
+        .clipShape(RoundedRectangle(cornerRadius: p.radii.heroPanel, style: .continuous))
+    }
+
+    /// 原生's book filter: the same choices as the spine shelf.
+    @ViewBuilder
+    private var plainBookMenu: some View {
+        if drawerLook.plain && !data.shelf.isEmpty {
+            Menu {
+                Button { bookID = nil } label: { menuLabel("全部书籍", selected: bookID == nil) }
+                    .accessibilityIdentifier("shelf-all")
+                ForEach(data.shelf) { entry in
+                    Button { bookID = entry.bookID } label: {
+                        menuLabel("\(entry.title)，\(entry.count) 条", selected: bookID == entry.bookID)
+                    }
+                    .accessibilityIdentifier("shelf-\(entry.title)")
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(selectedEntry?.title ?? "全部书籍").lineLimit(1)
+                    Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
+                }
+                .font(.subheadline.weight(.semibold)).foregroundStyle(JerreaderTheme.text)
+                .padding(.horizontal, 10).frame(maxWidth: 128, minHeight: 44)
+                .background(drawerLook.palette.label[0].storeColor,
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            .accessibilityIdentifier("notebook-book-menu")
+        }
+    }
 
     private func statusBar(_ counts: [VocabularyStatus: Int]) -> some View {
         let p = drawerLook.palette
@@ -567,9 +641,10 @@ struct VocabularyView: View {
         return List {
             shelfStrip
             bookHeader
-            paperRow {
+            paperRow(first: true) {
                 HStack(spacing: JerreaderSpacing.xs) {
                     LearningSearchField(text: $searchText, prompt: "搜索原文、译文或书名")
+                    plainBookMenu
                     Menu {
                         ForEach(NotebookSentenceSource.allCases) { source in
                             Button { sentenceSource = source } label: { menuLabel(source.title, selected: sentenceSource == source) }

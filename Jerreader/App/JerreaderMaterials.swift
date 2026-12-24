@@ -10,7 +10,7 @@ extension UInt32 {
 }
 
 struct StoreAppearance: DynamicProperty {
-    @AppStorage(JerreaderThemePreferences.storageKey) private var choice = "ocean"
+    @AppStorage(JerreaderThemePreferences.storageKey) private var choice = "native"
     @AppStorage(JerreaderThemePreferences.backdropGlowKey) private var textured = true
     @Environment(\.colorScheme) private var scheme
     private var policy = JerreaderSurfacePolicy()
@@ -18,7 +18,11 @@ struct StoreAppearance: DynamicProperty {
     var dark: Bool { scheme == .dark }
     var palette: StorePalette { StoreTheme.resolve(choice).palette(dark: dark) }
     var solid: Bool { policy.solid }
-    var scenes: Bool { textured && !solid }
+    /// 原生: flat surfaces, no scene, shelf, signboard or shadow.
+    var plain: Bool { palette.sign == .plain }
+    var scenes: Bool { textured && !solid && !plain }
+    /// The reader's backdrop choice, whichever theme is showing now.
+    var artworkAllowed: Bool { textured && !solid }
 }
 
 struct StoreAsset: Hashable, Sendable {
@@ -102,14 +106,29 @@ struct StoreThumbnail: View {
         let key = StoreAsset(name: p.asset + "_scene_phone_" + (scheme == .dark ? "dark" : "light"), pixels: 288, desk: false)
         let ready = loaded?.0 == key ? loaded?.1 : StoreImages.shared.cachedThumbnail(key)
         ZStack {
-            p.accent.storeColor
-            if let ready {
-                Image(decorative: ready, scale: 3).resizable().scaledToFill()
+            if choice.storefront == .native {
+                // 原生 has no picture: a small page of flat cards.
+                p.canvas.storeColor
+                VStack(spacing: cover ? 7 : 4) {
+                    RoundedRectangle(cornerRadius: cover ? 7 : 4).fill(p.homePaper.storeColor)
+                        .overlay(alignment: .leading) {
+                            Capsule().fill(p.accent.storeColor).frame(width: cover ? 30 : 16, height: cover ? 7 : 5)
+                                .padding(.leading, cover ? 7 : 4)
+                        }
+                    RoundedRectangle(cornerRadius: cover ? 7 : 4).fill(p.homePaper.storeColor)
+                }
+                .padding(cover ? 8 : 9)
+            } else {
+                p.accent.storeColor
+                if let ready {
+                    Image(decorative: ready, scale: 3).resizable().scaledToFill()
+                }
             }
         }
         .frame(width: cover ? 78 : 44, height: cover ? 125 : 44)
         .clipShape(RoundedRectangle(cornerRadius: cover ? 3 : 22, style: .continuous))
         .task(id: key) {
+            guard choice.storefront != .native else { return }
             let image = await StoreImages.shared.thumbnail(key)
             if !Task.isCancelled { loaded = image.map { (key, $0) } }
         }
@@ -216,6 +235,9 @@ struct StorePanel: View {
             if appearance.solid {
                 shape.fill(kind == .label ? p.label[0].storeColor : p.homePaper.storeColor)
                 shape.strokeBorder(p.separator.storeColor, lineWidth: 2)
+            } else if appearance.plain {
+                let filled = kind == .label || kind == .tile || kind == .secondary
+                shape.fill((filled ? p.label[0] : p.homePaper).storeColor)
             } else {
                 // A fixed gradient under the bottom edge, never a live shadow.
                 if kind != .tile && kind != .secondary {
@@ -248,6 +270,15 @@ struct StoreGroupLabel: View {
     var appearance = StoreAppearance()
 
     var body: some View {
+        if appearance.plain {
+            // 原生: a system-style section caption, not a plate.
+            Text(text).font(.system(size: 13)).foregroundStyle(appearance.palette.secondaryText.storeColor)
+        } else {
+            plate
+        }
+    }
+
+    private var plate: some View {
         Text(text).font(.system(size: 13, weight: .semibold))
             .foregroundStyle(appearance.palette.shelfLabelText.storeColor)
             .padding(.horizontal, 9)
@@ -281,9 +312,14 @@ struct StoreButtonFill: View {
 
 struct StoreShelf: View {
     var appearance = StoreAppearance()
+    // 原生 has no shelves and leaves no gap for one.
     var body: some View {
+        if !appearance.plain { board }
+    }
+
+    private var board: some View {
         let p = appearance.palette
-        ZStack(alignment: .top) {
+        return ZStack(alignment: .top) {
             if appearance.solid {
                 p.frame.storeColor
             } else {
@@ -318,12 +354,16 @@ struct StoreDesk: View {
 /// the buttons so the native selected state, hit targets and labels survive.
 struct StoreLens: View {
     var appearance = StoreAppearance()
+    /// The thumb of a segmented track, as opposed to the dock's selection.
+    var segment = false
     var body: some View {
         let p = appearance.palette
         let shape = RoundedRectangle(cornerRadius: p.radii.segmentLens, style: .continuous)
         Group {
             if appearance.solid {
                 shape.fill(p.homePaper.storeColor).overlay { shape.strokeBorder(p.accent.storeColor, lineWidth: 2) }
+            } else if appearance.plain {
+                shape.fill(segment ? (appearance.dark ? UInt32(0xFF636366) : p.homePaper).storeColor : p.lens.storeColor)
             } else if #available(iOS 26, *), JerreaderGlass.isActive {
                 Color.clear.glassEffect(.regular.tint(p.lens.storeColor).interactive(), in: shape)
             } else {
@@ -353,7 +393,10 @@ struct StoreDock<Content: View>: View {
                 }
             }
             .jerreaderGlass(in: shape, interactive: true) { view in
-                if appearance.solid { view.background(appearance.palette.homePaper.storeColor, in: shape) }
+                if appearance.solid || appearance.plain {
+                    view.background(appearance.palette.homePaper.storeColor, in: shape)
+                        .overlay { shape.strokeBorder(appearance.palette.separator.storeColor, lineWidth: 0.5) }
+                }
                 else {
                     view.background(appearance.palette.homePaper.storeColor.opacity(0.97), in: shape)
                         .background(.regularMaterial, in: shape)

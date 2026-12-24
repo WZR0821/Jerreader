@@ -1,5 +1,7 @@
 package com.jerreader.android.ui
 
+import com.jerreader.shared.ui.plain
+import androidx.compose.ui.graphics.Color
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.spring
@@ -761,6 +763,13 @@ private fun ReviewDeck(
     val reduced = LocalJerreaderReduceMotion.current
     val haptics = LocalHapticFeedback.current
     val grade by rememberUpdatedState(onGrade)
+    // 原生 is one card with nothing behind it. It still follows the finger unless the system turns animation off.
+    val plain = paper.plain
+    val stacked = if (plain) 0 else depth
+    val resolver = LocalContext.current.contentResolver
+    val still = remember(resolver) {
+        android.provider.Settings.Global.getFloat(resolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+    }
     var drag by remember { mutableFloatStateOf(0f) }
     var reset by remember { mutableIntStateOf(0) }
     var tracking by remember { mutableStateOf(false) }
@@ -770,9 +779,9 @@ private fun ReviewDeck(
             else Animatable(drag).animateTo(0f, spring(dampingRatio = 0.74246f, stiffness = 200f)) { drag = value }
         }
     }
-    val face = Modifier.fillMaxSize().shadow(6.dp, shape).clip(shape).background(paper.homePaper)
+    val face = Modifier.fillMaxSize().shadow(if (plain) 0.dp else 6.dp, shape).clip(shape).background(paper.homePaper)
         .then(if (LocalJerreaderBackdropGlow.current) Modifier.storeTexture("paper", 0.26f) else Modifier)
-        .border(0.7.dp, paper.separator, shape)
+        .border(0.7.dp, if (plain) Color.Transparent else paper.separator, shape)
     val touch = Modifier.pointerInput(revealed, saving) {
         if (!revealed || saving) return@pointerInput
         awaitEachGesture {
@@ -817,8 +826,8 @@ private fun ReviewDeck(
     val screen = LocalConfiguration.current
     val controls = if (screen.fontScale >= 1.3f) 450 else 370
     val height = (screen.screenHeightDp - controls).coerceIn(240, 460).dp
-    Box(Modifier.fillMaxWidth().padding(bottom = (depth * 14).dp).height(height).then(touch)) {
-        for (i in depth downTo 1) {
+    Box(Modifier.fillMaxWidth().padding(bottom = (stacked * 14).dp).height(height).then(touch)) {
+        for (i in stacked downTo 1) {
             Box(Modifier.graphicsLayer {
                 val level = i - if (reduced) 0f else progress()
                 scaleX = 1f - 0.055f * level
@@ -830,7 +839,11 @@ private fun ReviewDeck(
             Column(Modifier.testTag("review-sheet").graphicsLayer {
                 val p = progress()
                 val direction = when (leaving) { ReviewGrade.KNOWN -> 1; ReviewGrade.UNKNOWN -> -1; else -> 0 }
-                if (reduced) alpha = 1f - p
+                if (plain) {
+                    // Fades where it was let go; no tilt and no flight.
+                    if (!still) translationX = drag * density
+                    alpha = 1f - p
+                } else if (reduced) alpha = 1f - p
                 else {
                     translationX = drag * density * (1f - p) + direction * (size.width + 200f * density) * p
                     rotationZ = drag * 0.045f * (1f - p) + direction * 24f * p

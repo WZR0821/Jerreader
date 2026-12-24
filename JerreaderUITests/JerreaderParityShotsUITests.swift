@@ -837,6 +837,89 @@ final class JerreaderParityShotsUITests: XCTestCase {
         }
     }
 
+
+    func testNativeLight() throws { try nativeScreens(dark: false) }
+    func testNativeDark() throws { try nativeScreens(dark: true) }
+
+    private func nativeScreens(dark: Bool) throws {
+        executionTimeAllowance = 360
+        continueAfterFailure = false
+        setAppearance(dark: dark)
+        defer { XCUIDevice.shared.orientation = .portrait }
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            XCUIDevice.shared.orientation = dark ? .landscapeLeft : .portrait
+        }
+        let prefix = "u4-native-" + (dark ? "dark-" : "light-")
+        shelfLaunch("native")
+        attach(prefix + "home")
+        storeLaunch("native", "today", touchOnly: true)
+        XCTAssertTrue(element("today-ring").waitForExistence(timeout: 8))
+        XCTAssertFalse(element("home-bead").exists)
+        attach(prefix + "today")
+        element("today-start-review").tap()
+        XCTAssertTrue(element("review-reveal").waitForExistence(timeout: 8))
+        element("review-reveal").tap()
+        XCTAssertTrue(app.buttons["认识"].firstMatch.waitForExistence(timeout: 6))
+        attach(prefix + "review")
+        backIfThere()
+        for (title, anchor, page) in [("词句本", "notebook-segments", "notebook"),
+                                      ("练习", "practice-recent", "practice"),
+                                      ("翻译", "standalone-translation-input", "translate")] {
+            tab(title)
+            XCTAssertTrue(element(anchor).waitForExistence(timeout: 8), title)
+            attach(prefix + page)
+        }
+        storeLaunch("native", "settings", touchOnly: true)
+        for link in ["themeSettingsLink", "readerDefaultsLink", "translationSettingsLink", "aiModelsSettingsLink",
+                     "backupSettingsLink", "privacySettingsLink", "guideSettingsLink"] {
+            XCTAssertTrue(element(link).waitForExistence(timeout: 6), link)
+        }
+        attach(prefix + "settings")
+        element("themeSettingsLink").tap()
+        XCTAssertTrue(element("themeSwatch-native").waitForExistence(timeout: 8))
+        XCTAssertTrue(element("themeSwatch-native").isSelected)
+        XCTAssertFalse(app.switches["背景质感"].exists)
+        attach(prefix + "themes")
+    }
+
+    func testNativeThemeChoicesPersist() throws {
+        executionTimeAllowance = 300
+        continueAfterFailure = false
+        setAppearance(dark: false)
+        app = XCUIApplication()
+        app.launchArguments = ["--jerreader-learning-ui-fixture", "--jerreader-store-settings",
+            "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-ApplePersistenceIgnoreState", "YES"]
+        let themes = ["ocean", "wisteria", "graphite", "amber", "native"]
+        func openChoices() {
+            let root = element("themeSettingsLink")
+            XCTAssertTrue(root.waitForExistence(timeout: 20))
+            root.tap()
+            XCTAssertTrue(element("themeSwatch-ocean").waitForExistence(timeout: 8))
+        }
+        func select(_ theme: String) {
+            let row = element("themeSwatch-" + theme)
+            if !row.isHittable { app.swipeUp() }
+            if !row.isHittable { app.swipeDown() }
+            XCTAssertTrue(row.isHittable, theme)
+            row.tap()
+            let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isSelected == true"), object: row)
+            XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 8), .completed, theme)
+        }
+        app.launch()
+        openChoices()
+        let original = try XCTUnwrap(themes.first { element("themeSwatch-" + $0).isSelected })
+        defer { if original != "native" { select(original) } }
+        if original != "native" { select("native") }
+        for choice in themes.dropLast() {
+            select(choice)
+            select("native")
+        }
+        app.terminate()
+        app.launch()
+        openChoices()
+        XCTAssertTrue(element("themeSwatch-native").isSelected)
+    }
+
     func testStudyCompactLight() { studyPages(dark: false, compact: true) }
     func testStudyCompactDark() { studyPages(dark: true, compact: true) }
     func testStudyLight() { studyPages(dark: false) }

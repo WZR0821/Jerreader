@@ -226,7 +226,7 @@ private fun FeatureSection(modifier: Modifier = Modifier) {
     GuideSection("功能介绍", modifier) {
         GuideItem(
             "界面主题",
-            "设置 → 界面主题有四个主题（玻璃书店、老图书馆、紫藤花廊、清水展厅），轻点即换，页面顶部的预览会马上跟着变。外观模式可以跟随系统，也可以固定为浅色或深色；背景质感可以关掉，换成纯色背景。阅读页的纸张仍在默认阅读排版里单独设置。",
+            "设置 → 界面主题有五个主题（玻璃书店、老图书馆、紫藤花廊、清水展厅、原生），轻点即换，页面顶部的预览会马上跟着变。外观模式可以跟随系统，也可以固定为浅色或深色；背景质感可以关掉，换成纯色背景。阅读页的纸张仍在默认阅读排版里单独设置。",
             JerreaderIcon.PALETTE, GuideTint.accent
         )
         GuideItem(

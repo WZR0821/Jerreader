@@ -110,9 +110,10 @@ final class DesignTokenTests: XCTestCase {
     }
 
     func testStorefrontChoicesAndPalettes() {
-        XCTAssertEqual(JerreaderThemeColorChoice.visible, [.ocean, .amber, .wisteria, .graphite])
+        XCTAssertEqual(JerreaderThemeColorChoice.visible, [.ocean, .amber, .wisteria, .graphite, .native])
         XCTAssertEqual(JerreaderThemeColorChoice.allCases.map(\.canonical),
-                       [.ocean, .amber, .wisteria, .amber, .wisteria, .ocean, .amber, .graphite])
+                       [.ocean, .amber, .wisteria, .amber, .wisteria, .ocean, .amber, .graphite, .native])
+        XCTAssertEqual(StoreTheme.resolve("a-newer-theme"), .native)
         for choice in JerreaderThemeColorChoice.visible {
             let name = choice.storefront.rawValue
             let entry = need("themes", name)
@@ -190,7 +191,11 @@ final class DesignTokenTests: XCTestCase {
             assertColor(rgba(JerreaderTheme.color(\.canvas, for: .ocean), dark: dark), colors["mutedSurface"], "mutedSurface \(mode)")
             assertColor(rgba(JerreaderTheme.color(\.separator, for: .ocean), dark: dark), colors["line"], "line \(mode)")
             assertColor(rgba(JerreaderTheme.shadowTint, dark: dark), colors["shadowTint"], "shadowTint \(mode)")
-            assertColor(rgba(JerreaderTheme.onPrimaryAction, dark: dark), colors["onAccent"], "onAccent \(mode)")
+            assertColor(rgba(JerreaderTheme.mutedSurface(for: .native), dark: dark),
+                        ["hex": dark ? "#2C2C2E" : "#E9E9EE"], "native fill")
+            assertColor(rgba(JerreaderTheme.onPrimaryAction(for: .native), dark: dark),
+                        ["hex": dark ? "#06203F" : "#FFFFFF"], "native button")
+            assertColor(rgba(JerreaderTheme.onPrimaryAction(for: .ocean), dark: dark), colors["onAccent"], "onAccent \(mode)")
         }
         let alpha = app["accentFillAlpha"] as? [String: Any] ?? [:]
         XCTAssertEqual(rgba(JerreaderTheme.accentFill(for: .ocean), dark: false).alpha,

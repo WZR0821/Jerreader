@@ -18,7 +18,7 @@ import kotlinx.coroutines.flow.asStateFlow
 typealias AppThemeChoice = JerreaderAccent
 
 data class AndroidAppPreferences(
-    val theme: AppThemeChoice = AppThemeChoice.OCEAN,
+    val theme: AppThemeChoice = AppThemeChoice.NATIVE,
     val defaultReaderAppearance: ReaderAppearance = ReaderAppearance(
         font = ReaderFontOption.SERIF
     ),
@@ -91,7 +91,7 @@ class AndroidAppSettingsStore(context: Context) {
 
     fun updateTheme(theme: AppThemeChoice) {
         storage.edit {
-            putString(KEY_THEME, theme.name)
+            putString(KEY_THEME, theme.storageValue)
         }
         mutablePreferences.value = mutablePreferences.value.copy(theme = theme)
     }
@@ -257,7 +257,7 @@ class AndroidAppSettingsStore(context: Context) {
         val restored = AndroidAppPreferences(
             growthEnabled = payload.optBoolean("growthEnabled", current.growthEnabled),
             theme = if (payload.has("theme")) {
-                enumValue(payload.optString("theme"), JerreaderAccent.OCEAN)
+                JerreaderAccent.fromStorage(payload.optString("theme"))
             } else current.theme,
             topBarTransparency = payload.optDouble("topBarTransparency", current.topBarTransparency.toDouble()).toFloat(),
             bottomBarTransparency = payload.optDouble("bottomBarTransparency", current.bottomBarTransparency.toDouble()).toFloat(),
@@ -342,7 +342,7 @@ class AndroidAppSettingsStore(context: Context) {
 
     private fun load(): AndroidAppPreferences = AndroidAppPreferences(
         growthEnabled = storage.getBoolean("growth.enabled", true),
-        theme = enumValue(storage.getString(KEY_THEME, null), JerreaderAccent.OCEAN),
+        theme = JerreaderAccent.fromStorage(storage.getString(KEY_THEME, null)),
         defaultReaderAppearance = ReaderAppearance(
             fontScale = storage.getFloat(KEY_FONT_SCALE, 1f).toDouble(),
             theme = enumValue(storage.getString(KEY_READER_THEME, null), ReaderThemeOption.LIGHT),

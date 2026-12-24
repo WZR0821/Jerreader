@@ -2,7 +2,7 @@ import SwiftData
 import SwiftUI
 
 struct ReadingGrowthView: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.storeReducedMotion) private var reduceMotion
     @Query private var books: [BookRecord]
     @Query private var words: [WordLookupRecord]
     @Query private var favorites: [TranslationFavoriteRecord]
@@ -143,7 +143,7 @@ struct ReadingGrowthView: View {
 /// numbers roll up from zero and its bars grow from zero, each bar 0.03 s
 /// after the one above; with Reduce Motion they appear at their values.
 private struct ReadingGrowthReport: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.storeReducedMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var counted = false
 
@@ -239,7 +239,7 @@ private struct ReadingGrowthReport: View {
 /// One day's bar: grows from zero when it appears, `order` × 0.03 s after
 /// the first (at most 0.3 s), and slides to a new length when it changes.
 private struct ReadingGrowthBar: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.storeReducedMotion) private var reduceMotion
     @State private var shown: Double = 0
 
     let fraction: Double

@@ -12,11 +12,13 @@ enum JerreaderThemeColorChoice: String, CaseIterable, Identifiable, Sendable {
     case teal
     case terracotta
     case graphite
+    // 3.0.0: 原生, the storefront without scenes or effects.
+    case native
 
     var id: Self { self }
 
     var storefront: StoreTheme { StoreTheme.resolve(rawValue) }
-    var canonical: Self { Self(rawValue: storefront.palette(dark: false).storedAs) ?? .ocean }
+    var canonical: Self { Self(rawValue: storefront.palette(dark: false).storedAs) ?? .native }
     var title: String { storefront.palette(dark: false).title }
     var detail: String { storefront.palette(dark: false).detail }
     static let visible: [Self] = StoreTheme.allCases.compactMap { Self(rawValue: $0.palette(dark: false).storedAs) }
@@ -62,7 +64,7 @@ enum JerreaderThemePreferences {
     static func current(defaults: UserDefaults = .standard) -> JerreaderThemeColorChoice {
         JerreaderThemeColorChoice(
             rawValue: defaults.string(forKey: storageKey) ?? ""
-        ) ?? .ocean
+        ) ?? .native
     }
 
     static func appearanceMode(defaults: UserDefaults = .standard) -> JerreaderAppearanceMode {
@@ -159,12 +161,18 @@ enum JerreaderTheme {
     static var secondaryText: Color { color(\.secondaryText) }
     static var paper: Color { color(\.homePaper) }
     static var raisedPaper: Color { paper }
-    static var mutedSurface: Color { canvas }
+    static var mutedSurface: Color { mutedSurface(for: JerreaderThemePreferences.current()) }
+    static func mutedSurface(for choice: JerreaderThemeColorChoice) -> Color {
+        choice == .native ? color(\.label[0], for: choice) : canvas(for: choice)
+    }
     static var line: Color { color(\.separator) }
 
     // Existing accent controls are independent of a storefront's primary button.
     static var primaryAction: Color { accent }
-    static var onPrimaryAction: Color { dynamic(light: 0xFFFFFF, dark: 0x0B0F14) }
+    static var onPrimaryAction: Color { onPrimaryAction(for: JerreaderThemePreferences.current()) }
+    static func onPrimaryAction(for choice: JerreaderThemeColorChoice) -> Color {
+        choice == .native ? color(\.buttonText, for: choice) : dynamic(light: 0xFFFFFF, dark: 0x0B0F14)
+    }
 
     static let shadow = Color.black.opacity(0.07)
     static let deepShadow = Color.black.opacity(0.10)
@@ -208,7 +216,7 @@ struct JerreaderPressButtonStyle: ButtonStyle {
 }
 
 private struct JerreaderRevealModifier: ViewModifier {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.storeReducedMotion) private var reduceMotion
     @State private var isVisible = false
 
     let order: Int

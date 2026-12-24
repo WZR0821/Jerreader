@@ -63,7 +63,7 @@ struct SentencePracticeView: View {
 
 private struct SentencePracticeEditor: View {
     @Environment(\.modelContext) private var context
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.storeReducedMotion) private var reduceMotion
     @Query private var words: [WordLookupRecord]
     let record: TranslationFavoriteRecord
     @State private var answer: String

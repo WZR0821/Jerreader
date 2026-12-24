@@ -323,13 +323,7 @@ struct HomeDeskView: View {
         line = nil
         crop = nil
         guard !hidden, let book, book.lastOpenedAt != nil else { return }
-        let id = book.id
-        var query = FetchDescriptor<ReadSentenceRecord>(predicate: #Predicate {
-            $0.bookID == id && $0.origin != "page" && $0.providerIdentifier != "demo" &&
-                $0.sourceText != "" && $0.translatedText != ""
-        }, sortBy: [SortDescriptor(\.lastReadAt, order: .reverse), SortDescriptor(\.sentenceKey)])
-        query.fetchLimit = 1
-        guard let item = try? context.fetch(query).first else { return }
+        guard let item = latestHomeLine(for: book.id, in: context) else { return }
         line = item
         if book.format == .comic, let file = item.cropFileName {
             let url = LearningStore.cropURL(forFileName: file)
@@ -339,6 +333,17 @@ struct HomeDeskView: View {
         }
     }
 }
+/// The sentence the home page quotes for a book (`home_desk.json`), shared by
+/// the desk and by 原生's 接着读 card.
+@MainActor func latestHomeLine(for id: UUID, in context: ModelContext) -> ReadSentenceRecord? {
+    var query = FetchDescriptor<ReadSentenceRecord>(predicate: #Predicate {
+        $0.bookID == id && $0.origin != "page" && $0.providerIdentifier != "demo" &&
+            $0.sourceText != "" && $0.translatedText != ""
+    }, sortBy: [SortDescriptor(\.lastReadAt, order: .reverse), SortDescriptor(\.sentenceKey)])
+    query.fetchLimit = 1
+    return try? context.fetch(query).first
+}
+
 private struct DeskRibbon: View {
     let progress: Double
     let pad: Bool
