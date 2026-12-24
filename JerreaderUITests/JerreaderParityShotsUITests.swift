@@ -861,7 +861,11 @@ final class JerreaderParityShotsUITests: XCTestCase {
         element("review-reveal").tap()
         XCTAssertTrue(app.buttons["认识"].firstMatch.waitForExistence(timeout: 6))
         attach(prefix + "review")
-        backIfThere()
+        // In iPad landscape the sidebar control precedes the navigation back button.
+        let back = app.navigationBars.buttons["BackButton"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 6))
+        back.tap()
+        XCTAssertTrue(element("today-start-review").waitForExistence(timeout: 8))
         for (title, anchor, page) in [("词句本", "notebook-segments", "notebook"),
                                       ("练习", "practice-recent", "practice"),
                                       ("翻译", "standalone-translation-input", "translate")] {
