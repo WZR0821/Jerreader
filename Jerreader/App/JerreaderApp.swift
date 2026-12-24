@@ -6,6 +6,11 @@ struct JerreaderApp: App {
     private let modelContainer: ModelContainer?
     private let storeErrorDescription: String?
 
+#if DEBUG
+    @State private var replayReady = false
+    @State private var replayFailure: String?
+#endif
+
     init() {
         do {
 #if DEBUG
@@ -26,7 +31,14 @@ struct JerreaderApp: App {
                 // 2.10.0 (R3): every fixture launch starts without the demo flag, so 看演示 is offered again.
                 UserDefaults.standard.removeObject(forKey: DemoLearningData.flagKey)
                 let schema = Schema(versionedSchema: JerreaderSchemaV7.self)
-                let container = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
+                let config: ModelConfiguration
+                if let name = ProcessInfo.processInfo.environment["JERREADER_QUIZ_STORE"], let id = UUID(uuidString: name) {
+                    let url = FileManager.default.temporaryDirectory.appendingPathComponent("quiz-" + id.uuidString + ".store")
+                    config = ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .none)
+                } else {
+                    config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+                }
+                let container = try ModelContainer(for: schema, configurations: [config])
                 if !ProcessInfo.processInfo.arguments.contains("--jerreader-learning-ui-empty") {
                     try LearningUIFixture.seed(container.mainContext)
                 }
@@ -88,7 +100,15 @@ struct JerreaderApp: App {
     var body: some Scene {
         WindowGroup {
 #if DEBUG
-            if ProcessInfo.processInfo.arguments.contains("--jerreader-store-background-home") {
+            if let modelContainer, !replayReady, ProcessInfo.processInfo.arguments.contains("--jerreader-learning-ui-fixture"),
+               let data = ProcessInfo.processInfo.environment["JERREADER_QUIZ_REPLAY"] {
+                Text(replayFailure ?? "正在回放本机题组").task {
+                    do {
+                        try await LearningUIFixture.replay(data, in: modelContainer.mainContext)
+                        replayReady = true
+                    } catch { replayFailure = "回放失败 " + String(describing: error) }
+                }
+            } else if ProcessInfo.processInfo.arguments.contains("--jerreader-store-background-home") {
                 JerreaderCanvasBackground(home: true)
                     .modifier(LearningFixtureColorScheme(scheme: learningFixtureColorScheme))
             } else if ProcessInfo.processInfo.arguments.contains("--jerreader-store-background-page") {
@@ -99,6 +119,8 @@ struct JerreaderApp: App {
                       let width = Int(ProcessInfo.processInfo.arguments[i + 1]), [390, 580, 670].contains(width) {
                 mainContent.frame(width: CGFloat(width))
                     .environment(\.horizontalSizeClass, width < 600 ? .compact : .regular)
+            } else if ProcessInfo.processInfo.arguments.contains("--jerreader-compact-review") {
+                mainContent.frame(width: 375, height: 667).environment(\.horizontalSizeClass, .compact)
             } else if ProcessInfo.processInfo.arguments.contains("--jerreader-store-narrow") {
                 // A constrained pane exercises the same fallback on iPad without
                 // manipulating the host window manager or any neighbouring app.

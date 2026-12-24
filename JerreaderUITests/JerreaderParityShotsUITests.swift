@@ -540,13 +540,16 @@ final class JerreaderParityShotsUITests: XCTestCase {
     }
 
     private func storeLaunch(_ raw: String, _ page: String, many: Bool = false,
-                             empty: Bool = false, texture: Bool = true, narrow: Bool = false, opaque: Bool = false, short: Bool = false) {
+                             empty: Bool = false, texture: Bool = true, narrow: Bool = false, opaque: Bool = false, short: Bool = false,
+                             longCards: Bool = false, compactReview: Bool = false) {
         let reduction = short && page == "settings" ? max(0, Int(app.frame.height.rounded()) - 432) : 0
         app?.terminate()
         app = XCUIApplication()
         var args = ["--jerreader-learning-ui-fixture", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
                     "-ApplePersistenceIgnoreState", "YES", "-appearance.theme-color", raw,
                     "-appearance.backdrop-glow", texture ? "YES" : "NO", "-library.directoryMode", "NO"]
+        if longCards { args.append("--jerreader-long-review") }
+        if compactReview { args.append("--jerreader-compact-review") }
         if page == "today" { args.append("--jerreader-learning-ui-open") }
         if page == "settings" { args.append("--jerreader-store-settings") }
         if page.hasPrefix("background-") { args.append("--jerreader-store-" + page) }
@@ -661,6 +664,161 @@ final class JerreaderParityShotsUITests: XCTestCase {
         storeLaunch("ocean", "settings", short: true)
         checkHeader("settings")
         app.terminate()
+    }
+
+    func testStudyOfflineQuizToSingleBookReview() throws {
+        executionTimeAllowance = 360
+        setAppearance(dark: false)
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "quiz_replay", withExtension: "json"))
+        let json = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        let cases = try XCTUnwrap(json["cases"] as? [[String: Any]])
+        let item = cases[1]
+        XCTAssertEqual(item["only"] as? String, "w")
+        let raw = try JSONSerialization.data(withJSONObject: item.filter { ["rows", "raw", "accepted"].contains($0.key) })
+        let store = UUID().uuidString
+        func open(_ value: String) {
+            app?.terminate()
+            app = XCUIApplication()
+            app.launchArguments = ["--jerreader-learning-ui-fixture", "--jerreader-learning-ui-empty",
+                "--jerreader-learning-ui-open", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+            app.launchEnvironment["JERREADER_QUIZ_STORE"] = store
+            app.launchEnvironment["JERREADER_QUIZ_REPLAY"] = value
+            app.launch()
+        }
+        func press(_ target: XCUIElement, _ name: String) throws {
+            guard target.waitForExistence(timeout: 12) else { throw NSError(domain: "找不到 " + name, code: 1) }
+            for _ in 0..<4 where !target.isHittable { app.swipeUp() }
+            XCTAssertTrue(target.isHittable, name)
+            target.tap()
+        }
+        open(String(decoding: raw, as: UTF8.self))
+        try press(element("today-quiz-start"), "开始已备题")
+        let choices = ["准备", "无聊", "教给我", "并不是", "感觉", "不用着急", "握", "清楚地"]
+        for (i, answer) in choices.enumerated() {
+            let button = app.buttons.matching(NSPredicate(format: "label == %@", answer)).firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 8))
+            attach("u4-replay-question-\(i + 1)")
+            try press(button, answer)
+            let feedback = element("quiz-result")
+            XCTAssertTrue(feedback.waitForExistence(timeout: 8))
+            XCTAssertEqual(feedback.label, [1, 2].contains(i) ? "答错了" : "答对了")
+            if i == 2 { attach("u4-replay-explanation") }
+            try press(element("quiz-next"), "下一题")
+        }
+        XCTAssertTrue(element("quiz-score").waitForExistence(timeout: 8))
+        XCTAssertEqual(element("quiz-score").label, "答对 6 / 8")
+        try press(app.buttons["取消选择無茶"].firstMatch, "只收任せる")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "收这个词：任せる")).firstMatch.exists)
+        attach("u4-replay-result")
+        try press(element("quiz-review-add"), "加入今天")
+        XCTAssertTrue(element("quiz-review-undo").waitForExistence(timeout: 4))
+        attach("u4-replay-added")
+        try press(element("quiz-done"), "完成")
+        XCTAssertTrue(element("today-start-review").waitForExistence(timeout: 8))
+        XCTAssertEqual(element("today-due-new").label, "到期 1 · 新 0")
+        attach("u4-replay-due")
+        try press(element("today-manual-review"), "自己选")
+        try press(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "按书")).firstMatch, "按书")
+        try press(app.buttons["中日阅读练习"].firstMatch, "中日阅读练习")
+        XCTAssertTrue(element("review-manual-start").waitForExistence(timeout: 8))
+        attach("u4-replay-picker")
+        try press(element("review-manual-start"), "开始复习")
+        try press(element("review-reveal"), "显示释义")
+        attach("u4-replay-review")
+        try press(app.buttons["认识"].firstMatch, "认识")
+        XCTAssertTrue(element("review-result").waitForExistence(timeout: 8))
+        XCTAssertEqual(element("review-result").label, "本组 1 张 · 认识 1 · 模糊 0 · 不认识 0")
+        attach("u4-replay-graded")
+        try press(element("review-continue"), "继续读")
+        XCTAssertTrue(element("learning-reader-stub-title").waitForExistence(timeout: 8))
+        XCTAssertEqual(element("learning-reader-stub-title").label, "中日阅读练习")
+        attach("u4-replay-source")
+        open("lookup")
+        XCTAssertTrue(element("today-start-review").waitForExistence(timeout: 10))
+        XCTAssertEqual(element("today-due-new").label, "到期 1 · 新 0")
+        attach("u4-replay-reopened")
+    }
+
+    func testStudyLight() { studyPages(dark: false) }
+    func testStudyDark() { studyPages(dark: true) }
+    func testStudyLandscapeLight() { studyPages(dark: false, landscape: true) }
+    func testStudyLandscapeDark() { studyPages(dark: true, landscape: true) }
+    func testStudyNarrow() { studyPages(dark: false, narrow: true) }
+
+    private func studyPages(dark: Bool, landscape: Bool = false, narrow: Bool = false) {
+        executionTimeAllowance = 420
+        setAppearance(dark: dark)
+        defer { XCUIDevice.shared.orientation = .portrait }
+        XCUIDevice.shared.orientation = landscape ? .landscapeLeft : .portrait
+        for raw in narrow ? ["ocean"] : ["ocean", "amber"] {
+            let prefix = "u4-" + (raw == "ocean" ? "glass-" : "library-") + (dark ? "dark-" : "light-") +
+                (landscape ? "landscape-" : narrow ? "390pt-" : "portrait-")
+            storeLaunch(raw, "today", narrow: narrow)
+            if landscape { XCTAssertGreaterThan(app.frame.width, app.frame.height) }
+            XCTAssertTrue(element("today-ring").waitForExistence(timeout: 8))
+            attach(prefix + "today")
+            for (title, anchor, page) in [("词句本", "notebook-segments", "notebook"),
+                                          ("练习", "practice-recent", "practice"),
+                                          ("翻译", "standalone-translation-input", "translate")] {
+                tab(title)
+                XCTAssertTrue(element(anchor).waitForExistence(timeout: 8), title)
+                attach(prefix + page)
+            }
+            storeLaunch(raw, "settings", narrow: narrow)
+            attach(prefix + "settings")
+            if tapIfThere(element("themeSettingsLink"), "themeSettingsLink") {
+                XCTAssertTrue(element("themeSwatch-ocean").waitForExistence(timeout: 8))
+                attach(prefix + "themes")
+            }
+        }
+    }
+
+    func testStudyLongReview() {
+        setAppearance(dark: false)
+        for compact in [true, false] {
+            let prefix = compact ? "u4-review-375x667-" : "u4-review-"
+            storeLaunch("ocean", "today", longCards: true, compactReview: compact)
+            guard tapIfThere(element("today-start-review"), "today-start-review") else { return }
+            let reveal = element("review-reveal")
+            XCTAssertTrue(reveal.waitForExistence(timeout: 10))
+            attach(prefix + "front")
+            let sheet = element("review-sheet")
+            guard sheet.waitForExistence(timeout: 8) else { return XCTFail("Missing card scroll area") }
+            sheet.swipeRight()
+            XCTAssertTrue(reveal.isHittable)
+            XCTAssertFalse(app.buttons["认识"].exists)
+            reveal.tap()
+            let known = app.buttons["认识"].firstMatch
+            XCTAssertTrue(known.waitForExistence(timeout: 6))
+            attach(prefix + "back")
+            for label in ["不认识", "模糊", "认识"] { XCTAssertTrue(app.buttons[label].firstMatch.isHittable, label) }
+            sheet.swipeUp()
+            XCTAssertTrue(known.isHittable)
+            sheet.swipeRight()
+            let progress = element("review-progress")
+            func verify(_ done: Int) {
+                let expected = "本组已完成 \(done) / 5"
+                let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", expected), object: progress)
+                XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 6), .completed, expected)
+            }
+            verify(1)
+            if compact { continue }
+            reveal.tap()
+            app.buttons["模糊"].firstMatch.doubleTap()
+            verify(2)
+            reveal.tap()
+            attach(prefix + "sentence")
+            sheet.swipeLeft()
+            verify(3)
+            reveal.tap()
+            attach(prefix + "comic")
+            known.tap()
+            verify(4)
+            reveal.tap()
+            known.tap()
+            XCTAssertTrue(app.staticTexts["本组 5 张 · 认识 3 · 模糊 1 · 不认识 1"].firstMatch.waitForExistence(timeout: 8))
+            attach(prefix + "end")
+        }
     }
 
     func testStoreGlassLight() { storeGlass(false) }

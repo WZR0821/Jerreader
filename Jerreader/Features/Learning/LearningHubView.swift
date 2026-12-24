@@ -199,14 +199,13 @@ private struct LearningPracticeView: View {
         LearningPage(embedded: true, lazyRows: false) {
             Text(LearningLoop.local).font(.headline).frame(maxWidth: .infinity, alignment: .leading)
             RecentPracticePanel()
-            Text(LearningLoop.ai).font(.headline).frame(maxWidth: .infinity, alignment: .leading)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 158, maximum: 330), spacing: 10)], spacing: 10) {
                 NavigationLink { QuizSetupView() } label: {
-                    tool("AI 出题", detail: "选择翻译缓存或收藏，联网可能产生费用", icon: "questionmark.bubble", tint: JerreaderTheme.accent)
+                    tool("AI 出题", detail: "会用你的密钥，联网可能产生费用", icon: "questionmark.bubble", tint: JerreaderTheme.accent)
                 }
                 .accessibilityIdentifier("practice-quiz")
                 NavigationLink { SentencePracticeView() } label: {
-                    tool("原句挖空", detail: "用收藏的原句回忆词语与表达", icon: "note.text", tint: JerreaderTheme.vermilion)
+                    tool("原句挖空", detail: "本机练习，用收藏的原句回忆词语与表达", icon: "note.text", tint: JerreaderTheme.vermilion)
                 }
                 .accessibilityIdentifier("practice-cloze")
                 NavigationLink { QuizHistoryView() } label: {

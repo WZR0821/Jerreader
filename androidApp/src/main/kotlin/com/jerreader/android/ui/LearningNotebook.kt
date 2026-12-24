@@ -9,6 +9,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import com.jerreader.shared.ui.StoreShelf
@@ -550,7 +552,10 @@ private fun NotebookStatusBar(
     onSelect: (VocabularyStatus?) -> Unit
 ) {
     val palette = jerreaderPalette
-    val shape = RoundedCornerShape(JerreaderRadius.control)
+    val p = palette.store
+    val shape = RoundedCornerShape(p.radii.drawer.dp)
+    val brass = p.theme == com.jerreader.shared.ui.StoreTheme.LIBRARY
+    val handle = if (brass) p.gold else p.paperSecondary
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         learningStatusBarOrder.chunked(2).forEach { pair ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -561,10 +566,13 @@ private fun NotebookStatusBar(
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 56.dp)
-                            .clip(shape)
-                            .background(if (isSelected) tint.copy(alpha = tint.alpha * 0.16f) else palette.mutedSurface, shape)
-                            .then(if (isSelected) Modifier.border(1.5.dp, tint, shape) else Modifier)
+                            .heightIn(min = 61.dp)
+                            .shadow(if (isSelected) 5.dp else 2.dp, shape)
+                            .background(p.homePaper)
+                            .background(Brush.verticalGradient(listOf(
+                                if (isSelected) tint.copy(alpha = .18f) else Color.White.copy(alpha = .10f),
+                                (if (brass) p.gold else p.accent).copy(alpha = if (brass) .23f else .08f))))
+                            .border(if (isSelected) 1.5.dp else .8.dp, if (isSelected) p.text else handle.copy(alpha = .45f), shape)
                             .clickable(role = Role.Button) { onSelect(if (isSelected) null else item) }
                             .semantics { contentDescription = "${item.title} $number"; this.selected = isSelected }
                             .testTag("notebook-status-${item.storageId}"),
@@ -581,7 +589,10 @@ private fun NotebookStatusBar(
                             style = JerreaderLearningType.caption,
                             color = jerreaderPalette.store.text
                         )
-                        Box(Modifier.padding(top = 2.dp).size(20.dp, 3.dp).background(tint.copy(alpha = .72f), androidx.compose.foundation.shape.CircleShape))
+                        Box(Modifier.padding(top = 3.dp, bottom = 4.dp).size(24.dp, 6.dp)
+                            .shadow(2.dp, RoundedCornerShape(bottomStart = 3.dp, bottomEnd = 3.dp))
+                            .background(Brush.verticalGradient(listOf(
+                                if (brass) Color(0xfff5d78c) else p.homePaper, if (brass) Color(0xffb8832c) else handle))))
                     }
                 }
             }

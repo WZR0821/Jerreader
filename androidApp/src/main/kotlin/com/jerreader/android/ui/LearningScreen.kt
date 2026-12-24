@@ -695,7 +695,10 @@ private fun TranslationTool(graph: AppGraph, showsChatGPTPlanIndicator: Boolean 
     val noteLine = with(LocalDensity.current) { noteStyle.lineHeight.toDp() }
     val resultLeast = if (wordMode) 104.dp else 126.dp
     val reducedMotion = LocalJerreaderReduceMotion.current
-    val sheetShape = RoundedCornerShape(palette.store.radii.translateOuter.dp)
+    val outer = palette.store.radii.translateOuter.dp
+    val inner = palette.store.radii.translateInner.dp
+    val sheetShape = RoundedCornerShape(outer, outer, inner, inner)
+    val lowerShape = RoundedCornerShape(inner, inner, outer, outer)
     var turnTarget by remember { mutableStateOf(0f) }
     var turningText by remember { mutableStateOf("") }
     val turn = remember { Animatable(0f) }
@@ -832,7 +835,13 @@ private fun TranslationTool(graph: AppGraph, showsChatGPTPlanIndicator: Boolean 
             }
         }
 
-        InputFooter(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)
+        InputFooter(Modifier.fillMaxWidth().drawWithContent {
+            val half = size.height / 2
+            drawRect(palette.store.homePaper, size = androidx.compose.ui.geometry.Size(size.width, half + 1))
+            drawRect(palette.store.homePaper.copy(alpha = .74f), topLeft = androidx.compose.ui.geometry.Offset(0f, half),
+                size = androidx.compose.ui.geometry.Size(size.width, half))
+            drawContent()
+        }.padding(horizontal = 8.dp)
             .glassSurface(RoundedCornerShape(palette.store.radii.translateBar.dp), GlassRole.Track, palette.store.homePaper)
             .padding(7.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -890,7 +899,7 @@ private fun TranslationTool(graph: AppGraph, showsChatGPTPlanIndicator: Boolean 
                 }
         Box(Modifier.fillMaxWidth().stretch().squeezes(resultLeast)) {
             Column(Modifier.fillMaxWidth()
-                .glassSurface(sheetShape, GlassRole.Track, palette.store.homePaper, opacity = .74f).clip(sheetShape)) {
+                .glassSurface(lowerShape, GlassRole.Track, palette.store.homePaper, opacity = .74f).clip(lowerShape)) {
             Column(
                 modifier = Modifier
                     .weight(1f)

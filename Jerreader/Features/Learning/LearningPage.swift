@@ -152,7 +152,59 @@ enum LearningUIFixture {
     static let bookTitle = "中日阅读练习"
     static let comicTitle = "漫画练习"
 
+    /// The UI test owns the recording. The app receives just the rows and the recorded response.
+    static func replay(_ input: String, in context: ModelContext) async throws {
+        if input == "lookup" {
+            // Verify the persisted grade before using the same dictionary and relookup services as the reader.
+            let favorites = try context.fetch(FetchDescriptor<WordLookupRecord>()).filter(\.isFavorite)
+            guard favorites.count == 1, let word = favorites.first, word.lemma == "任せる",
+                  !LearningStore.state(of: word).answers.isEmpty, LearningStore.dueWordCount(in: context) == 0,
+                  let hit = await QuizReviewCandidate.lookup("任せて", language: .japanese, source: word.sentenceContext ?? "") else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            let previous = Date().addingTimeInterval(-86_400)
+            let record = try WordLookupStore.record(hit, sourceBookID: word.sourceBookID, sourceBookTitle: word.sourceBookTitle, in: context)
+            guard record.id == word.id, LearningStore.applyRelookup(to: record, previousLookupAt: previous, in: context),
+                  LearningStore.dueWordCount(in: context) == 1 else { throw CocoaError(.fileReadCorruptFile) }
+            return
+        }
+        struct Recording: Decodable {
+            struct Row: Decodable { let source: String; let translation: String }
+            let rows: [Row]
+            let raw: String
+            let accepted: [Int]
+        }
+        let recording = try JSONDecoder().decode(Recording.self, from: Data(input.utf8))
+        let now = Date()
+        let book = BookRecord(title: bookTitle, author: "Jerreader", language: "ja",
+            localFileName: "replay.epub", fileFingerprint: "replay", lastOpenedAt: now)
+        context.insert(book)
+        for (index, item) in recording.rows.enumerated() {
+            let date = now.addingTimeInterval(-Double(index))
+            let cache = TranslationCacheRecord(cacheKey: "replay-\(index)", sourceText: item.source, translatedText: item.translation,
+                sourceLanguage: .japanese, targetLanguage: .simplifiedChinese, providerIdentifier: "offline", providerVersion: "1")
+            cache.lastAccessedAt = date
+            context.insert(cache)
+            ReadSentenceStore.record(ReadSentenceInput(bookID: book.id, bookTitle: bookTitle, sourceText: item.source,
+                translatedText: item.translation, sourceLanguage: "ja", targetLanguage: "zh-Hans", providerIdentifier: "offline",
+                locatorJSON: #"{"href":"fixture-chapter.xhtml","type":"application/xhtml+xml","locations":{"progression":0.4}}"#, date: date), in: context)
+        }
+        try context.save()
+        let raw = recording.raw
+        let mock = MockLearningAI { $0.system == QuizAuthorPrompt.audit ? nil : raw }
+        let worker = QuizPrepareTaskHandler(context: context, ai: mock)
+        let queue = LearningTaskQueue(context: context, onWiFi: { false })
+        let payload = #"{"count":10,"prepared":true,"scope":{"type":"word_meaning"}}"#
+        let task = queue.enqueue(kind: .quizPrepare, dedupeKey: "offline", payloadJson: payload, auto: false)
+        _ = await queue.runNext { try await worker.handle($0) }
+        guard task?.state == "succeeded",
+              try context.fetchCount(FetchDescriptor<QuizQuestionRecord>()) == recording.accepted.count else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+    }
+
     static func seed(_ context: ModelContext) throws {
+        let longCards = ProcessInfo.processInfo.arguments.contains("--jerreader-long-review")
         let now = Date()
         let day: TimeInterval = 86_400
         let book = BookRecord(title: bookTitle, author: "Jerreader", language: "ja",
@@ -207,7 +259,10 @@ enum LearningUIFixture {
         ) throws -> WordLookupRecord {
             let record = WordLookupRecord(
                 explanation: WordExplanation(surfaceForm: surface, lemma: surface, reading: reading,
-                    language: .japanese, partOfSpeech: nil, definitions: [meaning], usageNote: nil, sentenceContext: sentence),
+                    language: .japanese, partOfSpeech: nil, definitions: longCards && surface == "食べる" ? [
+                        "吃，进食。朝ご飯を食べる，吃早饭。", "品尝，尝一尝刚端上来的菜肴。", "用餐，和朋友一起在车站附近的小店吃饭。",
+                        "靠某种工作维持生活。小説を書いて食べる。", "消耗，耗费时间、金钱等资源。", "日常口语里也用于说吃点心或吃水果。"
+                    ] : [meaning], usageNote: nil, sentenceContext: sentence),
                 sourceBookID: book.id, sourceBookTitle: book.title, isFavorite: favorite, isInHistory: history)
             if let review { record.reviewData = try JSONEncoder().encode(review) }
             context.insert(record)
@@ -270,7 +325,8 @@ enum LearningUIFixture {
         // Only in the lookup history.
         _ = try word("図書館", reading: "としょかん", meaning: "图书馆", sentence: nil, review: nil, favorite: false)
 
-        let sentence = TranslationFavoriteRecord(favoriteKey: "ui-sentence", sourceText: "毎日、日本語の本を読む。",
+        let sentence = TranslationFavoriteRecord(favoriteKey: "ui-sentence", sourceText: longCards ?
+            String(repeating: "朝の駅で電車を待ちながら、毎日少しずつ日本語の本を読む。", count: 4) : "毎日、日本語の本を読む。",
             translatedText: "每天读日语书。", sourceLanguage: .japanese, targetLanguage: .simplifiedChinese,
             providerIdentifier: "UI fixture", bookID: book.id, bookTitle: book.title, locatorJSON: bookLocator)
         sentence.practiceData = try JSONEncoder().encode(SentencePractice(answer: "読む", prompt: "毎日、日本語の本を［____］。"))

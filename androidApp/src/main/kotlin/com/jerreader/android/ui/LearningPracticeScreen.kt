@@ -90,18 +90,17 @@ fun LearningPracticeScreen(
                 RecentPracticePanel(graph, onGuide)
             }
         }
-        item(key = "ai-label") { Text(LearningLoop.AI, style = JerreaderLearningType.headline) }
         item(key = "tools") {
             val narrow = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 370 ||
                 androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.25f
             val cards: List<@Composable () -> Unit> = listOf(
                 { PracticeToolRow(
-                    "AI 出题", "选择翻译缓存或收藏，联网可能产生费用", JerreaderIcon.SPARKLES, palette.accent,
+                    "AI 出题", "会用你的密钥，联网可能产生费用", JerreaderIcon.SPARKLES, palette.accent,
                     { onOpen(LearningPracticeTool.QUIZ) }, Modifier.testTag("practice-quiz"),
                     customIcon = { QuestionBubbleGlyph(it, Modifier.size(20.dp)) }
                 ) },
                 { PracticeToolRow(
-                    "原句挖空", "用收藏的原句回忆词语与表达", JerreaderIcon.NOTE, palette.vermilion,
+                    "原句挖空", "本机练习，用收藏的原句回忆词语与表达", JerreaderIcon.NOTE, palette.vermilion,
                     { onOpen(LearningPracticeTool.CLOZE) }, Modifier.testTag("practice-cloze")
                 ) },
                 { PracticeToolRow(

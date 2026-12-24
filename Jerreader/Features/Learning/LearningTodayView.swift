@@ -272,14 +272,10 @@ struct LearningTodayView: View {
         let summary = overview.summary
         let done = !summary.hasWork && summary.reviewed > 0
         let layout = typeSize >= .xxLarge ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
+        let cap: CGFloat = typeSize >= .xxLarge ? 64 : 34
+        let span: CGFloat = done ? 174 : typeSize >= .xxLarge ? 166 : 138
         return VStack(spacing: 0) {
-            TodayDividers(summary: summary)
-            if done {
-                Text("今天的做完了").font(.title3.weight(.semibold))
-                    .frame(maxWidth: .infinity).padding(.vertical, 14)
-                    .background(JerreaderTheme.paper).padding(.horizontal, 10)
-                    .accessibilityIdentifier("today-finished")
-            }
+            Color.clear.frame(height: cap + span)
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     Text("今天复习").font(.headline)
@@ -311,8 +307,12 @@ struct LearningTodayView: View {
                         .accessibilityIdentifier("today-manual-review")
                 }
             }
-            .padding(14)
-            .background { StorePanel(kind: .hero, raised: true) }
+            .padding(.horizontal, 17).padding(.vertical, 12)
+            .frame(minHeight: done ? 66 : 118)
+            .background { TodayLip() }
+        }
+        .background {
+            TodayDividers(overview: overview, cap: cap, done: done)
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: done)
     }
@@ -627,7 +627,7 @@ struct RecentPracticePanel: View {
             }.font(.subheadline.weight(.semibold)).padding(.horizontal, 10).frame(minHeight: 44)
                 .background(StorePanel(kind: .label))
             HStack(spacing: 8) {
-                PracticeManuscript(source: sample).modifier(PaperTurn(degrees: turning ? 88 : 0))
+                PracticeManuscript(source: sample, prompt: cacheLines.dropFirst(cacheOffset).first?.translatedText ?? filtered.first?.translatedText ?? "雨停了。").modifier(PaperTurn(degrees: turning ? 88 : 0))
                 if cacheLines.count > 5 {
                     Button(action: shuffle) {
                         Image(systemName: "arrow.triangle.2.circlepath").font(.title3)
@@ -637,7 +637,7 @@ struct RecentPracticePanel: View {
             }
             LearningActions {
                 Button("练最近译句") { launch = PracticeLaunch(sentences: Array(filtered.prefix(5))) }
-                    .disabled(filtered.isEmpty).accessibilityIdentifier("practice-recent")
+                    .buttonStyle(LearningActionStyle(kind: .filled)).disabled(filtered.isEmpty).accessibilityIdentifier("practice-recent")
                 if !cacheLines.isEmpty {
                     Button("从翻译缓存出题 · 本机练习") {
                         cacheOffset = 0
@@ -1023,46 +1023,105 @@ private struct OrganizeSelection: View {
 }
 
 /// Tabs extend from three sheets. Only the paper moves, leaving buttons readable on entry.
+private struct TodayLip: View {
+    var look = StoreAppearance()
+    var body: some View {
+        let p = look.palette
+        let shape = UnevenRoundedRectangle(topLeadingRadius: p.radii.todayTabs, bottomLeadingRadius: p.radii.heroPanel,
+            bottomTrailingRadius: p.radii.heroPanel, topTrailingRadius: p.radii.todayTabs)
+        shape.fill(LinearGradient(colors: [p.canvas.storeColor.opacity(look.solid ? 1 : 0.70),
+                                           p.canvas.storeColor.opacity(look.solid ? 1 : 0.91)], startPoint: .top, endPoint: .bottom))
+            .overlay(shape.strokeBorder(p.edge.storeColor, lineWidth: 1))
+            .shadow(color: .black.opacity(0.16), radius: 5, y: -2)
+    }
+}
+
 private struct TodayDividers: View {
-    let summary: LearningTodaySummary
+    let overview: LearningOverview
+    let cap: CGFloat
+    let done: Bool
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var inPlace = false
     var look = StoreAppearance()
 
     var body: some View {
         let p = look.palette
-        let counts = [summary.due, summary.new, summary.reviewed]
-        let titles = ["到期", "新", "已复习"]
-        let inks = [JerreaderTheme.accent, JerreaderTheme.gold, JerreaderTheme.jade]
-        return HStack(spacing: 5) {
-            ForEach(0..<3, id: \.self) { i in
-                VStack(spacing: 2) {
-                    Text(titles[i]).font(.caption.weight(.medium))
-                    Text(String(counts[i])).font(.title2.weight(.semibold)).monospacedDigit()
+        let summary = overview.summary
+        let depth = done ? 1 : min(3, max(1, summary.sessionCount))
+        ZStack(alignment: .top) {
+            StorePanel(kind: .hero, raised: true).padding(.top, cap - 9)
+            ZStack(alignment: .top) {
+                ForEach(0..<3, id: \.self) { n in
+                    divider(2 - n).offset(y: inPlace || reduced ? 0 : 96)
+                        .animation(reduced ? nil : .easeOut(duration: 0.56).delay(0.042 * Double(n)), value: inPlace)
                 }
-                .foregroundStyle(p.paperText.storeColor)
-                .frame(maxWidth: .infinity).padding(.top, 10).padding(.bottom, 16)
-                .background {
-                    let shape = UnevenRoundedRectangle(topLeadingRadius: p.radii.todayTabs, topTrailingRadius: p.radii.todayTabs)
-                    ZStack(alignment: .top) {
-                        p.homePaper.storeColor
-                        inks[i].opacity(0.10)
-                        if look.scenes { StoreTexture(name: "paper").opacity(0.25) }
-                        Rectangle().fill(inks[i]).frame(height: 4)
-                    }.clipShape(shape).overlay(shape.strokeBorder(JerreaderTheme.line, lineWidth: 0.7))
+                ForEach(0..<depth, id: \.self) { n in
+                    sheet(depth - 1 - n)
+                        .offset(y: inPlace || reduced ? 0 : 96)
+                        .animation(reduced ? nil : .easeOut(duration: 0.56).delay(0.042 * Double(n + 3)), value: inPlace)
                 }
-                .offset(y: inPlace || reduced ? CGFloat(i) * 3 : 96)
-                .animation(reduced ? nil : .easeOut(duration: 0.56).delay(0.042 * Double(i)), value: inPlace)
+            }
+            .clipped().padding(.bottom, 13)
+            .accessibilityElement(children: .ignore).accessibilityLabel(summary.detail)
+            .accessibilityIdentifier("today-due-new")
+            if done {
+                Text("今天的做完了").font(.title3.weight(.semibold)).foregroundStyle(p.paperText.storeColor)
+                    .padding(.top, cap + 84).accessibilityIdentifier("today-finished")
             }
         }
-        .padding(.horizontal, 12).padding(.top, 2)
-        .background(alignment: .bottom) {
-            RoundedRectangle(cornerRadius: p.radii.todayTabs).fill(JerreaderTheme.text.opacity(0.10)).frame(height: 40)
-        }
-        .clipped().padding(.bottom, -9)
-        .accessibilityElement(children: .ignore).accessibilityLabel(summary.detail)
-        .accessibilityIdentifier("today-due-new")
         .onAppear { inPlace = true }
+    }
+
+    private func divider(_ i: Int) -> some View {
+        let p = look.palette
+        let summary = overview.summary
+        let counts = [summary.due, summary.new, summary.reviewed]
+        let title = ["到期", "新", "已复习"][i] + " " + String(counts[i])
+        let tint = [p.accent, p.gold, p.success][i].storeColor.opacity(0.23)
+        let tab = UnevenRoundedRectangle(topLeadingRadius: p.radii.todayTabs, topTrailingRadius: p.radii.todayTabs)
+        return VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                ForEach(0..<3, id: \.self) { slot in
+                    Color.clear.frame(maxWidth: .infinity).frame(height: cap)
+                        .overlay {
+                            if slot == i {
+                                Text(title).font(.subheadline.weight(.semibold)).monospacedDigit()
+                                    .foregroundStyle(p.paperText.storeColor).lineLimit(2)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                    .background(tint).background(p.homePaper.storeColor)
+                                    .clipShape(tab).padding(.horizontal, 3)
+                            }
+                        }
+                }
+            }
+            RoundedRectangle(cornerRadius: 8).fill(tint).background(p.homePaper.storeColor, in: RoundedRectangle(cornerRadius: 8))
+                .shadow(color: .black.opacity(0.15), radius: 2, y: -1)
+        }.padding(.horizontal, 17).padding(.top, CGFloat(2 - i) * 4)
+    }
+
+    private func sheet(_ i: Int) -> some View {
+        let p = look.palette
+        let shape = RoundedRectangle(cornerRadius: min(10, p.radii.heroPanel))
+        return ZStack(alignment: .top) {
+            p.homePaper.storeColor
+            if look.scenes { StoreTexture(name: "paper").opacity(0.27) }
+            if i == 0 && !done {
+                Text(overview.firstBook).font(.footnote).foregroundStyle(p.paperSecondary.storeColor)
+                    .lineLimit(1).frame(maxWidth: .infinity, alignment: .trailing).padding(.horizontal, 14).padding(.top, 8)
+                Circle().fill(p.text.storeColor.opacity(0.32)).frame(width: 12, height: 12)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 14).padding(.top, 49)
+                Text(overview.firstCard).font(.system(size: overview.firstCard.count > 8 ? 21 : 38, weight: .semibold, design: .serif))
+                    .foregroundStyle(p.paperText.storeColor).multilineTextAlignment(.center)
+                    .lineLimit(2).padding(.horizontal, 32).padding(.top, 30)
+            }
+            ForEach(0..<4, id: \.self) { line in
+                Rectangle().fill(p.accent.storeColor.opacity(0.27)).frame(height: 1)
+                    .padding(.horizontal, 20).padding(.top, 106 + 24 * CGFloat(line))
+            }
+        }
+        .clipShape(shape).overlay(shape.strokeBorder(JerreaderTheme.line, lineWidth: 0.6))
+        .shadow(color: .black.opacity(0.18), radius: 3, y: -1)
+        .padding(.horizontal, 15 + CGFloat(i * 2)).padding(.top, cap + CGFloat(30 - 6 * i))
     }
 }
 
@@ -1077,6 +1136,7 @@ private nonisolated struct PaperTurn: AnimatableModifier {
 
 private struct PracticeManuscript: View {
     let source: String
+    let prompt: String
     var look = StoreAppearance()
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var visible = 0
@@ -1086,19 +1146,33 @@ private struct PracticeManuscript: View {
         let term = ReaderPracticeRules.missingWord(source)
         let text = term.count >= 2 && term != source ? source.replacingOccurrences(of: term, with: String(repeating: "＿", count: term.count)) : source
         let letters = Array(text.prefix(20))
-        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 10), spacing: 0) {
-            ForEach(0..<20, id: \.self) { i in
-                let letter = i < letters.count ? String(letters[i]) : ""
-                Text(letter == "＿" ? "" : letter)
-                    .font(.system(.body, design: .serif)).lineLimit(1).minimumScaleFactor(0.6)
-                    .foregroundStyle(p.paperText.storeColor).opacity(i < visible ? 1 : 0)
-                    .frame(maxWidth: .infinity, minHeight: 30)
-                    .background(letter == "＿" ? p.highlight.storeColor : .clear)
-                    .border(p.paperSecondary.storeColor.opacity(0.30), width: 0.5)
-            }
+        let ink: UInt32 = switch p.theme {
+        case .glass: p.danger
+        case .library: p.gold
+        case .wisteria: p.accent
+        case .concrete: p.paperSecondary
         }
-        .padding(8).background(p.homePaper.storeColor).shadow(color: .black.opacity(0.10), radius: 3, y: 2)
-        .accessibilityElement(children: .ignore).accessibilityLabel(text)
+        let rule = ink.storeColor.opacity(0.48)
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(prompt).font(.callout.weight(.medium)).lineLimit(2).foregroundStyle(p.paperText.storeColor)
+            Rectangle().fill(rule).frame(height: 1)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 10), spacing: 8) {
+                ForEach(0..<20, id: \.self) { i in
+                    let letter = i < letters.count ? String(letters[i]) : ""
+                    Text(letter == "＿" ? "" : letter)
+                        .font(.system(size: 20, design: .serif)).lineLimit(1).minimumScaleFactor(0.6)
+                        .foregroundStyle(p.paperText.storeColor).opacity(i < visible ? 1 : 0)
+                        .frame(maxWidth: .infinity, minHeight: 30)
+                        .background(letter == "＿" ? p.highlight.storeColor : .clear)
+                        .border(rule, width: 0.5)
+                }
+            }
+            Rectangle().fill(rule).frame(height: 1)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 14).frame(minHeight: 143)
+        .background(p.homePaper.storeColor, in: UnevenRoundedRectangle(bottomLeadingRadius: 12, bottomTrailingRadius: 12))
+        .shadow(color: .black.opacity(0.10), radius: 3, y: 2)
+        .accessibilityElement(children: .ignore).accessibilityLabel(prompt + " " + text)
         .task(id: text) {
             visible = reduced ? letters.count : 0
             if !reduced {

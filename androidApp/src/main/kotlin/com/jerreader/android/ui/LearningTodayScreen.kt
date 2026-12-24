@@ -1,6 +1,11 @@
 package com.jerreader.android.ui
 
 import android.widget.Toast
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -61,6 +66,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.text
+import com.jerreader.shared.ui.currentGlassLevel
+import com.jerreader.shared.ui.GlassLevel
 import com.jerreader.shared.ui.LocalJerreaderReduceMotion
 import com.jerreader.shared.ui.LocalJerreaderBackdropGlow
 import com.jerreader.shared.ui.StoreShelf
@@ -165,7 +172,7 @@ fun LearningTodayScreen(
                 if (data != null) {
                     val group = prepared
                     if (group?.status == "doing") TodayResumeRow(group) { onOpenQuiz(group.id) }
-                    if (!data.isEmpty) TodayReviewCard(data.summary, onPickReview) { onStartReview(null, null) }
+                    if (!data.isEmpty) TodayReviewCard(data, onPickReview) { onStartReview(null, null) }
                     if (group?.status == "ready") TodayResumeRow(group) { onOpenQuiz(group.id) }
                     val sizes = totals
                     if (data.isEmpty && sizes == (0 to 0) && group == null) {
@@ -217,68 +224,105 @@ fun LearningTodayScreen(
 // MARK: 复习
 
 @Composable
-private fun TodayReviewCard(summary: LearningTodaySummary, onPick: () -> Unit, onStart: () -> Unit) {
+private fun TodayReviewCard(overview: LearningOverview, onPick: () -> Unit, onStart: () -> Unit) {
+    val summary = overview.summary
     val p = jerreaderPalette.store
     val reduced = LocalJerreaderReduceMotion.current
     val done = !summary.hasWork && summary.reviewed > 0
     val counts = listOf(summary.due, summary.new, summary.reviewed)
     val titles = listOf("到期", "新", "已复习")
     val colors = listOf(p.accent, p.gold, p.success)
-    val tabs = RoundedCornerShape(topStart = p.radii.todayTabs.dp, topEnd = p.radii.todayTabs.dp)
-    Column(Modifier.fillMaxWidth().then(if (reduced) Modifier else Modifier.animateContentSize(tween(350)))) {
-        Box(Modifier.fillMaxWidth().clipToBounds()) {
-            Box(Modifier.fillMaxWidth().height(40.dp).align(Alignment.BottomCenter).background(p.text.copy(alpha = .1f), tabs))
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp).testTag("today-due-new")
-                .clearAndSetSemantics { text = androidx.compose.ui.text.AnnotatedString(summary.detail) },
-                horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                repeat(3) { i ->
-                    val rise = remember { Animatable(if (reduced) 0f else 96f) }
-                    LaunchedEffect(reduced) {
-                        if (reduced) rise.snapTo(0f)
-                        else rise.animateTo(0f, tween(560, delayMillis = 42 * i, easing = LinearOutSlowInEasing))
+    val large = androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.3f
+    val solid = currentGlassLevel() == GlassLevel.Opaque
+    val lip = RoundedCornerShape(topStart = p.radii.todayTabs.dp, topEnd = p.radii.todayTabs.dp,
+        bottomStart = p.radii.heroPanel.dp, bottomEnd = p.radii.heroPanel.dp)
+    val card = RoundedCornerShape(minOf(10f, p.radii.heroPanel).dp)
+    val tabHeight = if (large) 64.dp else 34.dp
+    @Composable fun rise(index: Int): Modifier {
+        val shift = remember(reduced) { Animatable(if (reduced) 0f else 96f) }
+        LaunchedEffect(reduced) {
+            if (!reduced) shift.animateTo(0f, tween(560, delayMillis = 42 * index, easing = LinearOutSlowInEasing))
+        }
+        return Modifier.graphicsLayer { translationY = shift.value * density }
+    }
+    Box(Modifier.fillMaxWidth().then(if (reduced) Modifier else Modifier.animateContentSize(tween(350)))) {
+        Box(Modifier.matchParentSize().padding(top = tabHeight - 9.dp).storePanel(StorePanelKind.HERO, raised = true))
+        Box(Modifier.matchParentSize().padding(bottom = 13.dp).clipToBounds()
+            .testTag("today-due-new").clearAndSetSemantics { text = androidx.compose.ui.text.AnnotatedString(summary.detail) }) {
+            for (i in 2 downTo 0) {
+                val ink = colors[i]
+                val tab = RoundedCornerShape(topStart = p.radii.todayTabs.dp, topEnd = p.radii.todayTabs.dp)
+                Column(Modifier.fillMaxSize().padding(horizontal = 17.dp).padding(top = ((2-i)*4).dp).then(rise(2-i))) {
+                    Row(Modifier.fillMaxWidth()) {
+                        if (i > 0) Box(Modifier.weight(i.toFloat()))
+                        Box(Modifier.weight(1f).padding(horizontal = 3.dp).height(tabHeight)
+                            .background(p.homePaper, tab).background(ink.copy(alpha = .23f), tab), contentAlignment = Alignment.Center) {
+                            Text(titles[i] + " " + counts[i], color = p.paperText, style = JerreaderLearningType.subheadline,
+                                fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (i < 2) Box(Modifier.weight((2-i).toFloat()))
                     }
-                    Column(Modifier.weight(1f).graphicsLayer { translationY = (rise.value + 3 * i) * density }
-                        .clip(tabs).background(p.homePaper).background(colors[i].copy(alpha = .10f))
-                        .then(if (LocalJerreaderBackdropGlow.current) Modifier.storeTexture("paper", .25f) else Modifier)
-                        .border(.7.dp, p.separator, tabs).padding(bottom = 12.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(Modifier.fillMaxWidth().height(4.dp).background(colors[i]))
-                        Text(titles[i], Modifier.padding(top = 6.dp), style = JerreaderLearningType.caption, color = p.paperText)
-                        Text(counts[i].toString(), style = MaterialTheme.typography.titleLarge, color = p.paperText)
+                    Box(Modifier.fillMaxSize().shadow(2.dp, card).background(p.homePaper).background(ink.copy(alpha = .23f)))
+                }
+            }
+            val depth = if (done) 1 else summary.sessionCount.coerceIn(1, 3)
+            for (i in depth-1 downTo 0) {
+                Box(Modifier.fillMaxSize().padding(horizontal = (15 + 2*i).dp)
+                    .padding(top = tabHeight + (30 - i*6).dp).then(rise(5-i))
+                    .shadow(3.dp, card).background(p.homePaper)
+                    .then(if (LocalJerreaderBackdropGlow.current) Modifier.storeTexture("paper", .27f) else Modifier)
+                    .border(.6.dp, p.separator, card)) {
+                    if (i == 0) {
+                        Box(Modifier.align(Alignment.TopStart).offset(14.dp, 49.dp).size(12.dp)
+                            .background(p.text.copy(alpha = .32f), CircleShape).border(1.dp, p.separator, CircleShape))
+                        Text(overview.firstBook, Modifier.align(Alignment.TopEnd).padding(horizontal = 14.dp, vertical = 8.dp),
+                            style = JerreaderLearningType.footnote, color = p.paperSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (!done) Text(overview.firstCard, Modifier.align(Alignment.TopCenter)
+                            .padding(horizontal = 32.dp).padding(top = 30.dp),
+                            style = JerreaderLearningType.title3, fontSize = if (overview.firstCard.length > 8 || large) 21.sp else 38.sp,
+                            fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Serif, color = p.paperText,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        repeat(4) { line ->
+                            Box(Modifier.padding(horizontal = 20.dp).padding(top = (106 + 24 * line).dp)
+                                .fillMaxWidth().height(1.dp).background(p.accent.copy(alpha = .27f)))
+                        }
                     }
                 }
             }
         }
-        if (done) Text("今天的做完了", Modifier.padding(horizontal = 10.dp).fillMaxWidth().background(p.homePaper)
-            .padding(14.dp).testTag("today-finished"), color = p.paperText, style = JerreaderLearningType.title3)
-        Column(Modifier.fillMaxWidth().storePanel(StorePanelKind.HERO, raised = true).padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("今天复习", Modifier.weight(1f), style = JerreaderLearningType.headline)
-                Text("已复习 ${summary.reviewed} 张", style = JerreaderLearningType.subheadline)
-            }
-            androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(7.dp).testTag("today-ring")
-                .clearAndSetSemantics { contentDescription = "今天已复习 ${summary.reviewed} 张，共 ${summary.total} 张" }) {
-                val n = summary.total.coerceIn(1, (size.width / 2.dp.toPx()).toInt().coerceAtLeast(1))
-                val step = size.width / n
-                repeat(n) { i ->
-                    drawRoundRect(if (i < summary.fraction * n) p.accent else p.text.copy(alpha = .15f),
-                        androidx.compose.ui.geometry.Offset(step * i, 0f),
-                        androidx.compose.ui.geometry.Size(step - minOf(step * .2f, 3.dp.toPx()), size.height),
-                        androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()))
+        Column(Modifier.fillMaxWidth().padding(top = tabHeight + (if (done) 174.dp else if (large) 166.dp else 138.dp))) {
+            Column(Modifier.fillMaxWidth().shadow(5.dp, lip).background(Brush.verticalGradient(listOf(
+                p.canvas.copy(alpha = if (solid) 1f else .70f), p.canvas.copy(alpha = if (solid) 1f else .91f))), lip).border(1.dp, p.edge, lip)
+                .heightIn(min = if (done) 66.dp else 118.dp).padding(horizontal = 17.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("今天复习", Modifier.weight(1f), style = JerreaderLearningType.headline)
+                    Text("已复习 ${summary.reviewed} 张", style = JerreaderLearningType.subheadline)
                 }
-            }
-            val large = androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.3f
-            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp), maxItemsInEachRow = if (large) 1 else 2) {
-                if (summary.hasWork) LearningButton(onClick = onStart,
-                    modifier = Modifier.weight(1f).testTag("today-start-review"), kind = LearningButtonKind.FILLED,
-                    fullWidth = true) { Text(summary.buttonTitle) }
-                LearningButton(onClick = onPick, kind = LearningButtonKind.TINTED, modifier = Modifier.testTag("today-manual-review")) {
-                    Text("自己选")
+                androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(7.dp).testTag("today-ring")
+                    .clearAndSetSemantics { contentDescription = "今天已复习 ${summary.reviewed} 张，共 ${summary.total} 张" }) {
+                    val n = summary.total.coerceIn(1, (size.width / 2.dp.toPx()).toInt().coerceAtLeast(1))
+                    val step = size.width / n
+                    repeat(n) { i ->
+                        drawRoundRect(if (i < summary.fraction * n) p.accent else p.text.copy(alpha = .15f),
+                            androidx.compose.ui.geometry.Offset(step * i, 0f),
+                            androidx.compose.ui.geometry.Size(step - minOf(step * .2f, 3.dp.toPx()), size.height),
+                            androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()))
+                    }
+                }
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp), maxItemsInEachRow = if (large) 1 else 2) {
+                    if (summary.hasWork) LearningButton(onClick = onStart,
+                        modifier = Modifier.weight(1f).testTag("today-start-review"), kind = LearningButtonKind.FILLED,
+                        fullWidth = true) { Text(summary.buttonTitle) }
+                    LearningButton(onClick = onPick, kind = LearningButtonKind.TINTED, modifier = Modifier.testTag("today-manual-review")) {
+                        Text("自己选")
+                    }
                 }
             }
         }
+        if (done) Text("今天的做完了", Modifier.align(Alignment.TopCenter).padding(top = tabHeight + 84.dp)
+            .testTag("today-finished"), color = p.paperText, style = JerreaderLearningType.title3)
     }
 }
 

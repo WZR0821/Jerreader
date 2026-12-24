@@ -26,6 +26,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.room.withTransaction
@@ -146,7 +151,9 @@ internal fun RecentPracticePanel(graph: AppGraph, onGuide: () -> Unit) {
     val reduce = LocalJerreaderReduceMotion.current
     val rotation = remember { Animatable(0f) }
     val turnScope = rememberCoroutineScope()
-    val sample = cacheLines.getOrNull(cacheOffset)?.source ?: filtered.firstOrNull()?.source ?: "雨がやんだ。"
+    val current = cacheLines.getOrNull(cacheOffset) ?: filtered.firstOrNull()
+    val sample = current?.source ?: "雨がやんだ。"
+    val prompt = current?.result?.translatedText ?: "雨停了。"
     Column(Modifier.fillMaxWidth().storePanel(StorePanelKind.HERO).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth().storePanel(StorePanelKind.LABEL), verticalAlignment = Alignment.CenterVertically) {
@@ -167,7 +174,7 @@ internal fun RecentPracticePanel(graph: AppGraph, onGuide: () -> Unit) {
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PracticeManuscript(sample, Modifier.weight(1f).graphicsLayer {
+            PracticeManuscript(sample, prompt, Modifier.weight(1f).graphicsLayer {
                 rotationX = rotation.value
                 transformOrigin = TransformOrigin(.5f, 0f)
                 cameraDistance = 15 * density
@@ -186,7 +193,7 @@ internal fun RecentPracticePanel(graph: AppGraph, onGuide: () -> Unit) {
             }
         }
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            TextButton(colors = sceneColors, onClick = { start(filtered.take(5)) }, enabled = filtered.isNotEmpty(),
+            Button(onClick = { start(filtered.take(5)) }, enabled = filtered.isNotEmpty(),
                 modifier = Modifier.testTag("practice-recent")) { Text("练最近译句") }
             if (cacheLines.isNotEmpty()) TextButton(colors = sceneColors, onClick = {
                 cacheOffset = 0
@@ -404,7 +411,7 @@ private fun PracticeDialog(graph: AppGraph, lines: List<PracticeLine>, review: B
 }
 
 @Composable
-private fun PracticeManuscript(source: String, modifier: Modifier) {
+private fun PracticeManuscript(source: String, prompt: String, modifier: Modifier) {
     val p = jerreaderPalette.store
     val reduced = LocalJerreaderReduceMotion.current
     val sample = remember(source) {
@@ -417,7 +424,18 @@ private fun PracticeManuscript(source: String, modifier: Modifier) {
         visible = if (reduced) letters.size else 0
         if (!reduced) for (index in letters.indices) { visible = index + 1; kotlinx.coroutines.delay(46) }
     }
-    Column(modifier.background(p.homePaper).padding(8.dp).clearAndSetSemantics { contentDescription = sample }) {
+    val rule = when (p.theme) {
+        com.jerreader.shared.ui.StoreTheme.GLASS -> p.danger
+        com.jerreader.shared.ui.StoreTheme.LIBRARY -> p.gold
+        com.jerreader.shared.ui.StoreTheme.WISTERIA -> p.accent
+        else -> p.paperSecondary
+    }.copy(alpha = .48f)
+    Column(modifier.shadow(3.dp, RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp))
+        .background(p.homePaper).heightIn(min = 143.dp).padding(horizontal = 12.dp, vertical = 14.dp)
+        .clearAndSetSemantics { contentDescription = prompt + " " + sample }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(prompt, color = p.paperText, fontSize = 16.sp, fontWeight = FontWeight.Medium,
+            maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Box(Modifier.fillMaxWidth().height(1.dp).background(rule))
         repeat(2) { row ->
             Row(Modifier.fillMaxWidth()) {
                 repeat(10) { col ->
@@ -425,11 +443,13 @@ private fun PracticeManuscript(source: String, modifier: Modifier) {
                     val ch = letters.getOrNull(i).orEmpty()
                     Box(Modifier.weight(1f).heightIn(min = 30.dp)
                         .then(if (ch == "＿") Modifier.background(p.highlight) else Modifier)
-                        .border(.5.dp, p.paperSecondary.copy(alpha = .30f)), contentAlignment = Alignment.Center) {
-                        Text(if (i < visible && ch != "＿") ch else "", color = p.paperText, maxLines = 1, fontFamily = FontFamily.Serif)
+                        .border(.5.dp, rule), contentAlignment = Alignment.Center) {
+                        Text(if (i < visible && ch != "＿") ch else "", color = p.paperText, maxLines = 1,
+                            fontSize = 20.sp, fontFamily = FontFamily.Serif)
                     }
                 }
             }
         }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(rule))
     }
 }

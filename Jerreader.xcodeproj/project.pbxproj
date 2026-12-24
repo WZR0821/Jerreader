@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		C4A000000000000000000001 /* quiz_replay.json in Resources */ = {isa = PBXBuildFile; fileRef = C4B000000000000000000001 /* quiz_replay.json */; };
 		F52B00000000000000000004 /* PhotoScanSettingsAndSourceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F52A00000000000000000004 /* PhotoScanSettingsAndSourceTests.swift */; };
 		F52B00000000000000000003 /* PhotoScanCloudAssist.swift in Sources */ = {isa = PBXBuildFile; fileRef = F52A00000000000000000003 /* PhotoScanCloudAssist.swift */; };
 		F52B00000000000000000002 /* PhotoScanSettingsSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = F52A00000000000000000002 /* PhotoScanSettingsSection.swift */; };
@@ -326,6 +327,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		C4B000000000000000000001 /* quiz_replay.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = shared/parity/quiz_replay.json; sourceTree = SOURCE_ROOT; };
 		F52A00000000000000000004 /* PhotoScanSettingsAndSourceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoScanSettingsAndSourceTests.swift; sourceTree = "<group>"; };
 		F52A00000000000000000003 /* PhotoScanCloudAssist.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoScanCloudAssist.swift; sourceTree = "<group>"; };
 		F52A00000000000000000002 /* PhotoScanSettingsSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoScanSettingsSection.swift; sourceTree = "<group>"; };
@@ -1036,6 +1038,7 @@
 				13EC52D386E2A52ED3C87BA7 /* U0ProbeUITests.swift */,
 				F2C000000000000000000001 /* JerreaderTabBarMotionUITests.swift */,
 				F2C000000000000000000002 /* JerreaderParityShotsUITests.swift */,
+				C4B000000000000000000001 /* quiz_replay.json */,
 				F2B000000000000000000001 /* JerreaderWindowUITests.swift */,
 				F3E000000000000000000005 /* JerreaderTapWordAlignmentUITests.swift */,
 				F2D000000000000000000002 /* JerreaderR2UITests.swift */,
@@ -1247,6 +1250,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				C4A000000000000000000001 /* quiz_replay.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -131,6 +131,8 @@ struct ReadingBookRow: Identifiable {
 }
 
 struct LearningOverview {
+    var firstCard = ""
+    var firstBook = ""
     var summary = LearningTodaySummary()
     var books: [ReadingBookRow] = []
     /// 新收 N: words and favorite sentences collected since the last review.
@@ -159,6 +161,15 @@ enum LearningOverviewBuilder {
         let words = ((try? context.fetch(FetchDescriptor<WordLookupRecord>())) ?? []).filter { !$0.lookupKey.hasPrefix("demo|") }
         let favorites = words.filter(\.isFavorite)
         let sentences = (try? context.fetch(FetchDescriptor<TranslationFavoriteRecord>())) ?? []
+        if let first = session.first {
+            if let word = favorites.first(where: { $0.id == first.id }) {
+                overview.firstCard = word.surfaceForm
+                overview.firstBook = word.sourceBookTitle ?? ""
+            } else if let line = sentences.first(where: { $0.id == first.id }) {
+                overview.firstCard = line.sourceText
+                overview.firstBook = line.bookTitle ?? ""
+            }
+        }
         overview.notebookWordCount = favorites.count
         overview.notebookSentenceCount = sentences.count
         overview.isEmpty = favorites.isEmpty && sentences.isEmpty

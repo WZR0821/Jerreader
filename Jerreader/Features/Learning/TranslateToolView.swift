@@ -562,8 +562,11 @@ struct TranslateToolView: View {
     /// points apart. Spare height goes mostly to the result: the input grows
     /// a little, the output takes the rest. When height is short, the output
     /// gives way.
-    private var sourcePaper: some View {
-        let shape = RoundedRectangle(cornerRadius: storeLook.palette.radii.translateOuter)
+    private func sourcePaper(wide: Bool) -> some View {
+        let r = storeLook.palette.radii
+        let shape = UnevenRoundedRectangle(topLeadingRadius: r.translateOuter,
+            bottomLeadingRadius: wide ? r.translateOuter : r.translateInner,
+            bottomTrailingRadius: r.translateInner, topTrailingRadius: wide ? r.translateInner : r.translateOuter)
         return sourceInput
             .foregroundStyle(JerreaderTheme.color(\.paperText))
             .background {
@@ -586,7 +589,11 @@ struct TranslateToolView: View {
     }
 
     private func glassPage(wide: Bool) -> some View {
-        translationOutput.background(StorePanel(kind: .hero, radius: storeLook.palette.radii.translateOuter))
+        let r = storeLook.palette.radii
+        let shape = UnevenRoundedRectangle(topLeadingRadius: r.translateInner,
+            bottomLeadingRadius: wide ? r.translateInner : r.translateOuter, bottomTrailingRadius: r.translateOuter,
+            topTrailingRadius: wide ? r.translateOuter : r.translateInner)
+        return translationOutput.background(StorePanel(kind: .hero, radius: 0).clipShape(shape))
             .overlay {
                 if !reduceMotion {
                     TranslationLeaf(degrees: swapTurn, text: leaf, wide: wide)
@@ -599,14 +606,19 @@ struct TranslateToolView: View {
         FillStack {
             languageBar
             if wide {
-                HStack(spacing: 8) {
-                    sourcePaper.frame(maxWidth: .infinity)
-                    translationBar(vertical: true)
-                    glassPage(wide: true).frame(maxWidth: .infinity)
+                HStack(spacing: -14) {
+                    sourcePaper(wide: true).padding(.trailing, 14).frame(maxWidth: .infinity)
+                        .background(JerreaderTheme.paper.padding(.leading, 24))
+                    translationBar(vertical: true).padding(.vertical, 8).zIndex(1)
+                    glassPage(wide: true).padding(.leading, 14).frame(maxWidth: .infinity)
+                        .background(JerreaderTheme.paper.opacity(0.74).padding(.trailing, 24))
                 }.padding(.top, 8).frame(minHeight: 310, maxHeight: .infinity).stretch(.infinity)
             } else {
-                sourcePaper.padding(.top, 6).stretch(110)
-                translationBar(vertical: false).padding(.horizontal, 8).padding(.vertical, 4).zIndex(1)
+                sourcePaper(wide: false).padding(.top, 6).stretch(110)
+                translationBar(vertical: false).padding(.horizontal, 8)
+                    .background {
+                        VStack(spacing: 0) { JerreaderTheme.paper; JerreaderTheme.paper.opacity(0.74) }
+                    }.zIndex(1)
                 glassPage(wide: false).stretch(.infinity).squeezes()
             }
         }

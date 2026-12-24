@@ -372,8 +372,14 @@ struct VocabularyView: View {
         .disabled(data.words.allSatisfy { !$0.isFavorite } && data.sentences.isEmpty)
     }
 
+    private var drawerLook = StoreAppearance()
+
     private func statusBar(_ counts: [VocabularyStatus: Int]) -> some View {
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 5), GridItem(.flexible())], spacing: 5) {
+        let p = drawerLook.palette
+        let brass = p.theme == .library
+        let handle = (brass ? p.gold : p.paperSecondary).storeColor
+        let shape = RoundedRectangle(cornerRadius: p.radii.drawer)
+        return LazyVGrid(columns: [GridItem(.flexible(), spacing: 5), GridItem(.flexible())], spacing: 5) {
             ForEach(VocabularyStatus.barOrder, id: \.self) { item in
                 let selected = status == item
                 let number = counts[item] ?? 0
@@ -386,19 +392,20 @@ struct VocabularyView: View {
                             .monospacedDigit()
                             .foregroundStyle(item.tint)
                         Text(item.title).font(.caption).foregroundStyle(JerreaderTheme.text)
-                        Capsule().fill(item.tint.opacity(0.72)).frame(width: 20, height: 3).padding(.bottom, 4)
+                        UnevenRoundedRectangle(bottomLeadingRadius: 3, bottomTrailingRadius: 3)
+                            .fill(LinearGradient(colors: [brass ? Color(red: 0.96, green: 0.84, blue: 0.55) : p.homePaper.storeColor,
+                                                          brass ? Color(red: 0.72, green: 0.51, blue: 0.17) : handle],
+                                                 startPoint: .top, endPoint: .bottom))
+                            .frame(width: 24, height: 6).shadow(color: .black.opacity(0.24), radius: 1, y: 1).padding(.bottom, 4)
                     }
-                    .frame(maxWidth: .infinity, minHeight: 56)
-                    .background(
-                        selected ? item.tint.opacity(0.16) : JerreaderTheme.mutedSurface,
-                        in: RoundedRectangle(cornerRadius: JerreaderRadius.control, style: .continuous)
-                    )
-                    .overlay {
-                        if selected {
-                            RoundedRectangle(cornerRadius: JerreaderRadius.control, style: .continuous)
-                                .strokeBorder(item.tint, lineWidth: 1.5)
-                        }
+                    .frame(maxWidth: .infinity, minHeight: 61)
+                    .background {
+                        shape.fill(p.homePaper.storeColor)
+                        shape.fill(LinearGradient(colors: [selected ? item.tint.opacity(0.18) : .white.opacity(0.10),
+                                          (brass ? p.gold : p.accent).storeColor.opacity(brass ? 0.23 : 0.08)],
+                                          startPoint: .top, endPoint: .bottom))
                     }
+                    .overlay(shape.strokeBorder(selected ? p.text.storeColor : handle.opacity(0.45), lineWidth: selected ? 1.5 : 0.8))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

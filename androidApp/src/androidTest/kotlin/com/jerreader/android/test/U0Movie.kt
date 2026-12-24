@@ -27,7 +27,7 @@ internal class U0Movie(name: String, private val seconds: Int = 12) {
     }
 
     init {
-        require(name.matches(Regex("u[03]-[a-z]+")))
+        require(name.matches(Regex("u[034]-[a-z]+")))
         Thread(task, "U0 movie").start()
     }
 

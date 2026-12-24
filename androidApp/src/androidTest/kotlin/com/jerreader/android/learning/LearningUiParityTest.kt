@@ -733,6 +733,80 @@ class LearningUiParityTest {
         }
     }
 
+    @Test fun studyOfflineQuizToSingleBookReview() {
+        val replay = instrumentation.context.assets.open("quiz_replay.json").bufferedReader().use {
+            org.json.JSONObject(it.readText()).getJSONArray("cases").getJSONObject(1)
+        }
+        check(replay.getString("only") == "w")
+        val store = java.util.UUID.randomUUID().toString()
+        val movie = com.jerreader.android.test.U0Movie("u4-replay", 100)
+        fun reveal(text: String): AccessibilityNodeInfo {
+            repeat(7) {
+                find(text)?.let { return it }
+                if (it == 0) settleScreen() else scrollForward()
+            }
+            return waitFor(text)
+        }
+        try {
+            val context = instrumentation.targetContext
+            ActivityScenario.launch<LearningUiFixtureActivity>(Intent(context, LearningUiFixtureActivity::class.java)
+                .putExtra("empty", true).putExtra("replayStore", store).putExtra("quizReplay", replay.toString())).use {
+                waitFor("今天")
+                tapNode(reveal("开始已备题"))
+                val choices = listOf("准备", "无聊", "教给我", "并不是", "感觉", "不用着急", "握", "清楚地")
+                for ((i, choice) in choices.withIndex()) {
+                    val option = reveal(choice)
+                    capture("u4-replay-question-" + (i + 1))
+                    tapNode(option)
+                    val next = if (i < choices.lastIndex) "下一题" else "看结果"
+                    reveal(next)
+                    if (i == 2) capture("u4-replay-explanation")
+                    tap(next)
+                }
+                waitFor("对了 6 / 8 道")
+                waitFor("答错或用过提示")
+                reveal("收这个词：任せる")
+                capture("u4-replay-result")
+                fun checked(node: AccessibilityNodeInfo?): List<AccessibilityNodeInfo> {
+                    if (node == null) return emptyList()
+                    if (node.isCheckable && node.isChecked && node.isClickable) return listOf(node)
+                    return (0 until node.childCount).flatMap { checked(node.getChild(it)) }
+                }
+                val boxes = checked(instrumentation.uiAutomation.rootInActiveWindow).sortedBy { boundsOf(it).top }
+                assertEquals(2, boxes.size)
+                tapNode(boxes.first())
+                tapNode(reveal("把选中的 1 条加进今天的复习"))
+                waitFor("已加进今天的复习")
+                capture("u4-replay-added")
+                tapNode(reveal("完成"))
+                waitFor("开始复习 · 1")
+                waitFor("到期 1 · 新 0")
+                capture("u4-replay-due")
+                tap("自己选")
+                tap("全部书籍")
+                tap("中日阅读练习")
+                waitFor("任せる")
+                capture("u4-replay-picker")
+                tap("开始复习 · 1 张")
+                waitFor("本组已完成 0 / 1")
+                tap("显示释义")
+                waitFor("回到原文")
+                capture("u4-replay-review")
+                tap("认识")
+                waitFor("本组 1 张 · 认识 1 · 模糊 0 · 不认识 0")
+                capture("u4-replay-graded")
+                tap("继续读《中日阅读练习》")
+                assertEquals("ui-book", waitForOpened(1).bookId)
+            }
+            ActivityScenario.launch<LearningUiFixtureActivity>(Intent(context, LearningUiFixtureActivity::class.java)
+                .putExtra("empty", true).putExtra("replayStore", store).putExtra("replayLookup", true)).use {
+                waitFor("开始复习 · 1")
+                waitFor("到期 1 · 新 0")
+                capture("u4-replay-reopened")
+            }
+        } finally { movie.finish() }
+    }
+
     @Test fun studyGlassLight() = studyPages(JerreaderAccent.OCEAN, false)
     @Test fun studyLibraryLight() = studyPages(JerreaderAccent.AMBER, false)
     @Test fun studyGlassDark() = studyPages(JerreaderAccent.OCEAN, true)

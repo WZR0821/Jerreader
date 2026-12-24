@@ -111,6 +111,8 @@ data class ReadingBookRow(
 }
 
 data class LearningOverview(
+    val firstCard: String = "",
+    val firstBook: String = "",
     val summary: LearningTodaySummary = LearningTodaySummary(),
     val books: List<ReadingBookRow> = emptyList(),
     /** 新收 N: words and saved sentences collected since the last review. */
@@ -162,8 +164,14 @@ object LearningOverviewBuilder {
                     canPractice = repository.reviewSession(book.id, bookOrder, nowMillis).isNotEmpty()
                 )
             }
+        val first = session.firstOrNull()
+        val word = words.firstOrNull { it.lookupKey == first?.id }
+        val sentence = sentences.firstOrNull { it.favoriteKey == first?.id }
         return assemble(words, sentences, encounters, rows, counts, session.size, nowMillis, zone,
-            repository.suspendedReviews().map { it.value })
+            repository.suspendedReviews().map { it.value }).copy(
+            firstCard = word?.surfaceForm ?: sentence?.sourceText.orEmpty(),
+            firstBook = word?.sourceBookTitle ?: sentence?.bookTitle.orEmpty()
+        )
     }
 
     /** The pure part: everything except what [LearningRecordRepository] answers. */

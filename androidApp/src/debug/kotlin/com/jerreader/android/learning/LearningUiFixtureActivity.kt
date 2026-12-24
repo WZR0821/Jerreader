@@ -1,6 +1,13 @@
 package com.jerreader.android.learning
 
 import android.os.Bundle
+import com.jerreader.android.translation.MockStructuredAI
+import com.jerreader.shared.ai.AITask
+import com.jerreader.shared.ai.AITaskStatus
+import com.jerreader.shared.ai.AITrigger
+import com.jerreader.shared.ai.QuizAuthorPrompt
+import com.jerreader.shared.translation.ReadingOrigin
+import org.json.JSONObject
 import androidx.compose.ui.unit.dp
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
@@ -24,7 +31,7 @@ import com.jerreader.shared.ui.JerreaderAccent
 import com.jerreader.shared.ui.jerreaderCanvasBackground
 import kotlinx.coroutines.launch
 
-/** Debug-only, unexported activity. Learning records exist only in memory. */
+/** Debug-only, unexported activity. Only a named replay test uses an isolated on-disk store. */
 class LearningUiFixtureActivity : ComponentActivity() {
     private var coverSelection: ((String) -> Unit)? = null
     private var fixtureGraph: AppGraph? = null
@@ -41,6 +48,35 @@ class LearningUiFixtureActivity : ComponentActivity() {
         coverSelection = null
         if (uri != null) selected?.invoke(uri.toString())
     }
+    /** The test APK supplies local, recorded answers. Only the in-memory fixture sees them. */
+    private suspend fun seedReplay(db: JerreaderDatabase, replay: JSONObject) = with(LearningUiFixtureSeed) {
+        val now = System.currentTimeMillis()
+        db.bookDao().insert(BookEntity(id = BOOK_ID, title = BOOK_TITLE, author = "Jerreader", language = "ja",
+            publicationFileName = "replay.epub", coverFileName = null, fingerprint = "replay",
+            fileSize = 0, publicationLastModified = 0, importedAtEpochMillis = now,
+            lastOpenedAtEpochMillis = now, locatorJson = null, preferencesJson = null))
+        val rows = replay.getJSONArray("rows")
+        val dao = db.learningAiDao()
+        for (i in 0 until rows.length()) {
+            val row = rows.getJSONObject(i)
+            val text = row.getString("source")
+            val result = row.getString("translation")
+            val stamp = now - i * 1000L
+            db.translationCacheDao().upsert(TranslationCacheEntity("replay-" + i, text, "JAPANESE",
+                "CHINESE_SIMPLIFIED", "offline", result, "offline", stamp, stamp))
+            ReadSentenceRecorder(dao, clock = { stamp }).write(ReadSentenceInput(
+                ReadingOrigin(BOOK_ID, BOOK_TITLE, locatorJson = BOOK_LOCATOR), text, result,
+                LanguageCode.JAPANESE, LanguageCode.CHINESE_SIMPLIFIED, "offline"))
+        }
+        val ai = MockStructuredAI { if (it.system == QuizAuthorPrompt.AUDIT) null else replay.getString("raw") }
+        val payload = """{"count":10,"prepared":true,"scope":{"type":"word_meaning"}}"""
+        val task = AITask("replay", "quiz_prepare", "offline", AITrigger.Manual, payload, AITaskStatus.Running,
+            1, now, now, lastError = null)
+        val worker = QuizPrepareTaskHandler(dao, ai, sourceRows = QuizSources(db)::seeds, database = db)
+        check(worker.handle(task).success)
+        check(dao.allQuizQuestions().size == replay.getJSONArray("accepted").length())
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // Match the production activity, including the system bar appearance
         // inherited from the platform when this window attaches.
@@ -53,7 +89,9 @@ class LearningUiFixtureActivity : ComponentActivity() {
         // The application's background warmup also installs a process-wide usage sink.
         // Finish that one first, so the fixture retains the in-memory sink it installs.
         (application as com.jerreader.android.JerreaderApplication).graph
-        val db = Room.inMemoryDatabaseBuilder(this, JerreaderDatabase::class.java).build()
+        val run = intent.getStringExtra("replayStore")?.let { java.util.UUID.fromString(it) }
+        val db = if (run == null) Room.inMemoryDatabaseBuilder(this, JerreaderDatabase::class.java).build()
+            else Room.databaseBuilder(this, JerreaderDatabase::class.java, "quiz-" + run + ".db").build()
         val graph = AppGraph(application, db)
         fixtureGraph = graph
         openedSources.clear()
@@ -72,7 +110,24 @@ class LearningUiFixtureActivity : ComponentActivity() {
                 }
                 db.translationCacheDao().upsert(cache.copy(cacheKey = "e", translatedText = "讲解", serviceNamespace = "offline|explain|v1", lastAccessedAtEpochMillis = 300))
             }
-            if (seeded) {
+            val replay = intent.getStringExtra("quizReplay")
+            if (replay != null) {
+                check(!seeded)
+                seedReplay(db, JSONObject(replay))
+            }
+            if (intent.getBooleanExtra("replayLookup", false) && run != null) {
+                check(!seeded && replay == null)
+                val row = db.learningDao().allWords().single { it.isFavorite }
+                check(row.lemma == "任せる" && WordReviewCodec.decode(row.reviewJson).answers.isNotEmpty())
+                check(graph.learningRecords.reviewCounts().due == 0)
+                val hit = checkNotNull(graph.bundledDictionaries.lookupJapanese("任せて", row.sentenceContext))
+                // Simulate the previous encounter being yesterday, never change the device clock.
+                db.learningDao().upsertWord(row.copy(lastLookedUpAtEpochMillis = System.currentTimeMillis() - 86_400_000L))
+                val again = graph.learningRecords.recordLookupWithFeedback(hit, row.sourceBookId, row.sourceBookTitle)
+                check(again.relookupApplied && again.record.lookupKey == row.lookupKey)
+                check(graph.learningRecords.reviewCounts().due == 1)
+            }
+            if (seeded || replay != null) {
                 // The books here are not publications: 回到原文 and 继续读 are answered by this hook and
                 // written to [openedSources] instead of starting a reader (see learningSourceOpener).
                 learningSourceOpener = { _, _, bookId, locator, region ->
@@ -83,6 +138,8 @@ class LearningUiFixtureActivity : ComponentActivity() {
                         true
                     }
                 }
+            }
+            if (seeded) {
                 cropNames += LearningUiFixtureSeed.seed(
                     graph, db, System.currentTimeMillis(), intent.getIntExtra("wordCount", 1).coerceIn(1, 2000), longCards = intent.getBooleanExtra("longCards", false)
                 )
@@ -245,6 +302,7 @@ class LearningUiFixtureActivity : ComponentActivity() {
         fixtureGraph?.let { graph -> cropNames.forEach { graph.learningMedia.delete(it) } }
         cropNames.clear()
         super.onDestroy()
+        if (intent.hasExtra("replayStore")) fixtureGraph?.database?.close()
     }
 
     companion object {
