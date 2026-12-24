@@ -128,7 +128,11 @@ object DictionaryPackageValidation {
     }
 }
 
-data class OfflinePackageStatus(val installed: Boolean, val busy: Boolean = false, val message: String? = null)
+data class OfflinePackageStatus(
+    val installed: Boolean, val busy: Boolean = false, val message: String? = null,
+    /** The busy step is 卸载, not the download. */
+    val removing: Boolean = false
+)
 
 /**
  * The device's dictionaries in lookup order (2.2.3). English: the bundled
@@ -165,7 +169,7 @@ class OfflineDictionaryPackageStore(
         val staging = File(directory, UUID.randomUUID().toString() + ".sqlite")
         try {
             check(directory.isDirectory || directory.mkdirs()) { "无法创建词典目录。" }
-            check(directory.usableSpace > maxOf(manifest.bytes * 4, 300_000_000)) { "存储空间不足，请预留至少 300 MB。" }
+            check(directory.usableSpace > maxOf(manifest.bytes * 4, 300_000_000)) { "存储空间不足，请预留至少 300 MB 后重试。" }
             downloader.download(manifest, source)
             ensureActive(); DictionaryPackageValidation.validate(source, manifest)
             SQLiteDatabase.openOrCreateDatabase(staging, null).use { db ->
@@ -197,12 +201,16 @@ class OfflineDictionaryPackageStore(
             mutableStatus.value = OfflinePackageStatus(index.isFile, message = "已取消，原有词典保留。")
             throw e
         } catch (e: Exception) {
-            mutableStatus.value = OfflinePackageStatus(index.isFile, message = e.message ?: "安装失败，请重试。")
+            // iOS says one thing for a package it cannot use; space and network keep their own line.
+            val own = e.message?.takeIf { it.startsWith("存储空间不足") || it.startsWith("下载失败") }
+            mutableStatus.value = OfflinePackageStatus(index.isFile, message = own
+                ?: if (e is java.io.IOException) "下载失败，请检查网络后重试。" else "词典包未通过校验或索引失败，已有词典保留，请重试。")
         } finally { source.delete(); staging.delete(); File(staging.path + "-journal").delete(); installing.set(false) }
     }
 
     suspend fun remove() = withContext(Dispatchers.IO) {
         if (!installing.compareAndSet(false, true)) return@withContext
+        mutableStatus.value = OfflinePackageStatus(index.isFile, busy = true, removing = true)
         try {
             val success = !index.exists() || index.delete()
             mutableStatus.value = OfflinePackageStatus(index.isFile, message = if (success) null else "删除失败，请重试。")

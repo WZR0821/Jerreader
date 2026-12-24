@@ -81,14 +81,15 @@ fun OfflineDictionaryScreen(store: OfflineDictionaryPackageStore, models: com.je
                 // iOS's ProgressView with a label: the spinner over the line.
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     CircularProgressIndicator(Modifier.size(20.dp), color = palette.accent, strokeWidth = 2.dp)
-                    Text("正在下载并建立索引…", style = JerreaderLearningType.subheadline, color = secondary)
+                    Text(if (status.removing) "正在卸载…" else "正在下载并建立索引…", style = JerreaderLearningType.subheadline, color = secondary)
                 }
             }
             status.message?.let { Text(it, style = JerreaderLearningType.caption, color = secondary) }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                LearningButton(enabled = status.busy || !status.installed, kind = LearningButtonKind.FILLED, onClick = {
+                val downloading = status.busy && !status.removing
+                LearningButton(enabled = !status.removing && (status.busy || !status.installed), kind = LearningButtonKind.FILLED, onClick = {
                     if (status.busy) job?.cancel() else job = scope.launch { store.install() }
-                }) { Text(if (status.busy) "取消下载" else "下载") }
+                }) { Text(if (downloading) "取消下载" else "下载") }
                 LearningButton(enabled = !status.busy && status.installed, kind = LearningButtonKind.TINTED, destructive = true,
                     onClick = { job = scope.launch { store.remove() } }) { Text("卸载") }
             }
