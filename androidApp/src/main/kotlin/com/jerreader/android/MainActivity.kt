@@ -61,6 +61,7 @@ import com.jerreader.android.library.ImportFolderScreen
 import com.jerreader.android.library.ImportFolderViewModel
 import com.jerreader.android.library.ScreenshotComicImportScreen
 import com.jerreader.android.library.ScreenshotComicImportViewModel
+import com.jerreader.android.library.ScreenshotComicPlanning
 import com.jerreader.android.library.photoscan.PhotoScanCapture
 import com.jerreader.android.library.photoscan.PhotoScanScreen
 import com.jerreader.android.library.photoscan.PhotoScanSession
@@ -155,9 +156,9 @@ class MainActivity : ComponentActivity() {
         ScreenshotComicImportViewModel.factory(graph.screenshotComics)
     }
 
-    /** 从相册选择截图: the system photo picker, several pictures, no media permission. */
+    /** 从相册选择截图: the system photo picker, up to 100 pictures as on iOS, no media permission. */
     private val chooseScreenshotPhotos =
-        registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris ->
+        registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(ScreenshotComicPlanning.MAX_PICTURES)) { uris ->
             screenshotImport.begin(uris)
         }
 
