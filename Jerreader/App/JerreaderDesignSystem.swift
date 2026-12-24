@@ -412,7 +412,7 @@ struct JerreaderPillPicker<Value: Hashable>: View {
             if !selected { selection = option.value }
         } label: {
             label(for: option, selected: previewed == option.value)
-                .foregroundStyle(JerreaderTheme.text)
+                .foregroundStyle(dragX != nil && previewed == option.value ? JerreaderTheme.accent : JerreaderTheme.text)
                 .frame(maxWidth: .infinity, minHeight: minHeight)
                 .contentShape(Rectangle())
         }

@@ -270,62 +270,51 @@ struct LearningTodayView: View {
 
     private var reviewCard: some View {
         let summary = overview.summary
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: JerreaderSpacing.md) {
-                ring(summary)
-                VStack(alignment: .leading, spacing: 3) {
+        let done = !summary.hasWork && summary.reviewed > 0
+        let layout = typeSize >= .xxLarge ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
+        return VStack(spacing: 0) {
+            TodayDividers(summary: summary)
+            if done {
+                Text("今天的做完了").font(.title3.weight(.semibold))
+                    .frame(maxWidth: .infinity).padding(.vertical, 14)
+                    .background(JerreaderTheme.paper).padding(.horizontal, 10)
+                    .accessibilityIdentifier("today-finished")
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
                     Text("今天复习").font(.headline)
-                    Text(summary.detail)
-                        .font(.subheadline)
-                        .foregroundStyle(JerreaderTheme.secondaryText)
-                        .accessibilityIdentifier("today-due-new")
-                    if summary.reviewed > 0 {
-                        Text("已复习 \(summary.reviewed) 张")
-                            .font(.caption)
-                            .foregroundStyle(.tertiary)
+                    Spacer(minLength: 4)
+                    Text("已复习 \(summary.reviewed) 张").font(.subheadline.monospacedDigit())
+                }
+                Canvas { context, size in
+                    let n = min(max(1, summary.total), max(1, Int(size.width / 2)))
+                    let step = size.width / CGFloat(n)
+                    for i in 0..<n {
+                        let bar = CGRect(x: step * CGFloat(i), y: 0, width: max(1, step - min(step * 0.2, 3)), height: size.height)
+                        let ink = Double(i) < summary.fraction * Double(n) ? JerreaderTheme.accent : JerreaderTheme.text.opacity(0.15)
+                        context.fill(Path(roundedRect: bar, cornerRadius: 2), with: .color(ink))
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            NavigationLink("自己选") { ReviewPickerView() }
-                .buttonStyle(LearningActionStyle(kind: .tinted))
-                .accessibilityIdentifier("today-manual-review")
-            if summary.hasWork {
-                NavigationLink {
-                    ReviewSessionView(mode: .mixed, bookID: nil, bookTitle: nil, showsIntro: false)
-                } label: {
-                    Text(summary.buttonTitle).frame(maxWidth: .infinity)
+                .frame(height: 7).accessibilityElement(children: .ignore)
+                .accessibilityLabel("今天已复习 \(summary.reviewed) 张，共 \(summary.total) 张")
+                .accessibilityIdentifier("today-ring")
+                layout {
+                    if summary.hasWork {
+                        NavigationLink {
+                            ReviewSessionView(mode: .mixed, bookID: nil, bookTitle: nil, showsIntro: false)
+                        } label: { Text(summary.buttonTitle).frame(maxWidth: .infinity) }
+                        .buttonStyle(LearningActionStyle(kind: .filled))
+                        .accessibilityIdentifier("today-start-review")
+                    }
+                    NavigationLink("自己选") { ReviewPickerView() }
+                        .buttonStyle(LearningActionStyle(kind: .tinted))
+                        .accessibilityIdentifier("today-manual-review")
                 }
-                .buttonStyle(LearningActionStyle(kind: .filled))
-                .accessibilityIdentifier("today-start-review")
-            } else if summary.reviewed > 0 {
-                Text("今天的做完了").font(.subheadline).foregroundStyle(JerreaderTheme.secondaryText).accessibilityIdentifier("today-finished")
             }
+            .padding(14)
+            .background { StorePanel(kind: .hero, raised: true) }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .jerreaderPaperCard(padding: 12, radius: JerreaderRadius.card)
-    }
-
-    private func ring(_ summary: LearningTodaySummary) -> some View {
-        ZStack {
-            JerreaderProgressRing(progress: summary.fraction, tint: JerreaderTheme.accent, lineWidth: 6)
-            VStack(spacing: 0) {
-                Text("\(summary.reviewed)")
-                    .font(.system(.title3, design: .rounded, weight: .bold))
-                    .monospacedDigit()
-                Text("/ \(summary.total)")
-                    .font(.system(.caption2, design: .rounded, weight: .semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(JerreaderTheme.secondaryText)
-            }
-            .lineLimit(1)
-            .minimumScaleFactor(0.6)
-            .padding(10)
-        }
-        .frame(width: 64, height: 64)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("今天已复习 \(summary.reviewed) 张，共 \(summary.total) 张")
-        .accessibilityIdentifier("today-ring")
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: done)
     }
 
     private func smallHeading(_ title: String) -> some View {
@@ -360,13 +349,10 @@ struct LearningTodayView: View {
 
     private func bookRow(_ row: ReadingBookRow) -> some View {
         let book = row.book
-        let layout = typeSize >= .xxLarge
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
-            : AnyLayout(HStackLayout(spacing: 10))
-        return layout {
+        return VStack(spacing: 0) {
             HStack(spacing: 10) {
                 LibraryBookCoverView(book: book)
-                    .frame(width: 34, height: 48)
+                    .frame(width: 44, height: 64)
                     .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                 VStack(alignment: .leading, spacing: 3) {
                     Text(book.title)
@@ -385,6 +371,7 @@ struct LearningTodayView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            StoreShelf().accessibilityHidden(true)
             LearningActions {
                 Button("继续读") { reader = LearningReaderRequest(bookID: book.id) }
                     .buttonStyle(LearningOutlineButtonStyle(compact: true))
@@ -1007,5 +994,49 @@ private struct OrganizeSelection: View {
             .navigationTitle("AI 整理")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
         }
+    }
+}
+
+/// Tabs extend from three sheets. Only the paper moves, leaving buttons readable on entry.
+private struct TodayDividers: View {
+    let summary: LearningTodaySummary
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var inPlace = false
+    private var look = StoreAppearance()
+
+    var body: some View {
+        let p = look.palette
+        let counts = [summary.due, summary.new, summary.reviewed]
+        let titles = ["到期", "新", "已复习"]
+        let inks = [JerreaderTheme.accent, JerreaderTheme.gold, JerreaderTheme.jade]
+        return HStack(spacing: 5) {
+            ForEach(0..<3, id: \.self) { i in
+                VStack(spacing: 2) {
+                    Text(titles[i]).font(.caption.weight(.medium))
+                    Text(String(counts[i])).font(.title2.weight(.semibold)).monospacedDigit()
+                }
+                .foregroundStyle(p.paperText.storeColor)
+                .frame(maxWidth: .infinity).padding(.top, 10).padding(.bottom, 16)
+                .background {
+                    let shape = UnevenRoundedRectangle(topLeadingRadius: p.radii.todayTabs, topTrailingRadius: p.radii.todayTabs)
+                    ZStack(alignment: .top) {
+                        p.homePaper.storeColor
+                        inks[i].opacity(0.10)
+                        if look.scenes { StoreTexture(name: "paper").opacity(0.25) }
+                        Rectangle().fill(inks[i]).frame(height: 4)
+                    }.clipShape(shape).overlay(shape.strokeBorder(JerreaderTheme.line, lineWidth: 0.7))
+                }
+                .offset(y: inPlace || reduced ? CGFloat(i) * 3 : 96)
+                .animation(reduced ? nil : .easeOut(duration: 0.56).delay(0.042 * Double(i)), value: inPlace)
+            }
+        }
+        .padding(.horizontal, 12).padding(.top, 2)
+        .background(alignment: .bottom) {
+            RoundedRectangle(cornerRadius: p.radii.todayTabs).fill(JerreaderTheme.text.opacity(0.10)).frame(height: 40)
+        }
+        .clipped().padding(.bottom, -9)
+        .accessibilityElement(children: .ignore).accessibilityLabel(summary.detail)
+        .accessibilityIdentifier("today-due-new")
+        .onAppear { inPlace = true }
     }
 }

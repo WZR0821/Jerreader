@@ -83,6 +83,13 @@ struct HomeDock: View {
     @Environment(\.dynamicTypeSize) private var size
     @State private var large: AppTab?
     @State private var previewPress: AppTab?
+    @Environment(\.modelContext) private var modelContext
+    @State private var due = 0
+
+    private func refreshBadge() {
+        let counts = LearningStore.todayCounts(in: modelContext)
+        due = counts.dueWords + counts.dueSentences
+    }
     private var searchShape: RoundedRectangle {
         RoundedRectangle(cornerRadius: appearance.palette.radii.dock, style: .continuous)
     }
@@ -156,6 +163,13 @@ struct HomeDock: View {
                     .fixedSize().offset(y: -76).allowsHitTesting(false)
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .learningDataChanged)) { _ in refreshBadge() }
+        .task(id: dockPhase) {
+            while dockPhase == .active && !Task.isCancelled {
+                refreshBadge()
+                try? await Task.sleep(for: .seconds(30))
+            }
+        }
         .task(id: large) {
             guard large != nil else { return }
             try? await Task.sleep(for: .milliseconds(1600))
@@ -203,6 +217,16 @@ struct HomeDock: View {
         } label: {
             VStack(spacing: 2) {
                 Image(systemName: tab.symbol).font(.system(size: tab == .search ? 23 : 20, weight: .medium))
+                    .overlay(alignment: .topTrailing) {
+                        if tab == .learning, due > 0 {
+                            Text(due > 99 ? "99+" : String(due))
+                                .font(.system(size: 10, weight: .bold)).monospacedDigit()
+                                .foregroundStyle(appearance.palette.homePaper.storeColor)
+                                .padding(.horizontal, 4).frame(minWidth: 16, minHeight: 16)
+                                .background(appearance.palette.paperText.storeColor, in: Capsule())
+                                .fixedSize().offset(x: 14, y: -4).accessibilityHidden(true)
+                        }
+                    }
                 if tab != .search {
                     Text(tab.rawValue).font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(appearance.palette.text.storeColor)
@@ -214,7 +238,7 @@ struct HomeDock: View {
             .contentShape(Rectangle())
         }.buttonStyle(.plain)
             .accessibilityLabel(tab.rawValue)
-            .accessibilityValue(tab == .search ? "搜索书籍" : "标签页，第 \(index + 1) 个，共 3 个")
+            .accessibilityValue(tab == .search ? "搜索书籍" : "标签页，第 \(index + 1) 个，共 3 个" + (tab == .learning && due > 0 ? "，到期 \(due) 张" : ""))
             .accessibilityAddTraits(active ? .isSelected : [])
             .accessibilityIdentifier("dock-" + tab.rawValue)
             .focusable()

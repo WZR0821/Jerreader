@@ -638,7 +638,7 @@ fun <T> JerreaderPillPicker(
             options.forEachIndexed { i, option ->
                 val isSelected = option.value == selected
                 val source = remember { MutableInteractionSource() }
-                val textColor = p.text
+                val textColor = if (drag != null && preview == i) p.accent else p.text
                 val iconColor = if (preview == i) p.accent else p.text
                 Box(
                     modifier = Modifier

@@ -51,7 +51,7 @@ class DockIdle {
 
 @Composable
 fun <T> HomeNavigation(tabs: List<T>, selected: T, onSelect: (T) -> Unit, title: (T) -> String,
-                       icon: (T) -> JerreaderIcon, search: () -> Unit, session: DockIdle? = null) {
+                       icon: (T) -> JerreaderIcon, search: () -> Unit, session: DockIdle? = null, badge: (T) -> Int = { 0 }) {
     val p = jerreaderPalette.store
     val searchShape = RoundedCornerShape(p.radii.dock.dp)
     val large = (LocalHomeWindowDensity.current ?: LocalDensity.current).fontScale >= 1.3f
@@ -140,6 +140,7 @@ fun <T> HomeNavigation(tabs: List<T>, selected: T, onSelect: (T) -> Unit, title:
                     tabs.forEachIndexed { i, tab ->
                         val active = tab == selected
                         val text = title(tab)
+                        val due = badge(tab)
                         val ink = if (active) p.accent else p.text
                         Column(Modifier.weight(1f).fillMaxHeight().then(if (active) Modifier.storeLens().then(
                             if (p.sign == StoreSign.STAND && !jerreaderPalette.isDark)
@@ -148,13 +149,19 @@ fun <T> HomeNavigation(tabs: List<T>, selected: T, onSelect: (T) -> Unit, title:
                         ) else Modifier)
                             .semantics {
                                 this.selected = active
-                                stateDescription = "第 " + (i + 1) + " 个，共 " + tabs.size + " 个"
+                                stateDescription = "第 " + (i + 1) + " 个，共 " + tabs.size + " 个" + if (due > 0) "，到期 $due 张" else ""
                             }
                             .combinedClickable(role = Role.Tab,
                                 onClick = { if (!active) onSelect(tab) }, onLongClick = { if (large) hint = text }),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)) {
-                            JerreaderGlyph(icon(tab), ink, Modifier.size(20.dp))
+                            Box(Modifier.height(20.dp).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                JerreaderGlyph(icon(tab), ink, Modifier.size(20.dp))
+                                if (due > 0) Text(if (due > 99) "99+" else due.toString(),
+                                    Modifier.offset(16.dp, (-6).dp).clearAndSetSemantics { }
+                                        .background(p.paperText, RoundedCornerShape(50)).padding(horizontal = 5.dp, vertical = 1.dp),
+                                    fontSize = with(density) { 10.dp.toSp() }, lineHeight = with(density) { 14.dp.toSp() }, color = p.homePaper)
+                            }
                             Text(text, fontSize = with(density) { 11.dp.toSp() }, lineHeight = with(density) { 13.dp.toSp() }, color = p.text)
                         }
                     }

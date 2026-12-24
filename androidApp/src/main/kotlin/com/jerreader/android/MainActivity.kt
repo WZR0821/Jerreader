@@ -3,6 +3,8 @@ package com.jerreader.android
 import android.content.Intent
 import android.os.Bundle
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.flowOn
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.BackHandler
@@ -463,8 +465,14 @@ class MainActivity : ComponentActivity() {
             var searching by rememberSaveable { mutableStateOf(false) }
             LaunchedEffect(selectedTab) { dockIdle.scrollable = selectedTab != AndroidAppTab.LIBRARY }
             LaunchedEffect(searching) { if (searching) dockIdle.reset() }
+            val tick = com.jerreader.android.ui.learningClock()
+            val due by remember(graph, tick) {
+                graph.database.invalidationTracker.createFlow("word_lookup_records", "translation_favorites")
+                    .mapLatest { graph.learningRecords.reviewCounts().due }
+                    .flowOn(kotlinx.coroutines.Dispatchers.Default)
+            }.collectAsStateWithLifecycle(initialValue = 0)
             val bottomBar: @Composable () -> Unit = {
-                if (!searching) AppNavigationBar(selectedTab, search = { searching = true }, clock = dockIdle) { tab ->
+                if (!searching) AppNavigationBar(selectedTab, search = { searching = true }, clock = dockIdle, due = due) { tab ->
                     // 设置 opens on its home page: the route is dropped when
                     // the reader leaves the tab, and when the tab is tapped
                     // again. It used to outlive both, so after an hour in a
