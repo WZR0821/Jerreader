@@ -132,6 +132,9 @@ sealed interface TranslationMenuEntry {
         val identifier: String? = null,
         val run: () -> Unit
     ) : TranslationMenuEntry
+
+    /** A row the caller draws itself (上次见). */
+    class Custom(val content: @Composable () -> Unit) : TranslationMenuEntry
 }
 
 /** The entries between two dividers of the menu, under an optional [heading]. */
@@ -249,6 +252,8 @@ fun TranslationCard(
     sourceEditor: TranslationSourceEditorState? = null,
     /** The card's own group of 更多, first (a comic's 原文修订, 让 AI 看图, 这不是字…). */
     subjectMenuEntries: List<TranslationMenuEntry> = emptyList(),
+    /** 快速划线 and 拷贝原文 of a long press's window, in 其他操作 before 加入生词本, as on iOS. */
+    selectionEntries: List<TranslationMenuEntry> = emptyList(),
     /** What was opened from 更多 that belongs under the translation in every phase (a comic's 让 AI 看图). */
     belowTranslation: (@Composable () -> Unit)? = null,
     /** Persisted favourite state (matches iOS); null falls back to local state. */
@@ -340,6 +345,8 @@ fun TranslationCard(
     val menuGroupsFor = { compactHeader: Boolean -> translationMenuGroups(
         state = state,
         subjectEntries = subjectMenuEntries,
+        selectionEntries = selectionEntries,
+        previousEncounterRow = previousEncounterRow.takeIf { finished != null },
         favorited = favorited,
         favorite = favorite.takeIf { compactHeader },
         onCopy = onCopy,
@@ -385,7 +392,6 @@ fun TranslationCard(
                 menuGroups = menuGroups,
                 favorite = favorite.takeIf { favoriteInHeader },
                 favorited = favorited,
-                previous = previousEncounterRow.takeIf { finished != null },
                 captionParts = caption,
                 tone = tone,
                 source = source,
@@ -479,7 +485,6 @@ private fun TranslationCardHeader(
     menuGroups: List<TranslationMenuGroup>,
     favorite: (() -> Unit)?,
     favorited: Boolean,
-    previous: (@Composable () -> Unit)?,
     captionParts: List<CardCaptionPart>,
     tone: CardBandTone,
     source: TranslationCardSource?,
@@ -582,10 +587,9 @@ private fun TranslationCardHeader(
                             if (more) {
                                 DropdownMenuItem(text = { Text("返回") }, onClick = { more = false })
                                 TranslationCardMenu(secondary) { menuExpanded = false }
-                                previous?.invoke()
                             } else {
                                 TranslationCardMenu(listOf(TranslationMenuGroup(main))) { menuExpanded = false }
-                                if (secondary.isNotEmpty() || previous != null) {
+                                if (secondary.isNotEmpty()) {
                                     DropdownMenuItem(
                                         text = { Text("其他操作") },
                                         trailingIcon = { JerreaderGlyph(JerreaderIcon.CHEVRON_RIGHT, palette.secondaryText, Modifier.size(16.dp)) },
@@ -873,6 +877,7 @@ internal fun TranslationCardMenu(groups: List<TranslationMenuGroup>, onDone: () 
             when (entry) {
                 is TranslationMenuEntry.Note -> TranslationCardMenuNote(entry)
                 is TranslationMenuEntry.Action -> TranslationCardMenuItem(action = entry, onDone = onDone)
+                is TranslationMenuEntry.Custom -> entry.content()
             }
         }
     }
@@ -963,6 +968,8 @@ private fun TranslationCardMenuItem(action: TranslationMenuEntry.Action, onDone:
 private fun translationMenuGroups(
     state: TranslationCardState,
     subjectEntries: List<TranslationMenuEntry>,
+    selectionEntries: List<TranslationMenuEntry>,
+    previousEncounterRow: (@Composable () -> Unit)?,
     favorited: Boolean,
     favorite: (() -> Unit)?,
     onCopy: (String) -> Unit,
@@ -1080,6 +1087,9 @@ private fun translationMenuGroups(
                 )
             )
         }
+        previousEncounterRow?.let { add(TranslationMenuEntry.Custom(it)) }
+    }
+    val expansion = buildList<TranslationMenuEntry> {
         // Only for a sentence a page edge cut (iOS `offersCrossPageExpansion`).
         onExpandCrossPage?.takeIf { offersCrossPageExpansion }?.let { expand ->
             add(
@@ -1132,7 +1142,8 @@ private fun translationMenuGroups(
     val main = translation + passage.filterNot {
         it.id() == "translation-menu-annotate" && onLookUpWord != null
     } + subjectEntries.filter { it.id() == "translation-menu-opacity" }
-    val extra = passage.filterNot { it in main } + learning + speech + request +
+    // 其他操作 in iOS's order (`secondaryActions`).
+    val extra = passage.filterNot { it in main } + selectionEntries + learning + speech + expansion + request +
         subjectEntries.filterNot { it in main }
     return listOf(TranslationMenuGroup(main), TranslationMenuGroup(extra))
 }

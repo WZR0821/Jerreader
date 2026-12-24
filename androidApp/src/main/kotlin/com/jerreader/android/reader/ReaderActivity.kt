@@ -3649,7 +3649,8 @@ class ReaderActivity : AppCompatActivity() {
                                 icon = com.jerreader.shared.ui.JerreaderIcon.SLIDERS,
                                 identifier = "translation-menu-opacity"
                             ) { showWindowOpacityPanel = true }
-                        ) + buildList {
+                        ),
+                        selectionEntries = buildList {
                             if (offersActionRow) {
                                 if (canAnnotate) add(com.jerreader.shared.ui.TranslationMenuEntry.Action(
                                     "快速划线", com.jerreader.shared.ui.JerreaderIcon.HIGHLIGHTER,
