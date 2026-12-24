@@ -103,7 +103,8 @@ fun LearningTodayScreen(
     onOpenPractice: () -> Unit,
     onOpenGrowth: () -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenAISettings: () -> Unit = {}
+    onOpenAISettings: () -> Unit = {},
+    onOpenSuggestions: () -> Unit = {}
 ) {
     // The overview waits for all four sources, so the guide card never flashes before the data.
     val words by produceState<List<WordLookupEntity>?>(null, graph) {
@@ -187,7 +188,7 @@ fun LearningTodayScreen(
                     }
                     TodayAIBlock(graph, suggested, configured = aiConfigured,
                         proactivity = aiSettings.proactivity, consented = aiSettings.sentencesConsent,
-                        onOpenAISettings = onOpenAISettings, pageEmpty = data.isEmpty,
+                        onOpenAISettings = onOpenAISettings, onOpenSuggestions = onOpenSuggestions, pageEmpty = data.isEmpty,
                         reading = {
                             TodayReadingSection(
                                 graph = graph,

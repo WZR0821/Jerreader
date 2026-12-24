@@ -1,6 +1,5 @@
 package com.jerreader.android.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -13,7 +12,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -39,19 +37,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.jerreader.android.AppGraph
 import com.jerreader.android.data.LearningItemEntity
 import com.jerreader.android.learning.DemoLearningSeed
 import com.jerreader.android.learning.LearningItemActions
 import com.jerreader.android.learning.PreferencesDemoFlag
-import com.jerreader.android.learning.LearningSuggestion
 import com.jerreader.shared.ai.LearningProactivity
 import com.jerreader.shared.ui.JerreaderGlyph
 import com.jerreader.shared.ui.JerreaderIcon
-import com.jerreader.shared.ui.JerreaderLearningChip
 import com.jerreader.shared.ui.JerreaderLearningType
 import com.jerreader.shared.ui.JerreaderRadius
 import com.jerreader.shared.ui.JerreaderRowSeparator
@@ -59,7 +53,6 @@ import com.jerreader.shared.ui.JerreaderSheetDialog
 import com.jerreader.shared.ui.FormRowMinHeight
 import com.jerreader.shared.ui.SettingsActionRow
 import com.jerreader.shared.ui.SettingsGroup
-import com.jerreader.shared.ui.jerreaderPalette
 import com.jerreader.shared.ui.jerreaderPaperCard
 import com.jerreader.shared.ui.plainSecondary
 import com.jerreader.shared.ui.plainTertiary
@@ -79,6 +72,7 @@ fun TodayAIBlock(
     proactivity: LearningProactivity,
     consented: Boolean,
     onOpenAISettings: () -> Unit,
+    onOpenSuggestions: () -> Unit,
     /** The page is the empty guide page: iOS puts 演示 right under the guide there, and after 一组 otherwise. */
     pageEmpty: Boolean = false,
     reading: @Composable () -> Unit,
@@ -87,8 +81,6 @@ fun TodayAIBlock(
     val dao = remember(graph) { graph.database.learningAiDao() }
     val actions = remember(graph) { LearningItemActions(dao, graph.learningRecords) }
     val scope = rememberCoroutineScope()
-    var expanded by remember { mutableStateOf(false) }
-    var rows by remember { mutableStateOf<List<LearningSuggestion>>(emptyList()) }
     var organizeNote by rememberSaveable { mutableStateOf<String?>(null) }
     var organizing by rememberSaveable { mutableStateOf(false) }
     var askConsent by remember { mutableStateOf(false) }
@@ -96,9 +88,6 @@ fun TodayAIBlock(
     var recent by remember { mutableStateOf(false) }
     var cutoff by remember { mutableStateOf(0L) }
 
-    LaunchedEffect(suggested, expanded) {
-        rows = if (expanded) actions.suggestions(suggested) else emptyList()
-    }
     LaunchedEffect(organizing) {
         if (!organizing) return@LaunchedEffect
         while (true) {
@@ -134,22 +123,16 @@ fun TodayAIBlock(
                     modifier = Modifier.testTag("today-suggestions-count"),
                     style = JerreaderLearningType.subheadline, color = secondary
                 )
-                if (expanded) rows.forEach { row -> SuggestionRow(row, actions) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     LearningButton(
                         onClick = { graph.applicationScope.launch { actions.acceptAll(suggested) } },
                         kind = LearningButtonKind.OUTLINE, compact = true, modifier = Modifier.testTag("today-suggestions-accept-all")
                     ) { Text(if (grammar == 0) "收藏全部词" else if (words == 0) "全部存入语法库" else "收藏词并存入语法库") }
                     LearningButton(
-                        onClick = { expanded = !expanded },
+                        onClick = onOpenSuggestions,
                         kind = LearningButtonKind.OUTLINE, compact = true, modifier = Modifier.testTag("today-suggestions-toggle")
-                    ) { Text(if (expanded) "收起" else "查看") }
-                    if (expanded) LearningButton(
-                        onClick = { graph.applicationScope.launch { actions.dismissAll(suggested) } },
-                        kind = LearningButtonKind.OUTLINE, compact = true, destructive = true, modifier = Modifier.testTag("today-suggestions-dismiss-all")
-                    ) { Text("全部划掉") }
+                    ) { Text("查看") }
                 }
-                if (expanded) Text("划掉的不会再提。级别是参考值。", style = JerreaderLearningType.caption2, color = secondary)
             }
         }
     }
@@ -353,44 +336,4 @@ internal fun suggestionSummary(words: Int, grammar: Int): String = when {
     words > 0 && grammar > 0 -> "找到 $words 个词、$grammar 个语法点"
     grammar == 0 -> "找到 $words 个词"
     else -> "找到 $grammar 个语法点"
-}
-
-/** One suggestion: the piece as read, reading, meaning in this sentence, level, 同形异义, the sentence; 加入 or 划掉. */
-@Composable
-private fun SuggestionRow(row: LearningSuggestion, actions: LearningItemActions) {
-    val scope = rememberCoroutineScope()
-    val item = row.item
-    val secondary = MaterialTheme.colorScheme.plainSecondary
-    Column(
-        Modifier.fillMaxWidth().testTag("suggestion-${item.itemKey}"),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Box(Modifier.fillMaxWidth().height(0.5.dp).background(jerreaderPalette.line))
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-                item.canonical, style = JerreaderLearningType.body.copy(fontWeight = FontWeight.SemiBold),
-                modifier = Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis
-            )
-            item.reading?.takeIf { it.isNotBlank() && it != item.canonical }?.let { Text(it, style = JerreaderLearningType.footnote, color = secondary, maxLines = 1) }
-            JerreaderLearningChip(if (item.kind == "grammar") "语法" else "词", tint = secondary)
-            LearningItemActions.levelText(item)?.let { JerreaderLearningChip(it) }
-            if (item.isHomograph) JerreaderLearningChip("中日同形异义", tint = jerreaderPalette.gold)
-        }
-        Text(row.senseNote.ifBlank { item.meaning }, style = JerreaderLearningType.subheadline)
-        row.sentence?.let {
-            Text(
-                it, style = JerreaderLearningType.footnote, color = secondary, maxLines = 2, overflow = TextOverflow.Ellipsis
-            )
-        }
-        LearningActions {
-            LearningButton(
-                onClick = { scope.launch { actions.accept(item) } }, kind = LearningButtonKind.TINTED, compact = true,
-                modifier = Modifier.testTag("suggestion-accept-${item.itemKey}")
-            ) { Text(if (item.kind == "word") "收藏这个词" else "存入语法库") }
-            LearningButton(
-                onClick = { scope.launch { actions.dismiss(item) } }, kind = LearningButtonKind.TINTED, compact = true, destructive = true,
-                modifier = Modifier.testTag("suggestion-dismiss-${item.itemKey}")
-            ) { Text("划掉") }
-        }
-    }
 }

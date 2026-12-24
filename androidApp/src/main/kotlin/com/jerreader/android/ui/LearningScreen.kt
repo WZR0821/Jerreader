@@ -227,7 +227,8 @@ private fun LearningContent(
     var reviewIntro by rememberSaveable { mutableStateOf(false) }
     var historySet by rememberSaveable { mutableStateOf<String?>(null) }
     var quizAutoStart by rememberSaveable { mutableStateOf(false) }
-    val toolTitles = linkedMapOf("pick" to "自己选", "history" to "练习记录", "cloze" to "原句挖空", "growth" to "阅读成长报告", "quiz" to "AI 出题")
+    val toolTitles = linkedMapOf("pick" to "自己选", "history" to "练习记录", "cloze" to "原句挖空", "growth" to "阅读成长报告", "quiz" to "AI 出题",
+        "suggestions" to "整理结果")
     // iOS QuizSessionView: the bar title of a quiz in play is its position ("第 1 / 3 题"); null elsewhere.
     var quizPlayTitle by remember { mutableStateOf<String?>(null) }
     var tab by rememberSaveable {
@@ -369,6 +370,7 @@ private fun LearningContent(
                     }
                     "cloze" -> SentencePracticeScreen(translationFavorites, graph.learningRecords, selectedSentence) { selectedSentence = it }
                     "growth" -> ReadingGrowthScreen(graph)
+                    "suggestions" -> LearningSuggestionsScreen(graph)
                     "history" -> QuizHistory(graph) { id ->
                         historySet = id
                         quizAutoStart = false
@@ -440,6 +442,7 @@ private fun LearningContent(
                                 onOpenPractice = { tab = LearningTab.PRACTICE },
                                 onOpenGrowth = { studyTool = "growth" },
                                 onOpenSettings = { studyTool = "settings" },
+                                onOpenSuggestions = { studyTool = "suggestions" },
                                 onOpenAISettings = onOpenAISettings
                             )
                             LearningTab.NOTEBOOK -> LearningNotebookScreen(
