@@ -12,8 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -54,6 +52,7 @@ import com.jerreader.shared.library.LibraryBackupScope
 import com.jerreader.shared.ui.JerreaderGlyph
 import com.jerreader.shared.ui.JerreaderIcon
 import com.jerreader.shared.ui.JerreaderIconTile
+import com.jerreader.shared.ui.JerreaderAlertDialog
 import com.jerreader.shared.ui.JerreaderPrimaryButton
 import com.jerreader.shared.ui.JerreaderRowSeparator
 import com.jerreader.shared.ui.JerreaderTintedButton
@@ -92,8 +91,8 @@ fun BackupCenterScreen(
     val policy by graph.backupPolicy.policy.collectAsStateWithLifecycle()
     var manualScopes by remember { mutableStateOf(LibraryBackupScope.entries.toSet()) }
     var backups by remember { mutableStateOf(emptyList<LibraryBackupArchiveInfo>()) }
-    var message by remember { mutableStateOf<String?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
+    // What just finished or failed, shown as iOS shows it: an alert with 好.
+    var alert by remember { mutableStateOf<BackupAlert?>(null) }
     // iOS `backupLocationError`: an orange row under 当前文件夹 when the folder cannot be read.
     var locationError by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
@@ -122,19 +121,23 @@ fun BackupCenterScreen(
 
     LaunchedEffect(folder?.treeUri) { reload() }
 
+    fun restoreResult(text: String, failed: Boolean) {
+        alert = BackupAlert(if (failed) "恢复没有完成" else "恢复完成", text)
+    }
+
     fun createBackup() {
         if (busy || manualScopes.isEmpty()) return
         scope.launch {
-            busy = true; error = null; message = null
+            busy = true; alert = null
             val scopes = manualScopes
             runCatching { outlivingThisPage { graph.backupService.backup(scopes) } }
                 .onSuccess { result ->
-                    message = buildString {
-                        append("备份完成：${result.archiveName}（${formatBytes(result.sizeBytes)}）。")
-                        if (result.removedCount > 0) append("同时清理了 ${result.removedCount} 份旧备份。")
+                    alert = BackupAlert("手动备份完成", buildString {
+                        append("已保存 ${result.archiveName}，文件大小 ${formatBytes(result.sizeBytes)}。")
+                        if (result.removedCount > 0) append(" 同时按保留规则清理了 ${result.removedCount} 份旧备份。")
                         if (result.isOverLimit) append("最新一份自身已超过容量上限，因此仍被保留。")
-                    }
-                }.onFailure { error = it.message ?: "备份没有完成，请稍后重试。" }
+                    })
+                }.onFailure { alert = BackupAlert("手动备份没有完成", it.message ?: "请稍后重试。") }
             reload(); busy = false
         }
     }
@@ -146,16 +149,15 @@ fun BackupCenterScreen(
         selectForBackup = false
         if (uri == null) { selectForRestore = false; return@rememberLauncherForActivityResult }
         scope.launch {
-            error = null
-            message = null
+            alert = null
             if (selectForRestore) {
                 selectForRestore = false
                 busy = true
                 runCatching { graph.backupService.listBackupsInFolder(uri).maxByOrNull { it.createdAtEpochMillis } }
                     .onSuccess { newest ->
-                        if (newest == null) error = "所选文件夹中没有可用的 Jerreader 备份。"
+                        if (newest == null) alert = BackupAlert("没有找到备份", "请选择实际保存 Jerreader 备份的文件夹。")
                         else { restoringFolder = uri; pendingRestore = newest }
-                    }.onFailure { error = it.message ?: "无法读取备份文件夹。" }
+                    }.onFailure { alert = BackupAlert("无法读取备份文件夹", it.message ?: "请稍后重试。") }
                 busy = false
                 return@launch
             }
@@ -166,9 +168,9 @@ fun BackupCenterScreen(
                 .onSuccess {
                     suggestedFolder = null
                     if (backupAfterSelection) createBackup()
-                    else message = "备份位置已更改：${it.displayName}"
+                    else alert = BackupAlert("备份位置已更改", "以后自动备份和保存到当前文件夹都会写入 ${it.displayName}。")
                 }
-                .onFailure { error = "无法使用这个文件夹，请重新授权或选择其他位置。" }
+                .onFailure { alert = BackupAlert("无法使用这个文件夹", "请重新授权或选择其他位置。") }
             reload()
         }
     }
@@ -181,11 +183,10 @@ fun BackupCenterScreen(
     ) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
-            error = null
-            message = null
+            alert = null
             restoreArchive(
                 onBusy = { busy = it },
-                onResult = { text, failed -> if (failed) error = text else message = text },
+                onResult = ::restoreResult,
                 onRestored = { result ->
                     suggestedFolder = result.suggestedFolderUri?.let { folderUri ->
                         folderUri to (result.suggestedFolderName ?: "以前的备份文件夹")
@@ -204,15 +205,14 @@ fun BackupCenterScreen(
         if (uri == null) return@rememberLauncherForActivityResult
         val scopes = manualScopes
         scope.launch {
-            busy = true; error = null; message = null
+            busy = true; alert = null
             runCatching {
                 outlivingThisPage {
                     context.contentResolver.openOutputStream(uri)?.use { output ->
                         graph.backupService.writeArchiveTo(output, scopes)
                     } ?: throw BackupFailure("导出文件没有生成成功，请重试。")
                 }
-            }.onSuccess { message = "已导出到所选位置。" }
-                .onFailure { error = it.message ?: "导出没有完成，请稍后重试。" }
+            }.onFailure { alert = BackupAlert("导出没有完成", it.message ?: "请稍后重试。") }
             busy = false
         }
     }
@@ -226,15 +226,14 @@ fun BackupCenterScreen(
         exporting = null
         if (uri == null || target == null) return@rememberLauncherForActivityResult
         scope.launch {
-            busy = true; error = null; message = null
+            busy = true; alert = null
             runCatching {
                 outlivingThisPage {
                     context.contentResolver.openOutputStream(uri)?.use { output ->
                         graph.backupService.copyBackupTo(target.name, output)
                     } ?: throw BackupFailure("导出文件没有生成成功，请重试。")
                 }
-            }.onSuccess { message = "已导出到所选位置。" }
-                .onFailure { error = it.message ?: "导出没有完成，请稍后重试。" }
+            }.onFailure { alert = BackupAlert("无法导出备份", it.message ?: "请稍后重试。") }
             busy = false
         }
     }
@@ -265,7 +264,7 @@ fun BackupCenterScreen(
             }
             SettingsActionRow("选择备份文件夹", { selectForRestore = false; folderPicker.launch(folder?.treeUri) }, enabled = !busy, showDivider = folder != null, icon = JerreaderIcon.FOLDER)
             if (folder != null) SettingsActionRow("停止使用此文件夹", {
-                graph.backupDirectory.clear(); backups = emptyList(); message = "已停止使用该文件夹。"
+                graph.backupDirectory.clear(); backups = emptyList()
             }, enabled = !busy, showDivider = false, icon = JerreaderIcon.FOLDER)
         }
         SettingsGroup("自动备份", footer = "在 App 运行时检查是否到期并补做；系统不保证 App 未运行时准点执行。") {
@@ -372,20 +371,6 @@ fun BackupCenterScreen(
             BackupLabelRow("API Key 和代理访问凭据不进入任何备份；重装后需要重新填写。", icon = JerreaderIcon.LOCK)
             BackupLabelRow("外部文件夹中的备份不会随 App 卸载删除；文件夹授权只保存在当前安装中，重装后需要再次选择该文件夹。", icon = JerreaderIcon.WARNING, showDivider = false)
         }
-        // 2.0 feedback: a jade done notice and a vermilion error banner. iOS shows
-        // these results as alerts; Android keeps them at the foot of the page.
-        if (message != null || error != null) {
-            // The picker can return to a row several screens above the result.
-            val feedback = remember { BringIntoViewRequester() }
-            Column(
-                modifier = Modifier.bringIntoViewRequester(feedback),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                message?.let { AINoticeRow(it) }
-                error?.let { AIErrorBanner(it) }
-            }
-            LaunchedEffect(message, error) { feedback.bringIntoView() }
-        }
     }
 
     pendingDeletion?.let { info ->
@@ -400,8 +385,7 @@ fun BackupCenterScreen(
                     scope.launch {
                         busy = true
                         runCatching { graph.backupService.deleteBackup(target.name) }
-                            .onSuccess { message = "已删除 ${target.name}。" }
-                            .onFailure { error = it.message ?: "删除没有完成，请稍后重试。" }
+                            .onFailure { alert = BackupAlert("删除没有完成", it.message ?: "请稍后重试。") }
                         backups = runCatching { graph.backupService.listBackups() }
                             .getOrDefault(emptyList())
                         busy = false
@@ -424,7 +408,7 @@ fun BackupCenterScreen(
                 } else {
                     "将恢复所选备份文件。"
                 }
-                Text(source + "书籍与记录会合并到本机。备份不包含 API Key。")
+                Text(source + "恢复会校验文件并补齐缺少的数据；较新的本机阅读进度不会被较旧备份覆盖。备份不包含 API Key。")
             },
             confirmButton = {
                 TextButton(onClick = {
@@ -433,13 +417,10 @@ fun BackupCenterScreen(
                     restoringFolder = null
                     pendingRestore = null
                     scope.launch {
-                        error = null
-                        message = null
+                        alert = null
                         restoreArchive(
                             onBusy = { busy = it },
-                            onResult = { text, failed ->
-                                if (failed) error = text else message = text
-                            },
+                            onResult = ::restoreResult,
                             onRestored = { result ->
                                 suggestedFolder = result.suggestedFolderUri?.let { uri ->
                                     uri to (result.suggestedFolderName ?: "刚恢复的备份文件夹")
@@ -460,7 +441,18 @@ fun BackupCenterScreen(
             }
         )
     }
+
+    alert?.let { current ->
+        JerreaderAlertDialog(
+            onDismissRequest = { alert = null },
+            title = { Text(current.title) },
+            text = { Text(current.body) },
+            confirmButton = { TextButton(onClick = { alert = null }) { Text("好") } }
+        )
+    }
 }
+
+private data class BackupAlert(val title: String, val body: String)
 
 private suspend fun restoreArchive(
     onBusy: (Boolean) -> Unit,
@@ -477,35 +469,34 @@ private suspend fun restoreArchive(
                     "已合并备份，未新增书籍或学习条目。" + result.comicStates.summary.orEmpty() + result.attachmentWarning
                 } else {
                     buildString {
-                        append("恢复完成：")
-                        append(
-                            listOfNotNull(
-                                result.books.takeIf { it > 0 }?.let { "$it 本书" },
-                                result.bookmarks.takeIf { it > 0 }?.let { "$it 个书签" },
-                                result.annotations.takeIf { it > 0 }?.let { "$it 条批注" },
-                                result.grammarNotes.takeIf { it > 0 }?.let { "$it 条语法收藏" },
-                                result.words.takeIf { it > 0 }?.let { "$it 条生词/历史" },
-                                result.translationFavorites.takeIf { it > 0 }
-                                    ?.let { "$it 条翻译收藏" },
-                                result.encounters.takeIf { it > 0 }?.let { "$it 条查词出处" },
-                                result.learningRows.takeIf { it > 0 }?.let { "$it 条学习记录" },
-                                "阅读与翻译偏好".takeIf { result.restoredSettings }
-                            ).ifEmpty { listOf("没有新增内容") }.joinToString("、")
-                        )
-                        append("。")
+                        val restored = listOfNotNull(
+                            result.books.takeIf { it > 0 }?.let { "$it 本书" },
+                            result.bookmarks.takeIf { it > 0 }?.let { "$it 个书签" },
+                            result.annotations.takeIf { it > 0 }?.let { "$it 条批注" },
+                            result.grammarNotes.takeIf { it > 0 }?.let { "$it 条语法收藏" },
+                            result.words.takeIf { it > 0 }?.let { "$it 条生词/历史" },
+                            result.translationFavorites.takeIf { it > 0 }
+                                ?.let { "$it 条翻译收藏" },
+                            result.encounters.takeIf { it > 0 }?.let { "$it 条查词出处" },
+                            result.learningRows.takeIf { it > 0 }?.let { "$it 条学习记录" }
+                        ).joinToString("、")
+                        append(if (restored.isEmpty()) "已合并备份，未新增书籍或学习条目。" else "已恢复 $restored。")
                         if (result.skippedExisting > 0) {
                             append("已存在的 ${result.skippedExisting} 条记录保持不变。")
                         }
+                        if (result.restoredSettings) {
+                            append(" 阅读与翻译偏好也已恢复；API Key 未包含在备份中。")
+                        }
                         if (result.inheritedProfile != null) {
-                            append("备份计划（频率、保留、范围）已按这份备份继续。")
+                            append(" 备份计划（频率、保留、范围）已按这份备份继续。")
                         }
                         result.comicStates.summary?.let { append(it) }
                         append(result.attachmentWarning)
                         result.adoptedFolderName?.let {
-                            append("备份文件夹已继续使用「$it」。")
+                            append(" 备份文件夹已继续使用「$it」。")
                         }
                         result.suggestedFolderName?.let {
-                            append("这份备份原本存放在「$it」，可在上方“备份位置”里一键继续用它。")
+                            append(" 这份备份原本存放在「$it」，可在上方“备份位置”里一键继续用它。")
                         }
                     }
                 },

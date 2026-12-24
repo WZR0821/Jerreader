@@ -189,7 +189,7 @@ struct LibraryBackupSettingsView: View {
                 restoreAccess = nil
             }
         } message: {
-            Text((restoringLatestInFolder ? "将恢复所选文件夹中最新的一份备份，并尝试继续使用此文件夹。" : "将恢复所选备份文件。") + "恢复会校验文件并补齐缺少的数据；较新的本机阅读进度不会被较旧备份覆盖。")
+            Text((restoringLatestInFolder ? "将恢复所选文件夹中最新的一份备份，并尝试继续使用此文件夹。" : "将恢复所选备份文件。") + "恢复会校验文件并补齐缺少的数据；较新的本机阅读进度不会被较旧备份覆盖。备份不包含 API Key。")
         }
         .confirmationDialog(
             "删除这份备份？",
